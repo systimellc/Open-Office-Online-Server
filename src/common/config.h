@@ -1,0 +1,169 @@
+/*
+ * Copyright (C) Bruli, 2026
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, see
+ * <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+
+/*
+ * config.h - server configuration
+ *
+ * The platform layer fills the raw values (registry on Windows,
+ * environment in the Linux test build); config_finish() checks them and
+ * derives the rest. Nothing is read from requests: in particular the
+ * URLs in the discovery document come from ExternalUrl/InternalUrl, never
+ * from a Host header, which a client controls.
+ *
+ * All strings are class D descriptors owned by the config.
+ */
+#ifndef WOPI_CONFIG_H
+#define WOPI_CONFIG_H
+
+#include "dsc.h"
+#include "url.h"
+
+#define MAX_ALLOWED_HOSTS 64
+
+typedef struct config {
+    /* ---- raw values ---------------------------------------------------- */
+    struct dsc$descriptor external_url;  /* base URL clients use, e.g.
+                                            https://oos.contoso.com          */
+    struct dsc$descriptor internal_url;  /* optional, internal-https zone    */
+    struct dsc$descriptor allowed_hosts; /* "contoso.com;sp.fabrikam.net"    */
+    struct dsc$descriptor viewer_hosts;  /* Online Viewers: where documents
+                                            opened by their address may come
+                                            from; empty = off                */
+    int      viewer_http;         /* Online Viewers may fetch over plain http */
+    unsigned port;                /* HTTPS port of the listener (443)        */
+    int      allow_http;          /* test only: WOPI hosts over plain HTTP   */
+    int      allow_loopback;      /* test only: hosts resolving to 127/8, ::1 */
+    unsigned max_file_mb;         /* largest document accepted               */
+    unsigned conv_timeout_s;      /* LibreOffice conversion limit            */
+    unsigned threads;             /* request threads                         */
+    unsigned max_sessions;
+    unsigned session_idle_min;
+    unsigned worker_mem_mb;       /* job memory limit of a conversion        */
+    unsigned edit_mem_mb;         /* ... and of an edit worker, which lives
+                                     for a whole editing session and holds
+                                     the document, its undo history and
+                                     LibreOffice's caches all that time    */
+    int      sandbox_lowil;       /* worker at low integrity (Windows)       */
+    int      sandbox_mitigations; /* process mitigation policies (Windows)   */
+    int      sandbox_sids;        /* worker token with restricting SIDs: it
+                                     reaches its own job directory and what
+                                     every user may read, nothing else of
+                                     the service's (Windows)                 */
+    int      editing;             /* offer in-browser editing (edit action)  */
+    int      broadcast;           /* offer SfB present/attend broadcast      */
+    unsigned reading_docs;        /* the reading view (app.c): how many texts
+                                     may be open in it at once, each with a
+                                     LibreOffice of its own for as long as
+                                     somebody reads it; 0: a view of a text
+                                     is a PDF, as for the other formats    */
+    unsigned edit_timeout_s;      /* max wait for an interactive edit-worker
+                                     reply; a load may take 3x, a save 300 s */
+    unsigned autosave_s;          /* a changed document is saved to its host
+                                     this long after its first unsaved
+                                     change: 60. No registry value either */
+    unsigned lock_refresh_s;      /* how often the host lock of an open
+                                     document is renewed: 600, a third of
+                                     the half hour a WOPI lock lasts. No
+                                     registry value - the test suite sets
+                                     seconds                               */
+    struct dsc$descriptor lo_program_dir;  /* ...\LibreOffice\program        */
+    struct dsc$descriptor lo_book_dir;     /* the LibreOffice that edits
+                                              workbooks, where it is not the
+                                              one above; empty: that one.
+                                              LibreOffice 25.8 and later on
+                                              Windows draw no workbook in
+                                              the editor (README, "Workbooks
+                                              on Windows")                  */
+    struct dsc$descriptor data_dir;        /* jobs\ and logs\ live here      */
+    struct dsc$descriptor worker_path;     /* full path of lokworker(.exe)   */
+    struct dsc$descriptor fonts_dir;       /* font files for every worker    */
+    struct dsc$descriptor font_aliases;    /* "From=To; ...": other fonts    */
+    struct dsc$descriptor cluster_dir;     /* shared dir for the farm lock   */
+
+    /* ---- derived by config_finish() ----------------------------------- */
+    url_t    ext;
+    url_t    intl;                /* = ext when internal_url is empty        */
+    int      nallowed;
+    struct dsc$descriptor allowed[MAX_ALLOWED_HOSTS];  /* lower case, no
+                                                          wildcards          */
+    int      allowed_ip[MAX_ALLOWED_HOSTS];/* entry is an IP literal         */
+    struct dsc$descriptor frame_ancestors; /* CSP sources from allowed       */
+    int      nviewer;             /* 0: Online Viewers are off               */
+    struct dsc$descriptor viewer[MAX_ALLOWED_HOSTS];
+    int      viewer_ip[MAX_ALLOWED_HOSTS];
+    struct dsc$descriptor viewer_ancestors; /* frame_ancestors + the viewer
+                                               hosts                         */
+} config;
+
+void config_init(config *c);      /* defaults, empty strings                 */
+void config_free(config *c);
+/* 1 if usable; otherwise err names the first problem                     */
+int  config_finish(config *c, struct dsc$descriptor *err);
+
+/* ---- policy -------------------------------------------------------------- */
+/* Is this URL acceptable as WOPISrc / CloseUrl? Scheme https (or http when
+ * allow_http), host equal to an allowed entry or a subdomain of one, the
+ * way Office Online Server's allow list (New-OfficeWebAppsHost) works. */
+int  policy_host_allowed(const config *c, const url_t *u);
+/*
+ * Has the path of a WOPISrc the shape MS-WOPI gives the address of a
+ * file: a segment that begins with "wopi", then "files", then the id,
+ * with or without more behind it?
+ *     SharePoint           /_vti_bin/wopi.ashx/files/<id>
+ *     Exchange             /owa/<mailbox>/wopi/files/@/owaatt
+ *     Skype for Business   /DataCollabWeb/wopi/files/<id>
+ *
+ * WOPISrc comes from the browser, and the server answers it with a
+ * request of its own to that address. The allow-list says which hosts may
+ * be asked; this says what for - without it, anybody could make the
+ * server request any path on an allowed host. For the same reason no
+ * segment may be "." or ".." and no slash or backslash may be hidden in a
+ * percent-escape: the path the host resolves must be the one checked here.
+ */
+int  policy_wopisrc_path(const struct dsc$descriptor *path);
+
+/* Online Viewers: may a document opened by its address come from this host
+ * (the host of a URL, the server of a UNC path; lower case)? The same
+ * matching as for AllowedHosts, against OnlineViewerHosts. Always 0 when
+ * that list is empty - the viewers are off. */
+int  policy_viewer_host(const config *c, const struct dsc$descriptor *host, int host_is_ip);
+
+/* May the server connect to this address? family 4: addr is 4 bytes,
+ * family 6: 16 bytes. Refused: unspecified, loopback (unless
+ * allow_loopback), link-local (169.254/16 with cloud metadata services,
+ * fe80::/10), multicast, broadcast, 0/8. An IPv6 address that carries an
+ * IPv4 address (IPv4-mapped, NAT64, 6to4) is judged by the IPv4 address
+ * inside. Private ranges are allowed: WOPI hosts are usually internal
+ * servers. */
+int  policy_ip_allowed(const config *c, int family, const unsigned char *addr);
+
+enum { APP_NONE, APP_WORD, APP_EXCEL, APP_POWERPOINT, APP_PDF };
+/* application for a file name's extension; ext (class D) gets the
+ * extension in lower case without the dot */
+int  policy_app_for(const struct dsc$descriptor *filename, struct dsc$descriptor *ext);
+
+typedef struct ext_entry {
+    struct dsc$descriptor ext;    /* class S constant, lower case          */
+    int                   app;
+} ext_entry;
+extern const ext_entry policy_exts[];
+extern const unsigned  policy_nexts;
+
+#endif

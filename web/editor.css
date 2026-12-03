@@ -1,0 +1,257 @@
+/*
+ * editor.css - the page of an editor: what is specific to it. The bar at
+ * the top, the colours of the brand and the texts of a page that has
+ * nothing to show are in viewer.css, which this page loads first.
+ *
+ * The layout, from the top: the bar (viewer.css), the ribbon (tabs and one
+ * row of commands), the document, a status bar. The document takes what is
+ * left and scrolls by itself. Everything is sized so that it works on a
+ * phone held upright as it does on a desk: the row of commands scrolls
+ * sideways or opens into several rows (.wrap), controls grow where a
+ * finger is what points at them, and the document is shown as wide as the
+ * window (editor.js) where it would not fit.
+ *
+ * The page allows no style attributes (Content-Security-Policy): what
+ * depends on the document - sizes, positions, a chosen colour - is set by
+ * the script on the elements' style objects.
+ */
+/* nothing of the page is ever outside the window - clip where a browser
+   knows it: hidden can still be scrolled by a script */
+body.edit{overflow:hidden;overflow:clip}
+svg.defs{position:absolute}
+/* the icons are drawn with lines in the colour of the text around them */
+.ic{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;
+stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.ic.sm{width:14px;height:14px}
+.ic .dot{fill:currentColor;stroke:none}
+
+/* ---- the bar: the name of the document, what is saved, Save, Close */
+header .tools{margin-left:auto;display:flex;align-items:center;gap:.6em;min-width:0}
+header .tools #status{color:#605e5c;font-size:.9em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header .tools button{font:inherit;padding:3px 12px;border:1px solid #008c95;border-radius:3px;
+background:#008c95;color:#fff;cursor:pointer;flex:none}
+header .tools button:hover{background:#006d75;border-color:#006d75}
+header .close{margin-left:0;flex:none}
+
+/* ---- the ribbon */
+#ribbon{flex:none;background:#fff;border-bottom:1px solid #d2d0ce;user-select:none;-webkit-user-select:none}
+#ribbon .tabs{display:flex;gap:2px;padding:0 8px;background:#f3f2f1}
+#ribbon .tabs button{font:inherit;color:#323130;background:none;border:0;border-bottom:3px solid transparent;
+padding:5px 14px 3px;cursor:pointer}
+#ribbon .tabs button[aria-selected=true]{background:#fff;color:#006d75;font-weight:600;border-bottom-color:#008c95}
+#ribbon .row{display:flex;align-items:center;gap:2px;padding:4px 8px;min-height:34px;white-space:nowrap;
+overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+#ribbon .row::-webkit-scrollbar{display:none}
+#ribbon .row.wrap{flex-wrap:wrap;row-gap:4px;overflow:visible;white-space:normal}
+#ribbon .grp{display:inline-flex;align-items:center;gap:2px;padding:0 6px;border-right:1px solid #e1dfdd;flex:none}
+#ribbon .grp:first-child{padding-left:0}
+/* opened into several lines, a group is as wide as the window lets it be
+   and breaks its own line where it has to */
+#ribbon .row.wrap .grp{flex:0 1 auto;flex-wrap:wrap;min-width:0;row-gap:4px;border-right:0}
+#ribbon .about{color:#605e5c;font-size:.9em;padding:0 8px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;box-sizing:border-box;
+min-width:32px;height:32px;padding:0 6px;font:inherit;line-height:1;color:#1f1f1f;background:none;
+border:1px solid transparent;border-radius:4px;cursor:pointer;flex:none}
+.btn:active,.btn[aria-pressed=true],.btn[aria-expanded=true]{background:#cce8ea;border-color:#008c95}
+.btn:disabled{color:#a19f9d;background:none;border-color:transparent;cursor:default}
+.btn:focus-visible,#ribbon .tabs button:focus-visible,.sel:focus-visible{outline:2px solid #006d75;outline-offset:-2px}
+.btn.text{padding:0 10px}
+.btn b{font-weight:700}
+.btn .it{font-style:italic;font-family:Georgia,"Times New Roman",serif}
+.btn b,.btn .it,.btn u,.btn s,.btn .ca{font-size:16px}
+.btn sub,.btn sup{font-size:10px}
+/* a letter or an icon with a line in the colour it applies under it */
+.btn .ca{display:inline-flex;flex-direction:column;align-items:center;font-weight:600}
+.btn .ca .ic{width:17px;height:17px}
+.btn .bar{display:block;width:18px;height:4px;margin-top:1px;border-radius:1px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)}
+.split{display:inline-flex;flex:none}
+.split .btn{border-radius:4px 0 0 4px}
+.split .btn.drop{min-width:16px;width:16px;padding:0;border-radius:0 4px 4px 0}
+.sel{box-sizing:border-box;height:30px;font:inherit;color:#1f1f1f;background:#fff;border:1px solid #8a8886;
+border-radius:4px;padding:0 4px;flex:none}
+.sel.name{width:150px}
+.sel.size{width:62px}
+.sel.style{width:170px}
+#ribbon .more{position:sticky;right:0;margin-left:auto;background:#fff;box-shadow:-6px 0 6px #fff}
+#ribbon .more[aria-expanded=true]{background:#cce8ea}
+#ribbon .row.wrap .more{position:static;box-shadow:none}
+
+/* ---- a palette: the colours of one of the two colour buttons */
+.pal{position:fixed;z-index:20;box-sizing:border-box;width:232px;max-width:calc(100vw - 8px);padding:8px;
+display:grid;grid-template-columns:repeat(8,1fr);gap:4px;background:#fff;border:1px solid #c8c6c4;
+border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.2)}
+.pal button{height:23px;padding:0;border:1px solid rgba(0,0,0,.25);border-radius:3px;cursor:pointer}
+.pal button:hover,.pal button:focus-visible{outline:2px solid #006d75;outline-offset:1px}
+.pal button.none{grid-column:1/-1;height:28px;font:inherit;background:#fff;color:#1f1f1f}
+
+/* ---- the document */
+body.edit .ended{flex:none;margin:0;padding:.7em 1em;background:#fde7e9;color:#5c1418;border-bottom:1px solid #e8a3a8}
+/* It scrolls like any long page - wheel, bars, a finger - and the canvas
+   stays where it is (sticky) and is painted with the part of the document
+   that is behind it. #sheet has the size of the document, which is what
+   the bars measure. touch-action: a finger scrolls, and two taps are two
+   taps and not the browser's zoom. */
+body.edit main#paper{flex:1;min-height:0;overflow:auto;background:#e6e6e6;outline:none;position:relative;
+scrollbar-gutter:stable;touch-action:pan-x pan-y;cursor:text}
+/* in the middle of the window where it is narrower than that: the script
+   sets its left margin, to a whole pixel of the screen - half a pixel off
+   and every letter on the canvas would be painted blurred */
+#sheet{position:relative}
+#cv{position:sticky;top:0;left:0;display:block}
+/* the reading view: a text that is read and not edited - its text is
+   selected, so the pointer is the one for text. In the bar, Print is
+   drawn as Close is, and "Edit in browser" as in the PDF view (viewer.css),
+   next to it. */
+body.read main#paper{cursor:text}
+/* where the reading view puts the selected text for the browser to copy
+   it (editor.js, clipSelect): in the page, so that it can have the focus
+   for a moment, and out of sight */
+#clip{position:fixed;left:-10000px;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;resize:none}
+header .print{color:#006d75;text-decoration:none;border:1px solid #008c95;padding:2px 10px;border-radius:3px;
+white-space:nowrap;flex:none}
+header .print:hover{background:#e6f4f5}
+header .tools .edit{margin-left:0;flex:none}
+body.edit .wait{color:#605e5c}
+/* where text is typed: a field at the place of the cursor, there and not
+   seen. 16px: a smaller one makes a phone zoom into the page when it gets
+   the keyboard. */
+#keys{position:absolute;left:0;top:0;width:2px;height:20px;margin:0;padding:0;border:0;opacity:0;
+resize:none;overflow:hidden;white-space:pre;caret-color:transparent;outline:none;font-size:16px;
+pointer-events:none;background:transparent}
+
+/* ---- a spreadsheet (body data-kind="sheet", web/sheet.html) */
+/* the formula bar: the name box, "fx", the content of the cell */
+#fbar{flex:none;display:flex;align-items:center;gap:6px;padding:4px 8px;background:#fff;border-bottom:1px solid #d2d0ce}
+#fbar input{box-sizing:border-box;height:26px;font:inherit;font-size:13px;color:#1f1f1f;background:#fff;
+border:1px solid #c8c6c4;border-radius:2px;padding:0 6px;min-width:0}
+#fbar input:focus{outline:2px solid #006d75;outline-offset:-1px;border-color:#006d75}
+#fbar input[readonly]{background:#f3f2f1}
+#namebox{width:96px;flex:none}
+#fbar .fx{flex:none;color:#605e5c;font-style:italic;font-family:Georgia,"Times New Roman",serif;padding:0 2px}
+#fx{flex:1}
+/* the grid: the headers beside the document, which scrolls under them.
+   The width of the row headers is the script's: as wide as the row
+   numbers in sight need. */
+#grid{flex:1;min-height:0;display:grid;grid-template-columns:40px 1fr;grid-template-rows:20px 1fr}
+#corner{grid-row:1;grid-column:1;background:#f3f2f1;border-right:1px solid #c8c6c4;border-bottom:1px solid #c8c6c4;
+box-sizing:border-box;cursor:pointer}
+#colhdr{grid-row:1;grid-column:2;display:block;width:100%;height:20px;cursor:pointer}
+#rowhdr{grid-row:2;grid-column:1;display:block;width:100%;height:100%;min-height:0;cursor:pointer}
+body.edit[data-kind=sheet] main#paper{grid-row:2;grid-column:2;background:#fff;cursor:cell}
+/* the sheets' tabs, as in a workbook's window: the one shown white and
+   underlined in the colour of the brand; a row that scrolls sideways
+   where there are more than fit. While a tab is renamed it holds a field. */
+#bar .sheets{align-self:stretch;display:flex;min-width:0;flex:0 1 auto;margin-left:-4px;overflow-x:auto;overflow-y:hidden;
+scrollbar-width:none}
+#bar .sheets::-webkit-scrollbar{display:none}
+#bar .sheets button{flex:none;font:inherit;font-size:12px;color:#323130;background:none;border:0;
+border-bottom:2px solid transparent;padding:0 14px;max-width:14em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+cursor:pointer}
+#bar .sheets button[aria-selected=true]{background:#fff;color:#006d75;font-weight:600;border-bottom-color:#008c95}
+#bar .sheets button:focus-visible{outline:2px solid #006d75;outline-offset:-2px}
+#bar .sheets input{font:inherit;font-size:12px;width:10em;margin:2px 4px;padding:0 4px;border:1px solid #008c95;border-radius:2px}
+#bar .addsheet{margin-left:2px}
+/* a palette that is a menu: the tab's commands, the question before a
+   sheet is deleted */
+.pal.menu{display:flex;flex-direction:column;gap:2px;width:auto;min-width:160px;padding:4px}
+.pal.menu p{margin:4px 8px 6px;max-width:260px;font-size:13px;color:#323130}
+.pal.menu button{height:30px;padding:0 12px;text-align:left;font:inherit;font-size:13px;color:#1f1f1f;background:#fff;
+border:0;border-radius:3px}
+.pal.menu button:hover,.pal.menu button:focus-visible{outline:0;background:#e6f4f5}
+.pal.menu button:disabled{color:#a19f9d;background:#fff;cursor:default}
+.pal.menu button.danger{color:#a4262c}
+#bar #s-sum,#bar #s-count{overflow:hidden;text-overflow:ellipsis}
+/* number formats written as what they make */
+.btn .num{font-size:14px;font-weight:600}
+.btn .num.sigma{font-size:17px;font-weight:400}
+
+/* ---- the status bar */
+#bar{flex:none;display:flex;align-items:center;gap:18px;box-sizing:border-box;height:26px;padding:0 4px 0 12px;
+background:#f3f2f1;border-top:1px solid #d2d0ce;color:#323130;font-size:12px;white-space:nowrap;
+user-select:none;-webkit-user-select:none}
+#bar #s-words{overflow:hidden;text-overflow:ellipsis}
+#bar .zoom{margin-left:auto;display:inline-flex;align-items:center;flex:none}
+#bar .btn{min-width:24px;height:22px;padding:0 4px;font-size:12px}
+#bar #z-val{min-width:52px}
+
+/* ---- a presentation (web/slides.html, slides.js): the slides as small
+   pictures on the left, the slide shown fitted into the rest, the arrows
+   in the status bar. In the reading view, and in a meeting of Skype for
+   Business, whose browser is Internet Explorer 11's engine: what is here
+   is what that knows - flex boxes, no grid, no variables. [hidden] is
+   said again because a rule that gives an element a display would show
+   it all the same. */
+body.slides [hidden]{display:none!important}
+body.slides #deck{flex:1;min-height:0;display:flex;-ms-flex:1 1 0px}
+body.slides #thumbs{flex:none;width:190px;overflow-x:hidden;overflow-y:auto;position:relative;
+background:#f3f2f1;border-right:1px solid #d2d0ce;padding:10px 0 2px}
+body.slides #thumbs .thumb{display:block;position:relative;margin:0 0 10px 28px;padding:2px;background:none;
+border:2px solid transparent;border-radius:2px;cursor:pointer}
+body.slides #thumbs .thumb.on{border-color:#008c95}
+body.slides #thumbs .thumb:focus{outline:2px solid #006d75;outline-offset:1px}
+body.slides #thumbs .thumb .n{position:absolute;left:-24px;top:0;width:18px;text-align:right;
+font-size:12px;color:#605e5c}
+body.slides #thumbs .thumb.on .n{color:#006d75;font-weight:600}
+body.slides #thumbs canvas{display:block;background:#fff;box-shadow:0 0 0 1px #c8c6c4}
+/* the stage: the slide in the middle of it - placed by the script, to a
+   whole pixel; no scrolling, a slide is always all in sight */
+body.slides main#stage{flex:1;min-width:0;position:relative;overflow:hidden;background:#e6e6e6;outline:none;
+-ms-flex:1 1 0px}
+body.slides #slide{position:absolute;display:block;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+body.slides #stage .wait{margin:2em;text-align:center}
+body.slides .ended{flex:none;margin:0;padding:.7em 1em;background:#fde7e9;color:#5c1418;
+border-top:1px solid #e8a3a8}
+/* a meeting where the presentation could not be opened: the PDF */
+body.slides #pdf{position:absolute;left:0;top:0;width:100%;height:100%;border:0;background:#fff}
+body.slides #bar .nav{margin-left:auto;display:-ms-flexbox;display:flex;align-items:center;flex:none}
+body.slides #bar .btn{min-width:28px}
+body.slides #bar .btn.text{padding:0 10px}
+/* the slide show: the stage on the whole screen, or over the whole window
+   where the browser lets no page take the screen; black around the
+   slide, as PowerPoint has it */
+body.slides.show main#stage{position:fixed;left:0;top:0;right:0;bottom:0;z-index:30;background:#000;cursor:default}
+body.slides.show #slide{box-shadow:none}
+body.slides main#stage:-ms-fullscreen{background:#000;width:100%;height:100%}
+body.slides main#stage:fullscreen{background:#000}
+/* an attendee follows the presenter: nothing to click */
+body.attendee #bar .nav{display:none}
+
+/* ---- a pointer that can be over something without pressing it: what it is
+   over is shown. Not for a finger - there the last thing touched would
+   stay marked. */
+@media (hover:hover){
+#ribbon .tabs button:hover,.btn:hover,#ribbon .more:hover{background:#e6f4f5}
+.btn[aria-pressed=true]:hover,.btn[aria-expanded=true]:hover{background:#cce8ea}
+.btn:disabled:hover{background:none}
+}
+/* ---- narrow windows: a tablet held upright, a phone */
+@media (max-width:760px){
+header{gap:.5em;padding:0 .5em}
+header .tools{gap:.4em}
+#ribbon .tabs{padding:0 2px}
+#ribbon .row{padding:4px}
+#ribbon .grp{padding:0 4px}
+.sel.name{width:118px}
+.sel.style{width:132px}
+#bar{gap:10px;padding-left:8px}
+}
+@media (max-width:480px){
+#namebox{width:64px}
+#bar #s-count{display:none}
+header .logo{height:28px}
+header .tools #status{max-width:5.5em;font-size:.8em}
+header .tools button,header .close{padding:3px 8px}
+#bar #s-words{display:none}
+}
+/* ---- a finger instead of a mouse: larger things to hit */
+@media (pointer:coarse){
+.btn{min-width:40px;height:40px}
+.sel{height:38px}
+.split .btn.drop{min-width:22px;width:22px}
+#ribbon .tabs button{padding:9px 16px 7px}
+#ribbon .row{min-height:42px}
+.pal{width:280px}
+.pal button{height:30px}
+#bar{height:34px}
+#bar .btn{min-width:36px;height:30px}
+}

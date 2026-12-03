@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->
+<!-- lokworker.vcxproj - lokworker.exe, converts one document with LibreOfficeKit (started sandboxed by wopisvc) -->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{3A981317-02FA-5BA5-8E86-E3081C4B1B55}</ProjectGuid>
+    <RootNamespace>lokworker</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>ClangCL</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <UseDebugLibraries>true</UseDebugLibraries>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+    <Import Project="common.props" />
+  </ImportGroup>
+  <ItemDefinitionGroup>
+    <Link>
+      <AdditionalDependencies>bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <!--
+        The stack LibreOffice gives the main thread of its own program
+        (desktop/Executable_soffice_bin.mk: /STACK:10000000). In the worker
+        LibreOffice's main thread is one it creates itself, with the size
+        this program's header names - and that thread is where documents are
+        loaded and converted (lokworker.c, "where the calls into LibreOffice
+        are made"). With the linker's default of 1 MB a document that needs
+        deep recursion would end the worker where LibreOffice itself has
+        room. Address space, not memory: pages are used as the stack grows.
+      -->
+      <StackReserveSize>10000000</StackReserveSize>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\src\worker\lokworker.c" />
+    <ClCompile Include="..\src\common\buf.c" />
+    <ClCompile Include="..\src\common\text.c" />
+    <ClCompile Include="..\src\common\wframe.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\src\worker\lok_abi.h" />
+    <ClInclude Include="..\src\worker\pe_names.h" />
+    <ClInclude Include="..\src\worker\loop_call.h" />
+    <ClInclude Include="..\src\common\wframe.h" />
+    <ClInclude Include="..\src\common\buf.h" />
+    <ClInclude Include="..\src\common\text.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="..\src\worker\lokworker.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="wopicore.vcxproj">
+      <Project>{415F8C38-4D05-508C-8CFD-C55314BE1E9D}</Project>
+    </ProjectReference>
+    <ProjectReference Include="vmsrt_core.vcxproj">
+      <Project>{A12127F4-0F9D-5658-B8A5-40C80502D46A}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <ItemDefinitionGroup>
+    <PostBuildEvent>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(SolutionDir)tools\check-syms.ps1" -Nm "$(LLVMInstallDir)\bin\llvm-nm.exe" -Path "$(IntDir)."</Command>
+      <Message>check-syms: no C library memory/string functions in the objects of $(ProjectName)</Message>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

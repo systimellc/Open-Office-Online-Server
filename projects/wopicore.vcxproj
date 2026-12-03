@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->
+<!-- wopicore.vcxproj - the portable WOPI server core (also built and tested on Linux, see test/) -->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{415F8C38-4D05-508C-8CFD-C55314BE1E9D}</ProjectGuid>
+    <RootNamespace>wopicore</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <PlatformToolset>ClangCL</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <UseDebugLibraries>true</UseDebugLibraries>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+    <Import Project="common.props" />
+  </ImportGroup>
+  <ItemGroup>
+    <ClCompile Include="..\src\common\app.c" />
+    <ClCompile Include="..\src\common\buf.c" />
+    <ClCompile Include="..\src\common\config.c" />
+    <ClCompile Include="..\src\common\cluster.c" />
+    <ClCompile Include="..\src\common\discovery.c" />
+    <ClCompile Include="..\src\common\dsc.c" />
+    <ClCompile Include="..\src\common\font.c" />
+    <ClCompile Include="..\src\common\json.c" />
+    <ClCompile Include="..\src\common\lo_profile.c" />
+    <ClCompile Include="..\src\common\proof.c" />
+    <ClCompile Include="..\src\common\session.c" />
+    <ClCompile Include="..\src\common\text.c" />
+    <ClCompile Include="..\src\common\tile.c" />
+    <ClCompile Include="..\src\common\url.c" />
+    <ClCompile Include="..\src\common\viewer.c" />
+    <ClCompile Include="..\src\common\wopi.c" />
+    <ClCompile Include="..\src\common\wframe.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\src\common\app.h" />
+    <ClInclude Include="..\src\common\buf.h" />
+    <ClInclude Include="..\src\common\brand_assets.h" />
+    <ClInclude Include="..\src\common\config.h" />
+    <ClInclude Include="..\src\common\cluster.h" />
+    <ClInclude Include="..\src\common\discovery.h" />
+    <ClInclude Include="..\src\common\dsc.h" />
+    <ClInclude Include="..\src\common\font.h" />
+    <ClInclude Include="..\src\common\json.h" />
+    <ClInclude Include="..\src\common\lo_profile.h" />
+    <ClInclude Include="..\src\common\plat.h" />
+    <ClInclude Include="..\src\common\proof.h" />
+    <ClInclude Include="..\src\common\selftest_docs.h" />
+    <ClInclude Include="..\src\common\session.h" />
+    <ClInclude Include="..\src\common\text.h" />
+    <ClInclude Include="..\src\common\tile.h" />
+    <ClInclude Include="..\src\common\url.h" />
+    <ClInclude Include="..\src\common\viewer.h" />
+    <ClInclude Include="..\src\common\web_assets.h" />
+    <ClInclude Include="..\src\common\version.h" />
+    <ClInclude Include="..\src\common\wopi.h" />
+    <ClInclude Include="..\src\common\wframe.h" />
+  </ItemGroup>
+  <ItemDefinitionGroup>
+    <PostBuildEvent>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(SolutionDir)tools\check-syms.ps1" -Nm "$(LLVMInstallDir)\bin\llvm-nm.exe" -Path "$(TargetPath)"</Command>
+      <Message>check-syms: no C library memory/string functions in $(TargetFileName)</Message>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

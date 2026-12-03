@@ -1,0 +1,2562 @@
+# Open Office Online Server 0.30.0 – C on vmsrt, Windows service, LibreOffice back end
+
+A WOPI server (the protocol of Office Online Server) for SharePoint Server,
+Exchange Server and other WOPI hosts, written in C on the vmsrt runtime and
+running as a Windows service. Documents are rendered by LibreOffice.
+
+It covers the service, the installer, document **viewing**, in-browser
+**editing** with concurrent **co-authoring** - since 0.30 with a ribbon, on
+a desk, a tablet or a phone ([Editing in the browser](#editing-in-the-browser)) -,
+a server-**farm** edit lock,
+PowerPoint **broadcast** for Skype for Business, and the font extension. The
+Linux-testable paths are verified here; the Windows-only and live-LibreOffice
+behaviour is compile- and mock-verified and still has to be run on Windows
+(see [Status](#status)).
+
+| | |
+|---|---|
+| Hosts | SharePoint Server (view, embedview), Exchange Server (attachment preview) |
+| Start page | **Open Office Online Server**: links and embed code for documents on web servers and file shares (Online Viewers, off by default) |
+| Formats | doc docm docx dot dotm dotx odt rtf · ods xls xlsb xlsm xlsx · odp pot potm potx pps ppsm ppsx ppt pptm pptx · pdf |
+| Platform | Windows Server 2016 or later / Windows 10 or later, x64 |
+| Build | Visual Studio 2022 or 2026, ClangCL toolset, Visual Studio Installer Projects |
+| Licence | LGPL-2.1-or-later, Copyright (C) Bruli, 2026 |
+
+## Contents
+
+```
+WopiServer.sln                 solution: 4 C projects + the setup project
+azure-pipelines.yml            build pipeline for Azure DevOps Server (see "Build pipeline")
+projects\                      vmsrt_core, wopicore, wopisvc, lokworker (.vcxproj), common.props
+installer\WopiServerSetup.vdproj   Visual Studio Installer Project -> WopiServerSetup.msi
+installer\systime.ico, banner.bmp  the product icon and the banner of the setup dialogs (Pantone 321 C, #008C95)
+vmsrt\                         vmsrt 0.4.0 (the Windows port), used unchanged
+src\common\                    portable server core (also built and tested on Linux)
+src\win\                       Windows layer: service, HTTP.sys, WinHTTP, CNG, sandbox, setup
+src\worker\                    lokworker: one LibreOfficeKit conversion per process, or one document that is edited
+web\                           the page of the editor: editor.html, sheet.html, reader.html, editor.css, editor.js
+tools\check-syms.ps1           post-build check (see "Strings and memory")
+tools\Set-BuildVersion.ps1     gives a build version numbers of its own (see "Version numbers")
+tools\Test-BuildStamp.ps1      setup project, before it builds: no package from a tree without such numbers
+tools\mkarchive.py             makes a source archive that has them already
+tools\mk_selftest_docs.py      makes the workbook and the presentation of the self-test, as a header (src\common\selftest_docs.h)
+tools\mk_web_assets.py         writes the files of web\ into the program, as a header (src\common\web_assets.h)
+tools\Test-SetupPackage.ps1    build pipeline: shows and checks what the built package does on an upgrade
+tools\Sign-WopiFiles.ps1      signs the programs and the package, with a timestamp (see "Code signing")
+tools\Install-WopiBuildPrereqs.ps1   prepares the build agent (Visual Studio, Clang tools, Installer Projects)
+test\                          Linux test build, unit and end-to-end tests, fuzz targets, wincheck.sh
+docs\HOSTS.md                  connecting SharePoint, Exchange, Skype for Business
+docs\SECURITY.md               the security model in detail
+```
+
+## Strings and memory
+
+Every string is a VMS descriptor (`struct dsc$descriptor`, from vmsrt's
+`descrip.h`) handled with the STR$ routines, called directly
+(`str$copy_dx`, `str$concat`, `str$position`, `str$compare_eql` …), and
+every status is checked with `$VMS_STATUS_SUCCESS` wherever it changes
+what the server does:
+
+- constants are `static const $DESCRIPTOR(name, "text")` - at the top of a
+  file when several functions use them, inside the function otherwise;
+- strings the server builds are class D (`$DESCRIPTOR_D(name)`), allocated
+  by STR$ in its own zone, where every block carries guard words that STR$
+  checks before it reads, writes or frees the string;
+- values from requests are class S views (`dsc_view`, `dsc_part`) into the
+  request buffer; a view is only ever a source, never a STR$ destination.
+
+Windows names and text are UTF-16 and NUL-terminated, as the Win32 API
+wants them, and they too live in descriptors: constants are
+`static const DESCRIPTOR_W(name, L"text")` (the length includes the NUL),
+converted text and API output buffers are class D descriptors allocated by
+STR$ (`dsc_to_w`, `dsc_get_w`), so they get the same guard checks. The
+server works in UTF-8 and converts at the API call; `W(d)` passes such a
+descriptor to a Win32 function. The conventions are written out in
+`src/common/dsc.h` and `src/win/winutil.h`.
+
+Every copy goes through `LIB$MOVC5` (directly, inside STR$, or via
+`mem_move` for data longer than a descriptor). Memory comes from vmsrt
+zones only: each request thread has its own zone, which is reset after
+every request.
+
+No C library memory or string function is used: no `memcpy`, `memset`,
+`strlen`, `malloc` … in `src\` or `vmsrt\`. Compilers turn byte loops back
+into such calls (GCC does it at -O2 for a `strlen`-style loop, clang for a
+fill loop), so all code is compiled with `-fno-builtin`, and
+`tools\check-syms.ps1` runs after every build and fails it if any object
+refers to one of those functions.
+
+What the server code still takes from the C runtime is the program start-up
+only; it formats numbers, time stamps and IP addresses itself. vmsrt uses
+`snprintf`/`fprintf` for its zone diagnostics and `getenv` for one setting.
+
+Since 0.30.550 the tests check this the other way round: not "none of
+these names", but "nothing of the C library except what is listed, with
+the reason". `test/check_calls.py` takes every function the C library
+exports (Linux) or declares in its headers (Windows, `test/wincheck.sh`)
+and fails for each one the product's objects call, at -O2 and -O0. What
+remains is a handful of system calls - `open`, `read`, `write`, `close`,
+`access`, the clock, a mutex, `dlopen` for LibreOffice and `_exit` in the
+worker on Linux; `_exit` and the compiler's `__try` handler on Windows.
+
+Memory that is not the program's has its owner named where it is
+received, and goes back the owner's way: strings LibreOfficeKit returns
+(its `freeError`), and what a Windows API allocates for its caller
+(`LocalFree` after `ConvertStringSecurityDescriptorToSecurityDescriptorW`
+and `ConvertSidToStringSidW`, `CoTaskMemFree` after `SHGetKnownFolderPath`,
+`FreeAddrInfoW`, `SysFreeString` for the firewall's BSTRs). Where an API
+can write into the caller's memory instead, it does. The list, and why one
+allocator, is in `src/common/dsc.h` ("Memory").
+
+## Building
+
+Visual Studio 2022 or 2026 with:
+
+- workload **Desktop development with C++**,
+- components **C++ Clang Compiler for Windows** and **MSBuild support for
+  LLVM (clang-cl) toolset**,
+- extension **Microsoft Visual Studio Installer Projects 2022** (also loads
+  in Visual Studio 2026).
+
+Open `WopiServer.sln`, choose **Release | x64**, build the solution. (From
+a Git checkout, give the tree its version numbers first - see
+[Version numbers](#version-numbers); a source archive has them.) The
+result:
+
+```
+bin\x64\Release\wopisvc.exe, lokworker.exe
+installer\Release\WopiServerSetup.msi
+```
+
+On a machine that has the code-signing certificate all three are signed
+and timestamped by the build itself; on any other the build says that it
+did not sign, and goes on (see [Code signing](#code-signing)).
+
+The build log should be free of warnings. Two things keep it that way,
+and the log itself shows that they are in effect:
+
+- **The linker is Microsoft's `link.exe`**, not the `lld-link` the ClangCL
+  toolset would take: `lld-link` prints several hundred warnings per
+  program about the debug records of Microsoft's C runtime, and has no
+  option to leave them out. The log says `wopisvc: linking with link.exe,
+  /DEPENDENTLOADFLAG:0x800` (and the same for `lokworker`). The flag
+  makes Windows look for the DLLs the programs import in System32 only -
+  never next to the programs, where it otherwise looks first. To link
+  with `lld-link` as the first builds did, set the environment variable
+  `WopiLinker` to `lld` before Visual Studio is started (or
+  `/p:WopiLinker=lld`); the flag is then left out, because older versions
+  of `lld-link` do not know it. `projects\common.props` has the details.
+- **The package holds five files** - the two programs, the icon, the
+  banner of the dialogs and the licence - and the log names exactly these
+  as `Packaging file ...`. Visual Studio looks at what the programs
+  import and adds the DLLs it finds on the build machine to the package as
+  "detected dependencies"; the setup project excludes them one by one. A
+  line like `WARNING: 'x.dll' should be excluded because its source file
+  ... is under Windows System File Protection` means that a new one has
+  turned up and **is being packaged**: in Solution Explorer open *Detected
+  Dependencies* of the setup project, right-click the DLL, *Exclude*, and
+  save. (`check_projects.py` asks for the same as soon as an import
+  library is added to a project.) A DLL of Windows next to the programs
+  is a copy from the build machine that no Windows update ever replaces.
+
+The setup project is built with the Release configuration only (Debug builds
+stay fast). Setup projects are built by Visual Studio itself, not by
+MSBuild; on the command line use `devenv WopiServer.sln /Build "Release|x64"`.
+If that reports "An error occurred while validating", run
+`DisableOutOfProcBuild.exe` once from
+`Common7\IDE\CommonExtensions\Microsoft\VSI\DisableOutOfProcBuild` of the
+Visual Studio installation.
+
+### Version numbers
+
+Windows Installer decides by numbers, not by content, whether a package
+replaces what is installed (`src/common/version.h` has the rules): a
+package with the ProductCode of the installed product is not installed
+over it, a deployment tool that detects the product by its ProductCode
+reports such a package as installed without running it, and a program is
+only replaced by one with a higher file version. Every build that is
+installed anywhere therefore needs numbers of its own - a version
+`<major>.<minor>.<build>` that is higher than that of every build before
+it, and a new ProductCode.
+
+A Git checkout does not have them. It carries the developer values:
+version 0.30.0, commit `dev`, one ProductCode. They come from one of three
+places:
+
+| Built from | Numbers | Build number |
+| --- | --- | --- |
+| a source archive (`tools/mkarchive.py`) | in the archive already | ten times the number of commits, below 20000 |
+| the build pipeline | `tools\Set-BuildVersion.ps1 -Build <counter> -Commit <hash>`, before it compiles | a `counter()` variable that starts at 20000 |
+| a checkout, or a tree that is built again after a change | `tools\Set-BuildVersion.ps1`, by hand | one more than the tree has |
+
+- **A source archive** is the tree with its numbers in it: unpack, open
+  the solution, build. The same commit always gives the same archive and
+  the same numbers; a later commit gives higher ones.
+- **By hand**, in the directory of the solution:
+
+  ```
+  powershell -NoProfile -ExecutionPolicy Bypass -File tools\Set-BuildVersion.ps1
+  ```
+
+  If Visual Studio has the solution open, it notices that the setup
+  project changed and asks whether to load it again: answer yes, or the
+  package keeps the numbers it had. Do this again whenever a tree that
+  has been built and installed is changed and built once more - the two
+  builds must not share their numbers.
+- **The pipeline's** packages are newer than every package built from an
+  archive (its counter starts above their numbers) and replace them; a
+  server that has a pipeline build is not taken back to an archive build
+  by accident, because Windows Installer refuses the lower number.
+
+The script writes the version and the commit into `version.h` (the file
+versions of the programs, the User-Agent, what the server reports about
+itself) and gives the setup project the same version, a new ProductCode,
+which it prints, and a new PackageCode. The stamped files are for
+building, not for committing. To raise major or minor, edit `version.h`
+and `ProductVersion` in the setup project.
+
+**The setup project does not build from a tree with the developer
+values.** Before it packages, it runs `tools\Test-BuildStamp.ps1`, which
+ends the build with an explanation if the build number is 0, or if
+`version.h` and the setup project name different versions. This is there
+because the mistake makes no noise: such a package builds, "installs"
+and is reported as installed, and the server goes on running the build it
+had - which is how a server came to run a fault for a day after it had
+been repaired. A developer package for a machine on which nothing is
+installed can still be built: set the environment variable
+`WOPI_DEV_PACKAGE` to `1` before Visual Studio is started.
+
+After the setup project has been built,
+`tools\Test-SetupPackage.ps1 -Path <msi> -ExpectVersion <version> -ExpectProductCode <code>`
+reads the package: it fails if the package does not carry the stamped
+numbers or installs a file that is not the product's, and prints the files
+and the values Visual Studio writes on its own - which installed versions
+the package replaces, and at which point of the installation.
+
+### Code signing
+
+A Release build signs what it produces: `wopisvc.exe` and `lokworker.exe`
+when their projects have been built (target `WopiSign` in
+`projects\common.props`), and `WopiServerSetup.msi` when the setup project
+has been built (its PostBuildEvent) - by then the package contains the
+signed programs. All three go through `tools\Sign-WopiFiles.ps1`, which
+runs `signtool` with SHA-256 and a timestamp and then looks at the file
+itself: the step succeeds only if the file carries the signature of the
+certificate and a timestamp.
+
+- **The certificate** is named by its SHA-1 hash, `$DefaultThumbprint` at
+  the top of the script (`A790CA74...`). It is looked for, with its private
+  key, in the personal certificate store of the account that builds, then
+  in that of the computer. A renewed certificate has a new hash; that line
+  is the one to change.
+- **The timestamp** comes from an RFC 3161 server: the first of
+  `$DefaultTimestampUrls` that answers (DigiCert's, then Sectigo's). There
+  is no switch for signing without one - an untimestamped signature stops
+  counting on the day the certificate expires - so the machine that builds
+  needs HTTP access to a timestamp server, the one address a build needs.
+  `signtool` asks the server directly; it does not use the proxy that is
+  configured for the user.
+- **Whether it signs** is decided by the environment variable `WOPI_SIGN`:
+  `required` (the build fails if a file cannot be signed and timestamped),
+  `auto` (sign if the certificate is on the machine, otherwise warn and go
+  on) or `off`. Without the variable a Release build is `auto` and a Debug
+  build `off`, so the solution still builds on a machine that does not
+  have the certificate. The pipeline sets `required`.
+- `WOPI_SIGN_THUMBPRINT` and `WOPI_SIGN_TIMESTAMP` (several servers
+  separated by `;`) replace the certificate and the servers for one
+  machine or one pipeline; `WOPI_SIGNTOOL` names `signtool.exe` where it is
+  not found by itself (it comes with the Windows SDK of the C++ workload).
+
+A file that already carries the signature and its timestamp is left alone:
+building again without changes signs nothing a second time. To check
+files by hand:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\Sign-WopiFiles.ps1 -Verify -Path bin\x64\Release\wopisvc.exe
+```
+
+With `-Package <msi>` the package is unpacked (an administrative
+installation into a temporary directory) and the programs inside it are
+checked as well. A certificate whose key lives on a token or in an HSM
+works the same way, as long as its software lets the building account use
+the key without a prompt; a service cannot answer one.
+
+### Build pipeline
+
+`azure-pipelines.yml` is the pipeline for Azure DevOps Server
+(on-premises, 2019 or later, Git repository) with one self-hosted Windows
+agent: stamp the version, build and sign the programs, build and sign the
+package, check the package and the signatures, publish the three files
+with a `build-info.txt` that names the version, the commit and the new
+ProductCode. A run in which a file cannot be signed or timestamped fails
+and publishes nothing.
+
+1. Prepare the agent machine with `tools\Install-WopiBuildPrereqs.ps1`
+   (from an offline Visual Studio layout; its description says how to make
+   one, how to register the agent, and what signing needs: the certificate
+   with its key for the build account, and HTTP access to a timestamp
+   server). Run the agent service under an ordinary build account.
+2. In Azure DevOps Server: *Pipelines*, *New pipeline*, *Azure Repos Git*,
+   the repository, *Existing Azure Pipelines YAML file*,
+   `/azure-pipelines.yml`. Set the pool name in the file to the pool the
+   agent is in.
+
+The pipeline uses no `VSBuild` or `MSBuild` task and demands no
+`visualstudio` capability: those know only the Visual Studio versions the
+server knew when it was last patched. Its steps are scripts that find
+Visual Studio with `vswhere`. Before the package is built it runs
+`DisableOutOfProcBuild.exe` as the agent's account - the setting the
+"error occurred while validating" note above is about.
+
+## Installing
+
+Prerequisites on the server:
+
+1. **LibreOffice** (64-bit, installed for all users, in a directory every
+   local user may read - the default). The service finds it through
+   LibreOffice's own registry entry; `LibreOfficeProgramDir` overrides
+   that. No Java runtime: conversions need none, and whether LibreOffice
+   starts one is not a setting the server can pin down.
+2. A DNS name under which hosts and browsers reach the server, e.g.
+   `oos.contoso.com`. If none is given, setup takes the computer's own.
+3. For production, a **TLS certificate** for that name in *Local Computer \
+   Personal* (`LocalMachine\My`), with its private key, from an authority
+   the hosts and the browsers trust. If none is given, setup makes a
+   self-signed one ([below](#the-self-signed-certificate)).
+
+Run `WopiServerSetup.msi`. Its two configuration dialogs ask for five
+values, and each of them may stay empty. Each is an option of the package
+with a name of its own, for an installation without dialogs:
+
+| Field | Option | Example | Left empty at a first installation |
+|---|---|---|---|
+| External URL - what WOPI hosts and browsers use | `EXTERNALURL` | `https://oos.contoso.com` | `https://` and the computer's full DNS name |
+| Allowed WOPI host domains - each entry allows the domain and its subdomains | `ALLOWEDHOSTS` | `contoso.com;fabrikam.net` | the computer's DNS domain (its own name, if it is in none) |
+| TLS certificate thumbprint - blanks allowed, as copied from the certificate dialog | `CERTHASH` | `a909502dd82ae41433e6f83886b00d4277a32a7b` | a self-signed certificate is made |
+| HTTPS port - shared with IIS if both run on the machine | `PORT` | `443` | 443 |
+| Editing in the browser - `1` switches it on, `0` off ([`EnableEditing`](#configuration)) | `EDITING` | `1` | off |
+
+Two more options have no field in a dialog, for an installation that is
+deployed without one (Configuration Manager, a script):
+
+| Setting | Option | Example | Left empty |
+|---|---|---|---|
+| Hosts the [Online Viewers](#start-page-and-online-viewers) may open documents from ([`OnlineViewerHosts`](#configuration)); `none` turns them off | `ONLINEVIEWERHOSTS` | `contoso.com;fileserver01` | what is set stays; at a first installation the Online Viewers are off |
+| Online Viewers may fetch by `http://` too ([`OnlineViewersAllowHttp`](#configuration)) - `1` or `0` | `ONLINEVIEWERHTTP` | `1` | what is set stays; off at a first installation |
+
+The start page says "Opening documents by their address is turned off on
+this server" while `OnlineViewerHosts` is empty: after a first
+installation (also one after `wopisvc uninstall --purge`, which removes
+the configuration) until a host is given. An update, and an uninstall
+without `--purge`, keep it.
+
+Unattended, `msiexec /i WopiServerSetup.msi /qn` is enough: it ends with a
+server that runs, on those defaults, and
+`%ProgramData%\Systime\Open Office Online Server\install.log` says which
+values it chose. With values of your own:
+
+```
+msiexec /i WopiServerSetup.msi EXTERNALURL=https://oos.contoso.com ALLOWEDHOSTS=contoso.com CERTHASH=<thumbprint> PORT=443 EDITING=1 ONLINEVIEWERHOSTS=contoso.com /qn
+```
+
+A value that is given always wins; a later installation keeps what is set
+where a field is empty. Up to 0.2 the first four options had the names
+Visual Studio gives the fields of a dialog - `EDITA1` (the URL), `EDITA2`
+(the hosts), `EDITA3` (the thumbprint), `EDITA4` (the port). A command
+line that still uses them is understood; where both names of an option
+are given, the new one counts.
+
+The installer (custom action `wopisvc install`, running as SYSTEM) sets up
+the service `OpenOfficeOnlineServer` under the virtual account `NT SERVICE\OpenOfficeOnlineServer`,
+the URL reservations, the certificate binding (an SNI binding for the
+External URL's host name - what `netsh http add sslcert hostnameport=...`
+makes, and `netsh http show sslcert` shows), firewall rules, the Event Log
+source, the data directory and the proof keys, then starts the service. Every step is
+written to `%ProgramData%\Systime\Open Office Online Server\install.log`.
+
+Check it: open `https://oos.contoso.com/hosting/discovery` in a browser,
+and run
+
+```
+"C:\Program Files\Systime\Open Office Online Server\wopisvc.exe" status
+"C:\Program Files\Systime\Open Office Online Server\wopisvc.exe" selftest
+```
+
+`status` prints the build, the state of the service, the configuration and
+the certificate: its thumbprint, its last day, and whether setup made it.
+`selftest` has the running service convert its built-in documents inside
+its sandbox and check that the worker's network block is in effect - see
+[When something does not work](#when-something-does-not-work).
+
+If hosts inside the network reach the server under another name than
+browsers do, give that name too: `wopisvc install
+--internal-url=https://oos.corp.contoso.com` sets `InternalUrl` and binds
+the certificate for that name as well (the certificate has to carry both
+names); `--internal-url=none` removes it again.
+
+Then connect the hosts: [docs/HOSTS.md](docs/HOSTS.md).
+
+**Uninstall** removes the service, the reservations, the binding and the
+firewall rules, and keeps what the other computers have been told about:
+the configuration, the proof keys - the hosts hold their public half - and
+a certificate setup made, though not that certificate's entry among the
+trusted roots, which a later `install` puts back. An installation that
+follows goes on where this one stopped.
+`wopisvc uninstall --purge` (before the package is removed) removes the
+configuration, the proof keys and the certificate too.
+
+### The self-signed certificate
+
+Where no certificate is named and none is configured, `install` makes one,
+so that the server answers on https at once:
+
+- RSA 4096, signed with SHA-256, valid for two years. The subject is
+  `CN=<the computer's full DNS name>`; the subject alternative names are
+  that name and the host names of `ExternalUrl` and `InternalUrl`. (A
+  computer name that is no valid host name - other letters than ASCII
+  ones - is left out; the subject is then the host name of `ExternalUrl`.)
+  The certificate identifies a server and nothing else: it says of itself
+  that it is no certification authority.
+- Its key is a machine key of the Microsoft Software Key Storage Provider
+  and cannot be exported. SYSTEM and Administrators have full access to it,
+  the service account `NT SERVICE\OpenOfficeOnlineServer` may use it.
+- The certificate is in *Local Computer \ Personal* and - so that this
+  computer trusts it - in *Local Computer \ Trusted Root Certification
+  Authorities*, both with the friendly name *Open Office Online Server
+  (self-signed)*.
+- It is bound for the server's names like a certificate that was named.
+
+**Every other computer that connects has to trust this certificate too:**
+the WOPI hosts and the browsers of the users. Setup cannot reach them.
+`wopisvc status` prints the thumbprint; with it, export the certificate
+(without its key) on the server and import it on the others, or hand it out
+by Group Policy (*Computer Configuration > Policies > Windows Settings >
+Security Settings > Public Key Policies > Trusted Root Certification
+Authorities*):
+
+```powershell
+Export-Certificate -Cert Cert:\LocalMachine\My\<thumbprint> -FilePath oos.cer
+Import-Certificate -FilePath oos.cer -CertStoreLocation Cert:\LocalMachine\Root   # on the other computer
+```
+
+SharePoint has a list of trusted roots of its own:
+[docs/HOSTS.md](docs/HOSTS.md).
+
+What setup does with this certificate later:
+
+- `install` run again (a repair, an upgrade) keeps it. When it is gone or
+  ends within 30 days, `install` makes a new one - the other computers then
+  need the new one. Nothing renews it while the server just runs: `status`
+  shows the last day.
+- `wopisvc install --cert=<thumbprint>` puts a certificate of yours in its
+  place. Once that one is bound, setup removes its own: the certificate,
+  the key and the entry among the trusted roots. Setup never replaces or
+  removes a certificate it did not make.
+- Setup makes no certificate where one is bound already for the port or
+  for the server's name - by hand with netsh, or by another program such as
+  IIS. That binding stays as it is, and `install.log` says so.
+
+### Upgrading
+
+Install the package of a later build over the installed one. From a
+command prompt, or as the installation program of a deployment tool:
+
+```
+cmd /c "net stop OpenOfficeOnlineServer & msiexec /i WopiServerSetup.msi /qn /l*v %TEMP%\oos-upgrade.log"
+```
+
+The exit code is that of msiexec. A field that is left empty keeps its
+setting - in an unattended upgrade that is every option that is not
+named on the command line. The configuration, the proof keys, the
+certificate and its binding stay as they are (a certificate setup made
+itself is replaced when it ends within 30 days, see
+[The self-signed certificate](#the-self-signed-certificate)).
+
+- **The package must come from a build with its own version numbers**
+  ([Version numbers](#version-numbers)) - a source archive and a pipeline
+  build have them, and the setup project does not build without. Windows
+  Installer refuses a rebuilt package that has the numbers of the
+  installed one (error 1638), and a deployment tool that detects the
+  product by its ProductCode reports it as installed without running it.
+  Because every build is a new product to Windows Installer, the detection
+  rule in Endpoint Configuration Manager changes with each build: the new
+  ProductCode is printed where the numbers are made (`mkarchive.py`,
+  `Set-BuildVersion.ps1`), and it is the `ProductCode` line of the setup
+  project; or detect by the file version of `wopisvc.exe`, which is the
+  version with a `.0` at its end.
+- **What happens.** Windows Installer replaces the two programs (their file
+  versions are higher), runs `wopisvc install`, which registers everything
+  again and leaves alone what is already there, removes the entry of the
+  old version - its uninstall action is skipped during an upgrade - and
+  starts the service.
+- **Five files disappear** from the program folder with the first upgrade
+  to this version: `bcrypt.dll`, `ncrypt.dll`, `crypt32.dll`, `winhttp.dll`
+  and `httpapi.dll`. The first packages (0.2.390 was installed that way)
+  carried these DLLs of Windows as copies from the build machine, and
+  Windows looks next to a program before it looks in System32 for most
+  DLLs: the copies were what ran. The package no longer contains them,
+  Windows Installer removes them together with the old version's entry,
+  and the programs no longer look in their own folder for what they
+  import (see [Building](#building)). Afterwards the folder holds
+  `wopisvc.exe`, `lokworker.exe`, `systime.ico`, `banner.bmp` and
+  `COPYING.LESSER.txt`. If one of the five is still there, a program of
+  the old version was running during the upgrade and kept it open:
+  msiexec then ended with 3010, and the file goes when the computer is
+  restarted.
+- **Why stop the service first.** A running program cannot be replaced. In
+  an unattended installation Windows Installer stops the service itself
+  (through the Restart Manager); stopping it beforehand does not depend on
+  that. If a program was still in use, msiexec ends with 3010: the new
+  files are put in place at the next restart, and until then the old build
+  runs.
+- **Check it.** "Installed", as a deployment tool reports it, means that
+  its detection rule matched - not that this package ran. The server says
+  which build it is: the footer of the start page (version),
+  `wopisvc status`, the start message in the *Application* event log and
+  in `wopiserver.log`, and the first line of each run in `install.log`
+  (version and commit). *Programs and Features* shows one entry, with the
+  new version. Should the service ever end with an *Application Error*,
+  that entry too names the version of the `wopisvc.exe` that ran.
+
+A package with a lower version than the installed one is refused. To go
+back, uninstall first: the configuration and the proof keys stay.
+
+**After an upgrade, read the self-test.** Every start is followed by one
+entry in the *Application* event log: `self-test passed: inside the
+sandbox LibreOffice converted the test document in ... ms, the test
+spreadsheet in ... ms, the test Excel workbook in ... ms and the test
+PowerPoint presentation in ... ms`, or an error that says what failed.
+Two things can make themselves felt:
+
+- **The sandbox of the worker.** Version 0.2.390 was the first to run on
+  a server (Windows Server 2025), and there the worker did not start
+  whenever two of the three `Sandbox...` restrictions were on: every
+  document failed with `worker exit code 0xc0000142`. From the version
+  after it, the worker is started without a console and may use the
+  window station and desktop of the service (`docs/SECURITY.md` says why
+  these two); at start the log says `the workers' window station and
+  desktop are prepared: ...`. If `Sandbox...` values were set to 0 to get
+  by, delete them (or set them to 1) and restart the service: with them at
+  0 the self-test passes without testing anything of this, and says so
+  (`Not tested, because set to 0: ...`).
+
+  The self-test now tries the restrictions one at a time, and two at a
+  time where that is still open. Should it fail, the entry reads like this:
+
+  ```
+  self-test FAILED: LibreOffice did not convert the test document: <reason>. It does convert it with all Sandbox... values set to 0. One restriction at a time: SandboxRestrictedSids - fails: <reason>; SandboxMitigations - converts; SandboxLowIntegrity - converts. Two at a time: SandboxMitigations + SandboxLowIntegrity - converts. So it runs with SandboxMitigations + SandboxLowIntegrity left on and SandboxRestrictedSids set to 0.
+  ```
+
+  Do what its last sentence says, restart the service, and report the
+  whole entry - the reasons in it are what a fix is made from.
+- A WOPISrc must have the form of a WOPI file address
+  (`.../wopi.../files/<id>`), which SharePoint, Exchange and Skype for
+  Business all use. A host with another form is refused with *Bad request*;
+  the log line says `rejected WOPISrc`.
+
+Discovery lists two more actions than the first builds did
+(`interactivepreview`, `mobileView`). SharePoint reads discovery when the
+binding is made: to use them, remove the binding and make it again
+([docs/HOSTS.md](docs/HOSTS.md)).
+
+## Configuration
+
+`HKLM\SOFTWARE\Systime\Open Office Online Server` – read at service start:
+
+| Value | Type | Default | |
+|---|---|---|---|
+| `ExternalUrl` | SZ | – | required; origin only, https. A first `install` that is given none sets `https://<the computer's DNS name>` |
+| `InternalUrl` | SZ | ExternalUrl | for the `internal-https` net zone; set with `install --internal-url=`, which also binds the certificate for it |
+| `AllowedHosts` | SZ | – | required; `;` `,` or blank separated. A first `install` that is given none sets the computer's DNS domain |
+| `OnlineViewerHosts` | SZ | empty (off) | where Online Viewers may open documents from (web and file servers); same syntax |
+| `OnlineViewersAllowHttp` | DWORD | 0 | Online Viewers may fetch `http://` addresses |
+| `Port` | DWORD | 443 | |
+| `MaxFileSizeMB` | DWORD | 100 | larger documents are refused |
+| `ConversionTimeoutSec` | DWORD | 120 | wall clock and CPU limit of a conversion |
+| `Threads` | DWORD | 16 | request threads. Documents are prepared by at most `Threads` - 2 requests at a time, half of them for the Online Viewers; a request beyond that is asked to come back in five seconds |
+| `MaxSessions` | DWORD | 500 | open documents. Online Viewer sessions have a quarter of them; when that share is full, a new one replaces one that is not in use |
+| `SessionIdleMinutes` | DWORD | 30 | |
+| `WorkerMemoryMB` | DWORD | 2048 | job memory limit of a conversion |
+| `EditWorkerMemoryMB` | DWORD | 2048 | job memory limit of an edit worker. It holds the document, its undo history and LibreOffice's caches for a whole session; when it reaches the limit the session ends |
+| `SandboxRestrictedSids` | DWORD | 1 | worker token with restricting SIDs: the worker reaches its own job directory and what every local user may read - not the log, other jobs, the proof keys or other workers |
+| `SandboxLowIntegrity` | DWORD | 1 | worker at low integrity |
+| `SandboxMitigations` | DWORD | 1 | process mitigation policies for the worker |
+| `EnableEditing` | DWORD | 0 | offer in-browser editing (the `edit` action) for the formats that can be saved: the text formats `.docx`, `.docm` and `.odt`, and the workbooks `.xlsx` and `.ods` ([Workbooks](#workbooks)). Everything else stays view-only: presentations because the editor shows one part of a document (it would be the first slide), the other formats because nothing saves them yet |
+| `EditTimeoutSec` | DWORD | 60 | longest wait for one reply of an edit worker (loading: 3x; saving: a fixed 300 s); a worker that misses it is killed and the edit session ends |
+| `EnableBroadcast` | DWORD | 0 | offer PowerPoint `present`/`attend` for Skype for Business: the slides in HTML5 from 0.30.640 ([Presentations](#presentations)) |
+| `ReadingViewDocuments` | DWORD | 16 | the [reading view](#the-reading-view) of texts, from 0.30.640 of presentations - which is also what a meeting of Skype for Business shows - and from 0.30.650 of workbooks: how many documents may be open in it at once (0..256), each with a LibreOffice of its own for as long as somebody reads it. Beyond that, a document is shown as a PDF. 0 turns the reading view off: every view is a PDF, as up to 0.30.590, and a meeting shows the PDF in a frame, as up to 0.30.630. Written by `install` with its default, so that it can be found |
+| `FontsDir` | SZ | `fonts` in DataDir | the directory of font files the service gives every worker ([Fonts](#fonts)). Set by `install --fonts=`, which also adds its files to the fonts of Windows, for all users: `install` runs as SYSTEM and copies every font file it finds there into the Windows font directory, replacing files of the same name. Only administrators may be able to write to this directory |
+| `FontAliases` | SZ | – | font names that are drawn with other fonts, `From=To; From2=To2` (e.g. `Helvetica=Arial`): LibreOffice's font replacement table in every worker ([Fonts](#fonts)), and font substitutes of Windows. Set by `install --font-aliases=` |
+| `ClusterLockDir` | SZ | – | shared dir (a Cluster Shared Volume) for the farm edit lock; empty = single node |
+| `LibreOfficeProgramDir` | SZ | from LibreOffice | `...\LibreOffice\program` |
+| `WorkbookLibreOfficeProgramDir` | SZ | – | the `program` directory of a LibreOffice that edits workbooks, where the one above draws none - LibreOffice 25.8 and later on Windows ([Workbooks on Windows](#workbooks-on-windows)); from 0.30.640 it shows presentations too |
+| `DataDir` | SZ | `%ProgramData%\Systime\Open Office Online Server` | jobs, logs |
+| `ProofKeyCurrent` | SZ | A | managed by `rotate-proof-keys` |
+| `StartPageUrls` | SZ | – | managed by `install`: the start-page reservations it made |
+| `CertThumbprint` | SZ | – | managed by `install` (`--cert=`): the certificate it binds for the server's names |
+| `CertSelfSigned` | SZ | – | managed by `install`: the thumbprint of the certificate it made itself, while that one exists |
+
+`AllowHttp` and `AllowLoopbackHosts` (DWORD, 0) are not in the table: they
+exist for the test suite, which has no TLS and runs its WOPI host on the
+same machine. While one of them is set, or one of the three `Sandbox...`
+values is 0, every start writes a warning to the log and the event log
+that names the value and what it gives up.
+
+Commands (as administrator):
+
+```
+wopisvc status               build, service state and configuration check
+wopisvc selftest             the running service tests itself; prints the result
+wopisvc console              run in the foreground (stop the service first)
+wopisvc rotate-proof-keys    new proof key; the service reloads it at once.
+                             Afterwards, on SharePoint: Update-SPWOPIProofKey
+wopisvc install [...]        what the MSI runs; again after manual changes
+                             --internal-url=URL|none
+                             --viewer-hosts=LIST|none  --viewer-http=0|1
+                             --fonts=DIRECTORY  --font-aliases="From=To; ..."
+wopisvc uninstall [--purge]
+```
+
+Logs: `%ProgramData%\Systime\Open Office Online Server\logs\wopiserver.log` (one line per request,
+never a token or a query string), warnings and errors also in the
+*Application* event log, source `OpenOfficeOnlineServer`. An open editor
+asks every 1.5 seconds what is new, and for tiles as the document
+scrolls: those requests, when they go well, are counted instead of logged,
+and the editor leaves one line when it closes -
+`editing ended: Report.docx, 12 min: 480 polls, 96 tiles (2140 KB), 57 input, 3 selections`
+(a workbook's page also asks for the headers of what it shows when it
+scrolls: those requests are counted with the polls).
+A request of an editor that fails or takes a second or more has its line
+as always.
+
+## Fonts
+
+A document names its fonts, and LibreOffice draws with a font of that
+name where the worker has one: a font that comes with LibreOffice, a font
+embedded in the document (Word: *Embed fonts in the file*), a font of
+Windows, or one of the server's own. Where it has none, it takes another
+font and says nothing - the page comes out with other letters, other
+line breaks, sometimes another number of pages. The line the log has for
+the document says it:
+
+```
+[INFO] document ready: docx, 23412 bytes, download 31 ms, conversion 2210 ms; fonts LibreOffice did not find: "Adelboden-Bold", "Frutiger 45 Light" [ref ...]
+```
+
+These are the fonts the document asked for while it was loaded and did
+not get. Not among them: a font LibreOffice replaced by one it regards as
+equivalent (Liberation Sans for Arial, Carlito for Calibri and the like),
+a font it found under another spelling of its name, and a font that
+`FontAliases` names another one for - the last two are below. A font used
+only late in a long text may be missing from the list. A document that
+has all its fonts has no such part in its line.
+
+**The server's own fonts: a directory of font files.** The shortest way
+to give the server a font, and the one that depends on nothing Windows
+does with fonts. Copy the file (`.ttf`, `.otf`, `.ttc`) into
+
+```
+%ProgramData%\Systime\Open Office Online Server\fonts
+```
+
+(that is `fonts` in the data directory; `FontsDir` names another
+directory). Nothing is installed and nothing is restarted: the next
+document has the font. The service copies the font files of that directory into the job
+directory of every document, and the worker loads them for its own
+process alone - the way LibreOffice loads a font a document embeds. At
+every start, and with `wopisvc selftest`, the log says what the workers
+get:
+
+```
+[INFO] fonts: 12 font files from C:\ProgramData\Systime\Open Office Online Server\fonts go to every worker (2311 KB)
+```
+
+*Copy* the files there, do not move them: a file moved within a drive
+keeps the access rights it had where it was - in a user's profile, say -
+and the service may not be allowed to read it. A file that does not
+begin like a font is not taken either, nor a link, nor anything in a
+subdirectory; the line says how many files that are named like fonts
+(`.ttf`, `.otf`, `.ttc`) were left for one of these reasons:
+
+```
+[INFO] fonts: 9 font files from ... go to every worker (1802 KB); 3 files there are named like fonts and not taken: not to be read by the service, a link, or no font file. Copy font files into the directory; do not move or link them
+```
+
+A worker is given at most 256 files and 64 MB - the line says so when
+there are more - and the files are copied once per document: keep to the
+fonts the documents ask for. A directory that `FontsDir` names should be
+as closed as the data directory is (administrators write, the service
+reads).
+
+**The fonts of Windows: the ones installed for all users.** Windows has
+two ways to install a font, and they look alike:
+
+| in the menu of a font file | where the font goes | who has it |
+|---|---|---|
+| *Install for all users* | `C:\Windows\Fonts`, listed under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts` | every program on the server |
+| *Install* - also: opening the file and pressing *Install*, or dragging it into *Settings > Fonts* | the profile of the signed-in user (`%LOCALAPPDATA%\Microsoft\Windows\Fonts`), listed under the same key in `HKEY_CURRENT_USER` | the programs that user starts |
+
+The second is what Windows 10 since version 1809 and Windows Server since
+2019 do unless asked otherwise. A font installed that way is there in
+every program its user starts - LibreOffice, started by hand on the
+server, shows it - and it is not there for a service, which is another
+account in another session. *Settings > Fonts* shows where a font is:
+the *font file* of one that is installed for a user lies in that user's
+profile.
+
+`wopisvc selftest` looks for it. Run by the administrator who installed
+the fonts, it ends with a line like this when there are such fonts:
+
+```
+fonts: 7 fonts are installed only for the user who runs this command, and the service does not have them: "Bembo (TrueType)", "OCR-B 10 BT (TrueType)" and others. Windows does that with "Install"; "Install for all users" is the other one. Install them that way, or copy their files - they are in %LOCALAPPDATA%\Microsoft\Windows\Fonts - into C:\ProgramData\Systime\Open Office Online Server\fonts
+```
+
+So: the directory above, or *Install for all users* - or
+`wopisvc install --fonts=<directory>` as an administrator, which does
+both: it installs every font file of that directory for all users and
+keeps the directory as `FontsDir`.
+
+**After installing fonts in Windows, tell the service:
+`wopisvc selftest`.** Windows loads the fonts that are installed for all
+users into a session when the session begins, and the session of the
+services begins when Windows starts: a font installed since then is in
+the session of whoever installed it and in no other until the next start
+of Windows. The service does not wait for that. Before each self-test -
+the one at its start, and the one that command asks for, which
+interrupts nobody - it has Windows load all of them into its own
+session, and says so:
+
+```
+[INFO] fonts: 356 font files are installed for all users of this server; the workers can use them
+```
+
+(A build before 0.2.450 does not do this: there, restart the server.)
+Files the list names and Windows does not load - gone, or not a font - are
+counted at the end of that line, the first five by name. The fonts of
+the server's own directory need none of this.
+
+**Which fonts a worker has: `logs\fonts.txt`.** "Is the font there?" is
+a question with more than one answer on a server, and the only one that
+counts is the worker's. At every self-test the worker that converts the
+first test document writes its fonts down; the service keeps the lists
+as `logs\fonts.txt` in the data directory and says how many there are:
+
+```
+[INFO] fonts: LibreOffice has 412 fonts in a worker, and Windows offers the worker 398 font families; their names are in C:\ProgramData\Systime\Open Office Online Server\logs\fonts.txt
+```
+
+The file has two lists, a name per line. The first is what LibreOffice
+has: the names by which a document gets a font. The second is what
+Windows offers the worker's process, asked without LibreOffice. A font
+in neither is not there for a worker, whatever a program shows that an
+administrator starts. A font in the second and not in the first is one
+LibreOffice leaves out - it does not use every kind of font Windows has.
+
+**A font has several names**, and a document may use any of them. Those
+of one font file, as an example:
+
+| | | where it is seen |
+|---|---|---|
+| the family's name | `Adelboden-Bold` | in a Word document, in LibreOffice, in `fonts.txt` |
+| the full name | `Adelboden Bold` | in *Settings > Fonts* of Windows |
+| the PostScript name | `AdelbodenBold` | in a PDF |
+
+LibreOffice looks a font up without regard to upper and lower case,
+blanks and hyphens: a document that asks for any of these three gets the
+font (tried with LibreOffice 24.2). A font a document embeds goes by the
+name the document has for it, whatever names are in the font.
+
+**A font under another name: `FontAliases`.** Where the document's name
+and the server's font really differ - the typeface in the cut of another
+foundry, a font that is to stand in for one the server does not have -
+an administrator says which font to draw with:
+
+```
+wopisvc install --font-aliases="Helvetica=Arial; Univers 55=Arial"
+wopisvc start
+```
+
+`From=To`, separated by semicolons; the names as `fonts.txt` and the log
+line have them, compared the way LibreOffice compares font names. The
+service gives the pairs to every worker as LibreOffice's own font
+replacement table, and says at each start which it took:
+
+```
+[INFO] fonts: 2 font names are drawn with other fonts (FontAliases): "Helvetica" with "Arial", "Univers 55" with "Arial"
+```
+
+A pair applies always - also when the server has a font of the first
+name, and when the document embeds one - and once: `A=B; B=C` draws A
+with B. A font that has such a pair, with a second font that is there,
+is not reported as missing. The first 32 pairs count, a name can have 100
+bytes. (The same pairs are written to the font substitutes of Windows by
+`install`, as before; it is LibreOffice's table that the documents are
+drawn by.)
+
+**An embedded font can be among the missing.** LibreOffice opens a
+document as one to be edited, and uses an embedded font only if the
+font's own licence bits allow that (*editable* or *installable*); Word
+also embeds fonts that allow *preview and print* only, and LibreOffice
+leaves those aside. The server needs such a font like one that is not
+embedded at all.
+
+**What the browser gets** is a PDF, and LibreOffice puts into it the
+characters it drew of every font - whether the font was embedded in the
+document, installed in Windows or taken from the server's directory, and
+whatever the font's licence bits say about embedding (seen with
+LibreOffice 24.2). Whether a font's licence allows that for the readers
+of this server is to be settled before the font is put on it.
+
+**A font the server does not get.** LibreOffice chooses what to draw with
+instead. For fonts of Microsoft Office that a server lacks it takes fonts
+of the same widths that come with LibreOffice (Carlito for Calibri,
+Caladea for Cambria), so that the lines break where they did. For any
+other font, `FontAliases` names the font to take instead.
+
+## When something does not work
+
+**Which build is it?** Before anything else. `wopisvc status` begins with
+`program: Open Office Online Server <version> (<commit>)`, and the footer
+of the start page shows the version. A fault that a later build has
+repaired is still there if the later build never arrived: a package
+without numbers of its own "installs" without replacing anything (see
+[Version numbers](#version-numbers)). If the service ended with an
+*Application Error*, that entry of the event log identifies the program
+that crashed: `version:` is its file version, and `time stamp:` the moment
+it was linked - seconds since 1970, written in hexadecimal.
+
+**The self-test.** `wopisvc selftest` (and every service start) answers
+two questions on the server itself:
+
+- *Does a conversion work here?* The service converts four built-in
+  one-page documents the way it converts a user's: job directory,
+  LibreOffice profile, worker in the sandbox. On the first server every
+  spreadsheet and every presentation ran into the time limit while the
+  test, then a text only, said that LibreOffice converts; so there is a
+  document for each kind, and they are chosen to tell apart what can
+  fail apart:
+
+  | | what it is | if it is the first that does not convert |
+  |---|---|---|
+  | the test document | a text (Rich Text), through Writer | LibreOffice does not run here |
+  | the test spreadsheet | a sheet in a format Calc reads by itself (SYLK) | Writer runs, Calc does not |
+  | the test Excel workbook | an `.xlsx` with what Excel puts into one | Calc runs; it is the import of Office's formats |
+  | the test PowerPoint presentation | a `.pptx` with a slide, a layout, a master and a theme | Impress, or its part of that import |
+
+  The test stops at the first document that does not convert and says
+  which (`LibreOffice converted the test document in ... ms and the test
+  spreadsheet in ... ms, but not the test Excel workbook: ...`). For that
+  document it tries again without the sandbox restrictions, then with
+  each of them alone, then with two of them where that is still open. It
+  reports what every try did, for one that failed why, and which
+  restrictions can stay switched on - or that the sandbox is not the
+  cause, with the worker's own words (see below).
+- *Is the worker cut off from the network?* Windows Firewall on for the
+  active network profile, local rules in effect, the rule of this product
+  present and for the worker in use. Where Group Policy makes local rules
+  ineffective the answer is "could not be verified": the policy then has
+  to contain the block itself.
+
+The result is in the event log, in the log, and in
+`logs\selftest.txt`. The command needs the service running - only the
+service has its account, its integrity level and its sandbox. Before
+each test the service takes in the fonts that have been installed for all
+users since Windows started, and the test's first worker writes down
+which fonts it has ([Fonts](#fonts)); what the command prints begins with
+the lines about fonts - how many Windows has for all users, how many
+files the server's own directory holds, which names `FontAliases`
+replaces, how many fonts a worker ended up with - and ends, where that
+is so, with the fonts that are installed only for the user who runs it.
+
+**Is it healthy? - for a monitor or a load balancer.** Two addresses,
+both answered without a session and without the host:
+
+| | says `OK` (HTTP 200) | otherwise |
+|---|---|---|
+| `/hosting/health` | while the service answers | no answer |
+| `/hosting/heartbeats.ashx` | while the service answers, is not stopping, and its last self-test did not fail | HTTP 503 and `UNHEALTHY: the self-test failed` or `UNHEALTHY: the service is stopping` |
+
+The first asks whether the service is there, the second whether it also
+does its work: LibreOffice converted a text, a spreadsheet, an Excel
+workbook and a PowerPoint presentation in its sandbox the last time it
+was asked to, which is at every start and with `wopisvc selftest`. Until the first test after a start has finished the
+answer is `OK` - nothing is known to be wrong. The body of
+`/hosting/heartbeats.ashx` is the two letters and nothing after them (of
+`/hosting/health` `OK` and a line feed), as `text/plain`, with
+`Cache-Control: no-store`; the path is taken in any spelling of upper and
+lower case. The answers of a server that is not healthy do not contain
+`OK`, for a monitor that only looks for the letters. A server on which
+text documents convert and spreadsheets do not is not healthy by this
+measure: choose `/hosting/health` where a probe must not take such a
+server out of service.
+
+A probe that is told `OK` leaves no line in the log (a monitor asks every
+few seconds); one that is told anything else does.
+
+**Who asked - behind a reverse proxy.** Every request has a line in the
+log that begins with the address it came from. Behind a reverse proxy that
+is the proxy's address, every time; a proxy says in `X-Forwarded-For` whom
+it is working for, and the line then begins with that, followed by `via`
+and the address the request came from:
+
+```
+INFO  192.0.2.10 GET / 200 0 ms                                   no proxy, or one that does not say
+INFO  203.0.113.7 via 192.0.2.10 GET / 200 0 ms                   the proxy at 192.0.2.10, for 203.0.113.7
+INFO  203.0.113.7, 198.51.100.2 via 192.0.2.10 GET / 200 0 ms     two proxies on the way
+INFO  ? via 192.0.2.10 GET / 200 0 ms                             the header is there, and is not a list of addresses
+```
+
+The header may hold one address or several, IPv4 or IPv6, with or without
+a port (`203.0.113.7:4711`, `[2001:db8::7]:4711`), in one line or in
+several lines of that name, which are read as one list; ports and brackets
+are left out, and of more than four addresses the last four are shown
+after `...,` - those are the ones the nearest proxies wrote. Anything that is not
+an address makes the whole header a `?`: its text goes into the log, so
+nothing else is let through.
+
+Only what stands after `via` is known to the server. What stands before it
+is what the request says, and is true only if every request has to pass
+the proxy and the proxy writes the header itself - in nginx:
+
+```
+proxy_set_header X-Forwarded-For $remote_addr;                # the proxy's own word, and nothing else
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;  # what the request brought along, then the proxy's word
+```
+
+With the second form the last address is the proxy's word and the ones
+before it are the client's. The server shows the header and decides
+nothing by it.
+
+**An error page has a reference.** Every page that reports a failure ends
+with *Reference for the administrator* and an id. The log line of that
+failure ends with the same `[ref ...]`, and so does the request line. For a
+WOPI document it is also the `X-WOPI-CorrelationId` the server sent: in
+SharePoint, search the ULS log for it to find the host's side of the same
+request.
+
+**A document is shown in other fonts than it was written in.** Its line
+in the log names the fonts LibreOffice did not find, `logs\fonts.txt`
+lists the fonts a worker has, and [Fonts](#fonts) says how the server
+gets one - in short: copy the font file into `fonts` in the data
+directory; or install it *for all users*, and then `wopisvc selftest`.
+
+**What the log says about a failed call to the host.**
+
+```
+[WARN] CheckFileInfo failed: unexpected status (HTTP 500 from https://sp.contoso.com); host says: ...; answered by SP-WFE-2; SharePoint correlation 0f3e2ba1-... [ref 6f1c...]
+[WARN] CheckFileInfo failed: TLS certificate of the remote host not trusted (Windows error 12175) (no answer from https://sp.contoso.com) [ref ...]
+```
+
+`host says` is the host's `X-WOPI-ServerError`, `answered by` its
+`X-WOPI-MachineName`, `SharePoint correlation` its `SPRequestGuid` (from
+0.30.570 on): the id SharePoint files its own log entries under. The
+reason behind SharePoint's short words is in its ULS log, found with
+`Get-SPLogEvent -StartTime <time> | ? Correlation -eq <id>` or the ULS
+Viewer. (The `[ref ...]` is this server's id, sent to the host as
+`X-WOPI-CorrelationId`.) The page tells the kinds apart as well: *Document
+library unavailable* (no connection, or no trusted certificate),
+*Document library error* (the host answered with an error status, or with
+something that is not CheckFileInfo), *Access denied* (401, 403).
+
+**`host says: Verifying signature failed`** is SharePoint's answer when it
+cannot verify the signature of this server's request. SharePoint keeps the
+public key it read when the binding was made; after the server was set up
+on another computer (or `rotate-proof-keys` ran twice) that key is no
+longer the right one. On a SharePoint server: `Update-SPWOPIProofKey
+-ServerName oos.contoso.com`. The log line itself says so, and what was
+signed - see
+[docs/HOSTS.md](docs/HOSTS.md#verifying-signature-failed) for the case
+that the cmdlet does not help.
+
+**What the log says about a failed conversion.**
+
+```
+[WARN] conversion failed: worker exit code 14: LibreOffice could not load the document; the worker says: document not loaded: ...; LibreOffice: {"ProductName": "LibreOffice", "ProductVersion": "24.2", ...} after 412 ms [ref ...]
+[WARN] conversion failed: worker exit code 0xc0000142: a DLL failed to initialise - often the process may not use the window station or desktop after 31 ms [ref ...]
+```
+
+The exit code comes with its meaning - the worker's own codes (10 to 16)
+and the Windows codes a process ends with when it cannot start or
+crashes - followed by what LibreOffice itself reported. A successful
+document leaves one line with its type, size and the time the download and
+the conversion took.
+
+**What the log says about a conversion that ran into the time limit.**
+The service ends a worker that does not come back within
+`ConversionTimeoutSec`. Such a worker cannot say why - so it has written
+down, while it ran, each step as it began it, and the line has that:
+
+```
+[WARN] conversion timed out: Budget.xlsx after 120219 ms; the worker says: loading the document, begun 2094 ms after its start; before that: library loaded in 94 ms, LibreOffice started in 2000 ms; after 30 s in this step: worker's thread in win32u!NtUserMsgWaitForMultipleObjectsEx+0x14 < USER32+0x2112d < lokworker+0x3c41 < lokworker+0x5a12 < KERNEL32 < ntdll; LibreOffice's main loop in ntdll!NtWaitForSingleObject+0x14 < KERNELBASE!WaitForSingleObjectEx+0x8e < winspool+0x1f2c < mergedlo+0x2e36e21 < sclo+0x1a2b3c < ... < lokworker < USER32 < vclplug_winlo < mergedlo < sal3 < ...; 8 other threads in ntdll < KERNEL32 < ntdll; 1 in win32u < gdiplus < KERNEL32 < ntdll; no window is shown; not shown: SALFRAME "Budget.xlsx - LibreOffice Calc"; after 90 s in this step: both threads where they were; 8 other threads in ntdll < KERNEL32 < ntdll; 1 in win32u < gdiplus < KERNEL32 < ntdll; no window is shown; not shown: SALFRAME "Budget.xlsx - LibreOffice Calc" [ref ...]
+```
+
+- *The step*: `loading LibreOffice's library`, `starting LibreOffice`,
+  `loading the document` or `writing the PDF`, when it began, and how
+  long the steps before it took. A server on which every document needs
+  most of the time limit for `starting LibreOffice` has another problem
+  than one on which a single document hangs in `writing the PDF`.
+- *Where its threads were* (Windows), 30 seconds into that step and once
+  more after 90. Two threads with the chain of calls they are in,
+  innermost first: `worker's thread` is the one that asked LibreOffice
+  for something and waits, `LibreOffice's main loop` the one that does
+  it (see below). A place in the chain is
+  *module*`!`*function*`+`*offset* where the function can be named with
+  certainty from the module itself (the functions it exports, checked
+  against where the function begins), and *module*`+`*address*
+  otherwise - an address that the symbol files of that LibreOffice or
+  Windows resolve. After twenty-two places the rest of the chain is
+  given as the modules it passes through. The other threads are counted
+  by the modules they pass through. A thread that waits for a printer,
+  for another process or for a lock shows it here (`winspool`, `rpcrt4`,
+  `combase`, ...). `both threads where they were` at the second look
+  means that nothing has moved in a minute.
+- *Which windows it has* (Windows): the ones that are shown, with their
+  classes and titles - a dialog that waits for an answer on a desktop
+  nobody sees is the classic way for a program to hang in a service, and
+  its title and texts are in the line (`windows shown: #32770 "..."
+  ("..." / "OK")`) - and, after `not shown:`, the ones that have a title
+  and are not shown: the frame of the document, and whatever LibreOffice
+  has built and was about to show.
+
+All of it is text from the sandboxed worker and treated as such: read
+after the worker has ended, cut, with control characters replaced, written
+to the log and shown to no user. Send the line when you report a
+time-out - it is what a fix is made from. The first such line was: it
+showed why no spreadsheet converted on the first Windows server, which
+is the next paragraph.
+
+**Where the worker has LibreOffice do its work** (Windows). LibreOfficeKit
+starts LibreOffice's main loop in a thread of its own and lets its user
+call from any other. On Windows that goes wrong as soon as such a call
+touches a window: a window belongs to the thread that made it, which is
+the main loop's, and another thread that moves or shows it has to wait
+until the owner takes delivery of the request. The owner does that while
+it waits for messages - and LibreOffice makes sure that it also does it
+while it waits for LibreOffice's one big lock, the SolarMutex, but by a
+wait of COM's that takes such deliveries only in a thread that is in a
+single-threaded apartment. The main thread of the desktop program is.
+The one LibreOfficeKit starts is not. So a calling thread that holds the lock -
+it does for as long as a document loads - and then touches a window
+waits for the main loop, which waits for the lock. Writer got by. Calc
+shows a window while it sets up its view, and Impress does the like:
+every spreadsheet and every presentation hung, with these two threads
+where the time-out line of 0.2.440 showed them, `SetWindowPos` in one and
+`CoWaitForMultipleHandles` over a plain `WaitForMultipleObjectsEx` in the
+other.
+
+The worker therefore has LibreOffice's main thread make every call:
+loading, exporting, and each request of an edit session. That is the
+arrangement of the desktop program, where the main thread opens the
+documents - the windows are the caller's own, and nobody waits across
+threads for one. It gets a call there by a message to the window
+LibreOffice keeps for exactly that purpose (class `SALCOMWND`), in front
+of whose procedure it puts one of its own; the call is made when the
+main loop comes to the message. If that window cannot be found or
+taken, the calls are made as before, and a time-out line says so
+(`the calls are made by the worker's thread, because ...`).
+
+The worker is also linked with the stack LibreOffice links its own
+program with (10 MB instead of the linker's 1 MB): LibreOffice's main
+thread gets the size the program names, and it is now the thread that
+does the work.
+
+Text that comes from outside - file names, what a host says - is written
+to the log with control characters replaced by `?`, cut after 8192 bytes:
+it cannot add lines of its own.
+
+## Start page and Online Viewers
+
+`https://oos.contoso.com/` shows the start page, **Open Office Online
+Server** (also at `/op/generate.aspx`, as with Office Online Server). It
+builds links that open a document by its address – a web address or a file
+share path – and the code to embed it in an intranet page:
+
+```
+https://oos.contoso.com/op/view.aspx?src=%5C%5Cfs01%5Cpublic%5CPlan.docx
+<iframe src="https://oos.contoso.com/op/embed.aspx?src=..." width="476px" height="288px" ...>
+```
+
+These are the URLs of Office Online Server's Online Viewers, so existing
+links keep working. The feature is **off** until the hosts documents may
+come from are listed (the start page then says so):
+
+```
+wopisvc install --viewer-hosts=intranet.contoso.com,fs01.contoso.com
+wopisvc start
+```
+
+(Commas, not semicolons: PowerShell ends a command at `;`.
+`--viewer-hosts=none` turns the viewers off again; `wopisvc start`
+restarts the service.)
+
+- **Web servers:** the document is fetched anonymously over https (http
+  only with `--viewer-http=1`), no redirects. It must be readable without
+  signing in.
+- **File shares** (`\\fs01.contoso.com\public\Plan.docx`): the service
+  reads them as the server's computer account (`CONTOSO\OOS01$`); grant that
+  account read access on the share. Needs a domain-joined server.
+  *Authenticated Users* and *Domain Computers* include that account: every
+  file those groups can read on a listed file server can be opened by
+  anybody who can reach the start page. List a file server only if that is
+  meant.
+- Pages that embed a document must be on an allowed WOPI host or a viewer
+  host (CSP `frame-ancestors`).
+
+Unlike Office Online Server, which opens any address once
+`OpenFromUrlEnabled` is set, this server opens only listed hosts – a server
+that fetches arbitrary addresses for anonymous visitors can be pointed at
+internal systems, and a file share path makes Windows log on to the named
+server with the machine's credentials.
+
+The viewer addresses need no sign-in, so anybody who reaches the server can
+make it download and convert a document from a listed host. The server
+bounds what that costs - viewer sessions have their own share of
+`MaxSessions`, viewer documents half of the places for preparing documents
+(see `Threads`) - so that users of the document libraries are served
+whatever happens there. It does not limit how often one client asks; if
+the server is reachable from outside the intranet, limit the request rate
+of `/op/` at the reverse proxy in front of it.
+
+The start page at `/` is registered for the server's own host names only
+(ExternalUrl, InternalUrl). An IIS site on the same port keeps the root of
+all other names; if the root cannot be registered, the start page is still
+at `/op/generate.aspx` and the event log says why.
+
+## How a document is shown
+
+1. The host (e.g. SharePoint) opens our frame with a form POST to
+   `/oo/view?WOPISrc=…` carrying the user's access token.
+2. The server checks WOPISrc against `AllowedHosts` and for the form of a
+   WOPI file address (`.../wopi.../files/<id>`), calls **CheckFileInfo**
+   on the host (signed with the proof key) and creates a session. The
+   browser gets a page with an iframe for `/oo/s/<session>/view.pdf`; the
+   session id (256 random bits) is the only thing it holds – the token
+   stays on the server.
+3. The PDF request fetches the file with **GetFile**, checks that its
+   content matches the extension, and has the sandboxed worker convert it
+   with LibreOffice. The browser's PDF viewer shows the result. PDFs are
+   shown as they are.
+
+Above the document the frame has a bar: the product's logo, the name of
+the file, the name the host gives itself, and *Close* where the host
+names an address to go back to. It is white, as the head of the start
+page is, over a line in the colour of the logo (Pantone 321 C, `#008c95`);
+a page that has a message instead of a document has that line and no
+bar. The editor and the broadcast frame have the same bar with their
+buttons in it. A document that is embedded in another page
+(`embed.aspx`, the `embedview` action) has no bar.
+
+The frame page of a view contains no script. Documents whose host forbids
+printing, export, download or copying (`DisablePrint`, `DisableExport`,
+`RestrictedWebViewOnly`, `ProtectInClient` - rights-managed files, for
+instance) are refused, because a browser PDF viewer always offers all of
+them. `WebEditingDisabled` opens a document for viewing where the user
+could otherwise edit it.
+
+While the server is preparing as many documents as it may at a time, the
+frame shows *The server is preparing other documents at the moment* and
+asks again by itself after five seconds.
+
+From 0.30.600 on, a text is not shown that way but in the reading view
+(next section); the PDF view is what the other formats have, what a text
+has where the reading view cannot show it, and what *Print* makes.
+
+## The reading view
+
+A text that is viewed - every format of Word's that the server shows:
+`.docx`, `.docm`, `.doc`, `.dotx`, `.dotm`, `.dot`, `.odt` and `.rtf` - is
+shown as the editor shows it: the pages on grey, a ribbon above them and a
+status bar below, at the width of the window or at 100 %. Nothing in it
+can be changed. The ribbon has two tabs: **View** (Copy, Select all,
+zoom out, zoom in, 100 %, the width of the page, Print) and **File**
+(Print, the product's name and version). The status bar says which page
+is in the window (*Page 2 of 7*) and how many words the text has, and has
+the zoom. The keys that scroll a page scroll the document (arrows, Page
+Up and Down, Home, End, the space bar). No word is underlined as
+misspelt: a reader can correct none.
+
+**Copying** (from 0.30.620): text is selected with the mouse - a press and
+a drag, a double click for a word, a triple click for a sentence, Shift
+and a click to extend - with Shift and the arrows, Home, End, Page Up and
+Down (with Ctrl by words and to the ends), or all of it with Ctrl+A or
+*Select all*; Ctrl+C or *Copy* puts it on the clipboard as plain text.
+Ctrl+C works in every frame; the *Copy* button too where the browser lets
+a click copy, and otherwise the bar says to press Ctrl+C. There is no
+paste: nothing is changed in a reading view - *Edit in browser* opens the
+editor, which pastes.
+
+**Print** - in the bar, in the ribbon, and Ctrl+P - opens the document as
+a PDF in a tab of its own; the browser's viewer prints it, or saves it.
+The PDF is the one the PDF view shows, made by LibreOffice from the file
+in the library. Only Print makes a PDF.
+
+The bar has what the PDF view's bar has: the name of the file, the name
+of the library, *Read-only: ...* where an edit was asked for and the
+document is not edited here (and why), **Edit in browser** where the user
+may edit it ([Editing in the browser](#editing-in-the-browser)), and
+*Close*.
+
+How it works: the page's script is the editor's (`web/editor.js`, with
+`web/reader.html` below the bar), and the document is shown by a
+LibreOffice of the service's (`lokworker`), as for editing - tiles of the
+document, painted where the window is. What is different:
+
+- **Nothing reaches LibreOffice but what shows the document and selects
+  in it.** The reading view's session has the addresses that load the
+  document, its tiles, the poll, where its pages are, the selected text,
+  the PDF and close, and one for input that takes what selects and
+  nothing else: no character, no click, no command or value that changes
+  anything, no paste, no save. Not even the mouse reaches LibreOffice:
+  a press on selected text and a move would drag the text elsewhere, a
+  click would tick a check box of a form, a drag would shift a picture -
+  and the readers of a version share the document. The page tells
+  LibreOffice where the selection begins and ends instead
+  (LibreOfficeKit's `setTextSelection`), which moves the cursor or an end
+  of the selection and does nothing else; a double or triple click is
+  the cursor set there and the word or the sentence selected.
+- **What is not a page is grey.** LibreOffice paints the pages and leaves
+  what lies between and beside them alone. LibreOffice for Windows hands
+  that over as black - a text was shown with black bands between its
+  pages (0.30.600) - so the worker makes every pixel that is not on a page
+  transparent, on either system, and the page draws a thin border around
+  the pages instead of LibreOffice's shadow. The editor shows texts the
+  same way.
+- **All pages, also where LibreOffice lays them out late.** On Windows
+  LibreOffice had laid out a page and a half of a longer text when it was
+  loaded, and said nothing of the rest to anybody: only those were shown
+  (0.30.600). The worker now asks for a text's size at every poll; a size
+  that changed is all painted again.
+- **No lock and no save.** The document is fetched with GetFile, as for
+  the PDF view; nothing is written back, and nobody who edits the
+  document meanwhile is kept from it. Whoever reads it sees the version
+  they opened.
+- **One LibreOffice for the readers of one version.** The readers of the
+  same version of the same file (the `Version` CheckFileInfo names) share
+  one LibreOffice, each with a view of their own, and whoever opens the
+  file after it changed gets one of the new version. Where the host names
+  no version, every reader has a LibreOffice of their own. A reader who
+  closes the page lets it go; the last one ends it - the log says
+  `reading ended: <file>, <minutes> min: ...` with what the page asked
+  for - and a page
+  that is left open keeps it, as an editor's does, until the session
+  expires.
+- **At most `ReadingViewDocuments` documents at once** (16; texts and
+  presentations together): each is a LibreOffice of some 200 MB. A
+  document beyond that is shown as a PDF, and the log says so with its
+  name (`reading view not opened, the PDF view is shown: <file>: as many
+  documents as ReadingViewDocuments allows are open in the reading view
+  already`). In a farm, every server has its own count; no cluster lock
+  is taken.
+- **The PDF where the text cannot be shown**: when LibreOffice cannot
+  open the document - its content is not what its name says, the worker
+  fails, the limit is reached - the page turns into the PDF view by
+  itself (`/oo/s/<session>/pdfview`), and the log has the reason.
+
+Not in the reading view: a document that is embedded in another page (a
+preview: `embed.aspx`, the `embedview` and `interactivepreview` actions),
+which stays the PDF; PDFs, which stay the PDF; documents opened by their
+address (Online Viewers), which anybody can ask for and which would each
+cost a LibreOffice. A document whose host forbids printing or copying is
+refused as before. Following links and searching in the reading view are
+not there yet.
+
+### Workbooks in the reading view
+
+From 0.30.650 a workbook that is viewed - every format of Excel's the
+server shows: `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`, `.csv` and the
+others of its list - is shown in the reading view as well, as its editor
+shows it ([Workbooks](#workbooks)): the grid with the column and row
+headers, the cell cursor, the formula bar, the sheets' tabs, the zoom.
+Nothing in it can be changed:
+
+- a click goes to a cell, Shift and a click select from the cell the
+  selection began at, a drag selects the cells it passes, a header its
+  column or row, the corner all cells; the arrow keys, Home, End, Page Up
+  and Down move the cell cursor - with Shift they select, with Ctrl they
+  go to the end of the data -, Return and Tab move it on;
+- the **name box** takes a cell or a range to go to (`B7`, `A1:C4`); the
+  **formula bar** shows the content of the cell - the formula, not what
+  it comes to - and takes nothing;
+- the **tabs** of the sheets that are not hidden: a click shows a sheet,
+  as do Ctrl+Page Down and Up; there is no *+*, no renaming, no menu;
+- **Copy** (Ctrl+C, and in the ribbon) puts the selected cells on the
+  clipboard as text - tabs between the cells, lines between the rows;
+  **Select all** (Ctrl+A); **Print** (Ctrl+P, in the bar and the ribbon)
+  opens the PDF;
+- the status bar has the tabs, the count and the sum of the selected
+  numbers, and the zoom.
+
+How: the page is the spreadsheet's (`web/editor.js`) with a part of its
+own below the bar (`web/sheetread.html`). The editor clicks the cells it
+is given; a reader's page clicks none - LibreOffice moves a selection
+that is dragged with the mouse, fills what the corner of the cell cursor
+is dragged over, edits a cell that is clicked twice, opens the list of an
+AutoFilter. The page finds the cell under the mouse by the headers of the
+grid and goes there by its name (`.uno:GoToCell`), a range by the names
+of its corners. What the session takes besides: the keys that move the
+cell cursor, the two values "where to go" and "which sheet", and the
+commands that select all, a column, a row - every other key, click,
+value and command is refused (400), and there is no paste and no save.
+Each reader has a view of their own - their own cell cursor and sheet -
+in the LibreOffice of the version they read, as a text's readers have.
+Workbooks count against `ReadingViewDocuments` with texts and
+presentations, and are shown by the LibreOffice of
+`WorkbookLibreOfficeProgramDir` where that is set; where LibreOffice
+draws them black, or cannot open them, the page turns into the PDF view.
+
+### Presentations
+
+From 0.30.640 a presentation that is viewed - every format of
+PowerPoint's the server shows: `.pptx`, `.pptm`, `.ppt`, `.ppsx`, `.pps`,
+`.potx`, `.odp` and the others of its list - is shown in the reading view
+too, a slide at a time, as PowerPoint's reading view shows it:
+
+- the slide in the middle of the window, as large as the window lets it
+  be, and the slides as small pictures on the left - a click on one goes
+  there;
+- the status bar says which slide it is (*Slide 3 of 12*) and has the
+  arrows; on with the arrow keys to the right and down, Page Down, the
+  space bar, Enter, N and the mouse wheel, back with the arrows to the
+  left and up, Page Up, Backspace and P, Home and End to the first and the
+  last;
+- **Slide show** (F5 from the first slide, Shift+F5 from this one): the
+  slide on the whole screen, on black - or over the whole window where the
+  browser lets no page take the screen; a click or a key goes on, Esc
+  ends it;
+- **Print** and Ctrl+P: the PDF, as for a text.
+
+What it does not do yet: animations and transitions (a slide is shown as
+it is at its end), the notes, videos and sounds, links. No text is
+selected or copied from a slide. *Edit in browser* is not offered:
+presentations are not edited here yet.
+
+How: the page has its own part and script (`web/slides.html`,
+`web/slides.js`); LibreOffice paints each slide as the part of the
+document it is (LibreOfficeKit's `paintPartTile`), in pieces of at most
+512 pixels a side, packed as the editor's tiles are. The readers of a
+presentation - of one version of it - share one LibreOffice and **one
+view** of it: a slide is painted as what it is, whatever slide the view is
+on, and nothing a reader does reaches the view - no input, no selection,
+no pages exist for them. That is what makes a meeting with many attendees
+possible: LibreOffice has room for 64 views of a document. The page fits
+the slide into the window with a pixel of the canvas for each pixel of the
+screen, keeps the last few slides painted, and fetches the next slide
+once the one shown is complete. What lies beside the slide is
+transparent, not black (as between the pages of a text).
+
+**Skype for Business** (`EnableBroadcast`): the presenter's and the
+attendees' pages of a meeting (the WOPI actions `present` and `attend`)
+are this page as well, from 0.30.640 - the slides painted on a canvas.
+Skype for Business Server Subscription Edition shares a presentation as
+HTML5 only, in the browser built into its client, which is Internet
+Explorer's engine and shows no PDF: up to 0.30.630 a meeting showed the
+PDF in a frame there, which that browser leaves empty. So:
+
+- `slides.js` is ECMAScript 5 and uses nothing Internet Explorer 11 lacks
+  (no `fetch`, no Promise, `XMLHttpRequest` for the requests, the canvas
+  of Internet Explorer 9 and later); `make check` parses it as ECMAScript
+  5 (`test/check_es5.py`);
+- the page asks for that browser's newest mode (`X-UA-Compatible:
+  IE=edge`, in the answer's header and in the page): without it, a page
+  in that browser is shown as by Internet Explorer 7, which had no canvas;
+- the presenter goes from slide to slide as a reader does, and the page
+  tells the server; the attendees' pages ask every second and a half
+  which slide is shown and show it - they have nothing to click. The
+  attendees' questions are counted in the session's last log line, not
+  logged one by one;
+- the presenter who opens the page last drives the meeting (up to
+  0.30.630: the first one). A presenter whose page is loaded again
+  arrives with a new session, and the browser of the Skype for Business
+  client does not always say that it left the old one: that one would
+  have driven the meeting until it expired. A page that is left leaves
+  the meeting at once;
+- a presenter whose page is loaded again goes on at the slide shown.
+
+Where no LibreOffice of the service can show the presentation - the
+limit of `ReadingViewDocuments` is reached, LibreOffice draws its slides
+black (next paragraph), its content is not a presentation - the reading
+view turns into the PDF view, and a meeting's page shows the PDF in a
+frame, as before, at the presenter's slide (in the browsers that show a
+PDF). The same where `ReadingViewDocuments` is 0.
+
+**LibreOffice for Windows:** the first slide of every presentation is
+painted once when it is opened and looked at, as a workbook is (see
+[Workbooks on Windows](#workbooks-on-windows)): a slide that comes back
+black is not shown, the log says `reading view not opened, the PDF view
+is shown: LibreOffice draws no slide ...` with the LibreOffice that was
+used, and the page shows the PDF. Presentations are shown by the
+LibreOffice of `WorkbookLibreOfficeProgramDir` where that is set - the one
+that draws workbooks. How LibreOffice 25.8 and later paint slides on
+Windows has not been seen yet.
+
+Not tested here: the browser of the Skype for Business client itself (no
+Windows in this environment). What is tested is the language and the
+interfaces the script uses, and the page in Chromium.
+
+## Editing in the browser
+
+With `EnableEditing` (the setup's `EDITING=1`) the server lists the `edit`
+action for text documents - `.docx`, `.docm` and `.odt` - and, from
+0.30.580 on, for workbooks - `.xlsx` and `.ods` -, and the host opens such
+a document in the editor instead of the viewer. A workbook is edited with
+all its sheets from 0.30.590 on (in 0.30.580, one of one sheet only;
+[below](#workbooks)). Presentations and the other formats are shown, not
+edited.
+
+**Macro-enabled documents (`.docm`)** are edited and saved as `.docm`.
+LibreOffice keeps the document's macro project and writes it back as it
+found it (e2e.py checks every stream of it after a save with the real
+LibreOffice), and runs none of it: the workers' LibreOffice has macro
+execution switched off (lo_profile.c). A signature on the macros is not
+kept: after an edit in the browser the macros are unsigned, as after an
+edit in any program that cannot sign them - where Word runs signed macros
+only, they have to be signed again.
+
+There are two ways into the editor, as with Office Online Server: the
+library's own command for it (SharePoint: *Edit in browser*), and - from
+0.30.490 on - **Edit in browser** in the bar of a document that was opened
+for viewing, which is what a click on a document in SharePoint does. That
+button leads to the library's edit page, which the library names in
+`HostEditUrl`; it is shown where the edit launch would edit: the format is
+one that is edited, the library lets this user write and lock the file,
+and it does not forbid editing in the browser (`WebEditingDisabled`). A
+library sends `HostEditUrl` once it has read the `edit` action from
+discovery - after editing was turned on, SharePoint has to read discovery
+again (docs/HOSTS.md).
+
+**Where LibreOffice names no changed area.** LibreOffice says after a
+change which areas of the document have to be painted again, and the page
+asks for those. On the first Windows server that ran the editor it said
+nothing of the kind (the cursor moved, the word count changed, the text
+on the page stayed as it was). Since 0.30.530 a change that was applied
+and named no area is taken to be the whole document: the page asks again
+for all it shows, and gets the pixels of the bands that changed and the
+numbers of the others - a few bytes for each tile that stayed the same.
+The log says once per document when that happened:
+
+```
+[INFO] LibreOffice reported no changed area after a change in Report.docx; from now on every change has the editors paint again all they show (the parts that are the same cost a few bytes)
+```
+
+**Where LibreOffice does not say that a save is done.** The editor saves
+through LibreOffice's dispatcher, which queues the save behind the keys
+typed before it, and waits to be told that it is done. The first Windows
+server never told it: a save waited twice 120 seconds and then failed.
+Since 0.30.560 a save that is not told in 10 seconds is made again with
+LibreOffice's direct save - the one the conversions use - and that worker
+saves directly from then on (on Windows the direct save is queued behind
+the typed keys as well: both are messages to LibreOffice's main thread).
+The log says it once per document:
+
+```
+[INFO] LibreOffice did not say in 10 s that a save was done; the editor saved again and saves without asking from now on: Report.docx
+```
+
+A library that asks for editing where one of these does not hold gets the
+document read-only, as a view. From 0.30.500 on the bar of that view says
+why (*Read-only: the document library does not let you change this
+file*), and the log has a line with the reason and the values of
+CheckFileInfo it comes from:
+
+```
+[WARN] edit asked for, view served: the document library does not offer locks for it (UserCanWrite=1 ReadOnly=0 WebEditingDisabled=0 SupportsLocks=0 SupportsUpdate=1) [ref ...]
+```
+
+A library can also make that decision itself: SharePoint opens even its
+own edit page as a view where it holds the file or the user for read-only
+(a library that requires check-out, a file open in Word on a desk, read
+permission only), and this server is then asked for a view. For a view of
+a `.docx`, `.docm`, `.odt`, `.xlsx` or `.ods` without *Edit in browser*, on a server that edits, the
+log says why, with the values the library sent - whether it lets the user
+write, and whether it named its edit page:
+
+```
+[INFO] view without "Edit in browser": the document library named no edit page (no HostEditUrl) (UserCanWrite=1 ReadOnly=0 WebEditingDisabled=0 SupportsLocks=1 SupportsUpdate=1) [ref ...]
+```
+
+The document is edited by LibreOffice on the server, which holds it,
+paints it and applies what is typed. The page in the browser shows the
+painting and sends keys, clicks and commands. Since 0.30 that page has the
+interface people know from Office on the web - a bar with the name of
+the document, a ribbon with tabs, the document, a status bar - in this
+product's colours and with icons of its own:
+
+- **the bar**: the logo, the name of the document, whether everything is
+  saved, *Save*, and *Close* where the host names an address to go back
+  to;
+- **File**: Save, and which program and version this is;
+- **Home**: undo and redo; paste, cut and copy; font, size, bold, italic,
+  underline, strikethrough, subscript and superscript, the colour of the
+  letters and of the highlight, clear formatting; bullets and numbering,
+  indent, alignment; the paragraph style. The controls show what holds
+  where the cursor is - the font and its size, whether the text is bold,
+  which style the paragraph has - and what cannot be done at the moment
+  is grey (nothing to undo, nothing selected to copy);
+- **View**: zoom in and out, 100 %, the width of the page;
+- **the status bar**: the page the cursor is on and how many there are,
+  the number of words - of the selection, if there is one -, the zoom.
+
+The document scrolls like any long page. A click places the cursor, a
+double click selects a word, a triple click a sentence, a click with
+Shift and a drag select a range. The arrow keys, Home, End, Page Up and
+Page Down move the cursor; with Shift they select, with Ctrl they move by
+words and to the ends of the document (on a Mac: Alt for words, Cmd for
+the ends). Ctrl+B, I, U, Z, Y (or Shift+Z), A and S do what they do
+everywhere. Ctrl+C, X and V copy, cut and paste **text**, between the
+document and anything else on the computer; formatting and pictures do
+not travel through the clipboard. The three buttons of the ribbon do the
+same where the browser lets a page use the clipboard, and say which keys
+to press where it does not - a page inside the frame of a document
+library is often not allowed to.
+
+**On a tablet or a phone** the same page arranges itself. The document is
+shown as wide as the window (the View tab and the status bar zoom); the
+row of commands scrolls sideways, and the button at its end opens it into
+as many rows as it needs; buttons and lists are large enough for a
+finger. A finger scrolls, a tap places the cursor and brings up the
+keyboard, two taps select a word. What a screen keyboard composes - a
+word it may still correct, the sounds that become a Chinese character -
+goes into the document as it stands and is replaced when it changes.
+This has been tried in Chromium with the window, the touch screen and
+the input method of a phone emulated, and **not yet on a phone**.
+
+**What travels.** LibreOffice paints the document in squares of 512
+pixels, and the page fetches the ones its window shows. A square travels
+in bands of 32 rows, packed - a page of text to a twelfth of its size -,
+and a band the page already has is not sent again (`src/common/tile.h`).
+That is what makes typing cheap: LibreOffice 24.2 reports *the whole
+document* as changed after every key in a text document, so the page asks
+for all its squares again after every key - and is sent the band or two
+of the line that changed, about 5 KB for a letter. (The editor before
+0.30 believed the report and fetched every square of the document - its
+squares were smaller, a quarter of a megabyte each - for every letter.)
+
+**What the page is told** comes with the answer to its input: the areas
+that changed, the size of the document, where the cursor is and what is
+selected. The states of the commands - is this bold, which font -
+LibreOffice reports from a timer of its own, a third of a second to more
+than a second after the input; the page asks for them three times within
+a second and a half, and every second and a half after that, which is
+also how it learns what others changed. The ribbon therefore follows the
+cursor with that delay.
+
+**Not built:** other people's cursors and selections (their changes
+appear within a second and a half); tables, pictures, comments and
+tracked changes have no controls of their own, though LibreOffice shows
+and keeps them; find and replace; printing and downloading from the
+editor; a clipboard that carries more than text; zooming with two
+fingers.
+
+### Workbooks
+
+From 0.30.580 on `.xlsx` and `.ods` workbooks are edited in a page of
+their own, laid out as Excel on the web lays out its own - from 0.30.590
+on with all their sheets (0.30.580 edited workbooks of one sheet):
+
+- **the formula bar** under the ribbon: the name box, which shows the cell
+  or the range that is selected and takes a cell or a range to go to
+  (`B7`, `A1:C4`, Return), and the content of the cell - the formula, not
+  what it comes to. What is typed into it goes into the cell with Return
+  (and the cursor goes down) or Tab (to the right), or when the bar is
+  left otherwise; Escape leaves the cell as it was. A content the bar
+  cannot give back as it is - longer than 8 KB, or with a line break in
+  it - is shown there and changed in the cell only;
+- **the grid**: the column and row headers, the cell cursor as a frame,
+  the selected cells. A click selects a cell, a drag or a click with
+  Shift a range, a double click or F2 edits the cell; a click on a header
+  selects the column or the row, the corner all cells. Typing replaces
+  the content of the cell and edits it; Return and Tab end the editing
+  and go down and to the right, with Shift up and to the left; the arrow
+  keys go from cell to cell, with Ctrl to the end of the data, with Shift
+  they select; Delete clears the selected cells, Backspace clears the cell
+  and edits it. The grid goes on beyond the cells that have content, as
+  far as it is scrolled;
+- **Home**: undo and redo; paste, cut and copy; font, size, bold, italic,
+  underline, strikethrough, the colour of the cells and of the letters,
+  clear formatting; top, middle and bottom, left, centred and right,
+  wrap text, merge and centre; general, currency, percentage and date
+  formats, more and fewer decimals; rows inserted above, columns to the
+  left, rows and columns deleted; AutoSum, sort A to Z and Z to A;
+- **the sheets' tabs** in the status bar, of the sheets that are not
+  hidden: a click shows a sheet, as do Ctrl+Page Down and Ctrl+Page Up; a
+  double click renames it, in the tab (Return; Escape leaves it), with the
+  names Excel takes - 1 to 31 characters, none of `[ ] : * ? / \`; *+*
+  adds a sheet after the one shown, named as LibreOffice names a new one
+  (*Sheet4*); the menu of a tab (the right mouse button, or a long press)
+  adds a sheet after it, renames it or deletes it - after a question, and
+  never the last sheet shown; Undo brings a deleted sheet back. Each
+  editor is on a sheet of their own choosing, and each sheet keeps its
+  cell cursor and, in the page, where its window was. Hidden sheets stay
+  hidden, and are saved as they were. **A new sheet is made sure of**
+  (from 0.30.650): on the first Windows server, with LibreOffice 25.2,
+  *+* added none, and nothing said so. The worker now looks whether the
+  workbook has one more sheet after the command, for a moment; where it
+  has not, it asks again with the name LibreOffice would give the sheet
+  (*Sheet4*), and then for one at the end of the workbook - each only
+  after the one before came to nothing, so that no sheet is added twice.
+  Where none comes, the page says so after a few seconds, and the log
+  has `new sheet not added: <file>: LibreOffice added none ... Is the
+  structure of the workbook protected?`;
+- **the status bar**: besides the tabs, how many rows and columns are
+  selected, the average and the sum of the numbers among them, the zoom.
+
+What can be copied is the text of the cells - tabs between the cells,
+lines between the rows -, and what is pasted becomes cells the same way:
+text copied from Excel or from another sheet in the browser arrives in as
+many cells as it came from, numbers as numbers.
+
+**Formulas are typed as Excel takes them**: `=SUM(B2:B9)`,
+`=Costs!B2*2`, `='Plan 2027'!A1` - the workers' LibreOffice reads them in
+Excel's syntax, and the formula bar shows them so (lo_profile.c). A file
+keeps its formulas as it had them.
+
+What is not there yet: moving sheets, showing hidden ones and hiding
+others, sheets of more than one editor's choosing at once in one tab bar
+(each sees their own), other people's cell cursors, charts and pictures
+(LibreOffice shows and keeps them), filters, freezing rows and columns,
+changing the width of a column or the height of a row with the mouse,
+comments, conditional formatting, find and replace.
+
+**Three things a spreadsheet does differently here.** *Merge and centre*
+merges only cells of which no more than the first has content:
+LibreOffice would ask what to do with the others and the question cannot
+be shown, so the page says so instead. Dragging a selection does not move
+the cells, and the corner of the cell cursor does not fill: LibreOffice
+does both, as changes of the mouse that this server would not count as
+changes and would save only with the next one - a drag starts a new
+selection, as in Excel without its handle. And a formula that refers to
+another file - `='file:///C:/data/[other.xlsx]Sheet1'!A1`, also through
+`INDIRECT` - reads nothing from it (`Err:540`): the workers' LibreOffice
+never updates links (lo_profile.c), which keeps an editing user from
+reading files of the server into a workbook; `WEBSERVICE` gets nothing
+either (no network in the sandbox).
+
+A workbook of more than 256 sheets is not edited, and the log says so,
+as information:
+
+```
+[INFO] not edited in the browser: Archive.xlsx: The workbook has 300 sheets; editing in the browser is available for workbooks of up to 256 sheets.
+```
+
+#### Workbooks on Windows
+
+**LibreOffice 25.8 and later on Windows draw no workbook in the editor.**
+Every tile of a spreadsheet comes back black but for its first pixel;
+texts are drawn as they should be, and conversions (the PDF view) are not
+affected. It is a defect of LibreOffice, reported as
+[tdf#174143](https://bugs.documentfoundation.org/show_bug.cgi?id=174143)
+for 25.8.7, 26.2.7 and 26.8.1; 25.2.7 draws workbooks. In short: the
+device a tile is painted on is sized by a call that LibreOffice's devices
+for Windows no longer carry out since 25.8, and a spreadsheet's painting -
+unlike a text's - does not size it again by itself.
+
+From 0.30.610 on the worker looks at a small tile of every workbook it
+loads, and where LibreOffice drew it that way the workbook is not edited:
+its page says that workbooks cannot be shown in the browser editor at the
+moment, and the log says why:
+
+```
+[WARN] edit open failed: LibreOffice draws no workbook - every tile comes back black, a defect of LibreOffice 25.8 and later on Windows (tdf#174143). The LibreOffice used was the one in C:\Program Files\LibreOffice\program (LibreOfficeProgramDir; WorkbookLibreOfficeProgramDir is not set). ...
+```
+
+The line names the LibreOffice that drew black, and whether it came from
+`WorkbookLibreOfficeProgramDir`: a newer LibreOffice set there - 26.2,
+say - has the defect as well, and the line then says so instead of
+reading as if the value were missing.
+
+Until LibreOffice is fixed, a LibreOffice that draws workbooks can edit
+them, beside the one that does everything else (`WorkbookLibreOfficeProgramDir`).
+It has to be one *before* 25.8 - 25.2.7, the last of them; a newer one,
+26.2 included, draws black as well:
+
+1. Download LibreOffice 25.2.7 for Windows x86-64 (the `.msi`) from the
+   LibreOffice download archive (`downloadarchive.documentfoundation.org`,
+   `libreoffice/old/`).
+2. Unpack it without installing it - an administrative installation
+   registers nothing and leaves the installed LibreOffice alone:
+
+   ```
+   msiexec /a LibreOffice_25.2.7.2_Win_x86-64.msi /qb TARGETDIR="C:\Program Files\LibreOffice 25.2"
+   ```
+
+   Under *Program Files* every local user may read it, as the workers'
+   sandbox requires.
+3. Set the registry value `WorkbookLibreOfficeProgramDir` (SZ) to its
+   program directory, `C:\Program Files\LibreOffice 25.2\program`, and
+   restart the service. `wopisvc.exe status` shows it.
+
+Only workbooks that are edited or - from 0.30.650 - read use it, and -
+from 0.30.640 - presentations in the reading view and in meetings
+([Presentations](#presentations)); views, conversions, the self-test,
+texts and their reading view stay with the installed LibreOffice.
+LibreOffice 25.2 receives no security fixes any more - which is why it
+does not do more than that: it opens nothing but workbooks a user may
+edit and presentations a user may read, from the library, in the
+worker's sandbox. Remove the value once a LibreOffice that draws
+workbooks is installed.
+
+The page is four files, written and read as what they are: `web/editor.html`
+(what is below the bar), `web/sheet.html` (the same for a workbook),
+`web/editor.css` and `web/editor.js` - and `web/reader.html` for the
+reading view of a text, `web/slides.html` and `web/slides.js` for a
+presentation's page. The server
+carries them in its program: `tools/mk_web_assets.py` writes them into
+`src/common/web_assets.h`, byte for byte, and has to be run after a
+change to one of them - `make check` says so if it was not. The page has
+no inline script and no style attributes, and its policy allows neither.
+
+## Security
+
+The short version (details: [docs/SECURITY.md](docs/SECURITY.md)):
+
+- TLS and HTTP parsing by **HTTP.sys** (the kernel HTTP server IIS uses);
+  outgoing calls by **WinHTTP**: TLS 1.2+, certificates checked, no
+  redirects, no automatic Windows logon, no cookies.
+- **Host allow-list** for WOPISrc, CloseUrl and HostEditUrl, and on an allowed host only
+  the address of a WOPI file; a strict URL parser that refuses numeric
+  host tricks (`2130706433`, `0x7f.1`); every resolved and connected
+  address is checked (no loopback, link-local, metadata - also not inside
+  an IPv6 address that carries an IPv4 one).
+- **Proof keys** in CNG: non-exportable machine keys, usable only by the
+  service, rotatable without downtime.
+- **Sandbox** per conversion: job object (one process, memory and CPU
+  limits, UI isolation), a token with restricting SIDs at low integrity
+  (the worker reaches its own job directory and what every local user may
+  read, and can write only to the former; it has no console, and on the
+  window station and desktop no more than the right to have windows of
+  its own), mitigation policies, a firewall
+  rule blocking all outbound traffic of the worker - checked at every
+  start -, and LibreOffice profile settings that disable macros, link
+  updates and formula recalculation.
+- **Content check** before LibreOffice: ZIP/OLE2/RTF signature must match
+  the extension (an HTML file named `.docx` never reaches LibreOffice's HTML
+  import).
+- No script in the pages that show a document and no inline script in any
+  page; strict CSP with `frame-ancestors` limited to the allowed hosts,
+  `nosniff`, no referrer, `no-store`.
+- **An editor's page** can send keys, clicks, commands from a fixed list,
+  a value for one of five things (font, size, two colours, paragraph
+  style) and plain text - never a command or an argument of its own
+  wording. Service and worker each check all of it. **A reading view's
+  page** can send none of it: its session has no address for input.
+- Service with only `SeChangeNotifyPrivilege`, data directory readable only
+  by SYSTEM, Administrators and the service; job directories are removed
+  when the session ends (checked every minute), at shutdown and at start.
+
+## Testing
+
+On Linux (the portable core with the real LibreOffice and a mock WOPI host):
+
+```
+cd test
+make check
+```
+
+- `unit`: 250 checks – descriptors, the STR$ semantics the code relies on
+  (positions, case-blind comparison, class D results) and MOVC5 copies, encodings, JSON, URL
+  parsing, host and IP policy (also the IPv6 forms that carry an IPv4
+  address, and that an address in a host list allows that address and no
+  name that ends in it), the form of a WOPISrc path, proof data, Online Viewer addresses (UNC
+  syntax: device paths, `..`, streams, device names, admin shares, WebDAV
+  forms) and links, the version header (its two forms of the number agree),
+  the initialiser of the HTTP request structure, the session table (the
+  viewers' share, which session is replaced, both clocks, the first-use
+  deadline), and what every log line rests on: text from outside made
+  harmless and cut without splitting a character, exit codes in words,
+  references, and what of an `X-Forwarded-For` header is an address list
+  and what is not; of `FontAliases`, which entries are pairs of names
+  that LibreOffice is given (text, a hundred bytes at most, the first
+  thirty-two), and which file names are those of font files. For the
+  editor of 0.30: which keys may carry Shift and Ctrl, which input can
+  change a document, the commands of the ribbon and the values a font, a
+  size, a colour and a style may have - and how each is written for
+  LibreOffice -, pasted text, text from the worker as part of a JSON
+  answer, and the bands and the packed form of a tile, which a second
+  implementation unpacks again. Its last
+  check is that no block is left in any zone.
+- `check_stamp.py`: 64 checks – that every build gets version numbers of
+  its own, without Windows: the edits of `tools/Set-BuildVersion.ps1` are
+  read from the script and applied to copies of `version.h` and the setup
+  project (with LF and with CRLF line endings; each pattern must match once
+  and change its line only), the stamped header is compiled, and the setup
+  project is checked for what an upgrade relies on (the UpgradeCode,
+  removal of previous versions, the uninstall action skipped during an
+  upgrade, no dialog default that an upgrade would write back). The guard
+  of the setup project (`tools/Test-BuildStamp.ps1`) must be called by it,
+  and its three patterns must tell a developer tree from a stamped one and
+  from one whose two files disagree. `tools/mkarchive.py` is run on the
+  last commit: the archive is "git archive" plus the six stamped lines,
+  carries the build number the rule gives and codes of its own, and comes
+  out the same a second time. The PowerShell scripts
+  in `tools\` and the inline scripts of `azure-pipelines.yml` cannot be run
+  here; they are read as text for two mistakes
+  that would otherwise only show on the build machine: brackets or quotes
+  that do not balance, and a variable that is read but never assigned. The
+  pipeline file is also checked for variables nobody defines and for tasks
+  or demands that depend on the Visual Studio versions the server knows.
+  Code signing is checked the same way, as text: the C projects, the setup
+  project and the pipeline each call `Sign-WopiFiles.ps1` (the setup
+  project with Visual Studio's own misspelt macro, which is the one that
+  works), and the script names the certificate by its whole hash and has
+  no path that signs without SHA-256 and a timestamp.
+- `check_projects.py`: 30 checks – the Visual Studio projects against the
+  sources. The projects name their sources one by one, the Makefile takes
+  `src/common/*.c`; a file added here and not added to a project passes
+  every test and then fails to link on Windows. Each project must compile
+  its part of the tree, every file it names must exist with that spelling,
+  and the references between projects, solution and setup project must
+  name each other by the right GUIDs. The setup project is checked the
+  same way: the files it packages exist, and what points at one of them
+  by its key - the product's icon, the banner of each of its dialogs -
+  points at a file that is there. It packages nothing of Windows: for
+  every import library a program is linked with (named in its project, or
+  asked for by a `#pragma comment(lib, ...)` in a source it gets), the DLL
+  is an excluded dependency of that program - except the few Visual
+  Studio does not pick up, which the script lists - and nothing else is
+  excluded or packaged; and `common.props` sets the linker and its
+  `/DEPENDENTLOADFLAG` in one place, under one condition. And its
+  dialogs: one of the project's own comes before the folder dialog, as
+  Visual Studio wants it, and the Welcome dialogs state the licence
+  instead of Visual Studio's threat of prosecution for copying. And the
+  worker is linked with the stack of LibreOffice's own program.
+- `e2e.py`: 613 checks – discovery (proof keys verified as CSP blob and
+  modulus; the four view actions, the icon, `requires` on `edit` only),
+  viewing Word/Excel/PDF through LibreOffice, every request to the
+  host carrying a valid proof signature (verified independently), hostile
+  documents (HTML as `.docx`, random bytes, broken ZIP, linked external
+  image – LibreOffice must fetch nothing), 18 refusal cases, concurrency;
+  the start page (links, embed code, escaping, viewers off, the version in
+  the footer), static files under the address of the build and how they
+  may be cached, a warning at every start for each switch that weakens the
+  server and none without one; **tracing**: what a WOPI call carries
+  (`Authorization`, client version, correlation id), a host that fails
+  with its own reason and server name - the page's reference is the
+  correlation id the host received and the reference of the one log line -,
+  a host that does not accept the signature (the line says what was signed,
+  without the token, and what to run on SharePoint; the page says nothing
+  of it), the three kinds of failure page, a failed conversion with the
+  exit code in words and LibreOffice's own text, a document that names
+  fonts the server does not have (it is shown, and its log line names
+  them - also when what the worker wrote about them is far too long, has
+  line breaks or is not text); **the server's own fonts**, with a font
+  the test makes for itself, so that no machine has it: the font files
+  of the directory reach a worker's profile as copies - not the text
+  beside them, the link, the file in a subdirectory, the web page saved
+  as `.OTF`, of which the log says that it was not taken -, the profile a
+  worker is given has `FontAliases` as LibreOffice's replacement table
+  and is still the XML file it was with `<`, `&` and a quotation mark in
+  a name, and its macro settings with it (read back from a stand-in
+  worker); then with the real LibreOffice: the self-test writes
+  `logs/fonts.txt` and the font is in it, a document gets the font by its
+  family's name, its full name and its PostScript name and none of the
+  three is reported as missing, a name with an alias is drawn with the
+  other font and not reported, an alias of an alias and a font nobody has
+  are reported once each and without the alternative a Word file names,
+  a font embedded in a document is used under the document's name for it,
+  one embedded for preview and print only is not and is reported, an
+  alias goes before an embedded font of that name, 260 files are 256 for
+  a worker and the log says so, and a directory that is not there is no
+  fonts and no error; a conversion that runs
+  into the time limit (the log line has what the worker wrote down about
+  itself, on one line; the page has none of it), a file name with line
+  breaks that stays on its log line, and a request that came through a
+  reverse proxy
+  (`X-Forwarded-For`: one address, a chain, a long chain, two lines of
+  the header, something that is not an address); a flood of 600 viewer requests that leaves a WOPI
+  user served; the **self-test** at start (passing - a text, a
+  spreadsheet, an Excel workbook and a PowerPoint presentation through
+  the real LibreOffice - and saying which restrictions it did not test
+  because they are switched off; without LibreOffice: the cause named,
+  the sandbox ruled out, nothing left behind; workers that do not come
+  back for the spreadsheet, for the workbook, for the presentation:
+  which document, which ones before it, where the worker was, each try
+  ended at its time limit, and the report whole behind a long text from
+  the worker;
+  `/hosting/heartbeats.ashx` after a test that passed and after one that
+  failed, and what a probe leaves in the log; and with
+  sandbox restrictions LibreOffice "does not run under",
+  which the test platform stands in for - one, two, all three, two and
+  three that only fail together, with three, two and one of them
+  configured: every try in the report, each failure with its own reason,
+  and what can stay on); a WOPISrc that is not a WOPI file address (other pages, dot
+  segments, hidden slashes: the host is not asked); documents the host
+  restricts (`RestrictedWebViewOnly`, `ProtectInClient`,
+  `WebEditingDisabled`); and the **gate** on a server with four threads:
+  with three documents on their way the health probe and discovery are
+  answered at once, a fourth document and a second viewer document are
+  asked to come back and are delivered when they do; Online Viewers
+  from a web server (anonymous GET) and a file share, their refusals and
+  error messages; Chromium: embedding allowed for the allowed host and
+  blocked for another origin, the bar above the document (white over a
+  line in Pantone 321 C, the logo loaded and 34 pixels high - asked of
+  the browser, not read from the style sheet), the copy buttons, the embed code in an
+  allowed and a foreign page, and the editor page itself against the mock
+  worker, which writes down the input it is passed (the script runs and
+  shows the document; the ribbon shows the font, the size and the style
+  at the cursor and nothing is unsaved; a click gives the keyboard to the
+  document and changes nothing; a typed key arrives and the page says
+  "Unsaved changes"; Save, clicked while input is still on its way, saves
+  all of it; after a key the page asks for its tiles again and is sent
+  one band, after a command that changes no pixel none; 54 keys typed
+  without a pause arrive in order; Ctrl+B, I, Z, A and Shift+Z are
+  commands and Ctrl+S saves, with no letter typed for any of them; Shift
+  and Ctrl travel with the keys that move the cursor, and Shift+Tab
+  leaves the document; a composed letter arrives as a key and an emoji as
+  text; a composition is typed as it grows and taken back for what it
+  becomes; Ctrl+C, V and X take, paste and remove text; font, size,
+  style, colours and alignment are chosen in the ribbon; a double click,
+  a click with Shift and a drag arrive as what they are; the tabs and the
+  zoom; a page whose session is gone says so; the same page in the window
+  of a phone - as wide as the window, a tap for a click, the commands
+  opened into rows; and with LibreOffice behind it - the ribbon says what
+  LibreOffice says, typing is painted in bands, the saved document has
+  the text; and a workbook - the headers are drawn, a click selects a
+  cell, typing goes into it, the formula bar and the name box, a header
+  selects its column, the grid goes on as it is scrolled, the save has
+  it, and the sheets' tabs - one added, gone to, renamed, deleted after
+  the question, the ribbon left as it was); **workbooks** with the real LibreOffice: the page of a
+  spreadsheet, the cell cursor and the formula bar, the headers at two
+  zooms and their bounds, typing, Return, the formula bar and the name
+  box, cells pasted as text, the ribbon's commands and values (and the
+  states LibreOffice reports for them), merging, rows inserted and
+  deleted, AutoSum, a text's commands and keys refused, a formula that
+  refers to a file of the server - directly and through `INDIRECT` -
+  reading nothing of it, the saved `.xlsx` with formulas and values,
+  walking through the cells leaving the workbook unchanged, a workbook of
+  257 sheets and a text named `.xlsx` refused, a text refusing a
+  spreadsheet's commands, and a LibreOffice that names no changed area;
+  **sheets**: the page told them and the hidden one, a sheet gone to by
+  place and name, a stale name and a hidden sheet not gone to, Ctrl+Page
+  Up over the hidden one, a sheet added, renamed (and names Excel would
+  not take refused), deleted and brought back with Undo, two editors on
+  two sheets with a formula of one reading the other, the saved workbook
+  with its sheets in order and the hidden one hidden, going from sheet to
+  sheet leaving it unchanged, the last sheet shown not deleted;
+  **the reading view** with the real LibreOffice: a text that is viewed
+  gets the editor's page without anything that edits, its bar Print,
+  Close and - where the user may edit - Edit in browser, the reason where
+  an edit was asked for; it is loaded without a lock or any other write to
+  the host, its pages are where LibreOffice lays them out, its tiles have
+  the text, the poll works and input, paste, the selection, the lists, a
+  sheet's area and save do not exist; Print is the PDF with the text, the
+  PDF view is there for the page to turn into; two readers of one version
+  share a LibreOffice and a reader of a new version has one of its own,
+  as has every reader where the host names no version; the last reader
+  to leave ends it and the log says so; an `.rtf` is read, a fourth text
+  beyond `ReadingViewDocuments` is refused with a line in the log and
+  shown as a PDF, a workbook named `.docx` is not read, an embedded view
+  and a workbook's view stay PDFs, a document that may not be printed is
+  refused; and in Chromium the document painted, "Page 1 of 3", End and
+  Home going to the last page and back, a click and typing sending
+  nothing, Ctrl+P and both Print buttons opening the PDF in a tab of its
+  own, and a text that cannot be read turning into the PDF view; from
+  0.30.620 its selecting and copying: from a point to a point, a word, a
+  sentence, with Shift and a key, all of it, each copied, the document
+  unchanged, and typing, the mouse, a command that changes, a value, a key
+  without Shift and Backspace refused - also one of them among lines that
+  select - and in Chromium a drag copied with Ctrl+C, Select all copied
+  with the button, and nothing sent but lines that select; and with a
+  LibreOffice as on Windows (`lokworker-deaf`, which now also has laid
+  out half of a text when it is loaded and hands over what is not a page
+  as black): the whole size at the first poll and transparency between
+  and beside the pages;
+  **workbooks LibreOffice draws black** (`lokworker-blank` paints them as
+  LibreOffice 25.8 and later on Windows do): not edited, the page told
+  why, the host lock given back, the log naming the defect and the remedy,
+  a text on the same server edited all the same; and
+  `WorkbookLibreOfficeProgramDir`: a workbook's worker started with that
+  LibreOffice, a text's with the usual one;
+  and the **write protocol** (`twrite` against
+  the mock host): CheckFileInfo write flags, the lock lifecycle
+  (Lock/RefreshLock/UnlockAndRelock/Unlock/GetLock) with 409 conflicts
+  carrying the current lock, and PutFile storing the uploaded bytes under
+  the held lock; and **in-browser editing** end to end against a
+  LibreOffice-free mock worker (`test/mockworker.c`): discovery advertises
+  `edit`, the host opens the editor frame, the session takes the host lock
+  and loads the document, a tile comes back as raw RGBA, an edit is posted,
+  Save writes the document back with PutFile under the lock, and Close
+  releases it; **the editor's protocol** of 0.30 against the same mock
+  worker, whose answers are fixed so that each can be compared with what
+  it must be (the page is served as the files in `web/` are; input is
+  answered with the document's size, the cursor, the selection and the
+  states of the commands, the poll brings them to a page that does not
+  have them and to no other; Shift and Ctrl with the keys that move the
+  cursor and with no other, a click with Shift and with no other
+  modifier; clicks, cursor keys and "select all" leave a document as
+  saved as it was and a typed character does not; a font, a size, two
+  colours and a style are set and come back as the state, and
+  twenty-three values that are none are refused; pasted text arrives in
+  one piece, and text with control characters, broken UTF-8 or more than
+  65535 bytes does not; the lists of fonts and styles, whatever is in a
+  name; a tile in 16 bands whose unpacked pixels are the tile's, no
+  pixels when it is asked for again, one band after a typed character;
+  a document that grows; the new addresses answer to their session and
+  their method only); **co-authoring** (two editors on one document: separate
+  sessions and LibreOffice views, a single shared host lock, one editor's
+  change advancing the generation the other polls, Save under the shared
+  lock, the lock released only when the last editor leaves); the **server
+  farm** (two servers sharing a cluster lock directory: the second is
+  refused while the first holds the lock, and opens once it is released);
+  the **id of the host lock** (the keyed hash of the document's address,
+  computed again by the test from the server's key; no request to the
+  host carries the session id; a server that is killed with a document
+  open leaves its lock, another server is told the document is taken, and
+  the server that comes back opens it at once under the lock it left);
+  **keeping the host lock** (a document nobody types into has its lock
+  renewed; a lock the host dropped is taken again when the file is
+  unchanged; when the file changed meanwhile, or another application
+  holds the lock, the session ends for every editor, nothing is saved
+  over the other change and the other lock is left alone); **saving
+  unasked** (a change is saved by the server a set time after it was
+  made, with the token of the editor whose page polled, and not again
+  while nothing changes; what the last editor of a document leaves
+  behind is saved before the lock is given back, and a document that was
+  only looked at is not saved); **one document does not hold up another**
+  (while a document takes three seconds to open, another's poll and tile
+  take milliseconds, and a second editor of the slow one waits and joins
+  with one download between them; an open that meets the document's last
+  session still closing is told to ask again; with a hung worker and
+  twelve tile requests for its document, discovery and another document
+  answer at once, nine of the twelve are asked to come back and three end
+  with the worker);
+  and the **Skype for Business broadcast** (discovery advertises
+  `present`/`attend` for PowerPoint only; the presenter and an attendee get
+  their roles in the frame, `slides.js` as it is in `web/`, the broadcast
+  CSP allows the PDF iframe, the presenter advances the slide and the
+  attendee's polled state follows, while an attendee cannot drive the show;
+  a presenter who arrives later drives it from the slide it is at, and a
+  page that is left has left the show); **workbooks in the reading view**
+  with the real LibreOffice (0.30.650: the spreadsheet's page without a
+  field to type into, Save or *+*; a cell and a range gone to by name and
+  copied, the keys that move the cell cursor, a column selected; every key,
+  click, value and command that changes something refused, and nothing
+  unsaved or written to the host; a tab and Ctrl+Page Up over a hidden
+  sheet; a second reader with a view of his own; in Chromium a click, Shift
+  and a click, a drag and a header select, Ctrl+C copies, typing, Delete,
+  F2 and a double click change nothing, the page sends only what selects,
+  a tab shows a sheet and no tab is renamed), **a new sheet** that
+  LibreOffice does not add the first way (the Windows-like test worker)
+  asked for once more and coming, and the log line where none comes at
+  all; **presentations** with the real
+  LibreOffice (0.30.640: the reading view of slides and the meeting's pages
+  with `slides.js` and `X-UA-Compatible`, three slides each painted as its
+  part on its own colour, in packed bands, transparent beside the slide, a
+  slide beyond the last refused; readers, presenter and attendee sharing
+  one LibreOffice and one view, which a reader who leaves does not close;
+  no input, pages, selection or save for them; in Chromium the slide fitted
+  into the window, the small pictures, the keys, the buttons, Home, the
+  slide show on black with a click going on and Esc ending it, Ctrl+P, the
+  attendee following the presenter on and back with nothing to click, a
+  presenter's page loaded again going on at the slide shown, and the PDF
+  view or the PDF in the meeting's frame where a file named .pptx is no
+  presentation; a presentation LibreOffice draws black is the PDF and the
+  log says why, presentations use `WorkbookLibreOfficeProgramDir`, and a
+  server without the reading view tells the meeting's page to show the
+  PDF); and the editing flow against the
+  **real** LibreOffice worker (a rendered tile as straight RGBA, typed text
+  inside the PutFile body, a save arriving between a key's press and its
+  release, two real views co-authoring one save, locks released, an
+  allowlisted UNO command accepted by real LibreOffice, every key of
+  the editor's key table sent to LibreOffice and judged by where the cursor
+  went or what was deleted, and what the page of 0.30 is told and can ask
+  for: the cursor, the document's size and the states of the commands of
+  a document that was only opened - which is not unsaved -, the cursor
+  with the answer to the input that moved it, a selection made with Shift
+  and its text, bold, font, size, colour, highlight and paragraph style
+  applied and reported back, the lists of LibreOffice's fonts and the
+  document's styles, pasted text with an emoji in the document and in the
+  file that is saved, Ctrl moving by a word, a tile of text in bands -
+  27 KB of a megabyte, 145 bytes when asked for again, one band of 6 KB
+  after a typed letter -, and a page break that makes the document
+  longer; and once more with `lokworker-deaf`, a build of the worker for
+  the tests that hears nothing LibreOffice says to the view the document
+  was loaded with, and from no view which areas changed - what the first
+  Windows server showed: typed text was in the document and on no page,
+  and saves failed. Typing must be answered as a change, the tile must
+  show it - also on the page in Chromium -, and a save must hold it);
+  and **crash
+  recovery** with the mock worker's failure modes: a worker that exits while
+  two people edit (both told "ended" with the time of the last save, the host
+  lock released at once, a reopen starting a fresh worker, the old editors
+  leaving without touching the new session's lock), a worker that hangs (the
+  request ends at the deadline, the process is killed and reaped, another
+  document stays responsive meanwhile), a worker that dies while nobody types
+  (noticed by the events poll, or by the next keystroke - which must end the
+  session, not the server), the input allowlist (macro and script
+  URLs, other commands, command arguments, Ctrl with a key that does not
+  move the cursor and Ctrl+click are refused), several events in one request (applied in the order of its
+  lines, and none of them if one is refused) and the bounds of what is
+  passed on to LibreOffice (a tile
+  beyond 1024 pixels, beyond a zoom of 1 % to 800 % or beyond any page; a
+  mouse event that is no click or move with the left button; a number
+  that is no character - one request just beyond each bound, and the tile
+  request that used to end the real worker); a worker that puts a link to
+  another file where its saved document belongs (nothing is uploaded);
+  and a **long session** with the real worker under the limits
+  production puts on a worker (the test platform sets them like the job
+  object does: memory for every worker, processor time for a conversion):
+  three times the edit worker's memory limit in tiles goes through one
+  worker, which must hold no more afterwards than before, and typing goes
+  on until that worker has used more processor time than a conversion is
+  allowed - it must still answer, and the document must save. At the end
+  every server of the run - forty - is stopped the way the service is
+  stopped and examined: it must exit by itself with status 0, with no
+  report of a sanitizer or of the runtime's heap check in its log, and
+  with nothing left in its zones. (The one a test kills on purpose cannot
+  stop in order; its log is examined like the others.)
+- `check-syms`: nothing of the C library in the product code but the
+  system calls `test/check_calls.py` allows with its reasons, at -O2 and
+  -O0, with gcc and clang (`wincheck.sh` does the same for the Windows
+  objects).
+- `check-pe`: 10540 checks – the one part of the worker's Windows-only
+  watch thread that reads a file format, and so the one part that can be
+  run without Windows: the names of the functions a thread is in, taken
+  from a loaded module's export directory (`src/worker/pe_names.h`).
+  clang compiles `test/pe_names_dll.c` for Windows and `lld-link` makes a
+  DLL of it - 1307 exports, among them one without a name, a forwarder
+  and leaves without unwind data, and between the exported functions
+  ones that are not exported; `pe_names_test` lays the file out as the
+  loader does and compares every answer with what `llvm-readobj` reads
+  from the same file. Then it damages the directory - counts and
+  addresses that point anywhere - and asks again: the code reads the
+  memory of a process that a document may have taken over. Skipped, with
+  a line that says so, where clang, `lld-link` or `llvm-readobj` is
+  missing.
+- `check-loop`: 109 checks, twice – how the worker has LibreOffice's main
+  thread make its calls on Windows (`src/worker/loop_call.h`): the path of
+  every conversion there, and written without a Windows to run it on.
+  `test/loop_call_test.c` runs it against a stand-in for what it uses of
+  Windows - windows that belong to threads, a queue of posted messages
+  and a loop that hands them to the window's procedure, messages sent
+  from thread to thread, events. Which window is taken, among those of
+  other workers; each thing that can keep the worker from taking it, and
+  the reason it then gives; that a call is made once, by the loop's
+  thread, and its result comes back - 20000 times in a row, and among
+  messages that other threads post and send to the same window, every
+  one of which has to reach LibreOffice's procedure unchanged; a call
+  from inside a call; the loop run from inside a call, as LibreOffice
+  runs it while a document loads; what is sent to the asking thread
+  while it waits; a wait that wakes for nothing and one that fails; a
+  window that is gone. Built with AddressSanitizer and
+  UndefinedBehaviorSanitizer, and a second time with ThreadSanitizer:
+  the code shares memory between two threads without a lock, ordered by
+  the message and the event, and that is what ThreadSanitizer judges
+  (that second run is skipped, and says so, where the compiler has no
+  ThreadSanitizer). Each of 31 faults put into the code on purpose - the
+  event set before the call is made, the old procedure stored after the
+  replacement, sent messages not taken while waiting, and so on - makes
+  it fail. What it cannot show is that Windows does what the stand-in
+  does.
+- `tools/mk_selftest_docs.py --check`: the Excel workbook and the
+  PowerPoint presentation of the self-test are in the source as bytes
+  (`src/common/selftest_docs.h`); they are the bytes that script makes
+  from the XML it contains.
+
+**What watches memory in these runs.** The test server, the unit tests and
+the WOPI client driver are built with AddressSanitizer and
+UndefinedBehaviorSanitizer (the worker is not: it loads LibreOffice into
+its process). Those two see the stack, global data and malloc memory - and
+the product has no malloc memory. Its strings and buffers come from the
+zones of vmsrt, which are mapped pages that AddressSanitizer does not
+watch and LeakSanitizer does not count. So the tests use what the runtime
+has itself:
+
+- every test program runs with `VRT_VM_CHECK=full,abort`: the runtime
+  verifies all blocks of a zone at every allocation and release and ends
+  the process at the first block whose end was written over. Without it
+  such a write is only reported as a status of the release, which hardly a
+  caller looks at - a one-byte overrun planted in the session table for
+  this purpose passed every test before, and stops the first one now;
+- leaks are found by counting: the unit tests, the client driver and
+  every server must end with no block in any zone. For that the test
+  server shuts down like the service on SIGTERM instead of being killed.
+  LeakSanitizer does the same for the malloc memory of the test harness.
+
+Not found by either: a read past the end of a zone block, and the use of
+one after its release.
+
+`make check-tsan` builds everything a second time with ThreadSanitizer and
+runs the unit and end-to-end tests on that build (about two minutes; `make
+check-all` runs both). A data race ends the server with a status of its
+own and leaves a report in its log, and the suite fails on either. All
+builds have their uninitialised local variables filled
+with a pattern where the compiler can do that
+(`-ftrivial-auto-var-init=pattern`): a structure handed on half-filled then
+fails a test instead of working because the stack happened to hold zeros.
+
+`test/wincheck.sh <mingw-w64-headers>` type-checks all Windows code
+against the mingw-w64 headers and repeats the symbol check on Windows
+(COFF) objects – the closest one gets to the Windows build without Windows.
+With the same objects it puts each program together the way its project
+would have the linker do it (own sources, and from the referenced
+libraries what a symbol asks for): a symbol left over that another source
+of the tree defines is a source missing from a project, named with the
+file it is in.
+
+### Fuzzing
+
+`make fuzz` runs six fuzz targets (`test/fuzz/`), 20 seconds each;
+`make fuzz FUZZ_SECONDS=600 FUZZ_TARGETS=json` runs one for longer. They
+cover what takes bytes from outside: the URL parser and the host
+allow-list, the JSON reader of CheckFileInfo, the text encodings and the
+parameter lookup, the address check of the Online Viewers, the path and
+address rules, and the readers of the worker's frames - and, for the
+editor of 0.30, what its page may send (the values of commands: for every
+value that is accepted the arguments written for LibreOffice must be a
+JSON document; keys and clicks against the rule in other words; pasted
+text), text from the worker inside a JSON answer (a document made around
+it must be one, whatever the text), and the pixels of a tile (packed and
+unpacked by a second implementation they are what they were, band by
+band).
+
+Most of this code cannot crash on bad input; what it can do is say yes
+where it must say no. So each target states what has to hold for every
+input, and an input that breaks a statement counts like a crash: what a
+function promises in its header, a round trip (a URL written out and
+parsed again, a viewer link taken apart again), or the answer of a second
+implementation written for the purpose (a JSON reader from RFC 8259, the
+WOPISrc path rule from its wording, UTF-8 from the table of the Unicode
+standard) or already there (the C library's parser of IP addresses, for
+what an `X-Forwarded-For` header may show in the log). After every input all zones are verified and their blocks
+counted, which is how an overrun or a leak in the product's own memory
+shows (see above: the sanitizers do not watch it).
+
+The targets have libFuzzer's entry point and build with it
+(`make fuzz FUZZER=libfuzzer`, not tried here: clang's run-time libraries
+are not installed). By default they run under `test/fuzz/driver.c`, a small
+coverage-guided driver for any GCC or clang - less clever than libFuzzer,
+and there. Writing the targets and their first runs found four things,
+all fixed in this version: a host name ending in an allowed IP address
+passed the allow-list; `log_clean` let bytes through that are not UTF-8
+(a lone 0x9B is a control sequence to an 8-bit terminal); a frame string
+longer than 65,535 bytes was returned as an empty string instead of
+refused; and XML escaping took time with the square of the length. Since
+then: nothing in 300 seconds per target.
+
+## Status
+
+Done in this step:
+
+- service, installer, discovery, proof keys, CheckFileInfo/GetFile,
+  sessions, viewing through LibreOffice in a sandbox;
+- the start page and the Online Viewers (`/op/view.aspx`, `/op/embed.aspx`)
+  for documents on web servers and file shares;
+- **the WOPI write protocol** (editing, stage 1): the `CheckFileInfo` write
+  flags (`UserCanWrite`, `ReadOnly`, `SupportsUpdate`, `SupportsLocks`,
+  `SupportsGetLock`) and the proof-signed `X-WOPI-Override` calls
+  `Lock`, `Unlock`, `RefreshLock`, `UnlockAndRelock`, `GetLock` and
+  `PutFile` (the HTTP client now also POSTs, streaming the upload body
+  from the job file and capturing the `X-WOPI-Lock` response header);
+- **in-browser editing** (editing, stages 2-5), off by default
+  (`EnableEditing`): a long-lived LibreOfficeKit worker
+  (`lokworker ... edit`) that holds one document open and serves a framed
+  RPC (`wframe`) - load, paint tile, key, mouse, commands with and without
+  a value, text in and out, the lists of fonts and styles, "what is new"
+  (changed areas, the document's size, cursor, selection, the states of
+  the commands), save; the edit session
+  in the service that starts the sandboxed worker (`editworker.c`, the same
+  job object and low-integrity token as the converter), takes and refreshes
+  the host lock, proxies tiles and input to the worker, and `PutFile`s on
+  save; the editor's page in the browser (`web/`; since 0.30 with a
+  ribbon, a scrolling view and the cursor - see
+  [Editing in the browser](#editing-in-the-browser)); and the `edit` action
+  in discovery.
+- **co-authoring**: several people editing one document at once. One shared
+  edit document per WOPISrc owns a single worker and a single host lock;
+  each session attaches with its own LibreOfficeKit view (input routed per
+  view), and a change by one editor advances a generation the others poll
+  (`/events`) and repaint. The lock is taken with the first editor's token
+  and released only when the last one leaves; each PutFile uses the acting
+  user's token. An editor's own change repaints the areas LibreOffice
+  reports as changed; somebody else's change repaints what the page
+  shows, ~1.5 s later. Everybody sees a cursor and a selection of their
+  own; those of the others are not drawn yet. The document is a view that
+  scrolls, of any length, and follows its size as pages come and go.
+- **what is typed gets to the host without a click on Save.** A changed
+  document is saved by the server a minute after its first unsaved change,
+  and every minute while there are more, by the poll of whoever has it
+  open and with that editor's token. What the last editor leaves behind
+  is saved before the document is closed - a tab that is closed says so
+  on its way out. The page shows "Unsaved changes" and "All changes
+  saved", has the browser ask before it is left with unsaved changes, and
+  says so when its session is gone instead of letting its user type on.
+  Typing goes through a text field nobody sees, so that what a keyboard
+  layout, a dead key or an input method produces arrives as text - a
+  character a key event cannot carry, such as an emoji, as pasted text;
+  it reaches the document in the order it was typed, a save
+  included; Ctrl+B, I, U, Z, Y and S do what one expects and type no
+  letter. "Unsaved" is what input that can change a document makes it -
+  a character, a deletion, a command - and no longer what LibreOffice
+  repaints: it repaints when it has laid out a page or underlined a word
+  it cannot spell, and a document that was only opened was written back
+  to its library.
+  The host lock is renewed every ten minutes for as long as the document
+  is open, and its loss ends the session with the reason. Still lost: at
+  most the last minute when the service is stopped or the worker fails,
+  and what could not be saved when the host no longer has the document
+  for this server - offering that as a download is not built yet.
+
+- **the reading view** (0.30.600): a Word document that is viewed is
+  shown as the editor shows it, read-only, by a LibreOffice the readers of
+  one version share; Print makes the PDF; at most `ReadingViewDocuments`
+  at once, the PDF view beyond that and wherever the text cannot be shown
+  ([The reading view](#the-reading-view)); from 0.30.620 its text is
+  selected and copied. Links and searching in it are not built yet.
+
+- **worker failures** are bounded and recovered. Every reply of an edit
+  worker is awaited with a deadline (`EditTimeoutSec`, 60 s by default; a
+  load may take three times that, a save a fixed 300 s, longer than the
+  worker's own bound on a save). A worker that misses it, or exits (a
+  crash), is killed and reaped at once, and its document is retired: the host
+  and cluster locks are released immediately, every editor of it gets a
+  banner saying editing has stopped and how long ago it was last saved
+  (later changes are lost - they lived only in that LibreOffice), and
+  opening the document again starts a fresh worker. A worker that dies while
+  nobody is typing is noticed by the editors' 1.5 s poll. The table of open
+  documents is not locked during worker calls, process teardown or the
+  opening of a document (which runs under that document's own lock: a
+  second editor who arrives meanwhile waits there and joins), so one
+  document neither ends nor holds up another. Requests of open editors
+  wait for their document's worker on a request thread each; only so many
+  may do that at a time - for one document half of the threads that are
+  not kept free, four at least, and in all as many as leave two free -
+  and one beyond that is answered 503 at once. The page asks for four
+  tiles at a time and asks again when told to come back.
+
+- **builds that can replace each other**: every pipeline build gets
+  version numbers of its own (file versions, product version, product
+  code), the server says which build it is, and an upgrade keeps the
+  configuration, including a port that is not 443. Every start warns while
+  a switch that weakens the server is set.
+
+- **failures can be traced and the server tests itself**: every error page
+  has a reference that is also the log line's and, for WOPI documents, the
+  correlation id the host received; a failed call logs the host's own
+  reason, a failed conversion the exit code in words and what LibreOffice
+  reported; a successful one its timings. The service converts a built-in
+  document at every start and on `wopisvc selftest`, says if it fails
+  which sandbox restrictions are in the way and why each, and checks that
+  the worker's network block is in effect.
+
+- **availability**: Online Viewer sessions have a share of the session
+  table and are replaced instead of filling it; documents are prepared by
+  a limited number of requests at a time, the rest is asked to come back,
+  so that discovery, the health probe and pages stay answered; small
+  responses no longer wait for the client; a request thread survives
+  receive errors; a stop ends running work and waits for the threads
+  before anything is freed; durations are measured on a clock that is
+  never set.
+
+- **the sandbox separates jobs**: the worker's token has restricting SIDs
+  with one SID per worker (`SandboxRestrictedSids`), so that it reaches
+  its own job directory and what every local user may read - not the log,
+  other jobs, the proof keys, other workers or the service process. The
+  log directory has a no-read-up label, and the network block is verified
+  at every start. `docs/SECURITY.md` now says what a compromised worker
+  can still do (file shares as the computer account, name lookups).
+
+- **stricter input and protocol details**: a WOPISrc must be the address
+  of a WOPI file; IPv6 addresses that carry an IPv4 address are judged by
+  it; log lines cannot be forged by file names; `Authorization: Bearer`,
+  `X-WOPI-ClientVersion` and `X-WOPI-CorrelationId` on every call;
+  `RestrictedWebViewOnly`, `ProtectInClient` and `WebEditingDisabled` are
+  honoured; discovery lists `interactivepreview`, `mobileView`, the icon
+  and `requires` on `edit`; the worker checks that LibreOfficeKit has the
+  functions it calls; `install --internal-url` binds the certificate for
+  the internal name as well.
+
+- **what an editor may send** is restricted to what the editor page itself
+  sends: argument-free UNO commands on an exact allowlist (the nineteen
+  of the ribbon: bold, italic, underline, strikethrough, sub- and
+  superscript, the four alignments, bullets, numbering, the two indents,
+  clear formatting, a page break, select all, undo, redo); a value for
+  one of five things - font, size, colour, highlight, paragraph style -
+  from which the *worker* builds the command and its arguments; key
+  codes, with Shift and Ctrl only on the eight keys that move the cursor;
+  mouse events, with Shift only; and plain text to paste.
+  LibreOfficeKit dispatches any URL it is given -
+  `macro:` and `vnd.sun.star.script:` URLs run code, and `.uno:` commands
+  take arguments in the URL - so without the allowlist an editing user could,
+  for example, insert a file the worker can read into the document and save
+  it to the host. The service checks this before forwarding, and the worker
+  checks it again; the worker also refuses input for a view it does not know
+  (a closed editor's late keystrokes cannot land in another editor's view).
+
+  **Verified against real LibreOffice (24.2, Linux):** the edit worker drives
+  LibreOfficeKit for real, through the whole stack (HTTP, session, host lock,
+  worker, PutFile): load, tile rendering (premultiplied BGRA from LibreOffice
+  converted to straight RGBA for the canvas), typing, two-view co-authoring,
+  and save; and for 0.30 each view's cursor, selection and command states,
+  every command and value of the ribbon (each watched for opening a
+  dialog, which nobody could answer in a worker - `.uno:Color` with an
+  argument of another name opens the colour picker), text in and out, and
+  the page itself in Chromium at the sizes of a desk, a tablet and a
+  phone. A real-world test document with seven embedded fonts loads,
+  renders, edits and saves. Saving is race-free: LibreOfficeKit processes keys
+  on its own thread and Writer buffers typed text, so a save goes through a
+  queued `.uno:SaveAs` and, after fresh input, a two-step barrier - measured:
+  0 of 1000 worst-case type-then-save rounds lost a keystroke (before the fix,
+  about 1 in 20). The original file is never written. `test/e2e.py` runs these
+  checks on every `make check`.
+
+  **Still to run on Windows:** `editworker.c` under the job-object /
+  low-integrity sandbox, LibreOffice's Windows DLLs - with 0.30 also a
+  view that registers for LibreOffice's reports on LibreOffice's main
+  thread, and LibreOffice's strings given back to it -, and the editor's
+  page with real keyboards and input methods, with a real phone and
+  tablet, and in browsers other than Chromium. Whether the LibreOffice of
+  a Windows server also reports the whole document as changed after every
+  key, as 24.2 does on Linux, is not known; the page works either way.
+
+  **Embedded fonts on save:** LibreOffice re-embeds the fonts it actually
+  rendered with, and only where the font licence permits editing. A font
+  embedded for "preview & print" only (OS/2 fsType 4, e.g. Bembo) is
+  substituted while editing and is not re-embedded; fonts a document uses but
+  never embedded need to be installed on the server (`FontsDir`) to render
+  correctly; LibreOffice may add its own substitutes (Liberation) to the
+  embedded set.
+
+- **server farms**: a cluster-wide edit lock so more than one server can
+  run. By default single node; a farm sets `ClusterLockDir` to shared
+  storage (a Cluster Shared Volume or SMB share), where a per-document lock
+  file (an exclusive `LockFileEx`) lets only one server own a document's
+  edit worker. The WOPI host lock remains the primary cross-server guard;
+  this short-circuits a second server before any host round-trip. The same
+  `plat_clock_*` seam can take a Windows Failover Cluster or `$ENQ` backend.
+  Tested across two servers sharing a lock directory; the shared-storage
+  semantics themselves (a CSV/SMB share) are a Windows deployment concern.
+
+- **Skype for Business broadcast** (step 4), off by default
+  (`EnableBroadcast`): PowerPoint `present`/`attend`. A show is one broadcast
+  per WOPISrc; the presenter who opened it last drives the current slide
+  (up to 0.30.630 the first one) and everyone else follows. The presenter
+  goes from slide to slide and the page sends `POST .../slide?n=K`;
+  attendees poll `GET .../state` (slide, generation, whether they are the
+  presenter) every ~1.5 s. Only the presenter's session may set the slide
+  (the id is compared in constant time); a page that is left leaves the
+  show. From 0.30.640 the slides are painted by LibreOffice onto a canvas
+  of the page (HTML5, for the browser of the Skype for Business client -
+  [Presentations](#presentations)); where that cannot be, the page shows
+  the PDF in a frame at `view.pdf#page=N`, as before. The broadcast frame
+  has its own CSP (`frame-src 'self'` for that frame, which the editor
+  frame does not need).
+
+  **Not yet verified:** the real Skype for Business client's discovery and
+  meeting integration cannot be exercised here (there is no SfB test harness
+  in this environment). Skype for Business Server Subscription Edition is a
+  current on-premises product, so this is a supported target, not a legacy
+  one. The action names, the `present`/`attend` endpoints, the role and
+  slide-sync protocol, and the CSP are tested end to end between a presenter
+  and an attendee session; whether a given SfB build drives them has to be
+  confirmed on your topology.
+
+Not yet:
+
+- nothing from the original four-step roadmap remains; further work is
+  per-user cursor and selection overlays for co-authoring, incremental
+  (sub-page) tile repaint, and a Windows Failover Cluster / `$ENQ` backend
+  behind the existing `plat_clock_*` seam.
+
+Verified here: everything in `src/common` and `src/worker` on Linux
+(tests above), the start page in Chromium; the Windows code compiles
+cleanly against independent headers.
+
+**Seen on Windows** - one installation, Windows Server 2025, up to version
+0.2.450, as its administrator reported it: the solution builds in Visual
+Studio 2022, and the build signs the programs and the package; the package
+installs through Endpoint Configuration Manager; the service starts and
+answers through HTTP.sys with its certificate (start page, discovery,
+static files); the Online Viewer fetches a document and shows a PDF; the
+self-test runs at start and diagnoses; the firewall check finds the
+worker's network block in effect. With 0.2.390 a conversion worked with
+the three `Sandbox...` restrictions off, and with any two of them on the
+worker did not start (`docs/SECURITY.md`). With 0.2.430 - the first
+version linked by `link.exe` and packaged without Windows' DLLs - the log
+has the line about the workers' window station and desktop, a text
+converts with all three restrictions on, a SharePoint farm accepts the
+server's signature once it has read the server's keys again
+([docs/HOSTS.md](docs/HOSTS.md#verifying-signature-failed)), a `.docx`
+opened from a OneDrive library is shown with the fonts embedded in it, and
+the request lines name the client behind the reverse proxy. With 0.2.440
+the worker's second thread did what it was written for on its first run:
+a time-out line with the worker's steps, the stacks of its threads with
+names, and its windows - and the self-test, then of three documents,
+said which kind was the first to fail. With 0.2.450 an Excel workbook is
+shown: the hand-over of the worker's calls to LibreOffice's main thread,
+written without a Windows to run it on, works there. And the log line of
+a document names the fonts it did not get.
+
+**What the lines of that server were for.** Up to 0.2.440 no
+spreadsheet and no presentation converted there, while text documents
+did. The time-out lines of 0.2.440 showed why
+([When something does not work](#when-something-does-not-work)): the
+worker's thread, which holds LibreOffice's lock while a document loads,
+waited for LibreOffice's main thread to act on a window, and that thread
+waited for the lock in a way that does not let it. Since 0.2.450
+LibreOffice's main thread makes the calls. (An earlier remedy, with which
+0.2.440 woke that thread ten times a second, was for a cause that was
+guessed and is gone again.) For presentations nothing has been reported
+since; the self-test converts one at every start.
+
+On the same server, documents came out in other fonts than the ones
+installed there for them, while LibreOffice started by hand showed them
+right. The log line of 0.2.450 named the fonts, and the font settings of
+Windows then showed font files of that collection in the profile of the
+administrator: installed for one user, which is what Windows does unless
+asked otherwise, where they had been taken to be installed for everybody
+([Fonts](#fonts)). Whether that is all of it will show when the service
+has the fonts. 0.2.460 is built so that this is found without a second
+look: the server has a directory of fonts of its own that needs nothing
+of Windows, the self-test writes down which fonts a worker has, and
+`wopisvc selftest` names the fonts that only its user has.
+
+**Not yet seen on Windows:** what 0.2.460 adds on the Windows side, all
+of it written without a Windows to run it on - the worker loading the
+font files of the server's directory for its own process before it starts
+LibreOffice (on Linux, where LibreOffice takes them from the profile by
+itself, the tests see them arrive in the PDF); the list of the font
+families Windows offers a worker; the line of `wopisvc selftest` about
+fonts of one user; the copying of the font files by the service. Seen on
+Linux with LibreOffice 24.2, and expected of the LibreOffice on a
+Windows server because it is LibreOffice's own code and not the
+platform's: `FontAliases` as its replacement table, its list of fonts,
+and how it compares font names. From 0.2.450: the larger stack; the
+loading of fonts before a self-test (the line it writes has not been
+sent); `/hosting/heartbeats.ashx` after a test that passed.
+Also: the
+self-test's diagnosis one and two restrictions at a time, the worker
+naming a library that did not load, a clean build log (the build of
+0.2.430 worked; its log has not been seen), editing, reading file shares
+as the computer account, the setup project's upgrade as
+[Upgrading](#upgrading) describes it, and Exchange. The three
+`Sandbox...` switches exist for the case that LibreOffice does not run
+under one of those restrictions; the self-test at start says which, and
+why.
+
+Windows code that has run on that installation without reporting a
+failure, but whose effect nobody has looked at from outside: the worker
+token with restricting SIDs and what goes with it (the ACE on the job
+directory, the DACLs of the worker's process and token, the DACL of the
+service process), and the low integrity label on the desktop. Not known to
+have run at all: `wopisvc selftest` as a command, the label on the log
+directory, the new stop sequence and the early shutdown notice, the send
+rate in HTTP.sys, and the certificate binding for the internal name. Each
+is written so that its failure is reported and does not take the service
+down - except the token: if LibreOffice does not run under it, documents
+fail until the `Sandbox...` values the self-test names are set to 0.
+
+Also not yet verified, because they need Windows: the pipeline
+(`azure-pipelines.yml` and the scripts it runs - none has run anywhere;
+`check_stamp.py` applies the patterns of
+`Set-BuildVersion.ps1` and of `Test-BuildStamp.ps1` with Python, not the
+scripts with PowerShell - the first build of the setup project is the
+first run of the second - and
+nothing here can exercise `Test-SetupPackage.ps1`), and an upgrade over an
+installed build. (Code signing - `Sign-WopiFiles.ps1`, the target in
+`common.props` and the setup project's build event - has run on the first
+installation's build machine; `check_stamp.py` can only see that the
+calls are in place.) The description under [Upgrading](#upgrading) follows the
+Windows Installer documentation and the way Visual Studio setup projects
+sequence an upgrade; `Test-SetupPackage.ps1` prints the two values that
+description depends on, and the first upgrade should be done with `/l*v`
+and checked as described there.

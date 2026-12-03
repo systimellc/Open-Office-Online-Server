@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->
+<!--
+  common.props - settings shared by all C projects of WopiServer.sln
+  (imported by each .vcxproj after Microsoft.Cpp.props).
+
+  Toolset: ClangCL ("C++ Clang tools for Windows" in the Visual Studio
+  installer), the compiler vmsrt was ported and tested with.
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <!--
+      The programs are linked by link.exe, not by lld-link; the target
+      WopiLinkWithLinkExe further down is what makes it so, and says
+      why. UseLldLink is the switch LLVM's own MSBuild integration (the
+      toolset "llvm") has for the same thing. The ClangCL toolset that
+      comes with Visual Studio does not go by it - with this line alone
+      the builds went on using lld-link - but it costs nothing to say it
+      to a toolset that listens.
+    -->
+    <UseLldLink>false</UseLldLink>
+    <!--
+      link.exe links incrementally whenever it writes debug information
+      and nothing tells it otherwise: an image with padding and jump
+      thunks, made to be patched by the next build. What is shipped is
+      linked in one piece.
+    -->
+    <LinkIncremental Condition="'$(Configuration)'=='Release'">false</LinkIncremental>
+    <OutDir>$(SolutionDir)bin\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)obj\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <CompileAs>CompileAsC</CompileAs>
+      <LanguageStandard_C>stdc11</LanguageStandard_C>
+      <WarningLevel>Level4</WarningLevel>
+      <!--
+        Warnings as errors, when asked for: build with
+        /p:WopiWarningsAsErrors=true (or set an environment variable of
+        that name). Off otherwise: which warnings clang-cl and the Windows
+        SDK headers of a given Visual Studio produce at this level is known
+        only after a build with it, and a build that worked yesterday
+        should not stop on a warning a new SDK brought. Once a build is
+        clean with the switch, the pipeline is the place to turn it on.
+      -->
+      <TreatWarningAsError Condition="'$(WopiWarningsAsErrors)' == 'true'">true</TreatWarningAsError>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_WIN32_WINNT=0x0A00;UNICODE;_UNICODE;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(SolutionDir)vmsrt\include;$(SolutionDir)vmsrt\src;$(SolutionDir)src\common;$(SolutionDir)src\worker;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <!--
+        -fno-builtin for ALL code, not only vmsrt's movc.c: without it the
+        compiler turns byte loops back into calls of memset/memcpy/strlen,
+        the very C library functions the code avoids (GCC does this at -O2
+        for z_len(); clang for the fill loop of movc.c). check-syms.ps1
+        verifies the result after every build.
+      -->
+      <AdditionalOptions>/clang:-fno-builtin -Wno-unused-parameter %(AdditionalOptions)</AdditionalOptions>
+      <ControlFlowGuard>Guard</ControlFlowGuard>
+      <BufferSecurityCheck>true</BufferSecurityCheck>
+      <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebug</RuntimeLibrary>
+      <RuntimeLibrary Condition="'$(Configuration)'=='Release'">MultiThreaded</RuntimeLibrary>
+      <Optimization Condition="'$(Configuration)'=='Release'">MaxSpeed</Optimization>
+      <Optimization Condition="'$(Configuration)'=='Debug'">Disabled</Optimization>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+    <ResourceCompile>
+      <!-- version.h and the compiled message table wopimsg.bin -->
+      <AdditionalIncludeDirectories>$(SolutionDir)src\common;$(SolutionDir)src\win;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ResourceCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <RandomizedBaseAddress>true</RandomizedBaseAddress>
+      <DataExecutionPrevention>true</DataExecutionPrevention>
+      <CETCompat>true</CETCompat>
+      <!-- /DEPENDENTLOADFLAG is added by the target WopiLinkWithLinkExe, below -->
+      <AdditionalOptions>/HIGHENTROPYVA %(AdditionalOptions)</AdditionalOptions>
+    </Link>
+  </ItemDefinitionGroup>
+  <!--
+    The linker: link.exe, with /DEPENDENTLOADFLAG:0x800.
+
+    Not lld-link, for two reasons.
+
+    - lld-link reads the debug records of Microsoft's static C runtime
+      (libucrt.lib, libvcruntime.lib) only in part and says so for each
+      one it skips: several hundred warnings per program ("ignoring
+      unknown debug$S subsection kind 0xFF", "... which is not a valid
+      function ID record"), among which a warning that matters is not
+      seen. It has no option to leave them out.
+    - link.exe knows /DEPENDENTLOADFLAG (since Visual Studio 2017); an
+      lld-link before LLD 18 takes it for the name of a file and fails.
+
+    0x800 is LOAD_LIBRARY_SEARCH_SYSTEM32: for the DLLs a program imports,
+    Windows looks in System32 and nowhere else. Without the flag the
+    program's own directory comes first for every DLL that is not on
+    Windows' list of known DLLs - and a file of that name lying there runs
+    in place of the system's, unpatched for as long as it lies there. That
+    is not a thought experiment: the setup project finds the DLLs the
+    programs import as "dependencies" and once packaged bcrypt, ncrypt,
+    crypt32, winhttp and httpapi from the build machine next to the
+    programs (they are excluded there now, and check_projects.py sees to
+    it that they stay excluded). The flag makes it a property of the
+    programs that such a file - packaged by mistake, or put there by
+    somebody - is never the one that is loaded. Everything they import is
+    part of Windows; LibreOffice is loaded later and by its full path
+    (lokworker.c), which this flag does not touch.
+
+    Why a target, and not a property and an option in the groups above:
+    Visual Studio's ClangCL toolset puts lld-link.exe into LinkToolExe
+    itself, and whether a property set in this file is read before or
+    after that is the toolset's business. What a target sets immediately
+    before the target Link holds whatever was read. The option is added in
+    the same place and under the same condition, so it can only ever reach
+    the linker that understands it. Should this target not run, the build
+    is what it was before: lld-link, its warnings, no flag.
+
+    link.exe belongs to the MSVC build tools of the C++ workload - the
+    component the C runtime libraries the programs are linked with come
+    from - so the build machine needs nothing it does not have. To link
+    with lld-link as before: /p:WopiLinker=lld, or an environment variable
+    of that name (set before Visual Studio is started).
+  -->
+  <Target Name="WopiLinkWithLinkExe" BeforeTargets="Link"
+          Condition="'$(WopiLinker)' != 'lld' and ('$(ConfigurationType)' == 'Application' or '$(ConfigurationType)' == 'DynamicLibrary')">
+    <PropertyGroup>
+      <LinkToolExe>link.exe</LinkToolExe>
+    </PropertyGroup>
+    <ItemGroup>
+      <Link>
+        <AdditionalOptions>/DEPENDENTLOADFLAG:0x800 %(Link.AdditionalOptions)</AdditionalOptions>
+      </Link>
+    </ItemGroup>
+    <!-- one line in the build log: which linker this was, and how to get the other -->
+    <Message Importance="high" Text="$(ProjectName): linking with link.exe, /DEPENDENTLOADFLAG:0x800 (WopiLinker=lld links with lld-link)" />
+  </Target>
+  <!--
+    Code signing. Every program - not the two static libraries - is signed
+    when its project has been built: with the code-signing certificate,
+    SHA-256, and a timestamp of an RFC 3161 server. tools\Sign-WopiFiles.ps1
+    does it and holds everything there is to set: the hash of the
+    certificate, the timestamp servers, and the rule for when to sign
+    (WOPI_SIGN; without it a Release build is signed if the certificate is
+    on the machine, a Debug build is not). The setup project signs the
+    package with the same script, in its PostBuildEvent.
+
+    AfterTargets="PostBuildEvent": that is the last step of a project's
+    build that deals with the program. A signature covers the file as it
+    is; whatever is written into it afterwards breaks the signature, so
+    signing comes last. The target has no Inputs and Outputs on purpose:
+    the script looks at the file and leaves one alone that already carries
+    the signature and its timestamp, which also holds for a build that
+    linked nothing.
+  -->
+  <Target Name="WopiSign" AfterTargets="PostBuildEvent"
+          Condition="'$(ConfigurationType)' == 'Application' or '$(ConfigurationType)' == 'DynamicLibrary'">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(TargetPath)&quot;" />
+  </Target>
+</Project>

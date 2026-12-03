@@ -1,0 +1,52 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "vmsrt_core", "projects\vmsrt_core.vcxproj", "{A12127F4-0F9D-5658-B8A5-40C80502D46A}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "wopicore", "projects\wopicore.vcxproj", "{415F8C38-4D05-508C-8CFD-C55314BE1E9D}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "wopisvc", "projects\wopisvc.vcxproj", "{A235502F-DBEB-5D69-BB18-9E81A76DDDAD}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "lokworker", "projects\lokworker.vcxproj", "{3A981317-02FA-5BA5-8E86-E3081C4B1B55}"
+EndProject
+Project("{54435603-DBB4-11D2-8724-00A0C9A8B90C}") = "WopiServerSetup", "installer\WopiServerSetup.vdproj", "{A9B572F2-13AB-5896-B978-A6ADA3C72E0E}"
+	ProjectSection(ProjectDependencies) = postProject
+		{A235502F-DBEB-5D69-BB18-9E81A76DDDAD} = {A235502F-DBEB-5D69-BB18-9E81A76DDDAD}
+		{3A981317-02FA-5BA5-8E86-E3081C4B1B55} = {3A981317-02FA-5BA5-8E86-E3081C4B1B55}
+	EndProjectSection
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{A12127F4-0F9D-5658-B8A5-40C80502D46A}.Debug|x64.ActiveCfg = Debug|x64
+		{A12127F4-0F9D-5658-B8A5-40C80502D46A}.Debug|x64.Build.0 = Debug|x64
+		{A12127F4-0F9D-5658-B8A5-40C80502D46A}.Release|x64.ActiveCfg = Release|x64
+		{A12127F4-0F9D-5658-B8A5-40C80502D46A}.Release|x64.Build.0 = Release|x64
+		{415F8C38-4D05-508C-8CFD-C55314BE1E9D}.Debug|x64.ActiveCfg = Debug|x64
+		{415F8C38-4D05-508C-8CFD-C55314BE1E9D}.Debug|x64.Build.0 = Debug|x64
+		{415F8C38-4D05-508C-8CFD-C55314BE1E9D}.Release|x64.ActiveCfg = Release|x64
+		{415F8C38-4D05-508C-8CFD-C55314BE1E9D}.Release|x64.Build.0 = Release|x64
+		{A235502F-DBEB-5D69-BB18-9E81A76DDDAD}.Debug|x64.ActiveCfg = Debug|x64
+		{A235502F-DBEB-5D69-BB18-9E81A76DDDAD}.Debug|x64.Build.0 = Debug|x64
+		{A235502F-DBEB-5D69-BB18-9E81A76DDDAD}.Release|x64.ActiveCfg = Release|x64
+		{A235502F-DBEB-5D69-BB18-9E81A76DDDAD}.Release|x64.Build.0 = Release|x64
+		{3A981317-02FA-5BA5-8E86-E3081C4B1B55}.Debug|x64.ActiveCfg = Debug|x64
+		{3A981317-02FA-5BA5-8E86-E3081C4B1B55}.Debug|x64.Build.0 = Debug|x64
+		{3A981317-02FA-5BA5-8E86-E3081C4B1B55}.Release|x64.ActiveCfg = Release|x64
+		{3A981317-02FA-5BA5-8E86-E3081C4B1B55}.Release|x64.Build.0 = Release|x64
+		{A9B572F2-13AB-5896-B978-A6ADA3C72E0E}.Debug|x64.ActiveCfg = Debug
+		{A9B572F2-13AB-5896-B978-A6ADA3C72E0E}.Release|x64.ActiveCfg = Release
+		{A9B572F2-13AB-5896-B978-A6ADA3C72E0E}.Release|x64.Build.0 = Release
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {0122B378-3E6C-59D8-97EF-C1FCF898EBC0}
+	EndGlobalSection
+EndGlobal

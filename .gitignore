@@ -1,0 +1,11 @@
+# Visual Studio
+.vs/
+*.user
+bin/
+obj/
+installer/Debug/
+installer/Release/
+# Linux test builds (make, make check-tsan)
+test/build/
+test/build-tsan/
+__pycache__/

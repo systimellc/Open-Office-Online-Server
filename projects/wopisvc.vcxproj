@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->
+<!-- wopisvc.vcxproj - wopisvc.exe, the Windows service (HTTP.sys, WinHTTP, CNG, sandbox, setup) -->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{A235502F-DBEB-5D69-BB18-9E81A76DDDAD}</ProjectGuid>
+    <RootNamespace>wopisvc</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>ClangCL</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <UseDebugLibraries>true</UseDebugLibraries>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+    <Import Project="common.props" />
+  </ImportGroup>
+  <ItemDefinitionGroup>
+    <Link>
+      <AdditionalDependencies>httpapi.lib;winhttp.lib;ncrypt.lib;bcrypt.lib;ws2_32.lib;advapi32.lib;user32.lib;ole32.lib;oleaut32.lib;shell32.lib;crypt32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\src\win\httpclient.c" />
+    <ClCompile Include="..\src\win\editworker.c" />
+    <ClCompile Include="..\src\win\httpsys.c" />
+    <ClCompile Include="..\src\win\proofkeys.c" />
+    <ClCompile Include="..\src\win\sandbox.c" />
+    <ClCompile Include="..\src\win\service.c" />
+    <ClCompile Include="..\src\win\setup.c" />
+    <ClCompile Include="..\src\win\uncread.c" />
+    <ClCompile Include="..\src\win\wincfg.c" />
+    <ClCompile Include="..\src\win\winplat.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\src\win\winutil.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="..\src\win\wopisvc.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\src\win\wopimsg.mc" />
+    <None Include="..\src\win\wopimsg.bin" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="wopicore.vcxproj">
+      <Project>{415F8C38-4D05-508C-8CFD-C55314BE1E9D}</Project>
+    </ProjectReference>
+    <ProjectReference Include="vmsrt_core.vcxproj">
+      <Project>{A12127F4-0F9D-5658-B8A5-40C80502D46A}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <ItemDefinitionGroup>
+    <PostBuildEvent>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(SolutionDir)tools\check-syms.ps1" -Nm "$(LLVMInstallDir)\bin\llvm-nm.exe" -Path "$(IntDir)."</Command>
+      <Message>check-syms: no C library memory/string functions in the objects of $(ProjectName)</Message>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

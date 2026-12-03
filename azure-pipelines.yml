@@ -1,0 +1,231 @@
+# azure-pipelines.yml - Open Office Online Server: build pipeline for
+# Azure DevOps Server (on-premises), one self-hosted Windows agent
+#
+# Produces wopisvc.exe, lokworker.exe and WopiServerSetup.msi, each build
+# with version numbers of its own, so that its package can be installed over
+# the one of an earlier build (README, "Version numbers" and "Upgrading"),
+# and all three signed and timestamped (README, "Code signing").
+#
+# What the server and the agent have to be:
+#   - Azure DevOps Server 2019 or later and a Git repository: YAML pipelines
+#     exist from that version on, and not for TFVC.
+#   - One self-hosted Windows agent, prepared with
+#     tools\Install-WopiBuildPrereqs.ps1: Visual Studio 2022 or 2026 (a full
+#     edition, not Build Tools) with the C++ workload, the Clang tools and
+#     the "Microsoft Visual Studio Installer Projects" extension.
+#   - The code-signing certificate with its private key, in the personal
+#     certificate store of the account the agent runs as, or in that of
+#     the computer with the key readable for that account.
+#   - HTTP access to a timestamp server (tools\Sign-WopiFiles.ps1 names the
+#     ones tried; WOPI_SIGN_TIMESTAMP names another). That is the only
+#     address a run needs: the project restores no packages, and nothing
+#     here downloads anything.
+#
+# Why every build step is a script and none is a VSBuild or MSBuild task:
+# those tasks know the Visual Studio versions that existed when the server
+# was last patched. Azure DevOps Server learned of Visual Studio 2022 with
+# a patch of its 2022 release, and of 2026 it may not know at all; a task
+# that does not know the installed version does not find it. The same goes
+# for the agent's capabilities "msbuild" and "visualstudio", which is why
+# the job demands none of them. vswhere, which comes with Visual Studio
+# itself, finds whatever is installed.
+#
+# Why two build steps: the four C projects are plain .vcxproj and build with
+# MSBuild. The installer is a Visual Studio Installer project (.vdproj),
+# which MSBuild cannot build - devenv.com has to.
+#
+# One agent: the runs of this pipeline are built one after the other.
+# "batch" keeps pushes that arrive during a run from queueing a run each -
+# they are built together in the next one - and the timeout keeps a hung
+# build from blocking the agent for good.
+
+trigger:
+  batch: true
+  branches:
+    include:
+      - main
+      - master
+
+variables:
+  solution: 'WopiServer.sln'
+  buildConfiguration: 'Release'
+  buildPlatform: 'x64'
+  # Third field of the version (0.2.<buildCounter>): one higher for every run
+  # of this pipeline. Windows Installer replaces an installed build only by
+  # one with a higher version, so this number must never go back.
+  #
+  # It starts at 20000. The numbers below belong to the source archives
+  # (tools\mkarchive.py: ten times the number of commits), which are built
+  # by hand in Visual Studio: a package of this pipeline is therefore newer
+  # than every package built from an archive and replaces it, and a server
+  # that has a pipeline build is not taken back to an archive build by
+  # accident - Windows Installer refuses the lower number.
+  #
+  # The start value only counts when the counter is new. The name is part
+  # of what makes it new: a pipeline that counted from 1 under the name
+  # 'OpenOfficeOnlineServer' goes on from 20000 under this one. If the
+  # pipeline is ever created anew, the counter starts over: then raise the
+  # start value above the last build that was installed anywhere, or raise
+  # major/minor in src\common\version.h and the setup project.
+  # Limit: 65535.
+  buildCounter: $[counter('OpenOfficeOnlineServer-20000', 20000)]
+  # Signing. The projects sign what they build (tools\Sign-WopiFiles.ps1
+  # reads this as an environment variable, which is how a pipeline variable
+  # reaches the builds started below). "required": a run in which a file
+  # cannot be signed, or cannot get its timestamp, fails - nothing unsigned
+  # is published. Two more variables are read if they are defined here or
+  # on the pipeline: WOPI_SIGN_THUMBPRINT (the hash of another certificate
+  # than the one in the script) and WOPI_SIGN_TIMESTAMP (other timestamp
+  # servers, separated by ';').
+  WOPI_SIGN: 'required'
+
+jobs:
+  - job: Build
+    displayName: 'Build and package'
+    timeoutInMinutes: 30
+    pool:
+      name: 'Default'          # <-- the agent pool your agent is registered in
+      demands:
+        - Agent.OS -equals Windows_NT
+    # A self-hosted agent keeps its working directory between runs. Starting
+    # from an empty one means: the files stamped by the last run (version.h,
+    # the setup project) are gone, and nothing of an earlier build can end up
+    # in this one's package. The repository is small; a full build takes a
+    # few minutes.
+    workspace:
+      clean: all
+
+    steps:
+      - checkout: self
+
+      # 0. Version numbers, before anything is compiled: version.h (file
+      #    versions of the two programs, what the server reports about
+      #    itself) and the setup project (ProductVersion, a new ProductCode).
+      #    The script names the run after the version and sets $(WopiVersion)
+      #    and $(WopiProductCode) for the steps below. If it fails, the build
+      #    stops: a package without numbers of its own cannot replace an
+      #    installed one.
+      - powershell: |
+          & "$(Build.SourcesDirectory)\tools\Set-BuildVersion.ps1" -Build $(buildCounter) -Commit "$(Build.SourceVersion)"
+        displayName: 'Stamp version'
+
+      # 1. Where Visual Studio is. The newest installed one with the C++
+      #    tools is used - the same one tools\Install-WopiBuildPrereqs.ps1
+      #    puts the Installer Projects extension into. $(VsPath),
+      #    $(MSBuildExe) and $(DevEnvCom) are set for the steps below.
+      - powershell: |
+          $ErrorActionPreference = 'Stop'
+          $hint = 'Prepare the agent with tools\Install-WopiBuildPrereqs.ps1.'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe not found: no Visual Studio on this agent. $hint" }
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw "No Visual Studio with the C++ x64 tools on this agent. $hint" }
+          $msbuild = Join-Path $vs 'MSBuild\Current\Bin\MSBuild.exe'
+          $devenv = Join-Path $vs 'Common7\IDE\devenv.com'
+          if (-not (Test-Path $msbuild)) { throw "MSBuild.exe not found at $msbuild. $hint" }
+          if (-not (Test-Path $devenv)) { throw "devenv.com not found at $devenv (Build Tools cannot build the setup project). $hint" }
+          Write-Host "Visual Studio: $vs"
+          Write-Host "##vso[task.setvariable variable=VsPath]$vs"
+          Write-Host "##vso[task.setvariable variable=MSBuildExe]$msbuild"
+          Write-Host "##vso[task.setvariable variable=DevEnvCom]$devenv"
+        displayName: 'Find Visual Studio'
+
+      # 2. Native build. MSBuild is restricted to the four C projects by
+      #    target name; that leaves out the .vdproj, which would fail the
+      #    solution build. All four are listed, so they build however the
+      #    project references are wired. (The targets are one quoted
+      #    argument: PowerShell ends a command at a semicolon.)
+      - powershell: |
+          $ErrorActionPreference = 'Stop'
+          & "$(MSBuildExe)" "$(solution)" /nologo /m /v:minimal "/p:Configuration=$(buildConfiguration)" "/p:Platform=$(buildPlatform)" '/t:vmsrt_core;wopicore;wopisvc;lokworker'
+          if ($LASTEXITCODE -ne 0) { throw "Native build failed (exit $LASTEXITCODE)" }
+        displayName: 'Build native (wopisvc.exe, lokworker.exe)'
+
+      # 3. Installer. devenv.com builds the .vdproj; the programs it packages
+      #    exist from step 2.
+      #    Before that, DisableOutOfProcBuild: without the setting it makes,
+      #    a setup project built from the command line fails with "An error
+      #    occurred while validating. HRESULT = '8000000A'". The setting is
+      #    per user and per Visual Studio installation, so it has to be made
+      #    by the account the agent runs as - which is who runs this step.
+      #    The tool has to be started from its own directory. Making the
+      #    setting again on every run is harmless.
+      #    If devenv still fails with that error: run the agent service under
+      #    an ordinary user account (a build account), not as Local System or
+      #    Network Service.
+      - powershell: |
+          $ErrorActionPreference = 'Stop'
+          $toolDir = Join-Path "$(VsPath)" 'Common7\IDE\CommonExtensions\Microsoft\VSI\DisableOutOfProcBuild'
+          if (Test-Path (Join-Path $toolDir 'DisableOutOfProcBuild.exe')) {
+            Push-Location $toolDir
+            try { & .\DisableOutOfProcBuild.exe } finally { Pop-Location }
+          } else {
+            Write-Warning "DisableOutOfProcBuild.exe not found below $toolDir - is the Installer Projects extension installed in this Visual Studio?"
+          }
+          & "$(DevEnvCom)" "$(solution)" /Build "$(buildConfiguration)|$(buildPlatform)" /Project "installer\WopiServerSetup.vdproj"
+          if ($LASTEXITCODE -ne 0) { throw "MSI build failed (exit $LASTEXITCODE)" }
+        displayName: 'Build MSI (devenv)'
+
+      # 4. What the package will do on an upgrade, read from the package
+      #    itself: its version and ProductCode are compared with what step 0
+      #    stamped, and the values Visual Studio writes on its own (which
+      #    installed versions the package replaces, and when) are printed.
+      #    Not a gate for the artifacts: this script has not run on a real
+      #    agent before, so a failure marks the run "partially succeeded" and
+      #    shows in its summary instead of withholding the build.
+      - powershell: |
+          & "$(Build.SourcesDirectory)\tools\Test-SetupPackage.ps1" -Path "$(Build.SourcesDirectory)\installer\$(buildConfiguration)\WopiServerSetup.msi" -ExpectVersion "$(WopiVersion)" -ExpectProductCode "$(WopiProductCode)"
+        displayName: 'Check the setup package'
+        continueOnError: true
+
+      # 5. Collect the three deliverables at their known output paths, and a
+      #    note that says which build they are. Native OutDir =
+      #    bin\<platform>\<config>\ ; the .vdproj emits to
+      #    installer\<config>\WopiServerSetup.msi. build-info.txt carries the
+      #    ProductCode: a deployment tool that detects the product by its
+      #    code needs the new one for every build.
+      - powershell: |
+          $ErrorActionPreference = 'Stop'
+          $out = "$(Build.ArtifactStagingDirectory)\WopiServer"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $items = @(
+            "$(Build.SourcesDirectory)\bin\$(buildPlatform)\$(buildConfiguration)\wopisvc.exe",
+            "$(Build.SourcesDirectory)\bin\$(buildPlatform)\$(buildConfiguration)\lokworker.exe",
+            "$(Build.SourcesDirectory)\installer\$(buildConfiguration)\WopiServerSetup.msi"
+          )
+          foreach ($i in $items) {
+            if (-not (Test-Path $i)) { throw "expected output missing: $i" }
+            Copy-Item $i $out -Force
+          }
+          $info = @(
+            'Open Office Online Server $(WopiVersion)',
+            'commit      $(Build.SourceVersion)',
+            'ProductCode $(WopiProductCode)'
+          )
+          Set-Content -LiteralPath (Join-Path $out 'build-info.txt') -Value $info -Encoding ASCII
+        displayName: 'Stage artifacts'
+
+      # 6. Signatures. Each project signs what it builds, so an unsigned
+      #    file should never get this far; this step looks at what is about
+      #    to be published and does not take that for granted. Checked are
+      #    the two programs, the package, and the programs as they are
+      #    inside the package (it is unpacked for that): signed with the
+      #    certificate, covering the file as it is, with a timestamp. The
+      #    step fails otherwise, and nothing is published.
+      - powershell: |
+          $ErrorActionPreference = 'Stop'
+          $out = "$(Build.ArtifactStagingDirectory)\WopiServer"
+          $files = @(Get-ChildItem -LiteralPath $out -File | Where-Object { $_.Extension -eq '.exe' -or $_.Extension -eq '.msi' } | ForEach-Object { $_.FullName })
+          & "$(Build.SourcesDirectory)\tools\Sign-WopiFiles.ps1" -Verify -Path $files -Package (Join-Path $out 'WopiServerSetup.msi')
+          if ($LASTEXITCODE -ne 0) { throw "not everything this run would publish is signed and timestamped" }
+        displayName: 'Check the signatures'
+
+      # 7. Publish, so that the run keeps wopisvc.exe, lokworker.exe and the
+      #    MSI. PublishBuildArtifacts stores them on the server itself;
+      #    PublishPipelineArtifact is not offered by every Azure DevOps
+      #    Server.
+      - task: PublishBuildArtifacts@1
+        displayName: 'Publish artifacts'
+        inputs:
+          PathtoPublish: '$(Build.ArtifactStagingDirectory)\WopiServer'
+          ArtifactName: 'WopiServer'

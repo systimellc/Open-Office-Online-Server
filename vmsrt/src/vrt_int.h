@@ -1,0 +1,125 @@
+/*
+ * Copyright (C) Bruli, 2026
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, see
+ * <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+
+/*
+ * vrt_int.h - internal definitions of the VMSRT runtime
+ */
+#ifndef VRT_INT_H
+#define VRT_INT_H
+
+#if !defined(_WIN32) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1
+#endif
+/* the public headers map SYS$XXX to sys$xxx with macros for callers; the
+ * library itself must see only the lower-case names, or the VRT$UPPER
+ * aliases below would alias a macro */
+#define VRT$BUILD 1              /* no upper-case macros in our headers */
+
+#include <stddef.h>
+#include <stdint.h>
+#include "vrtdef.h"
+#include "descrip.h"
+#include "ssdef.h"
+#include "stsdef.h"
+#include "libdef.h"
+#include "libvmdef.h"
+#include "strdef.h"
+#include "lckdef.h"
+#include "lksbdef.h"
+#include "psldef.h"
+#include "prvdef.h"
+#include "efndef.h"
+#include "starlet.h"
+#include "lib$routines.h"
+#include "str$routines.h"
+#include "vrt$routines.h"
+#include "vrt_plat.h"
+
+/* an alias, not a wrapper: both names are the same code and address, so
+ * comparing routine addresses (AST routines, condition handlers) works
+ * whichever spelling the caller used */
+/* export the routine additionally under its upper-case VMS name.
+ *  - ELF (Linux): a GNU alias with default visibility, as before the port.
+ *  - COFF with GCC or clang (MinGW, clang-cl): also a GNU alias; COFF has
+ *    no symbol visibility, the DLL export list decides what is exported.
+ *  - cl.exe has no alias attribute: /ALTERNATENAME tells the linker to
+ *    resolve the upper-case name to the lower-case symbol. It is a linker
+ *    directive, so the upper-case name costs no code either. The trailing
+ *    dummy declaration only absorbs the semicolon after VRT$UPPER(...). */
+#if defined(_MSC_VER) && !defined(__clang__)
+#define VRT$UPPER(lower, UPPER) \
+    __pragma(comment(linker, "/alternatename:" #UPPER "=" #lower)) \
+    extern int vrt$$upper_dummy
+#elif defined(_WIN32)
+#define VRT$UPPER(lower, UPPER) \
+    extern __typeof__(lower) UPPER __attribute__((alias(#lower)))
+#else
+#define VRT$UPPER(lower, UPPER) \
+    extern __typeof__(lower) UPPER \
+    __attribute__((alias(#lower), visibility("default")))
+#endif
+
+#define VRT$ALIGN_UP(x, a)   (((x) + ((a) - 1)) & ~((size_t) (a) - 1))
+/* OpenVMS condition values: low bit set = success or information, clear =
+ * warning, error or severe error; never compare with SS$_NORMAL */
+#define VRT$OK(s)            (((s) & 1u) != 0)
+
+/* ---- copy, fill, compare (movc.c) -------------------------------------- */
+/* VMSRT uses these instead of memmove/memcpy, memset, memcmp, memchr,
+ * strlen, strcmp and strstr. Copies and fills go through LIB$MOVC5 in pieces
+ * of at most 65535 bytes (MOVC lengths are words); copies are correct for
+ * overlapping ranges (MOVC semantics). */
+void   vrt$$move(void *dst, const void *src, size_t n);
+void   vrt$$fill(void *dst, unsigned char c, size_t n);
+int    vrt$$bcmp(const void *a, const void *b, size_t n);
+const void *vrt$$bfind(const void *s, int c, size_t n);   /* memchr */
+size_t vrt$$strlen(const char *s);
+int    vrt$$streq(const char *a, const char *b);
+int    vrt$$contains(const char *s, const char *w);
+
+/* ---- zones (vm_zone.c) ------------------------------------------------ */
+/* zone with this name, created on first use; 0 on failure */
+unsigned int vrt$$named_zone(const char *name, int algorithm, int argument,
+                             unsigned int extend_pagelets);
+void        *vrt$$zalloc(unsigned int zone, size_t n);     /* zeroed  */
+unsigned int vrt$$zstatus(void);    /* status of this thread's last vrt$$zalloc */
+void         vrt$$zfree(unsigned int zone, void *p, size_t n);
+unsigned int vrt$$zcheck(unsigned int zone, const void *p);   /* tags   */
+
+/* ---- ASTs and event flags (ast.c) -------------------------------------- */
+/* AST control block: allocated (and charged against ASTLM) when a service
+ * accepts a request, so that delivering the AST later cannot fail */
+typedef struct vrt$$acb vrt$$acb;
+unsigned int vrt$$acb_alloc(vrt$$acb **out);  /* SS$_EXQUOTA / SS$_INSFMEM */
+void         vrt$$acb_queue(vrt$$acb *a, vrt$ast_rtn rtn, vms_arg_t prm,
+                            unsigned int mode, int oneshot);
+void         vrt$$acb_release(vrt$$acb *a, int cancel);
+unsigned int vrt$$ast_queue(vrt$ast_rtn rtn, vms_arg_t prm, unsigned int mode);
+void         vrt$$mode_enter(unsigned int mode);   /* $CMKRNL/$CMEXEC entry */
+void         vrt$$mode_leave(unsigned int mode);
+int          vrt$$in_ast(void);
+int          vrt$$efn_check(unsigned int efn);   /* 0 ok, else status */
+
+/* ---- privileges and modes (cmode.c) --------------------------------- */
+int          vrt$$has_priv(int bit);
+unsigned int vrt$$cur_mode(void);
+void         vrt$$set_thread_mode(unsigned int mode);   /* AST threads */
+
+#endif

@@ -1,0 +1,554 @@
+/*
+ * Copyright (C) Bruli, 2026
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, see
+ * <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+
+/*
+ * vrt_core_test.c - portable tests for the VMSRT core: LIB$MOVC3/MOVC5,
+ * zones, descriptors and STR$.
+ *
+ * The same file runs
+ *   - on Linux                       (make test, test/vrt_core_test)
+ *   - on Linux against the Win32
+ *     emulation in test/winsim/      (make test, test/vrt_core_test_winsim)
+ *   - on Windows                     (CMakeLists.txt, ctest)
+ * so it uses nothing but standard C, plus CreateThread or pthread_create
+ * for the one concurrency test. Linux-only behaviour (fault handling,
+ * /proc/self/maps, ASTs, $ENQ, $CMKRNL) is covered by test/vrt_test.c.
+ *
+ * The expected results are computed by obviously correct reference code
+ * in this file (a copy through a separate buffer, byte loops), never by
+ * the routines under test.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+
+#include "descrip.h"
+#include "ssdef.h"
+#include "libdef.h"
+#include "libvmdef.h"
+#include "strdef.h"
+#include "lib$routines.h"
+#include "str$routines.h"
+#include "vrt$routines.h"
+
+/* internal helpers under test (src/vrt_int.h) */
+void vrt$$move(void *dst, const void *src, size_t n);
+void vrt$$fill(void *dst, unsigned char c, size_t n);
+
+#ifdef VRT_WINSIM
+int winsim_errors(void);
+int winsim_reservations(void);
+#endif
+
+/* live Win32 reservations: lets the emulated run check that deleting a
+ * zone or freeing pages gives every reservation back (0 elsewhere) */
+#ifdef VRT_WINSIM
+#define RES() winsim_reservations()
+#else
+#define RES() 0
+#endif
+
+static int g_checks, g_fails;
+#define CHECK(c, msg) do { g_checks++; if (c) printf("  ok   %s\n", msg); \
+    else { g_fails++; printf("  FAIL %s  (%s:%d)\n", msg, __FILE__, __LINE__); } } while (0)
+
+/* reference helpers: deliberately the simplest possible loops */
+static int same(const void *a, const void *b, size_t n)
+{
+    const unsigned char *p = (const unsigned char *) a, *q = (const unsigned char *) b;
+    size_t i;
+    for (i = 0; i < n; i++)
+        if (p[i] != q[i]) return 0;
+    return 1;
+}
+
+static int all_bytes(const void *a, unsigned char c, size_t n)
+{
+    const unsigned char *p = (const unsigned char *) a;
+    size_t i;
+    for (i = 0; i < n; i++)
+        if (p[i] != c) return 0;
+    return 1;
+}
+
+static void ref_copy(unsigned char *d, const unsigned char *s, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++) d[i] = s[i];
+}
+
+static void pattern(unsigned char *b, size_t n, unsigned seed)
+{
+    size_t i;
+    for (i = 0; i < n; i++) b[i] = (unsigned char) (i * 131u + seed * 7u + (i >> 8));
+}
+
+static size_t clen(const char *s)
+{
+    size_t n = 0;
+    while (s[n]) n++;
+    return n;
+}
+
+/* ================================================================== */
+static void test_movc(void)
+{
+    unsigned char a[64], b[64];
+    unsigned short len, dl;
+    char fill = '*';
+    unsigned int st;
+
+    printf("== LIB$MOVC3 / LIB$MOVC5\n");
+    pattern(a, sizeof a, 1);
+    pattern(b, sizeof b, 2);
+    len = 20;
+    CHECK(lib$movc3(&len, a, b) == SS$_NORMAL && same(a, b, 20), "MOVC3 copies length bytes");
+    {
+        unsigned char c[64];
+        pattern(c, sizeof c, 2);
+        CHECK(same(b + 20, c + 20, 44), "MOVC3 leaves the bytes behind the copy alone");
+    }
+    len = 0;
+    CHECK(lib$movc3(&len, NULL, NULL) == SS$_NORMAL, "MOVC3 length 0: nothing to touch");
+    CHECK(lib$movc3(NULL, a, b) == LIB$_WRONUMARG, "MOVC3 missing length -> LIB$_WRONUMARG");
+    len = 1;
+    CHECK(lib$movc3(&len, NULL, b) == SS$_ACCVIO, "MOVC3 NULL source -> SS$_ACCVIO");
+
+    /* MOVC5: shorter source is filled up, longer source is cut */
+    pattern(a, sizeof a, 3);
+    len = 5;
+    dl = 12;
+    st = lib$movc5(&len, "ABCDE", &fill, &dl, a);
+    CHECK(st == SS$_NORMAL && same(a, "ABCDE*******", 12), "MOVC5 copies, then fills the rest");
+    {
+        unsigned char c[64];
+        pattern(c, sizeof c, 3);
+        CHECK(same(a + 12, c + 12, 52), "MOVC5 writes exactly destination-length bytes");
+    }
+    len = 10;
+    dl = 4;
+    lib$movc5(&len, "0123456789", &fill, &dl, a);
+    CHECK(same(a, "0123E*******", 12), "MOVC5 longer source is truncated, nothing filled");
+    len = 0;
+    dl = 8;
+    lib$movc5(&len, NULL, &fill, &dl, a);
+    CHECK(all_bytes(a, '*', 8), "MOVC5 source length 0 = pure fill (source may be NULL)");
+    len = 3;
+    dl = 0;
+    CHECK(lib$movc5(&len, "xyz", &fill, &dl, NULL) == SS$_NORMAL, "MOVC5 destination length 0");
+    CHECK(lib$movc5(&len, "xyz", NULL, &dl, a) == LIB$_WRONUMARG, "MOVC5 missing fill argument");
+    dl = 3;
+    CHECK(lib$movc5(&len, NULL, &fill, &dl, a) == SS$_ACCVIO, "MOVC5 NULL source with length");
+
+    /* Overlap, exhaustively for small cases: every source offset, every
+     * destination offset, a set of source and destination lengths. The
+     * expected result is computed as the VAX defines it: the whole source
+     * is read first (into tmp), then the destination is written. */
+    {
+        static const unsigned short lens[] = { 0, 1, 2, 3, 7, 15, 16, 17, 31 };
+        unsigned char buf[96], ref[96], tmp[96];
+        int so, d_o, i, j, bad = 0, cases = 0;
+        for (so = 0; so <= 32; so++)
+            for (d_o = 0; d_o <= 32; d_o++)
+                for (i = 0; i < (int) (sizeof lens / sizeof lens[0]); i++)
+                    for (j = 0; j < (int) (sizeof lens / sizeof lens[0]); j++) {
+                        unsigned short sl = lens[i], dlen = lens[j];
+                        size_t n = sl < dlen ? sl : dlen, k;
+                        pattern(buf, sizeof buf, (unsigned) (so + d_o + i + j));
+                        ref_copy(ref, buf, sizeof buf);
+                        ref_copy(tmp, buf + so, sl);
+                        for (k = 0; k < n; k++) ref[d_o + k] = tmp[k];
+                        for (; k < dlen; k++) ref[d_o + k] = (unsigned char) '#';
+                        lib$movc5(&sl, buf + so, "#", &dlen, buf + d_o);
+                        if (!same(buf, ref, sizeof buf)) bad++;
+                        cases++;
+                    }
+        printf("       %d overlap cases\n", cases);
+        CHECK(bad == 0, "MOVC5 overlapping source and destination, both directions");
+        bad = 0;
+        for (so = 0; so <= 32; so++)
+            for (d_o = 0; d_o <= 32; d_o++) {
+                unsigned short l3 = 31;
+                pattern(buf, sizeof buf, (unsigned) (so * 33 + d_o));
+                ref_copy(ref, buf, sizeof buf);
+                ref_copy(tmp, buf + so, l3);
+                ref_copy(ref + d_o, tmp, l3);
+                lib$movc3(&l3, buf + so, buf + d_o);
+                if (!same(buf, ref, sizeof buf)) bad++;
+            }
+        CHECK(bad == 0, "MOVC3 overlapping source and destination, both directions");
+    }
+    {
+        /* the largest length a word can hold */
+        unsigned char *x = (unsigned char *) malloc(70000), *y = (unsigned char *) malloc(70000);
+        unsigned short big = 65535;
+        if (x && y) {
+            unsigned char after;
+            pattern(x, 70000, 9);
+            pattern(y, 70000, 4);
+            after = y[65535];
+            lib$movc3(&big, x, y);
+            CHECK(same(x, y, 65535) && y[65535] == after, "MOVC3 with length 65535, exact end");
+        }
+        free(x);
+        free(y);
+    }
+}
+
+/* the internal helpers split lengths beyond a word into MOVC5 pieces; the
+ * order of the pieces matters as much as the order of the bytes */
+static void test_move_big(void)
+{
+    static const long shifts[] = { 1, -1, 7, -7, 65535, -65535, 65536, -65536, 70001, -70001 };
+    const size_t n = 300000, span = n + 2 * 70001 + 16;
+    unsigned char *buf = (unsigned char *) malloc(span), *ref = (unsigned char *) malloc(span);
+    unsigned char *tmp = (unsigned char *) malloc(n);
+    int i, bad = 0;
+
+    printf("== vrt$$move / vrt$$fill beyond 65535 bytes\n");
+    if (!buf || !ref || !tmp) {
+        CHECK(0, "test buffers");
+        free(buf);
+        free(ref);
+        free(tmp);
+        return;
+    }
+    for (i = 0; i < (int) (sizeof shifts / sizeof shifts[0]); i++) {
+        size_t so = 70001 + 8, d_o = (size_t) ((long) so + shifts[i]);
+        pattern(buf, span, (unsigned) i);
+        ref_copy(ref, buf, span);
+        ref_copy(tmp, buf + so, n);
+        ref_copy(ref + d_o, tmp, n);
+        vrt$$move(buf + d_o, buf + so, n);
+        if (!same(buf, ref, span)) {
+            printf("       shift %ld differs\n", shifts[i]);
+            bad++;
+        }
+    }
+    CHECK(bad == 0, "300000-byte overlapping moves, shifts around the 65535 piece size");
+    pattern(buf, span, 77);
+    ref_copy(ref, buf, span);
+    vrt$$fill(buf + 3, 0xA5, 200000);
+    CHECK(all_bytes(buf + 3, 0xA5, 200000) && same(buf, ref, 3) &&
+          same(buf + 200003, ref + 200003, span - 200003), "200000-byte fill, exact bounds");
+    free(buf);
+    free(ref);
+    free(tmp);
+}
+
+/* ================================================================== */
+#define SHOWBUF 4096
+static unsigned int collect_line(struct dsc$descriptor *d, void *arg)
+{
+    char *buf = (char *) arg;
+    size_t have = clen(buf), i;
+    if (have + d->dsc$w_length + 2 < SHOWBUF) {
+        for (i = 0; i < d->dsc$w_length; i++) buf[have + i] = d->dsc$a_pointer[i];
+        buf[have + d->dsc$w_length] = '\n';
+        buf[have + d->dsc$w_length + 1] = '\0';
+    }
+    return SS$_NORMAL;
+}
+
+static int contains(const char *s, const char *w)
+{
+    size_t n = clen(w), m = clen(s), i;
+    for (i = 0; i + n <= m; i++)
+        if (same(s + i, w, n)) return 1;
+    return 0;
+}
+
+static void test_zones(void)
+{
+    unsigned int zid = 0, st, z2;
+    int alg = LIB$K_VM_FIRST_FIT, n, i, r0;
+    unsigned int ext = 8, flags = LIB$M_VM_GET_FILL0;
+    void *p[400];
+    int sz[400];
+    uint64_t mapped, inuse, blocks;
+    static char show[SHOWBUF];
+    $DESCRIPTOR(name, "CORE$TEST");
+
+    printf("== LIB$ zones\n");
+    st = lib$create_vm_zone(&zid, &alg, NULL, &flags, &ext, NULL, NULL, NULL,
+                            NULL, NULL, &name, NULL, NULL);
+    CHECK(st == SS$_NORMAL && zid > 0, "LIB$CREATE_VM_ZONE first fit, named");
+    srand(7);
+    for (i = 0; i < 400; i++) {
+        sz[i] = 1 + rand() % 5000;
+        if (lib$get_vm(&sz[i], &p[i], &zid) != SS$_NORMAL) break;
+        vrt$$fill(p[i], (unsigned char) i, (size_t) sz[i]);
+    }
+    CHECK(i == 400, "400 LIB$GET_VM of random size");
+    for (i = 0; i < 400; i += 2) lib$free_vm(&sz[i], &p[i], &zid);
+    CHECK(lib$verify_vm_zone(&zid) == SS$_NORMAL, "LIB$VERIFY_VM_ZONE after freeing half");
+    for (i = 1; i < 400; i += 2)
+        if (!all_bytes(p[i], (unsigned char) i, (size_t) sz[i])) break;
+    CHECK(i >= 400, "remaining blocks keep their contents");
+    for (i = 1; i < 400; i += 2) lib$free_vm(&sz[i], &p[i], &zid);
+    vrt$zone_stats(&zid, &mapped, &inuse, &blocks);
+    CHECK(inuse == 0 && blocks == 0 && mapped > 0, "all freed, areas remain mapped");
+
+    n = 100;
+    lib$get_vm(&n, &p[0], &zid);
+    CHECK(all_bytes(p[0], 0, 100), "LIB$M_VM_GET_FILL0 clears memory");
+    CHECK(lib$free_vm(&n, &p[0], &zid) == SS$_NORMAL, "free");
+    CHECK(lib$free_vm(&n, &p[0], &zid) == LIB$_MEMALRFRE, "double free detected");
+    {
+        static char local[64];
+        void *lp = local + 16;
+        CHECK(lib$free_vm(&n, &lp, &zid) == LIB$_BADBLOADR, "foreign address rejected");
+    }
+    CHECK(vrt$zone_check_nx(&zid) == SS$_NORMAL,
+          "VRT$ZONE_CHECK_NX: areas read/write, no execute, guard behind each");
+
+    {
+        int k = 40;
+        char *x;
+        lib$get_vm(&k, &x, &zid);
+        CHECK(vrt$vm_check(&x, &zid) == SS$_NORMAL, "VRT$VM_CHECK: fresh block intact");
+        /* XOR, not a constant: the trailer is keyed with a random secret,
+         * so a fixed byte value would already be there in 1 run out of 256 */
+        x[40] = (char) (x[40] ^ 0x5A);
+        CHECK(vrt$vm_check(&x, &zid) == LIB$_BADTAGVAL, "1-byte overrun detected (trailer)");
+        CHECK(lib$free_vm(&k, &x, &zid) == LIB$_BADTAGVAL, "LIB$FREE_VM refuses damaged block");
+        show[0] = 0;
+        lib$show_vm_zone(&zid, (int[]) { 3 }, collect_line, show);
+        CHECK(contains(show, "DAMAGED block"), "LIB$SHOW_VM_ZONE lists the damaged block");
+        lib$reset_vm_zone(&zid);
+        CHECK(lib$verify_vm_zone(&zid) == SS$_NORMAL, "zone clean after LIB$RESET_VM_ZONE");
+    }
+    {
+        /* larger than one MOVC piece: fills are split into 65535-byte calls */
+        unsigned int fz;
+        unsigned int f1 = LIB$M_VM_GET_FILL1;
+        int big = 300000, r0 = RES();
+        char *q;
+        lib$create_vm_zone(&fz, &alg, NULL, &f1, NULL, NULL, NULL, NULL, NULL, NULL,
+                           NULL, NULL, NULL);
+        CHECK(lib$get_vm(&big, &q, &fz) == SS$_NORMAL && all_bytes(q, 0xFF, 300000),
+              "300000-byte block with LIB$M_VM_GET_FILL1");
+        CHECK(vrt$zone_check_nx(&fz) == SS$_NORMAL, "large area also no execute, guarded");
+        CHECK(lib$free_vm(&big, &q, &fz) == SS$_NORMAL && lib$delete_vm_zone(&fz) == SS$_NORMAL,
+              "free and delete");
+        CHECK(RES() == r0, "deleting the zone released all its memory (control and areas)");
+    }
+    show[0] = 0;
+    lib$show_vm_zone(&zid, (int[]) { 2 }, collect_line, show);
+    CHECK(contains(show, "CORE$TEST") && contains(show, "no execute"),
+          "LIB$SHOW_VM_ZONE via action routine");
+
+    alg = LIB$K_VM_QUICK_FIT;
+    n = 16;
+    r0 = RES();
+    st = lib$create_vm_zone(&z2, &alg, &n, NULL, NULL, NULL, NULL, NULL, NULL,
+                            NULL, NULL, NULL, NULL);
+    for (i = 0; i < 200; i++) { sz[i] = 1 + i % 200; lib$get_vm(&sz[i], &p[i], &z2); }
+    for (i = 0; i < 200; i++) lib$free_vm(&sz[i], &p[i], &z2);
+    for (i = 0; i < 200; i++) lib$get_vm(&sz[i], &p[i], &z2);
+    CHECK(st == SS$_NORMAL && lib$verify_vm_zone(&z2) == SS$_NORMAL,
+          "QUICK_FIT with lookaside lists consistent");
+    lib$delete_vm_zone(&z2);
+    CHECK(RES() == r0, "QUICK_FIT zone deleted with its blocks still allocated: all released");
+
+    CHECK(lib$delete_vm_zone(&zid) == SS$_NORMAL &&
+          lib$verify_vm_zone(&zid) == LIB$_BADZONE, "LIB$DELETE_VM_ZONE");
+    {
+        unsigned int np = 3;
+        void *pg = NULL;
+        int r0 = RES();
+        CHECK(lib$get_vm_page(&np, &pg) == SS$_NORMAL && pg &&
+              all_bytes(pg, 0, 3 * 512) &&
+              lib$free_vm_page(&np, &pg) == SS$_NORMAL, "LIB$GET_VM_PAGE / FREE_VM_PAGE");
+        /* 3 pagelets = 1536 bytes, one page; 20 pagelets need more pages.
+         * (2 pagelets would also round to one page and be accepted.) */
+        CHECK(lib$get_vm_page(&np, &pg) == SS$_NORMAL &&
+              (np = 20, lib$free_vm_page(&np, &pg) == LIB$_BADBLOADR) &&
+              (np = 3, lib$free_vm_page(&np, &pg) == SS$_NORMAL),
+              "LIB$FREE_VM_PAGE with a different number of pages refused");
+        CHECK(RES() == r0, "LIB$FREE_VM_PAGE released the pages");
+    }
+}
+
+/* ================================================================== */
+static void test_str(void)
+{
+    char sbuf[8], ov[16];
+    struct dsc$descriptor s = { sizeof sbuf, DSC$K_DTYPE_T, DSC$K_CLASS_S, sbuf };
+    $DESCRIPTOR_D(d);
+    $DESCRIPTOR_D(d2);
+    $DESCRIPTOR(hello, "Hello");
+    $DESCRIPTOR(world, ", World");
+    $DESCRIPTOR(abc, "abc");
+    $DESCRIPTOR(abcx, "abc  ");
+    $DESCRIPTOR(vowels, "aeiou");
+    $DESCRIPTOR(upv, "AEIOU");
+    int pos, n;
+    char star = '*';
+
+    printf("== STR$ on descriptors\n");
+    CHECK(str$copy_dx(&s, &hello) == SS$_NORMAL && same(sbuf, "Hello   ", 8),
+          "COPY_DX into CLASS_S pads with blanks (MOVC5 fill)");
+    CHECK(str$copy_dx(&s, &world) == SS$_NORMAL && same(sbuf, ", World ", 8), "COPY_DX again");
+    {
+        $DESCRIPTOR(longer, "0123456789");
+        CHECK(str$copy_dx(&s, &longer) == STR$_TRU && same(sbuf, "01234567", 8),
+              "CLASS_S truncation -> STR$_TRU");
+    }
+    CHECK(str$copy_dx(&d, &hello) == SS$_NORMAL && d.dsc$w_length == 5 &&
+          same(d.dsc$a_pointer, "Hello", 5), "COPY_DX into CLASS_D allocates");
+    CHECK(str$append(&d, &world) == SS$_NORMAL && d.dsc$w_length == 12 &&
+          same(d.dsc$a_pointer, "Hello, World", 12), "APPEND");
+    CHECK(str$concat(&d2, &hello, &world, &hello, NULL) == SS$_NORMAL &&
+          d2.dsc$w_length == 17 && same(d2.dsc$a_pointer, "Hello, WorldHello", 17),
+          "CONCAT (NULL-terminated list)");
+    pos = str$position(&d, &world, NULL);
+    CHECK(pos == 6, "POSITION");
+    CHECK(str$find_first_in_set(&hello, &vowels) == 2, "FIND_FIRST_IN_SET");
+    CHECK(str$translate(&d2, &hello, &upv, &vowels) == SS$_NORMAL && d2.dsc$w_length == 5 &&
+          same(d2.dsc$a_pointer, "HEllO", 5), "TRANSLATE");
+    CHECK(str$compare(&abc, &abcx) == 0 && str$compare_eql(&abc, &abcx) == 1,
+          "COMPARE (blank padded) vs COMPARE_EQL");
+    n = 70000;
+    CHECK(str$dupl_char(&d2, &n, &star) == STR$_STRTOOLON, "DUPL_CHAR beyond 65535 -> STR$_STRTOOLON");
+    n = 40000;
+    CHECK(str$dupl_char(&d2, &n, &star) == SS$_NORMAL && d2.dsc$w_length == 40000 &&
+          all_bytes(d2.dsc$a_pointer, '*', 40000), "DUPL_CHAR 40000");
+
+    /* source and destination in the same storage */
+    n = 7;
+    CHECK(str$right(&d, &d, &n) == SS$_NORMAL && d.dsc$w_length == 6 &&
+          same(d.dsc$a_pointer, " World", 6),
+          "RIGHT of a dynamic string into itself (SS$_NORMAL, not STR$_ILLSTRPOS)");
+    n = 0;
+    CHECK(str$right(&d2, &hello, &n) == STR$_ILLSTRPOS && d2.dsc$w_length == 5,
+          "RIGHT with start position 0 -> STR$_ILLSTRPOS, whole string");
+    {
+        struct dsc$descriptor lo = { 10, DSC$K_DTYPE_T, DSC$K_CLASS_S, ov };
+        struct dsc$descriptor hi = { 10, DSC$K_DTYPE_T, DSC$K_CLASS_S, ov + 3 };
+        ref_copy((unsigned char *) ov, (const unsigned char *) "abcdefghijklmnop", 16);
+        CHECK(str$copy_dx(&lo, &hi) == SS$_NORMAL && same(ov, "defghijklmklmnop", 16),
+              "COPY_DX, overlapping S descriptors, destination below source");
+        ref_copy((unsigned char *) ov, (const unsigned char *) "abcdefghijklmnop", 16);
+        CHECK(str$copy_dx(&hi, &lo) == SS$_NORMAL && same(ov, "abcabcdefghijnop", 16),
+              "COPY_DX, overlapping S descriptors, destination inside source");
+    }
+    str$free1_dx(&d);
+    str$free1_dx(&d2);
+    CHECK(d.dsc$a_pointer == NULL && d.dsc$w_length == 0, "FREE1_DX");
+}
+
+/* ================================================================== */
+/* Several threads at once: the first STR$ call of the process creates the
+ * string zone (one-time initialisation), and all threads then share zones
+ * that are protected by the platform mutex. */
+#define NTHREADS 6
+#define ROUNDS   2000
+
+static unsigned int g_shared_zone;
+static int g_thread_bad;
+
+static void worker_body(int id)
+{
+    $DESCRIPTOR_D(d);
+    $DESCRIPTOR(piece, "VMSRT-");
+    int i, n;
+    void *b;
+    for (i = 0; i < ROUNDS; i++) {
+        if ((str$append(&d, &piece) & 1u) == 0) { g_thread_bad = 1; break; }   /* low bit: success */
+        if (d.dsc$w_length > 600) str$free1_dx(&d);
+        n = 16 + (i * 37 + id) % 900;
+        if (lib$get_vm(&n, &b, &g_shared_zone) != SS$_NORMAL) { g_thread_bad = 1; break; }
+        vrt$$fill(b, (unsigned char) id, (size_t) n);
+        if (!all_bytes(b, (unsigned char) id, (size_t) n)) g_thread_bad = 1;
+        lib$free_vm(&n, &b, &g_shared_zone);
+    }
+    str$free1_dx(&d);
+}
+
+#ifdef _WIN32
+static DWORD WINAPI worker(LPVOID arg) { worker_body((int) (intptr_t) arg); return 0; }
+#else
+static void *worker(void *arg) { worker_body((int) (intptr_t) arg); return NULL; }
+#endif
+
+static void test_threads(void)
+{
+    int alg = LIB$K_VM_FIRST_FIT, i, started = 0;
+    printf("== threads (one-time init, zone locking)\n");
+    lib$create_vm_zone(&g_shared_zone, &alg, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+                       NULL, NULL, NULL);
+    {
+#ifdef _WIN32
+        HANDLE t[NTHREADS];
+        for (i = 0; i < NTHREADS; i++) {
+            t[i] = CreateThread(NULL, 0, worker, (LPVOID) (intptr_t) (i + 1), 0, NULL);
+            if (t[i]) started++;
+        }
+        for (i = 0; i < NTHREADS; i++)
+            if (t[i]) {
+                WaitForSingleObject(t[i], INFINITE);
+                CloseHandle(t[i]);
+            }
+#else
+        pthread_t t[NTHREADS];
+        int ok[NTHREADS];
+        for (i = 0; i < NTHREADS; i++) {
+            ok[i] = pthread_create(&t[i], NULL, worker, (void *) (intptr_t) (i + 1)) == 0;
+            started += ok[i];
+        }
+        for (i = 0; i < NTHREADS; i++)
+            if (ok[i]) pthread_join(t[i], NULL);
+#endif
+    }
+    CHECK(started == NTHREADS && !g_thread_bad, "6 threads x 2000 rounds of STR$ and LIB$GET_VM");
+    CHECK(lib$verify_vm_zone(&g_shared_zone) == SS$_NORMAL, "shared zone consistent afterwards");
+    {
+        uint64_t mapped, inuse, blocks;
+        vrt$zone_stats(&g_shared_zone, &mapped, &inuse, &blocks);
+        CHECK(blocks == 0 && inuse == 0, "every block of every thread was freed");
+    }
+    CHECK(lib$delete_vm_zone(&g_shared_zone) == SS$_NORMAL, "delete shared zone");
+}
+
+/* ================================================================== */
+int main(void)
+{
+    setvbuf(stdout, NULL, _IONBF, 0);
+#ifdef VRT_WINSIM
+    printf("(Windows code paths, Win32 emulated by test/winsim)\n");
+#endif
+    test_threads();             /* first: so STR$ initialises under contention */
+    test_movc();
+    test_move_big();
+    test_zones();
+    test_str();
+#ifdef VRT_WINSIM
+    printf("== Win32 usage\n");
+    CHECK(winsim_errors() == 0, "no Win32 call broke a documented rule");
+#endif
+    printf("\n%d checks, %d failed\n", g_checks, g_fails);
+    return g_fails ? 1 : 0;
+}

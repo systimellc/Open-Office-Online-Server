@@ -1,0 +1,100 @@
+# Copyright (C) Bruli, 2026
+#
+# This library is free software; you can redistribute it and/or
+# modify it under the terms of the GNU Lesser General Public
+# License as published by the Free Software Foundation; either
+# version 2.1 of the License, or (at your option) any later version.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+# Lesser General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public
+# License along with this library; if not, see
+# <https://www.gnu.org/licenses/>.
+#
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+# VMSRT core (zones, descriptors, STR$, LIB$MOVC3/MOVC5) for Windows.
+#
+#   cmake -S . -B build -G "Visual Studio 17 2022" -T ClangCL
+#   cmake --build build --config Release
+#   ctest --test-dir build -C Release --output-on-failure
+#
+# or with Ninja from a "x64 Native Tools" prompt:
+#   cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=clang-cl
+#
+# The supported compiler is clang-cl. On Linux this file builds the same
+# core (useful for checking the CMake build itself); the full Linux library
+# with ASTs, $ENQ/$DEQ and $CMKRNL is built by the Makefile.
+
+cmake_minimum_required(VERSION 3.20)
+project(vmsrt VERSION 0.4.0 LANGUAGES C)
+
+set(VMSRT_CORE_SOURCES
+    src/movc.c
+    src/vm_zone.c
+    src/descrip.c
+    src/str.c)
+
+add_library(vmsrt_core STATIC ${VMSRT_CORE_SOURCES})
+target_include_directories(vmsrt_core PUBLIC include PRIVATE src)
+set_target_properties(vmsrt_core PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+
+# movc.c contains the byte loops that replace memmove and memset. Without
+# -fno-builtin, clang and GCC recognise the fill loop and compile it into a
+# call to memset - exactly the C library function the core must not use.
+# The check-syms test below verifies the result.
+if(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    # clang-cl: /W4 is -Wall -Wextra; /clang: passes an option through
+    target_compile_options(vmsrt_core PRIVATE /W4 -Wno-unused-parameter)
+    set_source_files_properties(src/movc.c PROPERTIES COMPILE_OPTIONS "/clang:-fno-builtin")
+elseif(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(vmsrt_core PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        set_source_files_properties(src/movc.c PROPERTIES
+            COMPILE_OPTIONS "-fno-builtin;-fno-tree-loop-distribute-patterns")
+    else()
+        set_source_files_properties(src/movc.c PROPERTIES COMPILE_OPTIONS "-fno-builtin")
+    endif()
+elseif(MSVC)
+    # cl.exe has no switch that stops it from turning loops into memset
+    # calls; the check-syms test reports it if that happens.
+    message(WARNING "cl.exe is not tested; use clang-cl (-T ClangCL)")
+    target_compile_options(vmsrt_core PRIVATE /W4)
+endif()
+
+if(WIN32)
+    # getenv() is the only "insecure" CRT call the core makes (reading
+    # VRT_VM_CHECK). Its replacement _dupenv_s returns memory from malloc,
+    # which the core must not use, so the deprecation warning is silenced
+    # instead of switching.
+    target_compile_definitions(vmsrt_core PRIVATE _CRT_SECURE_NO_WARNINGS)
+    # BCryptGenRandom (zone keys)
+    target_link_libraries(vmsrt_core PUBLIC bcrypt)
+else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(vmsrt_core PUBLIC Threads::Threads)
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(vrt_core_test test/vrt_core_test.c)
+    target_link_libraries(vrt_core_test PRIVATE vmsrt_core)
+    if(WIN32)
+        target_compile_definitions(vrt_core_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+    add_test(NAME vrt_core COMMAND vrt_core_test)
+
+    # No object of the core may refer to the C library's memory or string
+    # functions. llvm-nm comes with LLVM for Windows (clang-cl).
+    find_program(VMSRT_NM NAMES llvm-nm nm)
+    if(VMSRT_NM)
+        add_test(NAME check-syms
+                 COMMAND ${CMAKE_COMMAND} -DNM=${VMSRT_NM} -DLIB=$<TARGET_FILE:vmsrt_core>
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_syms.cmake)
+    else()
+        message(WARNING "llvm-nm not found: check-syms test not registered")
+    endif()
+endif()

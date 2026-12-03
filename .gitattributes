@@ -1,0 +1,24 @@
+# Line endings of the files that only Windows tools read and write. Visual
+# Studio and the resource compiler's editors save them with CRLF. Pinned
+# here, a checkout has them that way on every machine, whatever
+# core.autocrlf says, and an edit saved with LF line endings on another
+# system cannot change what is checked out. (That happened: the setup
+# project and the resource scripts lost their CRLF in a commit prepared on
+# Linux.) Everything else follows the local Git configuration.
+*.sln      text eol=crlf
+*.vcxproj  text eol=crlf
+*.props    text eol=crlf
+*.vdproj   text eol=crlf
+*.rc       text eol=crlf
+*.mc       text eol=crlf
+*.ps1      text eol=crlf
+
+# The files of the editor's page are served byte for byte as they are in
+# the repository (tools/mk_web_assets.py writes them into a header, and the
+# tests compare what the server sends with the files): with LF on every
+# machine.
+web/*      text eol=lf
+
+# Pictures are not text, whatever a local configuration takes them for.
+*.bmp      binary
+*.ico      binary

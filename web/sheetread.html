@@ -1,0 +1,57 @@
+<svg class="defs" aria-hidden="true" focusable="false" width="0" height="0">
+<symbol id="i-copy" viewBox="0 0 20 20"><path d="M7.5 6.5h8.5v10.5h-8.5z"/><path d="M4.5 13.5v-10.5h8"/></symbol>
+<symbol id="i-selall" viewBox="0 0 20 20"><path d="M3.5 3.5h13v13h-13z" stroke-dasharray="2 2"/><path d="M6.5 7h7M6.5 10h7M6.5 13h4"/></symbol>
+<symbol id="i-print" viewBox="0 0 20 20"><path d="M6 7.5v-4h8v4"/><path d="M5.5 14.5h-2v-7h13v7h-2"/><path d="M6 11.5h8v5h-8z"/><path d="M8 13.5h4"/></symbol>
+<symbol id="i-zoomin" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.2 12.2 17 17M6.3 8.5h4.4M8.5 6.3v4.4"/></symbol>
+<symbol id="i-zoomout" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.2 12.2 17 17M6.3 8.5h4.4"/></symbol>
+</svg>
+<nav id="ribbon" aria-label="Commands">
+<div class="tabs" role="tablist">
+<button type="button" role="tab" id="tab-file" aria-controls="p-file" aria-selected="false">File</button>
+<button type="button" role="tab" id="tab-view" aria-controls="p-view" aria-selected="true">View</button>
+</div>
+<div class="row" id="p-file" role="tabpanel" aria-labelledby="tab-file" hidden>
+<span class="grp"><button type="button" class="btn text" data-do="print" title="Open the workbook as a PDF file, to print it or to save it (Ctrl+P)"><svg class="ic"><use href="#i-print"/></svg><span>Print</span></button></span>
+<span class="about" id="about"></span>
+</div>
+<div class="row" id="p-view" role="tabpanel" aria-labelledby="tab-view">
+<span class="grp" role="group" aria-label="Clipboard">
+<button type="button" class="btn text" data-do="copy" title="Copy the selected cells (Ctrl+C)"><svg class="ic"><use href="#i-copy"/></svg><span>Copy</span></button>
+<button type="button" class="btn text" data-do="selectall" title="Select all cells (Ctrl+A)"><svg class="ic"><use href="#i-selall"/></svg><span>Select all</span></button>
+</span>
+<span class="grp" role="group" aria-label="Zoom">
+<button type="button" class="btn" data-do="zoomout" title="Zoom out" aria-label="Zoom out"><svg class="ic"><use href="#i-zoomout"/></svg></button>
+<button type="button" class="btn" data-do="zoomin" title="Zoom in" aria-label="Zoom in"><svg class="ic"><use href="#i-zoomin"/></svg></button>
+<button type="button" class="btn text" data-do="zoom100" title="Show the sheet at 100 %"><span>100 %</span></button>
+</span>
+<span class="grp" role="group" aria-label="Print">
+<button type="button" class="btn text" data-do="print" title="Open the workbook as a PDF file, to print it or to save it (Ctrl+P)"><svg class="ic"><use href="#i-print"/></svg><span>Print</span></button>
+</span>
+</div>
+</nav>
+<p class="ended" id="ended" role="alert" hidden></p>
+<div id="fbar">
+<input id="namebox" type="text" aria-label="Name box: the cell, or a cell to go to" title="The cell - type one, such as B7, and press Enter to go there" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="21">
+<span class="fx" aria-hidden="true">fx</span>
+<input id="fx" type="text" readonly aria-label="Formula bar: the content of the cell" title="The content of the cell" autocomplete="off" autocapitalize="off" spellcheck="false">
+</div>
+<div id="grid">
+<div id="corner" title="Select all cells"></div>
+<canvas id="colhdr" aria-hidden="true"></canvas>
+<canvas id="rowhdr" aria-hidden="true"></canvas>
+<main id="paper" tabindex="0" aria-label="Sheet">
+<div id="sheet"><canvas id="cv"></canvas></div>
+<p class="wait" id="wait">Opening the workbook&#8230;</p>
+</main>
+</div>
+<textarea id="clip" tabindex="-1" aria-hidden="true" readonly autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+<footer id="bar">
+<span class="sheets" id="s-sheets" role="tablist" aria-label="Sheets"></span>
+<span id="s-count"></span>
+<span id="s-sum"></span>
+<span class="zoom">
+<button type="button" class="btn" data-do="zoomout" title="Zoom out" aria-label="Zoom out"><svg class="ic sm"><use href="#i-zoomout"/></svg></button>
+<button type="button" class="btn text" id="z-val" data-do="zoom100" title="Show the sheet at 100 %">100 %</button>
+<button type="button" class="btn" data-do="zoomin" title="Zoom in" aria-label="Zoom in"><svg class="ic sm"><use href="#i-zoomin"/></svg></button>
+</span>
+</footer>

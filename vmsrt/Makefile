@@ -1,0 +1,116 @@
+# Copyright (C) Bruli, 2026
+#
+# This library is free software; you can redistribute it and/or
+# modify it under the terms of the GNU Lesser General Public
+# License as published by the Free Software Foundation; either
+# version 2.1 of the License, or (at your option) any later version.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+# Lesser General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public
+# License along with this library; if not, see
+# <https://www.gnu.org/licenses/>.
+#
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+# VMSRT - OpenVMS runtime for Linux (core: zones, descriptors, STR$, MOVC,
+# ASTs/event flags, $ENQ/$DEQ on libdlm, $CMKRNL/$CMEXEC).
+# Windows (core only, for now): CMakeLists.txt.
+
+CC      ?= gcc
+CFLAGS  ?= -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter
+# override: the archive goes into nginx modules and shared libraries even when
+# CFLAGS is given on the command line (make CFLAGS="$(dpkg-buildflags ...)")
+override CFLAGS += -fPIC -pthread
+CPPFLAGS = -Iinclude -Isrc
+LDLIBS   = -ldlm -lpthread
+
+SRCS = src/movc.c src/vm_zone.c src/descrip.c src/str.c src/ast.c src/enq.c src/cmode.c
+OBJS = $(SRCS:.c=.o)
+
+# Core: zones, descriptors, STR$ -- no lock manager, no threads, no libdlm.
+# For processes that already use libdlm_lt themselves (dlmbt, nginx):
+# libvmsrt.so links the threaded libdlm, and both must not share a process.
+CORE_SRCS = src/movc.c src/vm_zone.c src/descrip.c src/str.c
+CORE_OBJS = $(CORE_SRCS:.c=.o)
+
+all: libvmsrt.a libvmsrt.so libvmsrt_core.a
+
+core: libvmsrt_core.a
+
+libvmsrt.a: $(OBJS)
+	ar rcs $@ $^
+
+libvmsrt_core.a: $(CORE_OBJS)
+	ar rcs $@ $^
+
+libvmsrt.so: $(OBJS)
+	$(CC) -shared -o $@ $^ $(LDLIBS)
+
+src/%.o: src/%.c src/vrt_int.h src/vrt_plat.h include/*.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ $<
+
+# movc.c holds the byte loops that replace memmove/memset: the compiler must
+# not turn them back into calls of exactly those functions
+NOBUILTIN = -fno-builtin $(shell $(CC) -Werror -fno-tree-loop-distribute-patterns -E -x c - </dev/null >/dev/null 2>&1 && echo -fno-tree-loop-distribute-patterns)
+src/movc.o: src/movc.c src/vrt_int.h src/vrt_plat.h include/*.h
+	$(CC) $(CFLAGS) $(NOBUILTIN) $(CPPFLAGS) -c -o $@ $<
+
+# No object of the library may call the C library's memory or string
+# functions: every copy goes through LIB$MOVC5 (movc.c), every allocation
+# through a zone. The objects are built into test/syms/ against the mock
+# <libdlm.h>, with the same flags as the library, so the check also runs
+# where libdlm is not installed and does not touch the real objects.
+SYMS_OBJS = $(SRCS:src/%.c=test/syms/%.o)
+SYMS_BAD  = memcpy|memmove|memset|memcmp|memchr|strcpy|strncpy|strcat|strcmp|strncmp|strlen|strstr|strchr|strdup|malloc|calloc|realloc|free
+test/syms/%.o: src/%.c src/vrt_int.h src/vrt_plat.h include/*.h
+	@mkdir -p test/syms
+	$(CC) $(CFLAGS) $(CPPFLAGS) -Itest/mock -c -o $@ $<
+test/syms/movc.o: src/movc.c src/vrt_int.h src/vrt_plat.h include/*.h
+	@mkdir -p test/syms
+	$(CC) $(CFLAGS) $(NOBUILTIN) $(CPPFLAGS) -c -o $@ $<
+
+check-syms: $(SYMS_OBJS)
+	@bad=$$(nm -u $(SYMS_OBJS) | grep -E ' ($(SYMS_BAD))$$' | sort -u); \
+	if [ -n "$$bad" ]; then echo "check-syms: forbidden references:"; echo "$$bad"; exit 1; fi; \
+	echo "check-syms: no C library memory/string functions referenced"
+
+# ---- tests: DLM mock instead of libdlm, with sanitizers -------------------
+TESTFLAGS = -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -pthread \
+            -fsanitize=address,undefined -fno-omit-frame-pointer
+test/vrt_test: test/vrt_test.c test/dlm_mock.c $(SRCS) src/vrt_int.h src/vrt_plat.h include/*.h
+	$(CC) $(TESTFLAGS) -Iinclude -Isrc -Itest/mock -o $@ \
+	    test/vrt_test.c test/dlm_mock.c $(SRCS)
+
+test/vrt_test_plain: test/vrt_test.c test/dlm_mock.c $(SRCS) src/vrt_int.h src/vrt_plat.h include/*.h
+	$(CC) -std=gnu11 -O2 -g -Wall -pthread -Iinclude -Isrc -Itest/mock -o $@ \
+	    test/vrt_test.c test/dlm_mock.c $(SRCS)
+
+# portable test of the core (zones, descriptors, STR$, MOVC) - the same file
+# runs on Windows (CMakeLists.txt)
+test/vrt_core_test: test/vrt_core_test.c $(CORE_SRCS) src/vrt_int.h src/vrt_plat.h include/*.h
+	$(CC) $(TESTFLAGS) -Iinclude -Isrc -o $@ test/vrt_core_test.c $(CORE_SRCS)
+
+# The Windows code paths of the core, compiled and run on Linux against
+# test/winsim/windows.h, a small emulation of the Win32 calls they use
+# (VirtualAlloc/VirtualFree/VirtualQuery, SRWLOCK, InitOnce, BCrypt).
+# It checks our use of those calls, not Windows itself.
+test/vrt_core_test_winsim: test/vrt_core_test.c $(CORE_SRCS) test/winsim/windows.h test/winsim/winsim.c src/vrt_int.h src/vrt_plat.h include/*.h
+	$(CC) $(TESTFLAGS) -D_WIN32 -DVRT_WINSIM -Itest/winsim -Iinclude -Isrc -o $@ \
+	    test/vrt_core_test.c test/winsim/winsim.c $(CORE_SRCS)
+
+test: test/vrt_test test/vrt_test_plain test/vrt_core_test test/vrt_core_test_winsim check-syms
+	./test/vrt_test_plain
+	ASAN_OPTIONS=detect_leaks=0 ./test/vrt_test
+	ASAN_OPTIONS=detect_leaks=0 ./test/vrt_core_test
+	ASAN_OPTIONS=detect_leaks=0 ./test/vrt_core_test_winsim
+
+clean:
+	rm -f $(OBJS) libvmsrt.a libvmsrt.so libvmsrt_core.a test/vrt_test test/vrt_test_plain \
+	      test/vrt_core_test test/vrt_core_test_winsim
+	rm -rf test/syms
+
+.PHONY: all core test clean check-syms

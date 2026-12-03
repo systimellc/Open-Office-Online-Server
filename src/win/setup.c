@@ -1,0 +1,2781 @@
+/*
+ * Copyright (C) Bruli, 2026
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, see
+ * <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+
+/*
+ * setup.c - install / uninstall, run by the MSI custom actions as SYSTEM
+ *
+ * Everything the Visual Studio setup project cannot express itself is done
+ * here, in code that can check and explain what it does:
+ *
+ *   configuration   HKLM\SOFTWARE\Systime\Open Office Online Server (values from the MSI dialog)
+ *   service         OpenOfficeOnlineServer, auto start, virtual account
+ *                   NT SERVICE\OpenOfficeOnlineServer, only SeChangeNotifyPrivilege,
+ *                   restart on failure, depends on HTTP (HTTP.sys)
+ *   data directory  %ProgramData%\Systime\Open Office Online Server with a protected ACL:
+ *                   SYSTEM, Administrators, the service - nobody else
+ *   Event Log       source "OpenOfficeOnlineServer" (messages from
+ *                   wopisvc.exe)
+ *   URL ACLs        https://+:<port>/hosting/, /oo/ and /op/ for the
+ *                   service; https://<own host name>:<port>/ for the
+ *                   start page (root_acls)
+ *   TLS             SNI binding <ExternalUrl host>:<port> -> certificate:
+ *                   the one whose thumbprint was given, or one setup
+ *                   makes itself (self-signed, see selfsigned_make)
+ *   firewall        inbound TCP <port> allowed; ALL outbound traffic of
+ *                   lokworker.exe blocked
+ *   proof keys      two CNG machine keys (proofkeys.c)
+ *
+ * install can be run again (repair, upgrade, new settings): each step
+ * replaces what it finds. Values not given on the command line keep what
+ * the registry already holds.
+ *
+ * An installation that is told nothing at all - msiexec /i ... /qn - still
+ * ends with a server that runs: where neither the command line nor the
+ * registry has a value, setup takes the computer's own DNS name for
+ * ExternalUrl, its DNS domain for AllowedHosts, port 443, and makes a
+ * certificate for that name. It writes what it chose into the registry and
+ * into install.log, so nothing about such a server has to be guessed.
+ */
+#include "winutil.h"
+#include "app.h"
+#include "font.h"
+#include "text.h"
+#include "version.h"
+#include <aclapi.h>
+#include <sddl.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <http.h>
+#include <wincrypt.h>
+#include <ncrypt.h>
+#include <shlobj.h>
+#define COBJMACROS
+#include <netfw.h>
+
+/* {6A0C1D5E-2F4B-4C83-9E1A-57B2D0C4F801}: our AppId in the SSL bindings,
+ * so uninstall removes only a binding we made */
+static const GUID g_appid = { 0x6a0c1d5e, 0x2f4b, 0x4c83, { 0x9e, 0x1a, 0x57, 0xb2, 0xd0, 0xc4, 0xf8, 0x01 } };
+
+/* Windows Firewall COM classes (netfw.h declares, uuid.lib may not define
+ * them for C); values from the Windows SDK, checked against Wine/ReactOS */
+static const CLSID clsid_NetFwPolicy2 = { 0xe2b3c97f, 0x6ae1, 0x41ac, { 0x81, 0x7a, 0xf6, 0xf9, 0x21, 0x66, 0xd7, 0xdd } };
+static const IID   iid_INetFwPolicy2  = { 0x98325047, 0xc671, 0x4174, { 0x8d, 0x81, 0xde, 0xfc, 0xd3, 0xf0, 0x31, 0x86 } };
+static const CLSID clsid_NetFwRule    = { 0x2c5bc43e, 0x3369, 0x4c33, { 0xab, 0x0c, 0xbe, 0x94, 0x69, 0x67, 0x7a, 0xf4 } };
+static const IID   iid_INetFwRule     = { 0xaf230d27, 0xbaba, 0x4e42, { 0xac, 0xed, 0xf5, 0x24, 0xf2, 0x2c, 0xfc, 0xe2 } };
+
+/* firewall rule names and their group, as Windows Firewall shows them */
+static const DESCRIPTOR_W(w_fw_in, L"Open Office Online Server (HTTPS-In)");
+static const DESCRIPTOR_W(w_fw_out, L"Open Office Online Server worker (block outbound)");
+static const DESCRIPTOR_W(w_fw_grp, L"Open Office Online Server");
+
+/* the certificate store of the SNI binding: LocalMachine\My */
+static const DESCRIPTOR_W(w_store_my, L"MY");
+/* the computer's trusted roots, for a certificate setup makes itself */
+static const DESCRIPTOR_W(w_store_root, L"Root");
+
+static const $DESCRIPTOR(k_crlf, "\r\n");
+
+/* ======================================================================== */
+/* log of the setup run: %ProgramData%\Systime\Open Office Online Server\install.log, plus the
+ * console when run by hand. An MSI only shows "a program did not finish
+ * as expected" - the log says what and why.                                */
+
+static HANDLE g_ilog = INVALID_HANDLE_VALUE;
+
+static void say(const struct dsc$descriptor *m)
+{
+    DWORD w;
+    out_dsc(m);
+    out_dsc(&k_crlf);
+    if (g_ilog != INVALID_HANDLE_VALUE) {
+        WriteFile(g_ilog, m->dsc$a_pointer, (DWORD) m->dsc$w_length, &w, NULL);
+        WriteFile(g_ilog, k_crlf.dsc$a_pointer, (DWORD) k_crlf.dsc$w_length, &w, NULL);
+    }
+}
+
+/* message + detail (a log text: status not checked, see dsc.h) */
+static void say2(const struct dsc$descriptor *m, const struct dsc$descriptor *d)
+{
+    $DESCRIPTOR_D(t);
+    str$concat(&t, m, d, DSC_END);
+    say(&t);
+    str$free1_dx(&t);
+}
+
+static int data_dir(struct dsc$descriptor *out)
+{
+    static const $DESCRIPTOR(k_sub, "\\Systime\\Open Office Online Server");
+    PWSTR pd = NULL;
+    int ok = SHGetKnownFolderPath(&FOLDERID_ProgramData, 0, NULL, &pd) == S_OK &&
+             $VMS_STATUS_SUCCESS(dsc_from_w(out, pd, -1)) && $VMS_STATUS_SUCCESS(str$append(out, &k_sub));
+    /* the path is COM's memory, to be given back with CoTaskMemFree also
+     * when the call failed; what is kept was copied into STR$ memory
+     * (dsc.h, "Memory") */
+    CoTaskMemFree(pd);
+    return ok;
+}
+
+static void ilog_open(void)
+{
+    static const $DESCRIPTOR(k_log, "\\install.log");
+    $DESCRIPTOR_D(p);
+    $DESCRIPTOR_D(w);
+    if (data_dir(&p)) {
+        plat_mkdir(&p);
+        if ($VMS_STATUS_SUCCESS(str$append(&p, &k_log)) && $VMS_STATUS_SUCCESS(dsc_to_w(&w, &p)))
+            g_ilog = CreateFileW(W(&w), FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                                 NULL);
+    }
+    str$free1_dx(&w);
+    str$free1_dx(&p);
+}
+
+static void ilog_close(void)
+{
+    if (g_ilog != INVALID_HANDLE_VALUE) CloseHandle(g_ilog);
+    g_ilog = INVALID_HANDLE_VALUE;
+}
+
+/* ======================================================================== */
+/* registry                                                                 */
+
+static HKEY open_cfg(int write)
+{
+    HKEY k = NULL;
+    if (write)
+        RegCreateKeyExW(HKEY_LOCAL_MACHINE, W(&w_reg_key), 0, NULL, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, NULL, &k,
+                        NULL);
+    else
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, W(&w_reg_key), 0, KEY_READ | KEY_WOW64_64KEY, &k);
+    return k;
+}
+
+/* a string value (REG_SZ or REG_EXPAND_SZ) from UTF-8; the size given to
+ * the registry is the descriptor's length, i.e. text and NUL */
+static void set_str_t(HKEY k, const struct dsc$descriptor *name, const struct dsc$descriptor *v, DWORD type)
+{
+    $DESCRIPTOR_D(w);
+    if ($VMS_STATUS_SUCCESS(dsc_to_w(&w, v)))
+        RegSetValueExW(k, W(name), 0, type, (const BYTE *) w.dsc$a_pointer, w.dsc$w_length);
+    str$free1_dx(&w);
+}
+
+static void set_str(HKEY k, const struct dsc$descriptor *name, const struct dsc$descriptor *v)
+{
+    set_str_t(k, name, v, REG_SZ);
+}
+
+static void set_dw(HKEY k, const struct dsc$descriptor *name, DWORD v)
+{
+    RegSetValueExW(k, W(name), 0, REG_DWORD, (const BYTE *) &v, sizeof v);
+}
+
+/* default only if the value does not exist yet: an administrator's
+ * change survives a repair or an upgrade */
+static void dflt_dw(HKEY k, const struct dsc$descriptor *name, DWORD v)
+{
+    if (RegQueryValueExW(k, W(name), NULL, NULL, NULL, NULL) != ERROR_SUCCESS) set_dw(k, name, v);
+}
+
+static unsigned get_dw(HKEY k, const struct dsc$descriptor *name, unsigned dflt)
+{
+    DWORD v, sz = sizeof v;
+    return RegGetValueW(k, NULL, W(name), RRF_RT_REG_DWORD, NULL, &v, &sz) == ERROR_SUCCESS ? v : dflt;
+}
+
+/* ======================================================================== */
+/* command line: --name=value; a token without "--" continues the previous
+ * value, separated by a blank - the MSI passes the dialog fields
+ * unquoted, and a thumbprint copied from the certificate dialog contains
+ * blanks ("a9 09 50 ...").
+ *
+ * An option may come twice, and the second time without a value: that
+ * leaves what the first gave. The MSI relies on it. Its options had the
+ * names Visual Studio gives the fields of a dialog (EDITA1 to EDITA4) and
+ * have names of their own since 0.30 (EXTERNALURL, ALLOWEDHOSTS,
+ * CERTHASH, PORT, EDITING); it passes each option once for the old name
+ * and once for the new one, the new one last, so that a command line
+ * written for an older package still says what it said - and does not
+ * install a server with the defaults instead.                             */
+
+typedef struct opts {
+    struct dsc$descriptor external_url, internal_url, allowed_hosts, cert, port, viewer_hosts, viewer_http;
+    struct dsc$descriptor editing, broadcast, fonts, font_aliases, cluster;
+} opts;
+
+static void opts_init(opts *o)
+{
+    dsc_init(&o->external_url); dsc_init(&o->internal_url); dsc_init(&o->allowed_hosts); dsc_init(&o->cert);
+    dsc_init(&o->port);
+    dsc_init(&o->viewer_hosts); dsc_init(&o->viewer_http);
+    dsc_init(&o->editing); dsc_init(&o->broadcast); dsc_init(&o->fonts); dsc_init(&o->font_aliases); dsc_init(&o->cluster);
+}
+
+static void opts_free(opts *o)
+{
+    str$free1_dx(&o->external_url); str$free1_dx(&o->internal_url); str$free1_dx(&o->allowed_hosts);
+    str$free1_dx(&o->cert);
+    str$free1_dx(&o->port); str$free1_dx(&o->viewer_hosts); str$free1_dx(&o->viewer_http);
+    str$free1_dx(&o->editing); str$free1_dx(&o->broadcast); str$free1_dx(&o->fonts); str$free1_dx(&o->font_aliases); str$free1_dx(&o->cluster);
+}
+
+static int parse_opts(int argc, wchar_t **argv, opts *o)
+{
+    static const $DESCRIPTOR(k_dashes, "--");
+    static const $DESCRIPTOR(k_eq, "=");
+    static const $DESCRIPTOR(k_blank, " ");
+    static const $DESCRIPTOR(o_url, "external-url");
+    static const $DESCRIPTOR(o_inturl, "internal-url");
+    static const $DESCRIPTOR(o_hosts, "allowed-hosts");
+    static const $DESCRIPTOR(o_cert, "cert");
+    static const $DESCRIPTOR(o_port, "port");
+    static const $DESCRIPTOR(o_vhosts, "viewer-hosts");
+    static const $DESCRIPTOR(o_vhttp, "viewer-http");
+    static const $DESCRIPTOR(o_editing, "editing");
+    static const $DESCRIPTOR(o_broadcast, "broadcast");
+    static const $DESCRIPTOR(o_fonts, "fonts");
+    static const $DESCRIPTOR(o_aliases, "font-aliases");
+    static const $DESCRIPTOR(o_cluster, "cluster-dir");
+    static const $DESCRIPTOR(m_novalue, "option without value: ");
+    static const $DESCRIPTOR(m_unknown, "unknown option: ");
+    static const $DESCRIPTOR(m_unexpected, "unexpected argument: ");
+    static const $DESCRIPTOR(m_bad, "argument is not valid Unicode");
+    struct dsc$descriptor *cur = NULL;
+    int i, ok = 1;
+    for (i = 0; i < argc && ok; i++) {
+        $DESCRIPTOR_D(a);
+        struct dsc$descriptor key, val;
+        int eq;
+        if (!$VMS_STATUS_SUCCESS(dsc_from_w(&a, argv[i], -1))) {
+            say(&m_bad);
+            return 0;
+        }
+        if (str$position(&a, &k_dashes, NULL) == 1) {
+            /* "--key=value": '=' at 1-based position eq; the key starts at
+             * offset 2 and has eq - 3 bytes, the value starts at offset eq */
+            eq = str$position(&a, &k_eq, NULL);
+            if (eq == 0) { say2(&m_novalue, &a); ok = 0; goto next; }
+            dsc_part(&key, &a, 2, (size_t) (eq - 3));
+            if (str$compare_eql(&key, &o_url) == 0) cur = &o->external_url;
+            else if (str$compare_eql(&key, &o_inturl) == 0) cur = &o->internal_url;
+            else if (str$compare_eql(&key, &o_hosts) == 0) cur = &o->allowed_hosts;
+            else if (str$compare_eql(&key, &o_cert) == 0) cur = &o->cert;
+            else if (str$compare_eql(&key, &o_port) == 0) cur = &o->port;
+            else if (str$compare_eql(&key, &o_vhosts) == 0) cur = &o->viewer_hosts;
+            else if (str$compare_eql(&key, &o_vhttp) == 0) cur = &o->viewer_http;
+            else if (str$compare_eql(&key, &o_editing) == 0) cur = &o->editing;
+            else if (str$compare_eql(&key, &o_broadcast) == 0) cur = &o->broadcast;
+            else if (str$compare_eql(&key, &o_fonts) == 0) cur = &o->fonts;
+            else if (str$compare_eql(&key, &o_aliases) == 0) cur = &o->font_aliases;
+            else if (str$compare_eql(&key, &o_cluster) == 0) cur = &o->cluster;
+            else { say2(&m_unknown, &a); ok = 0; goto next; }
+            dsc_part(&val, &a, (size_t) eq, DSC_MAX);
+            /* given again and empty: the earlier value stands */
+            if (!(cur->dsc$w_length && !val.dsc$w_length) && !$VMS_STATUS_SUCCESS(str$copy_dx(cur, &val))) ok = 0;
+        } else if (cur) {
+            if (!$VMS_STATUS_SUCCESS(cur->dsc$w_length ? str$concat(cur, cur, &k_blank, &a, DSC_END)
+                                                       : str$copy_dx(cur, &a)))
+                ok = 0;
+        } else {
+            say2(&m_unexpected, &a);
+            ok = 0;
+        }
+    next:
+        str$free1_dx(&a);
+    }
+    return ok;
+}
+
+/* the 20 bytes of a SHA-1 thumbprint from hex with blanks or the invisible
+ * marks Windows' certificate dialog copies along */
+static int thumbprint(const struct dsc$descriptor *s, unsigned char out[20])
+{
+    size_t i, n = 0;
+    int hi = -1;
+    for (i = 0; i < s->dsc$w_length; i++) {
+        char c = s->dsc$a_pointer[i];
+        int v = (c >= '0' && c <= '9') ? c - '0' : (c >= 'a' && c <= 'f') ? c - 'a' + 10 :
+                (c >= 'A' && c <= 'F') ? c - 'A' + 10 : -1;
+        if (v < 0) continue;
+        if (n == 20) return 0;
+        if (hi < 0) hi = v;
+        else { out[n++] = (unsigned char) (hi * 16 + v); hi = -1; }
+    }
+    return n == 20 && hi < 0;
+}
+
+/* ======================================================================== */
+/* service SID: "NT SERVICE\OpenOfficeOnlineServer" exists once the service exists      */
+
+/* the SID as a UTF-16 descriptor (class D); the text Windows returns in
+ * LocalAlloc memory is copied, the buffer freed at once */
+static int service_sid(struct dsc$descriptor *sid_w)
+{
+    unsigned char sid[SECURITY_MAX_SID_SIZE];
+    DWORD sz = sizeof sid, dsz;
+    $DESCRIPTOR_D(dom);
+    SID_NAME_USE use;
+    LPWSTR text = NULL;
+    int ok;
+    if (!$VMS_STATUS_SUCCESS(dsc_get_w(&dom, 256))) return 0;
+    dsz = WCHARS(&dom);
+    ok = LookupAccountNameW(NULL, W(&w_svc_account), (PSID) sid, &sz, WBUF(&dom), &dsz, &use) &&
+         ConvertSidToStringSidW((PSID) sid, &text);
+    /* text is Windows' memory (LocalAlloc): copied into STR$ memory, then
+     * given back with LocalFree (dsc.h, "Memory") */
+    str$free1_dx(&dom);
+    if (ok) {
+        unsigned short bytes = (unsigned short) ((w_len(text) + 1) * sizeof(wchar_t));
+        ok = $VMS_STATUS_SUCCESS(str$copy_r(sid_w, &bytes, text));
+    }
+    if (text) LocalFree(text);
+    return ok;
+}
+
+/* "<head><sid>)" as UTF-16: an SDDL string with the service SID */
+static unsigned int sddl_with_sid(struct dsc$descriptor *w, const struct dsc$descriptor *head,
+                                  const struct dsc$descriptor *sid_w)
+{
+    static const $DESCRIPTOR(k_close, ")");
+    $DESCRIPTOR_D(sid);
+    $DESCRIPTOR_D(sddl);
+    unsigned int st = dsc_from_w(&sid, W(sid_w), -1);
+    if ($VMS_STATUS_SUCCESS(st)) st = str$concat(&sddl, head, &sid, &k_close, DSC_END);
+    if ($VMS_STATUS_SUCCESS(st)) st = dsc_to_w(w, &sddl);
+    str$free1_dx(&sid);
+    str$free1_dx(&sddl);
+    return st;
+}
+
+static int protect_dir(const struct dsc$descriptor *path, const struct dsc$descriptor *sid_w,
+                       struct dsc$descriptor *err)
+{
+    /* P: protected, nothing inherited from ProgramData (where Users may
+     * create files); OICI: inherited by everything below */
+    static const $DESCRIPTOR(k_head, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;");
+    static const $DESCRIPTOR(m_acl, "cannot set the ACL of the data directory");
+    $DESCRIPTOR_D(w);
+    $DESCRIPTOR_D(wp);
+    PSECURITY_DESCRIPTOR sd = NULL;     /* Windows' memory: LocalFree at the end, whatever
+                                           happened (dsc.h, "Memory") */
+    PACL dacl = NULL;
+    BOOL present = FALSE, dflt = FALSE;
+    DWORD rc = ERROR_INVALID_PARAMETER;
+    if ($VMS_STATUS_SUCCESS(sddl_with_sid(&w, &k_head, sid_w)) && $VMS_STATUS_SUCCESS(dsc_to_w(&wp, path)) &&
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(W(&w), SDDL_REVISION_1, &sd, NULL) &&
+        GetSecurityDescriptorDacl(sd, &present, &dacl, &dflt) && present)
+        rc = SetNamedSecurityInfoW(WBUF(&wp), SE_FILE_OBJECT,
+                                   DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, NULL, NULL, dacl,
+                                   NULL);
+    if (sd) LocalFree(sd);
+    str$free1_dx(&w);
+    str$free1_dx(&wp);
+    if (rc != ERROR_SUCCESS) win_error(err, &m_acl, rc);
+    return rc == ERROR_SUCCESS;
+}
+
+/*
+ * <data>\logs: no reading from below.
+ *
+ * The log names documents, addresses and users' hosts. The DACL of the
+ * data directory keeps other accounts out, but the worker runs as the
+ * service account; what keeps it out is the restricted token
+ * (sandbox.c) - and, as a second lock that does not depend on it, this
+ * label: medium integrity with "no read up" and "no write up", inherited
+ * by the log files. A process at low integrity, which is what the worker
+ * is, can then neither read nor write them, whatever its token says.
+ *
+ * Only this directory: the worker has no business in it. The directories
+ * above the job directories stay as they were, so that
+ * SandboxRestrictedSids=0 brings back exactly the previous sandbox when
+ * LibreOffice should turn out to need it.
+ */
+static int label_logs(const struct dsc$descriptor *logs)
+{
+    static const DESCRIPTOR_W(sddl, L"S:(ML;OICI;NWNR;;;ME)");
+    $DESCRIPTOR_D(w);
+    PSECURITY_DESCRIPTOR sd = NULL;     /* Windows' memory: LocalFree at the end, whatever
+                                           happened (dsc.h, "Memory") */
+    PACL sacl = NULL;
+    BOOL present = FALSE, dflt = FALSE;
+    DWORD rc = ERROR_INVALID_PARAMETER;
+    if ($VMS_STATUS_SUCCESS(dsc_to_w(&w, logs)) &&
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(W(&sddl), SDDL_REVISION_1, &sd, NULL) &&
+        GetSecurityDescriptorSacl(sd, &present, &sacl, &dflt) && present)
+        rc = SetNamedSecurityInfoW(WBUF(&w), SE_FILE_OBJECT, LABEL_SECURITY_INFORMATION, NULL, NULL, NULL, sacl);
+    if (sd) LocalFree(sd);
+    str$free1_dx(&w);
+    return rc == ERROR_SUCCESS;
+}
+
+/* ======================================================================== */
+/* service                                                                  */
+
+/* the full path of wopisvc.exe as UTF-8, read through a class D buffer of
+ * the longest path Windows has; a result that fills it was cut off */
+static int exe_path(struct dsc$descriptor *out)
+{
+    $DESCRIPTOR_D(buf);
+    DWORD n = 0;
+    int ok;
+    if ($VMS_STATUS_SUCCESS(dsc_get_w(&buf, 32767))) n = GetModuleFileNameW(NULL, WBUF(&buf), WCHARS(&buf));
+    ok = n > 0 && n < WCHARS(&buf) && $VMS_STATUS_SUCCESS(dsc_from_w(out, W(&buf), (int) n));
+    str$free1_dx(&buf);
+    return ok;
+}
+
+static int install_service(struct dsc$descriptor *err)
+{
+    static const DESCRIPTOR_W(w_display, L"Open Office Online Server");
+    /* REG_MULTI_SZ lists: the literal's own NUL ends the list */
+    static const DESCRIPTOR_W(w_deps, L"HTTP\0");
+    static const DESCRIPTOR_W(w_privs, L"SeChangeNotifyPrivilege\0");
+    static const DESCRIPTOR_W(w_desc, L"Views Office documents for SharePoint, Exchange and other WOPI hosts "
+                                      L"(LibreOffice back end).");
+    static const $DESCRIPTOR(k_quote, "\"");
+    static const $DESCRIPTOR(m_scm, "OpenSCManager");
+    static const $DESCRIPTOR(m_change, "ChangeServiceConfig");
+    static const $DESCRIPTOR(m_create, "CreateService");
+    static const $DESCRIPTOR(m_path, "cannot determine the program path");
+    $DESCRIPTOR_D(exe);
+    $DESCRIPTOR_D(bin);
+    $DESCRIPTOR_D(wbin);
+    SC_HANDLE scm, svc;
+    SERVICE_DESCRIPTIONW desc;
+    SERVICE_SID_INFO sidinfo;
+    SERVICE_REQUIRED_PRIVILEGES_INFOW priv;
+    SERVICE_FAILURE_ACTIONSW fa;
+    SC_ACTION act[3];
+    int ok = 0;
+    /* quoted: the path contains blanks ("C:\Program Files\...") and an
+     * unquoted service path with blanks is a classic privilege escalation */
+    if (!exe_path(&exe) || !$VMS_STATUS_SUCCESS(str$concat(&bin, &k_quote, &exe, &k_quote, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(dsc_to_w(&wbin, &bin))) {
+        str$copy_dx(err, &m_path);
+        goto out;
+    }
+    scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_ALL_ACCESS);
+    if (!scm) { win_error(err, &m_scm, GetLastError()); goto out; }
+    svc = CreateServiceW(scm, W(&w_svc_name), W(&w_display), SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
+                         SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, W(&wbin), NULL, NULL, W(&w_deps),
+                         W(&w_svc_account), NULL);
+    if (!svc && GetLastError() == ERROR_SERVICE_EXISTS) {
+        svc = OpenServiceW(scm, W(&w_svc_name), SERVICE_ALL_ACCESS);
+        if (svc && !ChangeServiceConfigW(svc, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
+                                         W(&wbin), NULL, NULL, W(&w_deps), W(&w_svc_account), NULL, W(&w_display))) {
+            win_error(err, &m_change, GetLastError());
+            CloseServiceHandle(svc);
+            CloseServiceHandle(scm);
+            goto out;
+        }
+    }
+    if (!svc) {
+        win_error(err, &m_create, GetLastError());
+        CloseServiceHandle(scm);
+        goto out;
+    }
+    desc.lpDescription = WBUF(&w_desc);
+    ChangeServiceConfig2W(svc, SERVICE_CONFIG_DESCRIPTION, &desc);
+    /* the service SID appears in ACLs (data directory, keys, URL ACLs) */
+    sidinfo.dwServiceSidType = SERVICE_SID_TYPE_UNRESTRICTED;
+    ChangeServiceConfig2W(svc, SERVICE_CONFIG_SERVICE_SID_INFO, &sidinfo);
+    /* every other privilege is removed from the service's token at start */
+    priv.pmszRequiredPrivileges = WBUF(&w_privs);
+    ChangeServiceConfig2W(svc, SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO, &priv);
+    /* restart after 1 min, twice; then stay down (a crash loop is a bug
+     * to look at, not to hide); counters reset after a day */
+    act[0].Type = SC_ACTION_RESTART; act[0].Delay = 60000;
+    act[1].Type = SC_ACTION_RESTART; act[1].Delay = 60000;
+    act[2].Type = SC_ACTION_NONE;    act[2].Delay = 0;
+    mem_fill(&fa, 0, sizeof fa);
+    fa.dwResetPeriod = 86400;
+    fa.cActions = 3;
+    fa.lpsaActions = act;
+    ChangeServiceConfig2W(svc, SERVICE_CONFIG_FAILURE_ACTIONS, &fa);
+    CloseServiceHandle(svc);
+    CloseServiceHandle(scm);
+    ok = 1;
+out:
+    str$free1_dx(&exe);
+    str$free1_dx(&bin);
+    str$free1_dx(&wbin);
+    return ok;
+}
+
+static void stop_service(void)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT), svc;
+    SERVICE_STATUS st;
+    int i;
+    if (!scm) return;
+    svc = OpenServiceW(scm, W(&w_svc_name), SERVICE_STOP | SERVICE_QUERY_STATUS);
+    if (svc) {
+        ControlService(svc, SERVICE_CONTROL_STOP, &st);
+        for (i = 0; i < 60 && QueryServiceStatus(svc, &st) && st.dwCurrentState != SERVICE_STOPPED; i++)
+            Sleep(1000);
+        CloseServiceHandle(svc);
+    }
+    CloseServiceHandle(scm);
+}
+
+static void delete_service(void)
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT), svc;
+    if (!scm) return;
+    svc = OpenServiceW(scm, W(&w_svc_name), DELETE);
+    if (svc) {
+        DeleteService(svc);
+        CloseServiceHandle(svc);
+    }
+    CloseServiceHandle(scm);
+}
+
+/* ======================================================================== */
+/* Event Log source                                                         */
+
+static void eventlog_source(int add)
+{
+    static const DESCRIPTOR_W(w_key, L"SYSTEM\\CurrentControlSet\\Services\\EventLog\\Application\\OpenOfficeOnlineServer");
+    static const DESCRIPTOR_W(w_msgfile, L"EventMessageFile");
+    static const DESCRIPTOR_W(w_types, L"TypesSupported");
+    $DESCRIPTOR_D(exe);
+    HKEY k;
+    if (!add) {
+        RegDeleteKeyExW(HKEY_LOCAL_MACHINE, W(&w_key), KEY_WOW64_64KEY, 0);
+        return;
+    }
+    if (!exe_path(&exe)) return;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, W(&w_key), 0, NULL, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, NULL, &k, NULL) ==
+        ERROR_SUCCESS) {
+        set_str_t(k, &w_msgfile, &exe, REG_EXPAND_SZ);
+        set_dw(k, &w_types, EVENTLOG_ERROR_TYPE | EVENTLOG_WARNING_TYPE | EVENTLOG_INFORMATION_TYPE);
+        RegCloseKey(k);
+    }
+    str$free1_dx(&exe);
+}
+
+/* ======================================================================== */
+/* HTTP.sys: URL ACLs and the SNI certificate binding                       */
+
+/* https://+:<port><path> (http://+: for the test configuration) */
+static unsigned int prefix_url(struct dsc$descriptor *u, unsigned port, int https, const struct dsc$descriptor *path)
+{
+    static const $DESCRIPTOR(k_https, "https://+:");
+    static const $DESCRIPTOR(k_http, "http://+:");
+    unsigned int st = str$copy_dx(u, https ? &k_https : &k_http);
+    if ($VMS_STATUS_SUCCESS(st)) st = dsc_append_u64(u, port);
+    if ($VMS_STATUS_SUCCESS(st)) st = str$append(u, path);
+    return st;
+}
+
+/* "D:(A;;GX;;;<sid>)": GX - listen on the prefix, nothing else */
+static unsigned int listen_sddl(struct dsc$descriptor *w, const struct dsc$descriptor *sid_w)
+{
+    static const $DESCRIPTOR(k_head, "D:(A;;GX;;;");
+    return sddl_with_sid(w, &k_head, sid_w);
+}
+
+/* reserve one URL prefix for wsddl, or (wsddl NULL) release it */
+static int acl_one(const struct dsc$descriptor *u, const struct dsc$descriptor *wsddl, struct dsc$descriptor *err)
+{
+    static const $DESCRIPTOR(m_reserve, "cannot reserve the URL prefix");
+    static const $DESCRIPTOR(m_reserved, "URL reserved for the service: ");
+    HTTP_SERVICE_CONFIG_URLACL_SET set;
+    $DESCRIPTOR_D(wu);
+    ULONG rc;
+    int ok = 1;
+    if (!$VMS_STATUS_SUCCESS(dsc_to_w(&wu, u))) return 0;
+    mem_fill(&set, 0, sizeof set);
+    set.KeyDesc.pUrlPrefix = WBUF(&wu);
+    /* replace whatever reservation exists for exactly this prefix */
+    HttpDeleteServiceConfiguration(NULL, HttpServiceConfigUrlAclInfo, &set, sizeof set, NULL);
+    if (wsddl) {
+        set.ParamDesc.pStringSecurityDescriptor = WBUF(wsddl);
+        rc = HttpSetServiceConfiguration(NULL, HttpServiceConfigUrlAclInfo, &set, sizeof set, NULL);
+        if (rc != NO_ERROR) {
+            win_error(err, &m_reserve, rc);
+            ok = 0;
+        } else {
+            say2(&m_reserved, u);
+        }
+    }
+    str$free1_dx(&wu);
+    return ok;
+}
+
+static int url_acl(unsigned port, int https, const struct dsc$descriptor *sid_w, int add, struct dsc$descriptor *err)
+{
+    static const $DESCRIPTOR(p_hosting, "/hosting/");
+    static const $DESCRIPTOR(p_oo, "/oo/");
+    static const $DESCRIPTOR(p_op, "/op/");
+    static const struct dsc$descriptor *const paths[] = { &p_hosting, &p_oo, &p_op };
+    $DESCRIPTOR_D(u);
+    $DESCRIPTOR_D(wsddl);
+    int i, ok = 1, have = 0;
+    if (sid_w && add) {
+        if (!$VMS_STATUS_SUCCESS(listen_sddl(&wsddl, sid_w))) return 0;
+        have = 1;
+    }
+    for (i = 0; i < 3; i++) {
+        if (!$VMS_STATUS_SUCCESS(prefix_url(&u, port, https, paths[i])) || !acl_one(&u, have ? &wsddl : NULL, err))
+            ok = 0;
+    }
+    str$free1_dx(&wsddl);
+    str$free1_dx(&u);
+    return ok;
+}
+
+/* releases the reservations listed in StartPageUrls (';'-separated);
+ * pos and next count from 1, as STR$POSITION does */
+static void release_roots(const struct dsc$descriptor *list)
+{
+    static const $DESCRIPTOR(k_semi, ";");
+    $DESCRIPTOR_D(err);
+    int pos = 1, n = list->dsc$w_length;
+    while (pos <= n) {
+        int next = str$position(list, &k_semi, &pos);
+        int end = next ? next : n + 1;
+        struct dsc$descriptor item;
+        dsc_part(&item, list, (size_t) (pos - 1), (size_t) (end - pos));
+        if (item.dsc$w_length) acl_one(&item, NULL, &err);
+        pos = end + 1;
+    }
+    str$free1_dx(&err);
+}
+
+/*
+ * The start page at "/": reserved for this server's own host names
+ * (ExternalUrl, InternalUrl) as explicit-host prefixes,
+ * https://oos.contoso.com:443/. HTTP.sys prefers those to weak wildcards
+ * (an IIS site bound to "All Unassigned" registers the weak wildcard, host
+ * "*" on port 443), and a site with another host name is not affected -
+ * unlike a reservation of https://+:443/, which would take the whole port
+ * from IIS. What was reserved is kept in StartPageUrls, so a later install
+ * or the uninstall releases exactly that, even after ExternalUrl has
+ * changed.
+ */
+static void root_acls(HKEY k, unsigned port, int https, const struct dsc$descriptor *sid_w,
+                      struct dsc$descriptor *err)
+{
+    static const $DESCRIPTOR(k_https, "https://");
+    static const $DESCRIPTOR(k_http, "http://");
+    static const $DESCRIPTOR(k_lbr, "[");
+    static const $DESCRIPTOR(k_rbr, "]");
+    static const $DESCRIPTOR(k_none, "");
+    static const $DESCRIPTOR(k_colon, ":");
+    static const $DESCRIPTOR(k_slash, "/");
+    static const $DESCRIPTOR(k_semi, ";");
+    const struct dsc$descriptor *const names[] = { &rv_external_url, &rv_internal_url };
+    $DESCRIPTOR_D(old);
+    $DESCRIPTOR_D(now);
+    $DESCRIPTOR_D(u);
+    $DESCRIPTOR_D(wsddl);
+    int i, have;
+    if (reg_get_str(k, &rv_start_urls, &old)) release_roots(&old);
+    have = $VMS_STATUS_SUCCESS(listen_sddl(&wsddl, sid_w));
+    for (i = 0; have && i < 2; i++) {
+        $DESCRIPTOR_D(raw);
+        $DESCRIPTOR_D(why);
+        struct dsc$descriptor trimmed;
+        url_t pu;
+        url_init(&pu);
+        if (reg_get_str(k, names[i], &raw) && raw.dsc$w_length) {
+            size_t n = raw.dsc$w_length;
+            /* one trailing slash, as config_finish() tolerates it */
+            dsc_part(&trimmed, &raw, 0, raw.dsc$a_pointer[n - 1] == '/' ? n - 1 : n);
+            if (url_parse(&pu, &trimmed, &why)) {
+                int v6 = pu.host_is_ip == 6;
+                unsigned int st = str$concat(&u, https ? &k_https : &k_http, v6 ? &k_lbr : &k_none, &pu.host,
+                                             v6 ? &k_rbr : &k_none, &k_colon, DSC_END);
+                if ($VMS_STATUS_SUCCESS(st)) st = dsc_append_u64(&u, port);
+                if ($VMS_STATUS_SUCCESS(st)) st = str$append(&u, &k_slash);
+                /* InternalUrl with the same host: one reservation (now
+                 * holds at most the ExternalUrl one at this point) */
+                if ($VMS_STATUS_SUCCESS(st) && !(i == 1 && str$compare_eql(&now, &u) == 0) &&
+                    acl_one(&u, &wsddl, err))
+                    str$concat(&now, &now, now.dsc$w_length ? &k_semi : &k_none, &u, DSC_END);
+            }
+        }
+        url_free(&pu);
+        str$free1_dx(&raw);
+        str$free1_dx(&why);
+    }
+    set_str(k, &rv_start_urls, &now);
+    str$free1_dx(&wsddl);
+    str$free1_dx(&old);
+    str$free1_dx(&now);
+    str$free1_dx(&u);
+}
+
+static void sni_key(HTTP_SERVICE_CONFIG_SSL_SNI_KEY *k, SOCKADDR_IN *sa, unsigned port,
+                    const struct dsc$descriptor *host_w)
+{
+    /* an SNI binding is keyed by host name and port; the address part is
+     * the IPv4 wildcard */
+    mem_fill(sa, 0, sizeof *sa);
+    sa->sin_family = AF_INET;
+    sa->sin_port = htons((u_short) port);
+    mem_fill(k, 0, sizeof *k);
+    mem_move(&k->IpPort, sa, sizeof *sa);
+    k->Host = WBUF(host_w);
+}
+
+static int cert_present(const unsigned char hash[20], struct dsc$descriptor *err)
+{
+    static const $DESCRIPTOR(m_store, "cannot open the LocalMachine\\My certificate store");
+    static const $DESCRIPTOR(m_missing, "certificate not found in LocalMachine\\My");
+    static const $DESCRIPTOR(m_key, "certificate has no private key on this machine");
+    HCERTSTORE st = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0,
+                                  CERT_SYSTEM_STORE_LOCAL_MACHINE | CERT_STORE_READONLY_FLAG | CERT_STORE_OPEN_EXISTING_FLAG,
+                                  W(&w_store_my));
+    CRYPT_HASH_BLOB blob;
+    PCCERT_CONTEXT c;
+    DWORD sz = 0;
+    int ok = 0;
+    if (!st) { str$copy_dx(err, &m_store); return 0; }
+    blob.cbData = 20;
+    blob.pbData = (BYTE *) hash;
+    c = CertFindCertificateInStore(st, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CERT_FIND_SHA1_HASH, &blob, NULL);
+    if (!c) str$copy_dx(err, &m_missing);
+    else if (!CertGetCertificateContextProperty(c, CERT_KEY_PROV_INFO_PROP_ID, NULL, &sz)) str$copy_dx(err, &m_key);
+    else ok = 1;
+    if (c) CertFreeCertificateContext(c);
+    CertCloseStore(st, 0);
+    return ok;
+}
+
+/* returns 1 bound, 0 failed, -1 a binding of another application exists */
+static int sni_bind(const struct dsc$descriptor *host, unsigned port, const unsigned char hash[20],
+                    struct dsc$descriptor *err)
+{
+    static const $DESCRIPTOR(m_other, "an SSL binding of another application exists for this host name and port");
+    static const $DESCRIPTOR(m_bind, "cannot bind the certificate");
+    $DESCRIPTOR_D(wh);
+    HTTP_SERVICE_CONFIG_SSL_SNI_SET set;
+    HTTP_SERVICE_CONFIG_SSL_SNI_QUERY q;
+    SOCKADDR_IN sa;
+    /* the query result: a structure with its strings behind it, not text */
+    unsigned char out[4096];
+    ULONG got = 0, rc;
+    int ret = 0;
+    if (!$VMS_STATUS_SUCCESS(dsc_to_w(&wh, host))) return 0;
+    mem_fill(&q, 0, sizeof q);
+    q.QueryDesc = HttpServiceConfigQueryExact;
+    sni_key(&q.KeyDesc, &sa, port, &wh);
+    rc = HttpQueryServiceConfiguration(NULL, HttpServiceConfigSslSniCertInfo, &q, sizeof q, out, sizeof out, &got, NULL);
+    if (rc == NO_ERROR) {
+        const HTTP_SERVICE_CONFIG_SSL_SNI_SET *cur = (const HTTP_SERVICE_CONFIG_SSL_SNI_SET *) out;
+        if (!mem_eq(&cur->ParamDesc.AppId, &g_appid, sizeof g_appid)) {
+            /* IIS or another program serves this name: never taken over */
+            str$copy_dx(err, &m_other);
+            ret = -1;
+            goto done;
+        }
+        mem_fill(&set, 0, sizeof set);
+        sni_key(&set.KeyDesc, &sa, port, &wh);
+        HttpDeleteServiceConfiguration(NULL, HttpServiceConfigSslSniCertInfo, &set, sizeof set, NULL);
+    }
+    mem_fill(&set, 0, sizeof set);
+    sni_key(&set.KeyDesc, &sa, port, &wh);
+    set.ParamDesc.SslHashLength = 20;
+    set.ParamDesc.pSslHash = (PVOID) hash;
+    set.ParamDesc.AppId = g_appid;
+    set.ParamDesc.pSslCertStoreName = WBUF(&w_store_my);
+    rc = HttpSetServiceConfiguration(NULL, HttpServiceConfigSslSniCertInfo, &set, sizeof set, NULL);
+    if (rc != NO_ERROR) win_error(err, &m_bind, rc);
+    else ret = 1;
+done:
+    str$free1_dx(&wh);
+    return ret;
+}
+
+static void sni_unbind(const struct dsc$descriptor *host, unsigned port)
+{
+    $DESCRIPTOR_D(wh);
+    HTTP_SERVICE_CONFIG_SSL_SNI_SET set;
+    HTTP_SERVICE_CONFIG_SSL_SNI_QUERY q;
+    SOCKADDR_IN sa;
+    unsigned char out[4096];
+    ULONG got = 0;
+    if (!$VMS_STATUS_SUCCESS(dsc_to_w(&wh, host))) return;
+    mem_fill(&q, 0, sizeof q);
+    q.QueryDesc = HttpServiceConfigQueryExact;
+    sni_key(&q.KeyDesc, &sa, port, &wh);
+    if (HttpQueryServiceConfiguration(NULL, HttpServiceConfigSslSniCertInfo, &q, sizeof q, out, sizeof out, &got,
+                                      NULL) == NO_ERROR &&
+        mem_eq(&((const HTTP_SERVICE_CONFIG_SSL_SNI_SET *) out)->ParamDesc.AppId, &g_appid, sizeof g_appid)) {
+        mem_fill(&set, 0, sizeof set);
+        sni_key(&set.KeyDesc, &sa, port, &wh);
+        HttpDeleteServiceConfiguration(NULL, HttpServiceConfigSslSniCertInfo, &set, sizeof set, NULL);
+    }
+    str$free1_dx(&wh);
+}
+
+/* ======================================================================== */
+/* Windows Firewall                                                         */
+
+/* The firewall is a COM interface, and COM takes its strings as BSTRs:
+ * allocated with SysAllocString, given back with SysFreeString - the only
+ * allocator COM accepts for them, so not the runtime's (dsc.h, "Memory").
+ * Each one lives in the function that made it. */
+static void fw_remove(INetFwRules *rules, const struct dsc$descriptor *name)
+{
+    BSTR b = SysAllocString(W(name));
+    int i;
+    /* Remove deletes one rule of that name per call */
+    for (i = 0; i < 16 && b; i++) {
+        INetFwRule *r = NULL;
+        if (FAILED(INetFwRules_Item(rules, b, &r)) || !r) break;
+        INetFwRule_Release(r);
+        if (FAILED(INetFwRules_Remove(rules, b))) break;
+    }
+    SysFreeString(b);
+}
+
+/* inbound: allow TCP port; otherwise: block all outbound traffic of
+ * program (a UTF-16 descriptor) */
+static int fw_add(INetFwRules *rules, const struct dsc$descriptor *name, const struct dsc$descriptor *desc,
+                  int inbound, unsigned port, const struct dsc$descriptor *program)
+{
+    INetFwRule *r = NULL;
+    BSTR bn = SysAllocString(W(name)), bd = SysAllocString(W(desc)), bg = SysAllocString(W(&w_fw_grp));
+    BSTR bp = NULL, bport = NULL;
+    HRESULT hr;
+    int ok = 0;
+    if (!bn || !bd || !bg) goto done;
+    hr = CoCreateInstance(&clsid_NetFwRule, NULL, CLSCTX_INPROC_SERVER, &iid_INetFwRule, (void **) &r);
+    if (FAILED(hr) || !r) goto done;
+    INetFwRule_put_Name(r, bn);
+    INetFwRule_put_Description(r, bd);
+    INetFwRule_put_Grouping(r, bg);
+    INetFwRule_put_Profiles(r, NET_FW_PROFILE2_ALL);
+    if (inbound) {
+        /* the port as text: decimal into UTF-8, then UTF-16 for the BSTR */
+        $DESCRIPTOR_D(t);
+        $DESCRIPTOR_D(wt);
+        if ($VMS_STATUS_SUCCESS(dsc_append_u64(&t, port)) && $VMS_STATUS_SUCCESS(dsc_to_w(&wt, &t)))
+            bport = SysAllocString(W(&wt));
+        str$free1_dx(&t);
+        str$free1_dx(&wt);
+        if (!bport) goto done;
+        INetFwRule_put_Protocol(r, NET_FW_IP_PROTOCOL_TCP);
+        INetFwRule_put_LocalPorts(r, bport);
+        INetFwRule_put_Direction(r, NET_FW_RULE_DIR_IN);
+        INetFwRule_put_Action(r, NET_FW_ACTION_ALLOW);
+    } else {
+        bp = SysAllocString(W(program));
+        if (!bp) goto done;
+        INetFwRule_put_ApplicationName(r, bp);
+        /* no protocol set: a new rule applies to any protocol */
+        INetFwRule_put_Direction(r, NET_FW_RULE_DIR_OUT);
+        INetFwRule_put_Action(r, NET_FW_ACTION_BLOCK);
+    }
+    INetFwRule_put_Enabled(r, VARIANT_TRUE);
+    ok = SUCCEEDED(INetFwRules_Add(rules, r));
+done:
+    if (r) INetFwRule_Release(r);
+    SysFreeString(bn); SysFreeString(bd); SysFreeString(bg); SysFreeString(bp); SysFreeString(bport);
+    return ok;
+}
+
+static int firewall(int add, unsigned port, struct dsc$descriptor *err)
+{
+    static const DESCRIPTOR_W(w_in_desc, L"HTTPS for the Open Office Online Server (HTTP.sys)");
+    static const DESCRIPTOR_W(w_out_desc, L"The LibreOffice worker must never connect anywhere");
+    static const $DESCRIPTOR(k_worker, "lokworker.exe");
+    static const $DESCRIPTOR(m_fw, "Windows Firewall not available");
+    static const $DESCRIPTOR(m_add, "cannot add the firewall rules");
+    INetFwPolicy2 *pol = NULL;
+    INetFwRules *rules = NULL;
+    HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    $DESCRIPTOR_D(exe);
+    $DESCRIPTOR_D(worker);
+    $DESCRIPTOR_D(wworker);
+    int ok = 0, dir;
+    /* lokworker.exe next to wopisvc.exe: the directory ends at the last
+     * backslash, at 1-based position dir */
+    if (!exe_path(&exe) || (dir = dsc_rposition(&exe, '\\')) == 0) goto done;
+    {
+        struct dsc$descriptor d;
+        dsc_part(&d, &exe, 0, (size_t) dir);
+        if (!$VMS_STATUS_SUCCESS(str$concat(&worker, &d, &k_worker, DSC_END)) ||
+            !$VMS_STATUS_SUCCESS(dsc_to_w(&wworker, &worker)))
+            goto done;
+    }
+    if (FAILED(CoCreateInstance(&clsid_NetFwPolicy2, NULL, CLSCTX_INPROC_SERVER, &iid_INetFwPolicy2, (void **) &pol)) ||
+        FAILED(INetFwPolicy2_get_Rules(pol, &rules))) {
+        str$copy_dx(err, &m_fw);
+        goto done;
+    }
+    fw_remove(rules, &w_fw_in);
+    fw_remove(rules, &w_fw_out);
+    if (add) {
+        if (!fw_add(rules, &w_fw_in, &w_in_desc, 1, port, NULL) ||
+            !fw_add(rules, &w_fw_out, &w_out_desc, 0, 0, &wworker)) {
+            str$copy_dx(err, &m_add);
+            goto done;
+        }
+    }
+    ok = 1;
+done:
+    if (rules) INetFwRules_Release(rules);
+    if (pol) INetFwPolicy2_Release(pol);
+    if (SUCCEEDED(init)) CoUninitialize();
+    str$free1_dx(&exe);
+    str$free1_dx(&worker);
+    str$free1_dx(&wworker);
+    return ok;
+}
+
+/* "0x" and eight hex digits: how COM errors are written and searched for */
+static void append_hresult(struct dsc$descriptor *out, HRESULT hr)
+{
+    static const $DESCRIPTOR(k_hex, "0x");
+    unsigned char b[4];
+    b[0] = (unsigned char) ((unsigned long) hr >> 24);
+    b[1] = (unsigned char) ((unsigned long) hr >> 16);
+    b[2] = (unsigned char) ((unsigned long) hr >> 8);
+    b[3] = (unsigned char) hr;
+    str$append(out, &k_hex);
+    dsc_append_hex(out, b, 4);
+}
+
+/*
+ * setup_fw_check() - is the worker cut off from the network right now?
+ *
+ * The block is a Windows Firewall rule on the worker program (firewall()
+ * above), and a rule is only as good as the firewall around it:
+ *   - the firewall can be switched off for the network profile in use;
+ *   - Group Policy can tell a server to ignore local rules, which is what
+ *     ours is;
+ *   - the rule can be disabled or deleted, or the product moved.
+ * In each case LibreOffice could again be made to fetch what a document
+ * points to, and nothing would show it. The service asks at every start.
+ *
+ * Group Policy is taken into account where it can be: whether the firewall
+ * is on is the policy's word if it has one (EnableFirewall below
+ * HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall), otherwise the local
+ * setting - INetFwPolicy2 reports the local one only. What cannot be seen
+ * is a rule with the same effect that comes from Group Policy (the API
+ * reads the local rule store). Where policy makes local rules ineffective
+ * the answer is therefore "cannot tell" with the request to check the
+ * policy, not "no".
+ *
+ * report: one line for the log. A log text: STR$ statuses are not checked.
+ */
+int setup_fw_check(const struct dsc$descriptor *worker_path, struct dsc$descriptor *report)
+{
+    static const $DESCRIPTOR(m_ok, "network block of the worker in effect: Windows Firewall is on for the active "
+                                   "network profile and blocks all outbound traffic of ");
+    static const $DESCRIPTOR(m_no, "network block of the worker NOT in effect: ");
+    static const $DESCRIPTOR(m_unknown, "network block of the worker could not be verified: ");
+    static const $DESCRIPTOR(m_ask, "Windows Firewall could not be asked (error ");
+    static const $DESCRIPTOR(m_ask_end, ")");
+    static const $DESCRIPTOR(m_off, "Windows Firewall is switched off for an active network profile. Switch it "
+                                    "on - until then a document can make LibreOffice fetch from the network");
+    static const $DESCRIPTOR(m_policy, "Group Policy controls the firewall of an active network profile, and local "
+                                       "rules - such as the one this product installs - do not take effect "
+                                       "there. The policy itself has to block all outbound traffic of ");
+    static const DESCRIPTOR_W(w_pol_domain, L"SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\DomainProfile");
+    static const DESCRIPTOR_W(w_pol_private, L"SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\PrivateProfile");
+    static const DESCRIPTOR_W(w_pol_public, L"SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\PublicProfile");
+    static const DESCRIPTOR_W(w_enable, L"EnableFirewall");
+    static const $DESCRIPTOR(m_missing, "the firewall rule \"Open Office Online Server worker (block outbound)\" "
+                                        "is missing");
+    static const $DESCRIPTOR(m_disabled, "the firewall rule \"Open Office Online Server worker (block outbound)\" "
+                                         "is disabled");
+    static const $DESCRIPTOR(m_changed, "the firewall rule \"Open Office Online Server worker (block outbound)\" "
+                                        "has been changed and no longer blocks outbound traffic on every active "
+                                        "network profile");
+    static const $DESCRIPTOR(m_program, "the firewall rule \"Open Office Online Server worker (block outbound)\" "
+                                        "is for another program than the worker in use, ");
+    static const $DESCRIPTOR(m_repair, ". Run \"wopisvc install\" (or repair the installation) to restore it");
+    INetFwPolicy2 *pol = NULL;
+    INetFwRules *rules = NULL;
+    INetFwRule *rule = NULL;
+    HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED), hr;
+    BSTR name = SysAllocString(W(&w_fw_out)), app = NULL;
+    $DESCRIPTOR_D(wworker);
+    long active = 0, rule_profiles = 0;
+    NET_FW_MODIFY_STATE ms = NET_FW_MODIFY_STATE_OK;
+    NET_FW_RULE_DIRECTION dir = NET_FW_RULE_DIR_IN;
+    NET_FW_ACTION act = NET_FW_ACTION_ALLOW;
+    VARIANT_BOOL on = VARIANT_FALSE;
+    const struct dsc$descriptor *fault = NULL;
+    int result = -1, bit;
+
+    str$free1_dx(report);
+    hr = name && $VMS_STATUS_SUCCESS(dsc_to_w(&wworker, worker_path)) ? S_OK : E_OUTOFMEMORY;
+    if (SUCCEEDED(hr))
+        hr = CoCreateInstance(&clsid_NetFwPolicy2, NULL, CLSCTX_INPROC_SERVER, &iid_INetFwPolicy2, (void **) &pol);
+    if (SUCCEEDED(hr)) hr = INetFwPolicy2_get_CurrentProfileTypes(pol, &active);
+    if (SUCCEEDED(hr)) hr = INetFwPolicy2_get_LocalPolicyModifyState(pol, &ms);
+    if (SUCCEEDED(hr)) hr = INetFwPolicy2_get_Rules(pol, &rules);
+    if (FAILED(hr)) {
+        str$concat(report, &m_unknown, &m_ask, DSC_END);
+        append_hresult(report, hr);
+        str$append(report, &m_ask_end);
+        goto done;
+    }
+    /* the firewall itself: on for every profile that is active (a server
+     * with two networks can have two) */
+    for (bit = NET_FW_PROFILE2_DOMAIN; bit <= NET_FW_PROFILE2_PUBLIC; bit <<= 1) {
+        const struct dsc$descriptor *pk = bit == NET_FW_PROFILE2_DOMAIN ? &w_pol_domain :
+                                          bit == NET_FW_PROFILE2_PRIVATE ? &w_pol_private : &w_pol_public;
+        HKEY k = NULL;
+        unsigned by_policy = 2;                    /* 2: the policy says nothing */
+        if (!(active & bit)) continue;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, W(pk), 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &k) == ERROR_SUCCESS) {
+            by_policy = get_dw(k, &w_enable, 2);
+            RegCloseKey(k);
+        }
+        on = VARIANT_FALSE;
+        if (by_policy == 0 ||
+            (by_policy == 2 && (FAILED(INetFwPolicy2_get_FirewallEnabled(pol, (NET_FW_PROFILE_TYPE2) bit, &on)) ||
+                                on == VARIANT_FALSE))) {
+            str$concat(report, &m_no, &m_off, DSC_END);
+            result = 0;
+            goto done;
+        }
+    }
+    if (ms == NET_FW_MODIFY_STATE_GP_OVERRIDE) {
+        str$concat(report, &m_unknown, &m_policy, worker_path, DSC_END);
+        goto done;
+    }
+    /* our rule: there, enabled, outbound, blocking, on the active profiles,
+     * and for the program the service starts */
+    if (FAILED(INetFwRules_Item(rules, name, &rule)) || !rule) fault = &m_missing;
+    else if (FAILED(INetFwRule_get_Enabled(rule, &on)) || on == VARIANT_FALSE) fault = &m_disabled;
+    else if (FAILED(INetFwRule_get_Direction(rule, &dir)) || dir != NET_FW_RULE_DIR_OUT ||
+             FAILED(INetFwRule_get_Action(rule, &act)) || act != NET_FW_ACTION_BLOCK ||
+             FAILED(INetFwRule_get_Profiles(rule, &rule_profiles)) || (rule_profiles & active) != active)
+        fault = &m_changed;
+    else if (FAILED(INetFwRule_get_ApplicationName(rule, &app)) || !app ||
+             CompareStringOrdinal(app, -1, W(&wworker), -1, TRUE) != CSTR_EQUAL)
+        fault = &m_program;
+    if (fault) {
+        str$concat(report, &m_no, fault, DSC_END);
+        if (fault == &m_program) str$append(report, worker_path);
+        str$append(report, &m_repair);
+        result = 0;
+        goto done;
+    }
+    str$concat(report, &m_ok, worker_path, DSC_END);
+    result = 1;
+done:
+    SysFreeString(app);
+    SysFreeString(name);
+    if (rule) INetFwRule_Release(rule);
+    if (rules) INetFwRules_Release(rules);
+    if (pol) INetFwPolicy2_Release(pol);
+    if (SUCCEEDED(init)) CoUninitialize();
+    str$free1_dx(&wworker);
+    return result;
+}
+
+/* HttpSetServiceConfiguration & co. need the HTTP API initialised for
+ * configuration (not for serving) */
+static int http_cfg_begin(void)
+{
+    HTTPAPI_VERSION v = HTTPAPI_VERSION_2;
+    return HttpInitialize(v, HTTP_INITIALIZE_CONFIG, NULL) == NO_ERROR;
+}
+
+static void http_cfg_end(void)
+{
+    HttpTerminate(HTTP_INITIALIZE_CONFIG, NULL);
+}
+
+/* ======================================================================== */
+/* fonts: install admin-provided font files so documents render with the
+ * fonts they name, and set GDI font substitutes for ones not installed    */
+
+static const DESCRIPTOR_W(w_fonts_key, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts");
+static const DESCRIPTOR_W(w_subst_key, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes");
+
+/* true if the file begins with an sfnt font signature */
+static int font_file_ok(const struct dsc$descriptor *path_w)
+{
+    HANDLE h = CreateFileW(W(path_w), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                           FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    unsigned char head[16];
+    DWORD got = 0;
+    int ok = 0;
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    if (ReadFile(h, head, sizeof head, &got, NULL)) ok = font_sfnt_kind(head, got) != FONT_NONE;
+    CloseHandle(h);
+    return ok;
+}
+
+/* copy every real font file from the admin's directory into the system
+ * font store, register it so it survives a reboot, and load it now. Best
+ * effort: a bad file is skipped, never fatal to the install. */
+static void install_fonts(const struct dsc$descriptor *dir)
+{
+    static const $DESCRIPTOR(k_sep, "\\");
+    static const $DESCRIPTOR(k_glob, "\\*");
+    static const $DESCRIPTOR(m_none, "no FontsDir configured: documents use the fonts already on the server");
+    static const $DESCRIPTOR(m_opendir, "fonts: cannot read FontsDir");
+    static const $DESCRIPTOR(m_skip, "fonts: skipped (not a font file): ");
+    static const $DESCRIPTOR(m_count, "fonts installed: ");
+    static const $DESCRIPTOR(k_marker, " (Open Office Online Server)");
+    $DESCRIPTOR_D(glob);
+    $DESCRIPTOR_D(wglob);
+    $DESCRIPTOR_D(destdir);
+    WIN32_FIND_DATAW fd;
+    HANDLE find;
+    HKEY fk = NULL;
+    PWSTR fonts = NULL;
+    int n = 0;
+
+    if (!dir->dsc$w_length) { say(&m_none); return; }
+    /* the system Fonts directory (FOLDERID_Fonts) - COM's memory, given
+     * back with CoTaskMemFree on both paths, also after a failure (the
+     * function may have allocated); dsc.h, "Memory" */
+    if (SHGetKnownFolderPath(&FOLDERID_Fonts, 0, NULL, &fonts) != S_OK ||
+        !$VMS_STATUS_SUCCESS(dsc_from_w(&destdir, fonts, -1))) {
+        CoTaskMemFree(fonts);
+        say(&m_opendir);
+        return;
+    }
+    CoTaskMemFree(fonts);
+    RegOpenKeyExW(HKEY_LOCAL_MACHINE, W(&w_fonts_key), 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &fk);
+    if (!$VMS_STATUS_SUCCESS(str$concat(&glob, dir, &k_glob, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(dsc_to_w(&wglob, &glob))) {
+        if (fk) RegCloseKey(fk);
+        str$free1_dx(&destdir); str$free1_dx(&glob); str$free1_dx(&wglob);
+        return;
+    }
+    find = FindFirstFileW(W(&wglob), &fd);
+    if (find == INVALID_HANDLE_VALUE) say(&m_opendir);
+    else {
+        do {
+            $DESCRIPTOR_D(name);
+            $DESCRIPTOR_D(src);
+            $DESCRIPTOR_D(wsrc);
+            $DESCRIPTOR_D(dest);
+            $DESCRIPTOR_D(wdest);
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) goto cont;
+            if (!$VMS_STATUS_SUCCESS(dsc_from_w(&name, fd.cFileName, -1))) goto cont;
+            if (!$VMS_STATUS_SUCCESS(str$concat(&src, dir, &k_sep, &name, DSC_END)) ||
+                !$VMS_STATUS_SUCCESS(dsc_to_w(&wsrc, &src)))
+                goto cont;
+            if (!font_file_ok(&wsrc)) { say2(&m_skip, &name); goto cont; }
+            if ($VMS_STATUS_SUCCESS(str$concat(&dest, &destdir, &k_sep, &name, DSC_END)) &&
+                $VMS_STATUS_SUCCESS(dsc_to_w(&wdest, &dest)) && CopyFileW(W(&wsrc), W(&wdest), FALSE)) {
+                AddFontResourceW(W(&wdest));
+                /* registry value "<file> (Open Office Online Server)" = filename, so the
+                 * font is loaded again at every boot */
+                if (fk) {
+                    $DESCRIPTOR_D(vn);
+                    $DESCRIPTOR_D(wvn);
+                    if ($VMS_STATUS_SUCCESS(str$concat(&vn, &name, &k_marker, DSC_END)) &&
+                        $VMS_STATUS_SUCCESS(dsc_to_w(&wvn, &vn)))
+                        RegSetValueExW(fk, W(&wvn), 0, REG_SZ, (const BYTE *) fd.cFileName,
+                                       (DWORD) ((w_len(fd.cFileName) + 1) * sizeof(wchar_t)));
+                    str$free1_dx(&vn); str$free1_dx(&wvn);
+                }
+                n++;
+            }
+        cont:
+            str$free1_dx(&name); str$free1_dx(&src); str$free1_dx(&wsrc);
+            str$free1_dx(&dest); str$free1_dx(&wdest);
+        } while (FindNextFileW(find, &fd));
+        FindClose(find);
+    }
+    if (fk) RegCloseKey(fk);
+    /* tell running programs the font set changed (no reboot needed to use
+     * the fonts this session) */
+    if (n) SendMessageTimeoutW(HWND_BROADCAST, WM_FONTCHANGE, 0, 0, SMTO_ABORTIFHUNG, 1000, NULL);
+    { $DESCRIPTOR_D(c); dsc_append_u64(&c, (uint64_t) n); say2(&m_count, &c); str$free1_dx(&c); }
+    str$free1_dx(&destdir); str$free1_dx(&glob); str$free1_dx(&wglob);
+}
+
+/* GDI FontSubstitutes: map a named font to a substitute (add), or remove
+ * the mappings we set (uninstall). aliases is "From=To; From2=To2". */
+static void install_font_aliases(const struct dsc$descriptor *aliases, int add)
+{
+    HKEY sk = NULL;
+    int pos = 0;
+    struct dsc$descriptor from, to;
+    if (!aliases->dsc$w_length) return;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, W(&w_subst_key), 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &sk) != ERROR_SUCCESS)
+        return;
+    while (font_alias_next(aliases, &pos, &from, &to)) {
+        $DESCRIPTOR_D(wf);
+        $DESCRIPTOR_D(wt);
+        if ($VMS_STATUS_SUCCESS(dsc_to_w(&wf, &from))) {
+            if (add) {
+                if ($VMS_STATUS_SUCCESS(dsc_to_w(&wt, &to)))
+                    RegSetValueExW(sk, W(&wf), 0, REG_SZ, (const BYTE *) W(&wt),
+                                   (DWORD) ((w_len(W(&wt)) + 1) * sizeof(wchar_t)));
+            } else {
+                RegDeleteValueW(sk, W(&wf));
+            }
+        }
+        str$free1_dx(&wf); str$free1_dx(&wt);
+    }
+    RegCloseKey(sk);
+}
+
+/*
+ * setup_fonts_session() - the fonts of this server, in the session of the
+ * service
+ *
+ * A program can draw with a font that Windows has loaded into its
+ * session - and Windows loads the fonts that are installed for all users
+ * (the files in its Fonts directory, listed under ...\CurrentVersion\Fonts
+ * in HKEY_LOCAL_MACHINE) into a session when the session begins. The
+ * session of the services begins when Windows starts. A font that an
+ * administrator installs for all users afterwards is loaded into his own
+ * session, by the program he installs it with, and into no other: he
+ * sees it in every program he starts, LibreOffice included, and the
+ * workers, which run in the session of the service, do not have it until
+ * Windows has been started again ("Font Installation and Deletion" in
+ * Microsoft's documentation of GDI says so in its own words: available in
+ * the current session, in other sessions after a reboot).
+ *
+ * So the service asks for them itself: before each self-test - at its
+ * start, and when "wopisvc selftest" asks for one - it has Windows load
+ * every font file of that list into its own session. For a font that is
+ * loaded already this adds a count and nothing else; for one that is
+ * not, it is what the next start of Windows would have done. The same
+ * goes for the fonts "wopisvc install" copied from FontsDir, which it
+ * could only load into the session it ran in.
+ *
+ * What this does not reach: a font installed for one user ("Install" in
+ * the menu of a font file, as opposed to "Install for all users"). It is
+ * listed in that user's part of the registry and kept in his profile,
+ * neither of which is the service's to read. README, "Fonts".
+ *
+ * Nothing is taken back, neither when the service stops nor before the
+ * list is gone through again: the session holds what it would hold after
+ * a start of Windows, each font counted once more per time.
+ *
+ * report (class D): one line for the log. Callable from the service: it
+ * reads the list and loads fonts, it changes nothing that stays.
+ */
+#define FONTS_SESSION_MAX 8192u     /* entries looked at: a guard, not a limit
+                                       a server comes near                  */
+#define FONTS_SESSION_NAMED 5u      /* files named in the line if they could
+                                       not be loaded                        */
+void setup_fonts_session(struct dsc$descriptor *report)
+{
+    static const $DESCRIPTOR(k_sep, "\\");
+    static const $DESCRIPTOR(k_fontsdir, "\\Fonts");
+    static const $DESCRIPTOR(k_pathchars, "\\/:");
+    static const $DESCRIPTOR(k_comma, ", ");
+    static const $DESCRIPTOR(m_key, "fonts: the list of the fonts installed on this server cannot be read; "
+                                    "the workers have the fonts Windows loaded when it started");
+    static const $DESCRIPTOR(m_lead, "fonts: ");
+    static const $DESCRIPTOR(m_have, " font files are installed for all users of this server; the workers "
+                                     "can use them");
+    static const $DESCRIPTOR(m_failed, " more are listed and could not be loaded: ");
+    static const $DESCRIPTOR(m_others, " and others");
+    static const $DESCRIPTOR(k_semi, "; ");
+    HKEY fk = NULL;
+    $DESCRIPTOR_D(wdir);
+    $DESCRIPTOR_D(dir);
+    $DESCRIPTOR_D(wname);
+    $DESCRIPTOR_D(wfile);
+    $DESCRIPTOR_D(bad);
+    DWORD i;
+    UINT n;
+    unsigned loaded = 0, failed = 0;
+
+    str$free1_dx(report);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, W(&w_fonts_key), 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &fk) !=
+        ERROR_SUCCESS) {
+        str$copy_dx(report, &m_key);
+        return;
+    }
+    /* <Windows>\Fonts: where a file is that the list names without a
+     * path. The directory of this Windows, not one that a session of
+     * Remote Desktop Services may be given in its place. */
+    if (!$VMS_STATUS_SUCCESS(dsc_get_w(&wdir, 300))) goto out;
+    n = GetSystemWindowsDirectoryW(WBUF(&wdir), WCHARS(&wdir));
+    if (!n || n >= WCHARS(&wdir) || !$VMS_STATUS_SUCCESS(dsc_from_w(&dir, W(&wdir), (int) n)) ||
+        !$VMS_STATUS_SUCCESS(str$append(&dir, &k_fontsdir)))
+        goto out;
+    /* An entry is the name of a font and its file: "Arial (TrueType)" and
+     * "arial.ttf". The buffers hold more than Windows writes there; an
+     * entry that does not fit is not a font's. */
+    if (!$VMS_STATUS_SUCCESS(dsc_get_w(&wname, 512)) || !$VMS_STATUS_SUCCESS(dsc_get_w(&wfile, 1024))) goto out;
+    for (i = 0; i < FONTS_SESSION_MAX && !plat_stopping(); i++) {
+        DWORD nn = WCHARS(&wname), nb = (WCHARS(&wfile) - 1) * (DWORD) sizeof(wchar_t), type = 0;
+        LONG r = RegEnumValueW(fk, i, WBUF(&wname), &nn, NULL, &type, (BYTE *) WBUF(&wfile), &nb);
+        $DESCRIPTOR_D(file);
+        $DESCRIPTOR_D(path);
+        $DESCRIPTOR_D(wpath);
+        int own_path, ok = 0;
+        if (r == ERROR_NO_MORE_ITEMS) break;
+        if (r == ERROR_MORE_DATA) continue;
+        if (r != ERROR_SUCCESS) break;
+        if (type != REG_SZ || nb < sizeof(wchar_t)) continue;
+        /* a string in the registry need not end in a NUL; there is room
+         * for one behind what was read */
+        WBUF(&wfile)[nb / sizeof(wchar_t)] = 0;
+        if (!$VMS_STATUS_SUCCESS(dsc_from_w(&file, W(&wfile), -1)) || !file.dsc$w_length) goto next;
+        /* a file that is elsewhere is listed with its path */
+        own_path = str$find_first_in_set(&file, &k_pathchars) != 0;
+        if (own_path ? $VMS_STATUS_SUCCESS(str$copy_dx(&path, &file))
+                     : $VMS_STATUS_SUCCESS(str$concat(&path, &dir, &k_sep, &file, DSC_END)))
+            ok = $VMS_STATUS_SUCCESS(dsc_to_w(&wpath, &path)) && AddFontResourceW(W(&wpath)) > 0;
+        if (ok) {
+            loaded++;
+        } else {
+            /* a file that is gone, or not a font Windows takes: the list
+             * has such entries on many machines, and the start of Windows
+             * skips them the same way */
+            if (failed < FONTS_SESSION_NAMED) {
+                if (bad.dsc$w_length) str$append(&bad, &k_comma);
+                str$append(&bad, &file);
+            }
+            failed++;
+        }
+    next:
+        str$free1_dx(&file);
+        str$free1_dx(&path);
+        str$free1_dx(&wpath);
+    }
+    str$copy_dx(report, &m_lead);
+    dsc_append_u64(report, loaded);
+    str$append(report, &m_have);
+    if (failed) {
+        str$append(report, &k_semi);
+        dsc_append_u64(report, failed);
+        str$concat(report, report, &m_failed, &bad, DSC_END);
+        if (failed > FONTS_SESSION_NAMED) str$append(report, &m_others);
+    }
+out:
+    RegCloseKey(fk);
+    if (!report->dsc$w_length) str$copy_dx(report, &m_key);
+    str$free1_dx(&wdir);
+    str$free1_dx(&dir);
+    str$free1_dx(&wname);
+    str$free1_dx(&wfile);
+    str$free1_dx(&bad);
+}
+
+/*
+ * The fonts Windows has for the user who runs this command and for nobody
+ * else - said by "wopisvc selftest", after what the service found.
+ *
+ * They are the ones setup_fonts_session() cannot reach, and the service
+ * cannot even know of: listed in that user's part of the registry, kept
+ * in his profile. This command can. It runs as the administrator who
+ * types it - who is, more often than not, the one who installed the
+ * fonts a moment ago, sees them in every program he starts, and wonders
+ * why the server draws with others. So it looks into its own
+ * HKEY_CURRENT_USER and says how many there are, the first few by name,
+ * and the two ways out: for all users, or as files in the server's own
+ * directory of fonts (app.c, "the fonts the server keeps for its
+ * documents").
+ *
+ * Nothing is printed where there are none - which is every run by
+ * another account, the installer's included.
+ */
+static void fonts_user_note(const config *c)
+{
+    static const $DESCRIPTOR(m_lead, "fonts: ");
+    static const $DESCRIPTOR(m_one, " font is installed only for the user who runs this command, and the service "
+                                    "does not have it: ");
+    static const $DESCRIPTOR(m_many, " fonts are installed only for the user who runs this command, and the "
+                                     "service does not have them: ");
+    static const $DESCRIPTOR(k_quote, "\"");
+    static const $DESCRIPTOR(k_next, "\", \"");
+    static const $DESCRIPTOR(m_others, " and others");
+    static const $DESCRIPTOR(m_how, ". Windows does that with \"Install\"; \"Install for all users\" is the other "
+                                    "one. Install them that way, or copy their files - they are in "
+                                    "%LOCALAPPDATA%\\Microsoft\\Windows\\Fonts - into ");
+    HKEY k = NULL;
+    $DESCRIPTOR_D(wname);
+    $DESCRIPTOR_D(line);
+    $DESCRIPTOR_D(dir);
+    DWORD i, values = 0;
+    unsigned named = 0;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, W(&w_fonts_key), 0, KEY_QUERY_VALUE, &k) != ERROR_SUCCESS) return;
+    if (RegQueryInfoKeyW(k, NULL, NULL, NULL, NULL, NULL, NULL, &values, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+        values = 0;
+    if (!values || !$VMS_STATUS_SUCCESS(dsc_get_w(&wname, 512))) goto out;
+    str$copy_dx(&line, &m_lead);
+    dsc_append_u64(&line, values);
+    str$append(&line, values == 1 ? &m_one : &m_many);
+    /* an entry is the name of a font, as in the list for all users:
+     * "Bembo (TrueType)" */
+    for (i = 0; i < values && named < FONTS_SESSION_NAMED; i++) {
+        DWORD nn = WCHARS(&wname);
+        $DESCRIPTOR_D(name);
+        $DESCRIPTOR_D(clean);
+        if (RegEnumValueW(k, i, WBUF(&wname), &nn, NULL, NULL, NULL, NULL) == ERROR_SUCCESS && nn &&
+            $VMS_STATUS_SUCCESS(dsc_from_w(&name, W(&wname), (int) nn)) &&
+            $VMS_STATUS_SUCCESS(log_clean(&clean, &name, 120))) {
+            str$concat(&line, &line, named ? &k_next : &k_quote, &clean, DSC_END);
+            named++;
+        }
+        str$free1_dx(&name);
+        str$free1_dx(&clean);
+    }
+    if (named) str$append(&line, &k_quote);
+    if (values > named) str$append(&line, &m_others);
+    str$append(&line, &m_how);
+    if (app_fonts_dir(c, &dir)) str$append(&line, &dir);
+    say(&line);
+out:
+    RegCloseKey(k);
+    str$free1_dx(&wname);
+    str$free1_dx(&line);
+    str$free1_dx(&dir);
+}
+
+/* ======================================================================== */
+
+/* an installation nobody configured: its names and its certificate         */
+
+/* the friendly name the certificate dialog of Windows shows */
+static const DESCRIPTOR_W(w_tls_friendly, L"Open Office Online Server (self-signed)");
+/* the key of such a certificate: "<this><time of creation, hex>". The
+ * name is also how setup knows a certificate of its own making again
+ * (selfsigned_own). */
+static const $DESCRIPTOR(k_tls_keyname, "Open Office Online Server TLS ");
+#define SELFSIGNED_DAYS  730u      /* valid for two years                  */
+#define SELFSIGNED_RENEW 30u       /* install makes a new one this many
+                                      days before the end                  */
+
+/* "https://<name>", with ":<port>" for another port than 443 */
+static unsigned int https_url(struct dsc$descriptor *out, const struct dsc$descriptor *name, unsigned port)
+{
+    static const $DESCRIPTOR(k_https, "https://");
+    static const $DESCRIPTOR(k_colon, ":");
+    unsigned int st = str$concat(out, &k_https, name, DSC_END);
+    if ($VMS_STATUS_SUCCESS(st) && port != 443) st = str$append(out, &k_colon);
+    if ($VMS_STATUS_SUCCESS(st) && port != 443) st = dsc_append_u64(out, port);
+    return st;
+}
+
+/* Is this a name the server can work with: what the URL parser takes as
+ * the host of a URL (ASCII letters, digits, '-', '_' and dots), and not
+ * an address? Windows allows more in a computer name than that - other
+ * letters, for one - and neither a setting nor a certificate is made
+ * from such a name. */
+static int name_usable(const struct dsc$descriptor *name)
+{
+    $DESCRIPTOR_D(u);
+    $DESCRIPTOR_D(why);
+    url_t t;
+    int ok;
+    url_init(&t);
+    ok = name->dsc$w_length && $VMS_STATUS_SUCCESS(https_url(&u, name, 443)) && url_parse(&t, &u, &why) &&
+         !t.host_is_ip;
+    url_free(&t);
+    str$free1_dx(&u); str$free1_dx(&why);
+    return ok;
+}
+
+/* One of the computer's DNS names, in lower case as the server compares
+ * names; "" if Windows has none or the server cannot work with it
+ * (name_usable). ComputerNameDnsFullyQualified is host name and domain
+ * ("oos1.contoso.com"; the host name alone on a computer without a
+ * domain), ComputerNameDnsDomain the domain ("contoso.com" or ""). */
+static void computer_name(COMPUTER_NAME_FORMAT which, struct dsc$descriptor *out)
+{
+    $DESCRIPTOR_D(w);
+    DWORD n;
+    size_t i;
+    str$free1_dx(out);
+    if (!$VMS_STATUS_SUCCESS(dsc_get_w(&w, 512))) return;
+    n = WCHARS(&w);
+    if (GetComputerNameExW(which, WBUF(&w), &n) && n > 0 && $VMS_STATUS_SUCCESS(dsc_from_w(out, W(&w), -1))) {
+        for (i = 0; i < out->dsc$w_length; i++) {
+            char c = out->dsc$a_pointer[i];
+            if (c >= 'A' && c <= 'Z') out->dsc$a_pointer[i] = (char) (c - 'A' + 'a');
+        }
+        if (!name_usable(out)) str$free1_dx(out);
+    }
+    str$free1_dx(&w);
+}
+
+/* YYYY-MM-DD */
+static void date_text(struct dsc$descriptor *out, const SYSTEMTIME *t)
+{
+    static const $DESCRIPTOR(k_dash, "-");
+    static const $DESCRIPTOR(k_zero, "0");
+    str$free1_dx(out);
+    dsc_append_u64(out, t->wYear);
+    str$append(out, &k_dash);
+    if (t->wMonth < 10) str$append(out, &k_zero);
+    dsc_append_u64(out, t->wMonth);
+    str$append(out, &k_dash);
+    if (t->wDay < 10) str$append(out, &k_zero);
+    dsc_append_u64(out, t->wDay);
+}
+
+/* The certificate with this thumbprint in one of the computer's stores
+ * (w_store_my, w_store_root), or NULL. The caller frees the context (or
+ * deletes the certificate) and then closes *store. */
+static PCCERT_CONTEXT cert_find(const struct dsc$descriptor *store_w, const unsigned char hash[20], int for_change,
+                                HCERTSTORE *store)
+{
+    CRYPT_HASH_BLOB blob;
+    *store = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0,
+                           CERT_SYSTEM_STORE_LOCAL_MACHINE | CERT_STORE_OPEN_EXISTING_FLAG |
+                               (for_change ? 0 : CERT_STORE_READONLY_FLAG),
+                           W(store_w));
+    if (!*store) return NULL;
+    blob.cbData = 20;
+    blob.pbData = (BYTE *) hash;
+    return CertFindCertificateInStore(*store, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CERT_FIND_SHA1_HASH, &blob,
+                                      NULL);
+}
+
+/* The last day of the certificate with this thumbprint, as text and as
+ * the answer to "does it end within this many days?". Returns 1 if the
+ * certificate is gone or ends that soon, 0 if it lasts longer; until
+ * (may be NULL) is "" for a certificate that is gone. */
+static int cert_ending(const unsigned char hash[20], unsigned days, struct dsc$descriptor *until)
+{
+    HCERTSTORE store = NULL;
+    PCCERT_CONTEXT c = cert_find(&w_store_my, hash, 0, &store);
+    int ending = 1;
+    if (until) str$free1_dx(until);
+    if (c) {
+        FILETIME now;
+        SYSTEMTIME st;
+        ULARGE_INTEGER limit, end;
+        GetSystemTimeAsFileTime(&now);
+        limit.LowPart = now.dwLowDateTime;
+        limit.HighPart = now.dwHighDateTime;
+        limit.QuadPart += (ULONGLONG) days * 24u * 3600u * 10000000ull;
+        end.LowPart = c->pCertInfo->NotAfter.dwLowDateTime;
+        end.HighPart = c->pCertInfo->NotAfter.dwHighDateTime;
+        ending = end.QuadPart < limit.QuadPart;
+        if (until && FileTimeToSystemTime(&c->pCertInfo->NotAfter, &st)) date_text(until, &st);
+        CertFreeCertificateContext(c);
+    }
+    if (store) CertCloseStore(store, 0);
+    return ending;
+}
+
+/*
+ * Is a certificate already bound where the clients of this server arrive:
+ * by name (an SNI binding for host:port, whoever made it) or by address
+ * (any IP:port binding on that port - an IIS site on "All Unassigned",
+ * netsh http add sslcert ipport=...)?
+ *
+ * Setup makes a certificate of its own only where the answer is no. A
+ * binding that exists was made by somebody for a reason. One for this
+ * very name is the administrator's certificate for this server, bound by
+ * hand. Behind one by address there may be a certificate that serves this
+ * name already - for this server and for whatever else runs on the port;
+ * HTTP.sys prefers a binding by name to one for all addresses, so a
+ * self-signed certificate bound by name would take that certificate's
+ * place for every program on the port.
+ */
+static int tls_bound(const struct dsc$descriptor *host, unsigned port)
+{
+    $DESCRIPTOR_D(wh);
+    HTTP_SERVICE_CONFIG_SSL_SNI_QUERY sq;
+    HTTP_SERVICE_CONFIG_SSL_QUERY q;
+    SOCKADDR_IN sa;
+    ULONGLONG out[512];                          /* aligned for the structure in it */
+    ULONG got = 0, rc;
+    DWORD i;
+    int bound = 0;
+    if ($VMS_STATUS_SUCCESS(dsc_to_w(&wh, host))) {
+        mem_fill(&sq, 0, sizeof sq);
+        sq.QueryDesc = HttpServiceConfigQueryExact;
+        sni_key(&sq.KeyDesc, &sa, port, &wh);
+        rc = HttpQueryServiceConfiguration(NULL, HttpServiceConfigSslSniCertInfo, &sq, sizeof sq, out, sizeof out,
+                                           &got, NULL);
+        /* a record too large for the buffer is a record all the same */
+        if (rc == NO_ERROR || rc == ERROR_INSUFFICIENT_BUFFER) bound = 1;
+    }
+    str$free1_dx(&wh);
+    /* The bindings by address cannot be asked for by port: they are read
+     * one after the other until HTTP.sys has no more (any other answer
+     * than a record ends the loop as well; the count only keeps a
+     * misbehaving API from holding setup for ever). */
+    for (i = 0; !bound && i < 4096; i++) {
+        const HTTP_SERVICE_CONFIG_SSL_SET *set = (const HTTP_SERVICE_CONFIG_SSL_SET *) out;
+        const SOCKADDR *a;
+        mem_fill(&q, 0, sizeof q);
+        q.QueryDesc = HttpServiceConfigQueryNext;
+        q.dwToken = i;
+        rc = HttpQueryServiceConfiguration(NULL, HttpServiceConfigSSLCertInfo, &q, sizeof q, out, sizeof out, &got,
+                                           NULL);
+        /* a record that cannot be read may be one for this port: nothing
+         * is taken over on a guess */
+        if (rc == ERROR_INSUFFICIENT_BUFFER) bound = 1;
+        if (rc != NO_ERROR) break;
+        a = set->KeyDesc.pIpPort;
+        if (!a) continue;
+        if (a->sa_family == AF_INET && ntohs(((const SOCKADDR_IN *) a)->sin_port) == port) bound = 1;
+        else if (a->sa_family == AF_INET6 && ntohs(((const SOCKADDR_IN6 *) a)->sin6_port) == port) bound = 1;
+    }
+    return bound;
+}
+
+/*
+ * Puts a certificate of setup's making among this computer's trusted roots
+ * (Local Computer \ Trusted Root Certification Authorities). A self-signed
+ * certificate has no issuer that could vouch for it: a program accepts it
+ * only where it has been told to trust this very certificate, and without
+ * that every connection to the server ends in a certificate error. Setup
+ * tells the computer it runs on - browsers and programs here that ask
+ * Windows -; the other computers have to be told by the administrator.
+ *
+ * Only the certificate goes there, from its encoding: not the link to its
+ * key, which belongs to the copy in LocalMachine\My alone. What keeps the
+ * entry harmless is what the certificate says about itself
+ * (selfsigned_make): it is no certification authority and identifies a
+ * server, nothing else - trusted here, its key vouches for the names in
+ * it and for nothing more.
+ */
+static int selfsigned_trust(PCCERT_CONTEXT cert)
+{
+    HCERTSTORE root = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, CERT_SYSTEM_STORE_LOCAL_MACHINE,
+                                    W(&w_store_root));
+    PCCERT_CONTEXT c = NULL;
+    CRYPT_DATA_BLOB friendly;
+    int ok = 0;
+    if (root && CertAddEncodedCertificateToStore(root, X509_ASN_ENCODING, cert->pbCertEncoded, cert->cbCertEncoded,
+                                                 CERT_STORE_ADD_REPLACE_EXISTING, &c)) {
+        /* the name is how an administrator, and selfsigned_untrust, know
+         * the entry again (with its NUL, as the property wants it) */
+        friendly.cbData = w_tls_friendly.dsc$w_length;
+        friendly.pbData = (BYTE *) w_tls_friendly.dsc$a_pointer;
+        CertSetCertificateContextProperty(c, CERT_FRIENDLY_NAME_PROP_ID, 0, &friendly);
+        CertFreeCertificateContext(c);
+        ok = 1;
+    }
+    if (root) CertCloseStore(root, 0);
+    return ok;
+}
+
+/* Takes it out again. marked: only an entry that carries the friendly name
+ * setup gives its certificates - for the case that the certificate in
+ * LocalMachine\My is gone and can no longer say whose it was. */
+static void selfsigned_untrust(const unsigned char hash[20], int marked)
+{
+    HCERTSTORE root = NULL;
+    PCCERT_CONTEXT c = cert_find(&w_store_root, hash, 1, &root);
+    if (c) {
+        wchar_t name[64];
+        DWORD sz = sizeof name;
+        if (!marked || (CertGetCertificateContextProperty(c, CERT_FRIENDLY_NAME_PROP_ID, name, &sz) &&
+                        sz == w_tls_friendly.dsc$w_length && mem_eq(name, w_tls_friendly.dsc$a_pointer, sz)))
+            CertDeleteCertificateFromStore(c);   /* frees the context, too */
+        else
+            CertFreeCertificateContext(c);
+    }
+    if (root) CertCloseStore(root, 0);
+}
+
+/*
+ * A certificate of the server's own making, for an installation that was
+ * given none: so that an unattended installation ends with a server that
+ * answers on https, instead of one that waits for somebody to bind a
+ * certificate by hand.
+ *
+ *   key        RSA 4096, a machine key of the Microsoft Software Key
+ *              Storage Provider, not exportable. Its access list is the
+ *              one of the proof keys (key_grant_service): SYSTEM and
+ *              Administrators everything, the service account may use it.
+ *              HTTP.sys does the TLS handshake itself, as SYSTEM; the
+ *              grant to the service account is there because the key of
+ *              a service's certificate is expected to be usable by the
+ *              account of that service, and administrators look for it.
+ *   names      names[0] becomes the subject's CN; all of them are subject
+ *              alternative names, which is where clients look. All are
+ *              host names the URL parser accepted (name_usable, or the
+ *              host of ExternalUrl/InternalUrl).
+ *   use        server authentication only, and explicitly not a
+ *              certification authority (basic constraints, key usage).
+ *              Clients are told to trust this certificate by putting it
+ *              among their trusted roots; a certificate trusted that way
+ *              must not be able to sign others - all the less as the
+ *              service account can use its key.
+ *   validity   SELFSIGNED_DAYS, from an hour ago (clocks differ).
+ *
+ * The certificate is put into LocalMachine\My with the key attached, and
+ * among the computer's trusted roots (selfsigned_trust; *trusted says
+ * whether that worked - a certificate that is not trusted here is still
+ * one, so it is no failure). hash receives its SHA-1 thumbprint, until its
+ * last day. 1 on success. On failure the key is deleted again, err says
+ * what failed, and hash is as it was: the caller's old certificate stays
+ * the one in charge.
+ */
+/* One extension of the certificate in its DER form, into memory of the
+ * runtime (zalloc, zone 0; the caller zfree's *out): asked for its length
+ * first, then written into a buffer of that length.
+ *
+ * CryptEncodeObjectEx can also allocate the buffer itself
+ * (CRYPT_ENCODE_ALLOC_FLAG), with LocalAlloc, to be given back with
+ * LocalFree - which is how this was written first. Memory the program
+ * keeps comes from vmsrt's zones (dsc.h, "Memory"), so an encoding that
+ * the program holds on to until the certificate is made is one of those
+ * buffers too: one allocator, one way to give memory back, and the zone's
+ * own checks over it. Two calls instead of one cost nothing here; the
+ * setup makes one certificate. 1 on success; on failure GetLastError has
+ * the reason, and *out is NULL. */
+static int encode_ext(LPCSTR type, const void *info, BYTE **out, DWORD *len)
+{
+    *out = NULL;
+    *len = 0;
+    if (!CryptEncodeObjectEx(X509_ASN_ENCODING, type, info, 0, NULL, NULL, len) || *len == 0) return 0;
+    *out = (BYTE *) zalloc(0, *len);
+    if (!*out) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return 0;
+    }
+    if (!CryptEncodeObjectEx(X509_ASN_ENCODING, type, info, 0, NULL, *out, len)) {
+        DWORD e = GetLastError();
+        zfree(0, *out);
+        *out = NULL;
+        SetLastError(e);
+        return 0;
+    }
+    return 1;
+}
+
+static int selfsigned_make(const struct dsc$descriptor *const *names, int nnames,
+                           const struct dsc$descriptor *service_sid, unsigned char hash[20], int *trusted,
+                           struct dsc$descriptor *until, struct dsc$descriptor *err)
+{
+    static const $DESCRIPTOR(m_prov, "cannot open the key storage provider");
+    static const $DESCRIPTOR(m_key, "cannot create the key of the certificate");
+    static const $DESCRIPTOR(m_enc, "cannot encode the certificate");
+    static const $DESCRIPTOR(m_cert, "cannot create the certificate");
+    static const $DESCRIPTOR(m_store, "cannot put the certificate into LocalMachine\\My");
+    static const $DESCRIPTOR(k_cn, "CN=\"");
+    static const $DESCRIPTOR(k_quote, "\"");
+    enum { MAXNAMES = 3, NEXT = 4 };
+    NCRYPT_PROV_HANDLE prov = 0;
+    NCRYPT_KEY_HANDLE key = 0;
+    $DESCRIPTOR_D(keyname);
+    $DESCRIPTOR_D(wkeyname);
+    $DESCRIPTOR_D(subject);
+    $DESCRIPTOR_D(wsubject);
+    struct dsc$descriptor wname[MAXNAMES];
+    CERT_ALT_NAME_ENTRY alt[MAXNAMES];
+    CERT_ALT_NAME_INFO san;
+    CERT_ENHKEY_USAGE eku;
+    LPSTR eku_oid[1];
+    CRYPT_BIT_BLOB ku;
+    BYTE ku_bits = CERT_DIGITAL_SIGNATURE_KEY_USAGE | CERT_KEY_ENCIPHERMENT_KEY_USAGE;
+    CERT_BASIC_CONSTRAINTS2_INFO bc;
+    CERT_EXTENSION ext[NEXT];
+    CERT_EXTENSIONS exts;
+    BYTE *enc[NEXT];
+    DWORD enclen[NEXT];
+    BYTE subj[1024];
+    DWORD subjlen = sizeof subj;
+    CERT_NAME_BLOB subject_blob;
+    CRYPT_KEY_PROV_INFO kpi;
+    CRYPT_ALGORITHM_IDENTIFIER alg;
+    CRYPT_DATA_BLOB friendly;
+    SYSTEMTIME from, to;
+    FILETIME ft;
+    ULARGE_INTEGER t;
+    PCCERT_CONTEXT cert = NULL, stored = NULL;
+    HCERTSTORE store = NULL;
+    DWORD bits = 4096, policy = 0, usage = NCRYPT_ALLOW_SIGNING_FLAG | NCRYPT_ALLOW_DECRYPT_FLAG, hashlen = 20;
+    unsigned char h[20];
+    SECURITY_STATUS st;
+    int i, ok = 0;
+
+    *trusted = 0;
+    mem_fill(enc, 0, sizeof enc);
+    mem_fill(enclen, 0, sizeof enclen);
+    for (i = 0; i < MAXNAMES; i++) dsc_init(&wname[i]);
+    if (nnames < 1 || nnames > MAXNAMES) { str$copy_dx(err, &m_enc); return 0; }
+
+    /* 1. the key. Every certificate gets one of its own: the name carries
+     * the time, so a new certificate never takes the key from under an
+     * old one that is still bound. Creating 4096 bits takes a few
+     * seconds. */
+    GetSystemTimeAsFileTime(&ft);
+    if (!$VMS_STATUS_SUCCESS(str$copy_dx(&keyname, &k_tls_keyname)) ||
+        !$VMS_STATUS_SUCCESS(dsc_append_hex(&keyname, (const unsigned char *) &ft, sizeof ft)) ||
+        !$VMS_STATUS_SUCCESS(dsc_to_w(&wkeyname, &keyname))) {
+        str$copy_dx(err, &m_key);
+        goto done;
+    }
+    if (NCryptOpenStorageProvider(&prov, MS_KEY_STORAGE_PROVIDER, 0) != ERROR_SUCCESS) {
+        prov = 0;
+        str$copy_dx(err, &m_prov);
+        goto done;
+    }
+    st = NCryptCreatePersistedKey(prov, &key, BCRYPT_RSA_ALGORITHM, W(&wkeyname), 0, NCRYPT_MACHINE_KEY_FLAG);
+    if (st != ERROR_SUCCESS) {
+        key = 0;
+        win_error(err, &m_key, (DWORD) st);
+        goto done;
+    }
+    /* Export policy 0: neither exportable nor archivable. Signing is what
+     * the key exchanges of today ask of the key, decryption what RSA key
+     * exchange does - for the clients that still use it. */
+    if (NCryptSetProperty(key, NCRYPT_LENGTH_PROPERTY, (PBYTE) &bits, sizeof bits, 0) != ERROR_SUCCESS ||
+        NCryptSetProperty(key, NCRYPT_EXPORT_POLICY_PROPERTY, (PBYTE) &policy, sizeof policy, 0) != ERROR_SUCCESS ||
+        NCryptSetProperty(key, NCRYPT_KEY_USAGE_PROPERTY, (PBYTE) &usage, sizeof usage, 0) != ERROR_SUCCESS ||
+        (st = NCryptFinalizeKey(key, NCRYPT_SILENT_FLAG)) != ERROR_SUCCESS) {
+        win_error(err, &m_key, (DWORD) st);
+        goto done;
+    }
+    if (!key_grant_service(key, service_sid, err)) goto done;
+
+    /* 2. what the certificate says. The names consist of letters, digits,
+     * '-', '_' and dots (see above), so the quotes around the CN are all
+     * the escaping the X.500 name needs, and the names fit the IA5 string
+     * a DNS name is in a certificate. */
+    if (!$VMS_STATUS_SUCCESS(str$concat(&subject, &k_cn, names[0], &k_quote, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(dsc_to_w(&wsubject, &subject)) ||
+        !CertStrToNameW(X509_ASN_ENCODING, W(&wsubject), CERT_X500_NAME_STR, NULL, subj, &subjlen, NULL)) {
+        win_error(err, &m_enc, GetLastError());
+        goto done;
+    }
+    subject_blob.cbData = subjlen;
+    subject_blob.pbData = subj;
+    for (i = 0; i < nnames; i++) {
+        if (!$VMS_STATUS_SUCCESS(dsc_to_w(&wname[i], names[i]))) { str$copy_dx(err, &m_enc); goto done; }
+        mem_fill(&alt[i], 0, sizeof alt[i]);
+        alt[i].dwAltNameChoice = CERT_ALT_NAME_DNS_NAME;
+        alt[i].pwszDNSName = WBUF(&wname[i]);
+    }
+    san.cAltEntry = (DWORD) nnames;
+    san.rgAltEntry = alt;
+    eku_oid[0] = (LPSTR) szOID_PKIX_KP_SERVER_AUTH;
+    eku.cUsageIdentifier = 1;
+    eku.rgpszUsageIdentifier = eku_oid;
+    /* digitalSignature and keyEncipherment are bits 0 and 2 of the first
+     * byte; the five bits after them are not part of the value. DER wants
+     * a list of named bits without trailing zero bits, and said here, the
+     * encoding is that whether or not the encoder would see to it. */
+    ku.cbData = 1;
+    ku.pbData = &ku_bits;
+    ku.cUnusedBits = 5;
+    mem_fill(&bc, 0, sizeof bc);                 /* fCA FALSE: not an authority */
+    if (!encode_ext(X509_ALTERNATE_NAME, &san, &enc[0], &enclen[0]) ||
+        !encode_ext(X509_ENHANCED_KEY_USAGE, &eku, &enc[1], &enclen[1]) ||
+        !encode_ext(X509_KEY_USAGE, &ku, &enc[2], &enclen[2]) ||
+        !encode_ext(X509_BASIC_CONSTRAINTS2, &bc, &enc[3], &enclen[3])) {
+        win_error(err, &m_enc, GetLastError());
+        goto done;
+    }
+    mem_fill(ext, 0, sizeof ext);
+    ext[0].pszObjId = (LPSTR) szOID_SUBJECT_ALT_NAME2;
+    ext[1].pszObjId = (LPSTR) szOID_ENHANCED_KEY_USAGE;
+    ext[2].pszObjId = (LPSTR) szOID_KEY_USAGE;
+    ext[2].fCritical = TRUE;
+    ext[3].pszObjId = (LPSTR) szOID_BASIC_CONSTRAINTS2;
+    ext[3].fCritical = TRUE;
+    for (i = 0; i < NEXT; i++) {
+        ext[i].Value.cbData = enclen[i];
+        ext[i].Value.pbData = enc[i];
+    }
+    exts.cExtension = NEXT;
+    exts.rgExtension = ext;
+
+    /* Where Windows finds the key of this certificate: recorded with the
+     * certificate, and what HTTP.sys follows when a client connects.
+     * Provider type 0 says "a key storage provider"; the machine's key,
+     * and never a question to anybody about it - there is nobody to
+     * ask in a service. */
+    mem_fill(&kpi, 0, sizeof kpi);
+    kpi.pwszContainerName = WBUF(&wkeyname);
+    kpi.pwszProvName = (LPWSTR) MS_KEY_STORAGE_PROVIDER;
+    kpi.dwProvType = 0;
+    kpi.dwFlags = CRYPT_MACHINE_KEYSET | CRYPT_SILENT;
+    mem_fill(&alg, 0, sizeof alg);
+    alg.pszObjId = (LPSTR) szOID_RSA_SHA256RSA;
+
+    t.LowPart = ft.dwLowDateTime;
+    t.HighPart = ft.dwHighDateTime;
+    t.QuadPart -= 3600ull * 10000000ull;
+    ft.dwLowDateTime = t.LowPart;
+    ft.dwHighDateTime = t.HighPart;
+    FileTimeToSystemTime(&ft, &from);
+    t.QuadPart += (ULONGLONG) SELFSIGNED_DAYS * 24u * 3600u * 10000000ull;
+    ft.dwLowDateTime = t.LowPart;
+    ft.dwHighDateTime = t.HighPart;
+    FileTimeToSystemTime(&ft, &to);
+
+    /* 3. signed with its own key, and into the computer's store */
+    cert = CertCreateSelfSignCertificate(key, &subject_blob, 0, &kpi, &alg, &from, &to, &exts);
+    if (!cert) {
+        win_error(err, &m_cert, GetLastError());
+        goto done;
+    }
+    store = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, CERT_SYSTEM_STORE_LOCAL_MACHINE, W(&w_store_my));
+    if (!store || !CertAddCertificateContextToStore(store, cert, CERT_STORE_ADD_REPLACE_EXISTING, &stored)) {
+        win_error(err, &m_store, GetLastError());
+        goto done;
+    }
+    friendly.cbData = w_tls_friendly.dsc$w_length;         /* with its NUL, as the property wants it */
+    friendly.pbData = (BYTE *) w_tls_friendly.dsc$a_pointer;
+    CertSetCertificateContextProperty(stored, CERT_FRIENDLY_NAME_PROP_ID, 0, &friendly);
+    if (!CertGetCertificateContextProperty(stored, CERT_SHA1_HASH_PROP_ID, h, &hashlen) || hashlen != 20) {
+        win_error(err, &m_store, GetLastError());
+        CertDeleteCertificateFromStore(stored);            /* frees the context, too */
+        stored = NULL;
+        goto done;
+    }
+    mem_move(hash, h, 20);
+    *trusted = selfsigned_trust(stored);
+    date_text(until, &to);
+    ok = 1;
+done:
+    if (stored) CertFreeCertificateContext(stored);
+    if (cert) CertFreeCertificateContext(cert);
+    if (store) CertCloseStore(store, 0);
+    for (i = 0; i < NEXT; i++)
+        zfree(0, enc[i]);                                  /* encode_ext; NULL is nothing */
+    /* A key without its certificate is of no use to anybody. Deleting it
+     * frees the handle; if it cannot be deleted - a key that was never
+     * finalised is not in storage -, the handle is still to be freed. */
+    if (key && !ok && NCryptDeleteKey(key, 0) == ERROR_SUCCESS) key = 0;
+    if (key) NCryptFreeObject(key);
+    if (prov) NCryptFreeObject(prov);
+    for (i = 0; i < MAXNAMES; i++) str$free1_dx(&wname[i]);
+    str$free1_dx(&keyname); str$free1_dx(&wkeyname); str$free1_dx(&subject); str$free1_dx(&wsubject);
+    return ok;
+}
+
+/*
+ * What is the certificate with this thumbprint to setup: 1 one of its own
+ * making, 0 somebody else's, -1 not there.
+ *
+ * Its own are known by their key - a key of the key storage provider
+ * whose name starts the way selfsigned_make names keys. That is a
+ * property of the certificate itself: whatever the registry says, and
+ * however it came to say it, a certificate of the administrator is never
+ * taken for one of setup's.
+ *
+ * With del, a certificate of setup's own is removed: from LocalMachine\My
+ * with its key, and from the trusted roots. If it is gone from
+ * LocalMachine\My already, an entry setup marked as its own still leaves
+ * the trusted roots - nothing should be trusted here for a server that no
+ * longer uses it.
+ */
+static int selfsigned_own(const unsigned char hash[20], int del)
+{
+    HCERTSTORE store = NULL;
+    PCCERT_CONTEXT c = cert_find(&w_store_my, hash, del, &store);
+    ULONGLONG info[512];                         /* aligned for the structure in it */
+    DWORD sz = sizeof info;
+    int own = -1;
+    if (c) {
+        own = 0;
+        if (CertGetCertificateContextProperty(c, CERT_KEY_PROV_INFO_PROP_ID, info, &sz)) {
+            const CRYPT_KEY_PROV_INFO *kpi = (const CRYPT_KEY_PROV_INFO *) info;
+            $DESCRIPTOR_D(name);
+            struct dsc$descriptor head;
+            if (kpi->dwProvType == 0 && kpi->pwszContainerName &&
+                $VMS_STATUS_SUCCESS(dsc_from_w(&name, kpi->pwszContainerName, -1))) {
+                dsc_part(&head, &name, 0, k_tls_keyname.dsc$w_length);
+                if (head.dsc$w_length == k_tls_keyname.dsc$w_length && str$compare_eql(&head, &k_tls_keyname) == 0)
+                    own = 1;
+            }
+            str$free1_dx(&name);
+            if (own == 1 && del) {
+                NCRYPT_PROV_HANDLE prov = 0;
+                NCRYPT_KEY_HANDLE key = 0;
+                if (NCryptOpenStorageProvider(&prov, MS_KEY_STORAGE_PROVIDER, 0) == ERROR_SUCCESS) {
+                    if (NCryptOpenKey(prov, &key, kpi->pwszContainerName, 0,
+                                      NCRYPT_MACHINE_KEY_FLAG | NCRYPT_SILENT_FLAG) == ERROR_SUCCESS &&
+                        NCryptDeleteKey(key, NCRYPT_SILENT_FLAG) != ERROR_SUCCESS)
+                        NCryptFreeObject(key);   /* deleting would have freed it */
+                    NCryptFreeObject(prov);
+                }
+            }
+        }
+        if (own == 1 && del) CertDeleteCertificateFromStore(c);    /* frees the context, too */
+        else CertFreeCertificateContext(c);
+    }
+    if (store) CertCloseStore(store, 0);
+    if (del && own != 0) selfsigned_untrust(hash, own < 0);
+    return own;
+}
+
+/* A repair: the entry among the trusted roots for a certificate of setup's
+ * own that is in use, should it have been removed. */
+static void selfsigned_retrust(const unsigned char hash[20])
+{
+    HCERTSTORE store = NULL;
+    PCCERT_CONTEXT c;
+    if (selfsigned_own(hash, 0) != 1) return;
+    c = cert_find(&w_store_my, hash, 0, &store);
+    if (c) {
+        selfsigned_trust(c);
+        CertFreeCertificateContext(c);
+    }
+    if (store) CertCloseStore(store, 0);
+}
+
+int setup_install(int argc, wchar_t **argv)
+{
+    /* install.log names the build that did the work. During an upgrade the
+     * MSI runs this program after copying the new files; if Windows
+     * Installer could not replace the running program and left that to the
+     * next restart, it is still the old build that speaks here. */
+    static const $DESCRIPTOR(m_head, "== wopisvc install, " WOPI_PRODUCT_NAME " " WOPI_VERSION_FULL);
+    static const $DESCRIPTOR(m_key, "cannot create HKLM\\SOFTWARE\\Systime\\Open Office Online Server");
+    static const $DESCRIPTOR(m_vhttp, "invalid --viewer-http (0 or 1): ");
+    static const $DESCRIPTOR(m_port, "invalid port: ");
+    static const $DESCRIPTOR(m_thumb, "invalid certificate thumbprint: ");
+    static const $DESCRIPTOR(m_noext, "WARNING: ExternalUrl is missing or not an https URL - set it, then start the "
+                                      "service");
+    static const $DESCRIPTOR(m_nohosts, "WARNING: AllowedHosts is empty - no WOPI host can use this server yet");
+    static const $DESCRIPTOR(m_service, "service OpenOfficeOnlineServer registered (NT SERVICE\\OpenOfficeOnlineServer)");
+    static const $DESCRIPTOR(m_sid, "cannot resolve the service SID");
+    static const $DESCRIPTOR(m_data, "data directory: ");
+    static const $DESCRIPTOR(m_httpapi, "cannot initialise the HTTP API");
+    static const $DESCRIPTOR(m_fw, "firewall: HTTPS inbound allowed, worker outbound blocked");
+    static const $DESCRIPTOR(m_bound, "certificate bound for ");
+    static const $DESCRIPTOR(m_other, "  (bind the certificate with netsh http add sslcert, or remove the other "
+                                      "binding)");
+    static const $DESCRIPTOR(m_nocert, "no certificate: clients cannot connect until one is bound (wopisvc install "
+                                       "--cert=<thumbprint>)");
+    static const $DESCRIPTOR(m_keys, "proof keys ready");
+    static const $DESCRIPTOR(m_label, "WARNING: cannot set the integrity label of the log directory (the log "
+                                      "stays protected by its access control list and the worker's restricted "
+                                      "token)");
+    static const $DESCRIPTOR(m_inturl, "invalid --internal-url (https://name[:port]): ");
+    static const $DESCRIPTOR(m_dflt_url, "ExternalUrl was not given: set to this computer's name, ");
+    static const $DESCRIPTOR(m_dflt_hosts, "AllowedHosts was not given: set to ");
+    static const $DESCRIPTOR(m_dflt_hosts2, " - WOPI hosts with that name or in that domain may use this server");
+    static const $DESCRIPTOR(m_self, "no certificate was given: made a self-signed one (RSA 4096) for ");
+    static const $DESCRIPTOR(m_self_renew, "the self-signed certificate is gone or about to end: made a new one (RSA "
+                                           "4096) for ");
+    static const $DESCRIPTOR(m_self_noname, "the server has no DNS name a certificate could be made for");
+    static const $DESCRIPTOR(m_self_until, ", valid until ");
+    static const $DESCRIPTOR(m_self_thumb, ", thumbprint ");
+    static const $DESCRIPTOR(m_self_trusted, "  it is among this computer's trusted root certificates now. Every other "
+                                             "computer that connects - WOPI hosts, browsers - has to be given it as "
+                                             "well, or this server a certificate they trust already: wopisvc install "
+                                             "--cert=<thumbprint>");
+    static const $DESCRIPTOR(m_self_untrusted, "  WARNING: it could not be added to this computer's trusted root "
+                                               "certificates - add it by hand, here and on every computer that "
+                                               "connects");
+    static const $DESCRIPTOR(m_self_failed, "WARNING: a self-signed certificate could not be made: ");
+    static const $DESCRIPTOR(m_self_bound, "no certificate was given and none made: one is bound already (netsh http "
+                                           "show sslcert) for the port, or for the name ");
+    static const $DESCRIPTOR(m_self_gone, "the self-signed certificate of an earlier install is no longer in use: "
+                                          "removed, with its key and its entry among the trusted roots");
+    static const $DESCRIPTOR(k_comma, ", ");
+    static const $DESCRIPTOR(m_failed, "install FAILED");
+    static const $DESCRIPTOR(k_none, "none");
+    static const $DESCRIPTOR(k_zero, "0");
+    static const $DESCRIPTOR(k_one, "1");
+    static const $DESCRIPTOR(k_jobs, "\\jobs");
+    static const $DESCRIPTOR(k_logs, "\\logs");
+    opts o;
+    $DESCRIPTOR_D(err);
+    $DESCRIPTOR_D(ext);
+    $DESCRIPTOR_D(hosts);
+    $DESCRIPTOR_D(dir);
+    $DESCRIPTOR_D(sub);
+    $DESCRIPTOR_D(why);
+    $DESCRIPTOR_D(sid);
+    $DESCRIPTOR_D(intl);
+    $DESCRIPTOR_D(bound);
+    $DESCRIPTOR_D(fqdn);
+    $DESCRIPTOR_D(domain);
+    url_t eu, iu;
+    HKEY k = NULL;
+    unsigned port;
+    unsigned char hash[20], self[20];
+    int rc = 1, have_cert = 0, have_self = 0, made = 0, explained = 0, bound_ext = 0, http_on = 0;
+
+    ilog_open();
+    say(&m_head);
+    opts_init(&o);
+    url_init(&eu);
+    url_init(&iu);
+    if (!parse_opts(argc, argv, &o)) goto done;
+
+    /* 1. configuration: given values win, otherwise what is there stays */
+    k = open_cfg(1);
+    if (!k) { say(&m_key); goto done; }
+    if (o.external_url.dsc$w_length) set_str(k, &rv_external_url, &o.external_url);
+    /* InternalUrl: the name hosts inside the network use, if it is another
+     * one. "none" removes it again (then the external name serves both),
+     * as for --viewer-hosts. */
+    if (o.internal_url.dsc$w_length == k_none.dsc$w_length && str$case_blind_compare(&o.internal_url, &k_none) == 0) {
+        str$free1_dx(&o.internal_url);
+        set_str(k, &rv_internal_url, &o.internal_url);
+    } else if (o.internal_url.dsc$w_length) {
+        if (!url_parse(&iu, &o.internal_url, &why) || !iu.https) {
+            say2(&m_inturl, &o.internal_url);
+            goto done;
+        }
+        set_str(k, &rv_internal_url, &o.internal_url);
+    }
+    if (o.allowed_hosts.dsc$w_length) set_str(k, &rv_allowed_hosts, &o.allowed_hosts);
+    /* "none" turns the Online Viewers off again: an empty value on the
+     * command line means "keep what is there", as for every option. The
+     * case-blind comparison is with an ASCII constant, after a length
+     * check (see dsc.h). */
+    if (o.viewer_hosts.dsc$w_length == k_none.dsc$w_length && str$case_blind_compare(&o.viewer_hosts, &k_none) == 0) {
+        str$free1_dx(&o.viewer_hosts);
+        set_str(k, &rv_viewer_hosts, &o.viewer_hosts);
+    } else if (o.viewer_hosts.dsc$w_length) {
+        set_str(k, &rv_viewer_hosts, &o.viewer_hosts);
+    }
+    if (o.viewer_http.dsc$w_length) {
+        if (str$compare_eql(&o.viewer_http, &k_zero) != 0 && str$compare_eql(&o.viewer_http, &k_one) != 0) {
+            say2(&m_vhttp, &o.viewer_http);
+            goto done;
+        }
+        set_dw(k, &rv_viewer_http, str$compare_eql(&o.viewer_http, &k_one) == 0);
+    }
+    if (o.port.dsc$w_length) {
+        uint64_t v;
+        if (!dsc_to_u64(&o.port, &v) || v == 0 || v > 65535) { say2(&m_port, &o.port); goto done; }
+        set_dw(k, &rv_port, (DWORD) v);
+    }
+    if (o.cert.dsc$w_length) {
+        if (!thumbprint(&o.cert, hash)) { say2(&m_thumb, &o.cert); goto done; }
+        set_str(k, &rv_cert_thumbprint, &o.cert);
+    }
+    if (o.editing.dsc$w_length) set_dw(k, &rv_editing, str$compare_eql(&o.editing, &k_one) == 0);
+    if (o.broadcast.dsc$w_length) set_dw(k, &rv_broadcast, str$compare_eql(&o.broadcast, &k_one) == 0);
+    if (o.fonts.dsc$w_length) set_str(k, &rv_fonts_dir, &o.fonts);
+    if (o.font_aliases.dsc$w_length) set_str(k, &rv_font_aliases, &o.font_aliases);
+    if (o.cluster.dsc$w_length) set_str(k, &rv_cluster_dir, &o.cluster);
+    dflt_dw(k, &rv_port, 443);
+    dflt_dw(k, &rv_max_file_mb, 100);
+    dflt_dw(k, &rv_conv_timeout, 120);
+    dflt_dw(k, &rv_edit_timeout, 60);
+    dflt_dw(k, &rv_threads, 16);
+    dflt_dw(k, &rv_max_sessions, 500);
+    dflt_dw(k, &rv_idle_min, 30);
+    dflt_dw(k, &rv_worker_mem, 2048);
+    dflt_dw(k, &rv_edit_mem, 2048);
+    /* written so that it can be found and changed: the reading view of
+     * texts, 0 for the PDF view of earlier versions (README) */
+    dflt_dw(k, &rv_reading, 16);
+    dflt_dw(k, &rv_lowil, 1);
+    dflt_dw(k, &rv_mitigations, 1);
+    dflt_dw(k, &rv_sids, 1);
+    dflt_dw(k, &rv_viewer_http, 0);
+    reg_get_str(k, &rv_external_url, &ext);
+    reg_get_str(k, &rv_allowed_hosts, &hosts);
+    port = get_dw(k, &rv_port, 443);
+    if (!o.cert.dsc$w_length) {
+        $DESCRIPTOR_D(t);
+        if (reg_get_str(k, &rv_cert_thumbprint, &t) && t.dsc$w_length && thumbprint(&t, hash)) have_cert = 1;
+        str$free1_dx(&t);
+    } else {
+        have_cert = 1;
+    }
+    /* The certificate setup made itself at an earlier install, if it did:
+     * CertSelfSigned holds its thumbprint for as long as it exists. The
+     * value alone decides nothing - a certificate that is there and is
+     * not of setup's making (selfsigned_own) stays the administrator's,
+     * whatever names it. */
+    {
+        $DESCRIPTOR_D(t);
+        if (reg_get_str(k, &rv_cert_self, &t) && t.dsc$w_length && thumbprint(&t, self) &&
+            selfsigned_own(self, 0) != 0)
+            have_self = 1;
+        str$free1_dx(&t);
+    }
+    /* 1b. What nobody gave and the registry does not hold gets a value
+     * that works, so that an installation without any parameter ends with
+     * a server that runs: the computer's full DNS name as the name of the
+     * server, and its DNS domain as the hosts that may use it (the name
+     * itself on a computer that belongs to no domain). An upgrade finds
+     * both in the registry and changes nothing. */
+    computer_name(ComputerNameDnsFullyQualified, &fqdn);
+    if (!fqdn.dsc$w_length) computer_name(ComputerNameDnsHostname, &fqdn);
+    computer_name(ComputerNameDnsDomain, &domain);
+    /* (a computer whose name the server cannot work with has none here,
+     * see computer_name: its settings are left for the administrator, as
+     * they were before there were defaults) */
+    if (!ext.dsc$w_length && fqdn.dsc$w_length) {
+        if ($VMS_STATUS_SUCCESS(https_url(&ext, &fqdn, port))) {
+            set_str(k, &rv_external_url, &ext);
+            say2(&m_dflt_url, &ext);
+        } else {
+            str$free1_dx(&ext);
+        }
+    }
+    if (!hosts.dsc$w_length) {
+        const struct dsc$descriptor *own = domain.dsc$w_length ? &domain : &fqdn;
+        if (own->dsc$w_length && $VMS_STATUS_SUCCESS(str$copy_dx(&hosts, own))) {
+            $DESCRIPTOR_D(line);
+            set_str(k, &rv_allowed_hosts, &hosts);
+            str$concat(&line, &m_dflt_hosts, &hosts, &m_dflt_hosts2, DSC_END);
+            say(&line);
+            str$free1_dx(&line);
+        }
+    }
+    if (!ext.dsc$w_length || !url_parse(&eu, &ext, &why) || !eu.https) {
+        /* not fatal for the MSI: the service refuses to start and says
+         * why; the administrator sets ExternalUrl and starts it */
+        say(&m_noext);
+    }
+    if (!hosts.dsc$w_length) say(&m_nohosts);
+
+    /* 2. service */
+    if (!install_service(&err)) { say(&err); goto done; }
+    say(&m_service);
+    if (!service_sid(&sid)) { say(&m_sid); goto done; }
+
+    /* 3. data directory */
+    if (!data_dir(&dir) || !plat_mkdir(&dir) || !protect_dir(&dir, &sid, &err)) { say(&err); goto done; }
+    if ($VMS_STATUS_SUCCESS(str$concat(&sub, &dir, &k_jobs, DSC_END))) plat_mkdir(&sub);
+    if ($VMS_STATUS_SUCCESS(str$concat(&sub, &dir, &k_logs, DSC_END))) {
+        plat_mkdir(&sub);
+        if (!label_logs(&sub)) say(&m_label);             /* reported, not fatal */
+    }
+    say2(&m_data, &dir);
+
+    /* 3b. fonts: install admin-provided fonts and set GDI substitutes
+     * (read back from the registry so a repair or upgrade reapplies them) */
+    {
+        $DESCRIPTOR_D(fdir);
+        $DESCRIPTOR_D(faliases);
+        reg_get_str(k, &rv_fonts_dir, &fdir);
+        reg_get_str(k, &rv_font_aliases, &faliases);
+        install_fonts(&fdir);
+        install_font_aliases(&faliases, 1);
+        str$free1_dx(&fdir);
+        str$free1_dx(&faliases);
+    }
+
+    /* 4. Event Log, URL ACLs, firewall */
+    eventlog_source(1);
+    if (!http_cfg_begin()) { say(&m_httpapi); goto done; }
+    http_on = 1;
+    /* the prefix scheme follows ExternalUrl (http only for tests) */
+    if (!url_acl(port, eu.https || !ext.dsc$w_length, &sid, 1, &err)) { say(&err); goto done; }
+    /* not fatal: the start page is also at /op/generate.aspx */
+    str$free1_dx(&err);
+    root_acls(k, port, eu.https || !ext.dsc$w_length, &sid, &err);
+    if (err.dsc$w_length) say(&err);
+    if (!firewall(1, port, &err)) say(&err);              /* reported, not fatal */
+    else say(&m_fw);
+
+    /* 5. certificate binding: for the external name and, if the server
+     * has another name inside the network (InternalUrl), for that one as
+     * well - HTTP.sys picks the certificate by the name the client asks
+     * for, and without a binding for it the TLS handshake of every host
+     * in the internal zone fails. One certificate serves both: it has to
+     * carry both names. */
+    url_free(&iu);
+    url_init(&iu);
+    reg_get_str(k, &rv_internal_url, &intl);
+    if (intl.dsc$w_length && (!url_parse(&iu, &intl, &why) || !iu.https ||
+                              str$compare_eql(&iu.host, &eu.host) == 0)) {
+        /* not usable, or the same name: nothing more to bind */
+        url_free(&iu);
+        url_init(&iu);
+    }
+    /* a binding made for an internal name that is no longer configured */
+    if (reg_get_str(k, &rv_cert_host_int, &bound) && bound.dsc$w_length &&
+        str$compare_eql(&bound, &iu.host) != 0) {
+        sni_unbind(&bound, port);
+        str$free1_dx(&bound);
+        set_str(k, &rv_cert_host_int, &bound);
+    }
+    /* 5a. A certificate of setup's own making, where none was given: at
+     * the first installation, and again when the one made then is gone or
+     * about to end. A certificate the administrator named is his: setup
+     * binds it and never replaces it. And where a certificate is bound
+     * already without setup knowing of one - by hand, or by another
+     * program on the port - that one stays (tls_bound). */
+    if (!o.cert.dsc$w_length && eu.https) {
+        int make = 0;
+        if (have_cert && have_self && mem_eq(hash, self, 20)) {
+            /* setup's own is in use */
+            if (cert_ending(hash, SELFSIGNED_RENEW, NULL)) make = 1;
+            else selfsigned_retrust(hash);
+        } else if (!have_cert) {
+            if (tls_bound(&eu.host, port)) {
+                say2(&m_self_bound, &eu.host);
+                explained = 1;
+            } else {
+                make = 1;
+            }
+        }
+        if (make) {
+            const struct dsc$descriptor *names[3];
+            /* have_cert here: there was one of setup's before */
+            const struct dsc$descriptor *head = have_cert ? &m_self_renew : &m_self;
+            $DESCRIPTOR_D(until);
+            $DESCRIPTOR_D(thumb);
+            $DESCRIPTOR_D(line);
+            int nn = 0, j, trusted = 0;
+            /* The computer's own name first - it becomes the subject -,
+             * then the names the server is asked for, where they differ.
+             * Names only: a server that is addressed by number gets no
+             * certificate here - the binding below is one by name, which
+             * a client that connects to a number never asks for. */
+            if (fqdn.dsc$w_length) names[nn++] = &fqdn;
+            if (!eu.host_is_ip && str$compare_eql(&eu.host, &fqdn) != 0) names[nn++] = &eu.host;
+            if (iu.host.dsc$w_length && !iu.host_is_ip && str$compare_eql(&iu.host, &fqdn) != 0)
+                names[nn++] = &iu.host;
+            str$copy_dx(&err, &m_self_noname);
+            if (nn && selfsigned_make(names, nn, &sid, hash, &trusted, &until, &err)) {
+                have_cert = 1;
+                made = 1;
+                dsc_append_hex(&thumb, hash, 20);
+                set_str(k, &rv_cert_thumbprint, &thumb);
+                set_str(k, &rv_cert_self, &thumb);
+                str$copy_dx(&line, head);
+                for (j = 0; j < nn; j++) {
+                    if (j) str$append(&line, &k_comma);
+                    str$append(&line, names[j]);
+                }
+                str$append(&line, &m_self_until);
+                str$append(&line, &until);
+                str$append(&line, &m_self_thumb);
+                str$append(&line, &thumb);
+                say(&line);
+                say(trusted ? &m_self_trusted : &m_self_untrusted);
+            } else {
+                /* Reported, not fatal: everything else is installed, and
+                 * install can be run again when the cause is gone. A
+                 * certificate of setup's that was there before stays the
+                 * one that is bound. */
+                say2(&m_self_failed, &err);
+            }
+            str$free1_dx(&until); str$free1_dx(&thumb); str$free1_dx(&line);
+        }
+    }
+    if (have_cert && eu.https) {
+        int bnd, n;
+        if (!cert_present(hash, &err)) {
+            say(&err);
+        } else {
+            for (n = 0; n < 2; n++) {
+                const struct dsc$descriptor *h = n == 0 ? &eu.host : &iu.host;
+                if (!h->dsc$w_length) continue;
+                if ((bnd = sni_bind(h, port, hash, &err)) == 1) {
+                    set_str(k, n == 0 ? &rv_cert_host : &rv_cert_host_int, h);
+                    say2(&m_bound, h);
+                    if (n == 0) bound_ext = 1;
+                } else {
+                    say(&err);
+                    if (bnd < 0) say(&m_other);
+                }
+            }
+        }
+    } else if (!explained) {
+        say(&m_nocert);
+    }
+    /* 5b. Setup's certificate of an earlier install, when another one has
+     * taken its place - a new one of setup's, or the administrator's once
+     * that is bound: removed, with its key and its entry among the
+     * trusted roots. Clients may have been told to trust that
+     * certificate; while its key exists, whoever can use the key can pass
+     * for this server to them. */
+    if (have_self && have_cert && !mem_eq(self, hash, 20) && (made || bound_ext)) {
+        if (selfsigned_own(self, 1) == 1) say(&m_self_gone);
+        if (!made) {
+            /* nothing of setup's is left to look after */
+            $DESCRIPTOR_D(none);
+            set_str(k, &rv_cert_self, &none);
+        }
+    }
+
+    /* 6. proof keys */
+    if (!proofkeys_create(&sid, &err)) { say(&err); goto done; }
+    say(&m_keys);
+    rc = 0;
+done:
+    if (rc) say(&m_failed);
+    if (http_on) http_cfg_end();
+    if (k) RegCloseKey(k);
+    url_free(&eu);
+    url_free(&iu);
+    opts_free(&o);
+    str$free1_dx(&err); str$free1_dx(&ext); str$free1_dx(&hosts); str$free1_dx(&dir);
+    str$free1_dx(&sub); str$free1_dx(&why); str$free1_dx(&sid); str$free1_dx(&intl); str$free1_dx(&bound);
+    str$free1_dx(&fqdn); str$free1_dx(&domain);
+    ilog_close();
+    return rc;
+}
+
+int setup_uninstall(int purge)
+{
+    static const $DESCRIPTOR(m_head, "== wopisvc uninstall, " WOPI_PRODUCT_NAME " " WOPI_VERSION_FULL);
+    static const $DESCRIPTOR(m_kept, "configuration (HKLM\\SOFTWARE\\Systime\\Open Office Online Server) and proof keys kept for a later "
+                                     "installation");
+    static const $DESCRIPTOR(m_done, "uninstalled");
+    $DESCRIPTOR_D(err);
+    $DESCRIPTOR_D(bh);
+    $DESCRIPTOR_D(bhi);
+    $DESCRIPTOR_D(dir);
+    $DESCRIPTOR_D(roots);
+    $DESCRIPTOR_D(thumb);
+    HKEY k;
+    unsigned port = 443;
+    unsigned char hash[20];
+    int own_cert = 0;
+    ilog_open();
+    say(&m_head);
+    stop_service();
+    k = open_cfg(0);
+    if (k) {
+        $DESCRIPTOR_D(faliases);
+        port = get_dw(k, &rv_port, 443);
+        /* A certificate setup made itself goes with --purge, like the rest
+         * of what only this installation has use for. Without --purge it
+         * stays with the configuration that names it: the installation
+         * that configuration is kept for goes on with the certificate
+         * the other computers were told to trust. (Below.) */
+        own_cert = reg_get_str(k, &rv_cert_self, &thumb) && thumb.dsc$w_length && thumbprint(&thumb, hash);
+        reg_get_str(k, &rv_cert_host, &bh);
+        reg_get_str(k, &rv_cert_host_int, &bhi);
+        reg_get_str(k, &rv_start_urls, &roots);
+        /* remove the GDI font substitutes we set (the installed font files
+         * are left in place: other software may now rely on them) */
+        reg_get_str(k, &rv_font_aliases, &faliases);
+        install_font_aliases(&faliases, 0);
+        str$free1_dx(&faliases);
+        RegCloseKey(k);
+    }
+    if (http_cfg_begin()) {
+        url_acl(port, 1, NULL, 0, &err);
+        url_acl(port, 0, NULL, 0, &err);
+        release_roots(&roots);
+        if (bh.dsc$w_length) sni_unbind(&bh, port);
+        if (bhi.dsc$w_length) sni_unbind(&bhi, port);
+        http_cfg_end();
+    }
+    firewall(0, port, &err);
+    eventlog_source(0);
+    delete_service();
+    /* The proof keys stay with the configuration, for the reason the
+     * certificate does: the other side has been told about them. A host
+     * reads the public key from discovery when it is connected and then
+     * keeps it - SharePoint until Update-SPWOPIProofKey is run there, it
+     * does not read again by itself when a signature stops verifying. An
+     * installation that follows on this computer (an older version, a
+     * deployment that removes before it installs) therefore has to sign
+     * with the keys the hosts know, or every document fails with the
+     * host's "Verifying signature failed" until somebody runs that cmdlet.
+     * In the meantime the keys are what they were: not exportable, and
+     * usable by SYSTEM, the administrators and the service's SID - which
+     * belongs to no service until the next installation. --purge removes
+     * them with the rest. */
+    if (purge) {
+        proofkeys_delete();
+        if (own_cert) selfsigned_own(hash, 1);   /* looks itself whether it is setup's */
+        RegDeleteKeyExW(HKEY_LOCAL_MACHINE, W(&w_reg_key), KEY_WOW64_64KEY, 0);
+        if (data_dir(&dir)) {
+            ilog_close();
+            plat_remove_tree(&dir);
+        }
+    } else {
+        /* The certificate stays, but nothing stays trusted on this
+         * computer for a server that is not installed: its entry among
+         * the trusted roots goes now, and install puts it back
+         * (selfsigned_retrust). */
+        if (own_cert) {
+            int own = selfsigned_own(hash, 0);
+            if (own != 0) selfsigned_untrust(hash, own < 0);
+        }
+        say(&m_kept);
+    }
+    say(&m_done);
+    ilog_close();
+    str$free1_dx(&err); str$free1_dx(&bh); str$free1_dx(&bhi); str$free1_dx(&dir); str$free1_dx(&roots);
+    str$free1_dx(&thumb);
+    return 0;
+}
+
+/* MSI commit action: (re)start the service, so that new binaries and
+ * settings take effect. Never fails the installation - the files are in
+ * place; if the service cannot start (e.g. no ExternalUrl yet) the Event
+ * Log says why. */
+int setup_start(void)
+{
+    static const $DESCRIPTOR(m_started, "service started");
+    static const $DESCRIPTOR(m_not, "service not started - see the Application event log (source OpenOfficeOnlineServer)");
+    SC_HANDLE scm, svc = NULL;
+    ilog_open();
+    stop_service();
+    scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    if (scm) svc = OpenServiceW(scm, W(&w_svc_name), SERVICE_START);
+    if (svc && StartServiceW(svc, 0, NULL)) say(&m_started);
+    else say(&m_not);
+    if (svc) CloseServiceHandle(svc);
+    if (scm) CloseServiceHandle(scm);
+    ilog_close();
+    return 0;
+}
+
+int setup_rotate(void)
+{
+    static const $DESCRIPTOR(m_none, "service not installed\r\n");
+    /* The text says what the administrator has to do, because nothing
+     * else will: a host keeps the key it read when it was connected. The
+     * rotation is built for that - the key that was current is published
+     * as the old one and every request is also signed with it
+     * (X-WOPI-ProofOld), so a host that has not read discovery since
+     * still verifies. Only once: the next rotation replaces that key. */
+    static const $DESCRIPTOR(m_done, "proof keys rotated; the service reloads them now.\r\n"
+                                     "A host keeps the public key it read from discovery when it was connected. "
+                                     "This server goes on signing with that key too, so the hosts keep working - "
+                                     "until the next rotation.\r\nBefore that, have every host read discovery "
+                                     "again: on a SharePoint server, Update-SPWOPIProofKey.\r\n");
+    $DESCRIPTOR_D(err);
+    $DESCRIPTOR_D(sid);
+    int rc = 1;
+    if (!service_sid(&sid)) { out_dsc(&m_none); return 1; }
+    if (proofkeys_rotate(&sid, &err)) {
+        SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT), svc = NULL;
+        SERVICE_STATUS st;
+        /* PARAMCHANGE needs SERVICE_PAUSE_CONTINUE access */
+        if (scm) svc = OpenServiceW(scm, W(&w_svc_name), SERVICE_PAUSE_CONTINUE);
+        if (svc) ControlService(svc, SERVICE_CONTROL_PARAMCHANGE, &st);
+        if (svc) CloseServiceHandle(svc);
+        if (scm) CloseServiceHandle(scm);
+        out_dsc(&m_done);
+        rc = 0;
+    } else {
+        out_dsc(&err);
+        out_dsc(&k_crlf);
+    }
+    str$free1_dx(&sid);
+    str$free1_dx(&err);
+    return rc;
+}
+
+/* the time a file was last written, 0 if it does not exist */
+static uint64_t file_written(const struct dsc$descriptor *path_w)
+{
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!GetFileAttributesExW(W(path_w), GetFileExInfoStandard, &a)) return 0;
+    return ((uint64_t) a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
+}
+
+/*
+ * wopisvc selftest - asks the running service to test itself and prints
+ * what it found (see service.c for why the service has to do it).
+ *
+ * The service writes the result to <data>\logs\selftest.txt; this command
+ * notes when that file was last written, sends the control code and waits
+ * until the file is newer. Exit code 0 only if the result says "passed".
+ */
+int setup_selftest(void)
+{
+    static const $DESCRIPTOR(m_config, "configuration not valid: ");
+    static const $DESCRIPTOR(m_absent, "service not installed\r\n");
+    static const $DESCRIPTOR(m_denied, "the service cannot be asked (run this from an elevated prompt)\r\n");
+    static const $DESCRIPTOR(m_stopped, "The service is not running. The self-test is done by the service itself, "
+                                        "under its account and inside its sandbox; it also runs at every start, "
+                                        "with the result in the Application event log.\r\n");
+    static const $DESCRIPTOR(m_wait, "self-test running in the service, this can take up to ");
+    static const $DESCRIPTOR(m_wait_end, " seconds ...\r\n");
+    static const $DESCRIPTOR(m_late, "no result in time. Look at the log: ");
+    static const $DESCRIPTOR(m_read, "the result could not be read: ");
+    static const $DESCRIPTOR(k_file, SELFTEST_FILE);
+    static const $DESCRIPTOR(k_log, "\\logs\\wopiserver.log");
+    static const $DESCRIPTOR(k_passed, SELFTEST_PASSED);
+    config c;
+    $DESCRIPTOR_D(err);
+    $DESCRIPTOR_D(path);
+    $DESCRIPTOR_D(wpath);
+    $DESCRIPTOR_D(text);
+    SC_HANDLE scm = NULL, svc = NULL;
+    SERVICE_STATUS st;
+    uint64_t before, limit_s, waited = 0;
+    HANDLE f;
+    char result[SELFTEST_LINES * (LOG_LINE_MAX + 3) + 256];    /* the cleaned report lines and the frame */
+    DWORD got = 0;
+    int rc = 1;
+    config_init(&c);
+    if (!win_load_config(&c, &err) || !config_finish(&c, &err)) {
+        out_dsc(&m_config);
+        out_dsc(&err);
+        out_dsc(&k_crlf);
+        goto done;
+    }
+    if (!$VMS_STATUS_SUCCESS(str$concat(&path, &c.data_dir, &k_file, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(dsc_to_w(&wpath, &path)))
+        goto done;
+    before = file_written(&wpath);
+    scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    if (scm) svc = OpenServiceW(scm, W(&w_svc_name), SERVICE_USER_DEFINED_CONTROL);
+    if (!svc) {
+        out_dsc(GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST ? &m_absent : &m_denied);
+        goto done;
+    }
+    if (!ControlService(svc, SELFTEST_CONTROL, &st)) {
+        out_dsc(&m_stopped);
+        goto done;
+    }
+    /* the test itself and, if it fails, its diagnosis (app.h), plus the
+     * second look at the firewall half a minute later (selftest_once in
+     * service.c) and as much again in reserve */
+    limit_s = (uint64_t) APP_SELFTEST_MAX_S(c.conv_timeout_s) + 60u;
+    str$copy_dx(&text, &m_wait);
+    dsc_append_u64(&text, limit_s);
+    str$append(&text, &m_wait_end);
+    out_dsc(&text);
+    while (file_written(&wpath) == before) {
+        if (waited >= limit_s * 2u) {
+            out_dsc(&m_late);
+            out_dsc(&c.data_dir);
+            out_dsc(&k_log);
+            out_dsc(&k_crlf);
+            goto done;
+        }
+        Sleep(500);
+        waited++;
+    }
+    /* a few lines of text; the file was put in place by a rename, so it
+     * is complete */
+    f = CreateFileW(W(&wpath), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f != INVALID_HANDLE_VALUE && ReadFile(f, result, sizeof result, &got, NULL) && got) {
+        struct dsc$descriptor v;
+        dsc_view(&v, result, got);
+        out_dsc(&v);
+        rc = str$position(&v, &k_passed, NULL) ? 0 : 1;
+        /* and what only this command can see: fonts that are there for
+         * the user who runs it, and not for the service */
+        fonts_user_note(&c);
+    } else {
+        out_dsc(&m_read);
+        out_dsc(&path);
+        out_dsc(&k_crlf);
+    }
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+done:
+    if (svc) CloseServiceHandle(svc);
+    if (scm) CloseServiceHandle(scm);
+    config_free(&c);
+    str$free1_dx(&err);
+    str$free1_dx(&path);
+    str$free1_dx(&wpath);
+    str$free1_dx(&text);
+    return rc;
+}
+
+/* status: the certificate install bound - which one, until when, and
+ * whether it is one of setup's own making. That one is the only part of
+ * this server that ends by itself, and its thumbprint is what an
+ * administrator needs to hand it to the other computers. */
+static void status_cert(void)
+{
+    static const $DESCRIPTOR(m_cert, "  certificate:   ");
+    static const $DESCRIPTOR(m_none, "none configured (bound by hand, if at all: netsh http show sslcert)");
+    static const $DESCRIPTOR(m_until, ", valid until ");
+    static const $DESCRIPTOR(m_gone, " - NOT in LocalMachine\\My");
+    static const $DESCRIPTOR(m_self, ", self-signed (made by install)");
+    HKEY k = open_cfg(0);
+    $DESCRIPTOR_D(t);
+    $DESCRIPTOR_D(hex);
+    $DESCRIPTOR_D(until);
+    unsigned char hash[20];
+    out_dsc(&m_cert);
+    if (k && reg_get_str(k, &rv_cert_thumbprint, &t) && t.dsc$w_length && thumbprint(&t, hash)) {
+        dsc_append_hex(&hex, hash, 20);
+        out_dsc(&hex);
+        cert_ending(hash, 0, &until);
+        if (until.dsc$w_length) {
+            out_dsc(&m_until);
+            out_dsc(&until);
+        } else {
+            out_dsc(&m_gone);
+        }
+        if (selfsigned_own(hash, 0) == 1) out_dsc(&m_self);
+    } else {
+        out_dsc(&m_none);
+    }
+    out_dsc(&k_crlf);
+    if (k) RegCloseKey(k);
+    str$free1_dx(&t); str$free1_dx(&hex); str$free1_dx(&until);
+}
+
+int setup_status(void)
+{
+    static const $DESCRIPTOR(m_program, "program: " WOPI_PRODUCT_NAME " " WOPI_VERSION_FULL "\r\n");
+    static const $DESCRIPTOR(m_absent, "service: not installed\r\n");
+    static const $DESCRIPTOR(m_running, "service: running\r\n");
+    static const $DESCRIPTOR(m_stopped, "service: stopped\r\n");
+    static const $DESCRIPTOR(m_changing, "service: starting or stopping\r\n");
+    static const $DESCRIPTOR(m_valid, "configuration: valid\r\n  start page:    ");
+    static const $DESCRIPTOR(m_discovery, "/\r\n  discovery:     ");
+    static const $DESCRIPTOR(m_hosts, "/hosting/discovery\r\n  allowed hosts: ");
+    static const $DESCRIPTOR(m_viewers, "\r\n  Online Viewers: ");
+    static const $DESCRIPTOR(m_http, " (http allowed)");
+    static const $DESCRIPTOR(m_off, "off");
+    static const $DESCRIPTOR(m_lo, "\r\n  LibreOffice:   ");
+    static const $DESCRIPTOR(m_lo_book, "\r\n  for workbooks: ");
+    static const $DESCRIPTOR(m_data, "\r\n  data:          ");
+    static const $DESCRIPTOR(m_invalid, "configuration: NOT valid - ");
+    config c;
+    $DESCRIPTOR_D(err);
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT), svc = NULL;
+    SERVICE_STATUS st;
+    config_init(&c);
+    /* First, which build this is: the version of this program file. The
+     * service runs that build if it was started after the file was put in
+     * place (a program file is not exchanged while it runs: Windows
+     * Installer leaves that to the next restart). What the service itself
+     * says it is, is in its start message in the log. */
+    out_dsc(&m_program);
+    if (scm) svc = OpenServiceW(scm, W(&w_svc_name), SERVICE_QUERY_STATUS);
+    if (!svc) out_dsc(&m_absent);
+    else if (QueryServiceStatus(svc, &st))
+        out_dsc(st.dwCurrentState == SERVICE_RUNNING ? &m_running :
+                st.dwCurrentState == SERVICE_STOPPED ? &m_stopped : &m_changing);
+    if (svc) CloseServiceHandle(svc);
+    if (scm) CloseServiceHandle(scm);
+    if (win_load_config(&c, &err) && config_finish(&c, &err)) {
+        out_dsc(&m_valid);
+        out_dsc(&c.ext.origin);
+        out_dsc(&m_discovery);
+        out_dsc(&c.ext.origin);
+        out_dsc(&m_hosts);
+        out_dsc(&c.allowed_hosts);
+        out_dsc(&m_viewers);
+        if (c.nviewer) {
+            out_dsc(&c.viewer_hosts);
+            if (c.viewer_http) out_dsc(&m_http);
+        } else {
+            out_dsc(&m_off);
+        }
+        out_dsc(&m_lo);
+        out_dsc(&c.lo_program_dir);
+        if (c.lo_book_dir.dsc$w_length) {
+            /* WorkbookLibreOfficeProgramDir (README, "Workbooks on Windows") */
+            out_dsc(&m_lo_book);
+            out_dsc(&c.lo_book_dir);
+        }
+        out_dsc(&m_data);
+        out_dsc(&c.data_dir);
+        out_dsc(&k_crlf);
+        status_cert();
+    } else {
+        out_dsc(&m_invalid);
+        out_dsc(&err);
+        out_dsc(&k_crlf);
+    }
+    config_free(&c);
+    str$free1_dx(&err);
+    return 0;
+}

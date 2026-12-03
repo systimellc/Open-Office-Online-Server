@@ -1,0 +1,244 @@
+# Connecting WOPI hosts
+
+The server publishes its capabilities at `https://<server>/hosting/discovery`.
+Every host must be in `AllowedHosts` (`contoso.com` admits `contoso.com`
+and all its subdomains) and must trust the server's TLS certificate; the
+server must trust the host's certificate (Windows trust store).
+
+## A server with the self-signed certificate
+
+A server that was installed without a certificate has made itself one
+([README](../README.md#the-self-signed-certificate)). No host and no
+browser trusts it until it is told to: until then `New-SPWOPIBinding`,
+the discovery request of Exchange and of Skype for Business, and every
+browser end with a certificate error.
+
+On the server, `wopisvc status` prints the thumbprint. Export the
+certificate - it leaves without its key:
+
+```powershell
+Export-Certificate -Cert Cert:\LocalMachine\My\<thumbprint> -FilePath oos.cer
+```
+
+On every host (each SharePoint, Exchange and Skype for Business server
+that talks to this one) and on the computers of the users, as
+administrator - or once for all of them by Group Policy (*Public Key
+Policies > Trusted Root Certification Authorities*):
+
+```powershell
+Import-Certificate -FilePath oos.cer -CertStoreLocation Cert:\LocalMachine\Root
+```
+
+SharePoint keeps a list of trusted roots of its own, next to the one of
+Windows. If it refuses the certificate although Windows accepts it (its
+event 8311 names the certificate and says its root is not trusted), add
+it there, in the SharePoint Management Shell:
+
+```powershell
+$cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2("C:\path\oos.cer")
+New-SPTrustedRootAuthority -Name "Open Office Online Server" -Certificate $cert
+```
+
+A certificate setup makes ends after two years, and a new one has to be
+handed out the same way. Where that is too much to keep up with, give the
+server a certificate from the authority the hosts trust already:
+`wopisvc install --cert=<thumbprint>`.
+
+## SharePoint Server (2016, 2019, Subscription Edition)
+
+On a SharePoint server, in the SharePoint Management Shell:
+
+```powershell
+New-SPWOPIBinding -ServerName oos.contoso.com
+Set-SPWOPIZone -Zone "internal-https"
+Get-SPWOPIBinding | Select Application, Action, Extension | Sort Application, Extension
+```
+
+SharePoint binds every action the discovery document lists. By default this
+version lists `view`, `embedview`, `interactivepreview` (the preview in
+search results and in the details pane) and `mobileView`, so documents open
+read-only in the browser ("Open in browser" / clicking the document). From
+0.30.600 on, a Word document opened that way is shown in the reading view
+- as the editor shows it, read-only, with Print making a PDF (README, *The
+reading view*); the previews (`embedview`, `interactivepreview`) and the
+other formats stay PDFs. Nothing has to be bound again for it: the actions
+are the same. With
+`EnableEditing` set, discovery also lists `edit` - for `.docx`, `.docm` and `.odt`,
+and from 0.30.580 on for `.xlsx` and `.ods` (with all their sheets from
+0.30.590 on; 0.30.580 edited a workbook of one sheet), the formats editing
+is offered for; with `EnableBroadcast`
+set, PowerPoint also lists `present` and `attend`. SharePoint reads
+discovery when the binding is made: after turning either on, and after an
+upgrade from a build that listed fewer actions (the first builds listed
+`view` and `embedview` only), `Remove-SPWOPIBinding -All:$true` and
+`New-SPWOPIBinding` again so SharePoint picks up the new actions - and then
+`iisreset` on every SharePoint server that serves pages. The IIS worker
+processes keep the bindings they read; until they are restarted they
+answer `action=edit` with the view, and this server only sees
+`POST /oo/view` (seen with SharePoint Subscription Edition: the new
+bindings were listed by `Get-SPWOPIBinding`, and only `iisreset` made the
+edit page open the editor).
+
+Whether SharePoint has the `edit` action:
+
+```powershell
+Get-SPWOPIBinding -Action edit | Select Application, Extension
+```
+
+lists `Word` with `docx`, `docm` and `odt` when it has (`docm` from 0.30.540 on). Then a document opened by
+a click - for viewing - carries **Edit in browser** in its bar, which
+leads to SharePoint's edit page (`HostEditUrl`), and the document
+library's menu offers editing in the browser as well. Without the binding
+SharePoint does not send `HostEditUrl`, and the view has no such button.
+
+The editor (README, *Editing in the browser*) runs inside the frame the
+library opens for it, on a desk, a tablet and a phone alike. One thing
+there is the library's to decide, not this server's: whether a page in
+that frame may use the clipboard by itself. Copying, cutting and pasting
+with the keys works in every frame. The three buttons of the ribbon need
+the frame to allow it (`allow="clipboard-read; clipboard-write"` on the
+library's `iframe`); where it does not, a click on one of them says which
+keys to press.
+
+If the farm still has bindings of an Office Online Server, remove those
+first (`Remove-SPWOPIBinding -All:$true`).
+
+### "Verifying signature failed"
+
+Every request of this server to SharePoint is signed, and SharePoint
+verifies the signature with the public key from the server's discovery
+document. It reads that document when the binding is made and keeps the
+key; it does not read it again when a signature stops verifying. Documents
+then do not open, the log of this server says
+
+```
+WARN  CheckFileInfo failed: unexpected status (HTTP 500 from https://sp.contoso.com); host says: Verifying signature failed; ...
+```
+
+and SharePoint's ULS log has "Invalid Proof Signature" entries. The key
+SharePoint holds is no longer the server's
+
+- after the server was set up on **another computer**, or was removed with
+  `wopisvc uninstall --purge` and installed again - new keys;
+- after `wopisvc rotate-proof-keys` ran **twice** since SharePoint read
+  the key. One rotation is covered: every request also carries a
+  signature made with the previous key.
+
+An upgrade keeps the keys, and so does an uninstall without `--purge`.
+Have SharePoint read the keys again - on one SharePoint server of the
+farm:
+
+```powershell
+Update-SPWOPIProofKey -ServerName oos.contoso.com
+```
+
+(`-ServerName` as it was given to `New-SPWOPIBinding`; without it the
+cmdlet does this for every WOPI application of the farm.) The SharePoint
+server has to reach `https://oos.contoso.com/hosting/discovery` for it.
+Make it a step of every key rotation.
+
+If the message stays, SharePoint computed the signed data from another
+URL than this server signed. The log line goes on after the host's words
+with what was signed - the URL in upper case up to `ACCESS_TOKEN=`, the
+length of the token, the time stamp:
+
+```
+...; compare with the host's log what was signed: the URL 'HTTPS://SP.CONTOSO.COM/_VTI_BIN/WOPI.ASHX/FILES/0F3A...?ACCESS_TOKEN=' followed by the token (1128 bytes), and the time stamp 639316623734965981 [ref 6f1c...]
+```
+
+SharePoint's ULS log has the same request under that reference (its
+correlation id); the entries about the proof show the URL and the token
+length SharePoint used, where the trace level of the WOPI category lets
+them through. `HTTP://` on one side and `HTTPS://` on the other, or two
+different host names, come from what stands between the two servers: a
+reverse proxy or load balancer that ends TLS in front of SharePoint, or an
+alternate access mapping. SharePoint has to see the request under the
+public URL it handed out.
+
+## Exchange Server (2016, 2019, Subscription Edition)
+
+In the Exchange Management Shell:
+
+```powershell
+Set-OrganizationConfig -WacDiscoveryEndpoint https://oos.contoso.com/hosting/discovery
+Restart-WebAppPool MSExchangeOWAAppPool
+```
+
+(or per server: `Set-MailboxServer <name> -WacDiscoveryEndpoint ...`).
+Outlook on the web then previews Word, Excel, PowerPoint and PDF
+attachments through the server. The OWA mailbox policy decides who may use
+it (`WacViewingOnPublicComputersEnabled`, `WacViewingOnPrivateComputersEnabled`).
+
+## Skype for Business Server
+
+Set `EnableBroadcast` (DWORD 1) so discovery lists the PowerPoint
+`present`/`attend` actions, then make the server known to Skype for
+Business in **Topology Builder** - Microsoft documents this as a topology
+step, not a cmdlet ("Configure integration with Office Web Apps Server in
+Skype for Business Server"):
+
+1. Download the current topology and keep a copy.
+2. Under *Skype for Business Server* > your site > *Enterprise Edition
+   Front End pools*, open *Edit Properties* of the pool, tab *General*.
+3. Under *Associate Office Web Apps Server* choose *New* and enter this
+   server's name (`oos.contoso.com`). The discovery URL field fills in by
+   itself. Leave the box for a server in an external network unchecked if
+   the server is inside the same network zone.
+4. Confirm both dialogs, repeat for every pool that is to use the server,
+   then *Action* > *Publish Topology*.
+
+The Front End servers report the outcome in their event log (source *LS
+Data MCU*): 41034 and 41032 when discovery succeeded and PowerPoint
+sharing is enabled, 41033 when it failed - then check from a Front End
+server that `https://oos.contoso.com/hosting/discovery` loads without a
+certificate warning.
+
+A presentation shared in a meeting is shown synchronously: the presenter
+drives the current slide and the attendees follow it. From 0.30.640 the
+slides are painted by a LibreOffice of the server onto a canvas of the
+page - HTML5, which is how the Subscription Edition shares a
+presentation, in the browser built into the Skype for Business client
+(Internet Explorer's engine, which shows no PDF). The page is written for
+that browser: ECMAScript 5, and `X-UA-Compatible: IE=edge`, without which
+it would show the page as Internet Explorer 7 did. It is a read-only view
+of the slides, not PowerPoint itself: no animations or transitions, no
+notes, no videos. Where the server cannot show the presentation that way
+(`ReadingViewDocuments` is 0 or reached, or LibreOffice draws its slides
+black - see README, "Presentations"), the page shows the PDF in a frame,
+as up to 0.30.630; the browser of the Skype for Business client leaves
+that empty, so watch the log for `reading view not opened` when a meeting
+shows nothing.
+
+The meetings count against `ReadingViewDocuments` (default 16): one
+presentation shown in any number of meetings and reading views at once,
+of one version, is one LibreOffice. The presenter who opens the page last
+drives the meeting.
+
+**Caveat:** this server's broadcast could not be tested against a live Skype
+for Business deployment here (no SfB test harness in the build environment).
+Skype for Business Server Subscription Edition is a current on-premises
+product, so it is a supported target. The actions, endpoints and slide-sync
+protocol are tested between presenter and attendee sessions, and the pages
+in Chromium, with the script parsed as ECMAScript 5 (see the test suite) -
+but not in the Skype for Business client's browser itself, and whether
+your SfB build drives them has to be confirmed on your topology. Leave
+`EnableBroadcast` off until you have verified a meeting there.
+
+## Checking from the host side
+
+- `https://oos.contoso.com/hosting/discovery` must load in a browser on the
+  host machine without a certificate warning.
+- Each request the server makes appears in
+  `%ProgramData%\Systime\Open Office Online Server\logs\wopiserver.log` of the server; refused
+  WOPISrc values, failed CheckFileInfo calls and conversion problems are also
+  in the Application event log (source `OpenOfficeOnlineServer`).
+- An error page of the server ends with a reference. The server's log line
+  for that failure ends with the same `[ref ...]` and names the status the
+  host answered with and, if the host sent them, its `X-WOPI-ServerError`
+  and the name of the front end that answered. The reference is also the
+  `X-WOPI-CorrelationId` of the call: search SharePoint's ULS log for it to
+  see what SharePoint made of the same request.
+- Hosts inside the network that reach the server under another name than
+  browsers do: `wopisvc install --internal-url=https://<that name>` (the
+  certificate has to carry both names), then make the binding with that
+  name.

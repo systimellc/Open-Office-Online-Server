@@ -1,0 +1,291 @@
+/*
+ * Copyright (C) Bruli, 2026
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, see
+ * <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+
+/*
+ * session.c - view sessions (see session.h)
+ */
+#include "session.h"
+#include "text.h"
+
+static plat_mutex     g_mtx;
+static session      **g_slot;
+static unsigned       g_max;
+static unsigned       g_anon_max;   /* slots Online Viewer sessions may hold */
+static unsigned       g_evicted;    /* since the last sess_take_evicted()  */
+static unsigned int   g_zone;
+static uint64_t       g_idle_ms;
+static int            g_started;
+static sess_free_fn   g_free_hook;
+
+void sess_set_free_hook(sess_free_fn fn)
+{
+    g_free_hook = fn;
+}
+
+static void free_session(session *s)
+{
+    /* an edit session first releases its host lock and stops its worker
+     * (the hook) - a reading view its view, and the worker when it was the
+     * last reader; then the ordinary teardown frees memory */
+    if ((s->editing || s->reading || s->broadcast) && g_free_hook) g_free_hook(s);
+    /* the token is a bearer credential for the user's document: it is
+     * overwritten before STR$FREE1_DX hands the memory back */
+    if (s->token.dsc$a_pointer) mem_fill(s->token.dsc$a_pointer, 0, s->token.dsc$w_length);
+    if (s->jobdir.dsc$w_length) plat_remove_tree(&s->jobdir);
+    str$free1_dx(&s->src);
+    str$free1_dx(&s->token);
+    str$free1_dx(&s->filename);
+    str$free1_dx(&s->ext);
+    str$free1_dx(&s->version);
+    str$free1_dx(&s->brand);
+    str$free1_dx(&s->close_url);
+    str$free1_dx(&s->edit_url);
+    str$free1_dx(&s->note);
+    str$free1_dx(&s->jobdir);
+    str$free1_dx(&s->pdf);
+    str$free1_dx(&s->error);
+    str$free1_dx(&s->edit_error);
+    str$free1_dx(&s->ref);
+    plat_mutex_free(&s->work);
+    plat_mutex_free(&s->load);
+    mem_fill(s->id, 0, SID_LEN);
+    zfree(g_zone, s);
+}
+
+int sess_start(const config *c, unsigned int zone)
+{
+    size_t bytes;
+    g_zone = zone;
+    g_max = c->max_sessions;
+    g_anon_max = g_max / ANON_SHARE ? g_max / ANON_SHARE : 1;
+    g_evicted = 0;
+    g_idle_ms = (uint64_t) c->session_idle_min * 60u * 1000u;
+    bytes = sizeof(session *) * g_max;
+    g_slot = (session **) zalloc(zone, bytes);
+    if (!g_slot) return 0;
+    mem_fill(g_slot, 0, bytes);
+    plat_mutex_init(&g_mtx);
+    g_started = 1;
+    return 1;
+}
+
+void sess_stop(void)
+{
+    unsigned i;
+    if (!g_started) return;
+    plat_lock(&g_mtx);
+    for (i = 0; i < g_max; i++) {
+        if (g_slot[i]) {
+            free_session(g_slot[i]);
+            g_slot[i] = NULL;
+        }
+    }
+    plat_unlock(&g_mtx);
+    zfree(g_zone, g_slot);
+    g_slot = NULL;
+    g_started = 0;
+}
+
+/* wall: the system time, for the host's expiry; mono: for durations */
+static int expired(const session *s, uint64_t wall, uint64_t mono)
+{
+    if (wall >= s->expires_ms || mono - s->last >= g_idle_ms) return 1;
+    return s->anon && !s->used && mono - s->created >= ANON_FIRST_USE_MS;
+}
+
+/* Expired sessions leave the table at once; one still in use by a request
+ * is freed by the sess_put() of that request. */
+void sess_sweep(void)
+{
+    session *gone[64];
+    int ngone = 0, i;
+    unsigned k;
+    uint64_t wall = plat_now_ms(), mono = plat_mono_ms();
+    plat_lock(&g_mtx);
+    for (k = 0; k < g_max && ngone < 64; k++) {
+        session *s = g_slot[k];
+        if (!s || !expired(s, wall, mono)) continue;
+        g_slot[k] = NULL;
+        s->dead = 1;
+        if (s->refs == 0) gone[ngone++] = s;
+    }
+    plat_unlock(&g_mtx);
+    /* outside the lock: removing a job directory can take a while */
+    for (i = 0; i < ngone; i++) free_session(gone[i]);
+}
+
+/*
+ * The Online Viewer session to replace, or NULL: one that no request is
+ * using, and of those first the oldest whose document was never asked for
+ * (what a flood leaves behind), else the one unused for longest. Called
+ * with g_mtx held; *slot receives its index.
+ */
+static session *anon_victim(unsigned *slot)
+{
+    session *never = NULL, *lru = NULL;
+    unsigned k, kn = 0, kl = 0;
+    for (k = 0; k < g_max; k++) {
+        session *s = g_slot[k];
+        if (!s || !s->anon || s->refs) continue;
+        if (!s->used && (!never || s->created < never->created)) { never = s; kn = k; }
+        if (!lru || s->last < lru->last) { lru = s; kl = k; }
+    }
+    *slot = never ? kn : kl;
+    return never ? never : lru;
+}
+
+session *sess_new(int anon)
+{
+    unsigned char rnd[32];
+    session *s, *gone = NULL;
+    $DESCRIPTOR_D(id);
+    unsigned k, free_slot, nanon = 0;
+    uint64_t now = plat_now_ms(), mono = plat_mono_ms();
+
+    sess_sweep();
+    if (!plat_random(rnd, sizeof rnd)) return NULL;
+    if (!$VMS_STATUS_SUCCESS(b64_append(&id, rnd, sizeof rnd, 1)) || id.dsc$w_length != SID_LEN) {
+        str$free1_dx(&id);
+        return NULL;
+    }
+    mem_fill(rnd, 0, sizeof rnd);
+    s = (session *) zalloc(g_zone, sizeof *s);
+    if (!s) { str$free1_dx(&id); return NULL; }
+    mem_fill(s, 0, sizeof *s);
+    mem_move(s->id, id.dsc$a_pointer, SID_LEN);
+    str$free1_dx(&id);
+    s->refs = 1;
+    s->created = s->last = mono;
+    s->expires_ms = now + 12u * 3600u * 1000u;  /* until the host's TTL is set */
+    s->anon = anon;
+    s->state = S_NEW;
+    s->kind = SK_WOPI;
+    dsc_init(&s->src); dsc_init(&s->token); dsc_init(&s->filename); dsc_init(&s->ext);
+    dsc_init(&s->version); dsc_init(&s->brand); dsc_init(&s->close_url); dsc_init(&s->edit_url);
+    dsc_init(&s->note);
+    dsc_init(&s->jobdir); dsc_init(&s->pdf); dsc_init(&s->error); dsc_init(&s->ref);
+    dsc_init(&s->edit_error);
+    plat_mutex_init(&s->work);
+    plat_mutex_init(&s->load);
+
+    plat_lock(&g_mtx);
+    free_slot = g_max;
+    for (k = 0; k < g_max; k++) {
+        if (!g_slot[k]) { if (free_slot == g_max) free_slot = k; }
+        else if (g_slot[k]->anon) nanon++;
+    }
+    /* An Online Viewer session beyond its share, or any session that finds
+     * the table full, takes the place of an Online Viewer session nobody
+     * is using. A host's session is never the one to go. */
+    if ((anon && nanon >= g_anon_max) || free_slot == g_max) {
+        unsigned v = 0;
+        gone = anon_victim(&v);
+        if (gone) {
+            gone->dead = 1;
+            g_slot[v] = NULL;
+            g_evicted++;
+            free_slot = v;
+        } else {
+            /* nothing to replace: the table is full of sessions of hosts,
+             * or every viewer session is being served right now */
+            free_slot = g_max;
+        }
+    }
+    if (free_slot == g_max) {
+        plat_unlock(&g_mtx);
+        free_session(s);
+        return NULL;
+    }
+    g_slot[free_slot] = s;
+    plat_unlock(&g_mtx);
+    /* outside the lock: removing a job directory can take a while */
+    if (gone) free_session(gone);
+    return s;
+}
+
+static int sid_chars(const struct dsc$descriptor *id)
+{
+    size_t i;
+    if (id->dsc$w_length != SID_LEN) return 0;
+    for (i = 0; i < SID_LEN; i++) {
+        char c = id->dsc$a_pointer[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+              c == '-' || c == '_'))
+            return 0;
+    }
+    return 1;
+}
+
+session *sess_get(const struct dsc$descriptor *id)
+{
+    session *hit = NULL;
+    unsigned k;
+    uint64_t wall = plat_now_ms(), mono = plat_mono_ms();
+    if (!sid_chars(id)) return NULL;
+    plat_lock(&g_mtx);
+    /* every slot is compared in full, in constant time per slot, so the
+     * time taken tells nothing about how close a guess came */
+    for (k = 0; k < g_max; k++) {
+        session *s = g_slot[k];
+        if (s && mem_eq_ct(s->id, id->dsc$a_pointer, SID_LEN) && !hit) hit = s;
+    }
+    if (hit && expired(hit, wall, mono)) hit = NULL;
+    if (hit) {
+        hit->refs++;
+        hit->last = mono;
+        /* the first request that names the session is the one for its
+         * document: it is in use from now on (see expired()) */
+        hit->used = 1;
+    }
+    plat_unlock(&g_mtx);
+    return hit;
+}
+
+void sess_put(session *s)
+{
+    int last;
+    if (!s) return;
+    plat_lock(&g_mtx);
+    s->refs--;
+    last = s->dead && s->refs == 0;
+    plat_unlock(&g_mtx);
+    if (last) free_session(s);
+}
+
+unsigned sess_take_evicted(void)
+{
+    unsigned n;
+    plat_lock(&g_mtx);
+    n = g_evicted;
+    g_evicted = 0;
+    plat_unlock(&g_mtx);
+    return n;
+}
+
+int sess_count(void)
+{
+    unsigned k;
+    int n = 0;
+    plat_lock(&g_mtx);
+    for (k = 0; k < g_max; k++)
+        if (g_slot[k]) n++;
+    plat_unlock(&g_mtx);
+    return n;
+}

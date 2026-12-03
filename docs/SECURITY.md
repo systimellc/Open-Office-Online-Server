@@ -1,0 +1,805 @@
+# Security model
+
+A WOPI server receives bearer tokens for users' documents, fetches those
+documents from internal servers and runs a large document parser
+(LibreOffice) on content anyone can upload. Each of those is an attack
+surface; this is how each is handled.
+
+## Trust boundaries
+
+| Party | Trusted for | Not trusted for |
+|---|---|---|
+| Browser | nothing | everything it sends: WOPISrc, src, form fields, paths |
+| WOPI host (allowed) | its answers about its own files | the file contents; CloseUrl, HostEditUrl; JSON shape |
+| Document | nothing | it is assumed hostile |
+| LibreOffice | rendering | it is assumed exploitable by a document |
+| Administrator | the configuration | – |
+
+## Requests from browsers
+
+- **HTTP.sys** parses HTTP and terminates TLS (Schannel). Header size and
+  connection timeouts are enforced by the kernel driver before the service
+  sees anything; the service adds a 64 KiB limit on request bodies (the
+  frame form) and a 256 KiB limit on request heads.
+- **WOPISrc** is parsed by a strict URL parser (`src/common/url.c`): http(s)
+  only, no user-info, no fragment, no raw non-ASCII, no backslash, and no
+  numeric host spelling other than a canonical dotted quad. Then it must
+  match `AllowedHosts`, and its path must be the address of a WOPI file as
+  MS-WOPI defines it: a segment that begins with `wopi`, then `files`, then
+  the id (`/_vti_bin/wopi.ashx/files/<id>`, `/owa/<mailbox>/wopi/files/...`).
+  Without that, anybody could make the server send a request to any path
+  on an allowed host. No segment may be `.` or `..`, also not spelled
+  `%2e`, and no `%2f` or `%5c` may hide a separator: the path the host
+  resolves is the one that was checked. Two different WOPISrc values in
+  one request are refused rather than resolved.
+- The **access token** arrives in the form body (never accepted in a GET),
+  is copied into the session and then wiped from the request buffers. It is
+  never logged and never sent back to the browser. Session memory holding it
+  is overwritten before it is freed.
+- The browser holds only a **session id**: 256 random bits (BCryptGenRandom),
+  compared in constant time, in the URL path (cookies would be third-party
+  in the host's iframe).
+- The pages that show a document contain **no script**. CSP:
+  `default-src 'none'`, styles from our origin only, frames from our origin
+  only, `frame-ancestors` limited to the allowed hosts, `form-action
+  'none'`, `base-uri 'none'`. Every response: `nosniff`, `Referrer-Policy:
+  no-referrer`, `Cache-Control: no-store` (documents), HSTS. Three pages
+  have a script - the start page, and the editor and broadcast frames
+  where those are enabled; each loads one file from our origin, and no
+  page has inline script.
+- The exception is the **start page**: one script (`start.js`, the copy
+  buttons) from our origin, no inline script, `form-action 'self'`,
+  `frame-ancestors 'none'`. Without the script the page still works.
+- Scripts, the style sheet and images are addressed with the version of
+  the build in their path (`/oo/static/<version>/...`) and may be cached;
+  a new build has new addresses, so no browser runs an old script against
+  a new server. Pages are never cached.
+- **Error pages** say which side to look at and carry a reference, nothing
+  else: what a host answered, what LibreOffice reported, paths and names
+  are in the log line with the same reference.
+- Every value from the host shown in a page (file name, brand) is
+  HTML-escaped; **CloseUrl** becomes a link only if it is an https URL of an
+  allowed host (no `javascript:`), and so does **HostEditUrl** ("Edit in
+  browser" in the bar of a view) - which is shown only where the edit
+  launch would edit, so it never leads a user to an editor the server
+  would refuse them.
+
+## The log
+
+One line per request, without query string or token; session ids are
+shortened - to six characters, followed by what was asked of the session
+(`/oo/s/6Cozdv.../events`). (A health probe that is told `OK` leaves none:
+a monitor asks every few seconds. Nor do an editor's polls, tiles, input
+and selections that were answered with 200 in under a second: they are
+counted, and the editor's line when it leaves says how many.) Text that comes from outside - a file name from
+CheckFileInfo, the host's `X-WOPI-ServerError`, what the worker reports -
+passes through one function before it is written to the log file or the
+Event Log: control characters (also the C1 range and the Unicode line
+separators) are replaced by `?`, and a message is cut after 8192 bytes. A
+crafted file name cannot add lines of its own.
+
+What the worker reports is the one text that comes from inside the
+sandbox: why it failed, or - for a worker the service had to end - which
+step it was in, where its threads were waiting and which windows it
+showed. The worker writes that into a file in its job directory; the
+service reads at most 4500 bytes of it, from a plain file only, after the
+worker has ended, and uses it for the log line and nothing else. The
+looking is done by the worker on itself, with a second thread, and not by
+the service from outside: walking through the memory of a process that a
+document may have taken over is no work for the process that holds the
+keys. The names in such a line are read from the modules as they are
+mapped in the worker - through reads that fail instead of faulting, with
+counts capped at what the file format can hold, and tested against a
+directory of nonsense; the walk through a thread's stack runs under an
+exception handler. What a compromised worker gains by making all of that
+lie is a wrong line in the log.
+
+A worker that delivers says one thing more: which fonts the document
+asked for and LibreOffice did not have (README, *Fonts*). Those names
+come out of the document, so they are text from outside twice over. They
+take the same road - a second small file, at most 1200 bytes of it read,
+into the log line of the document and nowhere else, on one line whatever
+is in it. Which of the names LibreOffice lists are really missing is
+worked out by the worker, inside the sandbox: that takes reading
+LibreOffice's list of fonts, which is text of the same origin.
+
+**Fonts for the workers.** The service keeps a directory of font files
+(`fonts` in the data directory, or `FontsDir`) and copies its files into
+the job directory of every document, where the worker loads them for its
+own process. What that adds:
+
+- The font files are an administrator's. The directory is as closed as
+  the data directory - a font file is parsed by Windows and by
+  LibreOffice in every worker, so whoever can write there chooses what
+  every worker parses. Inside a worker that is the position a document
+  is in already; the worker stays what it is, a process that is not
+  trusted.
+- The service does not parse them. It reads the first sixteen bytes of a
+  plain file (no link, no directory) to tell a font from something else,
+  and copies. The copies get the access rights of the job directory; a
+  worker cannot change the files they were copied from, and reads no
+  other directory for them.
+- A worker gets 256 files and 64 MB at most, however many there are.
+- `FontAliases` goes into the profile of every job, an XML file whose
+  other lines switch macros off. LibreOffice drops a profile it cannot
+  read, so an entry that broke the file would take those lines with it:
+  only pairs of names that are text (valid UTF-8, no control character,
+  100 bytes at most) go in, escaped for XML, 32 at most, and if the table
+  cannot be built the profile is written without it. The tests read the
+  profile back with `<`, `&` and a quotation mark in a name.
+- The lists of fonts that the self-test's first worker writes are text
+  from the sandbox like its other notes: read from plain files after the
+  worker has ended, a bounded number of bytes, every name cleaned as a
+  log line is, into `logs\fonts.txt` and nowhere else.
+- `wopisvc selftest` reads the list of fonts in `HKEY_CURRENT_USER` of
+  the administrator who runs it and prints their names on that console.
+  The service reads no user's registry and no user's profile.
+
+**What the worker does to LibreOffice inside its own process.** On
+Windows it has LibreOffice's main thread make its calls (README, *When
+something does not work*, says why LibreOffice needs that). For this it
+puts a window procedure of its own in front of the procedure of the
+window LibreOffice keeps for its main loop, and posts that window a
+message for each call. Both are done to a window of the worker's own
+process - found among the windows of that process, and the job the worker
+runs in lets it use no other process's windows - and neither needs a
+right the worker would not have had anyway: the code that is called is
+the worker's, in the worker's address space, with the worker's token.
+
+**Fonts.** Before each self-test the service has Windows load the font
+files that are installed for all users into its session (README, *Fonts*, says why a
+service needs that). The list is the one under `HKEY_LOCAL_MACHINE` that
+only administrators can write, and the files are the ones Windows itself
+loads from it at its next start: the service asks for what Windows would
+do anyway, sooner. It adds nothing to that list and takes nothing from
+it. Fonts that one user installed for himself are in his profile and his
+part of the registry; the service account cannot read either, and does
+not try.
+
+`/hosting/health` and `/hosting/heartbeats.ashx` answer anybody who can
+reach the server. What they give away is whether the service runs and
+whether its last self-test failed - not why.
+
+A request line begins with the address the request came from. If the
+request has an `X-Forwarded-For` header, the line begins with the
+addresses of that header instead, followed by `via` and the address the
+request came from. The header is text from whoever sent the request:
+
+- it is shown only if all of it is IP addresses (with or without ports),
+  rewritten from what was parsed - digits, `a` to `f`, `:`, `.`, and `, `
+  between addresses; of a long list the last four. Several lines of the
+  header are read as one list. Anything else, and more than 512 bytes or
+  eight lines of it, is shown as `?`;
+- it decides nothing. No rule of this server looks at it: not the host
+  lists, not the session table, not the gate.
+
+Whether it is true is the reverse proxy's doing, not this server's: a
+client that reaches the server past the proxy, or a proxy that passes the
+header on as it came, lets anybody choose the addresses before `via`. The
+address after `via` is the one Windows reports for the connection.
+
+## Requests to WOPI hosts (SSRF)
+
+- Only to allowed hosts; every address the name resolves to, and the
+  address WinHTTP actually connected to, must not be loopback, link-local
+  (including 169.254.169.254), multicast or unspecified. Private ranges are
+  allowed: hosts are internal servers. An IPv6 address that carries an
+  IPv4 address is judged by the one inside (IPv4-mapped `::ffff:a.b.c.d`,
+  NAT64 `64:ff9b::/96`, 6to4 `2002::/16`); the deprecated IPv4-compatible
+  form `::a.b.c.d` is refused altogether.
+- The token is sent in the URL, as hosts expect it, and as
+  `Authorization: Bearer`, as MS-WOPI requires; every call carries an
+  `X-WOPI-CorrelationId` (a random UUID, also the reference on an error
+  page) so that both sides' logs can be matched.
+- **No redirects** (a redirect would carry the token elsewhere), no
+  automatic Windows logon (the service would answer NTLM/Kerberos challenges
+  with the machine account), no cookies, no proxy auto-detection.
+- TLS 1.2 or 1.3, certificate validated against the Windows trust store.
+- Every request is signed with the **proof key** (RSA 2048, PKCS#1 v1.5,
+  SHA-256), current and previous key, with a timestamp, as MS-WOPI defines.
+- Responses are size-limited while reading (CheckFileInfo 1 MiB, GetFile
+  `MaxFileSizeMB`). CheckFileInfo must be strictly valid JSON in UTF-8;
+  duplicate members that the server reads are refused (different JSON
+  parsers would disagree about them).
+
+## Online Viewers (documents opened by their address)
+
+`/op/view.aspx?src=<address>` makes the server fetch a document for
+whoever asks – request forgery by design. The server:
+
+- opens nothing unless `OnlineViewerHosts` lists the host (empty by
+  default); Office Online Server has only an on/off switch for this;
+- parses URLs with the same strict parser as WOPISrc; the HTTP client's
+  address checks apply; the GET is anonymous (no token, no proof, no
+  automatic logon, no cookies) and follows no redirect; https unless
+  `OnlineViewersAllowHttp`;
+- accepts file share paths only in a strict form (`src/common/viewer.c`,
+  `unc_check`): a server name by the URL host rules (so no `\\?\` or
+  `\\.\` device paths, no WebDAV `@SSL`/`@port` forms, no numeric
+  spellings), plain Windows names (no `..`, no `:` streams, no trailing
+  dots or blanks, no device names), no administrative shares (`C$`,
+  `ADMIN$`, `IPC$`). The server name must resolve to an allowed address,
+  and the path is opened as `\\?\UNC\...` (no Win32 normalisation), as a
+  plain file only (no directory, no reparse point);
+- requires a supported extension in the address and content matching it,
+  as for WOPI documents; the size limit applies while reading.
+
+The SMB client logs on to a listed file server with the computer account
+on its own; that is why the list exists. *Authenticated Users* and *Domain
+Computers* include that account: whatever those groups may read on a
+listed file server, every visitor of the start page can open. Pages that
+embed a viewer frame must be on a WOPI or viewer host (`frame-ancestors`).
+
+What an anonymous visitor can use up is bounded, so that it is not taken
+from the users of the document libraries:
+
+- viewer sessions have a quarter of `MaxSessions`. When it is full, a new
+  one replaces a viewer session that no request is using at that moment:
+  the oldest whose document was never asked for, otherwise the one unused
+  for longest. A session whose document is never asked for is dropped
+  after two minutes;
+- documents are prepared (downloaded, converted) by at most `Threads` - 2
+  requests at a time, and viewer documents by at most half of those. A
+  request beyond that gets a page that asks again after five seconds; it
+  does not occupy a request thread while it waits.
+
+The request rate of one client is not limited. Where the server can be
+reached from outside the intranet, limit `/op/` at the reverse proxy.
+
+## Proof keys
+
+CNG machine keys of the Microsoft Software Key Storage Provider, created
+non-exportable by setup. ACL: SYSTEM and Administrators full control,
+`NT SERVICE\OpenOfficeOnlineServer` read (use). `wopisvc rotate-proof-keys` replaces the
+old key and makes it current; the previous current key stays published as
+"old", and every request is signed with both. The service picks the new
+keys up without a restart.
+
+A host verifies with the public key it read from discovery when it was
+connected, and keeps that key: SharePoint until `Update-SPWOPIProofKey` is
+run there. The second signature is for such a host - after one rotation it
+still verifies, with the key it has; after a second one it does not. Run
+the cmdlet after every rotation ([HOSTS.md](HOSTS.md)).
+
+The keys stay on the computer through an upgrade and through an uninstall,
+with the configuration: an installation that follows signs with the keys
+the hosts know. `wopisvc uninstall --purge` deletes them. A server that is
+set up on another computer has new keys, and the hosts have to read
+discovery again.
+
+## Documents and LibreOffice
+
+A document is assumed to be crafted to exploit LibreOffice. Defences, in
+order:
+
+1. **Content check**: the file's signature must match its extension
+   (ZIP for OOXML/ODF, OLE2 for the binary formats, `{\rtf` for RTF,
+   `%PDF-` for PDF). LibreOffice sniffs content and would otherwise route,
+   for example, an HTML page named `.docx` through its HTML import.
+2. **Profile**: a fresh LibreOffice profile per job with macros disabled
+   (security level 3 and execution off), active content off, links to other
+   files and URLs never updated, Calc formulas never recalculated on load
+   (`WEBSERVICE()`, `INDIRECT()`), no update check, no lock files, the
+   printer a document names not looked for, no OpenCL, rendering in memory
+   instead of through the graphics driver, no recovery copies. Java is not
+   a profile setting: do not install a Java runtime on the server.
+3. **Batch mode**: LibreOffice never waits for an answer (a damaged
+   package would otherwise make it wait forever for "repair?").
+4. **Sandbox** (one process per conversion) - see the next section for
+   what it does and does not keep a compromised worker from:
+   - job object: one process only, memory limit, CPU-time limit, no
+     clipboard/desktop/global atoms/other windows, killed with the job
+     (an edit worker, which lives for a session, has a memory limit of
+     its own and no limit on CPU time; what bounds it is the deadline of
+     each of its replies);
+   - a token without privileges, with restricting SIDs, at low integrity;
+   - no console: for a program without a window that would be a second
+     process (conhost.exe) running under the worker's token;
+   - mitigation policies: no extension points, no remote images, forced
+     ASLR, heap termination, no child processes;
+   - a Windows Firewall rule that blocks all outbound traffic of
+     lokworker.exe;
+   - minimal environment, no inherited handles; DLLs only from System32,
+     the program's own directory and the LibreOffice directory (never the
+     current or the job directory, never PATH).
+5. **Afterwards**: the service opens the result only if it is a plain file
+   (no symbolic link, junction or second hard link - the worker could plant
+   one to make the service serve another file), checks that it is a PDF,
+   and deletes the input and the profile at once. Cleanup never follows
+   reparse points (a junction planted by the worker cannot redirect a
+   deletion).
+
+## What a compromised worker can and cannot do
+
+The worker runs as the service account - the account that owns the data
+directory and may use the proof keys. What separates it from the service
+is its token and the firewall rule. With the defaults:
+
+**Files and registry.** The token carries restricting SIDs: Windows grants
+an access only if the object allows it to the service account *and* to one
+of the listed SIDs - a SID made for this one worker, the SID of the
+workers' window station and desktop, Everyone, BUILTIN\Users, RESTRICTED
+and the logon session.
+
+- The worker's SID is granted on its own job directory and nowhere else.
+- The data directory, the log, other job directories and the proof keys
+  grant none of these SIDs: the worker cannot read them. The log directory
+  additionally carries a medium integrity label with "no read up".
+- What every local user may read, the worker may read: Windows,
+  LibreOffice, fonts, HKLM - and any other file on the server whose
+  permissions include *Users* or *Everyone*. Do not keep such files on
+  this server if they matter.
+- It can write only where both checks grant it and the object carries the
+  low integrity label: its job directory.
+
+**Window station and desktop.** LibreOffice creates windows - hidden ones
+- even when it only converts, so a worker needs the window station and
+desktop it is started on: those of the service's logon session, which the
+workers share with each other and with the service. Windows creates them
+for the service account alone. At start the service therefore
+
+- adds one entry to each of the two access control lists, for a SID that
+  every worker has among its restricting SIDs and nobody else is given
+  anything for (`S-1-0-2718281828-3141592653`, the same on every server).
+  It grants what a program needs to have windows of its own: on the
+  window station, reading attributes and the atom table; on the desktop,
+  creating windows and menus and reading and writing objects. Not hooks
+  (a hook runs the code of whoever sets it in other processes on the
+  desktop), not the clipboard, not creating desktops, and no right to
+  change the two objects;
+- gives the desktop the low integrity label: a process cannot create a
+  window on a desktop labelled above it.
+
+Neither lets anybody else in - both lists still ask for the service
+account as well. What a worker may do to the windows of another worker or
+of the service is limited by the job object (no handle of a window outside
+its job, an atom table of its own, no clipboard) and by the rights above.
+The workers do not have a desktop each: that separation rests on the job
+object.
+
+**Processes.** The service process, and every other worker, grant access
+to SYSTEM, Administrators and the service account only - and to that
+worker's own SID. A worker cannot open, read or end the service or
+another worker.
+
+**Network.** The firewall rule blocks every connection lokworker.exe makes
+itself. The service checks at every start (and `wopisvc selftest` on
+request) that Windows Firewall is on for the active network profile and
+that the rule is in effect, and writes an error to the Event Log if not.
+Where Group Policy makes local rules ineffective, it says that it cannot
+tell: the policy then has to contain the block. Not covered by a rule on
+the program, because the worker does not make these connections itself:
+
+- **File shares.** A path like `\\server\share` is opened by Windows' SMB
+  client, which logs on as the computer account. A compromised worker can
+  read and write what that account may on any file server it can reach,
+  and can carry data out that way. Limit outbound SMB (TCP 445) from this
+  server at the network or with a firewall rule of your own - to the file
+  servers in `OnlineViewerHosts` if file share viewers are used, to
+  nothing otherwise. Keep the WebClient (WebDAV) service disabled.
+- **Name lookups** are made by the DNS Client service. A lookup carries a
+  few bytes out to whoever runs the domain that is asked for. Only a
+  resolver that answers internal names alone closes that.
+
+**Each restriction has a switch** for the case that LibreOffice does not
+run under it (`SandboxRestrictedSids`, `SandboxLowIntegrity`,
+`SandboxMitigations`). The self-test tries each of them alone, says for
+each whether the test document converts and if not why, and names the
+ones that can stay on; a switch that is off is reported at every start.
+With
+`SandboxRestrictedSids=0` the worker can read whatever the service account
+can: the log, other users' documents while they are being converted, the
+memory of other workers.
+
+**What has been seen on Windows, and what has not.** Version 0.2.390 on
+Windows Server 2025: with all three restrictions switched off the worker
+converted the test document; with any two of them on it ended while
+Windows was still starting it (exit code 0xC0000142). Two causes were
+found and removed - the worker's console, and the window station and
+desktop that let in the service account only (see above). Version 0.2.430
+on the same server: the self-test passes with all three restrictions on,
+and a text document from SharePoint is converted and shown. Which of the
+changes it took is not known: that installation had also had copies of
+five DLLs of Windows from the build machine next to the programs (*The
+service*, below), which went with the same version.
+
+Passed with a text, that is. The same version converts no spreadsheet
+and no presentation on that server - the worker does not come back, with
+the print spooler running or stopped. The version after it, 0.2.440,
+tried a spreadsheet in its self-test and, when that failed, tried it
+again without the restrictions: it fails with them switched off as well,
+so the sandbox is not the cause. What is, the same version's time-out
+lines showed - two threads of LibreOffice waiting for each other, which
+has nothing to do with rights (README, *When something does not
+work*).
+
+## Editing and broadcast
+
+Both are off by default (`EnableEditing`, `EnableBroadcast`). **Editing
+is not ready for production use:** the code review of 2026-11-29 found
+defects that end edit sessions and lose work. Those with a bearing on
+security are fixed; of the others, some are still open (the README lists
+what editing does and does not do yet). What is built:
+
+- **One worker per document.** Everybody who edits a document shares one
+  LibreOffice process, each with a view of their own; that is what makes
+  their changes visible to each other. The worker runs in the sandbox
+  described above, holds this one document, and talks to the service
+  over two pipes - its ends of them and the null device are the only
+  handles it inherits.
+- **The session id is the credential** for a session's tiles (the
+  document's content), its input and its save. It is in the path of those
+  requests and in a `data-sid` attribute of the editor page, never in a
+  cookie or a script.
+- **What an editor may send** is what the editor page sends, up to 64
+  events in a request - checked, all of them, before the first is
+  applied:
+  - *keys*: a Unicode character or a key code; Shift and Ctrl only with
+    the eight keys that move the cursor, where they select and move by
+    words, and Shift with Return and Tab - with any other key they would
+    reach LibreOffice's own shortcuts, which nobody has reviewed for a
+    shared server; no function key, but F2 in a spreadsheet (it edits
+    the cell);
+  - *the mouse*: a click or a move with the left button, at most a triple
+    click, with Shift or with nothing;
+  - *commands* by their exact names, one list for each kind of document
+    (`wf_uno_allowed`). Both kinds: bold, italic, underline,
+    strikethrough, clear formatting, select all, undo and redo. A text,
+    eleven more: sub- and superscript, the four alignments, bullets,
+    numbering, the two indents, a page break. A spreadsheet (from
+    0.30.580), twenty-three more: the six alignments, wrap text, merge
+    and centre, five number formats and the two for decimals, rows and
+    columns inserted and deleted, AutoSum, the two sorts, selecting a
+    column and a row. Each was sent to LibreOffice 24.2 and watched: it
+    changes the document or the selection and opens no dialog - a dialog
+    in a worker is a window nobody can answer, and the session of
+    everybody in the document would wait for it. Left out after that:
+    inserting and deleting cells and Backspace's "delete contents"
+    (dialogs). Merge and centre asks when a cell but the first has
+    content; LibreOffice closes that dialog unanswered and merges
+    nothing;
+  - *a value* for one of twelve things: a font or a paragraph style (a
+    name: well-formed UTF-8 of at most 100 bytes without control
+    characters), a font size (1 to 999.9), the colour of the letters, of
+    the highlight or of a spreadsheet's cells (0 to 16777215, or -1 for
+    none), what a cell holds (as such a name, of at most 8 KB), a cell or
+    a range to go to (`B7`, `A1:C4`, nothing else), and a workbook's
+    sheets: one to go to, to add a sheet after or to delete - named by its
+    place and its name (`2:Costs`), and acted on by the worker only where
+    the sheet at that place has that name and is not hidden, as the view
+    sees the workbook at that moment, so that a place that has moved with
+    another editor's change deletes nothing nobody chose, and never the
+    last sheet shown -, and a new name for the sheet shown (1 to 31
+    characters, none of `[ ] : * ? / \`). A text takes a text's, a
+    spreadsheet a spreadsheet's. The page says *which* and the
+    value; the command and its arguments are written by the worker
+    (`wf_arg_command`), a name as the inside of a JSON string. No command
+    name and no argument name ever comes from a page - that is how
+    `.uno:InsertGraphic?FileName:string=...` stays out, and it is also
+    what keeps a dialog shut: `.uno:Color` with an argument of another
+    name opens the colour picker;
+  - *text to paste*: at most 65535 bytes of well-formed UTF-8, lines and
+    tabs and no other control character. It reaches LibreOffice as plain
+    text - or, into the cells of a spreadsheet, as an HTML table that the
+    worker writes from it, every character of the text escaped: Calc
+    opens a dialog for plain text of several lines. What a clipboard
+    holds besides - HTML, pictures - would be content of unknown origin
+    for LibreOffice's importers in a session that already has a
+    document, and is not passed on;
+  - *a spreadsheet's zoom and window* (`client`): a tile's zoom and an
+    area below 2^30 twips, from which the worker writes the request for
+    the headers itself;
+  - *formulas* are what a user types into a cell, and the dangerous ones
+    are switched off where they act, not looked for where they are
+    typed - `INDIRECT` builds a reference from text at any time. The
+    workers' LibreOffice never updates links (lo_profile.c): a formula
+    that refers to a file of the server - `'file:///.../[x.xlsx]Sheet1'!A1`,
+    directly or through `INDIRECT` - gets `Err:540` and nothing of the
+    file (e2e.py tries both, in Excel's syntax, which the editor reads
+    formulas in - and in which a LibreOffice without that setting reads
+    the file -, with a file the worker can read), `WEBSERVICE`
+    and `DDE` get nothing. `CELL("filename")` names the job directory the
+    document was copied to; `INFO("system")` the operating system.
+
+  LibreOffice knows hundreds of commands, among them ones that take a
+  file name or other arguments; which of them LibreOfficeKit would refuse
+  by itself has not been examined, so none but these is passed on:
+  the service refuses everything else before it reaches the worker, and
+  the worker checks again. Input for a view the worker does not know is
+  refused. The numbers of a tile have bounds as well, checked in the same
+  two places: at most 1024 pixels a side, at a zoom of 1 % to
+  800 % and a position below 2^30 twips. LibreOffice never sees a value
+  no page would send - one tile request for a single twip on 4096 x 4096
+  pixels used to end the worker, and with it the session of everybody in
+  the document.
+- **What an editor is told** comes from the worker, which is to say from
+  the sandbox, and is treated as that. The cursor, the selection and the
+  size of the document are numbers and are written as numbers. The
+  states of the commands (the name of a font, "Page 2 of 7"), a cell's
+  address and content, the names of a workbook's sheets and the labels of
+  its headers,
+  and the names of fonts and styles are text that a document can choose: the
+  service takes a state only for a command of its own table, cuts it,
+  replaces what is no well-formed UTF-8 and every control character, and
+  writes it as the inside of a JSON string; the page puts it into the
+  ribbon as text, never as markup. The selected text - for the clipboard
+  - is served as `text/plain` with `nosniff`, at most 4 MB of it, and
+  only if it is well-formed UTF-8; it is content of the document, under
+  the same credential as the document's tiles. A tile comes with a number
+  for each band of its pixels, by which the page says what it already
+  has; the number is made from the pixels, says nothing that the pixels
+  do not, and is no secret.
+- **Unsaved is what was typed, not what was repainted.** A document
+  counts as changed - and is written back to its library by the server a
+  minute later - when input that can change it was passed on: a
+  character, a deletion, a command, a value, pasted text. Clicks, the
+  keys that move the cursor and "select all" do not make it so - nor, in
+  a spreadsheet, Return, Tab and F2, which go from cell to cell or start
+  and end the editing of one (what was typed into it counted already),
+  selecting a column or a row, or the name box. Two things the mouse
+  does in a spreadsheet would change it - a dragged selection is moved,
+  the corner of the cell cursor fills - and the page does not send them
+  (a press inside a selection first selects the one cell, a press on
+  the corner is moved off it). It is so
+  from the moment the worker has taken such input, also when the request
+  it came with fails afterwards (a later event refused, an answer that
+  does not parse): a change the page was not told of is still a change,
+  and is saved like any other. LibreOffice's reports of repainted areas, which is what counted before
+  0.30, come for more than changes; a document that was only opened was
+  saved back, under the name of whoever had looked at it.
+- **The editor frame's policy** allows its own script and requests to our
+  origin (`script-src 'self'`, `connect-src 'self'`), nothing inline and
+  nothing foreign - no inline script and no style attribute, also not in
+  the ribbon, whose markup is a file of the server's (`web/editor.html`)
+  and the same for every document; the broadcast frame additionally
+  frames the PDF from our origin. The page uses the clipboard only when
+  its user copies, cuts or pastes - by the keys, where the browser hands
+  the clipboard over for that moment, or by a button, where the browser
+  decides whether a page may.
+- **Locks and saves.** A document has one lock on the host, taken with
+  the first editor's token and released when the last editor leaves or
+  the worker fails. The id of that lock is `oos-` and the HMAC-SHA-256 of
+  the document's WOPISrc under a key of this server (`lock.key` in the
+  data directory, 32 random bytes made at the first start). A host stores
+  a lock id, hands it to every other WOPI client in a conflict and may
+  log it, so it must open nothing here - it used to be the first editor's
+  session id, which opens everything that session may do. It is the same
+  after a restart: a server that was stopped or failed finds its own lock
+  on a document and renews it, instead of being told for half an hour
+  that somebody else is editing. And it is this server's alone, also in a
+  farm: two servers with the same id for a document would each renew the
+  other's lock and overwrite each other's saves. While a document is
+  open the lock is renewed every ten minutes, by the poll of whoever has
+  it open. If the host turns out to have dropped it, it is taken again -
+  and kept only if the file still has the version it was loaded from or
+  last saved as; if the file changed meanwhile, or somebody else holds
+  the lock, the session ends for every editor: a save from here would
+  replace a change nobody here has seen.
+  Every save is a PutFile with the token of the user who saved. In a farm
+  (`ClusterLockDir`) only one server opens a document for editing at a
+  time.
+- **Broadcast** shows the converted PDF. The first presenter to open a
+  show drives it; only that session can set the slide. Attendees follow:
+  they can read the number of the current slide and cannot set it.
+
+- **One file under two addresses is two documents.** A document is known
+  here by its WOPISrc. The same file opened through another address of
+  its library gets a session of its own, which the host's lock then
+  refuses; the page says that the document is being edited in the
+  browser elsewhere. Joining that session instead - the lock on the file
+  would tell which - is deliberately not done: a lock id is nothing a
+  host keeps from those who may only read a document, and whoever knows
+  it can put it on a file of his own and open that one here. He would be
+  let into the editing of a document he has no right to change.
+- **What a save uploads** is the file the worker wrote, opened like
+  every file a worker writes: a plain file, or not at all. A worker that
+  has been taken over cannot put a link where its document belongs and
+  have the service send the host a file only the service may read.
+
+### The reading view
+
+From 0.30.600 on a Word document that is viewed is shown by an edit
+worker too (README, *The reading view*), and is on by default
+(`ReadingViewDocuments`, 16). What keeps it a view:
+
+- **Its session takes no input but what selects.** The router gives a
+  reading view's session the load, its tiles, the poll, the page
+  rectangles, the selected text (to copy it), input, close, the PDF and
+  the PDF view - and answers 404 to paste, the lists, a spreadsheet's
+  area and save, before any of them reaches a handler. Input from a
+  reading view is held to what selects (input_event, wframe.h): the
+  selection set at a point by LibreOfficeKit's `setTextSelection`, the
+  keys that move the cursor with Shift, and three commands that select -
+  all, a word, a sentence. No character, no mouse event, no other key,
+  command or value: one of them in a request refuses the whole request
+  (400). Not the mouse, because the readers of one version share one
+  document: a press on selected text and a move would drag it, a click
+  would tick a check box, a drag would shift a picture, and the others
+  would see it. The page sends nothing else either; that is a second
+  lock, not the first, and the worker checks keys, commands and
+  selections again against its own lists.
+- **No lock, no write.** It reads the file with GetFile, as the PDF view
+  does, under the same `CheckFileInfo` checks; it takes no WOPI lock and
+  no cluster lock and never calls PutFile. A document whose host forbids
+  printing or copying is refused as before.
+- **Shared only with readers of the same version.** Readers share a
+  worker when the host named the same `Version` of the same `WOPISrc` to
+  each of them - the same bytes. The key of such a document is
+  `read <length of the WOPISrc> <WOPISrc><version>`, which no editor's
+  key (a WOPISrc) and no other reader's can be. Where the host names no
+  version, a reader's document is keyed by his session id and shared with
+  nobody.
+- **A bounded cost.** Each document is a LibreOffice for as long as a
+  page reads it. At most `ReadingViewDocuments` are open at once, beside
+  the 256 places all documents share; beyond that, the page shows the
+  PDF. Online Viewer sessions, which anybody can create, never get one.
+- **Its errors stay apart from the PDF's.** Why a reading view's (or an
+  editor's) document could not be opened is kept in a field of the
+  session of its own (`edit_error`): the PDF of the same session (Print)
+  reads its message without a lock once it is settled, and the two must
+  never write one string at once. For the same reason the loads of one
+  session run one after the other (a mutex of the session's): a page
+  that sent two at once could otherwise have had two threads free one
+  string twice - in an edit session as much as in a reading view.
+
+### Workbooks in the reading view
+
+From 0.30.650 a workbook that is viewed is shown by an edit worker too
+(README, *Workbooks in the reading view*) - a reading view, with all of
+the above, and what a spreadsheet adds:
+
+- **No click, as for a text.** In a spreadsheet the mouse changes cells:
+  a selection dragged with it is moved, the corner of the cell cursor
+  fills what it is dragged over, a double click edits a cell, a click
+  opens an AutoFilter's list and sets a filter. The page goes to the cell
+  under the mouse by its name instead (`.uno:GoToCell`, made by the worker
+  from a value it checks: a cell or a range of letters and digits).
+- **What the session takes** (input_event, wframe.c): the keys that move
+  the cell cursor, alone or with Shift and Ctrl (to the end of the data,
+  to the sheet before or after), Return and Tab alone or with Shift -
+  none of which edits a cell where none is being edited, and nothing
+  starts the editing: no character, no F2, no Backspace, no Delete, no
+  click; the values "where to go" and "which sheet" (wf_read_arg_ok) and
+  no other; the commands that select all, a column, a row. A request with
+  anything else in it is refused whole (400). Its session has the area
+  and the headers of the grid (`client`), which a text's reader has not,
+  and no pages; paste, the lists and save do not exist for it.
+- **A view of one's own.** Each reader has their own cell cursor and
+  sheet; what one does is seen by nobody else, and selecting changes
+  nothing that is saved - and nothing is ever saved.
+
+### Presentations and meetings
+
+From 0.30.640 a presentation that is viewed, and a presentation shared in
+a meeting of Skype for Business (`present`, `attend`), is shown by an
+edit worker as well (README, *Presentations*) - as a reading view, with
+everything above, and:
+
+- **Nothing of a reader reaches the view at all.** The readers of a
+  presentation - presenter and attendees included - share one view of it
+  (doc_attach): a slide is painted as the part it is (`paintPartTile`),
+  whatever slide the view is on. Their sessions have the load, the tiles,
+  the poll, the PDF, the PDF view and close, and a meeting's the slide
+  and the state - and 404 for input, the selected text and the pages,
+  which a text's reader has. A reader who leaves does not close the view
+  the others see; it ends with the worker.
+- **A slide is one of those there are.** The service takes a slide's
+  number up to 4095 (as any part), and the worker refuses one beyond the
+  presentation's last before LibreOffice sees it.
+- **Who drives a meeting.** Only a session the host launched as the
+  presenter (`present`) sets the slide, compared in constant time; from
+  0.30.640 it is the one that arrived last. An attendee can read which
+  slide is shown and nothing else. A page that is left (close) leaves the
+  meeting, so a presenter's page that is gone no longer drives it.
+- **The meeting's page in an old browser.** The page is written for the
+  browser of the Skype for Business client, Internet Explorer's engine,
+  and asks for its newest mode (`X-UA-Compatible: IE=edge`). That browser
+  does not apply `Content-Security-Policy`; the page holds what the policy
+  would hold it to all the same - no inline script, no style attribute,
+  requests to its own origin only, every text from the server or the
+  document put in with `textContent` - so nothing depends on the policy
+  being applied there. The frame it shows the PDF in, where it shows the
+  PDF, is of its own origin.
+
+## The service
+
+- Virtual account `NT SERVICE\OpenOfficeOnlineServer`; only `SeChangeNotifyPrivilege`
+  remains in its token.
+- Quoted service path (unquoted paths with blanks are a classic local
+  privilege escalation).
+- The program folder holds no DLL, and the programs would not use one:
+  both are linked with `/DEPENDENTLOADFLAG:0x800`, so Windows takes the
+  DLLs they import from System32 and from nowhere else. Without that it
+  looks next to the program first for every DLL that is not on its short
+  list of known DLLs. This is no precaution against a far-fetched case:
+  the first packages contained `bcrypt.dll`, `ncrypt.dll`, `crypt32.dll`,
+  `winhttp.dll` and `httpapi.dll` as copies from the build machine, which
+  Visual Studio's setup project had added on its own as dependencies of
+  the programs - cryptography and network code that no Windows update
+  would have reached. The setup project now excludes them, the tests
+  check that it does (`check_projects.py`), the pipeline looks into the
+  built package (`Test-SetupPackage.ps1`), and the flag makes the outcome
+  independent of all three. (LibreOffice is loaded later, by its full
+  path. For what *it* imports the worker's search order applies - the
+  LibreOffice directory, the program folder, System32 - which is one more
+  reason for the program folder to hold no DLL.)
+- `%ProgramData%\Systime\Open Office Online Server` has a protected ACL: SYSTEM, Administrators,
+  the service. Job directories inherit it and add the SID of their worker;
+  they are removed when the session ends, at service stop and at service
+  start.
+- The service's own process object grants access to SYSTEM, Administrators
+  and the service account only (set at start).
+- Stopping: the service asks Windows to be told of a system shutdown early
+  (preshutdown). A stop ends running conversions and pending calls at
+  once, waits for the request threads, and only then frees what they use.
+- URL reservations grant the service SID exactly "listen" on its prefixes
+  (`/hosting/`, `/oo/`, `/op/`, and `/` for the server's own host names); the certificate binding is an SNI binding with our own AppId,
+  and setup never replaces a binding of another application (IIS).
+- A certificate setup makes itself, for an installation that was given
+  none (README, "The self-signed certificate"): RSA 4096 in the Microsoft
+  Software Key Storage Provider, not exportable; the key's access list is
+  SYSTEM and Administrators in full, the service account for use. The
+  certificate is also put among the computer's trusted roots, because a
+  self-signed certificate is accepted nowhere else. What bounds that entry
+  is the certificate itself: basic constraints say it is no authority, key
+  usage has no certificate signing, the only extended usage is server
+  authentication - so its key vouches for the names in it and nothing more,
+  also in the hands of a compromised service. (Tried with OpenSSL 3: it
+  accepts the certificate for its own names and refuses a certificate
+  signed with its key. Windows' chain building checks an issuer the same
+  way - `CERT_TRUST_INVALID_BASIC_CONSTRAINTS` -, which is still to be
+  tried on a Windows machine.) Setup knows its own certificates by the
+  name of their key, not by what the registry says, and removes one -
+  certificate, key and trusted-root entry - when another certificate has
+  taken its place or with `uninstall --purge`. It never makes one where a
+  certificate is bound already for the port or the name, and never
+  replaces or removes a certificate it did not make.
+- Restart on failure twice, then the service stays down: a crash loop is a
+  bug to investigate.
+- A request thread that gets an error from HTTP.sys logs it and goes on;
+  only the end of the listener ends it.
+
+## Code
+
+- C on vmsrt: strings are descriptors with explicit lengths, built with
+  STR$ routines into class D strings whose zone blocks carry guard words
+  (an overrun is reported at the next STR$ call instead of corrupting the
+  next string); constants are `$DESCRIPTOR`s. The NUL-terminated UTF-16
+  text the Win32 API needs is also kept in STR$-allocated descriptors, so
+  it gets the same checks. No C library memory/string functions (checked
+  after every build), and nothing else of the C library but a handful of
+  system calls (test/check_calls.py: every function of the C library is
+  forbidden except those, each with its reason). Memory a Windows API or
+  LibreOffice allocates for the program goes back through the owner's own
+  function, at the place it was received (src/common/dsc.h, "Memory").
+- Request memory lives in a per-thread zone reset after every request.
+- The portable core is tested on Linux under AddressSanitizer and
+  UndefinedBehaviorSanitizer (unit and end-to-end tests).
+
+## Known limitations of this version
+
+- The browser's PDF viewer offers download, print and the clipboard;
+  therefore documents with `DisablePrint`, `DisableExport`,
+  `RestrictedWebViewOnly` or `ProtectInClient` are refused instead of
+  shown.
+- The worker's network block is a firewall rule on the program. It does
+  not cover file shares and name lookups (see above).
+- No AppContainer yet. It would close the network, file shares and other
+  processes with one mechanism; it needs the worker's file and registry
+  needs under Windows measured first.
+- For a plain-http Online Viewer download (`OnlineViewersAllowHttp=1`) the
+  address the client connected to is checked after the request has been
+  sent. If the name of a listed host can be made to resolve to a refused
+  address between the check of the name and the connection, one anonymous
+  GET reaches that address; its answer is not read. With https the
+  certificate is checked before any request data goes out.
+- A document is fetched with GetFile; a `FileUrl` in CheckFileInfo is not
+  used.
+- A certificate setup made itself is replaced only by `install`, when it
+  is run within 30 days of the certificate's end. A server that just runs
+  lets it end; `wopisvc status` shows the day. And the computers that were
+  told to trust the old one have to be told again.
+- Sessions live in the memory of the server that created them. Several
+  servers behind a load balancer need it to keep a session's requests on
+  that server; a restart ends the sessions. What servers share is the
+  edit lock of a document (`ClusterLockDir`).

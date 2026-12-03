@@ -1,0 +1,113 @@
+/*
+ * Copyright (C) Bruli, 2026
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, see
+ * <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+
+/*
+ * version.h - product name and version
+ *
+ * The three version lines below are what a checkout carries: the developer
+ * values. Everything that is built to be installed gets numbers of its own
+ * in their place - <major>.<minor>.<build number> and the commit it was
+ * made from - together with the same version and a new product code in the
+ * setup project (installer/WopiServerSetup.vdproj):
+ *   - a source archive has them already (tools/mkarchive.py: ten times the
+ *     number of commits, below 20000),
+ *   - the build pipeline writes them (tools/Set-BuildVersion.ps1, a
+ *     counter that starts at 20000),
+ *   - by hand, in a checkout or after changing a tree that was built
+ *     before: the same script without arguments (one more than the tree
+ *     has).
+ * The setup project does not build from a tree with the developer values
+ * (tools/Test-BuildStamp.ps1, its PreBuildEvent).
+ *
+ * Why every build needs numbers of its own: Windows Installer decides by
+ * numbers, not by content, whether a package replaces what is installed.
+ *   - A rebuilt package that still has the product code of the installed
+ *     product is refused with error 1638 (another version of this product
+ *     is already installed), and a deployment tool that detects the
+ *     product by its code does not even run it.
+ *   - A file with a version resource (wopisvc.exe, lokworker.exe) is only
+ *     overwritten by a file with a higher version.
+ * Builds that all called themselves 0.2.0 therefore left the first one
+ * installed, whatever had changed in the code. That is not a theory: a
+ * server went on running the build of the day before, with a fault that
+ * had been repaired in the meantime, while the package of every later
+ * build was reported as installed. The numbers of the program that runs
+ * are in the footer of the start page, in the output of "wopisvc status",
+ * in the start message of the service, and - if it ever ends that way - in
+ * the entry Windows writes for a program that crashed.
+ *
+ * Rules the numbers follow:
+ *   - Windows Installer compares the first three fields of a product
+ *     version only, so the build counter is the third field and the fourth
+ *     stays 0. Field limits: major and minor 255, build 65535.
+ *   - Every build has a higher version than all builds before it. A package
+ *     with a lower version than the installed one is refused as outdated;
+ *     one with the same version is not treated as an upgrade either.
+ *   - Product and files carry the same number and are stamped together: a
+ *     product version that rises while a file version does not is an
+ *     upgrade that leaves the old file in place.
+ *   - WOPI_VERSION_STR and WOPI_VERSION_RC say the same thing twice (the
+ *     resource compiler wants numbers for FILEVERSION and a string for the
+ *     "FileVersion" value, and cannot be relied on to turn the one into
+ *     the other). The unit test compares them.
+ *
+ * To change major or minor, edit the two lines here and "ProductVersion"
+ * in the setup project; test/check_stamp.py fails if the two files
+ * disagree. The script finds the three lines by their names: keep each a
+ * single "#define NAME value" line.
+ */
+#ifndef WOPI_VERSION_H
+#define WOPI_VERSION_H
+
+#define WOPI_VERSION_STR  "0.30.650"
+#define WOPI_VERSION_RC   0,30,650,0
+#define WOPI_BUILD_COMMIT "651dfb4795f8"
+
+/* the name users see: start page, embed code - and now also the service
+ * (OpenOfficeOnlineServer), the registry key
+ * (HKLM\SOFTWARE\Systime\Open Office Online Server) and the MSI product. */
+#define WOPI_PRODUCT_NAME "Open Office Online Server"
+
+/* The rest is C: the resource scripts include this file too, and the
+ * resource compiler, which defines RC_INVOKED, needs none of it. (This
+ * file has no apostrophe and no quotation mark left open at the end of a
+ * line, also not in comments: the resource compiler cannot be run by the
+ * test suite, so nothing here relies on how it reads such text.) */
+#ifndef RC_INVOKED
+
+/* "0.30.0 (dev)": version and commit, for the places an administrator reads
+ * - the start message of the service, "wopisvc status", install.log. Pages
+ * that anyone can open show WOPI_VERSION_STR only: enough to tell which
+ * build answers, without pointing a stranger at the exact source revision. */
+#define WOPI_VERSION_FULL WOPI_VERSION_STR " (" WOPI_BUILD_COMMIT ")"
+
+/* What the WOPI client calls itself towards the hosts (WinHTTP wants a wide
+ * string). Built from WOPI_VERSION_STR, so that the log of a host names the
+ * build that sent a request; it used to be a third copy of the number.
+ * Two macros because an argument next to ## is not expanded: WOPI_WIDE
+ * expands WOPI_VERSION_STR to its literal, WOPI_WIDE2 then puts the L in
+ * front of it. */
+#define WOPI_WIDE2(s)     L##s
+#define WOPI_WIDE(s)      WOPI_WIDE2(s)
+#define WOPI_USER_AGENT   L"OpenOfficeOnlineServer/" WOPI_WIDE(WOPI_VERSION_STR)
+
+#endif /* !RC_INVOKED */
+
+#endif

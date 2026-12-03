@@ -1,0 +1,305 @@
+# Copyright (C) Bruli, 2026
+#
+# This library is free software; you can redistribute it and/or
+# modify it under the terms of the GNU Lesser General Public
+# License as published by the Free Software Foundation; either
+# version 2.1 of the License, or (at your option) any later version.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+# Lesser General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public
+# License along with this library; if not, see
+# <https://www.gnu.org/licenses/>.
+#
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+# Linux test build of the portable WOPI core (not a product build; the
+# product is built with Visual Studio, see WopiServer.sln).
+#
+#   make             testsrv, lokworker, unit
+#   make check       unit tests, symbol check, end-to-end tests (needs
+#                    LibreOffice, openssl, python3 with cryptography), built
+#                    with AddressSanitizer and UndefinedBehaviorSanitizer
+#   make check-tsan  the unit and end-to-end tests once more, built with
+#                    ThreadSanitizer (into build-tsan)
+#   make fuzz        the fuzz targets of fuzz/, each for FUZZ_SECONDS
+#   make check-all   all three
+
+CC      ?= gcc
+WARN     = -Wall -Wextra -Wno-unused-parameter
+CFLAGS  ?= -std=gnu11 -O1 -g $(WARN)
+SAN     ?= -fsanitize=address,undefined -fno-omit-frame-pointer
+INC      = -I../src/common -I../src/worker -I../vmsrt/include -I../vmsrt/src
+B        = build
+
+VMSRT    = ../vmsrt/src/movc.c ../vmsrt/src/vm_zone.c ../vmsrt/src/descrip.c ../vmsrt/src/str.c
+COMMON   = $(wildcard ../src/common/*.c)
+# All product code is compiled with -fno-builtin: without it, GCC turns
+# byte loops into calls to the very functions the code avoids (at -O2 the
+# loop of z_len() becomes a strlen() call). The Visual Studio projects do
+# the same with clang-cl.
+NOBUILTIN = -fno-builtin $(shell $(CC) -Werror -fno-tree-loop-distribute-patterns -E -x c - </dev/null >/dev/null 2>&1 && echo -fno-tree-loop-distribute-patterns)
+# Locals that the code does not initialise are filled with a fixed pattern
+# (GCC: 0xFE bytes) instead of whatever the stack happened to hold. A read of such
+# a local then fails the same way on every run - a pointer faults, a length is
+# absurd - where it otherwise depends on the stack's history and can pass for
+# a long time: fetch_url()'s half-filled http_get passed every test, because
+# that part of the stack held zeros in this build. The sanitizers do not
+# report such reads (that would take MemorySanitizer). Test builds only;
+# probed, because older compilers do not know the option. check-syms compiles
+# on its own and is not affected.
+POISON   = $(shell $(CC) -Werror -ftrivial-auto-var-init=pattern -E -x c - </dev/null >/dev/null 2>&1 && echo -ftrivial-auto-var-init=pattern)
+PROD     = $(CFLAGS) $(NOBUILTIN) $(POISON)
+
+all: $(B)/testsrv $(B)/lokworker $(B)/lokworker-deaf $(B)/lokworker-blank $(B)/unit $(B)/twrite $(B)/mockworker
+
+$(B):
+	mkdir -p $(B)
+
+# vmsrt's movc.c must not be compiled back into memmove/memset calls
+$(B)/movc_san.o: ../vmsrt/src/movc.c | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -c -o $@ $<
+$(B)/movc.o: ../vmsrt/src/movc.c | $(B)
+	$(CC) $(CFLAGS) $(NOBUILTIN) $(INC) -c -o $@ $<
+
+VMSRT_REST = ../vmsrt/src/vm_zone.c ../vmsrt/src/descrip.c ../vmsrt/src/str.c
+
+$(B)/testsrv: $(COMMON) posix_plat.c testsrv.c $(VMSRT_REST) $(B)/movc_san.o ../src/common/*.h | $(B)
+	$(CC) $(PROD) $(SAN) $(INC) -pthread -o $@ $(COMMON) posix_plat.c testsrv.c $(VMSRT_REST) $(B)/movc_san.o
+
+$(B)/unit: $(COMMON) posix_plat.c unit.c $(VMSRT_REST) $(B)/movc_san.o ../src/common/*.h | $(B)
+	$(CC) $(PROD) $(SAN) $(INC) -pthread -o $@ $(COMMON) posix_plat.c unit.c $(VMSRT_REST) $(B)/movc_san.o
+
+# integration driver for the WOPI write protocol (drives the mock host)
+$(B)/twrite: $(COMMON) posix_plat.c twrite.c $(VMSRT_REST) $(B)/movc_san.o ../src/common/*.h | $(B)
+	$(CC) $(PROD) $(SAN) $(INC) -pthread -o $@ $(COMMON) posix_plat.c twrite.c $(VMSRT_REST) $(B)/movc_san.o
+
+# a LibreOffice-free stand-in for the edit worker, for the edit end-to-end
+# test (speaks the wframe protocol; plain C, not product code)
+$(B)/mockworker: mockworker.c | $(B)
+	$(CC) -std=gnu11 -O1 -g $(WARN) -o $@ mockworker.c
+
+# the worker loads LibreOffice into its process: no sanitizers there
+LOKDEP = ../src/common/dsc.c ../src/common/buf.c ../src/common/text.c ../src/common/wframe.c ../src/common/font.c
+$(B)/lokworker: ../src/worker/lokworker.c ../src/worker/*.h $(LOKDEP) $(VMSRT_REST) $(B)/movc.o | $(B)
+	$(CC) $(PROD) $(INC) -pthread -o $@ ../src/worker/lokworker.c $(LOKDEP) $(VMSRT_REST) $(B)/movc.o -ldl
+
+# the worker as it behaves where LibreOffice tells the load-time view
+# nothing and no view which areas changed (lokworker.c, edit_cb), as on
+# the first Windows server: for e2e.py, deaf_checks and the page test
+$(B)/lokworker-deaf: ../src/worker/lokworker.c ../src/worker/*.h $(LOKDEP) $(VMSRT_REST) $(B)/movc.o | $(B)
+	$(CC) $(PROD) $(INC) -DWOPI_TEST_DEAF -pthread -o $@ ../src/worker/lokworker.c $(LOKDEP) $(VMSRT_REST) $(B)/movc.o -ldl
+
+# the LibreOffice of Windows from 25.8 on: a workbook's tiles come back
+# black (lokworker.c, sheet_drawn) - for e2e.py, blank_checks
+$(B)/lokworker-blank: ../src/worker/lokworker.c ../src/worker/*.h $(LOKDEP) $(VMSRT_REST) $(B)/movc.o | $(B)
+	$(CC) $(PROD) $(INC) -DWOPI_TEST_BLANK -pthread -o $@ ../src/worker/lokworker.c $(LOKDEP) $(VMSRT_REST) $(B)/movc.o -ldl
+
+# pe_names.h is the part of the worker's Windows-only watch thread that reads
+# a file format - names out of a loaded module's export directory. It is run
+# here: clang compiles pe_names_dll.c for Windows (no SDK needed, the file
+# includes nothing), lld-link makes a DLL of it (no import library needed,
+# it imports nothing), llvm-readobj lists that DLL's exports as the second
+# opinion, and pe_names_test reads the DLL as the loader lays it out and
+# compares - then damages it and reads again (see pe_names_test.c). The
+# export without a name and the forwarder are made on the linker's line.
+$(B)/pe_names_test: pe_names_test.c ../src/worker/pe_names.h ../src/common/dsc.c ../src/common/dsc.h $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(PROD) $(SAN) $(INC) -o $@ pe_names_test.c ../src/common/dsc.c $(VMSRT_REST) $(B)/movc_san.o
+check-pe: $(B)/pe_names_test
+	@if command -v clang >/dev/null && command -v lld-link >/dev/null && command -v llvm-readobj >/dev/null; then \
+	    clang --target=x86_64-pc-windows-msvc -O0 -ffreestanding -fno-stack-protector -funwind-tables \
+	        -c -o $(B)/pe_names_dll.obj pe_names_dll.c && \
+	    lld-link /nologo /dll /noentry /nodefaultlib /out:$(B)/pe_names.dll /implib:$(B)/pe_names_dll.lib \
+	        /export:pe_stub_one /export:pe_stub_two /export:pe_by_number,@40,NONAME \
+	        /export:pe_elsewhere=other_module.SomeFunction $(B)/pe_names_dll.obj && \
+	    llvm-readobj --coff-exports $(B)/pe_names.dll > $(B)/pe_names.exports && \
+	    UBSAN_OPTIONS=halt_on_error=1 $(B)/pe_names_test $(B)/pe_names.dll $(B)/pe_names.exports; \
+	else \
+	    echo "check-pe: SKIPPED - it needs clang, lld-link and llvm-readobj to make the DLL it reads"; \
+	fi
+
+# loop_call.h is how the worker has LibreOffice's main thread make its
+# calls, on Windows - the path of every conversion there, written without
+# a Windows to run it on. loop_call_test.c runs it against a stand-in for
+# the windows, messages and events of Windows it uses (see that file).
+# Twice: built like the other tests, and built with ThreadSanitizer,
+# because the code shares memory between two threads without a lock and
+# what orders them is exactly what that tool checks. The second build is
+# skipped, and said to be, where the compiler has no ThreadSanitizer.
+LOOPDEP = loop_call_test.c ../src/worker/loop_call.h ../src/common/dsc.c ../src/common/dsc.h
+$(B)/loop_call_test: $(LOOPDEP) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(PROD) $(SAN) $(INC) -pthread -o $@ loop_call_test.c ../src/common/dsc.c $(VMSRT_REST) $(B)/movc_san.o
+check-loop: $(B)/loop_call_test
+	UBSAN_OPTIONS=halt_on_error=1 $(B)/loop_call_test
+	@if $(CC) $(PROD) -fsanitize=thread -fno-omit-frame-pointer $(INC) -pthread -o $(B)/loop_call_tsan \
+	        loop_call_test.c ../src/common/dsc.c $(VMSRT_REST) ../vmsrt/src/movc.c 2>$(B)/loop_call_tsan.log; then \
+	    echo "the same with ThreadSanitizer:"; \
+	    TSAN_OPTIONS=halt_on_error=1 $(B)/loop_call_tsan; \
+	else \
+	    echo "check-loop: the run with ThreadSanitizer SKIPPED - $(CC) cannot build with it here ($(B)/loop_call_tsan.log)"; \
+	fi
+
+# Product code (src/common, src/worker) calls nothing of the C library but
+# the few system calls check_calls.py lists with their reasons - no memory
+# or string function, nothing that allocates (dsc.h, "Memory"): every name
+# the C library exports counts, so also one nobody thought of. Checked at
+# -O2 (release build: the optimiser turns byte loops into library calls
+# unless -fno-builtin) and at -O0 (debug build: without optimisation,
+# structure copies over 32 bytes and aggregate initialisers become
+# memcpy/memset calls whatever -fno-builtin says), with gcc and clang where
+# both are installed. (Up to 0.30.540 this was a list of forbidden names:
+# memcpy, malloc, strlen and the like.)
+LIBC_SO := $(shell $(CC) -print-file-name=libc.so.6)
+check-syms: | $(B)
+	@rm -rf $(B)/syms
+	@mkdir -p $(B)/syms
+	@nm -D --defined-only $(LIBC_SO) | awk '{print $$3}' | sed 's/@.*//' | sort -u > $(B)/syms/libc.names
+	@for cc in $(CC) $$(command -v clang >/dev/null && echo clang); do for o in -O2 -O0; do \
+	    d=$(B)/syms/$$(basename $$cc)$$o; mkdir -p $$d; \
+	    nb="-fno-builtin"; [ $$cc = $(CC) ] && nb="$(NOBUILTIN)"; \
+	    for f in $(COMMON) ../src/worker/lokworker.c; do \
+	        $$cc -std=gnu11 $$o $$nb $(INC) -c -o $$d/$$(basename $$f .c).o $$f || exit 1; done; \
+	    python3 -I check_calls.py --platform linux --names $(B)/syms/libc.names $$d/*.o > $$d/calls.txt \
+	        || { cat $$d/calls.txt; touch $(B)/syms/FAIL; }; \
+	done; done; [ ! -e $(B)/syms/FAIL ] || exit 1
+	@sed 's/^check_calls: /check-syms: /' $(B)/syms/$$(basename $(CC))-O2/calls.txt
+	@echo "check-syms: src/common and src/worker use no C library memory/string functions (-O2, -O0)"
+
+# check_stamp.py: version numbers for every build - the stamping script
+# (tools/Set-BuildVersion.ps1) applied to copies of version.h and the setup
+# project, the guard of the setup project (tools/Test-BuildStamp.ps1), the
+# source archive (tools/mkarchive.py, run on the last commit), and what an
+# upgrade relies on in the setup project - see the file's header.
+#
+# What watches memory in these runs (tdsc.h has the long version): the
+# sanitizers see the stack, globals and malloc memory - the last is the test
+# harness's, the product has none. The product's memory comes from the zones
+# of the runtime, which check themselves: unit.c and e2e.py switch on
+# VRT_VM_CHECK=full,abort, and unit, twrite and every server count what the
+# zones still hold when they end. UndefinedBehaviorSanitizer only prints by
+# default; halt_on_error makes the unit run fail, and e2e.py reads the logs
+# of the servers.
+# check_projects.py: the Visual Studio projects against the sources - a
+# source file the Makefile compiles and no project names is found here
+# instead of by the linker on Windows.
+# mk_selftest_docs.py --check: the workbook and the presentation of the
+# self-test, which are in the source as bytes (selftest_docs.h), are the
+# ones that script makes. That LibreOffice converts them is seen by e2e.py,
+# whose first server runs the self-test with the real worker.
+# check_es5.py: the script of a presentation's page (web/slides.js) is
+# ECMAScript 5 and uses nothing Internet Explorer 11 lacks - the browser of
+# the Skype for Business client, which shows it in a meeting.
+# mk_web_assets.py --check: the files of the editor's page (web/) are in the
+# program as bytes too (web_assets.h), and the bytes are the files'. A page
+# changed in web/ and not written into the header again would be served by
+# no build, and would be tested by none: e2e.py compares what the server
+# sends with the files.
+check: all check-syms check-pe check-loop
+	python3 -I ../tools/mk_selftest_docs.py --check
+	python3 -I ../tools/mk_web_assets.py --check
+	python3 -I check_es5.py
+	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/unit
+	CC="$(CC)" python3 -I check_stamp.py
+	python3 -I check_projects.py
+	python3 -I e2e.py
+
+# The same tests under ThreadSanitizer, which cannot be combined with
+# AddressSanitizer: a second build of everything, into a directory of its
+# own, and e2e.py told to take its programs from there. A data race that
+# ThreadSanitizer sees makes the server exit with 66 and leaves a report in
+# its log; e2e.py fails on either. About two minutes, the build included.
+TSAN_B = build-tsan
+check-tsan:
+	$(MAKE) --no-print-directory B=$(TSAN_B) SAN="-fsanitize=thread -fno-omit-frame-pointer" all
+	./$(TSAN_B)/unit
+	WOPI_TEST_BUILD=$(CURDIR)/$(TSAN_B) python3 -I e2e.py
+
+# The fuzz targets (fuzz/fuzz.h says what they are for). Each target is
+# built from all of the product code, with AddressSanitizer and
+# UndefinedBehaviorSanitizer - the latter made fatal, so that a finding
+# ends the run - and with the compiler's coverage hooks, which is what
+# lets the driver see that an input reached something new:
+#
+#   make fuzz                      every target for FUZZ_SECONDS (20)
+#   make fuzz FUZZ_SECONDS=600     a longer run
+#   make fuzz FUZZ_TARGETS=json    one target
+#   make fuzz FUZZER=libfuzzer     with clang's libFuzzer in place of
+#                                  fuzz/driver.c, where it is installed
+#
+# A run starts from the seeds in fuzz/corpus/<target> and from what earlier
+# runs found (kept in $(B)/fuzz/corpus/<target>, so a second run goes on
+# where the first one stopped). A finding ends make with an error; its
+# input is in $(B)/fuzz/ and the command to run it again is printed.
+# libFuzzer is clang's and often not installed; GCC has no counterpart.
+# Hence the driver of our own - less clever, but there.
+FUZZ_TARGETS ?= url json text viewer policy wframe
+FUZZ_SECONDS ?= 20
+# the longest input: 1024 bytes reach everything but the checks of a length;
+# the viewer has one at 2048 bytes (VSRC_MAX)
+FUZZ_LEN     ?= 1024
+FUZZ_LEN_viewer = 2304
+FUZZER       ?= driver
+FB            = $(B)/fuzz
+ifeq ($(FUZZER),libfuzzer)
+FUZZ_CC   = clang
+FUZZ_COV  = -fsanitize=fuzzer-no-link
+FUZZ_LINK = -fsanitize=fuzzer
+FUZZ_DRV  =
+else
+FUZZ_CC   = $(CC)
+FUZZ_COV  = -fsanitize-coverage=trace-pc,trace-cmp
+FUZZ_LINK =
+FUZZ_DRV  = $(FB)/driver.o
+endif
+FUZZ_BASE  = -std=gnu11 -O1 -g $(WARN) -fno-builtin -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+             -fno-omit-frame-pointer $(INC) -I. -Ifuzz
+FUZZ_FLAGS = $(FUZZ_BASE) $(FUZZ_COV)
+FUZZ_SRC   = $(COMMON) posix_plat.c $(VMSRT)
+# Coverage is recorded where it tells the search something: in the product
+# code and the STR$ routines. Not in the byte loops of movc.c and in the
+# allocator, which run the same way whatever the input says, and not in
+# the targets themselves - their second implementations would count every
+# finding twice and cost as much again. Each recorded block is a call into
+# the driver.
+FUZZ_NOCOV = movc vm_zone
+
+$(FB):
+	mkdir -p $(FB)
+
+# the driver itself is not instrumented for coverage: it is not what is
+# being explored
+$(FB)/driver.o: fuzz/driver.c | $(FB)
+	$(CC) -std=gnu11 -O2 -g $(WARN) -fsanitize=address,undefined -c -o $@ $<
+
+# the product code once, for all targets
+$(FB)/product.a: $(FUZZ_SRC) ../src/common/*.h | $(FB)
+	@rm -rf $(FB)/obj && mkdir -p $(FB)/obj
+	@for f in $(FUZZ_SRC); do b=$$(basename $$f .c); flags="$(FUZZ_FLAGS)"; \
+	    case " $(FUZZ_NOCOV) " in *" $$b "*) flags="$(FUZZ_BASE)";; esac; \
+	    $(FUZZ_CC) $$flags -c -o $(FB)/obj/$$b.o $$f || exit 1; done
+	@rm -f $@ && ar rcs $@ $(FB)/obj/*.o
+
+$(FB)/fuzz_%: fuzz/fuzz_%.c fuzz/fuzz.h tdsc.h $(FB)/product.a $(FUZZ_DRV)
+	$(FUZZ_CC) $(FUZZ_BASE) $(FUZZ_LINK) -pthread -o $@ $< $(FUZZ_DRV) $(FB)/product.a
+
+fuzz: $(foreach t,$(FUZZ_TARGETS),$(FB)/fuzz_$(t))
+	@for t in $(FUZZ_TARGETS); do \
+	    echo "== fuzz $$t ($(FUZZ_SECONDS) s)"; mkdir -p $(FB)/corpus/$$t; \
+	    dict=; [ -f fuzz/dict/$$t.dict ] && dict="-dict=fuzz/dict/$$t.dict"; \
+	    seeds=; [ -d fuzz/corpus/$$t ] && seeds=fuzz/corpus/$$t; \
+	    len=$(FUZZ_LEN); [ $$t = viewer ] && len=$(FUZZ_LEN_viewer); \
+	    $(FB)/fuzz_$$t -max_total_time=$(FUZZ_SECONDS) -max_len=$$len -artifact_prefix=$(FB)/$$t- $$dict \
+	        $(FB)/corpus/$$t $$seeds 2>$(FB)/$$t.log; rc=$$?; \
+	    grep -E '^(#[0-9]+.*done|nothing found|FUZZ:|Done )' $(FB)/$$t.log; \
+	    if [ $$rc -ne 0 ]; then echo "fuzz $$t: FAILED - see $(FB)/$$t.log"; tail -40 $(FB)/$$t.log; exit 1; fi; \
+	done
+
+check-all: check check-tsan fuzz
+
+clean:
+	rm -rf $(B) $(TSAN_B)
+
+.PHONY: all check check-syms check-pe check-loop check-tsan check-all fuzz clean

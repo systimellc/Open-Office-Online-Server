@@ -1,0 +1,133 @@
+/*
+ * Copyright (C) Bruli, 2026
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, see
+ * <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+
+/*
+ * text.h - encodings: base64, XML/HTML escaping, URL percent-encoding,
+ * query/form parameters, UTF-8 validation
+ *
+ * The *_append routines append to a class D string like STR$APPEND and
+ * return a condition value (SS$_NORMAL, or the STR$ status of the append
+ * that failed).
+ */
+#ifndef WOPI_TEXT_H
+#define WOPI_TEXT_H
+
+#include "dsc.h"
+
+/* base64 (RFC 4648). url_safe: '-' and '_' instead of '+' and '/', no
+ * padding - for session ids that appear in URL paths. */
+unsigned int b64_append(struct dsc$descriptor *out, const unsigned char *p, size_t n, int url_safe);
+
+/* Escapes & < > " ' for text and attribute values alike. Control
+ * characters that XML 1.0 forbids (all below 0x20 except tab, LF, CR) are
+ * replaced by '?': a file name from a WOPI host could contain them, and a
+ * single one makes the whole discovery or HTML document invalid. */
+unsigned int xml_esc_append(struct dsc$descriptor *out, const struct dsc$descriptor *in);
+
+/* Percent-encodes every byte except the unreserved set A-Z a-z 0-9 - . _ ~
+ * (RFC 3986), with upper-case hex digits. */
+unsigned int url_enc_append(struct dsc$descriptor *out, const struct dsc$descriptor *in);
+
+/* Percent-decodes into out (replacing its value). form: '+' means space
+ * (application/x-www-form-urlencoded). SS$_BADPARAM for a malformed escape
+ * and for an encoded NUL; out is then unchanged. */
+unsigned int url_dec(struct dsc$descriptor *out, const struct dsc$descriptor *in, int form);
+
+/*
+ * Looks up a parameter in a query string or form body ("a=1&b=2"): the name
+ * (an ASCII constant) is compared case-insensitively - hosts write WOPISrc
+ * and wopisrc. Returns 1 and the decoded value in val, 0 if absent, -1 if
+ * malformed or if the parameter is present twice with different values:
+ * two WOPISrc values in one request must never be resolved by guessing
+ * which one counts.
+ */
+int param_get(const struct dsc$descriptor *qs, const struct dsc$descriptor *name, int form,
+              struct dsc$descriptor *val);
+
+/*
+ * A message as it may be written to a log: out receives a copy of in, at
+ * most max bytes of it (the rest replaced by "..."), in which every
+ * character that a reader of the log could take for the end of a line, or
+ * a terminal for a command, is replaced by '?': the control characters
+ * below 0x20 and 0x7F, the C1 controls (U+0080 to U+009F, among them NEL)
+ * and the Unicode line and paragraph separators (U+2028, U+2029). Bytes
+ * that are not UTF-8 at all are replaced too, each by a '?': the result is
+ * always well-formed UTF-8, of the same length as what was kept.
+ *
+ * Log messages carry text from outside: a file name from a host (JSON
+ * allows a line feed in BaseFileName), the host's X-WOPI-ServerError, parts
+ * of a refused address. Written as received, such text could add lines to
+ * the log that the server never wrote - a second "line" that says a host
+ * was allowed, or an error that blames someone else. Both platforms call
+ * this in plat_log(), so no caller has to remember it.
+ */
+/* Why 8192: the longest line there is reason to write whole is the report
+ * of a self-test that failed - what a hanging worker saw of itself (up to
+ * 4500 bytes, worker_says in app.c), and after it the tries of the
+ * diagnosis and the conclusion, which is the part to act on and stands
+ * last. 4096 cut exactly that. */
+#define LOG_LINE_MAX 8192u
+unsigned int log_clean(struct dsc$descriptor *out, const struct dsc$descriptor *in, size_t max);
+
+/* Text from outside as the inside of a JSON string, appended to out
+ * (class D): first made what a log line is (log_clean: well-formed UTF-8,
+ * no control character, cut at max bytes), then with quotation mark and
+ * backslash escaped - after the first step they are the only two
+ * characters JSON does not take as they are. What is written between two
+ * quotation marks stays between them. */
+unsigned int json_text_append(struct dsc$descriptor *out, const struct dsc$descriptor *in, size_t max);
+
+/* 1 if the n bytes at p are well-formed UTF-8 (no overlongs, no
+ * surrogates, <= U+10FFFF). Bytes, not a descriptor: it also checks byte
+ * buffers longer than a string can be (JSON bodies). */
+int utf8_valid(const unsigned char *p, size_t n);
+
+/*
+ * The clients an X-Forwarded-For header names, for the log.
+ *
+ * A reverse proxy writes into this header the address it received a
+ * request from. A proxy that finds the header already there appends to
+ * it, so its value is one address or a list, the entry of the nearest
+ * proxy last. out (class D) receives the addresses, separated by ", "; of
+ * a list longer than FWD_SHOWN the last FWD_SHOWN after "..., " - the
+ * last ones are those the nearest proxies wrote, the first ones what the
+ * request brought along.
+ *
+ * Returns 1 if the header is a list of IP addresses and nothing else, 0
+ * otherwise (out is then empty). What counts as an address is narrow on
+ * purpose, because the text goes into the log as it stands: four decimal
+ * numbers of 0 to 255 without leading zeros for IPv4; the notation of
+ * RFC 4291 for IPv6 (groups of one to four hexadecimal digits, "::" once,
+ * an IPv4 address in place of the last two groups); either with a port,
+ * the IPv6 address then in brackets ("192.0.2.7:4711", "[2001:db8::7]",
+ * "[2001:db8::7]:4711"). Blanks and tabs around an entry are skipped.
+ * Ports and brackets are left out, letters come out in lower case. A
+ * header of more than FWD_MAX bytes is not looked at.
+ *
+ * The header is what a request says about itself, not what the server
+ * knows: whoever reaches the server directly can write anything there
+ * that looks like an address. It is for showing, beside the address the
+ * connection really came from - never for a decision.
+ */
+#define FWD_SHOWN 4
+#define FWD_MAX   512u
+int fwd_clients(struct dsc$descriptor *out, const struct dsc$descriptor *header);
+
+#endif

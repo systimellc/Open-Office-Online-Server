@@ -1,0 +1,422 @@
+# VMSRT – an OpenVMS run-time for Linux and Windows (stage 1: core, 0.4.0)
+
+Copyright (C) Bruli, 2026. Licensed under the GNU Lesser General Public License, version 2.1 or (at your option) any later version; see `COPYING.LESSER`.
+
+A C library that reproduces OpenVMS system services and RTL routines on
+Linux and Windows, as the foundation for the Syspack port, for the OpenVMS
+BASIC compiler `vbasic` and for the WOPI server. Stage 1 contains the core
+everything else builds on. On Windows, the core (zones, descriptors, STR$,
+MOVC) is available now; see [Windows](#windows).
+
+| Area | Routines |
+|---|---|
+| Copy and fill | `LIB$MOVC3`, `LIB$MOVC5` |
+| Named zones | `LIB$CREATE_VM_ZONE`, `LIB$DELETE_VM_ZONE`, `LIB$RESET_VM_ZONE`, `LIB$VERIFY_VM_ZONE`, `LIB$FIND_VM_ZONE`, `LIB$SHOW_VM_ZONE`, `LIB$GET_VM`, `LIB$FREE_VM`, `LIB$GET_VM_64`, `LIB$FREE_VM_64`, `LIB$GET_VM_PAGE`, `LIB$FREE_VM_PAGE`, `VRT$VM_CHECK`, `VRT$ZONE_CHECK_NX`, `VRT$ZONE_STATS` |
+| Descriptors | `descrip.h` (S, D, VS, Z, SD, P, A, NCA, DSC64), `VRT$ARRAY_INIT/ELEM/BOUNDS/COUNT/ITERATE/SECTION/COPY/ALLOC/FREE` |
+| STR$ | `ANALYZE_SDESC`, `GET1_DX`, `FREE1_DX`, `COPY_DX`, `COPY_R`, `APPEND`, `PREFIX`, `CONCAT`, `LEFT`, `RIGHT`, `POS_EXTR`, `LEN_EXTR`, `POSITION`, `FIND_FIRST_IN_SET`, `FIND_FIRST_NOT_IN_SET`, `UPCASE`, `TRIM`, `COMPARE`, `COMPARE_EQL`, `CASE_BLIND_COMPARE`, `DUPL_CHAR`, `REPLACE`, `ELEMENT`, `TRANSLATE`, `MATCH_WILD` |
+| ASTs, event flags | `SYS$DCLAST`, `SYS$SETAST`, `SYS$SETEF`, `SYS$CLREF`, `SYS$READEF`, `SYS$WAITFR`, `SYS$WFLOR`, `SYS$WFLAND`, `SYS$HIBER`, `SYS$WAKE` (own process) |
+| Lock manager | `SYS$ENQ`, `SYS$ENQW` (11 arguments each), `SYS$DEQ` on libdlm |
+| Mode changes | `SYS$CMKRNL`, `SYS$CMEXEC`, the `_64` variants, `SYS$SETPRV`, `VRT$GET_MODE`, `VRT$ARG_COUNT`, `VRT$LAST_FAULT`, `VRT$GET_PRIVS` |
+
+## Naming
+
+All public names follow `FAC$NAME`: a three-letter facility plus `$` is
+reserved (`SYS$`, `LIB$`, `STR$`, `DSC$`, `LCK$`, `SS$_`, `PSL$`, `PRV$` …).
+Extensions without an OpenVMS counterpart are called `VRT$`, internal
+routines `VRT$$`.
+
+Every routine exists twice as a real linker symbol: in lower case
+(`sys$enq`, as usual in VMS C) and in upper case (`SYS$ENQ`) as an alias, so
+the BASIC compiler can call either form. C code also gets upper-case macros.
+The library currently has 75 public routines, that is 150 such symbols.
+
+## LIB$MOVC3 and LIB$MOVC5
+
+```c
+unsigned int lib$movc3(const unsigned short *length, const void *source, void *destination);
+unsigned int lib$movc5(const unsigned short *source_length, const void *source,
+                       const char *fill, const unsigned short *destination_length,
+                       void *destination);
+```
+
+The RTL forms of the VAX instructions: all arguments by reference, lengths
+are unsigned words (0 to 65535). `LIB$MOVC5` copies
+min(source length, destination length) bytes and fills the rest of the
+destination with the fill byte; a source length of 0 is a pure fill.
+Overlapping source and destination are allowed in both directions: the
+result is as if the whole source had been read before the first byte is
+written, as the VAX architecture defines it. Missing arguments return
+`LIB$_WRONUMARG`; a NULL address with a non-zero length returns
+`SS$_ACCVIO` instead of faulting.
+
+**Every copy in VMSRT goes through `LIB$MOVC5`.** The library does not call
+the C library's memory or string functions (`memcpy`, `memmove`, `memset`,
+`memcmp`, `memchr`, `strlen`, `strcmp`, `strcpy`, `strstr`, …), and it
+allocates only from its own zones (no `malloc`/`free`). Internally,
+`vrt$$move` and `vrt$$fill` split lengths beyond a word into `LIB$MOVC5`
+calls of at most 65535 bytes, in the order that keeps overlapping moves
+correct; comparisons and searches are plain byte loops in `movc.c`.
+What still comes from the C library is formatting, not copying: numbers
+into text and diagnostic messages (`snprintf`, `vsnprintf`, `fprintf`),
+and `getenv`/`strtol` for the few environment settings. A `$FAO`-based
+replacement belongs to the SYS$ stage.
+
+`movc.c` is compiled with `-fno-builtin` (and, with GCC,
+`-fno-tree-loop-distribute-patterns`). Without it, both GCC and clang
+recognise the fill loop and compile it into a call to `memset`. `make
+check-syms` (Linux) and the `check-syms` CTest test (Windows) inspect the
+objects with `nm` and fail on any reference to those functions.
+
+Class S, Z and SD destinations of STR$ are filled in a single `LIB$MOVC5`
+call: copy, truncate or pad with blanks is exactly its definition.
+
+## Named zones
+
+Every zone consists of areas mapped with `mmap` and
+`PROT_READ|PROT_WRITE` (Linux) or `VirtualAlloc` with `PAGE_READWRITE`
+(Windows), never with execute permission: every page carries the NX bit.
+A test jumps into zone memory and gets `SIGSEGV`, as it should.
+
+- **Kernel name:** the zone name shows in `/proc/<pid>/maps`, as
+  `[anon:VMS:<zone>]` (Linux ≥ 5.17 with `CONFIG_ANON_VMA_NAME`) or, where
+  that is not available, as `/memfd:VMS:<zone>` through a private memfd
+  mapping. Where the kernel knows `MFD_NOEXEC_SEAL`, the memfd is also sealed
+  against execution. The kernel does not allow `$` in the name; it becomes
+  `_` there. `VRT_ZONE_NAMING=memfd|none` forces one method.
+- **Guard page:** every area is followed by a `PROT_NONE` page. The one
+  exception: a zone with its own `get_page` routine gets its memory from
+  that routine, without a guard page and with the routine's protection.
+- **Algorithms:** `LIB$K_VM_FIRST_FIT` (boundary tags, immediate
+  coalescing), `QUICK_FIT`, `FREQ_SIZES` and `FIXED` (lookaside lists on
+  top).
+- **Flags:** `GET_FILL0/1`, `FREE_FILL0/1`, `NO_EXTEND`, page limit,
+  user-supplied `get_page`/`free_page`.
+- **Sizes:** in pagelets (512 bytes), as on OpenVMS.
+- **No `malloc`:** zone control blocks and all internal structures (AST
+  queue, lock table, dynamic strings) also live in named zones of their own
+  (`VRT$AST_ZONE`, `VRT$LOCK_ZONE`, `STR$STRING_ZONE`, `DEFAULT_ZONE`).
+
+### Header and trailer of every allocation
+
+```
+ Block:   | header 32 bytes | user data (requested bytes) | trailer 16 bytes | rest |
+ Header:  block size+flags | zone id | magic | requested size | checksum
+ Trailer: two canary words, directly behind the last requested byte
+```
+
+With an alignment above 32 bytes the header grows to the alignment.
+Checksum and canaries are keyed with the block address and a random secret
+per zone (`getrandom`, non-blocking; without entropy, address and time are
+used). A copied or guessed header therefore fails the check.
+
+Header and trailer are checked in every memory routine once the block is
+allocated:
+
+- **`LIB$FREE_VM`:** the block itself and its neighbours. A damaged block is
+  *not* freed (`LIB$_BADTAGVAL`); a size that does not match is refused with
+  `LIB$_BADBLOSIZ`.
+- **`LIB$GET_VM`:** the neighbours of the block it hands out.
+- **`LIB$VERIFY_VM_ZONE`:** every block (`LIB$_BADTAGVAL` or `LIB$_BADZONE`).
+  Links in free and lookaside lists are checked against the areas before
+  they are followed, and the length of the lists is bounded: a damaged link
+  gives `LIB$_BADZONE`, not a crash and not an endless loop. `LIB$GET_VM`
+  checks a lookaside link the same way (`LIB$_BADTAGVAL`).
+- **`LIB$SHOW_VM_ZONE`:** lists damaged blocks.
+- **`VRT$VM_CHECK`:** checks a single block on request.
+- **STR$ routines:** check every dynamic string (CLASS_D) before reading,
+  changing or freeing it.
+- **Environment variable `VRT_VM_CHECK`:** `full` checks the whole zone on
+  every `LIB$GET_VM`/`LIB$FREE_VM`; `abort` ends the process at the first
+  damage with `%VRT-F-BADTAGVAL` (for development).
+
+An overrun by a single byte is detected (there is a test for it).
+
+## Descriptors
+
+Field names, class and type codes follow the OpenVMS Calling Standard. On
+64-bit Linux, `dsc$a_pointer` and `dsc$a_a0` are native 64-bit pointers. The
+compiler pads 4 bytes after `dsc$b_class`, so `$DESCRIPTOR` and positional
+initialisation `{len, dtype, class, ptr}` work as usual.
+
+**Arrays** (`DSC$DESCRIPTOR_A_TYPE(n)`, `DSC$K_A_SIZE(n)`):
+
+- **CLASS_A** with multipliers, row or column major (`dsc$v_fl_column`).
+- **CLASS_NCA** with byte strides.
+- **`VRT$ARRAY_SECTION`:** makes an NCA view of an A or NCA array with any
+  step (negative too). The view keeps the source's subscripts; column 3 of
+  a row-major array, for example, is an NCA with stride 20.
+- **`VRT$ARRAY_COPY`:** copies element by element in subscript order between
+  any shapes with the same number of elements. The result is that of an
+  array assignment: when source and destination overlap (for example
+  `A(2:10) = A(1:9)`), the source goes through a temporary block of the
+  default zone.
+- **`VRT$ARRAY_ALLOC`:** allocates descriptor and data together in a zone.
+
+## STR$
+
+Supports S, Z, SD, D and VS (destination) and A with DTYPE_T (source).
+Dynamic strings live in `STR$STRING_ZONE`. `STR$UPCASE` and
+`STR$CASE_BLIND_COMPARE` follow the DEC Multinational Character Set, as the
+manual specifies for `STR$UPCASE`; umlauts and accented letters sit where
+they are in ISO Latin-1. Unlike Latin-1, 0xF7 (MCS: œ) becomes 0xD7, and
+0xF0/0xFE (reserved in MCS) stay unchanged.
+
+If VMSRT finds a damaged neighbouring block while it allocates a string,
+STR$ reports that finding (for example `LIB$_BADTAGVAL`) and not
+`STR$_INSVIRMEM`, so a lack of memory and damage stay distinguishable.
+
+Differences from OpenVMS:
+- Errors are returned as condition values, not signalled.
+- `STR$CONCAT` expects a list terminated by `NULL`, because C has no argument
+  count.
+
+## ASTs and event flags
+
+**ASTs** follow the OpenVMS rules for the four access modes (kernel 0,
+executive 1, supervisor 2, user 3). An AST of mode m is delivered only if
+- ASTs of mode m are enabled (`SYS$SETAST` in mode m),
+- no other AST of mode m is running (one after the other per mode, FIFO),
+- no AST of a more privileged mode is running, and
+- no thread is working in a more privileged mode (`SYS$CMKRNL`/`SYS$CMEXEC`).
+
+So a user-mode AST waits while the mainline is in executive or kernel mode;
+an executive-mode AST is delivered in executive mode too, and a kernel-mode
+AST runs even while a user-mode AST is active. There is one delivery thread
+per mode; the AST routine runs in the mode of its AST (`VRT$GET_MODE`).
+
+- `SYS$SETAST` acts on the caller's mode (as on OpenVMS) and returns
+  `SS$_WASSET`/`SS$_WASCLR`. `SYS$SETAST(0)` waits until a running AST of
+  that mode has finished.
+- **AST control blocks and ASTLM:** every AST takes an ACB, which counts
+  against the AST limit (default 1024; `VRT_ASTLM` or `VRT$SET_ASTLM`; 0 = no
+  limit). `SYS$DCLAST` returns `SS$_EXQUOTA` when the limit is reached and
+  `SS$_INSFMEM` without memory – no AST is lost silently. A delivered AST no
+  longer counts. `SYS$ENQ` allocates the ACBs for the completion and
+  blocking AST when it is called and reports `SS$_EXQUOTA` there; the later
+  delivery cannot fail any more. An invalid value in `VRT_ASTLM` is ignored
+  (it does not become 0 = no limit); 0 as "no limit" is a VMSRT extension.
+- An AST that is queued while its own routine runs (a new blocking AST
+  during the blocking-AST routine) is delivered once more afterwards; queued
+  twice before delivery, it stays one AST.
+
+**Event flags:** local clusters 0 and 1 (flags 0–63); `EFN$C_ENF` (128)
+means "no flag".
+
+Difference: the interrupted code is not stopped; it keeps running in
+parallel with the AST. Critical sections are protected as on OpenVMS, with
+`SYS$SETAST(0)`.
+
+## $ENQ / $ENQW / $DEQ on the Linux DLM
+
+Every VMS lock becomes a DLM lock, requested with the 11-argument call
+`dlm_ls_lock()`. The lock modes NL to EX are identical in both lock managers.
+
+| OpenVMS | Linux DLM |
+|---|---|
+| `LCK$M_VALBLK`, `CONVERT`, `NOQUEUE`, `QUECVT`, `NODLCKWT`, `NODLCKBLK`, `EXPEDITE` | the corresponding `DLM_LKF_*` |
+| `LCK$M_SYNCSTS` | `SS$_SYNCH` when the grant arrives within `VRT_SYNCSTS_USEC` (default 2000 µs); then no AST and no event flag |
+| `LCK$M_SYSTEM` | a name space of its own; requires SYSLCK |
+| `parid` | name qualified with a hash of the parent's name; the parent must be granted |
+| `rsdm_id` | a name space of its own per resource domain |
+| `LCK$M_XVALBLK` | `SS$_UNSUPPORTED` (the DLM's user-space LVB has only 32 bytes) |
+| `$DEQ` `DEQALL`, `CANCEL`, `INVVALBLK`, value block | `DEQALL` (children first), `DLM_LKF_CANCEL`, `DLM_LKF_IVVALBLK`, `DLM_LKF_VALBLK` |
+
+More OpenVMS semantics:
+
+- **Name space:** resource names are separated per Linux gid, like the UIC
+  group, and also by the resource's access mode: a user-mode and an
+  executive-mode resource of the same name are different resources.
+- **Two access modes, as on OpenVMS:**
+  - The *resource's* mode is the less privileged of `acmode` and the
+    caller's mode; a sub-lock takes its parent's. According to the manual,
+    `acmode` only affects the resource name; it "does not affect the access
+    mode associated with the lock or its blocking and completion ASTs".
+  - The *lock* belongs to the mode of the caller of `$ENQ`. From a less
+    privileged mode it can be neither converted nor dequeued nor used as a
+    parent (`SS$_IVLOCKID`). `$DEQ` with `LCK$M_DEQALL` dequeues only locks
+    of the given mode (maximized with the caller's) and of less privileged
+    modes.
+  - Completion and blocking ASTs run in the mode of the caller of the
+    request in question (new lock or conversion).
+  - Example: executive-mode code with `acmode = PSL$C_USER` uses the
+    user-mode resource, but the lock belongs to executive mode, and its ASTs
+    run there.
+- **Blocking AST:** a blocking AST that has not been delivered yet is not
+  queued a second time; when the lock is dequeued, it is dropped. A lock that
+  is converting gets no blocking AST (manual); the Linux DLM sends one
+  anyway, and VMSRT holds it back and delivers it once the conversion has
+  completed – after the completion AST. Dropping it would be unsafe: after a
+  failed conversion the DLM does not repeat it, and the waiter would hang.
+- **LKSB:** the lock id is in the LKSB as soon as the DLM has accepted the
+  request, and always before the first AST – also when the grant arrives
+  before `dlm_ls_lock()` returns, so the AST routine can `$DEQ` the lock at
+  once. The status is in the LKSB only on completion. The 16-byte value
+  block is read on grant and written on conversion or `$DEQ` from PW/EX
+  (which also clears an invalid mark). `SS$_VALNOTVALID` reports an invalid
+  value block; `LCK$M_INVVALBLK` takes effect only from PW/EX.
+- **`NOQUEUE`:** on failure, returns `SS$_NOTQUEUED` directly as the status.
+- **`$DEQ` of a waiting request:** the AST reports `SS$_ABORT`, also when
+  another thread waits for the request in `$ENQW`. A `CANCEL` reports
+  `SS$_CANCEL`; `CANCEL` on a lock that is already granted gives
+  `SS$_CANCELGRANT`. If the DLM grants the request while `$DEQ` is
+  cancelling it, `$DEQ` waits for that grant and then dequeues the lock.
+- **Parent with sub-locks:** `$DEQ` returns `SS$_SUBLOCKS`.
+
+**Operation:**
+- Lockspace: `VMSRT` by default, changed with `VRT_LOCKSPACE` or
+  `VRT$SET_LOCKSPACE`.
+- The lockspace must exist (`dlm_controld`/corosync running). Root or
+  `CAP_SYS_ADMIN` creates it the first time; other processes only open it.
+- Link against `libdlm` (`-ldlm`).
+
+## $CMKRNL / $CMEXEC
+
+Linux has no VMS access modes. VMSRT reproduces their observable rules:
+
+- **Mode per thread:** every thread has a current mode, `PSL$C_USER` at
+  first.
+- **Privileges:** from user or supervisor mode, changing to kernel mode
+  requires CMKRNL, and to executive mode CMEXEC (or CMKRNL). Code that
+  already runs in executive or kernel mode needs neither – as on OpenVMS,
+  where executive-mode code may call `$CMKRNL` without CMKRNL. The new mode
+  is the more privileged of the current and the target mode.
+- **In an inner mode:**
+  - user-mode ASTs are held back;
+  - `SIGINT`, `SIGQUIT`, `SIGTSTP`, `SIGHUP`, `SIGTERM`, `SIGALRM` and
+    `SIGUSR1/2` are blocked;
+  - ASTs of less privileged modes are held back (see ASTs);
+  - hardware exceptions come back as the condition values OpenVMS signals
+    for them, instead of ending the process: `SS$_ACCVIO`, `SS$_ALIGN`,
+    `SS$_INTDIV`, `SS$_INTOVF`, `SS$_FLTDIV`, `SS$_FLTOVF`, `SS$_FLTUND`,
+    `SS$_FLTINV`, `SS$_FLTINE`, `SS$_SUBRNG`, `SS$_HPARITH`, `SS$_OPCDEC`,
+    `SS$_RADRMOD` (`VRT$LAST_FAULT` returns signal and address).
+- **Argument list:** 64-bit elements, the first element is the count (up to
+  32). This corresponds to `SYS$CMKRNL_64`. `VRT$ARG_COUNT` replaces
+  `va_count`.
+- **Where privileges come from:**
+  - `euid 0` has every privilege.
+  - Otherwise each Linux group `vms_<privilege>` grants one privilege, for
+    example `vms_cmkrnl`, `vms_cmexec`, `vms_syslck`.
+  - `SYS$SETPRV` follows the rules of the manual: `enbflg`/`prmflg` other than
+    0 and 1 give `SS$_IVSTSFLG`. Temporarily (`prmflg` 0), authorised
+    privileges can be enabled, any privilege from executive or kernel mode,
+    and any privilege while SETPRV is enabled (the counterpart of an image
+    installed with SETPRV). Permanently (`prmflg` 1), only authorised ones or
+    any from executive/kernel mode – SETPRV alone is not enough for that.
+    SETPRV among the authorised privileges authorises all. Not every
+    requested privilege enabled: `SS$_NOTALLPRIV` (a success status).
+    `VRT$GET_PRIVS(0/1/2)` returns the current, authorised and permanent
+    privileges.
+
+This reproduces the semantics; it is **not a protection boundary**: inner
+modes run in the same address space with the same Linux rights.
+
+## Windows
+
+The core – zones, descriptors, STR$, `LIB$MOVC3/5` – runs on Windows
+(x64). The same source files are used; the differences are confined to a
+few places:
+
+| Linux | Windows | Where |
+|---|---|---|
+| `mmap(PROT_READ\|PROT_WRITE)` + `PROT_NONE` guard | `VirtualAlloc(MEM_RESERVE, PAGE_NOACCESS)` for area + guard, then `MEM_COMMIT, PAGE_READWRITE` for the area only | `vm_zone.c` |
+| `munmap` | `VirtualFree(base, 0, MEM_RELEASE)` (whole reservation, guard included) | `vm_zone.c` |
+| zone name in `/proc/<pid>/maps` | no names for private memory on Windows; `LIB$SHOW_VM_ZONE` still shows them | `vm_zone.c` |
+| `VRT$ZONE_CHECK_NX` reads `/proc/self/maps` | `VirtualQuery`: area committed exactly `PAGE_READWRITE`, guard reserved and uncommitted *in the same reservation* | `vm_zone.c` |
+| `getrandom` (zone keys) | `BCryptGenRandom` with the system-preferred RNG | `vm_zone.c` |
+| `pthread_mutex_t`, `pthread_once`, `__thread` | `SRWLOCK` (exclusive), `InitOnceExecuteOnce`, `__declspec(thread)` | `vrt_plat.h` |
+| upper-case aliases with `__attribute__((alias))` | the same with clang-cl (COFF supports it); `/alternatename` with cl.exe | `vrt_int.h` |
+
+DEP is always on for 64-bit Windows processes, and `PAGE_READWRITE` never
+includes execute permission, so zone memory is NX there too.
+
+Not yet on Windows: ASTs and event flags, `$ENQ/$DEQ` and `$CMKRNL/$CMEXEC`.
+The lock manager is planned on the Windows Failover Cluster service – the
+NT counterpart of the VMS distributed lock manager – once the WOPI server
+needs it.
+
+Build (supported compiler: clang-cl, e.g. Visual Studio with the
+"C++ Clang tools for Windows" component):
+
+```
+cmake -S . -B build -G "Visual Studio 17 2022" -T ClangCL
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+This produces `vmsrt_core.lib` (link with `bcrypt.lib`, which CMake adds)
+and runs `vrt_core_test` and `check-syms`.
+
+## Build and test
+
+```
+make            # libvmsrt.a, libvmsrt.so and libvmsrt_core.a (needs libdlm-dev / dlm-devel)
+make core       # only libvmsrt_core.a: zones, descriptors, STR$ – without libdlm
+make test       # all tests below
+make check-syms # no C library memory/string functions in any object
+```
+
+`make test` runs:
+
+| Test | What it checks |
+|---|---|
+| `test/vrt_test` (plain and ASan/UBSan) | the whole Linux library against a DLM mock: 158 checks |
+| `test/vrt_core_test` | the portable core test, the same file CTest runs on Windows: MOVC (88 209 overlap cases against a reference), moves beyond 65535 bytes, zones, STR$, six threads |
+| `test/vrt_core_test_winsim` | the same test with the **Windows code paths**, compiled with `-D_WIN32` against `test/winsim/`, a strict emulation of the Win32 calls the core uses |
+| `check-syms` | `nm -u` of every object: no `mem*`, `str*`, `malloc`/`free` |
+
+The emulation in `test/winsim/` exists because the Windows branches would
+otherwise only be compiled, never executed, on Linux. It follows the
+documented rules of each call and counts every violation – for example
+`VirtualFree(MEM_RELEASE)` with anything but a reservation's base address
+and a size of 0 fails as it does on Windows, and a second acquisition of an
+SRW lock by its owner aborts instead of deadlocking. Two deliberate
+mistakes in `vm_zone.c` (releasing with the mapping length; committing the
+guard page) both make the emulated test fail. It is not a replacement for
+running `ctest` on Windows.
+
+**`libvmsrt_core.a`** contains zones, descriptors and STR$, but neither the
+lock manager nor threads. It is meant for processes that already use
+`libdlm_lt` themselves (dlmbt, the nginx module): `libvmsrt.so` links the
+thread-capable `libdlm`, and the two must not end up in the same process.
+
+The Makefile always appends `-fPIC -pthread` (`override`), even when
+`CFLAGS` is given on the command line, for example with the hardening flags
+of `dpkg-buildflags`: the archive ends up in shared objects (the nginx
+module), and `__thread` variables without `-fPIC` could not be linked there.
+
+Users of VMSRT (each with its own README):
+
+| Project | What VMSRT does there |
+|---|---|
+| `vmsbasic` | strings as class D/S descriptors, arrays with class A descriptors, all memory in zones, `STR$…`/`LIB$…` called directly by their VMS names |
+| `dlmbt` | context, page cache and outputs in zones; pages are checked after every change |
+| `dlmbt/nginx` | per-request peer data in a worker zone, checked at pool cleanup; linked privately into the module (`--exclude-libs`) |
+
+`test/dlm_mock.c` reproduces the Linux DLM's semantics in-process: queues,
+compatibility matrix, FIFO, conversions first, NOQUEUE, CANCEL, LVB and
+blocking ASTs. A test hook (`dlm_mock_lock_delay_ms`) makes `dlm_ls_lock()`
+return later, so that the grant arrives first – the race the real libdlm can
+produce. The 158 checks cover every area above, including the NX proof,
+header/trailer detection, damaged list links and the access-mode rules.
+
+## Changes in 0.4.0
+
+- Windows port of the core (see [Windows](#windows)); `CMakeLists.txt`.
+- `LIB$MOVC3`, `LIB$MOVC5`; all copies, fills, comparisons and searches of
+  the library go through `movc.c`, none through the C library.
+- Fix: `STR$RIGHT` returned `STR$_ILLSTRPOS` for every call, because the
+  implicit end position was passed as 0x7FFFFFFF instead of the source
+  length. Now only a start position below 1 yields that status.
+
+## Next stages
+
+1. **Catalogue** of all SYS$, LIB$, SMG$ and RMS$ entries with their Linux
+   mapping and order.
+2. **SMG$** complete, output for the VT320.
+3. **RMS** on PostgreSQL, record layouts from the CIF. This needs the CIF's
+   schema.
+4. **SYS$ and LIB$** in waves: time and date, `$FAO`, `$GETMSG`, signals and
+   condition handling, logical names, timers, `$QIO` for terminal and
+   mailbox, processes, item-list services (`$GETJPI`, `$GETSYI`, `$GETDVI`)
+   and so on.
