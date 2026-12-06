@@ -162,6 +162,9 @@ typedef struct {
     gdecl  *gd;  size_t ngd, capgd;     /* the object group being read       */
     gdata  *gv;  size_t ngv, capgv;
     one_xguid *xs; size_t capxs;        /* decoded references, scratch       */
+    one_xguid *cs; size_t capcs;        /* decoded object spaces referenced,
+                                         * scratch: beside xs, as an object
+                                         * hands both on at once             */
     pobj   *po;  size_t npo, cappo;     /* the object space being read       */
     one_xguid root;                     /* ... and its content root object   */
     int     has_root;
@@ -1611,6 +1614,61 @@ static int decode_refs(pk *p, size_t at, size_t end, size_t *count)
 }
 
 /*
+* Function: decode_cells
+*
+* Description: The Cell ID Array at at ([MS-FSSHTTPB] 2.2.1.13), decoded into
+*              the scratch table cs: of each Cell ID the object space it names
+*              (its second Extended GUID - the identity a space is handed on
+*              under, read_cell), with the entries that name no space left out,
+*              as null object references are. Their number in *count. 0 if the
+*              array is malformed or the zone has no room.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          pk *      -               IN/OUT
+*       at         size_t    -               IN
+*       end        size_t    -               IN
+*       count      size_t *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the pages a page series names)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int decode_cells(pk *p, size_t at, size_t end, size_t *count)
+{
+    cur c;
+    size_t k, i, m = 0;
+    *count = 0;
+    cur_init(p, &c, at, end);
+    k = c_count(p, &c);
+    if (c.bad) return 0;
+    if (k > p->capcs) {
+        /* sized to the count, which c_count has bounded by the bytes left */
+        one_xguid *t = (one_xguid *) zalloc(p->zone, k * sizeof(one_xguid));
+        if (!t) { PK_WHY(p, "out of memory"); return 0; }
+        if (p->cs) zfree(p->zone, p->cs);
+        p->cs = t;
+        p->capcs = k;
+    }
+    for (i = 0; i < k; i++) {
+        cellid x;
+        c_cell(p, &c, &x);
+        if (c.bad) return 0;
+        if (xnull(&x.b)) continue;
+        mem_move(&p->cs[m++], &x.b, sizeof x.b);
+    }
+    *count = m;
+    return 1;
+}
+
+/*
 * Function: enqueue_cell
 *
 * Description: Put the object space x on the list of spaces to read, unless it
@@ -1653,10 +1711,11 @@ static int enqueue_cell(pk *p, const cellid *x)
 *              its property set) to the sink: with the JCID from its partition
 *              4 twin, the identities it references, and - for a file data
 *              object - the bytes of the BLOB its partition 2 declaration names
-*              ([MS-ONESTORE] 2.7.6). An object whose JCID is not in the group
-*              is passed over: without it the model could not give it a kind.
-*              The object is also noted, with where its references are, for the
-*              order of the spaces read after this one.
+*              ([MS-ONESTORE] 2.7.6), and the object spaces it references. An
+*              object whose JCID is not in the group is passed over: without it
+*              the model could not give it a kind. The object is also noted,
+*              with where its references are, for the order of the spaces read
+*              after this one.
 *
 * Parameters:
 *
@@ -1671,6 +1730,7 @@ static int enqueue_cell(pk *p, const cellid *x)
 *   Date        Author      Implementor  What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-06  Bruli       Claude       BLOB by either identity, or from fragments
+*   2026-12-06  Bruli       Claude       The object spaces it references handed on
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1680,7 +1740,7 @@ static int emit_object(pk *p, size_t i)
     const gdecl *dcl = &p->gd[i];
     const gdata *dat = &p->gv[i];
     one_pkg_object o;
-    size_t j, nrefs, k;
+    size_t j, nrefs, nspaces, k;
     void *t;
 
     j = find_part(p, &dcl->key, PART_JCID, 0, SO_OBJ_DATA);
@@ -1697,6 +1757,14 @@ static int emit_object(pk *p, size_t i)
     }
     o.refs = p->xs;
     o.nrefs = nrefs;
+    /* the object spaces it references: a page series names its pages so
+     * (onemodel.c, which takes a section's pages from them) */
+    if (!decode_cells(p, dat->cells, p->n, &nspaces)) {
+        PK_WHY(p, "packaging: an object's references are malformed");
+        return 0;
+    }
+    o.spaces = p->cs;
+    o.nspaces = nspaces;
     dsc64_init(&o.blob);
     if (o.jcid & JCID_IS_FILE_DATA) {
         p->st.files++;
@@ -2220,6 +2288,7 @@ done:
     if (p.gd) zfree(zone, p.gd);
     if (p.gv) zfree(zone, p.gv);
     if (p.xs) zfree(zone, p.xs);
+    if (p.cs) zfree(zone, p.cs);
     if (p.po) zfree(zone, p.po);
     if (p.q) zfree(zone, p.q);
     if (p.stk) zfree(zone, p.stk);

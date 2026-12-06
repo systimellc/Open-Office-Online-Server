@@ -60,6 +60,7 @@
 #include "lok_abi.h"
 #include "onemodel.h"
 #include "onehtml.h"
+#include "onetoc.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -7022,6 +7023,110 @@ static void one_note(const one_doc_info *info)
     str$free1_dx(&t);
 }
 
+/* the most bytes of a notebook index the worker reads: an index lists the
+ * sections and groups of one folder, a few KiB in every notebook seen */
+#define ONE_TOC_MAX (16u * 1024u * 1024u)
+
+/*
+* Function: run_onetoc
+*
+* Description: The worker's work for a notebook's index (in names a .onetoc2
+*              file): its entries - the sections and section groups of the
+*              folder it is in - as lines of plain text into out, one an entry,
+*              in the index's order: "S" for a section or "G" for a group, the
+*              entry's number in the notebook's order (decimal), its colour (8
+*              hex digits, ffffffff for none), and its file or folder name,
+*              each separated by one space and the line ended by a newline. The
+*              service orders the notebook's tabs by them (app.c, one_index).
+*              An entry whose name could not be a file's or a folder's - empty,
+*              longer than 255 bytes, with a control character, a slash or a
+*              backslash - is left out: the service matches the names against
+*              the files the host lists, and never uses them as paths. The
+*              index is read here, in the sandboxed worker, for the reason a
+*              section is (run_onenote). Exit codes as run_onenote's.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       in         dsc$descriptor *  const           IN
+*       out        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if in or out
+*               are not a valid descriptor.
+*               Through diag, file_get64, file_put64: changes dsc_nul and
+*               g_diag; writes files, pipes or devices; opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (section groups and their order)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int run_onetoc(const struct dsc$descriptor *in, const struct dsc$descriptor *out)
+{
+    DSC_IN(in);
+    DSC_IN(out);
+    static const $DESCRIPTOR(d_read, "OneNote: the notebook index could not be read");
+    static const $DESCRIPTOR(d_write, "OneNote: the notebook index could not be written");
+    static const $DESCRIPTOR(k_s, "S ");
+    static const $DESCRIPTOR(k_g, "G ");
+    static const $DESCRIPTOR(k_sp, " ");
+    static const $DESCRIPTOR(k_nl, "\n");
+    static const $DESCRIPTOR(k_hexd, "0123456789abcdef");
+    buf file, list;
+    const struct dsc$descriptor *why = NULL;
+    struct dsc64$descriptor detail;
+    one_toc *toc;
+    size_t i, n, k;
+    int rc = WX_OK;
+    buf_init(&file, 0, ONE_TOC_MAX);
+    buf_init(&list, 0, 0);
+    if (!file_get64(in, &file)) {
+        diag(&d_read, NULL);
+        rc = WX_ONE_READ;
+        goto done;
+    }
+    toc = one_toc_open(0, &file.d, &why);
+    if (!toc) {
+        if (why) dsc64_of(&detail, why);
+        diag(&d_read, why ? &detail : NULL);
+        rc = WX_ONE_READ;
+        goto done;
+    }
+    n = one_toc_count(toc);
+    for (i = 0; i < n; i++) {
+        const one_register *e = one_toc_reg(toc, i);
+        const struct dsc$descriptor *name = &e->filename;
+        char col[8];
+        struct dsc$descriptor v;
+        int ok = name->dsc$w_length > 0 && name->dsc$w_length <= 255;
+        for (k = 0; ok && k < name->dsc$w_length; k++) {
+            unsigned char c = (unsigned char) name->dsc$a_pointer[k];
+            if (c < 0x20 || c == 0x7F || c == '/' || c == '\\') ok = 0;
+        }
+        if (!ok) continue;
+        for (k = 0; k < 8; k++) col[k] = k_hexd.dsc$a_pointer[(e->colour >> (28u - 4u * k)) & 0xFu];
+        if (!$VMS_STATUS_SUCCESS(dsc_view(&v, col, sizeof col)) ||
+            !(buf_append(&list, e->group ? &k_g : &k_s) && buf_append_u64(&list, e->order) &&
+              buf_append(&list, &k_sp) && buf_append(&list, &v) && buf_append(&list, &k_sp) &&
+              buf_append(&list, name) && buf_append(&list, &k_nl))) {
+            diag(&d_write, NULL);
+            rc = WX_ONE_WRITE;
+            goto done;
+        }
+    }
+    if (!file_put64(out, &list.d)) {
+        diag(&d_write, NULL);
+        rc = WX_ONE_WRITE;
+    }
+done:
+    buf_free(&list);
+    buf_free(&file);
+    return rc;
+}
+
 /*
 * Function: run_onenote
 *
@@ -7105,6 +7210,38 @@ done:
 }
 
 /*
+* Function: is_index
+*
+* Description: 1 if s names a notebook index (ends in ".onetoc2", in any case)
+*              - the file the worker reads with run_onetoc; else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       s          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (section groups and their order)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int is_index(const struct dsc$descriptor *s)
+{
+    DSC_IN(s);
+    static const $DESCRIPTOR(k_toc, ".onetoc2");
+    struct dsc$descriptor tail;
+    if (s->dsc$w_length < k_toc.dsc$w_length) return 0;
+    dsc_part(&tail, s, s->dsc$w_length - k_toc.dsc$w_length, k_toc.dsc$w_length);
+    return str$case_blind_compare(&tail, &k_toc) == 0;
+}
+
+/*
 * Function: is_section
 *
 * Description: 1 if the name s ends in ".one" (in any case): the service names
@@ -7160,9 +7297,9 @@ static int is_section(const struct dsc$descriptor *s)
 * Side effects: Changes g_alias_path, g_before, g_diag, g_diag_path,
 *               g_fonts_path, g_list_path, g_seen, g_t0 and g_want_path.
 *               Through dsc_set_fatal_output, run, run_edit, run_onenote,
-*               watch_start: changes dsc_nul, g_all, g_cb_mark, g_cb_marked,
-*               g_doc_h, g_doc_w, g_drawn, g_exe_base and 29 more; writes
-*               files, pipes or devices; opens or creates files; starts
+*               run_onetoc, watch_start: changes dsc_nul, g_all, g_cb_mark,
+*               g_cb_marked, g_doc_h, g_doc_w, g_drawn, g_exe_base and 29 more;
+*               writes files, pipes or devices; opens or creates files; starts
 *               threads; loads libraries into the process.
 *
 * Change history:
@@ -7170,6 +7307,7 @@ static int is_section(const struct dsc$descriptor *s)
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       A .one section goes to run_onenote
+*   2026-12-06  Bruli       Claude       A .onetoc2 index goes to run_onetoc
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7209,6 +7347,7 @@ static int main_utf8(int argc, struct dsc$descriptor *argv)
     /* a OneNote section is read by this program, not by LibreOffice, which
      * cannot read one */
     if (is_section(&argv[3])) return run_onenote(&argv[3], &argv[4]);
+    if (is_index(&argv[3])) return run_onetoc(&argv[3], &argv[4]);
     return run(&argv[1], &argv[2], &argv[3], &argv[4]);
 }
 

@@ -4547,30 +4547,258 @@ out:
 
 /* ---- the OneNote view ---------------------------------------------------- */
 
-/* the sections of one notebook that are shown; a notebook with more says
- * how many were left out. Each is fetched and read by a worker of its own,
- * one after the other, while the user waits for the view. */
-#define ONE_SECTIONS_MAX 64u
-/* the page made of them all: the sections' pictures are in it (data: URIs,
- * a third larger than the pictures), so it is a multiple of what one
- * section may be */
+/* A notebook is a folder: its sections are the .one files in it, and its
+ * section groups are the folders in it, each a notebook of its own kind -
+ * sections and groups again. The view shows them as OneNote Online - Office
+ * Online Server's OneNote - shows them, measured against it on a notebook of
+ * about a hundred sections in thirty groups: a column of tabs, the sections
+ * of a folder first, in the order of the folder's index (.onetoc2), then its
+ * groups, by name; a group's own tabs below it, indented, when it is opened.
+ * The recycle bin of OneNote (the folder OneNote_RecycleBin) is not shown.
+ *
+ * The tree is learnt when the view is first asked for (convert_onenote): a
+ * listing (EnumerateChildren) and the index of each folder. A section is read
+ * only when its tab is chosen (onenote_document), as OneNote Online does -
+ * that notebook is 300 MB of sections, and one page of all of them would be
+ * more than a browser can be asked to load. Each section is a document of
+ * its own (s<n>.html beside view.html), with the tabs of the whole notebook
+ * and the pages of that section.
+ *
+ * Bounds: NB_NODES_MAX sections and groups, groups NB_DEPTH_MAX deep, and
+ * NB_LISTS_MAX listings - what is beyond them is left out and counted. */
+#define NB_NODES_MAX 512u
+#define NB_DEPTH_MAX 8u
+#define NB_LISTS_MAX 160u
+/* the entries of one folder's listing that are looked at, and of its index */
+#define NB_LIST_MAX  512u
+#define NB_INDEX_MAX 1024u
+/* the most bytes of an index's entries as the worker writes them (lokworker.c,
+ * run_onetoc): a line an entry, 255 bytes of name at most */
+#define NB_INDEX_LIST_MAX ((uint64_t) NB_INDEX_MAX * 280u)
+/* a section's document: the section's pictures are in it (data: URIs, a
+ * third larger than the pictures), so it is a multiple of what one section
+ * may be */
 #define ONE_VIEW_MAX ((uint64_t) 1024 * MB)
+#define NB_NO_ORDER 0xFFFFFFFFu
+/* no colour known: the value a section's file and an index say "none" with
+ * (onemodel.h, ONE_NO_COLOUR - the service does not include the reader) */
+#define NB_NO_COLOUR 0xFFFFFFFFu
+#define NB_NO_PARENT 0xFFFFu
+/* a section's state: not read yet, read (its document's part is in the job
+ * directory), or not readable (its tab leads to a page that says so) */
+enum { NB_NEW = 0, NB_READY = 1, NB_BAD = 2 };
+/* what a listing's entry is */
+enum { LK_OTHER = 0, LK_SECTION = 1, LK_INDEX = 2, LK_FOLDER = 3 };
+/* how the host gave a notebook's section groups (notebook.how), for the log
+ * line that tells an administrator - and the next version of this file - what
+ * the host does: MS-WOPI lets a folder's listing name folders, and it lets a
+ * listing be asked for by a path (X-WOPI-RelativeTarget); which of the two
+ * SharePoint does is not written down anywhere */
+#define NB_BY_FOLDER    0x1u     /* folders in a listing                        */
+#define NB_BY_PATH      0x2u     /* a listing asked for by the group's path     */
+#define NB_PATH_IGNORED 0x4u     /* ... answered with the notebook's own listing */
 
-/* the notebook's sections as EnumerateChildren named them */
+/* a section or a section group of the notebook, in the order of the tabs */
 typedef struct {
-    struct dsc$descriptor name[ONE_SECTIONS_MAX];
-    struct dsc$descriptor url[ONE_SECTIONS_MAX];
-    unsigned n;                    /* sections kept                        */
-    unsigned more;                 /* sections beyond ONE_SECTIONS_MAX     */
-} one_list;
+    struct dsc$descriptor name;   /* the file's or the folder's name, as listed */
+    struct dsc$descriptor url;    /* a section's address, with the token the
+                                   * host gave for it: wiped when freed. Empty
+                                   * for a group                              */
+    uint32_t order;               /* its number in the folder's index         */
+    uint32_t colour;              /* a COLORREF (one_doc_colour), from the index
+                                   * or, once read, from the section itself;
+                                   * NB_NO_COLOUR while none is known         */
+    uint16_t parent;              /* the group it is in, NB_NO_PARENT if none */
+    uint8_t  depth;               /* 0 for the notebook's own                 */
+    uint8_t  group;               /* 1 a section group                        */
+    uint8_t  state;               /* a section's NB_*                         */
+} nb_node;
+
+typedef struct notebook {
+    nb_node  node[NB_NODES_MAX];
+    unsigned n;
+    unsigned more;                /* sections left out by the bounds         */
+    unsigned lists;               /* listings asked for                      */
+    unsigned how;                 /* NB_BY_* (above)                         */
+    unsigned stale;               /* groups the index names that the host
+                                   * does not have (deleted long ago)        */
+    unsigned single;              /* a section opened by itself: its address
+                                   * is the session's, with the session's
+                                   * token                                   */
+} notebook;
+
+/* one folder's listing */
+typedef struct {
+    struct dsc$descriptor name[NB_LIST_MAX];
+    struct dsc$descriptor url[NB_LIST_MAX];
+    unsigned char kind[NB_LIST_MAX];
+    unsigned n, more;
+} nb_list;
+
+/* an entry of a folder's index, as the worker wrote it; name is a view into
+ * the worker's list */
+typedef struct {
+    struct dsc$descriptor name;
+    uint32_t order, colour;
+    unsigned char group;
+} nb_ix;
+
+/* what the walk through the folders carries */
+typedef struct {
+    rq            *r;
+    session       *s;
+    const url_t   *src;          /* the notebook's folder                     */
+    notebook      *nb;
+    wopi_trace    *tr;
+    nb_list       *root;         /* the notebook's own listing: a host that
+                                  * ignores X-WOPI-RelativeTarget answers with
+                                  * it (nb_same_list)                       */
+    struct dsc$descriptor *prof; /* the worker's profile, for its notes      */
+    unsigned       nidx;         /* indexes read so far (their file names)   */
+} nb_ctx;
 
 /*
-* Function: one_child
+* Function: nb_free
 *
-* Description: wopi_child_cb: keeps the children that are sections (a .one
-*              file); the notebook's index (.onetoc2) and anything else in the
-*              folder is passed over. 0 (stop) only when there is no memory for
-*              the copy.
+* Description: Gives back the memory of the notebook of a OneNote view: its
+*              names, and its sections' addresses, which carry the host's
+*              tokens and are overwritten before their memory goes back (STR$
+*              does not clear what it frees).
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       nb         notebook *  -               IN/OUT
+*
+* Side effects: Can give the memory of nb back (it is empty then).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (section groups, a section read when chosen)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nb_free(notebook *nb)
+{
+    unsigned i;
+    if (!nb) return;
+    for (i = 0; i < NB_NODES_MAX; i++) {
+        dsc_wipe(&nb->node[i].url);
+        str$free1_dx(&nb->node[i].url);
+        str$free1_dx(&nb->node[i].name);
+    }
+    zfree(0, nb);
+}
+
+/*
+* Function: nb_new
+*
+* Description: A notebook of no sections yet, in the default zone - it lives as
+*              long as the session (nb_free, from app_session_free) - or NULL
+*              if there is no memory for it.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (section groups, a section read when chosen)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static notebook *nb_new(void)
+{
+    notebook *nb = (notebook *) zalloc(0, sizeof *nb);
+    unsigned i;
+    if (!nb) return (notebook *) 0;
+    mem_fill(nb, 0, sizeof *nb);
+    for (i = 0; i < NB_NODES_MAX; i++) {
+        dsc_init(&nb->node[i].name);
+        dsc_init(&nb->node[i].url);
+    }
+    return nb;
+}
+
+/*
+* Function: nb_truncate
+*
+* Description: Takes the nodes from n on back off the notebook - a group whose
+*              folder the host does not have, with what was added below it -
+*              their addresses wiped.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       nb         notebook *  -               IN/OUT
+*       n          unsigned    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (section groups)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nb_truncate(notebook *nb, unsigned n)
+{
+    while (nb->n > n) {
+        nb_node *e = &nb->node[--nb->n];
+        dsc_wipe(&e->url);
+        str$free1_dx(&e->url);
+        str$free1_dx(&e->name);
+    }
+}
+
+/*
+* Function: is_index_name
+*
+* Description: 1 if name is that of a notebook's or a group's index (it ends in
+*              ".onetoc2", in any case); else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the order of a folder's sections)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int is_index_name(const struct dsc$descriptor *name)
+{
+    DSC_IN(name);
+    static const $DESCRIPTOR(k_toc, ".onetoc2");
+    struct dsc$descriptor tail;
+    if (name->dsc$w_length <= k_toc.dsc$w_length) return 0;
+    dsc_part(&tail, name, name->dsc$w_length - k_toc.dsc$w_length, k_toc.dsc$w_length);
+    return str$case_blind_compare(&tail, &k_toc) == 0;
+}
+
+/*
+* Function: nb_child
+*
+* Description: wopi_child_cb: notes each child of a folder with what it is - a
+*              section (a .one file), the folder's index (.onetoc2), a folder
+*              (its address is a WOPI folder's, whatever its name: a section
+*              group), or something else, which is passed over. 0 (stop) only
+*              when there is no memory for the copy.
 *
 * Parameters:
 *
@@ -4585,37 +4813,116 @@ typedef struct {
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-06  Bruli       Claude       Indexes and folders too (section groups)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int one_child(void *ctx, const struct dsc$descriptor *name, const struct dsc$descriptor *url)
+static int nb_child(void *ctx, const struct dsc$descriptor *name, const struct dsc$descriptor *url)
 {
-    one_list *l = (one_list *) ctx;
-    if (!is_section_name(name)) return 1;
-    if (l->n == ONE_SECTIONS_MAX) {
+    nb_list *l = (nb_list *) ctx;
+    unsigned char kind = LK_OTHER;
+    url_t u;
+    $DESCRIPTOR_D(why);
+    url_init(&u);
+    if (url_parse(&u, url, &why) && policy_wopisrc_kind(&u.path) == WOPISRC_FOLDER) kind = LK_FOLDER;
+    else if (is_section_name(name)) kind = LK_SECTION;
+    else if (is_index_name(name)) kind = LK_INDEX;
+    url_free(&u);
+    str$free1_dx(&why);
+    if (kind == LK_OTHER || !name->dsc$w_length) return 1;
+    if (l->n == NB_LIST_MAX) {
         l->more++;
         return 1;
     }
     if (!$VMS_STATUS_SUCCESS(str$copy_dx(&l->name[l->n], name)) ||
         !$VMS_STATUS_SUCCESS(str$copy_dx(&l->url[l->n], url)))
         return 0;
-    l->n++;
+    l->kind[l->n++] = kind;
     return 1;
+}
+
+/*
+* Function: nb_list_free
+*
+* Description: Gives back a folder's listing: its names, and its addresses,
+*              which carry the host's tokens and are wiped first.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       l          nb_list *  -               IN/OUT
+*
+* Side effects: Can give the memory of l back (it is empty then).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (section groups)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nb_list_free(rq *r, nb_list *l)
+{
+    unsigned i;
+    if (!l) return;
+    for (i = 0; i < NB_LIST_MAX; i++) {
+        dsc_wipe(&l->url[i]);
+        str$free1_dx(&l->url[i]);
+        str$free1_dx(&l->name[i]);
+    }
+    zfree(r->zone, l);
+}
+
+/*
+* Function: nb_list_new
+*
+* Description: An empty listing, from the request's zone; NULL if there is no
+*              memory for it.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (section groups)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static nb_list *nb_list_new(rq *r)
+{
+    nb_list *l = (nb_list *) zalloc(r->zone, sizeof *l);
+    unsigned i;
+    if (!l) return (nb_list *) 0;
+    mem_fill(l, 0, sizeof *l);
+    for (i = 0; i < NB_LIST_MAX; i++) {
+        dsc_init(&l->name[i]);
+        dsc_init(&l->url[i]);
+    }
+    return l;
 }
 
 /*
 * Function: child_src
 *
-* Description: The address and the token of a section from the Url
-*              EnumerateChildren gave for it, into out (parsed, without its
-*              access_token) and tok. The Url comes from the host, and the next
-*              request of this server goes where it points, with a token in it:
-*              it is used only if it is a WOPI file (policy_wopisrc_kind) of
-*              the same origin as the notebook - a token is never sent to
-*              another host than the one that issued it ("token trading",
-*              MS-WOPI). A Url without a token of its own is given the
-*              notebook's. 1, or 0 with the reason in why.
+* Description: The address and the token of a section or a section group from
+*              the Url EnumerateChildren gave for it, into out (parsed, without
+*              its access_token) and tok. The Url comes from the host, and the
+*              next request of this server goes where it points, with a token
+*              in it: it is used only if it is a WOPI resource of the kind
+*              asked for - a file (WOPISRC_FILE) or a folder (WOPISRC_FOLDER),
+*              policy_wopisrc_kind - of the same origin as the notebook: a
+*              token is never sent to another host than the one that issued it
+*              ("token trading", MS-WOPI). A Url without a token of its own is
+*              given the notebook's. 1, or 0 with the reason in why.
 *
 * Parameters:
 *
@@ -4623,6 +4930,7 @@ static int one_child(void *ctx, const struct dsc$descriptor *name, const struct 
 *       folder      url_t *           const           IN
 *       url         dsc$descriptor *  const           IN
 *       folder_tok  dsc$descriptor *  const           IN
+*       kind        int               -               IN
 *       out         url_t *           -               IN/OUT
 *       tok         dsc$descriptor *  -               IN/OUT
 *       why         dsc$descriptor *  -               IN/OUT
@@ -4634,12 +4942,13 @@ static int one_child(void *ctx, const struct dsc$descriptor *name, const struct 
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-06  Bruli       Claude       A folder's address too (kind)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int child_src(const url_t *folder, const struct dsc$descriptor *url, const struct dsc$descriptor *folder_tok,
-                     url_t *out, struct dsc$descriptor *tok, struct dsc$descriptor *why)
+                     int kind, url_t *out, struct dsc$descriptor *tok, struct dsc$descriptor *why)
 {
     DSC_IN(url);
     DSC_IN(folder_tok);
@@ -4647,9 +4956,10 @@ static int child_src(const url_t *folder, const struct dsc$descriptor *url, cons
     DSC_IN(why);
     static const $DESCRIPTOR(p_token, "access_token");
     static const $DESCRIPTOR(p_ttl, "access_token_ttl");
-    static const $DESCRIPTOR(m_origin, "a section's address is on another host than the notebook");
-    static const $DESCRIPTOR(m_shape, "a section's address is not that of a WOPI file");
-    static const $DESCRIPTOR(m_token, "a section's address carries its token twice");
+    static const $DESCRIPTOR(m_origin, "the address is on another host than the notebook");
+    static const $DESCRIPTOR(m_shape, "the address is not that of a WOPI file");
+    static const $DESCRIPTOR(m_shape_folder, "the address is not that of a WOPI folder");
+    static const $DESCRIPTOR(m_token, "the address carries its token twice");
     static const $DESCRIPTOR(k_qm, "?");
     static const $DESCRIPTOR(k_amp, "&");
     url_t u;
@@ -4661,7 +4971,10 @@ static int child_src(const url_t *folder, const struct dsc$descriptor *url, cons
     url_init(&u);
     if (!url_parse(&u, url, why)) goto done;
     if (str$compare_eql(&u.origin, &folder->origin) != 0) { str$copy_dx(why, &m_origin); goto done; }
-    if (policy_wopisrc_kind(&u.path) != WOPISRC_FILE) { str$copy_dx(why, &m_shape); goto done; }
+    if (policy_wopisrc_kind(&u.path) != kind) {
+        str$copy_dx(why, kind == WOPISRC_FOLDER ? &m_shape_folder : &m_shape);
+        goto done;
+    }
     rc = param_get(&u.query, &p_token, 0, tok);
     if (rc < 0) { str$copy_dx(why, &m_token); goto done; }
     if (rc == 0 && !$VMS_STATUS_SUCCESS(str$copy_dx(tok, folder_tok))) goto done;
@@ -4772,23 +5085,558 @@ static int one_place(buf *dst, const struct dsc64$descriptor *src, unsigned i)
 }
 
 /*
-* Function: onenote_section
+* Function: nb_index_parse
 *
-* Description: Fetches section i of l into in and has a worker turn it into
-*              HTML in out (lokworker.c, run_onenote), which is then appended
-*              to page. 1 if the section's pages are on the page; 0 if it could
-*              not be shown (the reason is logged) - page is then unchanged,
-*              unless an append to it failed (page->failed).
+* Description: The entries the worker wrote for a folder's index (lokworker.c,
+*              run_onetoc: "S" or "G", the number, eight hex digits of colour,
+*              the name - a line each) into ix, at most NB_INDEX_MAX; their
+*              number. The worker is this program's own, but what it read came
+*              from outside: a line that is not exactly of that shape is passed
+*              over, and the names are only ever compared with the names the
+*              host listed - never used as a path or written into the page.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       list       dsc64$descriptor *  const           IN
+*       ix         nb_ix *             -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if list is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the order of a folder's sections)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned nb_index_parse(const struct dsc64$descriptor *list, nb_ix *ix)
+{
+    DSC64_IN(list);
+    const char *d = (const char *) list->dsc64$pq_pointer;
+    uint64_t n = list->dsc64$q_length, at = 0, e;
+    unsigned got = 0;
+    while (at < n && got < NB_INDEX_MAX) {
+        uint64_t p, k;
+        uint32_t order = 0, colour = 0;
+        int ok = 1;
+        for (e = at; e < n && d[e] != '\n'; e++)
+            ;
+        /* "K " */
+        p = at;
+        if (e - p < 2 || (d[p] != 'S' && d[p] != 'G') || d[p + 1] != ' ') ok = 0;
+        else p += 2;
+        /* the number: 1 to 10 digits, at most 0xFFFFFFFF */
+        for (k = 0; ok && p < e && d[p] != ' '; p++, k++) {
+            uint64_t v;
+            if (d[p] < '0' || d[p] > '9' || k == 10) { ok = 0; break; }
+            v = (uint64_t) order * 10u + (uint64_t) (d[p] - '0');
+            if (v > 0xFFFFFFFFu) { ok = 0; break; }
+            order = (uint32_t) v;
+        }
+        if (ok && (k == 0 || p >= e || d[p] != ' ')) ok = 0;
+        if (ok) p++;
+        /* the colour: 8 hex digits */
+        for (k = 0; ok && k < 8; k++, p++) {
+            char c = p < e ? d[p] : 0;
+            unsigned v = c >= '0' && c <= '9' ? (unsigned) (c - '0') : c >= 'a' && c <= 'f' ? (unsigned) (c - 'a' + 10) : 16u;
+            if (v == 16u) { ok = 0; break; }
+            colour = (colour << 4) | v;
+        }
+        if (ok && (p >= e || d[p] != ' ')) ok = 0;
+        if (ok) p++;
+        /* the name: what is left of the line, 1 to 255 bytes */
+        if (ok && (e - p == 0 || e - p > 255)) ok = 0;
+        if (ok) {
+            ix[got].group = d[at] == 'G';
+            ix[got].order = order;
+            ix[got].colour = colour;
+            if ($VMS_STATUS_SUCCESS(dsc_view(&ix[got].name, d + p, (size_t) (e - p)))) got++;
+        }
+        at = e + 1;
+    }
+    return got;
+}
+
+/*
+* Function: nb_index
+*
+* Description: Reads the index of a folder - the listing's entry at - into ix:
+*              fetched from the host with the token the listing gave for it,
+*              into the job directory, and read by a worker (lokworker.c,
+*              run_onetoc: the file is taken apart in the sandbox, not here),
+*              whose list is kept in keep (ix's names are views into it). The
+*              number of entries; 0 when the index could not be had, which is
+*              logged and costs the folder its order only.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       c          nb_ctx *   -               IN/OUT
+*       l          nb_list *  const           IN
+*       at         unsigned   -               IN
+*       ix         nb_ix *    -               OUT
+*       keep       buf *      -               IN/OUT
+*
+* Side effects: Through log_ref, log_wopi, plat_read_file, plat_remove_tree,
+*               plat_run_worker, wopi_get_file and 2 more: changes dsc_nul,
+*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               sends on the network; changes security settings of objects;
+*               writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the order of a folder's sections)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned nb_index(nb_ctx *c, const nb_list *l, unsigned at, nb_ix *ix, buf *keep)
+{
+    static const $DESCRIPTOR(l_skip, "OneNote: index skipped");
+    static const $DESCRIPTOR(l_getfile, "GetFile failed");
+    static const $DESCRIPTOR(l_failed, "OneNote: index not read");
+    static const $DESCRIPTOR(k_sep2, ": ");
+    static const $DESCRIPTOR(k_idx, "idx");
+    static const $DESCRIPTOR(k_dot_toc, ".onetoc2");
+    static const $DESCRIPTOR(k_dot_txt, ".txt");
+    rq *r = c->r;
+    session *s = c->s;
+    /* strings of the function's own, not the request's (rq_dsc): a notebook
+     * has dozens of folders, and the request's pool is for a request */
+    $DESCRIPTOR_D(in);
+    $DESCRIPTOR_D(out);
+    $DESCRIPTOR_D(tok);
+    $DESCRIPTOR_D(err);
+    $DESCRIPTOR_D(why);
+    $DESCRIPTOR_D(detail);
+    uint64_t max = (uint64_t) g_cfg->max_file_mb * MB;
+    url_t csrc;
+    unsigned got = 0;
+    int st = 0, rc, named = 0;
+    url_init(&csrc);
+    /* jobdir/idx<n>.onetoc2 and idx<n>.txt: names of this file's own; the
+     * worker reads a file by what its name ends in */
+    if (!$VMS_STATUS_SUCCESS(str$concat(&in, &s->jobdir, &k_path_sep, &k_idx, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(dsc_append_u64(&in, c->nidx)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(&out, &in, &k_dot_txt, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(str$append(&in, &k_dot_toc))) {
+        r->oom = 1;
+        goto done;
+    }
+    c->nidx++;
+    named = 1;
+    if (!child_src(c->src, &l->url[at], &s->token, WOPISRC_FILE, &csrc, &tok, &why)) {
+        str$concat(&detail, &l->name[at], &k_sep2, &why, DSC_END);
+        log_ref(r, LOG_WARN, &l_skip, &detail);
+        goto done;
+    }
+    if (!wopi_get_file(g_cfg, &csrc, &tok, max, &in, r->zone, c->tr, &st, &err)) {
+        log_wopi(LOG_WARN, &l_getfile, &err, st, &csrc, c->tr);
+        goto done;
+    }
+    rc = plat_run_worker(g_cfg, c->prof, &in, &out, &err);
+    if (rc == CONV_OK && plat_read_file(&out, keep, NB_INDEX_LIST_MAX)) {
+        got = nb_index_parse(&keep->d, ix);
+    } else {
+        str$concat(&detail, &l->name[at], &k_sep2, &err, DSC_END);
+        worker_says(c->prof, &detail);
+        log_ref(r, LOG_WARN, &l_failed, &detail);
+    }
+    worker_forget(c->prof);
+done:
+    dsc_wipe(&tok);
+    /* only files this function named: never a path left half-built */
+    if (named) {
+        plat_remove_tree(&in);
+        plat_remove_tree(&out);
+    }
+    url_free(&csrc);
+    str$free1_dx(&in);
+    str$free1_dx(&out);
+    str$free1_dx(&tok);
+    str$free1_dx(&err);
+    str$free1_dx(&why);
+    str$free1_dx(&detail);
+    return got;
+}
+
+/*
+* Function: nb_add
+*
+* Description: Adds a section (url its address with its token) or a group (url
+*              NULL) to the notebook, below parent at depth; its index.
+*              NB_NODES_MAX if the notebook is full - the entry is then counted
+*              as left out - or there is no memory.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       nb         notebook *        -               IN/OUT
+*       name       dsc$descriptor *  const           IN
+*       url        dsc$descriptor *  const           IN
+*       order      uint32_t          -               IN
+*       colour     uint32_t          -               IN
+*       parent     unsigned          -               IN
+*       depth      unsigned          -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name or url
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (section groups)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned nb_add(notebook *nb, const struct dsc$descriptor *name, const struct dsc$descriptor *url,
+                       uint32_t order, uint32_t colour, unsigned parent, unsigned depth)
+{
+    DSC_IN(name);
+    DSC_IN_OPT(url);
+    nb_node *e;
+    if (nb->n == NB_NODES_MAX) {
+        if (url) nb->more++;
+        return NB_NODES_MAX;
+    }
+    e = &nb->node[nb->n];
+    if (!$VMS_STATUS_SUCCESS(str$copy_dx(&e->name, name)) ||
+        (url && !$VMS_STATUS_SUCCESS(str$copy_dx(&e->url, url)))) {
+        dsc_wipe(&e->url);
+        str$free1_dx(&e->url);
+        str$free1_dx(&e->name);
+        return NB_NODES_MAX;
+    }
+    e->order = order;
+    e->colour = colour;
+    e->parent = (uint16_t) parent;
+    e->depth = (uint8_t) depth;
+    e->group = url ? 0 : 1;
+    e->state = NB_NEW;
+    return nb->n++;
+}
+
+/*
+* Function: nb_same_list
+*
+* Description: 1 if the listing l has the very names of the notebook's own
+*              listing, in its order: the answer of a host that does not know
+*              X-WOPI-RelativeTarget and lists the folder addressed - the
+*              notebook - instead of the one the path names. Else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       l          nb_list *  const           IN
+*       root       nb_list *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (section groups listed by their path)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int nb_same_list(const nb_list *l, const nb_list *root)
+{
+    unsigned i;
+    if (!root || l->n != root->n) return 0;
+    for (i = 0; i < l->n; i++)
+        if (str$compare_eql(&l->name[i], &root->name[i]) != 0) return 0;
+    return 1;
+}
+
+/*
+* Function: nb_name_cmp
+*
+* Description: The order of two names in the tabs: case-blind, by code unit,
+*              and by the exact bytes where they are alike in that - so that
+*              the order does not depend on the order the host listed them in.
+*              OneNote Online orders a folder's groups so: "-tbd-01" before "02
+*              Daily Tasks" before "Legacy". Negative, 0 or positive.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       a          dsc$descriptor *  const           IN
+*       b          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if a or b are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (section groups)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int nb_name_cmp(const struct dsc$descriptor *a, const struct dsc$descriptor *b)
+{
+    DSC_IN(a);
+    DSC_IN(b);
+    int k = str$case_blind_compare(a, b);
+    return k ? k : str$compare(a, b);
+}
+
+/*
+* Function: nb_folder
+*
+* Description: Lists the folder of a notebook and adds what is in it, at depth
+*              and below parent: its sections, in the order its index gives
+*              (those it does not name after them, by name), then its section
+*              groups by name, each with what is in it - the way OneNote Online
+*              shows a notebook. A group is a folder the listing names (folder:
+*              its address, with tok), or one the index names that the listing
+*              does not: that one is asked for by its path from the notebook
+*              (path; MS-WOPI's X-WOPI-RelativeTarget), and is not shown if the
+*              host does not have it - an index keeps the names of groups that
+*              were deleted long ago. OneNote's recycle bin is not shown. 1 if
+*              the folder was listed; 0 if not - logged, unless the host said
+*              it has no such folder.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          nb_ctx *          -               IN/OUT
+*       folder     url_t *           const           IN
+*       tok        dsc$descriptor *  const           IN
+*       path       dsc$descriptor *  const           IN
+*       depth      unsigned          -               IN
+*       parent     unsigned          -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if tok or path
+*               are not a valid descriptor.
+*               Through log_ref, log_wopi, nb_index, wopi_children: changes
+*               dsc_nul, g_evsrc, g_logdate, g_logfile and w_nul; writes files,
+*               pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; starts, ends or controls
+*               processes and jobs; sends on the network; changes security
+*               settings of objects; writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (section groups)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int nb_folder(nb_ctx *c, const url_t *folder, const struct dsc$descriptor *tok,
+                     const struct dsc$descriptor *path, unsigned depth, unsigned parent)
+{
+    DSC_IN_OPT(tok);
+    DSC_IN(path);
+    static const $DESCRIPTOR(l_children, "EnumerateChildren failed");
+    static const $DESCRIPTOR(l_skip, "OneNote: section group skipped");
+    static const $DESCRIPTOR(k_sep2, ": ");
+    static const $DESCRIPTOR(k_slash, "/");
+    static const $DESCRIPTOR(k_bin, "OneNote_RecycleBin");
+    rq *r = c->r;
+    notebook *nb = c->nb;
+    nb_list *l = (nb_list *) 0;
+    nb_ix *ix = (nb_ix *) 0;
+    unsigned *ord = (unsigned *) 0;
+    unsigned nix = 0, i, j, k, ns = 0, ng = 0;
+    /* the function's own strings, not the request's (rq_dsc): it is called
+     * once a folder, and the request's pool is for a request */
+    $DESCRIPTOR_D(err);
+    $DESCRIPTOR_D(sub);
+    $DESCRIPTOR_D(gtok);
+    $DESCRIPTOR_D(why);
+    $DESCRIPTOR_D(detail);
+    buf keep;
+    int st = 0, ok = 0;
+    buf_init(&keep, r->zone, (size_t) NB_INDEX_LIST_MAX);
+    if (nb->lists == NB_LISTS_MAX) goto done;
+    nb->lists++;
+    l = nb_list_new(r);
+    ix = (nb_ix *) zalloc(r->zone, NB_INDEX_MAX * sizeof(nb_ix));
+    ord = (unsigned *) zalloc(r->zone, NB_LIST_MAX * 2u * sizeof(unsigned));
+    if (!l || !ix || !ord) {
+        r->oom = 1;
+        goto done;
+    }
+    /* the folder itself, or - by its path - one below the notebook */
+    if (!wopi_children(g_cfg, folder ? folder : c->src, folder ? tok : &c->s->token, folder ? NULL : path,
+                       r->zone, nb_child, l, c->tr, &st, &err)) {
+        if (st != 404) log_wopi(LOG_WARN, &l_children, &err, st, folder ? folder : c->src, c->tr);
+        goto done;
+    }
+    if (!folder && path->dsc$w_length) {
+        if (nb_same_list(l, c->root)) {
+            /* a host that does not know X-WOPI-RelativeTarget: none of
+             * the groups can be had so */
+            nb->how |= NB_PATH_IGNORED;
+            goto done;
+        }
+        nb->how |= NB_BY_PATH;
+    }
+    if (depth == 0 && !c->root) c->root = l;
+    ok = 1;
+
+    /* the index, if the folder has one: the order of its sections, and the
+     * names of its groups */
+    for (i = 0; i < l->n; i++)
+        if (l->kind[i] == LK_INDEX) { nix = nb_index(c, l, i, ix, &keep); break; }
+
+    /* the sections: each with its number in the index (the first entry of
+     * its name - an index carries the entries of deleted sections too, some
+     * with a name a section has now) and its colour there, if any */
+    for (i = 0; i < l->n; i++) {
+        if (l->kind[i] != LK_SECTION) continue;
+        ord[ns++] = i;
+    }
+    {
+        uint32_t *sorder = (uint32_t *) zalloc(r->zone, (ns ? ns : 1) * sizeof(uint32_t));
+        uint32_t *scolour = (uint32_t *) zalloc(r->zone, (ns ? ns : 1) * sizeof(uint32_t));
+        if (!sorder || !scolour) {
+            if (sorder) zfree(r->zone, sorder);
+            if (scolour) zfree(r->zone, scolour);
+            r->oom = 1;
+            goto done;
+        }
+        for (k = 0; k < ns; k++) {
+            sorder[k] = NB_NO_ORDER;
+            scolour[k] = NB_NO_COLOUR;
+            for (j = 0; j < nix; j++)
+                if (!ix[j].group && str$case_blind_compare(&ix[j].name, &l->name[ord[k]]) == 0) {
+                    sorder[k] = ix[j].order;
+                    if (ix[j].colour != NB_NO_COLOUR) scolour[k] = ix[j].colour;
+                    break;
+                }
+        }
+        /* by the index's number, then by name (an insertion sort: a folder
+         * has some dozens of sections) */
+        for (k = 1; k < ns; k++) {
+            unsigned li = ord[k];
+            uint32_t lo = sorder[k], lc = scolour[k];
+            for (j = k; j > 0 && (sorder[j - 1] > lo ||
+                                  (sorder[j - 1] == lo && nb_name_cmp(&l->name[ord[j - 1]], &l->name[li]) > 0)); j--) {
+                ord[j] = ord[j - 1];
+                sorder[j] = sorder[j - 1];
+                scolour[j] = scolour[j - 1];
+            }
+            ord[j] = li;
+            sorder[j] = lo;
+            scolour[j] = lc;
+        }
+        for (k = 0; k < ns; k++)
+            (void) nb_add(nb, &l->name[ord[k]], &l->url[ord[k]], sorder[k], scolour[k], parent, depth);
+        zfree(r->zone, scolour);
+        zfree(r->zone, sorder);
+    }
+
+    /* the groups: the folders listed, then those only the index names (in
+     * ord after them, as index entries: NB_LIST_MAX + j), each name once */
+    for (i = 0; i < l->n; i++) {
+        if (l->kind[i] != LK_FOLDER) continue;
+        if (str$case_blind_compare(&l->name[i], &k_bin) == 0) continue;
+        ord[ng++] = i;
+    }
+    if (!(nb->how & NB_PATH_IGNORED))
+        for (j = 0; j < nix && ng < NB_LIST_MAX * 2u; j++) {
+            if (!ix[j].group || str$case_blind_compare(&ix[j].name, &k_bin) == 0) continue;
+            for (k = 0; k < ng; k++) {
+                const struct dsc$descriptor *have = ord[k] < NB_LIST_MAX ? &l->name[ord[k]] : &ix[ord[k] - NB_LIST_MAX].name;
+                if (str$case_blind_compare(have, &ix[j].name) == 0) break;
+            }
+            if (k == ng) ord[ng++] = NB_LIST_MAX + j;
+        }
+    for (k = 1; k < ng; k++) {
+        unsigned v = ord[k];
+        const struct dsc$descriptor *vn = v < NB_LIST_MAX ? &l->name[v] : &ix[v - NB_LIST_MAX].name;
+        for (j = k; j > 0; j--) {
+            unsigned w = ord[j - 1];
+            const struct dsc$descriptor *wn = w < NB_LIST_MAX ? &l->name[w] : &ix[w - NB_LIST_MAX].name;
+            if (nb_name_cmp(wn, vn) <= 0) break;
+            ord[j] = w;
+        }
+        ord[j] = v;
+    }
+    for (k = 0; k < ng; k++) {
+        unsigned v = ord[k], g, before = nb->n;
+        const struct dsc$descriptor *gname = v < NB_LIST_MAX ? &l->name[v] : &ix[v - NB_LIST_MAX].name;
+        int listed;
+        if (depth + 1 >= NB_DEPTH_MAX) continue;
+        g = nb_add(nb, gname, (const struct dsc$descriptor *) 0, NB_NO_ORDER, NB_NO_COLOUR, parent, depth);
+        if (g == NB_NODES_MAX) break;
+        if (!$VMS_STATUS_SUCCESS(path->dsc$w_length ? str$concat(&sub, path, &k_slash, gname, DSC_END)
+                                                    : str$copy_dx(&sub, gname))) {
+            r->oom = 1;
+            break;
+        }
+        if (v < NB_LIST_MAX) {
+            /* a folder the host listed, at its own address */
+            url_t gsrc;
+            url_init(&gsrc);
+            nb->how |= NB_BY_FOLDER;
+            if (child_src(c->src, &l->url[v], tok ? tok : &c->s->token, WOPISRC_FOLDER, &gsrc, &gtok, &why)) {
+                (void) nb_folder(c, &gsrc, &gtok, &sub, depth + 1, g);
+            } else {
+                str$concat(&detail, gname, &k_sep2, &why, DSC_END);
+                log_ref(r, LOG_WARN, &l_skip, &detail);
+            }
+            dsc_wipe(&gtok);
+            url_free(&gsrc);
+        } else {
+            /* one only the index names: by its path, and gone if the host
+             * has no such folder */
+            listed = nb_folder(c, (const url_t *) 0, (const struct dsc$descriptor *) 0, &sub, depth + 1, g);
+            if (!listed) {
+                nb_truncate(nb, before);
+                nb->stale++;
+            }
+        }
+    }
+done:
+    if (l && c->root == l) {
+        /* the notebook's own listing is kept by the caller until the walk
+         * is over: groups below compare their listings with it */
+    } else {
+        nb_list_free(r, l);
+    }
+    if (ix) zfree(r->zone, ix);
+    if (ord) zfree(r->zone, ord);
+    buf_free(&keep);
+    dsc_wipe(&gtok);
+    str$free1_dx(&err);
+    str$free1_dx(&sub);
+    str$free1_dx(&gtok);
+    str$free1_dx(&why);
+    str$free1_dx(&detail);
+    return ok;
+}
+
+/*
+* Function: nb_section
+*
+* Description: Reads section k of the notebook - fetched into the job directory
+*              and turned into HTML by a worker (lokworker.c, run_onenote: the
+*              file is taken apart in the sandbox, not here) - and keeps the
+*              worker's page as out<k>.html in the job directory for the
+*              section's document (onenote_document). The section's colour, the
+*              first line of that page, is taken into the notebook. Sets the
+*              section's state: NB_READY, or NB_BAD with the reason logged.
+*              Called with s->work held.
 *
 * Parameters:
 *
 *       Parameter  Datatype      const/volatile  Input/Output/Both
 *       r          rq *          -               IN/OUT
 *       s          session *     -               IN/OUT
-*       src        url_t *       const           IN
-*       l          one_list *    const           IN
-*       i          unsigned      -               IN
-*       page       buf *         -               IN/OUT
+*       k          unsigned      -               IN
 *       tr         wopi_trace *  -               IN/OUT
 *
 * Side effects: Through log_ref, log_wopi, plat_read_file, plat_remove_tree,
@@ -4805,42 +5653,52 @@ static int one_place(buf *dst, const struct dsc64$descriptor *src, unsigned i)
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       The worker's note logged for a shown section
 *   2026-12-06  Bruli       Claude       The section's pages placed (one_place)
+*   2026-12-06  Bruli       Claude       Read when chosen; its page kept, its colour taken
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int onenote_section(rq *r, session *s, const url_t *src, const one_list *l, unsigned i, buf *page,
-                           wopi_trace *tr)
+static void nb_section(rq *r, session *s, unsigned k, wopi_trace *tr)
 {
     static const $DESCRIPTOR(l_child, "OneNote: section skipped");
     static const $DESCRIPTOR(l_getfile, "GetFile failed");
     static const $DESCRIPTOR(l_failed, "OneNote: section not shown");
+    static const $DESCRIPTOR(l_shown, "OneNote: section shown");
     static const $DESCRIPTOR(k_sep2, ": ");
     static const $DESCRIPTOR(k_in, "in");
     static const $DESCRIPTOR(k_out, "out");
     static const $DESCRIPTOR(k_dot_one, ".one");
     static const $DESCRIPTOR(k_dot_html, ".html");
     static const $DESCRIPTOR(k_profile, "profile");
+    static const $DESCRIPTOR(k_colour, "<!--colour ");
+    notebook *nb = (notebook *) s->notebook;
+    nb_node *e = &nb->node[k];
     struct dsc$descriptor *in = rq_dsc(r), *out = rq_dsc(r), *tok = rq_dsc(r), *prof = rq_dsc(r);
     struct dsc$descriptor *err = rq_dsc(r), *why = rq_dsc(r), *detail = rq_dsc(r);
     uint64_t max = (uint64_t) g_cfg->max_file_mb * MB;
-    url_t csrc;
-    int good = 0, st = 0, rc, got;
+    url_t src, csrc;
+    int good = 0, st = 0, rc = CONV_OK, got, named = 0;
+    url_init(&src);
     url_init(&csrc);
-    /* jobdir/in<i>.one and out<i>.html: names of this file's own, never the
+    e->state = NB_BAD;
+    /* jobdir/in<k>.one and out<k>.html: names of this file's own, never the
      * host's (a section's name is text from outside) */
     if (!$VMS_STATUS_SUCCESS(str$concat(prof, &s->jobdir, &k_path_sep, &k_profile, DSC_END)) ||
         !$VMS_STATUS_SUCCESS(str$concat(in, &s->jobdir, &k_path_sep, &k_in, DSC_END)) ||
-        !$VMS_STATUS_SUCCESS(dsc_append_u64(in, i)) || !$VMS_STATUS_SUCCESS(str$append(in, &k_dot_one)) ||
+        !$VMS_STATUS_SUCCESS(dsc_append_u64(in, k)) || !$VMS_STATUS_SUCCESS(str$append(in, &k_dot_one)) ||
         !$VMS_STATUS_SUCCESS(str$concat(out, &s->jobdir, &k_path_sep, &k_out, DSC_END)) ||
-        !$VMS_STATUS_SUCCESS(dsc_append_u64(out, i)) || !$VMS_STATUS_SUCCESS(str$append(out, &k_dot_html))) {
+        !$VMS_STATUS_SUCCESS(dsc_append_u64(out, k)) || !$VMS_STATUS_SUCCESS(str$append(out, &k_dot_html))) {
         r->oom = 1;
         goto done;
     }
-    got = s->onenote == 2 ? child_src(src, &l->url[i], &s->token, &csrc, tok, why)
-                          : url_parse(&csrc, &l->url[i], why) && $VMS_STATUS_SUCCESS(str$copy_dx(tok, &s->token));
+    named = 1;
+    if (nb->single) {
+        got = url_parse(&csrc, &e->url, why) && $VMS_STATUS_SUCCESS(str$copy_dx(tok, &s->token));
+    } else {
+        got = url_parse(&src, &s->src, why) && child_src(&src, &e->url, &s->token, WOPISRC_FILE, &csrc, tok, why);
+    }
     if (!got) {
-        str$concat(detail, &l->name[i], &k_sep2, why, DSC_END);
+        str$concat(detail, &e->name, &k_sep2, why, DSC_END);
         log_ref(r, LOG_WARN, &l_child, detail);
         goto done;
     }
@@ -4851,34 +5709,46 @@ static int onenote_section(rq *r, session *s, const url_t *src, const one_list *
     rc = plat_run_worker(g_cfg, prof, in, out, err);
     if (rc == CONV_FAILED) worker_says(prof, err);
     if (rc == CONV_OK) {
-        /* the worker's page is read whole before any of it goes onto the
-         * view: a read that fails half-way must not leave half a section
-         * there */
-        buf sec, placed;
+        /* read whole once, to know it can be read and to take the colour
+         * from its first line ("<!--colour rrggbb-->", onehtml.c) */
+        buf sec;
+        struct dsc64$descriptor head, mark;
         buf_init(&sec, r->zone, (size_t) ONE_VIEW_MAX);
-        buf_init(&placed, r->zone, (size_t) ONE_VIEW_MAX);
-        /* its notes are {{key}} of the catalog (onehtml.c), filled in
-         * here in the language of the page, after its pages have been given
-         * their places in the notebook (one_place); the section's own text
-         * cannot hold such a marker - onehtml.c writes a brace of it as
-         * &#123; */
-        good = plat_read_file(out, &sec, ONE_VIEW_MAX) && one_place(&placed, &sec.d, i) &&
-               ui_expand(page, rq_lang(r), &placed.d);
-        buf_free(&placed);
+        good = plat_read_file(out, &sec, ONE_VIEW_MAX);
+        /* the file's first bytes, as long as the mark, against the mark */
+        dsc64_of(&mark, &k_colour);
+        if (good) dsc64_part(&head, &sec.d, 0, mark.dsc64$q_length);
+        if (good && sec.d.dsc64$q_length >= mark.dsc64$q_length + 9u && dsc64_eq(&head, &mark)) {
+            const char *h = (const char *) sec.d.dsc64$pq_pointer + k_colour.dsc$w_length;
+            uint32_t rgb = 0, ref;
+            unsigned q, v;
+            int hexok = 1;
+            for (q = 0; q < 6; q++) {
+                char ch = h[q];
+                v = ch >= '0' && ch <= '9' ? (unsigned) (ch - '0') : ch >= 'a' && ch <= 'f' ? (unsigned) (ch - 'a' + 10) : 16u;
+                if (v == 16u) { hexok = 0; break; }
+                rgb = (rgb << 4) | v;
+            }
+            /* rrggbb back into a COLORREF, 0x00BBGGRR, as the notebook keeps
+             * colours (its index's are COLORREFs as well) */
+            ref = ((rgb >> 16) & 0xFFu) | (rgb & 0xFF00u) | ((rgb & 0xFFu) << 16);
+            if (hexok) e->colour = ref;
+        }
         buf_free(&sec);
     }
     if (!good) {
-        str$concat(detail, &l->name[i], &k_sep2, err, DSC_END);
+        str$concat(detail, &e->name, &k_sep2, err, DSC_END);
         if (rc != CONV_FAILED) worker_says(prof, detail);
         log_ref(r, LOG_WARN, &l_failed, detail);
+        plat_remove_tree(out);
     } else {
         /* a section that was shown can still show less than it holds - a
          * picture whose bytes the reader did not find; the worker notes
          * what it met ("OneNote: read: ...", lokworker.c, one_note), and
          * that goes beside the section's name */
-        static const $DESCRIPTOR(l_shown, "OneNote: section shown");
         unsigned short n0;
-        str$copy_dx(detail, &l->name[i]);
+        e->state = NB_READY;
+        str$copy_dx(detail, &e->name);
         n0 = detail->dsc$w_length;
         worker_says(prof, detail);
         if (detail->dsc$w_length > n0) log_ref(r, LOG_INFO, &l_shown, detail);
@@ -4886,24 +5756,327 @@ static int onenote_section(rq *r, session *s, const url_t *src, const one_list *
     worker_forget(prof);
 done:
     dsc_wipe(tok);
-    plat_remove_tree(in);
-    plat_remove_tree(out);
+    if (named) plat_remove_tree(in);
     url_free(&csrc);
-    return good;
+    url_free(&src);
+}
+
+/* The colours of a section in OneNote Online. A section keeps its colour as
+ * OneNote's own palette has it (a COLORREF in its metadata, one_doc_colour);
+ * OneNote Online draws the section in a palette of its own - a stronger
+ * colour for the tab's bar, and two tints of it, one for the chosen tab and
+ * its page list, a paler one for the whole column of tabs. Measured from
+ * OneNote Online on two notebooks: OneNote's yellow and the green-grey drawn
+ * completely, two purples by their bar. A colour not measured is drawn in
+ * one made from OneNote's colour by the same kind of change (stronger, at
+ * half lightness), and its tints so: the measured tints are the bar at about
+ * a third over white for the list, a tenth for the column. A section with no
+ * colour, or not read yet, has a grey bar - as in OneNote Online, which
+ * knows a section's colour only once it has opened it. */
+typedef struct { uint32_t ref, bar, list, column; } nb_palette_entry;   /* ref a COLORREF; the others 0xRRGGBB */
+static const nb_palette_entry k_palette[] = {
+    { 0x0069D8FFu, 0xF2A82Fu, 0xFFE8BFu, 0xFFFBF1u },  /* #FFD869 yellow                    */
+    { 0x00AEBA91u, 0x4AB9D2u, 0xC5E3EAu, 0xE9F6F8u },  /* #91BAAE green-grey                */
+    { 0x00DE9EB4u, 0x6F459Bu, 0u, 0u },                /* #B49EDE purple: the bar measured  */
+    { 0x00B79CABu, 0x6F64ADu, 0u, 0u }                 /* #AB9CB7 purple-grey: the bar      */
+};
+#define NB_GREY_BAR    0xBBBBBBu
+#define NB_GREY_LIST   0xE8E8E8u
+#define NB_GREY_COLUMN 0xF7F7F7u
+
+typedef struct { uint32_t bar, list, column, hover, plhover; } nb_tint;
+
+/*
+* Function: rgb_mix
+*
+* Description: The colour a over the colour b at the share pa (in hundredths):
+*              each channel pa/100 of a's and the rest of b's, rounded. Both,
+*              and the result, are 0xRRGGBB.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       a          uint32_t  -               IN
+*       b          uint32_t  -               IN
+*       pa         unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (sections in their colours)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint32_t rgb_mix(uint32_t a, uint32_t b, unsigned pa)
+{
+    uint32_t out = 0;
+    unsigned sh;
+    for (sh = 0; sh < 24; sh += 8) {
+        unsigned ca = (a >> sh) & 0xFFu, cb = (b >> sh) & 0xFFu;
+        unsigned v = (ca * pa + cb * (100u - pa) + 50u) / 100u;
+        out |= (uint32_t) (v > 255u ? 255u : v) << sh;
+    }
+    return out;
+}
+
+/*
+* Function: hue_part
+*
+* Description: One channel of a colour from hue, saturation and lightness: the
+*              usual piecewise function of the hue's third t (0..1) between p
+*              and q.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          double    -               IN
+*       q          double    -               IN
+*       t          double    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (sections in their colours)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static double hue_part(double p, double q, double t)
+{
+    if (t < 0.0) t += 1.0;
+    if (t > 1.0) t -= 1.0;
+    if (t < 1.0 / 6.0) return p + (q - p) * 6.0 * t;
+    if (t < 0.5) return q;
+    if (t < 2.0 / 3.0) return p + (q - p) * (2.0 / 3.0 - t) * 6.0;
+    return p;
+}
+
+/*
+* Function: nb_bar_of
+*
+* Description: The bar of a OneNote colour OneNote Online was not measured
+*              with: the colour's hue, its saturation a fifth stronger (at most
+*              0.6), at a lightness of 0.55 - OneNote's colours are pale (a
+*              lightness of two thirds to three quarters), OneNote Online's
+*              bars half as light and more saturated. ref is a COLORREF; the
+*              result 0xRRGGBB.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       ref        uint32_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (sections in their colours)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint32_t nb_bar_of(uint32_t ref)
+{
+    double r = (double) (ref & 0xFFu) / 255.0, g = (double) ((ref >> 8) & 0xFFu) / 255.0;
+    double b = (double) ((ref >> 16) & 0xFFu) / 255.0;
+    double mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    double l = (mx + mn) / 2.0, d = mx - mn, h = 0.0, s = 0.0, q, p;
+    unsigned cr, cg, cb;
+    if (d > 0.0) {
+        s = l > 0.5 ? d / (2.0 - mx - mn) : d / (mx + mn);
+        if (mx == r) h = (g - b) / d + (g < b ? 6.0 : 0.0);
+        else if (mx == g) h = (b - r) / d + 2.0;
+        else h = (r - g) / d + 4.0;
+        h /= 6.0;
+    }
+    s *= 1.2;
+    if (s > 0.6) s = 0.6;
+    l = 0.55;
+    q = l < 0.5 ? l * (1.0 + s) : l + s - l * s;
+    p = 2.0 * l - q;
+    cr = (unsigned) (hue_part(p, q, h + 1.0 / 3.0) * 255.0 + 0.5);
+    cg = (unsigned) (hue_part(p, q, h) * 255.0 + 0.5);
+    cb = (unsigned) (hue_part(p, q, h - 1.0 / 3.0) * 255.0 + 0.5);
+    return ((uint32_t) (cr > 255u ? 255u : cr) << 16) | ((uint32_t) (cg > 255u ? 255u : cg) << 8) |
+           (uint32_t) (cb > 255u ? 255u : cb);
+}
+
+/*
+* Function: nb_tint_of
+*
+* Description: The colours OneNote Online draws a section of the colour ref in
+*              (a COLORREF, or NB_NO_COLOUR): its tab's bar, the tint of the
+*              chosen tab and of the page list, the column's tint, and the two
+*              tints a row takes under the mouse - each 0xRRGGBB, into t.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       ref        uint32_t   -               IN
+*       t          nb_tint *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (sections in their colours)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nb_tint_of(uint32_t ref, nb_tint *t)
+{
+    size_t i;
+    t->bar = NB_GREY_BAR;
+    t->list = NB_GREY_LIST;
+    t->column = NB_GREY_COLUMN;
+    if (ref != NB_NO_COLOUR) {
+        for (i = 0; i < sizeof k_palette / sizeof k_palette[0]; i++)
+            if (k_palette[i].ref == (ref & 0x00FFFFFFu)) break;
+        if (i < sizeof k_palette / sizeof k_palette[0]) {
+            t->bar = k_palette[i].bar;
+            t->list = k_palette[i].list ? k_palette[i].list : rgb_mix(t->bar, 0xFFFFFFu, 35u);
+            t->column = k_palette[i].column ? k_palette[i].column : rgb_mix(t->bar, 0xFFFFFFu, 10u);
+        } else {
+            t->bar = nb_bar_of(ref);
+            t->list = rgb_mix(t->bar, 0xFFFFFFu, 35u);
+            t->column = rgb_mix(t->bar, 0xFFFFFFu, 10u);
+        }
+    }
+    t->hover = rgb_mix(t->list, t->column, 50u);
+    t->plhover = rgb_mix(t->list, 0xFFFFFFu, 50u);
+}
+
+/*
+* Function: buf_append_rgb
+*
+* Description: Appends the colour rgb (0xRRGGBB) as CSS writes it, "#rrggbb".
+*              1, or 0 if b has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       b          buf *     -               IN/OUT
+*       rgb        uint32_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (sections in their colours)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int buf_append_rgb(buf *b, uint32_t rgb)
+{
+    static const $DESCRIPTOR(k_hexd, "0123456789abcdef");
+    char t[7];
+    struct dsc$descriptor v;
+    unsigned k;
+    t[0] = '#';
+    for (k = 0; k < 6; k++) t[1 + k] = k_hexd.dsc$a_pointer[(rgb >> (20u - 4u * k)) & 0xFu];
+    return $VMS_STATUS_SUCCESS(dsc_view(&v, t, sizeof t)) && buf_append(b, &v);
+}
+
+/*
+* Function: nb_tabs
+*
+* Description: Appends the notebook's tabs to b, in the order of the notebook:
+*              a section as a link to its document (s<n>.html), with its bar in
+*              its colour where it is known; a group as a <details> whose
+*              <summary> opens it - without script, as the view runs none -
+*              holding what is in it, open if the section cur is in it; each
+*              row indented by its depth (class d<depth>). The tab of section
+*              cur is marked (class on). Names are escaped; a section's is its
+*              file's without ".one". 1, or 0 if b has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       b          buf *       -               IN/OUT
+*       nb         notebook *  const           IN
+*       cur        unsigned    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (section groups, a section read when chosen)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int nb_tabs(buf *b, const notebook *nb, unsigned cur)
+{
+    static const $DESCRIPTOR(k_g_open, "<details class=\"g\" open><summary class=\"d");
+    static const $DESCRIPTOR(k_g, "<details class=\"g\"><summary class=\"d");
+    static const $DESCRIPTOR(k_g_mid, "\">");
+    static const $DESCRIPTOR(k_g_end, "</summary>\n");
+    static const $DESCRIPTOR(k_close, "</details>\n");
+    static const $DESCRIPTOR(k_a, "<a class=\"d");
+    static const $DESCRIPTOR(k_on, " on");
+    static const $DESCRIPTOR(k_href, "\" href=\"s");
+    static const $DESCRIPTOR(k_html, ".html\"");
+    static const $DESCRIPTOR(k_style, " style=\"border-color:");
+    static const $DESCRIPTOR(k_q, "\"");
+    static const $DESCRIPTOR(k_gt, ">");
+    static const $DESCRIPTOR(k_a_end, "</a>\n");
+    unsigned char opened[NB_NODES_MAX];
+    unsigned stack[NB_DEPTH_MAX + 1], top = 0, i, p;
+    int ok = 1;
+    /* the groups that hold the section shown are open */
+    mem_fill(opened, 0, sizeof opened);
+    for (p = cur < nb->n ? nb->node[cur].parent : NB_NO_PARENT; p != NB_NO_PARENT && p < nb->n; p = nb->node[p].parent)
+        opened[p] = 1;
+    for (i = 0; ok && i < nb->n; i++) {
+        const nb_node *e = &nb->node[i];
+        while (top && stack[top - 1] >= e->depth) {
+            ok = ok && buf_append(b, &k_close);
+            top--;
+        }
+        if (e->group) {
+            ok = ok && buf_append(b, opened[i] ? &k_g_open : &k_g) && buf_append_u64(b, e->depth) &&
+                 buf_append(b, &k_g_mid) && buf_append_esc(b, &e->name) && buf_append(b, &k_g_end);
+            if (top <= NB_DEPTH_MAX) stack[top++] = e->depth;
+        } else {
+            nb_tint t;
+            nb_tint_of(e->colour, &t);
+            ok = ok && buf_append(b, &k_a) && buf_append_u64(b, e->depth) && (i != cur || buf_append(b, &k_on)) &&
+                 buf_append(b, &k_href) && buf_append_u64(b, i) && buf_append(b, &k_html) &&
+                 (e->colour == NB_NO_COLOUR ||
+                  (buf_append(b, &k_style) && buf_append_rgb(b, t.bar) && buf_append(b, &k_q))) &&
+                 buf_append(b, &k_gt) && section_heading(b, &e->name) && buf_append(b, &k_a_end);
+        }
+    }
+    while (ok && top) {
+        ok = buf_append(b, &k_close);
+        top--;
+    }
+    return ok && !b->failed;
 }
 
 /*
 * Function: convert_onenote
 *
-* Description: Makes the OneNote view of the session s: the sections - the
-*              notebook's, found by EnumerateChildren, or the one section the
-*              host named - are fetched into the job directory and each is
-*              turned into HTML by a worker (lokworker.c, run_onenote: the file
-*              is taken apart in the sandbox, not here). The page is put
-*              together here from markup of this file's and the workers' pages,
-*              and written to view.html, which h_document serves. A section
-*              that fails is named on the page with a line that says so: the
-*              others are still shown.
+* Description: Learns the notebook of the session s - the folders the host
+*              lists, from the notebook down, with the index of each
+*              (nb_folder)
+*              - or takes the one section the host named; its sections are read
+*              when they are first shown (onenote_document). The session is
+*              S_READY when there is a section to show; S_FAILED with the
+*              message shown if the notebook could not be listed or has no
+*              section. Its log line says what the notebook held, and how the
+*              host gave its section groups. Called with s->work held.
 *
 * Parameters:
 *
@@ -4911,11 +6084,10 @@ done:
 *       r          rq *       -               IN/OUT
 *       s          session *  -               OUT
 *
-* Side effects: Through log_ref, log_wopi, onenote_section, plat_mkdir_job,
-*               plat_write_file, wopi_children: changes dsc_nul, g_evsrc,
-*               g_logdate, g_logfile and w_nul; writes files, pipes or devices;
-*               creates, moves or deletes files and directories; opens or
-*               creates files; starts, ends or controls processes and jobs;
+* Side effects: Through log_ref, nb_folder, plat_mkdir_job: changes dsc_nul,
+*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
 *               writes the Event Log; may end the process.
 *
@@ -4925,6 +6097,7 @@ done:
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       Laid out as OneNote Online: tabs, page list, one page
 *   2026-12-06  Bruli       Claude       Measured against OneNote Online: colours, sizes, canvas
+*   2026-12-06  Bruli       Claude       Section groups; a section read when it is chosen
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4932,36 +6105,169 @@ done:
 static void convert_onenote(rq *r, session *s)
 {
     static const $DESCRIPTOR(l_jobdir, "cannot create job directory");
-    static const $DESCRIPTOR(l_children, "EnumerateChildren failed");
     static const $DESCRIPTOR(l_ready, "OneNote view ready: ");
-    static const $DESCRIPTOR(k_of, " of ");
     static const $DESCRIPTOR(k_sections, " sections, ");
-    static const $DESCRIPTOR(k_bytes, " bytes");
-    static const $DESCRIPTOR(k_view, "view.html");
+    static const $DESCRIPTOR(k_groups, " section groups");
+    static const $DESCRIPTOR(k_more, ", left out: ");
+    static const $DESCRIPTOR(k_by_folder, "; groups as folders of the listing");
+    static const $DESCRIPTOR(k_by_path, "; groups listed by their path (X-WOPI-RelativeTarget)");
+    static const $DESCRIPTOR(k_ignored, "; the groups the index names could not be listed: the host answered "
+                                        "X-WOPI-RelativeTarget with the notebook's own listing");
+    static const $DESCRIPTOR(k_stale, "; groups the index names that the host does not have: ");
+    static const $DESCRIPTOR(k_profile, "profile");
+    static const $DESCRIPTOR(k_empty, "");
+    struct dsc$descriptor *line = rq_dsc(r), *prof = rq_dsc(r);
+    notebook *nb;
+    url_t src;
+    wopi_trace tr;
+    nb_ctx c;
+    unsigned i, nsec = 0, ngrp = 0;
+
+    s->state = S_FAILED;
+    str$copy_dx(&s->error, T(r, UI_ONE_PREPARE));
+    str$copy_dx(&s->ref, rq_ref(r));
+    url_init(&src);
+    wopi_trace_init(&tr);
+    str$copy_dx(&tr.corr, rq_ref(r));
+    if (!s->notebook) s->notebook = nb_new();
+    nb = (notebook *) s->notebook;
+    if (!nb) {
+        r->oom = 1;
+        goto done;
+    }
+    if (!url_parse(&src, &s->src, line)) goto done;
+    if (!plat_mkdir_job(g_cfg, &s->jobdir)) {
+        log_ref(r, LOG_ERROR, &l_jobdir, &g_cfg->data_dir);
+        goto done;
+    }
+    if (!$VMS_STATUS_SUCCESS(str$concat(prof, &s->jobdir, &k_path_sep, &k_profile, DSC_END))) goto done;
+
+    if (s->onenote == 2) {
+        int listed;
+        mem_fill(&c, 0, sizeof c);
+        c.r = r;
+        c.s = s;
+        c.src = &src;
+        c.nb = nb;
+        c.tr = &tr;
+        c.prof = prof;
+        listed = nb_folder(&c, (const url_t *) 0, (const struct dsc$descriptor *) 0, &k_empty, 0, NB_NO_PARENT);
+        nb_list_free(r, c.root);
+        if (!listed) {
+            str$copy_dx(&s->error, T(r, UI_ONE_LIST));
+            goto done;
+        }
+    } else {
+        nb->single = 1;
+        (void) nb_add(nb, &s->filename, &s->src, NB_NO_ORDER, NB_NO_COLOUR, NB_NO_PARENT, 0);
+    }
+    for (i = 0; i < nb->n; i++) {
+        if (nb->node[i].group) ngrp++;
+        else nsec++;
+    }
+    if (nsec == 0) {
+        str$copy_dx(&s->error, T(r, UI_ONE_NONE));
+        goto done;
+    }
+    str$copy_dx(line, &l_ready);
+    dsc_append_u64(line, nsec);
+    str$append(line, &k_sections);
+    dsc_append_u64(line, ngrp);
+    str$append(line, &k_groups);
+    if (nb->more) {
+        str$append(line, &k_more);
+        dsc_append_u64(line, nb->more);
+    }
+    if (nb->how & NB_BY_FOLDER) str$append(line, &k_by_folder);
+    if (nb->how & NB_BY_PATH) str$append(line, &k_by_path);
+    if (nb->how & NB_PATH_IGNORED) str$append(line, &k_ignored);
+    if (nb->stale) {
+        str$append(line, &k_stale);
+        dsc_append_u64(line, nb->stale);
+    }
+    log_ref(r, LOG_INFO, line, NULL);
+    str$free1_dx(&s->ref);
+    s->state = S_READY;
+done:
+    wopi_trace_free(&tr);
+    url_free(&src);
+}
+
+/*
+* Function: onenote_document
+*
+* Description: Answers with the document of section want of the OneNote view of
+*              s - want -1 for view.html, the first section - reading the
+*              section first if it has not been read yet (nb_section: a slow
+*              request, which takes a place at the gate). The document is the
+*              notebook as OneNote Online lays it out: the tabs of the whole
+*              notebook, this section's marked and in its colour, the column in
+*              its tint; the section's page list; one page at a time on a white
+*              canvas, the one the address names (:target) or the first - the
+*              view runs no script. The section's part is the worker's (it was
+*              read in the sandbox); everything else is written here. A section
+*              that could not be read has a page that says so. The tabs are
+*              written anew for each request, so that a section read since
+*              shows its colour. Not a section of the notebook: 404.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*       want       long       -               IN
+*
+* Side effects: Through gate_enter, gate_leave, nb_section, plat_read_file:
+*               changes dsc_nul, g_evsrc, g_gate_mtx, g_logdate, g_logfile,
+*               g_slow, g_slow_anon, g_turned_away and 1 more; writes files,
+*               pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; starts, ends or controls
+*               processes and jobs; sends on the network; changes security
+*               settings of objects; writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (section groups, a section read when chosen)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void onenote_document(rq *r, session *s, long want)
+{
+    static const $DESCRIPTOR(ct_html, "text/html; charset=utf-8");
+    static const $DESCRIPTOR(csp_one, "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox; "
+                                      "frame-ancestors 'self' ");
     static const $DESCRIPTOR(h_head, "<!DOCTYPE html>\n<html lang=\"");
     static const $DESCRIPTOR(h_rtl, "\" dir=\"rtl");
     static const $DESCRIPTOR(h_title, "\"><head><meta charset=\"utf-8\"><title>");
     /* The layout of OneNote's reading view as OneNote Online - Office Online
-     * Server - draws a notebook, measured from it: a column of section tabs
-     * (129 px, cream), each with a bar at its start; beside it the page list
-     * of the section chosen (220 px, in the tint of the section's colour,
-     * its chosen page white); and the page, a white canvas on which every
-     * element stands where the file puts it (onehtml.h) - its title in
-     * Calibri Light 20 pt over a grey line at least 250 px long, the date
-     * and time in grey 10 pt below, the text in Calibri 11 pt. Lists in
-     * Segoe UI 14 px, rows 40 px.
-     *
-     * The colours. Both sections of the notebook it was measured with have
-     * no colour of their own (0xFFFFFFFF in the notebook's index), and
-     * OneNote Online drew the one not chosen with a grey bar and the chosen
-     * one with an orange bar, its row and the page list in the orange's
-     * tint. The view does not read the index (the sections come from the
-     * host's EnumerateChildren), so every section is drawn so.
-     *
-     * One page at a time: the view runs no script, so the page shown is the
-     * one the address names (:target), its section's list is the one shown
-     * (:has), and with no page named, the first section's first page is.
-     * The back button goes back a page. The notebook's name is not repeated
+     * Server - draws a notebook, measured from it: a column of tabs (130 px),
+     * a section's with a bar at its start (8 px in, 5 wide, the name 12 px
+     * after it), 40 px high and 6 apart; a group's
+     * with a small triangle where a section has its bar, 32 px high, 6 px
+     * after what is above it and 8 px before what follows it, its name and
+     * triangle 2 px above the row's middle; what is in a group below it,
+     * indented - the bars of its first level 18 px further in than the
+     * notebook's, of each level below 14 px more - and its sections with no
+     * space between them (OneNote Online draws a group's sections as one
+     * block, the notebook's 6 px apart). Each space is the bottom margin of
+     * the row above it and of nothing else - not margins that collapse into
+     * each other: Chromium lays out the closed part of a <details> as a box
+     * of its own (content-visibility), through which no margin collapses. So
+     * a group's row has 8 below it, a section of the notebook 6, a section
+     * in a group 0 - and 6 where a group's row follows it: the next row
+     * after the last section of a group is always a group's or none, since
+     * a folder's sections come before its groups. A name too long for its row is cut at the column's edge, without
+     * an ellipsis, in the tabs and in the page list alike. Beside the column
+     * the page list of the section shown (220 px, in the section's tint, the
+     * page shown white, a subpage 20 px in); and the
+     * page, a white canvas on which every element stands where the file
+     * puts it (onehtml.h) - its title in Calibri Light 20 pt over a grey line
+     * at least 250 px long, the date and time in grey 10 pt below, the text
+     * in Calibri 11 pt. Lists in Segoe UI 14 px. The colours are the
+     * section's (nb_tint_of), written into the second style below. A group
+     * opens without script: <details>. The notebook's name is not repeated
      * here: the frame's bar above the view carries it, where OneNote Online
      * has it in its own. */
     static const $DESCRIPTOR(h_style,
@@ -4969,27 +6275,33 @@ static void convert_onenote(rq *r, session *s)
         "html,body{margin:0;height:100%}"
         "body{font:14px/1.3 \"Segoe UI\",\"Segoe UI Web (West European)\",-apple-system,Carlito,Arial,"
         "sans-serif;color:#262626;background:#fff}"
-        ".one{display:grid;grid-template-columns:129px 222px minmax(0,1fr);height:100vh}"
-        ".tabs{grid-column:1;grid-row:1;overflow:auto;background:#fffbf1;padding:10px 0}"
-        ".tabs a{display:block;height:40px;line-height:40px;margin:0 0 6px;margin-inline-start:7px;"
-        "padding:0 4px;padding-inline-start:13px;border-inline-start:5px solid #bbb;color:#262626;"
-        "text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"
-        ".tabs a:hover{background:#fff3dc}"
+        ".one{display:grid;grid-template-columns:130px 222px minmax(0,1fr);height:100vh}"
+        ".tabs{grid-column:1;grid-row:1;overflow:auto;padding:10px 0}"
+        ".tabs a,.tabs summary{display:block;height:40px;line-height:40px;margin:0 0 6px;margin-inline-start:8px;"
+        "padding:0;padding-inline-start:12px;border-inline-start:5px solid #bbb;color:#262626;"
+        "text-decoration:none;white-space:nowrap;overflow:hidden}"
+        ".tabs summary{position:relative;height:32px;line-height:28px;margin-bottom:8px;border-inline-start:0;"
+        "padding-inline-start:18px;list-style:none;cursor:pointer}"
+        ".tabs a:not(.d0){margin-bottom:0}"
+        ".tabs a:not(.d0):last-child,.tabs a:not(.d0):has(+details){margin-bottom:6px}"
+        ".tabs summary::-webkit-details-marker{display:none}"
+        ".tabs summary::before{content:\"\";position:absolute;inset-inline-start:0;top:10px;border-style:solid;"
+        "border-width:4px 0 4px 4px;border-color:transparent transparent transparent #5d6263}"
+        "[dir=rtl] .tabs summary::before{border-width:4px 4px 4px 0;"
+        "border-color:transparent #5d6263 transparent transparent}"
+        ".tabs .d1{margin-inline-start:26px}.tabs .d2{margin-inline-start:40px}.tabs .d3{margin-inline-start:54px}"
+        ".tabs .d4{margin-inline-start:68px}.tabs .d5{margin-inline-start:82px}.tabs .d6{margin-inline-start:96px}"
+        ".tabs .d7{margin-inline-start:110px}"
         ".sec{display:contents}"
-        ".plist{grid-column:2;grid-row:1;display:none;overflow:auto;background:#ffe8bf;"
-        "border-inline-end:2px solid #f5f5f5;padding:10px 0}"
-        ".plist a{display:block;height:40px;line-height:40px;margin-inline-start:8px;padding:0 10px;"
-        "padding-inline-start:13px;color:#262626;text-decoration:none;white-space:nowrap;overflow:hidden;"
-        "text-overflow:ellipsis}"
-        ".plist a:hover{background:#fff4e0}"
+        ".plist{grid-column:2;grid-row:1;overflow:auto;border-inline-end:2px solid #f5f5f5;padding:10px 0}"
+        ".plist a{display:block;height:40px;line-height:40px;margin-inline-start:8px;padding:0;"
+        "padding-inline-start:13px;color:#262626;text-decoration:none;white-space:nowrap;overflow:hidden}"
+        ".plist a.l2{padding-inline-start:33px}.plist a.l3{padding-inline-start:53px}"
         ".page{grid-column:3;grid-row:1;display:none;overflow:auto;min-width:0;background:#fff;color:#000;"
         "direction:ltr}"
         ".page:target{display:block}"
-        ".sec:has(.page:target) .plist{display:block}"
-        ".one:not(:has(.page:target)) .sec:first-of-type .plist,"
-        ".one:not(:has(.page:target)) .sec:first-of-type .page:first-of-type{display:block}"
-        ".one:not(:has(.page:target)) .tabs a:first-child{background:#ffe8bf;border-color:#f2a82f}"
-        ".one:not(:has(.page:target)) .sec:first-of-type .plist a:first-of-type{background:#fff}"
+        ".one:not(:has(.page:target)) .page:first-of-type{display:block}"
+        ".one:not(:has(.page:target)) .plist a:first-of-type{background:#fff}"
         /* the canvas: one grid cell that every element stands in, placed by
          * its margins, and that grows to hold them all (onehtml.h) */
         ".cv{display:grid;justify-content:start;align-content:start;padding:0 48px 48px 0;"
@@ -5011,11 +6323,18 @@ static void convert_onenote(rq *r, session *s)
         ".ink .sq{stroke-linecap:square}"
         ".note{color:#767676;font-style:italic;padding:0 14px}"
         ".page>.note{padding:0 48px 24px}"
-        "</style></head><body>\n<div class=\"one\">\n");
-    static const $DESCRIPTOR(h_tabs, "<nav class=\"tabs\">\n");
-    static const $DESCRIPTOR(h_tab, "<a href=\"#s");
-    static const $DESCRIPTOR(h_tab_mid, "-1\">");
-    static const $DESCRIPTOR(h_tab_end, "</a>\n");
+        "</style>");
+    /* the section's colours: the column's tint, a row under the mouse, the
+     * chosen tab, the page list (nb_tint_of) */
+    static const $DESCRIPTOR(c_tabs, "<style>.tabs{background:");
+    static const $DESCRIPTOR(c_hover, "}.tabs a:hover,.tabs summary:hover{background:");
+    static const $DESCRIPTOR(c_on, "}.tabs a.on{background:");
+    static const $DESCRIPTOR(c_on_bar, ";border-color:");
+    static const $DESCRIPTOR(c_plist, "}.plist{background:");
+    static const $DESCRIPTOR(c_plhover, "}.plist a:hover{background:");
+    static const $DESCRIPTOR(c_end, "}</style></head><body>\n<div class=\"one\">\n<nav class=\"tabs\">\n");
+    static const $DESCRIPTOR(h_note, "<p class=\"note\">");
+    static const $DESCRIPTOR(h_note_end, "</p>\n");
     static const $DESCRIPTOR(h_tabs_end, "</nav>\n");
     static const $DESCRIPTOR(h_sec, "<section class=\"sec\" id=\"s");
     static const $DESCRIPTOR(h_sec_mid, "\">\n");
@@ -5024,135 +6343,164 @@ static void convert_onenote(rq *r, session *s)
     static const $DESCRIPTOR(h_bad, "<nav class=\"plist\"></nav><article class=\"page\" id=\"s");
     static const $DESCRIPTOR(h_bad_mid, "-1\"><p class=\"note\">");
     static const $DESCRIPTOR(h_bad_end, "</p></article>\n");
-    static const $DESCRIPTOR(h_note, "<p class=\"note\">");
-    static const $DESCRIPTOR(h_note_end, "</p>\n");
-    static const $DESCRIPTOR(h_sec_end, "</section>\n");
-    /* the tab of the section shown is marked: one selector a section, the
-     * section that holds the page that is the target */
-    static const $DESCRIPTOR(h_mark, "<style>");
-    static const $DESCRIPTOR(h_mark_has, ".one:has(#s");
-    static const $DESCRIPTOR(h_mark_a, " .page:target) .tabs a[href=\"#s");
-    static const $DESCRIPTOR(h_mark_q, "-1\"]");
-    static const $DESCRIPTOR(h_comma, ",\n");
-    static const $DESCRIPTOR(h_mark_end, "{background:#ffe8bf;border-color:#f2a82f}</style>\n</div>");
-    static const $DESCRIPTOR(h_end, "</body></html>\n");
-    struct dsc$descriptor *err = rq_dsc(r), *why = rq_dsc(r), *line = rq_dsc(r), *view = rq_dsc(r);
-    one_list *l = (one_list *) zalloc(r->zone, sizeof *l);
-    url_t src;
-    wopi_trace tr;
-    buf page;
-    unsigned i, shown = 0;
-    int st = 0, ok;
+    static const $DESCRIPTOR(h_end, "</section>\n</div></body></html>\n");
+    static const $DESCRIPTOR(k_out, "out");
+    static const $DESCRIPTOR(k_dot_html, ".html");
+    static const $DESCRIPTOR(k_colour, "<!--colour ");
+    notebook *nb = (notebook *) s->notebook;
+    struct dsc$descriptor *csp = rq_dsc(r), *out = rq_dsc(r);
+    buf *b = &r->out;
+    unsigned k, i;
+    int ready, ok;
+    nb_tint t;
 
-    s->state = S_FAILED;
-    str$copy_dx(&s->error, T(r, UI_ONE_PREPARE));
-    str$copy_dx(&s->ref, rq_ref(r));
-    url_init(&src);
-    wopi_trace_init(&tr);
-    str$copy_dx(&tr.corr, rq_ref(r));
-    buf_init(&page, r->zone, (size_t) ONE_VIEW_MAX);
-    if (!l) {
-        r->oom = 1;
-        goto done;
+    if (!nb) {
+        page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+        return;
     }
-    mem_fill(l, 0, sizeof *l);
-    for (i = 0; i < ONE_SECTIONS_MAX; i++) {
-        dsc_init(&l->name[i]);
-        dsc_init(&l->url[i]);
-    }
-    if (!url_parse(&src, &s->src, why)) goto done;
-    if (!plat_mkdir_job(g_cfg, &s->jobdir)) {
-        log_ref(r, LOG_ERROR, &l_jobdir, &g_cfg->data_dir);
-        goto done;
-    }
-    if (!$VMS_STATUS_SUCCESS(str$concat(view, &s->jobdir, &k_path_sep, &k_view, DSC_END))) goto done;
-
-    /* the sections: the notebook's children, or the one section */
-    if (s->onenote == 2) {
-        if (!wopi_children(g_cfg, &src, &s->token, r->zone, one_child, l, &tr, &st, err)) {
-            log_wopi(LOG_WARN, &l_children, err, st, &src, &tr);
-            str$copy_dx(&s->error, T(r, UI_ONE_LIST));
-            goto done;
-        }
-        if (l->n == 0) {
-            str$copy_dx(&s->error, T(r, UI_ONE_NONE));
-            goto done;
-        }
+    if (want < 0) {
+        for (k = 0; k < nb->n && nb->node[k].group; k++)
+            ;
     } else {
-        if (!$VMS_STATUS_SUCCESS(str$copy_dx(&l->name[0], &s->filename)) ||
-            !$VMS_STATUS_SUCCESS(str$copy_dx(&l->url[0], &s->src)))
-            goto done;
-        l->n = 1;
+        k = (unsigned) want;
+    }
+    if (k >= nb->n || nb->node[k].group) {
+        page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+        return;
+    }
+    /* the section, read now if it has not been: a slow request, which
+     * needs a place at the gate; s->work keeps two requests from reading
+     * it at once (the second finds it read) */
+    plat_lock(&s->work);
+    ready = nb->node[k].state != NB_NEW;
+    plat_unlock(&s->work);
+    if (!ready) {
+        wopi_trace tr;
+        if (!gate_enter(s->anon)) {
+            gate_busy_page(r, ancestors_for(s));
+            return;
+        }
+        wopi_trace_init(&tr);
+        str$copy_dx(&tr.corr, rq_ref(r));
+        plat_lock(&s->work);
+        if (nb->node[k].state == NB_NEW) nb_section(r, s, k, &tr);
+        plat_unlock(&s->work);
+        gate_leave(s->anon);
+        wopi_trace_free(&tr);
     }
 
-    ok = buf_append(&page, &h_head) && buf_append(&page, ui_tag(rq_lang(r))) &&
-         (!ui_rtl(rq_lang(r)) || buf_append(&page, &h_rtl)) && buf_append(&page, &h_title) &&
-         buf_append_esc(&page, &s->filename) && buf_append(&page, &h_style) && buf_append(&page, &h_tabs);
-    /* the section tabs: each leads to its section's first page */
-    for (i = 0; ok && i < l->n; i++)
-        ok = buf_append(&page, &h_tab) && buf_append_u64(&page, i) && buf_append(&page, &h_tab_mid) &&
-             section_heading(&page, &l->name[i]) && buf_append(&page, &h_tab_end);
-    if (ok && l->more) {
+    r->status = 200;
+    set_ctype(r, &ct_html);
+    /* The page is HTML a worker wrote in part: whatever a section held, this
+     * page can run no script, load nothing from anywhere - its pictures are
+     * data: URIs - and is a sandbox of its own (no origin, no forms, no
+     * popups). Its markup and styles are the server's own (onehtml.c, and
+     * here); the policy holds should a worker ever be made to write
+     * something else. */
+    if (!$VMS_STATUS_SUCCESS(str$concat(csp, &csp_one, ancestors_for(s), DSC_END))) r->oom = 1;
+    rq_hdr(r, &hn_csp, csp);
+    rq_hdr(r, &hn_cache, &hv_no_store);
+    ok = buf_append(b, &h_head) && buf_append(b, ui_tag(rq_lang(r))) &&
+         (!ui_rtl(rq_lang(r)) || buf_append(b, &h_rtl)) && buf_append(b, &h_title) &&
+         buf_append_esc(b, &s->filename) && buf_append(b, &h_style);
+    /* the colours and the tabs: under s->work, as a section read meanwhile
+     * changes its colour and its state */
+    plat_lock(&s->work);
+    nb_tint_of(nb->node[k].colour, &t);
+    ok = ok && buf_append(b, &c_tabs) && buf_append_rgb(b, t.column) && buf_append(b, &c_hover) &&
+         buf_append_rgb(b, t.hover) && buf_append(b, &c_on) && buf_append_rgb(b, t.list) &&
+         buf_append(b, &c_on_bar) && buf_append_rgb(b, t.bar) && buf_append(b, &c_plist) &&
+         buf_append_rgb(b, t.list) && buf_append(b, &c_plhover) && buf_append_rgb(b, t.plhover) &&
+         buf_append(b, &c_end) && nb_tabs(b, nb, k);
+    ready = nb->node[k].state == NB_READY;
+    i = nb->more;
+    plat_unlock(&s->work);
+    if (ok && i) {
         $DESCRIPTOR_D(n);
-        ok = $VMS_STATUS_SUCCESS(dsc_append_u64(&n, l->more)) && buf_append(&page, &h_note) &&
-             ui_put(&page, rq_lang(r), UI_ONE_SECTIONS_MORE, &n, NULL, NULL) && buf_append(&page, &h_note_end);
+        $DESCRIPTOR_D(most);
+        ok = $VMS_STATUS_SUCCESS(dsc_append_u64(&n, i)) && $VMS_STATUS_SUCCESS(dsc_append_u64(&most, NB_NODES_MAX)) &&
+             buf_append(b, &h_note) && ui_put(b, rq_lang(r), UI_ONE_SECTIONS_MORE, &n, &most, NULL) &&
+             buf_append(b, &h_note_end);
         str$free1_dx(&n);
+        str$free1_dx(&most);
     }
-    ok = ok && buf_append(&page, &h_tabs_end);
-    /* the sections: each its page list and its pages (onehtml.c), placed in
-     * the columns by the style */
-    for (i = 0; ok && i < l->n; i++) {
-        int good;
-        ok = buf_append(&page, &h_sec) && buf_append_u64(&page, i) && buf_append(&page, &h_sec_mid);
-        if (!ok) break;
-        good = onenote_section(r, s, &src, l, i, &page, &tr);
-        /* a page that could not take a section is not served */
-        if (page.failed) {
-            ok = 0;
-            break;
+    ok = ok && buf_append(b, &h_tabs_end) && buf_append(b, &h_sec) && buf_append_u64(b, k) && buf_append(b, &h_sec_mid);
+    if (ok && ready) {
+        /* the worker's page, its pages given their places in the notebook
+         * (one_place) and its notes - {{key}} of the catalog (onehtml.c) -
+         * filled in in the language of the page; the colour line it begins
+         * with was the service's to read (nb_section) and is left out */
+        buf sec, placed;
+        struct dsc64$descriptor body;
+        buf_init(&sec, r->zone, (size_t) ONE_VIEW_MAX);
+        buf_init(&placed, r->zone, (size_t) ONE_VIEW_MAX);
+        ready = $VMS_STATUS_SUCCESS(str$concat(out, &s->jobdir, &k_path_sep, &k_out, DSC_END)) &&
+                $VMS_STATUS_SUCCESS(dsc_append_u64(out, k)) && $VMS_STATUS_SUCCESS(str$append(out, &k_dot_html)) &&
+                plat_read_file(out, &sec, ONE_VIEW_MAX);
+        if (ready) {
+            uint64_t from = 0;
+            struct dsc64$descriptor head, mark;
+            /* the file's first bytes, as long as the mark, against the mark
+             * (dsc64_part clamps: a shorter file gives a shorter view) */
+            dsc64_of(&mark, &k_colour);
+            dsc64_part(&head, &sec.d, 0, mark.dsc64$q_length);
+            if (dsc64_eq(&head, &mark))
+                while (from < sec.d.dsc64$q_length && ((const char *) sec.d.dsc64$pq_pointer)[from++] != '\n')
+                    ;
+            dsc64_part(&body, &sec.d, from, sec.d.dsc64$q_length - from);
+            ready = one_place(&placed, &body, k) && ui_expand(b, rq_lang(r), &placed.d);
         }
-        if (!good)
-            ok = buf_append(&page, &h_bad) && buf_append_u64(&page, i) && buf_append(&page, &h_bad_mid) &&
-                 ui_put(&page, rq_lang(r), UI_ONE_SECTION_BAD, NULL, NULL, NULL) && buf_append(&page, &h_bad_end);
-        shown += good ? 1u : 0u;
-        ok = ok && buf_append(&page, &h_sec_end);
+        buf_free(&placed);
+        buf_free(&sec);
     }
-    ok = ok && buf_append(&page, &h_mark);
-    for (i = 0; ok && i < l->n; i++)
-        ok = (i == 0 || buf_append(&page, &h_comma)) && buf_append(&page, &h_mark_has) &&
-             buf_append_u64(&page, i) && buf_append(&page, &h_mark_a) && buf_append_u64(&page, i) &&
-             buf_append(&page, &h_mark_q);
-    ok = ok && buf_append(&page, &h_mark_end) && buf_append(&page, &h_end) && !page.failed;
-    if (!ok) goto done;
-    if (shown == 0) {
-        str$copy_dx(&s->error, T(r, UI_ONE_FAILED));
-        goto done;
+    if (ok && !ready)
+        ok = buf_append(b, &h_bad) && buf_append_u64(b, k) && buf_append(b, &h_bad_mid) &&
+             ui_put(b, rq_lang(r), UI_ONE_SECTION_BAD, NULL, NULL, NULL) && buf_append(b, &h_bad_end);
+    ok = ok && buf_append(b, &h_end);
+    if (!ok || b->failed) r->oom = 1;
+}
+
+/*
+* Function: section_doc
+*
+* Description: The number n of a section's document from the end of a session's
+*              address, "/s<n>.html" (onenote_document): 1 to 4 digits; -1 if
+*              the end is not of that form.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       tail       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if tail is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (a section read when chosen)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static long section_doc(const struct dsc$descriptor *tail)
+{
+    DSC_IN(tail);
+    static const $DESCRIPTOR(k_html, ".html");
+    struct dsc$descriptor end;
+    size_t n = tail->dsc$w_length, i;
+    long v = 0;
+    /* "/s", the digits, ".html" */
+    if (n < 3u + (size_t) k_html.dsc$w_length || n > 6u + (size_t) k_html.dsc$w_length) return -1;
+    if (tail->dsc$a_pointer[0] != '/' || tail->dsc$a_pointer[1] != 's') return -1;
+    dsc_part(&end, tail, n - k_html.dsc$w_length, k_html.dsc$w_length);
+    if (str$compare_eql(&end, &k_html) != 0) return -1;
+    for (i = 2; i < n - k_html.dsc$w_length; i++) {
+        char c = tail->dsc$a_pointer[i];
+        if (c < '0' || c > '9') return -1;
+        v = v * 10 + (c - '0');
     }
-    if (!plat_write_file(view, &page.d) || !$VMS_STATUS_SUCCESS(str$copy_dx(&s->pdf, view))) goto done;
-    str$copy_dx(line, &l_ready);
-    dsc_append_u64(line, shown);
-    str$append(line, &k_of);
-    dsc_append_u64(line, (uint64_t) l->n + l->more);
-    str$append(line, &k_sections);
-    dsc_append_u64(line, page.d.dsc64$q_length);
-    str$append(line, &k_bytes);
-    log_ref(r, LOG_INFO, line, NULL);
-    str$free1_dx(&s->ref);
-    s->state = S_READY;
-done:
-    if (l) {
-        for (i = 0; i < ONE_SECTIONS_MAX; i++) {
-            /* the addresses carry the host's tokens: cleared before their
-             * memory goes back (STR$ does not clear what it frees) */
-            dsc_wipe(&l->url[i]);
-            str$free1_dx(&l->url[i]);
-            str$free1_dx(&l->name[i]);
-        }
-        zfree(r->zone, l);
-    }
-    buf_free(&page);
-    wopi_trace_free(&tr);
-    url_free(&src);
+    return v;
 }
 
 /*
@@ -5381,27 +6729,30 @@ static void disposition(rq *r, const session *s)
 /*
 * Function: h_document
 *
-* Description: GET /oo/s/<id>/view.pdf (view.html for OneNote): the document of
-*              the session id. A session whose document is not prepared yet is
-*              prepared by this request, or this request waits for the one that
-*              prepares it - with a place at the gate, as a slow request. An
-*              expired session or a failed preparation is a message page (the
-*              failure with the reference of the request that failed). The PDF
-*              is sent with only a frame-ancestors policy; the HTML of a
-*              OneNote view with a policy that allows no script, loads nothing
-*              and makes the page a sandbox. The session is kept until the file
-*              has been sent.
+* Description: GET /oo/s/<id>/view.pdf (view.html, and s<n>.html for section
+*              section, for OneNote): the document of the session id. A session
+*              whose document is not prepared yet is prepared by this request,
+*              or this request waits for the one that prepares it - with a
+*              place at the gate, as a slow request. An expired session or a
+*              failed preparation is a message page (the failure with the
+*              reference of the request that failed). The PDF is sent with only
+*              a frame-ancestors policy, and the session is kept until the file
+*              has been sent; a OneNote view's section is put together by
+*              onenote_document, under a policy that allows no script, loads
+*              nothing and makes the page a sandbox. section is -1 but for
+*              s<n>.html.
 *
 * Parameters:
 *
 *       Parameter  Datatype          const/volatile  Input/Output/Both
 *       r          rq *              -               IN/OUT
 *       id         dsc$descriptor *  const           IN
+*       section    long              -               IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if id is not a
 *               valid descriptor.
-*               Through convert, gate_enter, gate_leave, plat_file_size,
-*               sess_put, sess_settle and 1 more: changes dsc_nul, g_evsrc,
+*               Through convert, gate_enter, gate_leave, onenote_document,
+*               plat_file_size, sess_put and 2 more: changes dsc_nul, g_evsrc,
 *               g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
 *               g_turned_away and 1 more; writes files, pipes or devices;
 *               creates, moves or deletes files and directories; opens or
@@ -5414,18 +6765,16 @@ static void disposition(rq *r, const session *s)
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       OneNote: HTML under a no-script policy
+*   2026-12-06  Bruli       Claude       OneNote: a section's document (s<n>.html)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void h_document(rq *r, const struct dsc$descriptor *id)
+static void h_document(rq *r, const struct dsc$descriptor *id, long section)
 {
     DSC_IN(id);
     static const $DESCRIPTOR(ct_pdf, "application/pdf");
-    static const $DESCRIPTOR(ct_html, "text/html; charset=utf-8");
     static const $DESCRIPTOR(csp_head, "frame-ancestors 'self' ");
-    static const $DESCRIPTOR(csp_one, "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox; "
-                                      "frame-ancestors 'self' ");
     static const $DESCRIPTOR(p_main, "<main><p>");
     static const $DESCRIPTOR(p_p_end, "</p>");
     static const $DESCRIPTOR(p_end, "</main>\n</body></html>\n");
@@ -5433,6 +6782,12 @@ static void h_document(rq *r, const struct dsc$descriptor *id)
     struct dsc$descriptor *csp;
     if (!s) {
         page(r, 404, T(r, UI_DOC_ENDED_TITLE), T(r, UI_DOC_ENDED_TEXT));
+        return;
+    }
+    /* s<n>.html: a section of a OneNote view's notebook, and nothing else */
+    if (section >= 0 && !s->onenote) {
+        page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+        sess_put(s);
         return;
     }
     /* Not yet prepared: this request does it, or waits for the one that
@@ -5464,28 +6819,25 @@ static void h_document(rq *r, const struct dsc$descriptor *id)
         sess_put(s);
         return;
     }
+    if (s->onenote) {
+        /* a section of the notebook: its document is put together for this
+         * request, the section read first if it has not been */
+        onenote_document(r, s, section);
+        sess_put(s);
+        return;
+    }
     r->status = 200;
-    set_ctype(r, s->onenote ? &ct_html : &ct_pdf);
+    set_ctype(r, &ct_pdf);
     if (!$VMS_STATUS_SUCCESS(str$copy_dx(&r->file, &s->pdf))) r->oom = 1;
     {
         int64_t sz = plat_file_size(&s->pdf);
         r->file_size = sz > 0 ? (uint64_t) sz : 0;
     }
     csp = rq_dsc(r);
-    if (s->onenote) {
-        /* The OneNote page is HTML a worker wrote: whatever a section held,
-         * this page can run no script, load nothing from anywhere - its
-         * pictures are data: URIs - and is a sandbox of its own (no origin,
-         * no forms, no popups). Its markup and styles are the server's own
-         * (onehtml.c, convert_onenote); the policy holds should a worker
-         * ever be made to write something else. */
-        if (!$VMS_STATUS_SUCCESS(str$concat(csp, &csp_one, ancestors_for(s), DSC_END))) r->oom = 1;
-    } else {
-        disposition(r, s);
-        /* only frame-ancestors: a default-src policy on the PDF response
-         * can stop the browser's PDF viewer from working */
-        if (!$VMS_STATUS_SUCCESS(str$concat(csp, &csp_head, ancestors_for(s), DSC_END))) r->oom = 1;
-    }
+    disposition(r, s);
+    /* only frame-ancestors: a default-src policy on the PDF response can
+     * stop the browser's PDF viewer from working */
+    if (!$VMS_STATUS_SUCCESS(str$concat(csp, &csp_head, ancestors_for(s), DSC_END))) r->oom = 1;
     rq_hdr(r, &hn_csp, csp);
     rq_hdr(r, &hn_cache, &hv_no_store);
     /* keep the session (and its file) until the platform has sent it */
@@ -9260,7 +10612,7 @@ static void show_detach(session *s)
 * Function: app_session_free
 *
 * Description: the session free hook: detach from an edit document and/or a
-*              show
+*              show; give back a OneNote view's notebook
 *
 * Parameters:
 *
@@ -9277,6 +10629,7 @@ static void show_detach(session *s)
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-06  Bruli       Claude       A OneNote view's notebook freed
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9285,6 +10638,11 @@ static void app_session_free(session *s)
 {
     app_edit_free(s);
     show_detach(s);
+    /* a OneNote view's notebook, its sections' tokens wiped (nb_free) */
+    if (s->notebook) {
+        nb_free((notebook *) s->notebook);
+        s->notebook = (void *) 0;
+    }
 }
 
 /*
@@ -10118,8 +11476,12 @@ void app_handle(rq *r)
         struct dsc$descriptor id, tail;
         dsc_part(&id, p, 6, SID_LEN);
         dsc_part(&tail, p, 6 + SID_LEN, DSC_MAX);
+        long sec_no = section_doc(&tail);
         if ((path_is(&tail, &r_pdf) || path_is(&tail, &r_html)) && get) {
-            h_document(r, &id);
+            h_document(r, &id, -1);
+        } else if (sec_no >= 0 && get) {
+            /* a section of a OneNote view: s<n>.html */
+            h_document(r, &id, sec_no);
         } else {
             session *es = sess_get(&id);
             if (!es) {

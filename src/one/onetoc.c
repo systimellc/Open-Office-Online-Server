@@ -8,6 +8,7 @@
  * STR$ descriptors, like the rest of src/one.
  */
 #include "onetoc.h"
+#include "onepkg.h"   /* an index as SharePoint keeps it */
 
 /* The TOC's register object and the properties that describe it ([MS-ONE]
  * notebook properties; ids verified against a real .onetoc2). */
@@ -16,6 +17,13 @@
 #define PRID_FILE_GUID      0x1C001D94u   /* FileIdentityGuid == .one guidFile */
 #define PRID_ORDER          0x14001CB9u   /* position within the notebook      */
 #define PRID_COLOUR         0x14001CBEu   /* tab colour                        */
+/* an entry without a colour: a group's (folders have none), or a section's
+ * whose colour is "none" - the value OneNote writes for that */
+#define TOC_NO_COLOUR       0xFFFFFFFFu
+/* How far into an index SharePoint's packaging is looked for (one_toc_open):
+ * the shell in front of it is 1216 bytes in every index SharePoint 2019 gave;
+ * the bound only keeps a crafted file from making the search long */
+#define PKG_SCAN_MAX        (1024u * 1024u)
 
 struct one_toc {
     unsigned int  zone;
@@ -28,6 +36,11 @@ typedef struct {
     const onestore *s;
     one_register *regs;
     size_t nreg, capreg;
+    /* the packaged form: each entry's object identity (beside regs, same
+     * index), and the entries the index's own object lists, in its order */
+    one_xguid *keys;
+    one_xguid *order;
+    size_t     norder;
     int oom;
 } tbuilder;
 
@@ -154,6 +167,8 @@ static void derive_display(struct dsc$descriptor *name, const struct dsc$descrip
 
 typedef struct { tbuilder *b; one_register *r; } capctx;
 
+static int is_group_name(const struct dsc$descriptor *filename);
+
 /*
 * Function: cap_cb
 *
@@ -219,6 +234,7 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-06  Bruli       Claude       An identity slot beside each entry
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -228,9 +244,17 @@ static one_register *reg_slot(tbuilder *b)
     if (b->nreg == b->capreg) {
         size_t nc = b->capreg ? b->capreg * 2 : 16;
         one_register *na = (one_register *) zalloc(b->zone, nc * sizeof(one_register));
-        if (!na) { b->oom = 1; return (one_register *) 0; }
+        one_xguid *nk = (one_xguid *) zalloc(b->zone, nc * sizeof(one_xguid));
+        if (!na || !nk) {
+            if (na) zfree(b->zone, na);
+            if (nk) zfree(b->zone, nk);
+            b->oom = 1;
+            return (one_register *) 0;
+        }
         if (b->regs) { mem_move(na, b->regs, b->nreg * sizeof(one_register)); zfree(b->zone, b->regs); }
+        if (b->keys) { mem_move(nk, b->keys, b->nreg * sizeof(one_xguid)); zfree(b->zone, b->keys); }
         b->regs = na;
+        b->keys = nk;
         b->capreg = nc;
     }
     {
@@ -294,6 +318,8 @@ static int have_guid(const tbuilder *b, const uint8_t g[16])
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-06  Bruli       Claude       Says whether an entry is a section group
+*   2026-12-06  Bruli       Claude       An entry without a colour has none, not black
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -310,6 +336,7 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
                 one_register tmp;
                 capctx cx;
                 mem_fill(&tmp, 0, sizeof tmp);
+                tmp.colour = TOC_NO_COLOUR;      /* until the entry gives one */
                 cx.b = b; cx.r = &tmp;
                 one_propset_parse(s, pset, cap_cb, &cx, (const struct dsc$descriptor **) 0);
                 /* a register must have a file name; dedupe by identity GUID */
@@ -322,6 +349,7 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
                          * has no such size limit. */
                         mem_move(r, &tmp, sizeof tmp);
                         derive_display(&r->name, &r->filename);
+                        r->group = is_group_name(&r->filename);
                     }
                 }
             }
@@ -371,6 +399,195 @@ static void sort_by_order(one_register *r, size_t n)
 }
 
 /*
+* Function: is_group_name
+*
+* Description: 1 if an entry's file name is that of a section group - a folder,
+*              whose name does not end in ".one" (in any case) - else 0. The
+*              index lists sections and section groups alike, by the name of
+*              their file or folder.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       filename   dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if filename is
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (section groups)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int is_group_name(const struct dsc$descriptor *filename)
+{
+    DSC_IN(filename);
+    static const $DESCRIPTOR(ext, ".one");
+    struct dsc$descriptor tail;
+    if (filename->dsc$w_length < ext.dsc$w_length) return 1;
+    dsc_part(&tail, filename, filename->dsc$w_length - ext.dsc$w_length, ext.dsc$w_length);
+    return str$case_blind_compare(&tail, &ext) != 0;
+}
+
+/*
+* Function: pkg_space_cb
+*
+* Description: onepkg's space: an index has one object space, whose objects are
+*              its entries - nothing to note.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       user       void *       -               IN/OUT
+*       osid       one_xguid *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (an index as SharePoint keeps it)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int pkg_space_cb(void *user, const one_xguid *osid)
+{
+    (void) user;
+    (void) osid;
+    return 1;
+}
+
+/*
+* Function: pkg_object_cb
+*
+* Description: onepkg's object, of an index in the packaging: an entry (an
+*              object with a file name) is taken into its slot - a later
+*              revision's declaration of the same identity replaces the earlier
+*              one's, as for a section - and the index's own object (the one
+*              that lists the entries: it references objects, and has no file
+*              name) gives the order of the entries, which it references in
+*              that order. Returns 0 only when memory ran out.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       user       void *            -               IN/OUT
+*       po         one_pkg_object *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (an index as SharePoint keeps it)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int pkg_object_cb(void *user, const one_pkg_object *po)
+{
+    tbuilder *b = (tbuilder *) user;
+    one_register tmp;
+    capctx cx;
+    size_t i;
+    /* the packaging gives the whole JCID; the index's objects have the
+     * index 1 in it, as the desktop form's declarations say (build_cb) */
+    if ((po->jcid & 0xFFFFu) != JCID_TOC_REGISTER) return 1;
+    mem_fill(&tmp, 0, sizeof tmp);
+    tmp.colour = TOC_NO_COLOUR;                  /* until the entry gives one */
+    cx.b = b;
+    cx.r = &tmp;
+    one_propset_parse(b->s, po->pset, cap_cb, &cx, (const struct dsc$descriptor **) 0);
+    if (b->oom) return 0;
+    /* The index's own object is the one that references objects - its
+     * entries, in their order (its property 0x24001CF6, an array of object
+     * ids); an entry references none and has a file name */
+    if (po->nrefs && !tmp.filename.dsc$w_length) {
+        if (b->order) zfree(b->zone, b->order);
+        b->order = (one_xguid *) 0;
+        b->norder = 0;
+        if (po->nrefs) {
+            b->order = (one_xguid *) zalloc(b->zone, po->nrefs * sizeof(one_xguid));
+            if (!b->order) { b->oom = 1; return 0; }
+            mem_move(b->order, po->refs, po->nrefs * sizeof(one_xguid));
+            b->norder = po->nrefs;
+        }
+    }
+    if (!tmp.filename.dsc$w_length) return 1;
+    for (i = 0; i < b->nreg; i++)
+        if (b->keys[i].n == po->key.n && mem_eq(b->keys[i].guid, po->key.guid, 16)) break;
+    if (i == b->nreg) {
+        if (!reg_slot(b)) return 0;
+        i = b->nreg - 1;
+    }
+    /* mem_move, not an assignment: see build_cb */
+    mem_move(&b->regs[i], &tmp, sizeof tmp);
+    mem_move(&b->keys[i], &po->key, sizeof po->key);
+    derive_display(&b->regs[i].name, &b->regs[i].filename);
+    b->regs[i].group = is_group_name(&b->regs[i].filename);
+    return 1;
+}
+
+/*
+* Function: in_index_order
+*
+* Description: The entries of a packaged index in the order its own object
+*              lists them (pkg_object_cb): an entry it lists twice is taken at
+*              its first place, and an entry it does not list is left out - an
+*              index SharePoint keeps carries entries of sections and groups
+*              that were deleted long ago, which the index's object no longer
+*              names. With no such object the entries are left in the order of
+*              their numbers (sort_by_order), as for the desktop form.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       b          tbuilder *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (an index as SharePoint keeps it)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void in_index_order(tbuilder *b)
+{
+    one_register *na;
+    unsigned char *used;
+    size_t i, j, n = 0;
+    if (!b->norder || !b->nreg) { sort_by_order(b->regs, b->nreg); return; }
+    na = (one_register *) zalloc(b->zone, b->nreg * sizeof(one_register));
+    used = (unsigned char *) zalloc(b->zone, b->nreg);
+    if (!na || !used) {
+        if (na) zfree(b->zone, na);
+        if (used) zfree(b->zone, used);
+        b->oom = 1;
+        return;
+    }
+    mem_fill(used, 0, b->nreg);
+    for (i = 0; i < b->norder; i++) {
+        for (j = 0; j < b->nreg; j++)
+            if (!used[j] && b->keys[j].n == b->order[i].n && mem_eq(b->keys[j].guid, b->order[i].guid, 16)) break;
+        if (j == b->nreg) continue;
+        used[j] = 1;
+        mem_move(&na[n++], &b->regs[j], sizeof na[0]);
+    }
+    zfree(b->zone, used);
+    zfree(b->zone, b->regs);
+    b->regs = na;
+    b->nreg = n;
+    b->capreg = n;
+}
+
+/*
 * Function: one_toc_open
 *
 * Description: A walk that ends early on damage still leaves the registers
@@ -392,6 +609,7 @@ static void sort_by_order(one_register *r, size_t n)
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-06  Bruli       Claude       The index as SharePoint keeps it (packaging)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -406,13 +624,50 @@ one_toc *one_toc_open(unsigned int zone, const struct dsc64$descriptor *file, co
     mem_fill(&b, 0, sizeof b);
     b.zone = zone;
     if (!file) { ONE_WHY(why, "no image"); return (one_toc *) 0; }
-    if (!onestore_open(&s, file, why)) return (one_toc *) 0;
-    if (!s.is_toc) { ONE_WHY(why, "not a .onetoc2 (this is a section)"); return (one_toc *) 0; }
-    b.s = &s;
-    onestore_walk(&s, s.root_list, build_cb, &b, why);
+    /* An index SharePoint keeps is a desktop index of no entries - a 1216-byte
+     * shell, its one object space without a revision - followed by the
+     * notebook's entries in the server packaging ([MS-ONESTORE] 2.8): seen in
+     * every index of a SharePoint 2019 library copied out by WebDAV. The
+     * packaging is read where the image begins with it, else where it is
+     * found after the shell; a desktop index is read as before. */
+    {
+        struct dsc64$descriptor pkg;
+        uint64_t at = 0, end = file->dsc64$q_length;
+        int found = one_pkg_is(file);
+        if (!found) {
+            if (!onestore_open(&s, file, why)) return (one_toc *) 0;
+            if (!s.is_toc) { ONE_WHY(why, "not a .onetoc2 (this is a section)"); return (one_toc *) 0; }
+            b.s = &s;
+            onestore_walk(&s, s.root_list, build_cb, &b, why);
+            if (b.oom) { ONE_WHY(why, "out of memory"); return (one_toc *) 0; }
+            if (!b.nreg) {
+                if (end > PKG_SCAN_MAX) end = PKG_SCAN_MAX;
+                /* past the header; the shell's structures are 8-aligned */
+                for (at = 1024; !found && at + 64 <= end; at += 8) {
+                    dsc64_part(&pkg, file, at, file->dsc64$q_length - at);
+                    found = one_pkg_is(&pkg);
+                    if (found) break;
+                }
+            }
+        }
+        if (found) {
+            static const one_pkg_sink sink = { pkg_space_cb, pkg_object_cb };
+            const struct dsc$descriptor *pwhy = (const struct dsc$descriptor *) 0;
+            dsc64_part(&pkg, file, at, file->dsc64$q_length - at);
+            onestore_view(&s, &pkg);
+            b.s = &s;
+            if (!one_pkg_read(zone, &pkg, &sink, &b, (one_pkg_stats *) 0, &pwhy)) {
+                if (b.oom) ONE_WHY(why, "out of memory");
+                else if (why) *why = pwhy;
+                return (one_toc *) 0;
+            }
+            if (b.oom) { ONE_WHY(why, "out of memory"); return (one_toc *) 0; }
+            in_index_order(&b);
+        } else {
+            sort_by_order(b.regs, b.nreg);
+        }
+    }
     if (b.oom) { ONE_WHY(why, "out of memory"); return (one_toc *) 0; }
-
-    sort_by_order(b.regs, b.nreg);
 
     toc = (one_toc *) zalloc(zone, sizeof *toc);
     if (!toc) { ONE_WHY(why, "out of memory"); return (one_toc *) 0; }

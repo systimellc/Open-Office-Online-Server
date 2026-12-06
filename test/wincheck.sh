@@ -62,7 +62,7 @@ CF="--target=x86_64-w64-windows-gnu -std=c11 -fms-extensions -DWIN32_LEAN_AND_ME
     -isystem $T/inc -isystem $M/crt -isystem $M/include
     -I$ROOT/vmsrt/include -I$ROOT/vmsrt/src -I$ROOT/src/common -I$ROOT/src/worker -I$ROOT/src/one"
 # src/one: the OneNote library, which the worker links (its OneNote view)
-ONE="$ROOT/src/one/onestore.c $ROOT/src/one/onepkg.c $ROOT/src/one/onemodel.c $ROOT/src/one/onerev.c $ROOT/src/one/onehtml.c"
+ONE="$ROOT/src/one/onestore.c $ROOT/src/one/onepkg.c $ROOT/src/one/onemodel.c $ROOT/src/one/onerev.c $ROOT/src/one/onehtml.c $ROOT/src/one/onetoc.c"
 SRC="$ROOT/src/win/*.c $ROOT/src/worker/lokworker.c $ROOT/src/common/*.c $ONE
      $ROOT/vmsrt/src/movc.c $ROOT/vmsrt/src/vm_zone.c $ROOT/vmsrt/src/str.c $ROOT/vmsrt/src/descrip.c"
 fail=0

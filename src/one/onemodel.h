@@ -217,10 +217,22 @@ typedef struct one_doc one_doc;
  * releases the model. */
 one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, const struct dsc$descriptor **why);
 
-/* The section's pages, in notebook order. Each returned node has kind
+/* The section's pages, in the order the section lists them: the pages its
+ * page series name (a file that SharePoint keeps also holds pages that were
+ * deleted or moved; they are not listed). Each returned node has kind
  * ONE_PAGE; its subtree is the page's positioned content. */
 size_t    one_doc_page_count(const one_doc *);
 one_node *one_doc_page(const one_doc *, size_t i);
+
+/* The level of page i: 1 a page, 2 a subpage of the page before it, 3 a
+ * subpage of that one ([MS-ONE] PageLevel, in the page's metadata). */
+unsigned  one_doc_page_level(const one_doc *, size_t i);
+
+/* The section's colour, a COLORREF (0x00BBGGRR) as its metadata keeps it
+ * (jcidSectionMetaData); ONE_NO_COLOUR when it has none. OneNote Online draws
+ * the section's tab and lists in it (app.c maps it to its palette). */
+#define ONE_NO_COLOUR 0xFFFFFFFFu
+uint32_t  one_doc_colour(const one_doc *);
 
 /* The section's display name, if the file carries one, else NULL (callers fall
  * back to the file name). */

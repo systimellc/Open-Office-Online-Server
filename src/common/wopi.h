@@ -131,14 +131,20 @@ int wopi_check_file_info(const config *c, const url_t *src, const struct dsc$des
  * each child with its Name and its Url - the child's own WOPI address with
  * an access token for it, as the host wrote it (the caller checks it before
  * using it: it comes from the host, but it names where the next request
- * goes). Return 0 from cb to stop. 1 if the list was read (and perhaps
- * stopped), 0 with *status and err otherwise. */
+ * goes). Return 0 from cb to stop. relative, when not NULL and not empty,
+ * names a folder below src by its path from src ("Group/Subgroup", UTF-8):
+ * the list is then that folder's, asked for with X-WOPI-RelativeTarget, the
+ * path written in UTF-7 as MS-WOPI says - how OneNote Online lists a
+ * notebook's section groups where the host does not list them as folders.
+ * 1 if the list was read (and perhaps stopped), 0 with *status and err
+ * otherwise. */
 int wopi_check_folder_info(const config *c, const url_t *src, const struct dsc$descriptor *token,
                            unsigned int zone, struct dsc$descriptor *name, wopi_trace *t, int *status,
                            struct dsc$descriptor *err);
 typedef int (*wopi_child_cb)(void *ctx, const struct dsc$descriptor *name, const struct dsc$descriptor *url);
-int wopi_children(const config *c, const url_t *src, const struct dsc$descriptor *token, unsigned int zone,
-                  wopi_child_cb cb, void *ctx, wopi_trace *t, int *status, struct dsc$descriptor *err);
+int wopi_children(const config *c, const url_t *src, const struct dsc$descriptor *token,
+                  const struct dsc$descriptor *relative, unsigned int zone, wopi_child_cb cb, void *ctx,
+                  wopi_trace *t, int *status, struct dsc$descriptor *err);
 
 int wopi_get_file(const config *c, const url_t *src, const struct dsc$descriptor *token, uint64_t max,
                   const struct dsc$descriptor *file, unsigned int zone, wopi_trace *t, int *status,

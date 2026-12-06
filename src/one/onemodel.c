@@ -55,6 +55,16 @@
 #define JCID_INK_STROKE   0x00020047u   /* one stroke of ink (onemodel.h, one_stroke) */
 #define JCID_INK_PEN      0x00120048u   /*   the properties it refers to: the pen      */
 #define JCID_PAGE_META    0x00020030u   /* jcidPageMetaData: a page's listing entry */
+/* A section's own objects, which say which pages it has and in which order:
+ * the section node's children are page series, and a page series names the
+ * object spaces of its pages, in the order the section lists them ([MS-ONE]
+ * 2.2: jcidSectionNode, jcidPageSeriesNode, ChildGraphSpaceElementNodes). A
+ * file SharePoint keeps also holds the spaces of pages that are no longer in
+ * the section - deleted, moved, or left from an earlier state of it - which
+ * no current page series names (section_pages). */
+#define JCID_SECTION      0x00060007u   /* jcidSectionNode                    */
+#define JCID_PAGE_SERIES  0x00060008u   /* jcidPageSeriesNode                 */
+#define JCID_SECTION_META 0x00020031u   /* jcidSectionMetaData: its colour    */
 #define PRID_TEXT_UNICODE 0x1C001C22u   /* RichEditTextUnicode (UTF-16)       */
 #define PRID_TEXT_ASCII   0x1C003498u   /* TextExtendedAscii (one byte a char) */
 #define PRID_TEXT_RUN_IDX 0x1C001E12u   /* TextRunIndex: run boundaries (CPs) */
@@ -66,6 +76,11 @@
 #define PRID_HEIGHT       0x14001C1Cu   /* LayoutMaxHeight,       half-inches */
 #define PRID_MARGIN_X     0x14001D0Fu   /* PageMarginOriginX, half-inches ([MS-ONE] 2.3.59) */
 #define PRID_MARGIN_Y     0x14001D10u   /* PageMarginOriginY, half-inches ([MS-ONE] 2.3.60) */
+#define PRID_PAGE_LEVEL   0x14001DFFu   /* PageLevel: 1 a page, 2 its subpage, 3 that one's
+                                         * (a page's metadata) */
+#define PRID_SECTION_COLOUR 0x14001CBEu /* the section's colour, a COLORREF (0x00BBGGRR) -
+                                         * in its jcidSectionMetaData; read from real
+                                         * sections, which OneNote Online draws in it */
 /* Ink. [MS-ONE] does not describe these: the ids and what they hold were
  * read from real sections and checked against OneNote Online's drawing of
  * the same page (onemodel.h, one_stroke). */
@@ -124,6 +139,13 @@ typedef struct {
     one_rect pos;
     eguid   *kids;
     size_t   nkids;
+    /* the object spaces it references (its OSIDs, or the package's Cell
+     * IDs), in their order: a page series' pages */
+    eguid   *spaces;
+    size_t   nspaces;
+    uint32_t level;               /* a page's metadata: PageLevel, 0 = not given */
+    uint32_t colour;              /* a section's metadata: its colour ...       */
+    int      has_colour;          /*   ... if it gives one                       */
     /* where the object comes from - carried to the node for the revision
      * writer (see one_node in onemodel.h for what each is for) */
     uint32_t space;               /* 1-based index of its object space, 0 = none */
@@ -187,6 +209,9 @@ typedef struct {
     uint8_t  rid[20];
     uint8_t  roots[ONE_REV_ROOTS_MAX][24];
     uint32_t nroots;
+    eguid    osid;           /* the space's identity, as an object that
+                              * references the space names it              */
+    int      has_osid;
 } bspace;
 
 typedef struct {
@@ -207,6 +232,9 @@ typedef struct {
     one_fcr  group;           /* the object group list being read (cb 0 outside one)  */
     size_t   last_revref;     /* fnd_off of the one revision-manifest-list reference
                                * of the current object space that counts (its last) */
+    eguid    osml_osid;       /* the identity of the object space whose manifest
+                               * list is being walked (its reference names it)    */
+    int      has_osml_osid;
     int depth;
     int oom;          /* sticky: a zalloc failed, the parse is abandoned */
     one_doc_info info;   /* what the reading met (one_doc_info_get)      */
@@ -223,6 +251,8 @@ struct one_doc {
     size_t         nspace;
     bmeta         *metas;    /* every page metadata object (cached titles)      */
     size_t         nmeta;
+    unsigned char *levels;   /* each page's level, 1 a page, 2 and 3 subpages   */
+    uint32_t       colour;   /* the section's colour, ONE_NO_COLOUR if none     */
     one_doc_info   info;     /* what the reading met                            */
 };
 
@@ -868,6 +898,7 @@ static void ink_dims(bobj *o, const struct dsc64$descriptor *v)
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       FileDataObject_GUID (server packaging)
 *   2026-12-06  Bruli       Claude       Ink (path, pen, scale) and the page margin
+*   2026-12-06  Bruli       Claude       A page's level and a section's colour
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -937,6 +968,11 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
         if (prid == PRID_INK_TIP) { c->o->ink_tip = data[0]; c->o->ink_has |= INK_HAS_TIP; }
         else if (prid == PRID_INK_TRANSP) { c->o->ink_transp = data[0]; c->o->ink_has |= INK_HAS_TRANSP; }
     }
+    else if (type == ONE_PT_4BYTES && len == 4 && prid == PRID_PAGE_LEVEL) c->o->level = rd32(data);
+    else if (type == ONE_PT_4BYTES && len == 4 && prid == PRID_SECTION_COLOUR) {
+        c->o->colour = rd32(data);
+        c->o->has_colour = 1;
+    }
     else if (type == ONE_PT_4BYTES && len == 4) {
         float f = rd_f32(data);
         if (prid == PRID_POS_X) { c->o->pos.x = f; c->o->pos.has_x = 1; c->o->src_pos_off[0] = off; }
@@ -1002,6 +1038,7 @@ static bobj *claim_slot(builder *b, const eguid *key)
     o = &b->objs[i];
     if (!b->space || o->space != b->space) return (bobj *) 0;
     if (o->kids) zfree(b->zone, o->kids);
+    if (o->spaces) zfree(b->zone, o->spaces);
     mem_fill(o, 0, sizeof *o);
     /* as in obj_slot: zero bytes are not an empty 64-bit descriptor, and a
      * redeclared object without a text property would otherwise carry them
@@ -1015,7 +1052,8 @@ static bobj *claim_slot(builder *b, const eguid *key)
 *
 * Description: record an object declaration: resolve its identity, read its
 *              property set into a slot, note where it was declared (for the
-*              writer), and resolve the ids it references into kids
+*              writer), and resolve the ids it references into kids and the
+*              object spaces it references into spaces
 *
 * Parameters:
 *
@@ -1032,6 +1070,7 @@ static bobj *claim_slot(builder *b, const eguid *key)
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-06  Bruli       Claude       The object spaces it references kept
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1055,6 +1094,19 @@ static void take_object(builder *b, const one_filenode *node, uint32_t oidc, uin
     o->pset = pset;
     cx.b = b; cx.o = o;
     one_propset_parse(b->s, pset, cap_cb, &cx, (const struct dsc$descriptor **) 0);
+    /* the object spaces it references - a page series names its pages so
+     * (section_pages); resolved through the same id table as its objects */
+    if (one_propset_osids(b->s, pset, cids, 2048, &cc, (const struct dsc$descriptor **) 0)) {
+        m = cc < 2048 ? cc : 2048;
+        if (m) {
+            o->spaces = (eguid *) zalloc(b->zone, m * sizeof(eguid));
+            if (!o->spaces) { b->oom = 1; return; }
+            for (k = 0; k < m; k++) {
+                eguid g;
+                if (resolve_cid(b, cids[k], &g)) mem_move(&o->spaces[o->nspaces++], &g, sizeof g);
+            }
+        }
+    }
     if (!one_propset_oids(b->s, pset, cids, 2048, &cc, (const struct dsc$descriptor **) 0)) return;
     m = cc < 2048 ? cc : 2048;
     if (!m) return;
@@ -1259,6 +1311,7 @@ static bspace *new_space(builder *b)
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Space entry through new_space
+*   2026-12-06  Bruli       Claude       The space keeps its identity
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1287,6 +1340,10 @@ static void take_revlist(builder *b, one_fcr list)
     if (!sp) return;
     sp->revlist = list;
     mem_move(sp->rid, b->revs[cur].rid, 20);
+    if (b->has_osml_osid) {
+        mem_move(&sp->osid, &b->osml_osid, sizeof sp->osid);
+        sp->has_osid = 1;
+    }
 
     /* the dependency chain: ridDependent "MUST be" the rid of an EARLIER
      * manifest of the same list ([MS-ONESTORE] 2.5.7), so the search for it
@@ -1368,6 +1425,7 @@ static int revref_cb(const onestore *s, const one_filenode *node, void *user)
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Read-only object declarations read too
+*   2026-12-06  Bruli       Claude       An object space's identity noted
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1485,8 +1543,18 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
                 if (node->fnd_off == b->last_revref) take_revlist(b, child);
             } else if (node->id == ONE_FND_OBJECT_SPACE_MANIFEST_LIST_REF) {
                 /* an object space: find its last revision-manifest-list
-                 * reference first, so the walk knows which one to enter */
-                size_t prev = b->last_revref;
+                 * reference first, so the walk knows which one to enter. The
+                 * reference also names the space (gosid, an ExtendedGUID
+                 * after the list's reference, [MS-ONESTORE] 2.5.2): the
+                 * identity a page series uses for its pages */
+                size_t prev = b->last_revref, used = 0;
+                (void) one_fnd_ref(s, node, &used);
+                b->has_osml_osid = 0;
+                if (used + 20 <= node->fnd_len) {
+                    mem_move(b->osml_osid.guid, one_bytes(s) + node->fnd_off + used, 16);
+                    b->osml_osid.n = rd32(one_bytes(s) + node->fnd_off + used + 16);
+                    b->has_osml_osid = 1;
+                }
                 b->last_revref = 0;
                 onestore_walk(s, child, revref_cb, b, (const struct dsc$descriptor **) 0);
                 b->depth++;
@@ -1543,6 +1611,7 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-06  Bruli       Claude       The space keeps its identity
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1550,8 +1619,11 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
 static int pkg_space(void *user, const one_xguid *osid)
 {
     builder *b = (builder *) user;
-    (void) osid;
-    if (!new_space(b)) return 0;
+    bspace *sp = new_space(b);
+    if (!sp) return 0;
+    mem_move(sp->osid.guid, osid->guid, 16);
+    sp->osid.n = osid->n;
+    sp->has_osid = 1;
     b->space = (uint32_t) b->nspace;
     return 1;
 }
@@ -1561,11 +1633,12 @@ static int pkg_space(void *user, const one_xguid *osid)
 *
 * Description: onepkg's object: into its slot (claim_slot, as a declaration of
 *              the revision store), its properties taken by the same capture as
-*              there, its references as its children in their order. A file
-*              data object's bytes are registered under its
-*              FileDataObject_GUID, as raw bytes: that is the GUID the capture
-*              sets as the object's picture, so the picture is found the way it
-*              is for a desktop file. Returns 0 only when memory ran out.
+*              there, its references as its children in their order, and the
+*              object spaces it references. A file data object's bytes are
+*              registered under its FileDataObject_GUID, as raw bytes: that is
+*              the GUID the capture sets as the object's picture, so the
+*              picture is found the way it is for a desktop file. Returns 0
+*              only when memory ran out.
 *
 * Parameters:
 *
@@ -1580,6 +1653,7 @@ static int pkg_space(void *user, const one_xguid *osid)
 *   Date        Author      Implementor  What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-06  Bruli       Claude       Bytes as a view; a picture without its GUID
+*   2026-12-06  Bruli       Claude       The object spaces it references kept
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1610,6 +1684,15 @@ static int pkg_object(void *user, const one_pkg_object *po)
             o->kids[k].n = po->refs[k].n;
         }
         o->nkids = po->nrefs;
+    }
+    if (po->nspaces) {
+        o->spaces = (eguid *) zalloc(b->zone, po->nspaces * sizeof(eguid));
+        if (!o->spaces) { b->oom = 1; return 0; }
+        for (k = 0; k < po->nspaces; k++) {
+            mem_move(o->spaces[k].guid, po->spaces[k].guid, 16);
+            o->spaces[k].n = po->spaces[k].n;
+        }
+        o->nspaces = po->nspaces;
     }
     if (po->blob.dsc64$q_length && b->nfd < b->capfd) {
         if (!o->has_img) {
@@ -2048,6 +2131,99 @@ static one_node *build_node(builder *b, const eguid *key, unsigned char *seen, i
     return n;
 }
 
+/*
+* Function: section_pages
+*
+* Description: The section's pages as OneNote lists them, as indexes into the
+*              object table (into out, at most max): the current section node's
+*              children are its page series, in order, and each series names
+*              the object spaces of its pages (its OSIDs, or the package's Cell
+*              IDs), in order; a page is the page object of such a space. A
+*              space that no current series names gives no page: SharePoint's
+*              file of a section still holds the spaces of pages that were
+*              deleted or moved, and of earlier states of the section, which
+*              OneNote and OneNote Online do not list. Each page's level - the
+*              PageLevel of the page metadata in its space, 1 if it gives none,
+*              at most 3 - goes to doc's levels (max of them allocated; the
+*              levels are numbers kept with the document, hence the document
+*              and not a byte array is passed). The number of pages; 0 if the
+*              file has no section node with series that name a space that was
+*              read (the caller then lists every page object, in the order of
+*              the table, as this reader did before).
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       b          builder *  -               IN/OUT
+*       out        size_t *   -               OUT
+*       doc        one_doc *  -               OUT
+*       max        size_t     -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (only the pages the section lists)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t section_pages(builder *b, size_t *out, one_doc *doc, size_t max)
+{
+    size_t sec = (size_t) -1, i, k, m, n = 0;
+    size_t *page_of;
+    unsigned char *level_of, *taken;
+    /* the section node of the current state: a later revision's
+     * declaration has already replaced an earlier one's (claim_slot) */
+    for (i = 0; i < b->nobj; i++)
+        if (b->objs[i].jcid == JCID_SECTION && b->objs[i].nkids) { sec = i; break; }
+    if (sec == (size_t) -1 || !b->nspace) return 0;
+    /* per space: its page object and its page's level (spaces are 1-based) */
+    page_of = (size_t *) zalloc(b->zone, (b->nspace + 1) * sizeof(size_t));
+    level_of = (unsigned char *) zalloc(b->zone, b->nspace + 1);
+    taken = (unsigned char *) zalloc(b->zone, b->nobj ? b->nobj : 1);
+    if (!page_of || !level_of || !taken) {
+        b->oom = 1;
+        if (page_of) zfree(b->zone, page_of);
+        if (level_of) zfree(b->zone, level_of);
+        if (taken) zfree(b->zone, taken);
+        return 0;
+    }
+    for (k = 0; k <= b->nspace; k++) { page_of[k] = (size_t) -1; level_of[k] = 1; }
+    mem_fill(taken, 0, b->nobj ? b->nobj : 1);
+    for (i = 0; i < b->nobj; i++) {
+        const bobj *o = &b->objs[i];
+        if (!o->space || o->space > b->nspace) continue;
+        if (o->jcid == JCID_PAGE && page_of[o->space] == (size_t) -1) page_of[o->space] = i;
+        /* OneNote has three levels: a page, its subpage, and that one's */
+        if (o->jcid == JCID_PAGE_META && o->level)
+            level_of[o->space] = (unsigned char) (o->level > 3 ? 3 : o->level);
+    }
+    for (k = 0; k < b->objs[sec].nkids && n < max; k++) {
+        size_t ser = obj_index(b, &b->objs[sec].kids[k]);
+        if (ser == (size_t) -1 || b->objs[ser].jcid != JCID_PAGE_SERIES) continue;
+        for (m = 0; m < b->objs[ser].nspaces && n < max; m++) {
+            const eguid *want = &b->objs[ser].spaces[m];
+            size_t sp;
+            for (sp = 0; sp < b->nspace; sp++)
+                if (b->spaces[sp].has_osid && b->spaces[sp].osid.n == want->n &&
+                    mem_eq(b->spaces[sp].osid.guid, want->guid, 16))
+                    break;
+            if (sp == b->nspace) continue;               /* a space the file does not hold */
+            i = page_of[sp + 1];
+            if (i == (size_t) -1 || taken[i]) continue;
+            taken[i] = 1;
+            doc->levels[n] = level_of[sp + 1];
+            out[n++] = i;
+        }
+    }
+    zfree(b->zone, taken);
+    zfree(b->zone, level_of);
+    zfree(b->zone, page_of);
+    return n;
+}
+
 /* ---- the public call ---------------------------------------------------- */
 
 /*
@@ -2076,6 +2252,7 @@ static one_node *build_node(builder *b, const eguid *key, unsigned char *seen, i
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       The server packaging (onepkg)
+*   2026-12-06  Bruli       Claude       Only the pages the section lists; levels, colour
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2162,22 +2339,46 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
         }
     }
     doc->pages = np ? (one_node **) zalloc(zone, np * sizeof(one_node *)) : (one_node **) 0;
-    if (np && !doc->pages) { ONE_WHY(why, "out of memory"); return (one_doc *) 0; }
-    for (i = 0; i < b.nobj; i++) {
-        if (b.objs[i].jcid != JCID_PAGE) continue;
-        mem_fill(seen, 0, b.nobj);
-        {
-            one_node *pg = build_node(&b, &b.objs[i].key, seen, 0);
-            if (pg) doc->pages[doc->npage++] = pg;
+    doc->levels = np ? (unsigned char *) zalloc(zone, np) : (unsigned char *) 0;
+    if (np && (!doc->pages || !doc->levels)) { ONE_WHY(why, "out of memory"); return (one_doc *) 0; }
+    {
+        /* the pages the section lists, in its order (section_pages); a file
+         * without the section's own objects gives every page object, in the
+         * order of the table */
+        size_t *which = np ? (size_t *) zalloc(zone, np * sizeof(size_t)) : (size_t *) 0;
+        size_t nw = 0, k;
+        if (np && !which) { ONE_WHY(why, "out of memory"); return (one_doc *) 0; }
+        if (np) nw = section_pages(&b, which, doc, np);
+        if (b.oom) { ONE_WHY(why, "out of memory"); return (one_doc *) 0; }
+        if (!nw)
+            for (i = 0; i < b.nobj; i++)
+                if (b.objs[i].jcid == JCID_PAGE) { doc->levels[nw] = 1; which[nw++] = i; }
+        for (k = 0; k < nw; k++) {
+            mem_fill(seen, 0, b.nobj);
+            {
+                one_node *pg = build_node(&b, &b.objs[which[k]].key, seen, 0);
+                if (pg) {
+                    doc->levels[doc->npage] = doc->levels[k];
+                    doc->pages[doc->npage++] = pg;
+                }
+            }
         }
+        if (which) zfree(zone, which);
     }
     if (b.oom) { ONE_WHY(why, "out of memory"); return (one_doc *) 0; }
+    /* the section's colour, from its metadata (the first that gives one) */
+    doc->colour = ONE_NO_COLOUR;
+    for (i = 0; i < b.nobj; i++)
+        if (b.objs[i].jcid == JCID_SECTION_META && b.objs[i].has_colour) { doc->colour = b.objs[i].colour; break; }
     mem_move(&doc->info, &b.info, sizeof b.info);
 
     /* the build tables were scratch; the tree and its text/picture spans do not
      * point into them, so give them back to the zone now */
     zfree(zone, seen);
-    for (i = 0; i < b.nobj; i++) if (b.objs[i].kids) zfree(zone, b.objs[i].kids);
+    for (i = 0; i < b.nobj; i++) {
+        if (b.objs[i].kids) zfree(zone, b.objs[i].kids);
+        if (b.objs[i].spaces) zfree(zone, b.objs[i].spaces);
+    }
     zfree(zone, b.objs);
     zfree(zone, b.fd);
     zfree(zone, b.gid);
@@ -2233,6 +2434,60 @@ size_t one_doc_page_count(const one_doc *doc) { return doc ? doc->npage : 0; }
 one_node *one_doc_page(const one_doc *doc, size_t i)
 {
     return (doc && i < doc->npage) ? doc->pages[i] : (one_node *) 0;
+}
+
+/*
+* Function: one_doc_page_level
+*
+* Description: The level of page i of the section: 1 a page, 2 a subpage of the
+*              page before it, 3 a subpage of that one - as the page's metadata
+*              gives it (PageLevel); 1 for a page beyond the last.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       doc        one_doc *  const           IN
+*       i          size_t     -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (subpages)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned one_doc_page_level(const one_doc *doc, size_t i)
+{
+    return (doc && i < doc->npage && doc->levels && doc->levels[i]) ? doc->levels[i] : 1u;
+}
+
+/*
+* Function: one_doc_colour
+*
+* Description: The section's colour as its metadata gives it, a COLORREF
+*              (0x00BBGGRR); ONE_NO_COLOUR if it gives none, or "none".
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       doc        one_doc *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the section's colour)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+uint32_t one_doc_colour(const one_doc *doc)
+{
+    return doc ? doc->colour : ONE_NO_COLOUR;
 }
 
 /*

@@ -346,6 +346,15 @@ int one_propset_extent(const onestore *s, one_fcr pset, size_t *content,
 int one_propset_oids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
                      size_t *count, const struct dsc$descriptor **why);
 
+/* The same for the object spaces an object references - the CompactIDs of
+ * its OSIDs stream, which follows the OIDs stream unless that stream's header
+ * says OsidStreamNotPresent ([MS-ONESTORE] 2.6.2). A page series names the
+ * object spaces of its pages so, in the order the section shows them; a
+ * CompactID resolves to the space's identity through the global id table, as
+ * an object's does. *count is 0 when the object has no such stream. */
+int one_propset_osids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
+                      size_t *count, const struct dsc$descriptor **why);
+
 /* PropertyID.type values ([MS-ONESTORE] 2.6.6) that carry inline data. */
 enum {
     ONE_PT_NO_DATA   = 0x1,

@@ -73,6 +73,11 @@ typedef struct {
     const one_xguid *refs;   /* the objects it references, in the order of
                               * its OIDs stream; null entries left out        */
     size_t           nrefs;
+    const one_xguid *spaces; /* the object spaces it references (its Cell
+                              * ID array, the space of each - a page series
+                              * names its pages so), in their order; entries
+                              * that name no space left out                 */
+    size_t           nspaces;
     struct dsc64$descriptor blob; /* a file data object (JCID.IsFileData):
                               * a view of the file's bytes - in the image,
                               * or, where the package carries them in

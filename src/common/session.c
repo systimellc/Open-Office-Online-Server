@@ -83,6 +83,7 @@ void sess_set_free_hook(sess_free_fn fn)
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-06  Bruli       Claude       A OneNote view's notebook goes through the hook
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -91,8 +92,9 @@ static void free_session(session *s)
 {
     /* an edit session first releases its host lock and stops its worker
      * (the hook) - a reading view its view, and the worker when it was the
-     * last reader; then the ordinary teardown frees memory */
-    if ((s->editing || s->reading || s->broadcast) && g_free_hook) g_free_hook(s);
+     * last reader, a OneNote view its notebook; then the ordinary teardown
+     * frees memory */
+    if ((s->editing || s->reading || s->broadcast || s->notebook) && g_free_hook) g_free_hook(s);
     /* the token is a bearer credential for the user's document: it is
      * overwritten before STR$FREE1_DX hands the memory back */
     dsc_wipe(&s->token);

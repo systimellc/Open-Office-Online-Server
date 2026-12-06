@@ -486,6 +486,9 @@ typedef struct wopi_extra {
     const struct dsc$descriptor *req_file;
     uint64_t req_len;
     struct dsc$descriptor *cur;
+    /* X-WOPI-RelativeTarget of a GET (EnumerateChildren of a folder below
+     * the one addressed, wopi_children): already UTF-7, as MS-WOPI says */
+    const struct dsc$descriptor *relative;
 } wopi_extra;
 
 /*
@@ -589,6 +592,7 @@ static int add_want(http_get *g, const struct dsc$descriptor *name, struct dsc$d
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       MaxExpectedSize for contents only
+*   2026-12-06  Bruli       Claude       X-WOPI-RelativeTarget (wopi_extra.relative)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -605,6 +609,7 @@ static int call(const config *c, const url_t *src, const struct dsc$descriptor *
     static const $DESCRIPTOR(h_stamp, "X-WOPI-TimeStamp");
     static const $DESCRIPTOR(h_max, "X-WOPI-MaxExpectedSize");
     static const $DESCRIPTOR(h_override, "X-WOPI-Override");
+    static const $DESCRIPTOR(h_relative, "X-WOPI-RelativeTarget");
     static const $DESCRIPTOR(h_lock, "X-WOPI-Lock");
     static const $DESCRIPTOR(h_oldlock, "X-WOPI-OldLock");
     static const $DESCRIPTOR(h_lock_resp, "X-WOPI-Lock");
@@ -692,6 +697,7 @@ static int call(const config *c, const url_t *src, const struct dsc$descriptor *
         g.req_file = x->req_file;
         g.req_len = x->req_len;
     }
+    if (x && x->relative) hdrs = hdrs && add_hdr(&g, &h_relative, x->relative);
     if (contents == WOPI_CONTENTS && !(x && x->override)) {
         /* MS-WOPI GetFile: the host may refuse a file larger than this
          * instead of sending it; we enforce the limit either way */
@@ -1562,14 +1568,130 @@ static int child_member(void *ctx, uint32_t index, const struct dsc$descriptor *
 }
 
 /*
+* Function: utf7_encode
+*
+* Description: The UTF-8 string in as UTF-7 (RFC 2152) into out: the encoding
+*              MS-WOPI asks for X-WOPI-RelativeTarget. The letters, the digits,
+*              the space and ' ( ) , - . / : ? stand for themselves (RFC 2152's
+*              "directly encoded" set); every other character - "+" too - is
+*              written in a run of modified base64 of its UTF-16 code units,
+*              begun by "+" and always ended by "-". The result is ASCII
+*              without a control character, so it can stand in a header. 1, or
+*              0 if in is not UTF-8 or out could not be written.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       in         dsc$descriptor *  const           IN
+*       out        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if in or out
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (section groups listed by their path)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int utf7_encode(const struct dsc$descriptor *in, struct dsc$descriptor *out)
+{
+    DSC_IN_OPT(in);
+    DSC_IN(out);
+    static const $DESCRIPTOR(k_b64, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+    static const $DESCRIPTOR(k_direct, "'(),-./:? ");
+    char *t;
+    size_t n = in->dsc$w_length, i = 0, o = 0, cap, k;
+    uint32_t bits = 0;
+    unsigned nbits = 0;
+    int run = 0, ok = 0;
+    struct dsc$descriptor v;
+    /* at most 8 bytes out per input byte: a 4-byte character is two code
+     * units, 32 bits, 6 base64 letters, with "+" and "-" around them */
+    cap = n * 8 + 8;
+    t = (char *) zalloc(0, cap);
+    if (!t) return 0;
+    while (i < n) {
+        const unsigned char *u = (const unsigned char *) in->dsc$a_pointer + i;
+        uint32_t c;
+        size_t len;
+        int is_direct = 0;
+        if (u[0] < 0x80) { c = u[0]; len = 1; }
+        else if ((u[0] & 0xE0) == 0xC0 && i + 1 < n && (u[1] & 0xC0) == 0x80) {
+            c = ((uint32_t) (u[0] & 0x1F) << 6) | (u[1] & 0x3F); len = 2;
+            if (c < 0x80) goto done;
+        } else if ((u[0] & 0xF0) == 0xE0 && i + 2 < n && (u[1] & 0xC0) == 0x80 && (u[2] & 0xC0) == 0x80) {
+            c = ((uint32_t) (u[0] & 0x0F) << 12) | ((uint32_t) (u[1] & 0x3F) << 6) | (u[2] & 0x3F); len = 3;
+            if (c < 0x800 || (c >= 0xD800 && c <= 0xDFFF)) goto done;
+        } else if ((u[0] & 0xF8) == 0xF0 && i + 3 < n && (u[1] & 0xC0) == 0x80 && (u[2] & 0xC0) == 0x80 &&
+                   (u[3] & 0xC0) == 0x80) {
+            c = ((uint32_t) (u[0] & 0x07) << 18) | ((uint32_t) (u[1] & 0x3F) << 12) |
+                ((uint32_t) (u[2] & 0x3F) << 6) | (u[3] & 0x3F); len = 4;
+            if (c < 0x10000 || c > 0x10FFFF) goto done;
+        } else {
+            goto done;
+        }
+        i += len;
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) is_direct = 1;
+        for (k = 0; !is_direct && k < k_direct.dsc$w_length; k++)
+            if (c == (unsigned char) k_direct.dsc$a_pointer[k]) is_direct = 1;
+        if (is_direct) {
+            if (run) {
+                /* the bits left over, padded with zeros, and the end */
+                if (nbits) t[o++] = k_b64.dsc$a_pointer[(bits << (6 - nbits)) & 0x3F];
+                t[o++] = '-';
+                run = 0;
+                bits = 0;
+                nbits = 0;
+            }
+            t[o++] = (char) c;
+            continue;
+        }
+        if (!run) { t[o++] = '+'; run = 1; }
+        {
+            uint32_t units[2];
+            unsigned nu = 1, q;
+            if (c >= 0x10000) {
+                units[0] = 0xD800u + ((c - 0x10000u) >> 10);
+                units[1] = 0xDC00u + ((c - 0x10000u) & 0x3FFu);
+                nu = 2;
+            } else {
+                units[0] = c;
+            }
+            for (q = 0; q < nu; q++) {
+                bits = (bits << 16) | units[q];
+                nbits += 16;
+                while (nbits >= 6) {
+                    nbits -= 6;
+                    t[o++] = k_b64.dsc$a_pointer[(bits >> nbits) & 0x3F];
+                }
+                bits &= (1u << nbits) - 1u;
+            }
+        }
+    }
+    if (run) {
+        if (nbits) t[o++] = k_b64.dsc$a_pointer[(bits << (6 - nbits)) & 0x3F];
+        t[o++] = '-';
+    }
+    ok = o <= DSC_MAX && $VMS_STATUS_SUCCESS(dsc_view(&v, t, o)) && $VMS_STATUS_SUCCESS(str$copy_dx(out, &v));
+done:
+    zfree(0, t);
+    return ok;
+}
+
+/*
 * Function: wopi_children
 *
-* Description: EnumerateChildren (GET src/children) of the folder src: cb gets
-*              the Name and the Url of each child - "Children" as MS-WOPI names
-*              the list, or "ChildFiles" as the container operation does. The
-*              Url is the host's and is checked by the caller before it is
-*              used. 1 if the list was read (and perhaps stopped by cb); 0 with
-*              the HTTP status in *status and the reason in err.
+* Description: EnumerateChildren (GET src/children) of the folder src - or of
+*              the folder below it that relative names by its path from src,
+*              asked for with X-WOPI-RelativeTarget (utf7_encode): cb gets the
+*              Name and the Url of each child - "Children" as MS-WOPI names the
+*              list, or "ChildFiles" as the container operation does. The Url
+*              is the host's and is checked by the caller before it is used. 1
+*              if the list was read (and perhaps stopped by cb); 0 with the
+*              HTTP status in *status and the reason in err.
 *
 * Parameters:
 *
@@ -1577,15 +1699,16 @@ static int child_member(void *ctx, uint32_t index, const struct dsc$descriptor *
 *       c          config *          const           IN
 *       src        url_t *           const           IN
 *       token      dsc$descriptor *  const           IN
+*       relative   dsc$descriptor *  const           IN
 *       zone       unsigned int      -               IN
 *       cb         wopi_child_cb     -               IN
 *       ctx        void *            -               IN/OUT
 *       t          wopi_trace *      -               IN/OUT
-*       status     int *             -               OUT
+*       status     int *             -               IN/OUT
 *       err        dsc$descriptor *  -               IN/OUT
 *
-* Side effects: Stops the process with a stack dump (dsc_fatal) if token or err
-*               are not a valid descriptor.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if token,
+*               relative or err are not a valid descriptor.
 *               Through call: writes files, pipes or devices; opens or creates
 *               files; sends on the network.
 *
@@ -1593,14 +1716,17 @@ static int child_member(void *ctx, uint32_t index, const struct dsc$descriptor *
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-06  Bruli       Claude       A folder below src by its path (relative)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-int wopi_children(const config *c, const url_t *src, const struct dsc$descriptor *token, unsigned int zone,
-                  wopi_child_cb cb, void *ctx, wopi_trace *t, int *status, struct dsc$descriptor *err)
+int wopi_children(const config *c, const url_t *src, const struct dsc$descriptor *token,
+                  const struct dsc$descriptor *relative, unsigned int zone, wopi_child_cb cb, void *ctx,
+                  wopi_trace *t, int *status, struct dsc$descriptor *err)
 {
     DSC_IN(token);
+    DSC_IN_OPT(relative);
     DSC_IN(err);
     static const $DESCRIPTOR(m_status, "unexpected status");
     static const $DESCRIPTOR(m_json, "EnumerateChildren is not valid JSON");
@@ -1609,8 +1735,11 @@ int wopi_children(const config *c, const url_t *src, const struct dsc$descriptor
      * is read too */
     static const $DESCRIPTOR(k_children, "Children");
     static const $DESCRIPTOR(k_files, "ChildFiles");
+    static const $DESCRIPTOR(m_relative, "the folder's path cannot be written in UTF-7");
     buf body;
     child_acc a;
+    wopi_extra x;
+    $DESCRIPTOR_D(rel7);
     int ok = 0, k;
     a.cb = cb;
     a.ctx = ctx;
@@ -1620,7 +1749,19 @@ int wopi_children(const config *c, const url_t *src, const struct dsc$descriptor
     dsc_init(&a.name);
     dsc_init(&a.url);
     buf_init(&body, zone, CHILDREN_MAX_BODY);
-    if (!call(c, src, token, WOPI_CHILDREN, NULL, zone, CHILDREN_MAX_BODY, &body, NULL, t, status, err)) goto done;
+    mem_fill(&x, 0, sizeof x);
+    if (relative && relative->dsc$w_length) {
+        /* a folder below src, named by its path from src: MS-WOPI's
+         * X-WOPI-RelativeTarget of EnumerateChildren, a UTF-7 string */
+        if (!utf7_encode(relative, &rel7)) {
+            str$copy_dx(err, &m_relative);
+            goto done;
+        }
+        x.relative = &rel7;
+    }
+    if (!call(c, src, token, WOPI_CHILDREN, x.relative ? &x : NULL, zone, CHILDREN_MAX_BODY, &body, NULL, t, status,
+              err))
+        goto done;
     if (*status != 200) {
         str$copy_dx(err, &m_status);
         goto done;
@@ -1640,6 +1781,7 @@ int wopi_children(const config *c, const url_t *src, const struct dsc$descriptor
 done:
     str$free1_dx(&a.name);
     str$free1_dx(&a.url);
+    str$free1_dx(&rel7);
     buf_free(&body);
     return ok;
 }

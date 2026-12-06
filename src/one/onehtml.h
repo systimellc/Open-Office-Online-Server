@@ -47,7 +47,10 @@
 #define ONE_HTML_MAX_PAGES 2000u
 
 /* Appends the section doc to out as OneNote's reading view lays it out: the
- * page list (<nav class="plist">, a link to each page by its title), the
+ * section's colour, if it has one, as a first line "<!--colour rrggbb-->"
+ * (the service draws the section's tab in it), the page list (<nav
+ * class="plist">, a link to each page by its title, a subpage's with
+ * class="l2" or "l3"), the
  * pages (<article class="page" id="{{@}}-n">, n from 1, each holding its
  * canvas <div class="cv">: the title block <div class="ttl">, the outlines
  * <div class="el"> and the ink <svg class="ink">), and a style rule that

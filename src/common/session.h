@@ -154,10 +154,16 @@ typedef struct session {
      * nothing that changes a cell (app.c, input_event) */
     int        book;
     /* a OneNote view (app.c, h_onenote): 1 a section, 2 a notebook - the
-     * folder whose sections are fetched when the view is made
-     * (convert_onenote). Its page is HTML that the worker made, served
-     * as view.html under a policy that allows no script (h_document). */
+     * folder whose sections and section groups are listed when the view is
+     * first asked for (convert_onenote), and each section read when it is
+     * first shown (onenote_document). Its pages are HTML that the worker
+     * made, served as view.html and s<n>.html under a policy that allows no
+     * script. */
     int        onenote;
+    /* the notebook of a OneNote view: its sections and section
+     * groups, each section read when it is first shown (app.c, notebook).
+     * Freed, its sections' tokens wiped, by the hook (app_session_free) */
+    void      *notebook;
     int        edit_attached;        /* attached to an edit document        */
     int        edit_attaching;       /* a load is adding a view (app.c)     */
     void      *edit_doc;             /* the shared editdoc (app.c), or NULL */

@@ -1020,3 +1020,62 @@ int one_propset_oids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
     *count = cnt;
     return 1;
 }
+
+/*
+* Function: one_propset_osids
+*
+* Description: Return the object spaces an object references - the CompactIDs
+*              of its OSIDs stream ([MS-ONESTORE] 2.6.2), in order, which
+*              follows the OIDs stream when that stream's header does not say
+*              OsidStreamNotPresent. A page series lists the object spaces of
+*              its pages so, in the order the section shows them. The raw
+*              CompactIDs go to out (up to max), resolved as an object's are,
+*              through the revision's global id table; *count gets how many the
+*              stream held (0 when there is none). Returns 1, or 0 with *why
+*              set on a malformed stream.
+*
+* Parameters:
+*
+*       Parameter  Datatype           const/volatile  Input/Output/Both
+*       s          onestore *         const           IN
+*       pset       one_fcr            -               IN
+*       out        uint32_t *         -               OUT
+*       max        size_t             -               IN
+*       count      size_t *           -               OUT
+*       why        dsc$descriptor **  const           OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the pages a page series names)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int one_propset_osids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
+                      size_t *count, const struct dsc$descriptor **why)
+{
+    size_t off, end, i;
+    uint32_t h, cnt;
+    int osids_absent = 1;
+    *count = 0;
+    if (!one_fcr_is_real(s, pset)) { ONE_WHY(why, "invalid property set reference"); return 0; }
+    off = (size_t) pset.stp;
+    end = off + (size_t) pset.cb;
+    if (end > one_len(s) || off + 4 > end) { ONE_WHY(why, "property set out of bounds"); return 0; }
+    /* past the OIDs stream, whose header says whether OSIDs follow */
+    if (!skip_ref_stream(s, &off, end, (int *) 0, &osids_absent)) { ONE_WHY(why, "bad OIDs stream"); return 0; }
+    if (osids_absent) return 1;
+    if (off + 4 > end) { ONE_WHY(why, "OSIDs stream out of bounds"); return 0; }
+    h = ld_u32(one_bytes(s) + off);
+    off += 4;
+    cnt = h & 0xFFFFFFu;                              /* OSIDs header Count */
+    if (off + (size_t) cnt * 4 > end) { ONE_WHY(why, "OSIDs stream out of bounds"); return 0; }
+    for (i = 0; i < cnt; i++) {
+        if (i < max) out[i] = ld_u32(one_bytes(s) + off + i * 4);
+    }
+    *count = cnt;
+    return 1;
+}

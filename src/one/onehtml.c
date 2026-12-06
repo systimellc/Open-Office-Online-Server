@@ -1031,15 +1031,18 @@ static int page_html(buf *out, const one_node *page, size_t n)
 * Function: one_html_pages
 *
 * Description: Appends the section doc to out as the view shows it, the way
-*              OneNote's reading view does: first the page list (a <nav> of the
-*              pages' titles, each a link to its page), then the pages, each an
-*              <article> with the place "{{@}}-n", then the rule that marks the
-*              link of the page shown. Which page is shown is the browser's to
-*              choose from the address (CSS :target - the view runs no script);
-*              the section's tab, its name and its place in the notebook are
-*              the service's to write, which knows the section's name from the
-*              host and puts the section's prefix in place of {{@}}. Returns 1,
-*              or 0 if out failed (it is sticky: out->failed).
+*              OneNote's reading view does: first the section's colour as a
+*              line the service reads ("<!--colour rrggbb-->", when it has
+*              one), then the page list (a <nav> of the pages' titles, each a
+*              link to its page, a subpage's marked with its level), then the
+*              pages, each an <article> with the place "{{@}}-n", then the rule
+*              that marks the link of the page shown. Which page is shown is
+*              the browser's to choose from the address (CSS :target - the view
+*              runs no script); the section's tab, its name and its place in
+*              the notebook are the service's to write, which knows the
+*              section's name from the host and puts the section's prefix in
+*              place of {{@}}. Returns 1, or 0 if out failed (it is sticky:
+*              out->failed).
 *
 * Parameters:
 *
@@ -1054,14 +1057,23 @@ static int page_html(buf *out, const one_node *page, size_t n)
 *   Date        Author      Implementor  What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       A page list and one page at a time (as OneNote Online)
+*   2026-12-06  Bruli       Claude       The section's colour first; a subpage's level
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int one_html_pages(const one_doc *doc, buf *out)
 {
+    /* the section's colour first, as a line the service reads (app.c,
+     * one_colour_line) - it draws the section's tab, which the worker does
+     * not write, in it; then the list */
+    static const $DESCRIPTOR(k_colour, "<!--colour ");
+    static const $DESCRIPTOR(k_colour_end, "-->\n");
     static const $DESCRIPTOR(k_list, "<nav class=\"plist\">\n");
     static const $DESCRIPTOR(k_link, "<a href=\"#");
+    /* a subpage's link says its level: the style indents it (app.c) */
+    static const $DESCRIPTOR(k_link_l, "<a class=\"l");
+    static const $DESCRIPTOR(k_link_lh, "\" href=\"#");
     static const $DESCRIPTOR(k_link_mid, "\">");
     static const $DESCRIPTOR(k_link_end, "</a>\n");
     static const $DESCRIPTOR(k_untitled, "{{one.untitled}}");
@@ -1081,14 +1093,33 @@ int one_html_pages(const one_doc *doc, buf *out)
     static const $DESCRIPTOR(k_comma, ",\n");
     static const $DESCRIPTOR(k_mark_end, "{background:#fff}</style>\n");
     size_t np = doc ? one_doc_page_count(doc) : 0, i, shown = np < ONE_HTML_MAX_PAGES ? np : ONE_HTML_MAX_PAGES;
+    uint32_t colour = doc ? one_doc_colour(doc) : ONE_NO_COLOUR;
 
+    if (colour != ONE_NO_COLOUR) {
+        /* a COLORREF is 0x00BBGGRR: written as RRGGBB */
+        static const $DESCRIPTOR(k_hexd, "0123456789abcdef");
+        char rgb[6];
+        struct dsc$descriptor v;
+        unsigned k, c;
+        for (k = 0; k < 3; k++) {
+            c = (colour >> (8u * k)) & 0xFFu;
+            rgb[2 * k] = k_hexd.dsc$a_pointer[c >> 4];
+            rgb[2 * k + 1] = k_hexd.dsc$a_pointer[c & 0xFu];
+        }
+        if (!$VMS_STATUS_SUCCESS(dsc_view(&v, rgb, sizeof rgb)) ||
+            !(buf_append(out, &k_colour) && buf_append(out, &v) && buf_append(out, &k_colour_end)))
+            return 0;
+    }
     /* the page list: OneNote's second column, a page's title as its link */
     if (!buf_append(out, &k_list)) return 0;
     for (i = 0; i < shown; i++) {
         const one_node *page = one_doc_page(doc, i);
         const one_node *run = page ? first_shown_run(page_title(page), 0) : (const one_node *) 0;
-        if (!(buf_append(out, &k_link) && buf_append(out, &k_page_id) && buf_append_u64(out, (uint64_t) i + 1) &&
-              buf_append(out, &k_link_mid)))
+        unsigned lv = one_doc_page_level(doc, i);
+        if (lv > 1 ? !(buf_append(out, &k_link_l) && buf_append_u64(out, lv) && buf_append(out, &k_link_lh))
+                   : !buf_append(out, &k_link))
+            return 0;
+        if (!(buf_append(out, &k_page_id) && buf_append_u64(out, (uint64_t) i + 1) && buf_append(out, &k_link_mid)))
             return 0;
         if (run ? !text_append(out, &run->text, shown_len(&run->text)) : !buf_append(out, &k_untitled)) return 0;
         if (!buf_append(out, &k_link_end)) return 0;

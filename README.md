@@ -1,8 +1,12 @@
-# Open Office Online Server 0.51.0 – C on vmsrt, Windows service, LibreOffice back end
+# Open Office Online Server 0.52.0 – C on vmsrt, Windows service, LibreOffice back end
 
 A WOPI server (the protocol of Office Online Server) for SharePoint Server,
 Exchange Server and other WOPI hosts, written in C on the vmsrt runtime and
-running as a Windows service. Documents are rendered by LibreOffice.
+running as a Windows service. Documents are rendered by LibreOffice -
+except OneNote notebooks: LibreOffice does not support that format, so the
+server reads OneNote files itself, with a library of its own (`src/one`,
+written from Microsoft's Open Specifications; see
+[The OneNote view](#the-onenote-view)).
 
 It covers the service, the installer, document **viewing**, in-browser
 **editing** with concurrent **co-authoring** - since 0.30 with a ribbon, on
@@ -27,7 +31,7 @@ anyone has to take it on trust that they were kept.
 |---|---|
 | Hosts | SharePoint Server (view, embedview), Exchange Server (attachment preview) |
 | Start page | **Open Office Online Server**: links and embed code for documents on web servers and file shares (Online Viewers, off by default) |
-| Formats | doc docm docx dot dotm dotx odt rtf · ods xls xlsb xlsm xlsx · odp pot potm potx pps ppsm ppsx ppt pptm pptx · pdf |
+| Formats | doc docm docx dot dotm dotx odt rtf · ods xls xlsb xlsm xlsx · odp pot potm potx pps ppsm ppsx ppt pptm pptx · pdf · one onetoc2 (OneNote, read-only, read by the server itself; `EnableOneNote`) |
 | Platform | Windows Server 2025, Full Desktop, x64 (Server Core unsupported - LibreOffice's DLLs will not load there) |
 | Build | Visual Studio 2022 or 2026, ClangCL toolset, WiX Toolset v3 |
 | Licence | LGPL-2.1-or-later, Copyright (C) Bruli, 2026 |
@@ -70,6 +74,46 @@ docs\SECURITY.md               the security model in detail
 ```
 
 ## Strings and memory
+
+A server is meant to run for years without a restart. In the 1980s that
+was usual: systems ran for ten years, on operating systems that handed
+out memory in zones - OpenVMS among them, where vmsrt's routines come
+from. Two faults end a long life sooner than anything else: memory that
+is overwritten past the end of a buffer, and memory that is lost a little
+at a time until there is none left. The strategy against both takes up
+what those systems did, made stricter, and is one of the reasons for the
+whole design: every byte
+the server allocates comes from a **memory zone** (vmsrt, `LIB$GET_VM`
+in a zone made with `LIB$CREATE_VM_ZONE`), never from the C library.
+
+- **Buffer overflows are detected, not trusted to luck.** vmsrt frames
+  every block with a header (its size, its zone, a checksum keyed with a
+  random secret of the zone and the block's address) and a trailer of
+  two keyed check words directly after the bytes asked for. Every call
+  that touches a block checks it and its neighbours; with
+  `VRT_VM_CHECK=full`, which the tests run with, every call checks the
+  whole zone. A write one byte past the end is found at the next call,
+  returned as a VMS status (`LIB$_BADTAGVAL`), and the damaged block is
+  not touched - instead of corrupting something else silently and
+  crashing somewhere later. A zone's memory is its own mapping, never
+  executable, with an inaccessible guard page behind every area: an
+  overflow cannot plant code there or run on into memory that is not the
+  zone's (`vmsrt/src/vm_zone.c`, "Why this design").
+- **Leaks are bounded by freeing zones, not blocks.** Memory belongs to
+  a zone with a lifetime, and the zone is given back as a whole: each
+  request thread's zone is reset after every request, the editing
+  worker's after every frame it answers. A path that forgets to free a
+  block loses it for one request, not for the life of the service. That
+  is not a theory: a tile buffer of 262 KB once stayed behind for every
+  tile, until the job's memory limit ended the worker; with the zone
+  reset after each frame nothing a frame allocates can outlive it. The
+  tests count what the zones of a server still hold when it stops
+  (`test/testsrv.c`: `zones at exit: nothing in use`) and fail for every
+  block that is left.
+
+The descriptors below do the rest: the length of every string and every
+piece of data travels with its address, so a callee cannot read or write
+past what its caller owns in the first place.
 
 Every string is a VMS descriptor (`struct dsc$descriptor`, from vmsrt's
 `descrip.h`) handled with the STR$ routines, called directly
@@ -511,7 +555,7 @@ of read:
 
 ```
 msbuild installer\wix\WopiServerSetupWix.wixproj /p:Configuration=Release /p:Platform=x64 ^
-    /p:WopiVersion=0.51.670 /p:WopiProductCode={GUID}
+    /p:WopiVersion=0.52.670 /p:WopiProductCode={GUID}
 ```
 
 `Product.wxs` uses three files of `installer\` for its pages: `license.rtf`
@@ -589,7 +633,7 @@ installed anywhere therefore needs numbers of its own - a version
 it, and a new ProductCode.
 
 A Git checkout does not have them. It carries the developer values:
-version 0.51.0, commit `dev`, one ProductCode. They come from one of three
+version 0.52.0, commit `dev`, one ProductCode. They come from one of three
 places:
 
 | Built from | Numbers | Build number |
@@ -927,6 +971,118 @@ follows goes on where this one stopped.
 `wopisvc uninstall --purge` (before the package is removed) removes the
 configuration, the proof keys and the certificate too.
 
+### Network zones
+
+A layout for a SharePoint farm that is also used from the internet, with a
+firewall between each pair of zones. The WOPI server stands in a zone of
+its own, the internal DMZ, between the reverse proxy and SharePoint, and is
+not a member of the domain:
+
+```
+Internet           Public DMZ                     Internal DMZ                    Internal presentation zone
+              FW1                            FW2                             FW3
+               ||                             ||                              ||
+               ||   +-------------------+     ||                              ||    +-------------------+
+               ||   | Reverse proxy     |--3--||------------------------------||--->| Load balancer     |
+               ||   | nginx with        |     ||                              ||    | VIP of            |
+               ||   | libmodsecurity    |     ||    +--------------------+    ||    | sharepoint.       |
+               ||   |                   |     ||    | Open Office        |--5-||--->| contoso.com       |
++---------+    ||   | terminates TLS,   |     ||    | Online Server      |    ||    +-------------------+
+| Browser |--1-||-->| inspects,         |--2--||--->| (WOPI server)      |    ||              | 4
++---------+    ||   | re-encrypts       |     ||    |                    |    ||              |
+               ||   |                   |     ||    | Windows Server     |    ||    +-------------------+
+               ||   |                   |     ||    | workgroup, not     |    ||    | SharePoint        |
+               ||   |                   |     ||    | domain-joined      |<---||-6--| web front ends    |
+               ||   |                   |     ||    |                    |    ||    | WFE 1, WFE 2, ... |
+               ||   |                   |     ||    |                    |    ||    |                   |
+               ||   +-------------------+     ||    +--------------------+    ||    +-------------------+
+               ||                             ||                              ||
+               ||                             ||                              ||
+```
+
+| | From - to | Port | What passes |
+|---|---|---|---|
+| 1 | browser - reverse proxy (FW1) | TCP 443 | HTTPS for both names, `sharepoint.contoso.com` and `oos.contoso.com`. The proxy ends this TLS connection: libmodsecurity can only inspect requests it can read |
+| 2 | reverse proxy - WOPI server (FW2) | TCP 443 | a new TLS connection to the server: `/oo/`, which is all a view, an editor and a notebook need; `/` and `/op/` only if the start page and the Online Viewers are to be reached from outside ([Security](#security): limit `/op/` at the proxy) |
+| 3 | reverse proxy - load balancer (FW2, FW3) | TCP 443 | SharePoint for browsers outside |
+| 4 | load balancer - web front ends | as the farm has it | SharePoint |
+| 5 | WOPI server - load balancer (FW3) | TCP 443 | the WOPI calls the server makes to the host: CheckFileInfo, GetFile, Lock, PutFile, CheckFolderInfo, EnumerateChildren, at `https://sharepoint.contoso.com/_vti_bin/wopi.ashx/...` |
+| 6 | web front ends - WOPI server (FW3) | TCP 443 | `https://oos.contoso.com/hosting/discovery`, which `New-SPWOPIBinding` and `Update-SPWOPIProofKey` read ([docs/HOSTS.md](docs/HOSTS.md)) |
+
+Besides these the WOPI server needs only its time source (below), and
+nothing has to be opened from it towards the internet. `/hosting/` need
+not be published at the proxy: only SharePoint asks for discovery, over
+connection 6.
+
+**The reverse proxy** terminates TLS, so that libmodsecurity sees the
+requests in clear, and re-encrypts them to the WOPI server. The server's
+certificate binding is an SNI binding for the host name of `ExternalUrl`
+([above](#installing)): the proxy has to send that name in its TLS
+handshake, or HTTP.sys has no certificate to answer with. In nginx:
+
+```
+location /oo/ {
+    proxy_pass                    https://10.20.30.40;        # the WOPI server in the internal DMZ
+    proxy_ssl_server_name         on;
+    proxy_ssl_name                oos.contoso.com;            # SNI: the name the binding is made for
+    proxy_ssl_verify              on;                         # the server's certificate, checked for that name
+    proxy_ssl_verify_depth        2;                          # root and one intermediate authority
+    proxy_ssl_trusted_certificate /etc/nginx/contoso-ca.pem;
+    proxy_set_header Host            oos.contoso.com;
+    proxy_set_header X-Forwarded-For $remote_addr;            # see "Who asked - behind a reverse proxy"
+}
+```
+
+The server takes no request body larger than 64 KB, so nginx's default
+`client_max_body_size` (1 MB) is enough.
+
+**libmodsecurity** sees what users type: an editor sends each key and each
+pasted text to `/oo/s/<session>/input` and `/paste`, so a document about
+SQL or about script is a request full of what the OWASP Core Rule Set
+looks for. Run the rules in `DetectionOnly` first, with the editor in use,
+and exclude those two paths from the injection rules before switching to
+blocking. It also sees access tokens: SharePoint opens the server's frame
+with a form whose body holds the user's token for the document. Keep
+request bodies (`SecAuditLogParts` part `C`) of `/oo/` out of the audit
+log, or keep the audit log as safe as the tokens themselves.
+
+**A WOPI server outside the domain.** WOPI needs no Windows logon:
+SharePoint gives the server an access token for each document, and the
+server signs every call with its proof keys. What the domain would
+otherwise provide has to be set up by hand:
+
+- **Name resolution:** the server resolves `sharepoint.contoso.com` to the
+  load balancer (connection 5), and the web front ends resolve
+  `oos.contoso.com` to the WOPI server (connection 6), not to the proxy's
+  public address - DNS for the internal DMZ, or the `hosts` file.
+- **Trust:** the server checks SharePoint's certificate (the load
+  balancer's, where that ends TLS). The root of the authority that issued
+  it goes into *Local Computer \ Trusted Root
+  Certification Authorities* by hand - Group Policy does not reach a
+  computer outside the domain. `AllowedHosts` names SharePoint's domain.
+- **Time:** every call carries the time it was signed, and SharePoint
+  refuses one that is older than 20 minutes by its own clock. A
+  computer outside the domain does not take its time from the domain
+  controllers; give it an NTP source (`w32tm /config
+  /manualpeerlist:<ntp server> /syncfromflags:manual /update`) and let
+  UDP 123 through its firewall.
+- **File shares:** leave them off here. The Online Viewers can open
+  documents on file shares ([Start page and Online
+  Viewers](#start-page-and-online-viewers)), but they read them as the
+  server's computer account in the domain - a server outside the domain has
+  none that a file server knows - and from the internal DMZ that would need
+  SMB (TCP 445) through FW3 into the network behind it. List no file server
+  in `OnlineViewerHosts`. A domain in that list (`contoso.com`), which
+  admits every file server under it as well, does no harm on a server in a
+  workgroup: no file server knows its account, so no share opens for it
+  unless a file server lets guests or anonymous users read it, and FW3
+  blocks SMB in any case. (`AllowedHosts` never leads to a file share at
+  all: it admits the web addresses of WOPI hosts.)
+
+A load balancer that ends TLS in front of SharePoint has to give
+SharePoint each request under the public URL SharePoint handed out, or
+SharePoint cannot check the proof keys ([docs/HOSTS.md](docs/HOSTS.md)).
+
 ### The self-signed certificate
 
 Where no certificate is named and none is configured, `install` makes one,
@@ -1108,7 +1264,7 @@ binding is made: to use them, remove the binding and make it again
 | `EnableEditing` | DWORD | 0 | offer in-browser editing (the `edit` action) for the formats that can be saved: the text formats `.docx`, `.docm` and `.odt`, and the workbooks `.xlsx` and `.ods` ([Workbooks](#workbooks)). Everything else stays view-only: presentations because the editor shows one part of a document (it would be the first slide), the other formats because nothing saves them yet |
 | `EditTimeoutSec` | DWORD | 60 | longest wait for one reply of an edit worker (loading: 3x; saving: a fixed 300 s); a worker that misses it is killed and the edit session ends |
 | `EnableBroadcast` | DWORD | 0 | offer PowerPoint `present`/`attend` for Skype for Business: the slides in HTML5 from 0.30.640 ([Presentations](#presentations)) |
-| `EnableOneNote` | DWORD | 0 | announce OneNote in discovery, from 0.50: the application `OneNote`, bound to a notebook (`progid="OneNote.Notebook"`) and to `.one` and `.onetoc2`, with the requirements a host looks for (`cobalt,containers`). A host that reads this - SharePoint, when the binding is made - builds its notebook links for this server (`WopiFrame.aspx?...&IsFolder=1`) instead of opening the notebook's folder. From 0.50 the server answers them with a **read-only** view of the notebook: its sections from the host's folder (CheckFolderInfo, EnumerateChildren), each read by a worker, their pages as one page with a list of the sections ([The OneNote view](#the-onenote-view)). The edit action shows the same view and says in the bar that notebooks are not edited yet; FSSHTTP (cobalt), which OneNote's own clients use, is not answered. Set by `install --onenote=1`; on SharePoint, remove the binding and make it again afterwards ([docs/HOSTS.md](docs/HOSTS.md)) |
+| `EnableOneNote` | DWORD | 0 | announce OneNote in discovery, from 0.50: the application `OneNote`, bound to a notebook (`progid="OneNote.Notebook"`) and to `.one` and `.onetoc2`, with the requirements a host looks for (`cobalt,containers`). A host that reads this - SharePoint, when the binding is made - builds its notebook links for this server (`WopiFrame.aspx?...&IsFolder=1`) instead of opening the notebook's folder. From 0.50 the server answers them with a **read-only** view of the notebook: its sections and section groups from the host's folder (CheckFolderInfo, EnumerateChildren) in the order and the colours of the notebook's index, each section read by a worker when its tab is first chosen, as OneNote Online shows a notebook ([The OneNote view](#the-onenote-view)). The edit action shows the same view and says in the bar that notebooks are not edited yet; FSSHTTP (cobalt), which OneNote's own clients use, is not answered. Set by `install --onenote=1`; on SharePoint, remove the binding and make it again afterwards ([docs/HOSTS.md](docs/HOSTS.md)) |
 | `ReadingViewDocuments` | DWORD | 16 | the [reading view](#the-reading-view) of texts, from 0.30.640 of presentations - which is also what a meeting of Skype for Business shows - and from 0.30.650 of workbooks: how many documents may be open in it at once (0..256), each with a LibreOffice of its own for as long as somebody reads it. Beyond that, a document is shown as a PDF. 0 turns the reading view off: every view is a PDF, as up to 0.30.590, and a meeting shows the PDF in a frame, as up to 0.30.630. Written by `install` with its default, so that it can be found |
 | `FontsDir` | SZ | `fonts` in DataDir | the directory of font files the service gives every worker ([Fonts](#fonts)). Set by `install --fonts=`, which also adds its files to the fonts of Windows, for all users: `install` runs as SYSTEM and copies every font file it finds there into the Windows font directory, replacing files of the same name. Only administrators may be able to write to this directory |
 | `FontAliases` | SZ | – | font names that are drawn with other fonts, `From=To; From2=To2` (e.g. `Helvetica=Arial`): LibreOffice's font replacement table in every worker ([Fonts](#fonts)), and font substitutes of Windows. Set by `install --font-aliases=` |
@@ -1641,6 +1797,21 @@ restarts the service.)
   file those groups can read on a listed file server can be opened by
   anybody who can reach the start page. List a file server only if that is
   meant.
+
+  File shares are therefore off unless asked for, and limited on purpose:
+  only a file server that `OnlineViewerHosts` names is opened, only by a
+  plain UNC path (no WebDAV forms such as `\\host@SSL\`, no device paths,
+  no administrative share such as `C$`), only a plain file (a link or other
+  reparse point is refused, not followed), and nothing is ever written
+  there. `src/win/uncread.c` says why each of these matters: the SMB client
+  logs on to the named server with the machine's credentials. A domain in
+  the list admits every server under it, file servers included: on a
+  server in the domain, list the web servers by their full names to allow
+  them and no file share. On a server in a workgroup, as in [Network
+  zones](#network-zones), a domain in the list is no problem: no file
+  server knows its account, so no share opens for it unless a file server
+  lets guests or anonymous users read it. A server in the domain that can
+  be reached from outside should list no file server at all.
 - Pages that embed a document must be on an allowed WOPI host or a viewer
   host (CSP `frame-ancestors`).
 
@@ -2920,14 +3091,35 @@ configuration table) and `/oo/onenote` answers its actions. A host opens a
 notebook there with the address of a folder (`.../wopi.ashx/folders/<id>`
 on SharePoint) or one section with the address of a `.one` file. For a
 notebook the server asks the host for the folder's name (CheckFolderInfo)
-and its files (EnumerateChildren); each `.one` among them is a section
-(the `.onetoc2` index is not read), at most 64 of them.
+and its files (EnumerateChildren): each `.one` among them is a section,
+and the `.onetoc2` is the folder's **index** - the order of its sections
+and section groups, their colours, and the groups' names. A section group
+is a folder of the notebook's folder; MS-WOPI gives two ways to list one,
+and which of them SharePoint uses is not written down, so both are taken:
+a listing may name a folder (an entry whose `Url` is a WOPI folder's), and
+a folder may be listed by its path from the notebook's folder
+(EnumerateChildren of the notebook with `X-WOPI-RelativeTarget`, the path
+in UTF-7 as MS-WOPI asks) - that is how a group only the index names is
+asked for. The log line of each view says which way the host took.
 
-Each section is fetched (GetFile, at most `MaxFileSizeMB`) into the job
-directory and read by a **worker**, as a document is converted by one:
-`lokworker` sees the `.one` and, without loading LibreOffice, reads the
-section with `src/one` and writes its pages as HTML (`src/one/onehtml.c`).
-A file from outside is taken apart in the sandbox, not in the service.
+The index is read by a worker too (`lokworker` with a `.onetoc2`,
+`src/one/onetoc.c`). OneNote writes it as a revision store; SharePoint
+keeps it as an empty desktop index of 1216 bytes followed by the index in
+the server packaging, which is what is read then. An index carries entries
+of sections and groups that were deleted: an entry counts only if the
+index's root names it. An index that cannot be read costs the folder its
+order and its colours, not its sections.
+
+A section is fetched (GetFile, at most `MaxFileSizeMB`) into the job
+directory and read by a **worker** when its tab is first chosen, not
+before, as OneNote Online does: a notebook can hold hundreds of megabytes
+of sections. `lokworker` sees the `.one` and, without loading LibreOffice,
+reads the section with `src/one` and writes its pages as HTML
+(`src/one/onehtml.c`); the result is kept for the session, so a section is
+read once however often it is shown. A file from outside is taken apart in
+the sandbox, not in the service. A notebook holds at most 512 sections and
+groups, groups 8 deep; what lies beyond is left out, and the log says how
+much.
 
 A section comes in one of two forms, and both are read. One that OneNote
 saved into a folder is the revision store ([MS-ONESTORE] 2.1-2.6). One that
@@ -2954,14 +3146,34 @@ objects OneNote declares read-only (a paragraph's style, the pen of a
 stroke of ink: `ReadOnlyObjectDeclaration2RefCountFND`) are read as well.
 
 The service puts the notebook together the way OneNote Online - Office
-Online Server's OneNote - shows one, measured against a screenshot of it
-showing the same notebook: a cream column of section tabs, each with a
-bar at its start - grey, and orange for the section chosen, whose row and
-page list are in the orange's tint (OneNote Online's colours for a
-section without one of its own; the view does not read the notebook's
-index, so every section is drawn so); beside it the page list, the page
-shown white; and one page at a time on a white canvas. The notebook's
-name is in the frame's bar, not repeated in the view.
+Online Server's OneNote - shows one, measured against screenshots of it
+showing the same notebooks: a column of section tabs, each with a bar at
+its start; beside it the page list, the page shown white; and one page at
+a time on a white canvas. The notebook's name is in the frame's bar, not
+repeated in the view.
+
+- The tabs: a folder's sections in the order of its index (those it does
+  not name after them, by name), then its section groups by name, the
+  recycle bin (`OneNote_RecycleBin`) not shown. A group is a row with a
+  triangle that opens and closes it (`<details>`, no script); what is in
+  it is indented, each level as OneNote Online indents it. The groups of
+  the section shown are open, the others closed.
+- The colours: a section's colour is the one its file gives (its section
+  metadata), or the index's before the section is read. OneNote Online
+  does not draw the stored colour itself: from it come the bar, a tint for
+  the chosen tab and the page list, and a paler one for the column. For
+  the four colours measured on its screenshots the view uses OneNote
+  Online's very values (yellow `#FFD869`: bar `#F2A82F`, tint `#FFE8BF`,
+  column `#FFFBF1`; green-grey `#91BAAE`: `#4AB9D2`, `#C5E3EA`,
+  `#E9F6F8`; and the bars of two purples); any other colour is derived the
+  same way (more saturated for the bar; the tints 35 % and 10 % of the bar
+  over white). A section of no known colour has a grey bar.
+- The pages: those the section lists - the page series of its current
+  state, in their order. SharePoint's file of a section keeps the spaces
+  of pages deleted or moved, which OneNote does not list and the view
+  does not show. A subpage's link is indented, 20 pixels a level.
+- A name longer than its tab or link is cut at the column's edge, as
+  OneNote Online cuts it, without an ellipsis.
 
 A page is laid out as OneNote lays it out: every element where the file
 puts it ([MS-ONE] gives offsets and sizes in half-inch increments, 48 CSS
@@ -2991,13 +3203,18 @@ container is an inline SVG in those coordinates, which the browser
 scales; a stroke whose path does not decode is left out, and the page
 says that it has ink not shown.
 
-The view runs no script, so the page shown is the one the address names:
-each link puts the page's place (`#s<section>-<page>`) into the address,
-the page so named is the CSS `:target`, and `:has()` shows that page's
-section's list and marks its tab and its link; with no page named the
-first section's first page is shown, and the back button goes back a
-page. A section that could not be read keeps its tab, which leads to a
-page saying so. The result is served as `view.html` in the frame:
+The view runs no script. Each section is a document of its own: the
+frame shows `view.html`, which is the first section's, and a tab leads to
+`s<n>.html` beside it - the tabs of the whole notebook, that section's
+tab marked, and its pages. Within a section the page shown is the one the
+address names: each link of the page list puts the page's place
+(`#s<section>-<page>`) into the address, the page so named is the CSS
+`:target`, and `:has()` marks its link; with no page named the first page
+is shown, and the back button goes back a page or a section. A document
+is put together when it is asked for, so the tabs show the colours of
+every section read so far. A section that could not be read keeps its
+tab, which leads to a page saying so; a number no section has is not
+found (404). Each document is served so:
 
 - every piece of markup is the server's own; text from the section is
   escaped, pictures are `data:` URIs of PNG or JPEG only, and a drawing of
@@ -3015,8 +3232,18 @@ only from the notebook's own host: a section address on another host is
 skipped and logged (`OneNote: section skipped`), because a token is never
 sent to a host that did not issue it.
 
-The log says per view `OneNote view ready: <n> of <m> sections, <bytes>`,
-and per section that failed why (`GetFile failed`, `OneNote: section not
+The log says per view `OneNote view ready: <n> sections, <g> section
+groups`, then what was left out (`, left out: <count>`) and how the host
+gave the groups: `; groups as folders of the listing`, `; groups listed
+by their path (X-WOPI-RelativeTarget)`, `; the groups the index names
+could not be listed: the host answered X-WOPI-RelativeTarget with the
+notebook's own listing` (a host that does not know the header - only the
+groups its listings name are shown then), and `; groups the index names
+that the host does not have: <count>` (a group deleted, which the index
+still names). An index or a group that could not be read has a line of
+its own (`OneNote: index not read`, `OneNote: section group skipped`,
+`EnumerateChildren failed`). Per section that failed the log says why
+(`GetFile failed`, `OneNote: section not
 shown: <name>: worker exit code 17: the OneNote section could not be read
 ...; the worker says: ...` with what the reader found - for the server
 packaging the reasons begin with `packaging:`, and a password-protected
@@ -3034,8 +3261,10 @@ tokens of the sections, the section on another host, the policy of the
 page, a notebook none of whose sections is readable, the edit action's
 note, that a folder is asked for only by the OneNote action, and a
 section in the server packaging (`one_pack.py --sample`, made in the
-test): its pages in the section's order, each as its current revision has
-it, with its picture, one-byte text, and no page of its version history;
+test): its pages in the section's order - the second a subpage, and a
+page no page series names (a deleted one) left out -, each as its current
+revision has it, with its picture, one-byte text, and no page of its
+version history; its colour;
 the title block at the page's own margin and at OneNote's, an outline at
 its offset, and ink - a line and a dot with one pen, a highlighter, and a
 stroke whose path is cut short and is left out, the page saying so - as
@@ -3043,7 +3272,18 @@ the exact SVG it must be; and a damaged one, whose reason is in the log.
 In Chromium it checks the navigation: the first page to begin with, the
 one a link names, the back button, and which tab and link are marked, in
 OneNote Online's colours; and where the title, the outline and the ink
-stand on the canvas, to the pixel. With
+stand on the canvas, to the pixel. A notebook with section groups
+(`onenote_group_checks`, the indexes made by `one_pack.toc_file` in
+SharePoint's form) is checked for the order of OneNote Online - the
+sections by their index, one the index does not name after them, then
+the groups by name, the recycle bin hidden -, for both ways of listing a
+group (a folder in the listing, and a path in `X-WOPI-RelativeTarget`,
+with a name UTF-7 has to encode), for a group the index names and the
+host does not have, for a host that ignores the header, for the log line
+of each, and for loading on demand: the view fetches the indexes and the
+section it shows, and no other. In Chromium a group opens by its row,
+shows what is in it indented as OneNote Online indents it, and a section
+in it is a document of its own. With
 `ONE_SAMPLE` pointing at a section OneNote wrote (as for `make
 check-one`) it also checks the pages of that section: the title as the
 heading at the page's margin, the picture inline, the ink drawn, the list

@@ -61,6 +61,7 @@
     <ClCompile Include="..\src\one\onemodel.c" />
     <ClCompile Include="..\src\one\onerev.c" />
     <ClCompile Include="..\src\one\onehtml.c" />
+    <ClCompile Include="..\src\one\onetoc.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\worker\lok_abi.h" />
@@ -74,6 +75,7 @@
     <ClInclude Include="..\src\one\onemodel.h" />
     <ClInclude Include="..\src\one\onerev.h" />
     <ClInclude Include="..\src\one\onehtml.h" />
+    <ClInclude Include="..\src\one\onetoc.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="..\src\worker\lokworker.rc" />

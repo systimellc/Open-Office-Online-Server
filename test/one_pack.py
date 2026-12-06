@@ -60,12 +60,20 @@
 # --bare     writes a BLOB's bytes without the length in front
 # --sample   writes a small section of its own instead, which needs no
 #            desktop file: two pages - the first with a title, a paragraph
-#            that its second revision replaces, and a picture; the second
-#            with a title and a paragraph in one-byte text (TextExtendedAscii,
-#            as a page made in a browser has it) - the page spaces listed before
-#            the section's, so that the reader has to find the order. No
-#            one's notebook is in it, so the end-to-end test and the fuzzer
-#            can start from it in every run (make check).
+#            that its second revision replaces, and a picture; the second, a
+#            subpage of the first (its metadata says level 2), with a title
+#            and a paragraph in one-byte text (TextExtendedAscii, as a page
+#            made in a browser has it) - the page spaces listed before the
+#            section's, so that the reader has to find the order; a third
+#            page's space that no page series names, as SharePoint keeps the
+#            space of a page that was deleted, which must not be shown; and
+#            the section's colour in its metadata. No one's notebook is in it,
+#            so the end-to-end test and the fuzzer can start from it in every
+#            run (make check).
+# A notebook's index as SharePoint keeps it (toc_file, for the end-to-end
+# test): a desktop index of no entries - a 1216-byte shell - followed by the
+# entries in the packaging, the way every index of a SharePoint 2019 library
+# copied out by WebDAV is made.
 import hashlib, random, struct, sys, uuid, zlib
 
 # ---- constants ---------------------------------------------------------------
@@ -76,6 +84,8 @@ def gbytes(text):
     return uuid.UUID(text).bytes_le
 
 PKG_FORMAT  = gbytes("638DE92F-A6D4-4bc1-9A36-B3FC2511A5B7")
+GUID_TOC    = gbytes("43FF2FA1-EFD9-4C76-9EE2-10EA5722765F")
+DESKTOP_FMT = gbytes("109ADD3F-911B-49F5-A5D0-1791EDC8AED8")
 SCHEMA_ONE  = gbytes("1F937CB4-B26F-445F-B9F8-17E20160E461")
 ROOT_HEADER = gbytes("1A5A319C-C26B-41AA-B9C5-9BD8C44E07D4")
 DEFAULT_CTX = gbytes("84DEFAB9-AAA3-4A0D-A3A8-520C77AC7073")
@@ -500,6 +510,9 @@ P_MARGIN_X, P_MARGIN_Y = 0x14001D0F, 0x14001D10   # PageMarginOriginX/Y (4 bytes
 # refers to an ink data object, which lists the strokes; a stroke has a path
 # and refers to its pen
 J_INK, J_INK_DATA, J_STROKE, J_PEN = 0x00060014, 0x0002003B, 0x00020047, 0x00120048
+# a page's metadata and its level; the section's metadata and its colour
+J_PAGE_META, J_SECTION_META = 0x00020030, 0x00020031
+P_PAGE_LEVEL, P_COLOUR = 0x14001DFF, 0x14001CBE
 P_REF = 0x20003409                           # an object reference (one ID, no data)
 P_STROKES = 0x24003416                       # the strokes: an array of object IDs
 P_INK_PATH, P_INK_DIMS = 0x1C00340B, 0x1C00340A
@@ -615,9 +628,21 @@ class Sample:
                                         ink_dims()]),
               obj(g2, 15, J_STROKE, refs=[14], props=[(P_REF, b""), ink_path([(2540, 7620), (7620, 7620)])]),
               obj(g2, 16, J_STROKE, refs=[13], props=[(P_REF, b""),
-                                                      (P_INK_PATH, struct.pack("<I", 2) + bytes([0xC8, 0x01]))])]
+                                                      (P_INK_PATH, struct.pack("<I", 2) + bytes([0xC8, 0x01]))]),
+              # its metadata: a subpage of the page before it
+              obj(g2, 17, J_PAGE_META, props=[(P_PAGE_LEVEL, struct.pack("<I", 2))])]
+        # a page that was deleted: its space is still in the package, and no
+        # page series names it
+        g3 = hashlib.md5(b"page deleted").digest()
+        p3 = [obj(g3, 2, J_PAGE, refs=[3], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+              obj(g3, 3, J_TITLE, refs=[4], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+              obj(g3, 4, J_ELEMENT, refs=[5], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+              obj(g3, 5, J_RICH, props=[sample_text("Deleted page")])]
+        # the section: its page series names the two pages; its metadata
+        # gives its colour, OneNote's green-grey (a COLORREF, 0x00BBGGRR)
         sec = [obj(gs, 2, J_SECTION, refs=[3], props=[(P_CHILDREN, struct.pack("<I", 1))]),
-               obj(gs, 3, J_SERIES, cells=[(g1, 1), (g2, 1)], props=[(P_SPACES, struct.pack("<I", 2))])]
+               obj(gs, 3, J_SERIES, cells=[(g1, 1), (g2, 1)], props=[(P_SPACES, struct.pack("<I", 2))]),
+               obj(gs, 4, J_SECTION_META, props=[(P_COLOUR, struct.pack("<I", 0x00AEBA91))])]
         def rev(tag, dep, root, groups):
             return {"rid": (hashlib.md5(tag).digest(), 1), "dep": dep, "roots": [(root, 1)], "groups": groups}
         r1 = rev(b"page one base", None, (g1, 2), [p1])
@@ -625,8 +650,77 @@ class Sample:
         # the pages' spaces before the section's: the order must come from
         # the section, not from the package
         self.spaces = [((g2, 1), [rev(b"page two", None, (g2, 2), [p2])]),
+                       ((g3, 1), [rev(b"page deleted", None, (g3, 2), [p3])]),
                        ((g1, 1), [r1, r2]),
                        ((gs, 1), [rev(b"section", None, (gs, 2), [sec])])]
+
+# ---- a notebook's index as SharePoint keeps it ---------------------------------
+
+def toc_shell():
+    """the 1216 bytes in front of the packaging of an index SharePoint keeps:
+    a desktop index ([MS-ONESTORE] 2.3) of one object space without a
+    revision - the header, the root file node list (the space's manifest
+    list reference, the root), the space's manifest list (its start only)
+    and a transaction log of one transaction that commits the two lists"""
+    gosid = hashlib.md5(b"toc space").digest() + struct.pack("<I", 1)
+    def frag(list_id, nodes, size):
+        body = struct.pack("<QII", 0xA4567AB1F5F7F4C4, list_id, 0) + b"".join(nodes)
+        body += bytes(size - 20 - len(body))
+        return body + struct.pack("<QI", 0xFFFFFFFFFFFFFFFF, 0) + struct.pack("<Q", 0x8BC215C38233BA4B)
+    def node(fid, payload, stp_cb=0, base=0):
+        # FileNodeID 10 bits, Size 13, StpFormat/CbFormat 2 each (0: 8 and 4
+        # bytes uncompressed), BaseType 4
+        return struct.pack("<I", fid | ((4 + len(payload)) << 10) | (base << 27)) + payload
+    root = frag(0x10, [node(0x008, struct.pack("<QI", 1120, 60) + gosid, base=2), node(0x004, gosid)], 96)
+    osml = frag(0x11, [node(0x00C, gosid)], 60)
+    log = struct.pack("<II", 0x10, 2) + struct.pack("<II", 0x11, 1) + struct.pack("<II", 1, 0)
+    log += struct.pack("<QI", 0xFFFFFFFFFFFFFFFF, 0)
+    hdr = bytearray(1024)
+    hdr[0:16] = GUID_TOC
+    hdr[16:32] = hashlib.md5(b"toc file").digest()
+    hdr[48:64] = DESKTOP_FMT
+    struct.pack_into("<I", hdr, 0x60, 1)                     # cTransactionsInLog
+    struct.pack_into("<QI", hdr, 0xA0, 1180, 36)             # fcrTransactionLog
+    struct.pack_into("<QI", hdr, 0xAC, 1024, 96)             # fcrFileNodeListRoot
+    struct.pack_into("<QI", hdr, 0x94, 0xFFFFFFFFFFFFFFFF, 0)  # fcrHashedChunkList: none
+    struct.pack_into("<QI", hdr, 0xB8, 0xFFFFFFFFFFFFFFFF, 0)  # fcrFreeChunkList: none
+    out = bytes(hdr) + root + osml + log
+    assert len(out) == 1216
+    return out
+
+class TocSample:
+    """the entries of a notebook's or a group's index, in the shape Sample has:
+    entries are (name, order, colour or None, listed) - a section's name ends
+    in ".one", a group's is its folder's; one not listed is in the package but
+    not named by the index's own object, as SharePoint keeps the entries of
+    sections deleted long ago"""
+
+    def __init__(self, entries):
+        self.d = bytes(16) + hashlib.md5(b"toc").digest()
+        self.files = {}
+        g = hashlib.md5(b"toc space").digest()
+        self.root_osid = (g, 1)
+        objs, kids = [], []
+        for k, (name, order, colour, listed) in enumerate(entries):
+            n = 10 + k
+            fname = (name + "\0").encode("utf-16-le")
+            props = [(0x1C001D94, struct.pack("<I", 16) + hashlib.md5(name.encode() + b"%d" % k).digest()),
+                     (0x14001CB9, struct.pack("<I", order)),
+                     (0x1C001D6B, struct.pack("<I", len(fname)) + fname)]
+            if colour is not None:
+                props.append((0x14001CBE, struct.pack("<I", colour)))
+            objs.append(((g, n), 0x00020001, sample_pset(0, 0, props), [], [], [], None))
+            if listed:
+                kids.append((g, n))
+        root = ((g, 1), 0x00020001, sample_pset(len(kids), 0, [(0x24001CF6, struct.pack("<I", len(kids))),
+                                                                (0x14001CBE, struct.pack("<I", 0x0069D8FF))]),
+                kids, [], [], None)
+        self.spaces = [((g, 1), [{"rid": (hashlib.md5(b"toc revision").digest(), 1), "dep": None,
+                                  "roots": [((g, 1), 1)], "groups": [[root] + objs]}])]
+
+def toc_file(entries):
+    """an index as SharePoint keeps it: toc_shell, then the packaging"""
+    return toc_shell() + Packer(TocSample(entries), random.Random(1), False, False).write(False)
 
 def main(argv):
     flags = [a for a in argv if a.startswith("--")]
