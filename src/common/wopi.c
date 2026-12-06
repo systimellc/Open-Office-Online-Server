@@ -29,7 +29,33 @@
 #include "version.h"
 
 #define CFI_MAX_BODY (1024u * 1024u)    /* CheckFileInfo is a few KiB at most */
+/* EnumerateChildren: a line of a few hundred bytes per file of a notebook,
+ * and a notebook has tens of sections - this is thousands of them */
+#define CHILDREN_MAX_BODY (4u * 1024u * 1024u)
+/* call()'s "contents": which resource of the file or folder is asked */
+enum { WOPI_ITSELF = 0, WOPI_CONTENTS = 1, WOPI_CHILDREN = 2 };
 
+/*
+* Function: cfi_init
+*
+* Description: Makes f an empty CheckFileInfo answer: empty strings, no size,
+*              and every flag 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       f          cfi *     -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void cfi_init(cfi *f)
 {
     dsc_init(&f->base_file_name);
@@ -54,6 +80,27 @@ void cfi_init(cfi *f)
     f->dup = 0;
 }
 
+/*
+* Function: cfi_free
+*
+* Description: frees the strings and re-initialises: safe to call twice, and on
+*              a cfi that a failed CheckFileInfo filled only in part
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       f          cfi *     -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void cfi_free(cfi *f)
 {
     str$free1_dx(&f->base_file_name);
@@ -67,6 +114,27 @@ void cfi_free(cfi *f)
     cfi_init(f);
 }
 
+/*
+* Function: wopi_trace_init
+*
+* Description: valid empty descriptors, so wopi_trace_free and the log code may
+*              be used whether or not a call to the host was ever made
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       t          wopi_trace *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void wopi_trace_init(wopi_trace *t)
 {
     dsc_init(&t->corr);
@@ -77,6 +145,28 @@ void wopi_trace_init(wopi_trace *t)
     dsc_init(&t->signed_note);
 }
 
+/*
+* Function: wopi_trace_free
+*
+* Description: Gives back the strings that a call to the host left in t for the
+*              log (correlation ids, the host's error, machine and lock reason,
+*              the note about the signed URL).
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       t          wopi_trace *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void wopi_trace_free(wopi_trace *t)
 {
     str$free1_dx(&t->corr);
@@ -87,14 +177,36 @@ void wopi_trace_free(wopi_trace *t)
     str$free1_dx(&t->host_corr);
 }
 
-/* Does the host's error speak of a signature? SharePoint answers a request
- * whose proof it cannot verify with HTTP 500 and "Verifying signature
- * failed" in X-WOPI-ServerError; other hosts have words of their own, and
- * the one word they share is looked for, in any case of letters, in the
- * part of the header that reaches the log. The only signature a WOPI
- * request carries is the proof, so the word is taken to mean that. */
+/*
+* Function: about_signature
+*
+* Description: Does the host's error speak of a signature? SharePoint answers a
+*              request whose proof it cannot verify with HTTP 500 and
+*              "Verifying signature failed" in X-WOPI-ServerError; other hosts
+*              have words of their own, and the one word they share is looked
+*              for, in any case of letters, in the part of the header that
+*              reaches the log. The only signature a WOPI request carries is
+*              the proof, so the word is taken to mean that.
+*
+* Parameters:
+*
+*       Parameter   Datatype          const/volatile  Input/Output/Both
+*       host_error  dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if host_error
+*               is not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int about_signature(const struct dsc$descriptor *host_error)
 {
+    DSC_IN(host_error);
     static const $DESCRIPTOR(k_word, "SIGNATURE");
     $DESCRIPTOR_D(up);
     struct dsc$descriptor part;
@@ -105,8 +217,35 @@ static int about_signature(const struct dsc$descriptor *host_error)
     return found;
 }
 
+/*
+* Function: wopi_trace_append
+*
+* Description: appends "; host says: ...; answered by ...; lock refused because
+*              ...; SharePoint correlation ..." - whatever of it the host
+*              supplied - to a log line, and the signed_note behind the host's
+*              words it belongs to. Each part from the host is cut to 512
+*              bytes; plat_log() makes the whole line safe to write.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       line       dsc$descriptor *  -               IN/OUT
+*       t          wopi_trace *      const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if line is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void wopi_trace_append(struct dsc$descriptor *line, const wopi_trace *t)
 {
+    DSC_IN(line);
     static const $DESCRIPTOR(k_says, "; host says: ");
     static const $DESCRIPTOR(k_by, "; answered by ");
     static const $DESCRIPTOR(k_lock, "; lock refused because: ");
@@ -137,51 +276,119 @@ void wopi_trace_append(struct dsc$descriptor *line, const wopi_trace *t)
     }
 }
 
+/*
+* Function: wopi_corr_new
+*
+* Description: a new correlation id: a random (version 4) UUID in the
+*              lower-case 8-4-4-4-12 form that Office itself sends and hosts
+*              expect. 0 without randomness - a call then goes out without the
+*              header.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wopi_corr_new(struct dsc$descriptor *out)
 {
+    DSC_IN(out);
     static const $DESCRIPTOR(k_dash, "-");
     unsigned char r[16];
+    /* the sixteen bytes as a string, and the five groups of a GUID's text
+     * as parts of it - clamped to it by dsc_part */
+    struct dsc$descriptor all, part;
     $DESCRIPTOR_D(id);
     unsigned int st;
-    if (!plat_random(r, sizeof r)) return 0;
+    /* zeroed before it is described and filled: no byte of the id can be a
+     * leftover of the stack if the generator fills less than it says */
+    mem_fill(r, 0, sizeof r);
+    dsc_view(&all, r, sizeof r);
+    if (!plat_random(&all)) return 0;
     /* RFC 4122, 4.4: version 4 in the high nibble of byte 6, the variant
      * bits 10 in byte 8 - a host that parses the value as a GUID gets one */
     r[6] = (unsigned char) ((r[6] & 0x0F) | 0x40);
     r[8] = (unsigned char) ((r[8] & 0x3F) | 0x80);
-    st = dsc_append_hex(&id, r, 4);
+    dsc_part(&part, &all, 0, 4);
+    st = dsc_append_hex(&id, &part);
     if ($VMS_STATUS_SUCCESS(st)) st = str$append(&id, &k_dash);
-    if ($VMS_STATUS_SUCCESS(st)) st = dsc_append_hex(&id, r + 4, 2);
+    dsc_part(&part, &all, 4, 2);
+    if ($VMS_STATUS_SUCCESS(st)) st = dsc_append_hex(&id, &part);
     if ($VMS_STATUS_SUCCESS(st)) st = str$append(&id, &k_dash);
-    if ($VMS_STATUS_SUCCESS(st)) st = dsc_append_hex(&id, r + 6, 2);
+    dsc_part(&part, &all, 6, 2);
+    if ($VMS_STATUS_SUCCESS(st)) st = dsc_append_hex(&id, &part);
     if ($VMS_STATUS_SUCCESS(st)) st = str$append(&id, &k_dash);
-    if ($VMS_STATUS_SUCCESS(st)) st = dsc_append_hex(&id, r + 8, 2);
+    dsc_part(&part, &all, 8, 2);
+    if ($VMS_STATUS_SUCCESS(st)) st = dsc_append_hex(&id, &part);
     if ($VMS_STATUS_SUCCESS(st)) st = str$append(&id, &k_dash);
-    if ($VMS_STATUS_SUCCESS(st)) st = dsc_append_hex(&id, r + 10, 6);
+    dsc_part(&part, &all, 10, 6);
+    if ($VMS_STATUS_SUCCESS(st)) st = dsc_append_hex(&id, &part);
     if ($VMS_STATUS_SUCCESS(st)) st = str$copy_dx(out, &id);
     str$free1_dx(&id);
     return $VMS_STATUS_SUCCESS(st);
 }
 
 /*
- * The request URL: WOPISrc (+ "/contents") with the access token as a
- * query parameter, percent-encoded. This exact string is what is sent and
- * what the proof signs. *shown is how much of it may be shown to anybody:
- * the bytes up to and including "access_token=".
- */
+* Function: request_url
+*
+* Description: The request URL: WOPISrc (+ "/contents") with the access token
+*              as a query parameter, percent-encoded. This exact string is what
+*              is sent and what the proof signs. *shown is how much of it may
+*              be shown to anybody: the bytes up to and including
+*              "access_token=".
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       src        url_t *           const           IN
+*       token      dsc$descriptor *  const           IN
+*       contents   int               -               IN
+*       shown      size_t *          -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out or token
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-06  Bruli       Claude       /children for EnumerateChildren
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int request_url(struct dsc$descriptor *out, const url_t *src, const struct dsc$descriptor *token,
                                 int contents, size_t *shown)
 {
+    DSC_IN(out);
+    DSC_IN(token);
     static const $DESCRIPTOR(k_contents, "/contents");
+    static const $DESCRIPTOR(k_children, "/children");
     static const $DESCRIPTOR(k_none, "");
+    /* what follows the resource: its contents (GetFile, PutFile), the
+     * children of a folder (EnumerateChildren), or nothing */
+    const struct dsc$descriptor *tail = contents == WOPI_CONTENTS ? &k_contents :
+                                        contents == WOPI_CHILDREN ? &k_children : &k_none;
     static const $DESCRIPTOR(k_qm, "?");
     static const $DESCRIPTOR(k_amp, "&");
     static const $DESCRIPTOR(k_token, "access_token=");
     unsigned int st;
     if (src->query.dsc$w_length)
-        st = str$concat(out, &src->origin, &src->path, contents ? &k_contents : &k_none, &k_qm, &src->query,
+        st = str$concat(out, &src->origin, &src->path, tail, &k_qm, &src->query,
                         &k_amp, &k_token, DSC_END);
     else
-        st = str$concat(out, &src->origin, &src->path, contents ? &k_contents : &k_none, &k_qm, &k_token,
+        st = str$concat(out, &src->origin, &src->path, tail, &k_qm, &k_token,
                         DSC_END);
     *shown = out->dsc$w_length;
     if ($VMS_STATUS_SUCCESS(st)) st = url_enc_append(out, token);
@@ -189,35 +396,63 @@ static unsigned int request_url(struct dsc$descriptor *out, const url_t *src, co
 }
 
 /*
- * What this call signed, for the log line of a host that answers that the
- * signature did not verify (wopi.h).
- *
- * A host checks the proof with the public key it read from this server's
- * discovery document, and over the URL as the request reached it. It
- * reads discovery when it is connected to the server and then keeps the
- * key: SharePoint does until Update-SPWOPIProofKey (or a new binding)
- * makes it read again - it does not come back by itself when a signature
- * stops verifying. So the usual cause is a key that is no longer this
- * server's: the server was installed anew (another computer, or uninstall
- * --purge, both of which mean new keys), or its keys were rotated twice
- * since the host read them (one rotation is covered: X-WOPI-ProofOld is
- * signed with the key the host still has). The other cause is a URL that
- * changed on the way - a reverse proxy in front of the host that turns
- * https into http or one name into another: the host then computes the
- * proof over another URL than was signed.
- *
- * The note names the remedy for the first and gives the evidence for the
- * second: SharePoint writes the URL it checked into its own log (category
- * WOPI, with the length of the token), so the two can be laid side by
- * side. shown bytes of the URL are in the note: up to "access_token=".
- * The token is the user's key to the document and is in no log.
- *
- * A log text: its STR$ statuses are not checked (see dsc.h); what cannot
- * be built is left out.
- */
+* Function: signed_note
+*
+* Description: What this call signed, for the log line of a host that answers
+*              that the signature did not verify (wopi.h).
+*
+*              A host checks the proof with the public key it read from this
+*              server's discovery document, and over the URL as the request
+*              reached it. It reads discovery when it is connected to the
+*              server and then keeps the key: SharePoint does until
+*              Update-SPWOPIProofKey (or a new binding) makes it read again -
+*              it does not come back by itself when a signature stops
+*              verifying. So the usual cause is a key that is no longer this
+*              server's: the server was installed anew (another computer, or
+*              uninstall
+*              --purge, both of which mean new keys), or its keys were rotated twice
+*              since the host read them (one rotation is covered:
+*              X-WOPI-ProofOld is signed with the key the host still has). The
+*              other cause is a URL that changed on the way - a reverse proxy
+*              in front of the host that turns https into http or one name into
+*              another: the host then computes the proof over another URL than
+*              was signed.
+*
+*              The note names the remedy for the first and gives the evidence
+*              for the second: SharePoint writes the URL it checked into its
+*              own log (category WOPI, with the length of the token), so the
+*              two can be laid side by side. shown bytes of the URL are in the
+*              note: up to "access_token=". The token is the user's key to the
+*              document and is in no log.
+*
+*              A log text: its STR$ statuses are not checked (see dsc.h); what
+*              cannot be built is left out.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       t          wopi_trace *      -               IN/OUT
+*       full       dsc$descriptor *  const           IN
+*       shown      size_t            -               IN
+*       token      dsc$descriptor *  const           IN
+*       ticks      uint64_t          -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if full or
+*               token are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void signed_note(wopi_trace *t, const struct dsc$descriptor *full, size_t shown,
                         const struct dsc$descriptor *token, uint64_t ticks)
 {
+    DSC_IN(full);
+    DSC_IN(token);
     static const $DESCRIPTOR(k_what, "; the host checks this server's signature with the public key it read from "
                                      "discovery when it was connected - no longer the right one after this server "
                                      "was installed anew or its proof keys were rotated twice. On a SharePoint "
@@ -253,32 +488,118 @@ typedef struct wopi_extra {
     struct dsc$descriptor *cur;
 } wopi_extra;
 
-/* one more request header; 0 when the list is full (HTTP_MAX_XHDR), which
- * no call reaches - but a header silently left out would be worse than a
- * call that fails */
+/*
+* Function: add_hdr
+*
+* Description: one more request header; 0 when the list is full
+*              (HTTP_MAX_XHDR), which no call reaches - but a header silently
+*              left out would be worse than a call that fails
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       g          http_get *        -               IN/OUT
+*       name       dsc$descriptor *  const           IN
+*       value      dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name or
+*               value are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int add_hdr(http_get *g, const struct dsc$descriptor *name, const struct dsc$descriptor *value)
 {
+    DSC_IN(name);
+    DSC_IN(value);
     if (g->nh == HTTP_MAX_XHDR) return 0;
     g->hname[g->nh] = name;
     g->hval[g->nh++] = value;
     return 1;
 }
 
-/* one more response header to capture into dst */
+/*
+* Function: add_want
+*
+* Description: Asks the GET g to capture the response header name into dst. 1,
+*              or 0 when g already captures HTTP_MAX_WANT headers.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       g          http_get *        -               IN/OUT
+*       name       dsc$descriptor *  const           IN
+*       dst        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name or dst
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int add_want(http_get *g, const struct dsc$descriptor *name, struct dsc$descriptor *dst)
 {
+    DSC_IN(name);
+    DSC_IN(dst);
     if (g->nwant == HTTP_MAX_WANT) return 0;
     g->want_hdr[g->nwant] = name;
     g->got_hdr[g->nwant++] = dst;
     return 1;
 }
 
-/* the request goes to the URL just built; the parsed form is needed by the
- * HTTP client (host, port, path) */
+/*
+* Function: call
+*
+* Description: the request goes to the URL just built; the parsed form is
+*              needed by the HTTP client (host, port, path)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       src        url_t *           const           IN
+*       token      dsc$descriptor *  const           IN
+*       contents   int               -               IN
+*       x          wopi_extra *      const           IN
+*       zone       unsigned int      -               IN
+*       max        size_t            -               IN
+*       body       buf *             -               IN/OUT
+*       file       dsc$descriptor *  const           IN
+*       t          wopi_trace *      -               IN/OUT
+*       status     int *             -               OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if token, file
+*               or err are not a valid descriptor.
+*               Through plat_http_get: writes files, pipes or devices; opens or
+*               creates files; sends on the network.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-06  Bruli       Claude       MaxExpectedSize for contents only
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int call(const config *c, const url_t *src, const struct dsc$descriptor *token, int contents,
                 const wopi_extra *x, unsigned int zone, size_t max, buf *body,
                 const struct dsc$descriptor *file, wopi_trace *t, int *status, struct dsc$descriptor *err)
 {
+    DSC_IN(token);
+    DSC_IN_OPT(file);
+    DSC_IN(err);
     static const $DESCRIPTOR(h_proof, "X-WOPI-Proof");
     static const $DESCRIPTOR(h_proof_old, "X-WOPI-ProofOld");
     static const $DESCRIPTOR(h_stamp, "X-WOPI-TimeStamp");
@@ -371,7 +692,7 @@ static int call(const config *c, const url_t *src, const struct dsc$descriptor *
         g.req_file = x->req_file;
         g.req_len = x->req_len;
     }
-    if (contents && !(x && x->override)) {
+    if (contents == WOPI_CONTENTS && !(x && x->override)) {
         /* MS-WOPI GetFile: the host may refuse a file larger than this
          * instead of sending it; we enforce the limit either way */
         if (!$VMS_STATUS_SUCCESS(dsc_append_u64(&maxs, (uint64_t) max))) {
@@ -400,8 +721,8 @@ static int call(const config *c, const url_t *src, const struct dsc$descriptor *
     ok = 1;
 done:
     /* the URL and the Authorization value contain the token */
-    if (full.dsc$a_pointer) mem_fill(full.dsc$a_pointer, 0, full.dsc$w_length);
-    if (auth.dsc$a_pointer) mem_fill(auth.dsc$a_pointer, 0, auth.dsc$w_length);
+    dsc_wipe(&full);
+    dsc_wipe(&auth);
     str$free1_dx(&full);
     str$free1_dx(&auth);
     wopi_trace_free(&mine);
@@ -415,13 +736,52 @@ done:
     return ok;
 }
 
-/* the common shape of the lock operations: a POST with an override and,
- * usually, a lock id; the current lock comes back in cur on a conflict */
+/*
+* Function: lock_op
+*
+* Description: the common shape of the lock operations: a POST with an override
+*              and, usually, a lock id; the current lock comes back in cur on a
+*              conflict
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       src        url_t *           const           IN
+*       token      dsc$descriptor *  const           IN
+*       override   dsc$descriptor *  const           IN
+*       lock       dsc$descriptor *  const           IN
+*       oldlock    dsc$descriptor *  const           IN
+*       zone       unsigned int      -               IN
+*       t          wopi_trace *      -               IN/OUT
+*       status     int *             -               OUT
+*       cur        dsc$descriptor *  -               IN/OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if token,
+*               override, lock, oldlock, cur or err are not a valid descriptor.
+*               Through call: writes files, pipes or devices; opens or creates
+*               files; sends on the network.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int lock_op(const config *c, const url_t *src, const struct dsc$descriptor *token,
                    const struct dsc$descriptor *override, const struct dsc$descriptor *lock,
                    const struct dsc$descriptor *oldlock, unsigned int zone, wopi_trace *t, int *status,
                    struct dsc$descriptor *cur, struct dsc$descriptor *err)
 {
+    DSC_IN(token);
+    DSC_IN(override);
+    DSC_IN_OPT(lock);
+    DSC_IN_OPT(oldlock);
+    DSC_IN(cur);
+    DSC_IN(err);
     wopi_extra x;
     mem_fill(&x, 0, sizeof x);
     x.override = override;
@@ -431,52 +791,289 @@ static int lock_op(const config *c, const url_t *src, const struct dsc$descripto
     return call(c, src, token, 0, &x, zone, 0, NULL, NULL, t, status, err);
 }
 
+/*
+* Function: wopi_lock
+*
+* Description: The write path (editing). Each call is a proof-signed POST to
+*              WOPISrc (PutFile: WOPISrc/contents) with an X-WOPI-Override
+*              header, per MS-WOPI.
+*
+*              Return value: 1 if the host answered (then *status holds the
+*              HTTP status and the caller decides), 0 only on a
+*              transport/policy failure (err set). The caller reads *status:
+*              200 is success; 409 is a lock conflict, and then cur holds the
+*              host's current lock (from the X-WOPI-Lock response header) so
+*              the caller can compare or take it over. cur is emptied when the
+*              header is absent. lock strings are the server's own ASCII lock
+*              ids.
+*
+*              These do not themselves check CheckFileInfo's write flags; the
+*              caller (the edit session) does that first. They never send the
+*              access token to the browser and wipe the signed URL from memory,
+*              as the GET calls do.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       src        url_t *           const           IN
+*       token      dsc$descriptor *  const           IN
+*       lock       dsc$descriptor *  const           IN
+*       zone       unsigned int      -               IN
+*       t          wopi_trace *      -               IN/OUT
+*       status     int *             -               OUT
+*       cur        dsc$descriptor *  -               IN/OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if token, lock,
+*               cur or err are not a valid descriptor.
+*               Through lock_op: writes files, pipes or devices; opens or
+*               creates files; sends on the network.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wopi_lock(const config *c, const url_t *src, const struct dsc$descriptor *token,
               const struct dsc$descriptor *lock, unsigned int zone, wopi_trace *t, int *status,
               struct dsc$descriptor *cur, struct dsc$descriptor *err)
 {
+    DSC_IN(token);
+    DSC_IN(lock);
+    DSC_IN(cur);
+    DSC_IN(err);
     static const $DESCRIPTOR(o_lock, "LOCK");
     return lock_op(c, src, token, &o_lock, lock, NULL, zone, t, status, cur, err);
 }
 
+/*
+* Function: wopi_refresh_lock
+*
+* Description: REFRESH_LOCK: asks the host to renew the lock lock on the file
+*              src, with the access token token. 1 if the host answered (its
+*              HTTP status in *status, on 409 its current lock in cur); 0 on a
+*              transport or policy failure, the reason in err.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       src        url_t *           const           IN
+*       token      dsc$descriptor *  const           IN
+*       lock       dsc$descriptor *  const           IN
+*       zone       unsigned int      -               IN
+*       t          wopi_trace *      -               IN/OUT
+*       status     int *             -               OUT
+*       cur        dsc$descriptor *  -               IN/OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if token, lock,
+*               cur or err are not a valid descriptor.
+*               Through lock_op: writes files, pipes or devices; opens or
+*               creates files; sends on the network.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wopi_refresh_lock(const config *c, const url_t *src, const struct dsc$descriptor *token,
                       const struct dsc$descriptor *lock, unsigned int zone, wopi_trace *t, int *status,
                       struct dsc$descriptor *cur, struct dsc$descriptor *err)
 {
+    DSC_IN(token);
+    DSC_IN(lock);
+    DSC_IN(cur);
+    DSC_IN(err);
     static const $DESCRIPTOR(o_refresh, "REFRESH_LOCK");
     return lock_op(c, src, token, &o_refresh, lock, NULL, zone, t, status, cur, err);
 }
 
+/*
+* Function: wopi_unlock
+*
+* Description: UNLOCK: asks the host to release the lock lock on the file src,
+*              with the access token token. 1 if the host answered (its HTTP
+*              status in *status, on 409 its current lock in cur); 0 on a
+*              transport or policy failure, the reason in err.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       src        url_t *           const           IN
+*       token      dsc$descriptor *  const           IN
+*       lock       dsc$descriptor *  const           IN
+*       zone       unsigned int      -               IN
+*       t          wopi_trace *      -               IN/OUT
+*       status     int *             -               OUT
+*       cur        dsc$descriptor *  -               IN/OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if token, lock,
+*               cur or err are not a valid descriptor.
+*               Through lock_op: writes files, pipes or devices; opens or
+*               creates files; sends on the network.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wopi_unlock(const config *c, const url_t *src, const struct dsc$descriptor *token,
                 const struct dsc$descriptor *lock, unsigned int zone, wopi_trace *t, int *status,
                 struct dsc$descriptor *cur, struct dsc$descriptor *err)
 {
+    DSC_IN(token);
+    DSC_IN(lock);
+    DSC_IN(cur);
+    DSC_IN(err);
     static const $DESCRIPTOR(o_unlock, "UNLOCK");
     return lock_op(c, src, token, &o_unlock, lock, NULL, zone, t, status, cur, err);
 }
 
+/*
+* Function: wopi_unlock_and_relock
+*
+* Description: replaces oldlock with newlock atomically (X-WOPI-Lock +
+*              X-WOPI-OldLock)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       src        url_t *           const           IN
+*       token      dsc$descriptor *  const           IN
+*       newlock    dsc$descriptor *  const           IN
+*       oldlock    dsc$descriptor *  const           IN
+*       zone       unsigned int      -               IN
+*       t          wopi_trace *      -               IN/OUT
+*       status     int *             -               OUT
+*       cur        dsc$descriptor *  -               IN/OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if token,
+*               newlock, oldlock, cur or err are not a valid descriptor.
+*               Through lock_op: writes files, pipes or devices; opens or
+*               creates files; sends on the network.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wopi_unlock_and_relock(const config *c, const url_t *src, const struct dsc$descriptor *token,
                            const struct dsc$descriptor *newlock, const struct dsc$descriptor *oldlock,
                            unsigned int zone, wopi_trace *t, int *status, struct dsc$descriptor *cur,
                            struct dsc$descriptor *err)
 {
+    DSC_IN(token);
+    DSC_IN(newlock);
+    DSC_IN(oldlock);
+    DSC_IN(cur);
+    DSC_IN(err);
     static const $DESCRIPTOR(o_lock, "LOCK");
     return lock_op(c, src, token, &o_lock, newlock, oldlock, zone, t, status, cur, err);
 }
 
+/*
+* Function: wopi_get_lock
+*
+* Description: cur receives the host's current lock (empty when the file is
+*              unlocked)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       src        url_t *           const           IN
+*       token      dsc$descriptor *  const           IN
+*       zone       unsigned int      -               IN
+*       t          wopi_trace *      -               IN/OUT
+*       status     int *             -               OUT
+*       cur        dsc$descriptor *  -               IN/OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if token, cur
+*               or err are not a valid descriptor.
+*               Through lock_op: writes files, pipes or devices; opens or
+*               creates files; sends on the network.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wopi_get_lock(const config *c, const url_t *src, const struct dsc$descriptor *token, unsigned int zone,
                   wopi_trace *t, int *status, struct dsc$descriptor *cur, struct dsc$descriptor *err)
 {
+    DSC_IN(token);
+    DSC_IN(cur);
+    DSC_IN(err);
     static const $DESCRIPTOR(o_get, "GET_LOCK");
     /* GET_LOCK carries no lock id; the current lock comes back in cur */
     return lock_op(c, src, token, &o_get, NULL, NULL, zone, t, status, cur, err);
 }
 
+/*
+* Function: wopi_put_file
+*
+* Description: PutFile: the body is streamed from file (len bytes), under lock
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       src        url_t *           const           IN
+*       token      dsc$descriptor *  const           IN
+*       lock       dsc$descriptor *  const           IN
+*       file       dsc$descriptor *  const           IN
+*       len        uint64_t          -               IN
+*       zone       unsigned int      -               IN
+*       t          wopi_trace *      -               IN/OUT
+*       status     int *             -               OUT
+*       cur        dsc$descriptor *  -               IN/OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if token, lock,
+*               file, cur or err are not a valid descriptor.
+*               Through call: writes files, pipes or devices; opens or creates
+*               files; sends on the network.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wopi_put_file(const config *c, const url_t *src, const struct dsc$descriptor *token,
                   const struct dsc$descriptor *lock, const struct dsc$descriptor *file, uint64_t len,
                   unsigned int zone, wopi_trace *t, int *status, struct dsc$descriptor *cur,
                   struct dsc$descriptor *err)
 {
+    DSC_IN(token);
+    DSC_IN(lock);
+    DSC_IN(file);
+    DSC_IN(cur);
+    DSC_IN(err);
     static const $DESCRIPTOR(o_put, "PUT");
     wopi_extra x;
     mem_fill(&x, 0, sizeof x);
@@ -489,29 +1086,122 @@ int wopi_put_file(const config *c, const url_t *src, const struct dsc$descriptor
     return call(c, src, token, 1, &x, zone, 0, NULL, NULL, t, status, err);
 }
 
+/*
+* Function: set_once
+*
+* Description: Stores the string value v of a CheckFileInfo member in dst. A
+*              member that came before already (dst not empty) marks the answer
+*              as duplicated and returns 0; a value that is not a string is
+*              treated as absent (1). Else the status of the copy.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       f          cfi *             -               OUT
+*       dst        dsc$descriptor *  -               IN/OUT
+*       v          json_val *        const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if dst is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int set_once(cfi *f, struct dsc$descriptor *dst, const json_val *v)
 {
+    DSC_IN(dst);
     if (dst->dsc$w_length) { f->dup = 1; return 0; }
     if (v->type != J_STR) return 1;         /* wrong type: treated as absent */
     return $VMS_STATUS_SUCCESS(str$copy_dx(dst, &v->str));
 }
 
+/*
+* Function: bool_of
+*
+* Description: 1 if the JSON value v is true, else 0 (false, or any other
+*              type).
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       v          json_val *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int bool_of(const json_val *v) { return v->type == J_TRUE; }
 
-/* member names are compared exactly (STR$COMPARE_EQL): JSON keys are case
- * sensitive, and MS-WOPI spells them like this */
+/*
+* Function: key_is
+*
+* Description: member names are compared exactly (STR$COMPARE_EQL): JSON keys
+*              are case sensitive, and MS-WOPI spells them like this
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       key        dsc$descriptor *  const           IN
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if key or name
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int key_is(const struct dsc$descriptor *key, const struct dsc$descriptor *name)
 {
+    DSC_IN(key);
+    DSC_IN(name);
     return str$compare_eql(key, name) == 0;
 }
 
 /*
- * Each member we use may appear only once: with duplicate keys, different
- * JSON parsers take the first or the last value, and a host-side proxy
- * could then see another file name or size than we do.
- */
+* Function: cfi_member
+*
+* Description: Each member we use may appear only once: with duplicate keys,
+*              different JSON parsers take the first or the last value, and a
+*              host-side proxy could then see another file name or size than we
+*              do.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       ctx        void *            -               IN/OUT
+*       key        dsc$descriptor *  const           IN
+*       v          json_val *        const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if key is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int cfi_member(void *ctx, const struct dsc$descriptor *key, const json_val *v)
 {
+    DSC_IN(key);
     static const $DESCRIPTOR(k_base, "BaseFileName");
     static const $DESCRIPTOR(k_version, "Version");
     static const $DESCRIPTOR(k_owner, "OwnerId");
@@ -570,9 +1260,43 @@ static int cfi_member(void *ctx, const struct dsc$descriptor *key, const json_va
     return 1;
 }
 
+/*
+* Function: wopi_check_file_info
+*
+* Description: GET <WOPISrc>?access_token=...; status is the HTTP status (0:
+*              none). Returns 1 only for a 200 with a valid CheckFileInfo
+*              object.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       src        url_t *           const           IN
+*       token      dsc$descriptor *  const           IN
+*       zone       unsigned int      -               IN
+*       f          cfi *             -               IN/OUT
+*       t          wopi_trace *      -               IN/OUT
+*       status     int *             -               OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if token or err
+*               are not a valid descriptor.
+*               Through call: writes files, pipes or devices; opens or creates
+*               files; sends on the network.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wopi_check_file_info(const config *c, const url_t *src, const struct dsc$descriptor *token,
                          unsigned int zone, cfi *f, wopi_trace *t, int *status, struct dsc$descriptor *err)
 {
+    DSC_IN(token);
+    DSC_IN(err);
     static const $DESCRIPTOR(m_status, "unexpected status");
     static const $DESCRIPTOR(m_dup, "CheckFileInfo has duplicate members");
     static const $DESCRIPTOR(m_json, "CheckFileInfo is not valid JSON");
@@ -586,7 +1310,7 @@ int wopi_check_file_info(const config *c, const url_t *src, const struct dsc$des
         str$copy_dx(err, &m_status);
         goto done;
     }
-    if (!json_members(body.p, body.len, cfi_member, f)) {
+    if (!json_members(&body.d, cfi_member, f)) {
         str$copy_dx(err, f->dup ? &m_dup : &m_json);
         goto done;
     }
@@ -600,10 +1324,47 @@ done:
     return ok;
 }
 
+/*
+* Function: wopi_get_file
+*
+* Description: GetFile: the body goes straight into the job file, never through
+*              memory (max bounds it). Only 200 is a document - a host's error
+*              page saved as the file would be handed to LibreOffice as the
+*              user's document.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       src        url_t *           const           IN
+*       token      dsc$descriptor *  const           IN
+*       max        uint64_t          -               IN
+*       file       dsc$descriptor *  const           IN
+*       zone       unsigned int      -               IN
+*       t          wopi_trace *      -               IN/OUT
+*       status     int *             -               OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if token, file
+*               or err are not a valid descriptor.
+*               Through call: writes files, pipes or devices; opens or creates
+*               files; sends on the network.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wopi_get_file(const config *c, const url_t *src, const struct dsc$descriptor *token, uint64_t max,
                   const struct dsc$descriptor *file, unsigned int zone, wopi_trace *t, int *status,
                   struct dsc$descriptor *err)
 {
+    DSC_IN(token);
+    DSC_IN(file);
+    DSC_IN(err);
     static const $DESCRIPTOR(m_status, "unexpected status");
     if (!call(c, src, token, 1, NULL, zone, (size_t) max, NULL, file, t, status, err)) return 0;
     if (*status != 200) {
@@ -611,4 +1372,274 @@ int wopi_get_file(const config *c, const url_t *src, const struct dsc$descriptor
         return 0;
     }
     return 1;
+}
+
+/*
+* Function: folder_member
+*
+* Description: the member of CheckFolderInfo that is read: the folder's name,
+*              for the view's title
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       ctx        void *            -               IN/OUT
+*       key        dsc$descriptor *  const           IN
+*       v          json_val *        const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if key is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int folder_member(void *ctx, const struct dsc$descriptor *key, const json_val *v)
+{
+    DSC_IN(key);
+    static const $DESCRIPTOR(k_name, "FolderName");
+    struct dsc$descriptor *name = (struct dsc$descriptor *) ctx;
+    if (v->type == J_STR && str$compare_eql(key, &k_name) == 0)
+        return $VMS_STATUS_SUCCESS(str$copy_dx(name, &v->str));
+    return 1;
+}
+
+/*
+* Function: wopi_check_folder_info
+*
+* Description: CheckFolderInfo of the folder src (MS-WOPI 3.3.5.2) - on
+*              SharePoint a OneNote notebook: the folder's name (FolderName)
+*              into name, for the view's title. 1, or 0 with the HTTP status in
+*              *status and the reason in err (no answer, another status, not
+*              JSON, no FolderName).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       src        url_t *           const           IN
+*       token      dsc$descriptor *  const           IN
+*       zone       unsigned int      -               IN
+*       name       dsc$descriptor *  -               IN/OUT
+*       t          wopi_trace *      -               IN/OUT
+*       status     int *             -               OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if token, name
+*               or err are not a valid descriptor.
+*               Can give the memory of name back (it is empty then).
+*               Through call: writes files, pipes or devices; opens or creates
+*               files; sends on the network.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int wopi_check_folder_info(const config *c, const url_t *src, const struct dsc$descriptor *token,
+                           unsigned int zone, struct dsc$descriptor *name, wopi_trace *t, int *status,
+                           struct dsc$descriptor *err)
+{
+    DSC_IN(token);
+    DSC_IN(name);
+    DSC_IN(err);
+    static const $DESCRIPTOR(m_status, "unexpected status");
+    static const $DESCRIPTOR(m_json, "CheckFolderInfo is not valid JSON");
+    static const $DESCRIPTOR(m_lacks, "CheckFolderInfo lacks FolderName");
+    buf body;
+    int ok = 0;
+    str$free1_dx(name);
+    buf_init(&body, zone, CFI_MAX_BODY);
+    if (!call(c, src, token, WOPI_ITSELF, NULL, zone, CFI_MAX_BODY, &body, NULL, t, status, err)) goto done;
+    if (*status != 200) {
+        str$copy_dx(err, &m_status);
+        goto done;
+    }
+    if (!json_members(&body.d, folder_member, name)) {
+        str$copy_dx(err, &m_json);
+        goto done;
+    }
+    if (!name->dsc$w_length) {
+        str$copy_dx(err, &m_lacks);
+        goto done;
+    }
+    ok = 1;
+done:
+    buf_free(&body);
+    return ok;
+}
+
+/* what is collected of one child while its members arrive (json_elements
+ * reports members, not elements: a child is complete when the next one
+ * begins, or the list ends) */
+typedef struct {
+    wopi_child_cb cb;
+    void         *ctx;
+    uint32_t      index;          /* the child being collected           */
+    int           have;           /* a member of it has been seen         */
+    int           stopped;        /* cb said stop                         */
+    struct dsc$descriptor name, url;
+} child_acc;
+
+/*
+* Function: child_flush
+*
+* Description: Hands the child collected so far to the caller's callback, if it
+*              has a name and an address, and empties the collection. 1, or 0
+*              when the callback stopped the listing.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       a          child_acc *  -               IN/OUT
+*
+* Side effects: Calls a->cb, which the caller passed: what that does is the
+*               caller's.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int child_flush(child_acc *a)
+{
+    int go = 1;
+    if (a->have && a->name.dsc$w_length && a->url.dsc$w_length) go = a->cb(a->ctx, &a->name, &a->url);
+    str$free1_dx(&a->name);
+    str$free1_dx(&a->url);
+    a->have = 0;
+    if (!go) a->stopped = 1;
+    return go;
+}
+
+/*
+* Function: child_member
+*
+* Description: json_elem_cb of EnumerateChildren: Name and Url of each child
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       ctx        void *            -               IN/OUT
+*       index      uint32_t          -               IN
+*       key        dsc$descriptor *  const           IN
+*       v          json_val *        const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if key is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int child_member(void *ctx, uint32_t index, const struct dsc$descriptor *key, const json_val *v)
+{
+    DSC_IN(key);
+    static const $DESCRIPTOR(k_name, "Name");
+    static const $DESCRIPTOR(k_url, "Url");
+    child_acc *a = (child_acc *) ctx;
+    if (a->have && index != a->index && !child_flush(a)) return 0;
+    a->index = index;
+    a->have = 1;
+    if (v->type != J_STR) return 1;
+    if (str$compare_eql(key, &k_name) == 0) return $VMS_STATUS_SUCCESS(str$copy_dx(&a->name, &v->str));
+    if (str$compare_eql(key, &k_url) == 0) return $VMS_STATUS_SUCCESS(str$copy_dx(&a->url, &v->str));
+    return 1;
+}
+
+/*
+* Function: wopi_children
+*
+* Description: EnumerateChildren (GET src/children) of the folder src: cb gets
+*              the Name and the Url of each child - "Children" as MS-WOPI names
+*              the list, or "ChildFiles" as the container operation does. The
+*              Url is the host's and is checked by the caller before it is
+*              used. 1 if the list was read (and perhaps stopped by cb); 0 with
+*              the HTTP status in *status and the reason in err.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       src        url_t *           const           IN
+*       token      dsc$descriptor *  const           IN
+*       zone       unsigned int      -               IN
+*       cb         wopi_child_cb     -               IN
+*       ctx        void *            -               IN/OUT
+*       t          wopi_trace *      -               IN/OUT
+*       status     int *             -               OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if token or err
+*               are not a valid descriptor.
+*               Through call: writes files, pipes or devices; opens or creates
+*               files; sends on the network.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int wopi_children(const config *c, const url_t *src, const struct dsc$descriptor *token, unsigned int zone,
+                  wopi_child_cb cb, void *ctx, wopi_trace *t, int *status, struct dsc$descriptor *err)
+{
+    DSC_IN(token);
+    DSC_IN(err);
+    static const $DESCRIPTOR(m_status, "unexpected status");
+    static const $DESCRIPTOR(m_json, "EnumerateChildren is not valid JSON");
+    /* MS-WOPI names the list "Children"; the newer container operation of
+     * the same name says "ChildFiles" - a host that answers in that form
+     * is read too */
+    static const $DESCRIPTOR(k_children, "Children");
+    static const $DESCRIPTOR(k_files, "ChildFiles");
+    buf body;
+    child_acc a;
+    int ok = 0, k;
+    a.cb = cb;
+    a.ctx = ctx;
+    a.index = 0;
+    a.have = 0;
+    a.stopped = 0;
+    dsc_init(&a.name);
+    dsc_init(&a.url);
+    buf_init(&body, zone, CHILDREN_MAX_BODY);
+    if (!call(c, src, token, WOPI_CHILDREN, NULL, zone, CHILDREN_MAX_BODY, &body, NULL, t, status, err)) goto done;
+    if (*status != 200) {
+        str$copy_dx(err, &m_status);
+        goto done;
+    }
+    for (k = 0; k < 2; k++) {
+        uint32_t before = a.index;
+        int seen;
+        if (!json_elements(&body.d, k == 0 ? &k_children : &k_files, child_member, &a) && !a.stopped) {
+            str$copy_dx(err, &m_json);
+            goto done;
+        }
+        seen = a.have || a.index != before;
+        if (!a.stopped) child_flush(&a);
+        if (seen || a.stopped) break;
+    }
+    ok = 1;
+done:
+    str$free1_dx(&a.name);
+    str$free1_dx(&a.url);
+    buf_free(&body);
+    return ok;
 }

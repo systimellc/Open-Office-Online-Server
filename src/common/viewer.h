@@ -78,8 +78,9 @@ unsigned int viewer_normalize(struct dsc$descriptor *out, const struct dsc$descr
 /* Can this (normalized) address be opened? V_OK, or the reason why not;
  * why gets a detail for the log. */
 int  viewer_check(const config *c, const struct dsc$descriptor *src, vsrc *v, struct dsc$descriptor *why);
-/* the message for the user (start page, error page): a constant */
-const struct dsc$descriptor *viewer_reason(int rc);
+/* the message for the user (start page, error page): the number of its
+ * text (uitext.h), to be shown in the page's language */
+unsigned viewer_reason(int rc);
 
 /* <ExternalUrl>/op/view.aspx?src=<src percent-encoded> (embed.aspx);
  * STR$ status */
@@ -87,7 +88,7 @@ unsigned int viewer_link(struct dsc$descriptor *out, const config *c, const stru
                          int embed);
 /* the <iframe> code for a web page, as text; the caller escapes it for
  * HTML when it shows it. STR$ status. */
-unsigned int viewer_embed_code(struct dsc$descriptor *out, const config *c, const struct dsc$descriptor *src,
+unsigned int viewer_embed_code(struct dsc$descriptor *out, const config *c, int lang, const struct dsc$descriptor *src,
                                const struct dsc$descriptor *title);
 
 /*

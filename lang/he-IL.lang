@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Hebrew (Israel) - עברית (ישראל)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = בקשה שגויה
+page.not_found.title = לא נמצא
+page.method.title = השיטה אינה מותרת
+page.method.text = שיטה זו אינה נתמכת.
+page.busy.title = השרת עסוק
+page.busy.text = פתוחים יותר מדי מסמכים. נסה שוב מאוחר יותר.
+page.nothing.text = אין דבר בכתובת זו.
+page.ref.html = הפניה עבור מנהל המערכת: <code>{1}</code>
+page.wait.title = רק רגע
+page.wait.text = השרת מכין כעת מסמכים אחרים. דף זה ינסה שוב מעצמו בעוד מספר שניות.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = לקריאה בלבד: {1}
+bar.edit = ערוך בדפדפן
+bar.edit.tip = פתח מסמך זה לעריכה
+bar.close = סגור
+bar.print = הדפס
+bar.print.tip = פתח את המסמך כקובץ PDF, כדי להדפיס או לשמור אותו
+bar.save = שמור
+bar.save.tip = שמור (Ctrl+S)
+bar.preparing = מכין את המסמך…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = עריכה אינה מופעלת בשרת זה
+bar.noedit.type = שרת זה אינו עורך סוג קובץ זה
+bar.noedit.write = ספריית המסמכים אינה מאפשרת לך לשנות קובץ זה
+bar.noedit.readonly = ספריית המסמכים מציינת שהקובץ מיועד לקריאה בלבד
+bar.noedit.web = ספריית המסמכים אינה מאפשרת לערוך אותו בדפדפן
+bar.noedit.locks = ספריית המסמכים אינה מציעה נעילות עבורו
+bar.noedit.update = ספריית המסמכים אינה מקבלת את שמירתו
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = כתובת זו נפתחת על-ידי מארח WOPI באמצעות POST של טופס המכיל את אסימון הגישה.
+wopi.large.title = הבקשה גדולה מדי
+wopi.large.text = גוף הבקשה גדול מדי.
+wopi.form.title = בקשה שאינה נתמכת
+wopi.form.text = הבקשה חייבת להיות POST של טופס HTML.
+wopi.src_bad = WOPISrc בתבנית שגויה או שצוין פעמיים.
+wopi.src_missing = WOPISrc חסר.
+wopi.token_missing = אסימון הגישה חסר.
+wopi.ttl_bad = access_token_ttl בתבנית שגויה.
+wopi.expired.title = תוקף הגישה פג
+wopi.expired.text = תוקף אסימון הגישה פג. טען מחדש את הדף בספריית המסמכים שלך.
+wopi.src_invalid = WOPISrc אינו כתובת חוקית.
+wopi.host.title = המארח אינו מותר
+wopi.host.text = שרת זה אינו מספק מסמכים עבור מארח זה.
+wopi.denied.title = הגישה נדחתה
+wopi.denied.text = ספריית המסמכים דחתה את הגישה למסמך זה.
+wopi.gone.text = המסמך כבר אינו קיים.
+wopi.unavailable.title = ספריית המסמכים אינה זמינה
+wopi.unavailable.text = לא ניתן היה להגיע לספריית המסמכים.
+wopi.host_error.title = שגיאה בספריית המסמכים
+wopi.host_status.text = ספריית המסמכים השיבה בשגיאה (HTTP {1}).
+wopi.host_answer.text = ספריית המסמכים שלחה תשובה ששרת זה אינו יכול להשתמש בה.
+wopi.type.title = סוג קובץ שאינו נתמך
+wopi.type.text = לא ניתן להציג סוג קובץ זה.
+wopi.restricted.title = מסמך מוגבל
+wopi.restricted.text = ספריית המסמכים אינה מאפשרת להדפיס, להעתיק או להוריד מסמך זה; מציג זה אינו יכול לאכוף זאת.
+wopi.too_big.title = המסמך גדול מדי
+wopi.too_big.text = המסמך גדול יותר ממה ששרת זה מקבל.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote אינו מופעל
+onenote.off.text = שרת זה אינו מציג מחברות OneNote ‏(EnableOneNote הוא 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = מסמכי Office בדפדפן האינטרנט
+start.off.lead = שרת זה מציג מסמכי Word,‏ Excel ו-PowerPoint עבור SharePoint Server,‏ Exchange Server ו-Skype for Business Server.
+start.off.note = פתיחת מסמכים לפי הכתובת שלהם כבויה בשרת זה.
+start.heading = פתיחת מסמכים בדפדפן אינטרנט
+start.lead = צור קישור שמציג מסמך Word,‏ Excel או PowerPoint בכל דפדפן אינטרנט. אין צורך להתקין דבר כדי לקרוא אותו.
+start.address.label = כתובת המסמך (http,‏ https או \\server\share\file)
+start.create = צור קישור
+start.result.link.heading = פתיחת המסמך בדפדפן
+start.result.link.label = קישור
+start.result.test = בדוק קישור זה
+start.result.code.heading = הטמעת המסמך בדף אינטרנט
+start.result.code.label = קוד הטמעה
+start.copy = העתק ללוח
+start.manual.heading = כתיבת קישורים בעצמך
+start.manual.intro.html = הכנס את כתובת המסמך, בקידוד URL, לפרמטר <code>src</code>. עבור מסמך בכתובת <code>{1}</code>:
+start.types.heading = סוגי קבצים
+start.note = מסמך חייב להיות קריא ללא כניסה, ממיקום שמנהל המערכת של שרת זה התיר.
+start.footer.rendered = המסמכים מעובדים באמצעות LibreOffice
+start.footer.discovery = גילוי WOPI
+js.copied = הועתק
+viewer.off = פתיחת מסמכים לפי הכתובת שלהם כבויה בשרת זה.
+viewer.scheme = שרת זה פותח מסמכים רק מכתובות https.
+viewer.host = שרת זה אינו פותח מסמכים ממיקום זה.
+viewer.type = לא ניתן להציג סוג קובץ זה. ניתן להציג קובצי Word,‏ Excel,‏ PowerPoint,‏ OpenDocument ו-PDF.
+viewer.syntax = זו אינה כתובת שמישה. הזן כתובת http או https של מסמך, או נתיב לשיתוף קבצים כגון \\server\share\folder\report.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = זהו מסמך מוטבע, המוצג על-ידי {1}.
+viewer.unavailable.title = לא זמין
+viewer.src_bad = הכתובת (src) בתבנית שגויה או שצוינה פעמיים.
+viewer.src_missing = כתובת המסמך (src) חסרה.
+viewer.location.title = המיקום אינו מותר
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = לא ניתן היה לטעון את המסמך מספריית המסמכים.
+doc.fetch.notfound = המסמך לא נמצא בכתובת שלו.
+doc.fetch.denied = שרת זה אינו מורשה לקרוא את המסמך. מסמכים שנפתחים לפי הכתובת שלהם חייבים להיות קריאים ללא כניסה.
+doc.fetch.toobig = המסמך גדול יותר ממה ששרת זה מקבל.
+doc.fetch.redirect = הכתובת מפנה למיקום אחר. השתמש בכתובת הסופית של המסמך.
+doc.fetch.failed = לא ניתן היה לטעון את המסמך מהכתובת שלו.
+one.prepare = לא ניתן היה להכין את המחברת.
+one.list = ספריית המסמכים לא הצליחה להציג את המקטעים של המחברת.
+one.none = למחברת זו אין מקטעים שניתן להציג.
+one.failed = לא ניתן היה להציג אף מקטע של מחברת זו.
+one.section_bad = לא ניתן היה להציג מקטע זה.
+one.sections_more = מקטעים שאינם מוצגים: {1} (מחברת מציגה 64 לכל היותר).
+one.untitled = דף ללא כותרת
+one.ink = דף זה מכיל דיו, שאינו מוצג כאן.
+one.empty = אין דפים במקטע זה.
+one.more = דפים שאינם מוצגים: {1} (מקטע מציג 2000 לכל היותר).
+doc.prepare = לא ניתן היה להכין את המסמך.
+doc.notpdf = הקובץ אינו מסמך PDF.
+doc.magic = תוכן הקובץ אינו תואם לסוג שלו.
+doc.timeout = הכנת המסמך נמשכה זמן רב מדי.
+doc.failed = לא ניתן היה להציג את המסמך. ייתכן שהוא פגום או מוגן באמצעות סיסמה.
+doc.ended.title = ההפעלה הסתיימה
+doc.ended.text = תוקף תצוגה זו פג. טען מחדש את הדף בספריית המסמכים שלך.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = שינויים שלא נשמרו
+js.saved_all = כל השינויים נשמרו
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = לפני {1} שנ'
+js.ago_minutes = לפני {1} דק'
+js.read_expired = תוקף תצוגה זו פג. טען מחדש את הדף בספריית המסמכים שלך כדי לקרוא את המסמך.
+js.session_ended = הפעלת עריכה זו הסתיימה: תוקפה פג או שהיא נסגרה.
+js.maybe_unsaved = ייתכן שהשינויים האחרונים לא נשמרו.
+js.close_reopen = סגור חלון זה ופתח שוב את המסמך כדי להמשיך.
+js.stopped_host = העריכה נעצרה: מישהו אחר שינה או נעל את המסמך בספרייה שלו.
+js.stopped_failed = העריכה נעצרה מאחר שעורך המסמכים בשרת נכשל.
+js.lost_all = השינויים שבוצעו מאז פתיחת המסמך לא נשמרו.
+js.lost_since = השינויים שבוצעו לאחר השמירה האחרונה ({1}) אבדו.
+js.saved = נשמר
+js.not_saved = לא נשמר
+js.not_saved_why = לא נשמר: {1}
+js.unsaved_write = לא ניתן היה לכתוב את המסמך בתבנית שלו
+js.unsaved_conflict = מישהו אחר נעל את המסמך בספרייה שלו
+js.unsaved_size = המסמך גדול מדי עבור הספרייה שלו
+js.unsaved_denied = הספרייה כבר אינה מקבלת ממך שינויים - ייתכן שתוקף הכניסה שלך פג
+js.unsaved_host = ספריית המסמכים לא השיבה
+js.saving = שומר…
+js.paste_cut = הטקסט היה ארוך מדי: תחילתו הודבקה
+js.press_cut = הקש {1} כדי לגזור
+js.press_cut_again = הקש {1} שוב כדי לגזור
+js.press_copy = הקש {1} כדי להעתיק
+js.press_copy_again = הקש {1} שוב כדי להעתיק
+js.press_paste = הקש {1} כדי להדביק
+js.no_highlight = ללא סימון
+js.no_fill = ללא מילוי
+js.automatic = אוטומטי
+js.color = צבע {1}
+js.fx_too_long = התוכן ארוך מדי עבור שורת הנוסחאות
+js.fx_cell_only = ניתן לשנות תוכן זה רק בתא
+js.name_box = הקלד תא כגון B7, או טווח כגון A1:C4
+js.merge_content = תאים ממוזגים רק כאשר לאף תא מלבד הראשון אין תוכן
+js.sheet_not_added = לא ניתן היה להוסיף גליון - האם חוברת העבודה מוגנת?
+js.sheet_name = שם הגליון
+js.sheet_name_rule = שם גליון מכיל 1 עד 31 תווים, אף אחד מהתווים [ ] : * ? / \, וללא גרש בתחילתו או בסופו
+js.sheet_delete_ask = למחוק את הגליון "{1}" ואת כל מה שבו? ביטול מחזיר אותו.
+js.delete = מחק
+js.cancel = ביטול
+js.sheet_insert = הוסף גליון
+js.rename = שנה שם
+js.page_of = עמוד {1} מתוך {2}
+js.open_locked = מישהו אחר עורך את המסמך ביישום אחר. ניתן יהיה לערוך אותו כאן לאחר שיסגור אותו.
+js.open_here = המסמך כבר נערך בדפדפן, לאחר שנפתח ממקום אחר: דרך כתובת אחרת של הספרייה שלו או בשרת אחר. פתח אותו באותה דרך שבה פתחו אותו האחרים כדי לעבוד עליו יחד.
+js.open_refused = ספריית המסמכים לא אפשרה לנעול את המסמך לעריכה.
+js.open_full = פתוחים כעת יותר מדי מסמכים לעריכה בשרת. נסה שוב מאוחר יותר.
+js.open_farm = המסמך פתוח לעריכה בשרת אחר של החווה.
+js.open_sheets = לחוברת עבודה זו יש יותר גליונות ממה שניתן לערוך בדפדפן (256). סגור חלון זה כדי להציג אותה, או ערוך אותה ב-Excel.
+js.open_kind = הקובץ אינו מה ששמו מציין, ולא ניתן לערוך אותו בדפדפן.
+js.open_draw = שרת זה אינו יכול כעת להציג חוברות עבודה בעורך הדפדפן. סגור חלון זה כדי להציג את חוברת העבודה. יומן השרת מציין עבור מנהל המערכת את הסיבה.
+js.open_failed = לא ניתן היה לפתוח את המסמך לעריכה.
+js.show_ended = המצגת כבר אינה מוצגת כאן: תוקף תצוגה זו פג או שהיא נסגרה. פתח אותה שוב מהפגישה.
+js.show_expired = תוקף תצוגה זו פג. טען מחדש את הדף בספריית המסמכים שלך כדי לראות את המצגת.
+js.following = עוקב אחר המציג
+js.presentation = מצגת
+js.slide_n = שקופית {1}
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = פקודות
+ed.save_ctrl_s = שמור (Ctrl+S)
+ed.undo = בטל
+ed.undo_ctrl_z = בטל (Ctrl+Z)
+ed.redo_ctrl_y = בצע שוב (Ctrl+Y)
+ed.redo = בצע שוב
+ed.clipboard = לוח
+ed.paste_ctrl_v = הדבק (Ctrl+V)
+ed.paste = הדבק
+ed.cut_ctrl_x = גזור (Ctrl+X)
+ed.cut = גזור
+ed.copy_ctrl_c = העתק (Ctrl+C)
+ed.copy = העתק
+ed.font = גופן
+ed.font_size = גודל גופן
+ed.bold_ctrl_b = מודגש (Ctrl+B)
+ed.bold = מודגש
+ed.italic_ctrl_i = נטוי (Ctrl+I)
+ed.italic = נטוי
+ed.underline_ctrl_u = קו תחתון (Ctrl+U)
+ed.underline = קו תחתון
+ed.strikethrough = קו חוצה
+ed.subscript = כתב תחתי
+ed.superscript = כתב עילי
+ed.font_color = צבע גופן
+ed.more_font_colors = צבעי גופן נוספים
+ed.highlight = סימון
+ed.more_highlight_colors = צבעי סימון נוספים
+ed.clear_formatting = נקה עיצוב
+ed.paragraph = פיסקה
+ed.bullets = תבליטים
+ed.numbering = מספור
+ed.decrease_indent = הקטן כניסה
+ed.increase_indent = הגדל כניסה
+ed.align_left = יישר לשמאל
+ed.center = מרכז
+ed.align_right = יישר לימין
+ed.justify = יישר לשני הצדדים
+ed.styles = סגנונות
+ed.paragraph_style = סגנון פיסקה
+ed.show_all_commands = הצג את כל הפקודות
+ed.zoom = מרחק מתצוגה
+ed.zoom_out = הקטן תצוגה
+ed.zoom_in = הגדל תצוגה
+ed.zoom_100_doc = הצג את המסמך ב-100%
+ed.page_width_tip = התאם את רוחב העמוד לחלון
+ed.document_text = טקסט המסמך
+ed.zoom_toggle_tip = עבור בין רוחב החלון לבין 100%
+ed.file = קובץ
+ed.home = בית
+ed.view = תצוגה
+ed.save = שמור
+ed.page_width = רוחב עמוד
+ed.opening_the_document = פותח את המסמך…
+ed.fill_color = צבע מילוי
+ed.more_fill_colors = צבעי מילוי נוספים
+ed.alignment = יישור
+ed.top_align = יישר למעלה
+ed.middle_align = יישר לאמצע
+ed.bottom_align = יישר למטה
+ed.wrap_text = גלישת טקסט
+ed.merge_and_center = מזג ומרכז
+ed.number = מספר
+ed.general_number_format = תבנית מספר כללי
+ed.currency = מטבע
+ed.percentage = אחוז
+ed.date = תאריך
+ed.increase_decimals = הוסף מקומות עשרוניים
+ed.decrease_decimals = הפחת מקומות עשרוניים
+ed.cells = תאים
+ed.insert_rows_above = הוסף שורות מעל
+ed.insert_columns_to_the_left = הוסף עמודות משמאל
+ed.delete_rows = מחק שורות
+ed.delete_columns = מחק עמודות
+ed.editing = עריכה
+ed.autosum = סכום אוטומטי
+ed.sort_a_to_z = מיין מ-A עד Z
+ed.sort_z_to_a = מיין מ-Z עד A
+ed.zoom_100_sheet = הצג את הגליון ב-100%
+ed.name_box = תיבת שם: התא, או תא שאליו יש לעבור
+ed.name_box_tip = התא - הקלד תא, כגון B7, והקש Enter כדי לעבור אליו
+ed.formula_bar = שורת נוסחאות: תוכן התא
+ed.formula_bar_tip = תוכן התא - שנה אותו והקש Enter
+ed.select_all_cells = בחר את כל התאים
+ed.cell_content = תוכן התא
+ed.sheets = גליונות
+ed.new_sheet = גליון חדש
+ed.opening_the_workbook = פותח את חוברת העבודה…
+ed.print_doc_tip = פתח את המסמך כקובץ PDF, כדי להדפיס או לשמור אותו (Ctrl+P)
+ed.copy_text_tip = העתק את הטקסט שנבחר (Ctrl+C)
+ed.select_all_text_tip = בחר את כל הטקסט (Ctrl+A)
+ed.print = הדפס
+ed.document = מסמך
+ed.select_all = בחר הכל
+ed.print_book_tip = פתח את חוברת העבודה כקובץ PDF, כדי להדפיס או לשמור אותה (Ctrl+P)
+ed.copy_cells_tip = העתק את התאים שנבחרו (Ctrl+C)
+ed.select_all_cells_tip = בחר את כל התאים (Ctrl+A)
+ed.cell_content_read = תוכן התא
+ed.sheet = גליון
+ed.slides = שקופיות
+ed.slide = שקופית
+ed.previous_slide_tip = השקופית הקודמת (חץ שמאלה, Page Up)
+ed.previous_slide = השקופית הקודמת
+ed.next_slide_tip = השקופית הבאה (חץ ימינה, Page Down, מקש רווח)
+ed.next_slide = השקופית הבאה
+ed.slide_show_tip = הצג את השקופיות במסך מלא, החל משקופית זו (Shift+F5). Esc מסיים את הצגת השקופיות.
+ed.opening_the_presentation = פותח את המצגת…
+ed.slide_show = הצגת שקופיות

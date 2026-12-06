@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Latvian (Latvia) - latviešu (Latvija)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = Nederīgs pieprasījums
+page.not_found.title = Nav atrasts
+page.method.title = Metode nav atļauta
+page.method.text = Šī metode netiek atbalstīta.
+page.busy.title = Serveris ir aizņemts
+page.busy.text = Ir atvērts pārāk daudz dokumentu. Lūdzu, mēģiniet vēlreiz vēlāk.
+page.nothing.text = Šajā adresē nekā nav.
+page.ref.html = Atsauce administratoram: <code>{1}</code>
+page.wait.title = Mirklīti
+page.wait.text = Serveris pašlaik sagatavo citus dokumentus. Šī lapa pēc dažām sekundēm pati mēģinās vēlreiz.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = Tikai lasāms: {1}
+bar.edit = Rediģēt pārlūkprogrammā
+bar.edit.tip = Atvērt šo dokumentu rediģēšanai
+bar.close = Aizvērt
+bar.print = Drukāt
+bar.print.tip = Atvērt dokumentu kā PDF failu, lai to izdrukātu vai saglabātu
+bar.save = Saglabāt
+bar.save.tip = Saglabāt (Ctrl+S)
+bar.preparing = Notiek dokumenta sagatavošana…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = rediģēšana šajā serverī nav iespējota
+bar.noedit.type = šis serveris nerediģē šī tipa failus
+bar.noedit.write = dokumentu bibliotēka neļauj jums mainīt šo failu
+bar.noedit.readonly = dokumentu bibliotēka norāda, ka fails ir tikai lasāms
+bar.noedit.web = dokumentu bibliotēka neļauj to rediģēt pārlūkprogrammā
+bar.noedit.locks = dokumentu bibliotēka nepiedāvā tam bloķēšanu
+bar.noedit.update = dokumentu bibliotēka nepieņem tā saglabāšanu
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = Šo adresi atver WOPI resursdators ar veidlapas POST pieprasījumu, kas satur piekļuves marķieri.
+wopi.large.title = Pieprasījums ir pārāk liels
+wopi.large.text = Pieprasījuma pamatteksts ir pārāk liels.
+wopi.form.title = Neatbalstīts pieprasījums
+wopi.form.text = Pieprasījumam jābūt HTML veidlapas POST pieprasījumam.
+wopi.src_bad = WOPISrc ir nepareizi formatēts vai norādīts divreiz.
+wopi.src_missing = Trūkst WOPISrc.
+wopi.token_missing = Trūkst piekļuves marķiera.
+wopi.ttl_bad = access_token_ttl ir nepareizi formatēts.
+wopi.expired.title = Piekļuves derīgums ir beidzies
+wopi.expired.text = Piekļuves marķiera derīgums ir beidzies. Atkārtoti ielādējiet lapu dokumentu bibliotēkā.
+wopi.src_invalid = WOPISrc nav derīga adrese.
+wopi.host.title = Resursdators nav atļauts
+wopi.host.text = Šis serveris nenodrošina dokumentus šim resursdatoram.
+wopi.denied.title = Piekļuve liegta
+wopi.denied.text = Dokumentu bibliotēka liedza piekļuvi šim dokumentam.
+wopi.gone.text = Dokuments vairs nepastāv.
+wopi.unavailable.title = Dokumentu bibliotēka nav pieejama
+wopi.unavailable.text = Nevarēja sazināties ar dokumentu bibliotēku.
+wopi.host_error.title = Dokumentu bibliotēkas kļūda
+wopi.host_status.text = Dokumentu bibliotēka atbildēja ar kļūdu (HTTP {1}).
+wopi.host_answer.text = Dokumentu bibliotēka nosūtīja atbildi, ko šis serveris nevar izmantot.
+wopi.type.title = Neatbalstīts faila tips
+wopi.type.text = Šī tipa failu nevar parādīt.
+wopi.restricted.title = Ierobežots dokuments
+wopi.restricted.text = Dokumentu bibliotēka neļauj drukāt, kopēt vai lejupielādēt šo dokumentu; šis skatītājs to nevar nodrošināt.
+wopi.too_big.title = Dokuments ir pārāk liels
+wopi.too_big.text = Dokuments ir lielāks, nekā šis serveris pieņem.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote nav iespējots
+onenote.off.text = Šis serveris nerāda OneNote piezīmju grāmatiņas (EnableOneNote ir 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Office dokumenti tīmekļa pārlūkprogrammā
+start.off.lead = Šis serveris rāda Word, Excel un PowerPoint dokumentus serveriem SharePoint Server, Exchange Server un Skype for Business Server.
+start.off.note = Dokumentu atvēršana pēc to adreses šajā serverī ir izslēgta.
+start.heading = Dokumentu atvēršana tīmekļa pārlūkprogrammā
+start.lead = Izveidojiet saiti, kas parāda Word, Excel vai PowerPoint dokumentu jebkurā tīmekļa pārlūkprogrammā. Lai to lasītu, nekas nav jāinstalē.
+start.address.label = Dokumenta adrese (http, https vai \\serveris\koplietojums\fails)
+start.create = Izveidot saiti
+start.result.link.heading = Dokumenta atvēršana pārlūkprogrammā
+start.result.link.label = Saite
+start.result.test = Pārbaudīt šo saiti
+start.result.code.heading = Dokumenta iegulšana tīmekļa lapā
+start.result.code.label = Iegulšanas kods
+start.copy = Kopēt starpliktuvē
+start.manual.heading = Saišu rakstīšana pašam
+start.manual.intro.html = Ievietojiet dokumenta adresi, kodētu URL formātā, parametrā <code>src</code>. Dokumentam adresē <code>{1}</code>:
+start.types.heading = Failu tipi
+start.note = Dokumentam jābūt lasāmam bez pierakstīšanās no atrašanās vietas, ko atļāvis šī servera administrators.
+start.footer.rendered = dokumenti tiek renderēti ar LibreOffice
+start.footer.discovery = WOPI noteikšana
+js.copied = Nokopēts
+viewer.off = Dokumentu atvēršana pēc to adreses šajā serverī ir izslēgta.
+viewer.scheme = Šis serveris atver dokumentus tikai no https adresēm.
+viewer.host = Šis serveris neatver dokumentus no šīs atrašanās vietas.
+viewer.type = Šī tipa failu nevar parādīt. Word, Excel, PowerPoint, OpenDocument un PDF failus var.
+viewer.syntax = Šī nav izmantojama adrese. Ievadiet dokumenta http vai https adresi vai failu koplietojuma ceļu, piemēram, \\serveris\koplietojums\mape\atskaite.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = Šis ir iegults dokuments, ko parāda {1}.
+viewer.unavailable.title = Nav pieejams
+viewer.src_bad = Adrese (src) ir nepareizi formatēta vai norādīta divreiz.
+viewer.src_missing = Trūkst dokumenta adreses (src).
+viewer.location.title = Atrašanās vieta nav atļauta
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = Dokumentu nevarēja ielādēt no dokumentu bibliotēkas.
+doc.fetch.notfound = Dokuments netika atrasts savā adresē.
+doc.fetch.denied = Šim serverim nav atļauts lasīt dokumentu. Pēc adreses atvērtiem dokumentiem jābūt lasāmiem bez pierakstīšanās.
+doc.fetch.toobig = Dokuments ir lielāks, nekā šis serveris pieņem.
+doc.fetch.redirect = Adrese novirza uz citu atrašanās vietu. Izmantojiet dokumenta galīgo adresi.
+doc.fetch.failed = Dokumentu nevarēja ielādēt no tā adreses.
+one.prepare = Piezīmju grāmatiņu nevarēja sagatavot.
+one.list = Dokumentu bibliotēka nevarēja uzskaitīt piezīmju grāmatiņas sadaļas.
+one.none = Šajā piezīmju grāmatiņā nav sadaļu, ko varētu parādīt.
+one.failed = Nevarēja parādīt nevienu šīs piezīmju grāmatiņas sadaļu.
+one.section_bad = Šo sadaļu nevarēja parādīt.
+one.sections_more = Neparādītās sadaļas: {1} (piezīmju grāmatiņa parāda ne vairāk kā 64).
+one.untitled = Lapa bez nosaukuma
+one.ink = Šajā lapā ir rokraksts, kas šeit netiek rādīts.
+one.empty = Šajā sadaļā nav lapu.
+one.more = Neparādītās lapas: {1} (sadaļa parāda ne vairāk kā 2000).
+doc.prepare = Dokumentu nevarēja sagatavot.
+doc.notpdf = Fails nav PDF dokuments.
+doc.magic = Faila saturs neatbilst tā tipam.
+doc.timeout = Dokumenta sagatavošana aizņēma pārāk ilgu laiku.
+doc.failed = Dokumentu nevarēja parādīt. Tas var būt bojāts vai aizsargāts ar paroli.
+doc.ended.title = Sesija ir beigusies
+doc.ended.text = Šī skata derīgums ir beidzies. Atkārtoti ielādējiet lapu dokumentu bibliotēkā.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = Nesaglabātas izmaiņas
+js.saved_all = Visas izmaiņas ir saglabātas
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = pirms {1} s
+js.ago_minutes = pirms {1} min
+js.read_expired = Šī skata derīgums ir beidzies. Atkārtoti ielādējiet lapu dokumentu bibliotēkā, lai lasītu dokumentu.
+js.session_ended = Šī rediģēšanas sesija ir beigusies: tās derīgums beidzās vai tā tika aizvērta.
+js.maybe_unsaved = Pēdējās izmaiņas, iespējams, netika saglabātas.
+js.close_reopen = Aizveriet šo logu un vēlreiz atveriet dokumentu, lai turpinātu.
+js.stopped_host = Rediģēšana ir apturēta: kāds cits mainīja vai bloķēja dokumentu tā bibliotēkā.
+js.stopped_failed = Rediģēšana ir apturēta, jo servera dokumentu redaktorā radās kļūme.
+js.lost_all = Izmaiņas, kas veiktas kopš dokumenta atvēršanas, netika saglabātas.
+js.lost_since = Izmaiņas, kas veiktas pēc pēdējās saglabāšanas ({1}), ir zaudētas.
+js.saved = Saglabāts
+js.not_saved = Nav saglabāts
+js.not_saved_why = Nav saglabāts: {1}
+js.unsaved_write = dokumentu nevarēja ierakstīt tā formātā
+js.unsaved_conflict = kāds cits bloķēja dokumentu tā bibliotēkā
+js.unsaved_size = dokuments ir pārāk liels savai bibliotēkai
+js.unsaved_denied = bibliotēka vairs nepieņem jūsu izmaiņas - iespējams, jūsu pierakstīšanās derīgums ir beidzies
+js.unsaved_host = dokumentu bibliotēka neatbildēja
+js.saving = Notiek saglabāšana…
+js.paste_cut = Teksts bija pārāk garš: tika ielīmēts tā sākums
+js.press_cut = Nospiediet {1}, lai izgrieztu
+js.press_cut_again = Vēlreiz nospiediet {1}, lai izgrieztu
+js.press_copy = Nospiediet {1}, lai kopētu
+js.press_copy_again = Vēlreiz nospiediet {1}, lai kopētu
+js.press_paste = Nospiediet {1}, lai ielīmētu
+js.no_highlight = Bez iezīmēšanas
+js.no_fill = Bez aizpildījuma
+js.automatic = Automātiski
+js.color = Krāsa {1}
+js.fx_too_long = Saturs ir pārāk garš formulu joslai
+js.fx_cell_only = Šo saturu var mainīt tikai šūnā
+js.name_box = Ierakstiet šūnu, piemēram, B7, vai diapazonu, piemēram, A1:C4
+js.merge_content = Šūnas tiek sapludinātas tikai tad, ja nevienā šūnā, izņemot pirmo, nav satura
+js.sheet_not_added = Nevarēja pievienot lapu - vai darbgrāmata ir aizsargāta?
+js.sheet_name = Lapas nosaukums
+js.sheet_name_rule = Lapas nosaukumā ir no 1 līdz 31 rakstzīmei, neviena no [ ] : * ? / \, un sākumā vai beigās nav apostrofa
+js.sheet_delete_ask = Vai dzēst lapu “{1}” un visu, kas tajā ir? Atsaukt to atjaunos.
+js.delete = Dzēst
+js.cancel = Atcelt
+js.sheet_insert = Ievietot lapu
+js.rename = Pārdēvēt
+js.page_of = {1}. lappuse no {2}
+js.open_locked = Dokumentu rediģē kāds cits citā lietojumprogrammā. To varēs rediģēt šeit, kad šī persona to būs aizvērusi.
+js.open_here = Dokuments jau tiek rediģēts pārlūkprogrammā, atvērts no citas vietas: caur citu tā bibliotēkas adresi vai citā serverī. Atveriet to tāpat kā citi, lai strādātu pie tā kopā.
+js.open_refused = Dokumentu bibliotēka neļāva bloķēt dokumentu rediģēšanai.
+js.open_full = Serverī pašlaik rediģēšanai ir atvērts pārāk daudz dokumentu. Lūdzu, mēģiniet vēlreiz vēlāk.
+js.open_farm = Dokuments ir atvērts rediģēšanai citā fermas serverī.
+js.open_sheets = Šajā darbgrāmatā ir vairāk lapu, nekā var rediģēt pārlūkprogrammā (256). Aizveriet šo logu, lai to skatītu, vai rediģējiet to programmā Excel.
+js.open_kind = Fails nav tas, ko norāda tā nosaukums, un to nevar rediģēt pārlūkprogrammā.
+js.open_draw = Šis serveris pašlaik nevar parādīt darbgrāmatas pārlūkprogrammas redaktorā. Aizveriet šo logu, lai skatītu darbgrāmatu. Servera žurnāls norāda administratoram iemeslu.
+js.open_failed = Dokumentu nevarēja atvērt rediģēšanai.
+js.show_ended = Prezentācija šeit vairs netiek rādīta: šī skata derīgums beidzās vai tas tika aizvērts. Atveriet to vēlreiz no sapulces.
+js.show_expired = Šī skata derīgums ir beidzies. Atkārtoti ielādējiet lapu dokumentu bibliotēkā, lai redzētu prezentāciju.
+js.following = Sekošana prezentētājam
+js.presentation = Prezentācija
+js.slide_n = {1}. slaids
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = Komandas
+ed.save_ctrl_s = Saglabāt (Ctrl+S)
+ed.undo = Atsaukt
+ed.undo_ctrl_z = Atsaukt (Ctrl+Z)
+ed.redo_ctrl_y = Atcelt atsaukšanu (Ctrl+Y)
+ed.redo = Atcelt atsaukšanu
+ed.clipboard = Starpliktuve
+ed.paste_ctrl_v = Ielīmēt (Ctrl+V)
+ed.paste = Ielīmēt
+ed.cut_ctrl_x = Izgriezt (Ctrl+X)
+ed.cut = Izgriezt
+ed.copy_ctrl_c = Kopēt (Ctrl+C)
+ed.copy = Kopēt
+ed.font = Fonts
+ed.font_size = Fonta lielums
+ed.bold_ctrl_b = Treknraksts (Ctrl+B)
+ed.bold = Treknraksts
+ed.italic_ctrl_i = Slīpraksts (Ctrl+I)
+ed.italic = Slīpraksts
+ed.underline_ctrl_u = Pasvītrojums (Ctrl+U)
+ed.underline = Pasvītrojums
+ed.strikethrough = Pārsvītrojums
+ed.subscript = Apakšraksts
+ed.superscript = Augšraksts
+ed.font_color = Fonta krāsa
+ed.more_font_colors = Citas fonta krāsas
+ed.highlight = Iezīmēšana
+ed.more_highlight_colors = Citas iezīmēšanas krāsas
+ed.clear_formatting = Notīrīt formatējumu
+ed.paragraph = Rindkopa
+ed.bullets = Aizzīmes
+ed.numbering = Numerācija
+ed.decrease_indent = Samazināt atkāpi
+ed.increase_indent = Palielināt atkāpi
+ed.align_left = Līdzināt pa kreisi
+ed.center = Centrēt
+ed.align_right = Līdzināt pa labi
+ed.justify = Taisnot
+ed.styles = Stili
+ed.paragraph_style = Rindkopas stils
+ed.show_all_commands = Rādīt visas komandas
+ed.zoom = Tālummaiņa
+ed.zoom_out = Tālināt
+ed.zoom_in = Tuvināt
+ed.zoom_100_doc = Rādīt dokumentu 100% mērogā
+ed.page_width_tip = Pielāgot lappuses platumu logam
+ed.document_text = Dokumenta teksts
+ed.zoom_toggle_tip = Pārslēgt starp loga platumu un 100%
+ed.file = Fails
+ed.home = Sākums
+ed.view = Skats
+ed.save = Saglabāt
+ed.page_width = Lappuses platums
+ed.opening_the_document = Notiek dokumenta atvēršana…
+ed.fill_color = Aizpildījuma krāsa
+ed.more_fill_colors = Citas aizpildījuma krāsas
+ed.alignment = Līdzinājums
+ed.top_align = Līdzināt augšā
+ed.middle_align = Līdzināt pa vidu
+ed.bottom_align = Līdzināt apakšā
+ed.wrap_text = Aplauzt tekstu
+ed.merge_and_center = Sapludināt un centrēt
+ed.number = Skaitlis
+ed.general_number_format = Skaitļu formāts Vispārīgs
+ed.currency = Valūta
+ed.percentage = Procenti
+ed.date = Datums
+ed.increase_decimals = Palielināt decimāldaļu skaitu
+ed.decrease_decimals = Samazināt decimāldaļu skaitu
+ed.cells = Šūnas
+ed.insert_rows_above = Ievietot rindas virs
+ed.insert_columns_to_the_left = Ievietot kolonnas pa kreisi
+ed.delete_rows = Dzēst rindas
+ed.delete_columns = Dzēst kolonnas
+ed.editing = Rediģēšana
+ed.autosum = Automātiskā summa
+ed.sort_a_to_z = Kārtot no A līdz Z
+ed.sort_z_to_a = Kārtot no Z līdz A
+ed.zoom_100_sheet = Rādīt lapu 100% mērogā
+ed.name_box = Nosaukumu lodziņš: šūna vai šūna, uz kuru pāriet
+ed.name_box_tip = Šūna - ierakstiet to, piemēram, B7, un nospiediet taustiņu Enter, lai uz to pārietu
+ed.formula_bar = Formulu josla: šūnas saturs
+ed.formula_bar_tip = Šūnas saturs - mainiet to un nospiediet taustiņu Enter
+ed.select_all_cells = Atlasīt visas šūnas
+ed.cell_content = Šūnas saturs
+ed.sheets = Lapas
+ed.new_sheet = Jauna lapa
+ed.opening_the_workbook = Notiek darbgrāmatas atvēršana…
+ed.print_doc_tip = Atvērt dokumentu kā PDF failu, lai to izdrukātu vai saglabātu (Ctrl+P)
+ed.copy_text_tip = Kopēt atlasīto tekstu (Ctrl+C)
+ed.select_all_text_tip = Atlasīt visu tekstu (Ctrl+A)
+ed.print = Drukāt
+ed.document = Dokuments
+ed.select_all = Atlasīt visu
+ed.print_book_tip = Atvērt darbgrāmatu kā PDF failu, lai to izdrukātu vai saglabātu (Ctrl+P)
+ed.copy_cells_tip = Kopēt atlasītās šūnas (Ctrl+C)
+ed.select_all_cells_tip = Atlasīt visas šūnas (Ctrl+A)
+ed.cell_content_read = Šūnas saturs
+ed.sheet = Lapa
+ed.slides = Slaidi
+ed.slide = Slaids
+ed.previous_slide_tip = Iepriekšējais slaids (kreisā bultiņa, Page Up)
+ed.previous_slide = Iepriekšējais slaids
+ed.next_slide_tip = Nākamais slaids (labā bultiņa, Page Down, atstarpe)
+ed.next_slide = Nākamais slaids
+ed.slide_show_tip = Rādīt slaidus pilnekrāna režīmā, sākot ar šo (Shift+F5). Esc beidz slaidrādi.
+ed.opening_the_presentation = Notiek prezentācijas atvēršana…
+ed.slide_show = Slaidrāde

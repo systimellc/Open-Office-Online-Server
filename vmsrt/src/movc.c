@@ -49,14 +49,34 @@
 #include "vrt_int.h"
 
 /*
- * The copy itself. Direction is chosen by address: when the destination
- * starts inside the source, a forward copy would overwrite source bytes
- * before reading them, so the copy runs backwards from the end. In every
- * other case (destination before the source, or no overlap at all) a
- * forward copy reads each source byte before it can be overwritten.
- * Comparing addresses with uintptr_t avoids the undefined behaviour of
- * relational operators on pointers into different objects.
- */
+* Function: move_bytes
+*
+* Description: The copy itself. Direction is chosen by address: when the
+*              destination starts inside the source, a forward copy would
+*              overwrite source bytes before reading them, so the copy runs
+*              backwards from the end. In every other case (destination before
+*              the source, or no overlap at all) a forward copy reads each
+*              source byte before it can be overwritten. Comparing addresses
+*              with uintptr_t avoids the undefined behaviour of relational
+*              operators on pointers into different objects.
+*
+* Parameters:
+*
+*       Parameter  Datatype         const/volatile  Input/Output/Both
+*       d          unsigned char *  -               IN/OUT
+*       s          unsigned char *  const           IN
+*       n          size_t           -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void move_bytes(unsigned char *d, const unsigned char *s, size_t n)
 {
     uintptr_t du = (uintptr_t) d, su = (uintptr_t) s;
@@ -69,12 +89,59 @@ static void move_bytes(unsigned char *d, const unsigned char *s, size_t n)
     }
 }
 
+/*
+* Function: fill_bytes
+*
+* Description: Stores the byte c into the n bytes at d, one at a time.
+*
+* Parameters:
+*
+*       Parameter  Datatype         const/volatile  Input/Output/Both
+*       d          unsigned char *  -               OUT
+*       c          unsigned char    -               IN
+*       n          size_t           -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void fill_bytes(unsigned char *d, unsigned char c, size_t n)
 {
     size_t i;
     for (i = 0; i < n; i++) d[i] = c;
 }
 
+/*
+* Function: lib$movc3
+*
+* Description: MOVC3/MOVC5 (byte copy and copy-with-fill). Lengths are unsigned
+*              words, all arguments by reference; overlapping source and
+*              destination give the result of reading the whole source first,
+*              as the VAX instructions do.
+*
+* Parameters:
+*
+*       Parameter    Datatype          const/volatile  Input/Output/Both
+*       length       unsigned short *  const           IN
+*       source       void *            const           IN
+*       destination  void *            -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int lib$movc3(const unsigned short *length, const void *source,
                        void *destination)
 {
@@ -87,6 +154,33 @@ unsigned int lib$movc3(const unsigned short *length, const void *source,
     return SS$_NORMAL;
 }
 
+/*
+* Function: lib$movc5
+*
+* Description: LIB$MOVC5: copies min(srclen, dstlen) bytes of src to dst and
+*              fills the rest of dst with the byte fill; lengths are unsigned
+*              words, all arguments by reference, overlapping source and
+*              destination copied correctly.
+*
+* Parameters:
+*
+*       Parameter           Datatype          const/volatile  Input/Output/Both
+*       source_length       unsigned short *  const           IN
+*       source              void *            const           IN
+*       fill                char *            const           IN
+*       destination_length  unsigned short *  const           IN
+*       destination         void *            -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int lib$movc5(const unsigned short *source_length, const void *source,
                        const char *fill, const unsigned short *destination_length,
                        void *destination)
@@ -117,6 +211,29 @@ unsigned int lib$movc5(const unsigned short *source_length, const void *source,
  */
 #define CHUNK 65535u
 
+/*
+* Function: vrt$$move
+*
+* Description: Copies n bytes from s to d, correctly also when the two overlap
+*              - what VMSRT uses instead of memmove and memcpy.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       dst        void *    -               IN/OUT
+*       src        void *    const           IN
+*       n          size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void vrt$$move(void *dst, const void *src, size_t n)
 {
     unsigned char *d = (unsigned char *) dst;
@@ -141,6 +258,29 @@ void vrt$$move(void *dst, const void *src, size_t n)
     }
 }
 
+/*
+* Function: vrt$$fill
+*
+* Description: Stores the byte c into the n bytes at d - what VMSRT uses
+*              instead of memset.
+*
+* Parameters:
+*
+*       Parameter  Datatype       const/volatile  Input/Output/Both
+*       dst        void *         -               IN/OUT
+*       c          unsigned char  -               IN
+*       n          size_t         -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void vrt$$fill(void *dst, unsigned char c, size_t n)
 {
     static const unsigned short zero = 0;
@@ -154,7 +294,29 @@ void vrt$$fill(void *dst, unsigned char c, size_t n)
     }
 }
 
-/* memcmp semantics: <0, 0, >0 by the first differing byte, unsigned */
+/*
+* Function: vrt$$bcmp
+*
+* Description: memcmp semantics: <0, 0, >0 by the first differing byte,
+*              unsigned
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       a          void *    const           IN
+*       b          void *    const           IN
+*       n          size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int vrt$$bcmp(const void *a, const void *b, size_t n)
 {
     const unsigned char *p = (const unsigned char *) a, *q = (const unsigned char *) b;
@@ -164,7 +326,28 @@ int vrt$$bcmp(const void *a, const void *b, size_t n)
     return 0;
 }
 
-/* memchr semantics: first byte equal to (unsigned char) c, or NULL */
+/*
+* Function: vrt$$bfind
+*
+* Description: memchr semantics: first byte equal to (unsigned char) c, or NULL
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       s          void *    const           IN
+*       c          int       -               IN
+*       n          size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 const void *vrt$$bfind(const void *s, int c, size_t n)
 {
     const unsigned char *p = (const unsigned char *) s;
@@ -174,6 +357,28 @@ const void *vrt$$bfind(const void *s, int c, size_t n)
     return NULL;
 }
 
+/*
+* Function: vrt$$strlen
+*
+* Description: The length of the NUL-terminated string s - what VMSRT uses
+*              instead of strlen, for the few C strings it is given
+*              (environment variables, names).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       s          char *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 size_t vrt$$strlen(const char *s)
 {
     size_t n = 0;
@@ -181,6 +386,28 @@ size_t vrt$$strlen(const char *s)
     return n;
 }
 
+/*
+* Function: vrt$$streq
+*
+* Description: 1 if the NUL-terminated strings a and b are equal, else 0 - what
+*              VMSRT uses instead of strcmp(a, b) == 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       a          char *    const           IN
+*       b          char *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int vrt$$streq(const char *a, const char *b)
 {
     while (*a && *a == *b) {
@@ -190,8 +417,28 @@ int vrt$$streq(const char *a, const char *b)
     return *a == *b;
 }
 
-/* does s contain w anywhere (substring test, as strstr() was used for the
- * VRT_VM_CHECK=full,abort style option lists)                            */
+/*
+* Function: vrt$$contains
+*
+* Description: does s contain w anywhere (substring test, as strstr() was used
+*              for the VRT_VM_CHECK=full,abort style option lists)
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       s          char *    const           IN
+*       w          char *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int vrt$$contains(const char *s, const char *w)
 {
     size_t n = vrt$$strlen(w), m = vrt$$strlen(s), i;

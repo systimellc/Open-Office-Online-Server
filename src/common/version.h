@@ -21,11 +21,11 @@
 /*
  * version.h - product name and version
  *
- * The three version lines below are what a checkout carries: the developer
- * values. Everything that is built to be installed gets numbers of its own
- * in their place - <major>.<minor>.<build number> and the commit it was
- * made from - together with the same version and a new product code in the
- * setup project (installer/WopiServerSetup.vdproj):
+ * The four lines below are what a checkout carries: the developer values.
+ * Everything that is built to be installed gets numbers of its own in
+ * their place - <major>.<minor>.<build number>, the commit it was made
+ * from and a new product code, which the package (installer/wix) is built
+ * with:
  *   - a source archive has them already (tools/mkarchive.py: ten times the
  *     number of commits, below 20000),
  *   - the build pipeline writes them (tools/Set-BuildVersion.ps1, a
@@ -33,8 +33,8 @@
  *   - by hand, in a checkout or after changing a tree that was built
  *     before: the same script without arguments (one more than the tree
  *     has).
- * The setup project does not build from a tree with the developer values
- * (tools/Test-BuildStamp.ps1, its PreBuildEvent).
+ * The package is not built from a tree with the developer values
+ * (tools/Test-BuildStamp.ps1, run by installer/wix/WopiServerSetupWix.wixproj).
  *
  * Why every build needs numbers of its own: Windows Installer decides by
  * numbers, not by content, whether a package replaces what is installed.
@@ -68,17 +68,22 @@
  *     "FileVersion" value, and cannot be relied on to turn the one into
  *     the other). The unit test compares them.
  *
- * To change major or minor, edit the two lines here and "ProductVersion"
- * in the setup project; test/check_stamp.py fails if the two files
- * disagree. The script finds the three lines by their names: keep each a
- * single "#define NAME value" line.
+ * WOPI_PRODUCT_CODE is the ProductCode of the package: to Windows Installer
+ * every version is a product of its own, so every build has a new one. It
+ * is the code a deployment tool detects the installed build by. Upper-case
+ * hexadecimal in braces, as tools/Set-BuildVersion.ps1 writes it.
+ *
+ * To change major or minor, edit the two version lines here. The script
+ * finds the four lines by their names: keep each a single
+ * "#define NAME value" line.
  */
 #ifndef WOPI_VERSION_H
 #define WOPI_VERSION_H
 
-#define WOPI_VERSION_STR  "0.30.650"
-#define WOPI_VERSION_RC   0,30,650,0
-#define WOPI_BUILD_COMMIT "651dfb4795f8"
+#define WOPI_VERSION_STR  "0.50.692"
+#define WOPI_VERSION_RC   0,50,692,0
+#define WOPI_BUILD_COMMIT "b4cf2f2b28fc-local"
+#define WOPI_PRODUCT_CODE "{18C7C788-22D1-47F1-9ED5-D8E01C00F438}"
 
 /* the name users see: start page, embed code - and now also the service
  * (OpenOfficeOnlineServer), the registry key

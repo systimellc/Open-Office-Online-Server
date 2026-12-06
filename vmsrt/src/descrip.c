@@ -46,21 +46,108 @@ _Static_assert(sizeof(struct dsc$descriptor) == 16, "descriptor layout");
  */
 #define HDR(d) ((const struct dsc$descriptor_a *) (d))
 
+/*
+* Function: a0p
+*
+* Description: The address of the A0 field of an array descriptor (Block 2: the
+*              address of the element with all subscripts 0), which follows the
+*              fixed part of the descriptor (Block 1).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       d          void *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static char **a0p(const void *d)
 {
     return (char **) ((char *) d + sizeof(struct dsc$descriptor_a));
 }
 
+/*
+* Function: coefp
+*
+* Description: The address of the first multiplier of an array descriptor
+*              (Block 2, after A0). There are dsc$b_dimct of them.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       d          void *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int *coefp(const void *d)
 {
     return (int *) ((char *) d + sizeof(struct dsc$descriptor_a) + sizeof(char *));
 }
 
+/*
+* Function: boundp
+*
+* Description: The address of the bounds of an array descriptor (Block 3):
+*              directly after the dsc$b_dimct multipliers, so its place depends
+*              on the dimension count.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       d          void *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int *boundp(const void *d)
 {
     return coefp(d) + HDR(d)->dsc$b_dimct;
 }
 
+/*
+* Function: aflags
+*
+* Description: The flags byte (dsc$b_aflags) of an array descriptor, read with
+*              a byte copy: <descrip.h> declares it as a bit-field structure,
+*              whose layout C leaves to the compiler.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       d          void *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned char aflags(const void *d)
 {
     unsigned char b;
@@ -68,13 +155,55 @@ static unsigned char aflags(const void *d)
     return b;
 }
 
+/*
+* Function: set_aflags
+*
+* Description: Stores b as the flags byte (dsc$b_aflags) of an array
+*              descriptor, with a byte copy (see aflags).
+*
+* Parameters:
+*
+*       Parameter  Datatype       const/volatile  Input/Output/Both
+*       d          void *         -               IN/OUT
+*       b          unsigned char  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void set_aflags(void *d, unsigned char b)
 {
     vrt$$move(&((struct dsc$descriptor_a *) d)->dsc$b_aflags, &b, 1);
 }
 
-/* packed decimal: dsc$w_length counts digits; n digits and the sign
- * nibble take n/2 + 1 bytes (calling standard)                          */
+/*
+* Function: elem_bytes
+*
+* Description: The size of one element of the array described by d in bytes.
+*              For packed decimal dsc$w_length counts digits: n digits and the
+*              sign nibble take n/2 + 1 bytes (calling standard).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       d          void *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static size_t elem_bytes(const void *d)
 {
     if (HDR(d)->dsc$b_dtype == DSC$K_DTYPE_P)        /* packed decimal   */
@@ -83,10 +212,29 @@ static size_t elem_bytes(const void *d)
 }
 
 /*
- * Addresses are computed from the multipliers, so FL_COEFF is required.
- * Aligned bit strings (DTYPE_V) are refused: their elements are not byte
- * addressable, and every routine here works in bytes.
- */
+* Function: check
+*
+* Description: SS$_NORMAL if d is an array descriptor this module can work
+*              with: class A or NCA, 1 to DSC$K_MAX_DIMCT dimensions, with
+*              multipliers (FL_COEFF - addresses are computed from them) and
+*              not an aligned bit string (SS$_UNSUPPORTED); SS$_ACCVIO for
+*              NULL, SS$_BADPARAM otherwise.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       d          void *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int check(const void *d)
 {
     if (!d) return SS$_ACCVIO;
@@ -107,7 +255,30 @@ static unsigned int check(const void *d)
  * first. CLASS_NCA stores the byte strides directly. Strides are computed
  * in 64 bits so that the products cannot overflow an int.
  */
-/* byte stride of every dimension */
+/*
+* Function: strides
+*
+* Description: The byte stride of every dimension of the array described by d,
+*              into st: an NCA descriptor's multipliers as they are; for class
+*              A computed from the multipliers and the element size, in row or
+*              column order (DSC$M_FL_COLUMN).
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       d          void *     const           IN
+*       st         int64_t *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void strides(const void *d, int64_t *st)
 {
     int n = HDR(d)->dsc$b_dimct, k;
@@ -125,6 +296,36 @@ static void strides(const void *d, int64_t *st)
     }
 }
 
+/*
+* Function: vrt$array_init
+*
+* Description: Build an array descriptor (storage DSC$K_A_SIZE(dimct) bytes).
+*              class_code DSC$K_CLASS_A (multipliers) or DSC$K_CLASS_NCA
+*              (strides); column_major != 0 stores by columns (FORTRAN order).
+*
+* Parameters:
+*
+*       Parameter       Datatype      const/volatile  Input/Output/Both
+*       desc            void *        -               IN/OUT
+*       class_code      unsigned int  -               IN
+*       dtype           unsigned int  -               IN
+*       element_length  unsigned int  -               IN
+*       base            char *        -               IN/OUT
+*       dimct           unsigned int  -               IN
+*       lb              int *         const           IN
+*       ub              int *         const           IN
+*       column_major    int           -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$array_init(void *desc, unsigned int class_code,
                             unsigned int dtype, unsigned int element_length,
                             char *base, unsigned int dimct,
@@ -191,6 +392,33 @@ unsigned int vrt$array_init(void *desc, unsigned int class_code,
     return SS$_NORMAL;
 }
 
+/*
+* Function: vrt$array_bounds
+*
+* Description: The lower and upper bound of dimension dim (1-based) of the
+*              array described by desc, into lower_bound and upper_bound (each
+*              optional). SS$_NORMAL; SS$_BADPARAM for a dimension the
+*              descriptor does not have, SS$_UNSUPPORTED for a descriptor
+*              without bounds, or the status of the descriptor check.
+*
+* Parameters:
+*
+*       Parameter    Datatype      const/volatile  Input/Output/Both
+*       desc         void *        const           IN
+*       dim          unsigned int  -               IN
+*       lower_bound  int *         -               OUT
+*       upper_bound  int *         -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$array_bounds(const void *desc, unsigned int dim,
                               int *lower_bound, int *upper_bound)
 {
@@ -203,6 +431,31 @@ unsigned int vrt$array_bounds(const void *desc, unsigned int dim,
     return SS$_NORMAL;
 }
 
+/*
+* Function: vrt$array_count
+*
+* Description: The number of elements of the array described by desc (the
+*              product of the extents of its dimensions), into count.
+*              SS$_NORMAL; SS$_UNSUPPORTED for a descriptor without bounds,
+*              SS$_BADPARAM for an empty extent, or the status of the
+*              descriptor check.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       desc       void *      const           IN
+*       count      uint64_t *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$array_count(const void *desc, uint64_t *count)
 {
     unsigned int s = check(desc), k;
@@ -219,11 +472,30 @@ unsigned int vrt$array_count(const void *desc, uint64_t *count)
 }
 
 /*
- * The calling standard leaves subscript checking to the language; here
- * every subscript is checked whenever the descriptor carries bounds, so an
- * out-of-range subscript returns SS$_BADPARAM instead of an address outside
- * the array.
- */
+* Function: vrt$array_elem
+*
+* Description: The calling standard leaves subscript checking to the language;
+*              here every subscript is checked whenever the descriptor carries
+*              bounds, so an out-of-range subscript returns SS$_BADPARAM
+*              instead of an address outside the array.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       desc       void *    const           IN
+*       sub        int *     const           IN
+*       addr       char **   -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$array_elem(const void *desc, const int *sub, char **addr)
 {
     unsigned int s = check(desc), k, n;
@@ -247,7 +519,29 @@ unsigned int vrt$array_elem(const void *desc, const int *sub, char **addr)
  * is what vrt$array_copy() needs to pair elements between differently
  * laid-out arrays.
  */
-/* odometer over all subscripts, first dimension varies slowest       */
+/*
+* Function: vrt$array_iterate
+*
+* Description: odometer over all subscripts, first dimension varies slowest
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       desc       void *        const           IN
+*       cb         vrt$array_cb  -               IN
+*       arg        void *        -               IN/OUT
+*
+* Side effects: Calls cb, which the caller passed: what that does is the
+*               caller's.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$array_iterate(const void *desc, vrt$array_cb cb, void *arg)
 {
     unsigned int s = check(desc), n, k;
@@ -274,13 +568,35 @@ unsigned int vrt$array_iterate(const void *desc, vrt$array_cb cb, void *arg)
 }
 
 /*
- * A section is a view, not a copy: an NCA descriptor over the source's
- * memory whose strides are the source strides times the step. The section
- * keeps the first selected subscript as its lower bound and numbers the
- * selected elements consecutively from there; A0 is recomputed so that the
- * usual formula A0 + sum(sub * stride) lands on the right source element.
- * dsc$l_arsize is informational for NCA and saturates at the longword limit.
- */
+* Function: vrt$array_section
+*
+* Description: A section is a view, not a copy: an NCA descriptor over the
+*              source's memory whose strides are the source strides times the
+*              step. The section keeps the first selected subscript as its
+*              lower bound and numbers the selected elements consecutively from
+*              there; A0 is recomputed so that the usual formula A0 + sum(sub *
+*              stride) lands on the right source element. dsc$l_arsize is
+*              informational for NCA and saturates at the longword limit.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       nca        void *    -               IN/OUT
+*       src        void *    const           IN
+*       lo         int *     const           IN
+*       hi         int *     const           IN
+*       step       int *     const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$array_section(void *nca, const void *src, const int *lo,
                                const int *hi, const int *step)
 {
@@ -327,7 +643,30 @@ unsigned int vrt$array_section(void *nca, const void *src, const int *lo,
     return SS$_NORMAL;
 }
 
-/* lowest and highest byte address (exclusive) that the array touches */
+/*
+* Function: extent
+*
+* Description: lowest and highest byte address (exclusive) that the array
+*              touches
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       d          void *       const           IN
+*       st         int64_t *    const           IN
+*       lo         uintptr_t *  -               OUT
+*       hi         uintptr_t *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void extent(const void *d, const int64_t *st, uintptr_t *lo, uintptr_t *hi)
 {
     unsigned int k, n = HDR(d)->dsc$b_dimct;
@@ -342,7 +681,28 @@ static void extent(const void *d, const int64_t *st, uintptr_t *lo, uintptr_t *h
     *hi = (uintptr_t) *a0p(d) + (uintptr_t) mx + elem_bytes(d);
 }
 
-/* next subscript tuple, last dimension fastest; 0 after the last one */
+/*
+* Function: odo_next
+*
+* Description: next subscript tuple, last dimension fastest; 0 after the last
+*              one
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       d          void *    const           IN
+*       sub        int *     -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int odo_next(const void *d, int *sub)
 {
     unsigned int k;
@@ -353,6 +713,30 @@ static int odo_next(const void *d, int *sub)
     return 0;
 }
 
+/*
+* Function: elem_at
+*
+* Description: The address of the element with the zero-based subscripts sub of
+*              an array descriptor, from A0 and the byte strides st (one per
+*              dimension).
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       d          void *     const           IN
+*       sub        int *      const           IN
+*       st         int64_t *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static char *elem_at(const void *d, const int *sub, const int64_t *st)
 {
     unsigned int k;
@@ -362,15 +746,34 @@ static char *elem_at(const void *d, const int *sub, const int64_t *st)
 }
 
 /*
- * Element by element in subscript order, so source and destination may
- * have different layouts (row/column major, sections with steps) as long as
- * the element counts and sizes match. The result is that of an array
- * assignment: as if the whole source were read before anything is written.
- * When the two arrays share memory (a section and its own array, two
- * overlapping sections), copying in place could read elements that were
- * already overwritten, so the source goes through a temporary block of the
- * default zone first.
- */
+* Function: vrt$array_copy
+*
+* Description: Element by element in subscript order, so source and destination
+*              may have different layouts (row/column major, sections with
+*              steps) as long as the element counts and sizes match. The result
+*              is that of an array assignment: as if the whole source were read
+*              before anything is written. When the two arrays share memory (a
+*              section and its own array, two overlapping sections), copying in
+*              place could read elements that were already overwritten, so the
+*              source goes through a temporary block of the default zone first.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       dst        void *    -               IN/OUT
+*       src        void *    const           IN
+*
+* Side effects: Through lib$free_vm_64, lib$get_vm_64: changes g_default_once
+*               and g_reg; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$array_copy(void *dst, const void *src)
 {
     unsigned int s, k, nd, ns;
@@ -413,10 +816,35 @@ unsigned int vrt$array_copy(void *dst, const void *src)
 }
 
 /*
- * Descriptor and data in one zone block: one allocation, one free, and the
- * zone's header/trailer checks cover the data. The data starts at a 16-byte
- * boundary after the descriptor.
- */
+* Function: vrt$array_alloc
+*
+* Description: Descriptor and data in one zone block: one allocation, one free,
+*              and the zone's header/trailer checks cover the data. The data
+*              starts at a 16-byte boundary after the descriptor.
+*
+* Parameters:
+*
+*       Parameter       Datatype             const/volatile  Input/Output/Both
+*       zone_id         unsigned int *       const           IN
+*       dtype           unsigned int         -               IN
+*       element_length  unsigned int         -               IN
+*       dimct           unsigned int         -               IN
+*       lb              int *                const           IN
+*       ub              int *                const           IN
+*       column_major    int                  -               IN
+*       out             dsc$descriptor_a **  -               OUT
+*
+* Side effects: Through lib$get_vm_64: changes g_default_once and g_reg; may
+*               end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$array_alloc(const unsigned int *zone_id, unsigned int dtype,
                              unsigned int element_length, unsigned int dimct,
                              const int *lb, const int *ub, int column_major,
@@ -444,6 +872,32 @@ unsigned int vrt$array_alloc(const unsigned int *zone_id, unsigned int dtype,
     return s;
 }
 
+/*
+* Function: vrt$array_free
+*
+* Description: Gives an array made by vrt$array_alloc back to zone zone_id,
+*              descriptor and data in one block. LIB$_BADBLOADR for a
+*              descriptor whose data does not lie right behind it (not made
+*              there); otherwise the status of the check or of LIB$FREE_VM_64.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone_id    unsigned int *      const           IN
+*       d          dsc$descriptor_a *  -               IN/OUT
+*
+* Side effects: Can give the memory of d back (it is empty then).
+*               Through lib$free_vm_64: changes g_default_once and g_reg; may
+*               end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$array_free(const unsigned int *zone_id,
                             struct dsc$descriptor_a *d)
 {

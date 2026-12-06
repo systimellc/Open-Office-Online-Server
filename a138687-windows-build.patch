@@ -1,0 +1,262 @@
+From a13868768da6151900a79c00eacd6fc163a43421 Mon Sep 17 00:00:00 2001
+From: WOPI Server <wopiserver@localhost>
+Date: Sun, 6 Dec 2026 13:32:24 +0100
+Subject: [PATCH] Windows build: check boxes without NoPrefix; language DLLs
+ link without warnings
+
+- Options.wxs: candle takes NoPrefix on Text controls only (CNDL0004 on
+  the seven check boxes, and with it no package for the wizard to
+  embed). The check boxes lose it; their labels have no ampersand.
+  check_projects.py now checks the Text-only attributes of every control.
+- wopiui.vcxproj: /MACHINE:X64 named (LNK4068 - the DLL is linked from
+  the string table alone, which names no machine) and no
+  /DEPENDENTLOADFLAG (LNK4266 - a DLL linked without the C runtime has
+  no load configuration to keep it in, and one that imports nothing does
+  not need it): common.props leaves the flag out for WopiResourceOnly.
+- Sign-WopiFiles.ps1 names a language DLL with its folder
+  (lang\de-DE\wopiui.dll), not 42 times wopiui.dll.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Gvyb5JzcKci4ExN5WcwdoF
+---
+ installer/wix/Options.wxs | 19 +++++++++++--------
+ projects/common.props     | 12 ++++++++++--
+ projects/wopiui.vcxproj   | 12 +++++++++++-
+ test/check_projects.py    | 34 +++++++++++++++++++++++++++++++---
+ tools/Sign-WopiFiles.ps1  | 15 +++++++++++++--
+ 5 files changed, 76 insertions(+), 16 deletions(-)
+
+diff --git a/installer/wix/Options.wxs b/installer/wix/Options.wxs
+index 1a9a3f1..4704640 100644
+--- a/installer/wix/Options.wxs
++++ b/installer/wix/Options.wxs
+@@ -43,7 +43,10 @@
+ 
+   Texts here are formatted text to Windows Installer: square brackets would
+   name a property and braces a text style, so the help texts use neither.
+-  NoPrefix keeps an ampersand from becoming an access key.
++  On the text controls NoPrefix keeps an ampersand from becoming an access
++  key. A check box cannot have it: WiX takes NoPrefix on Text controls only
++  (candle: CNDL0004, unexpected attribute), so the label of a check box has
++  no ampersand - one written as && would show as a single one.
+ 
+   Made with the dialogs of WixUI (WixUIExtension): the welcome, the licence,
+   the ready page, progress, the end and the maintenance pages, wired as in
+@@ -172,7 +175,7 @@
+         <Control Id="ONLINEVIEWERHOSTSLabel" Type="Text" X="20" Y="52" Width="330" Height="10" NoPrefix="yes" Text="Online Viewer hosts (optional):" />
+         <Control Id="ONLINEVIEWERHOSTS" Type="Edit" X="20" Y="63" Width="330" Height="15" Property="ONLINEVIEWERHOSTS" Text="{1024}" />
+         <Control Id="ONLINEVIEWERHOSTSHelp" Type="Text" X="20" Y="80" Width="330" Height="25" NoPrefix="yes" Text="The web and file servers whose documents may be opened by their address (Online Viewers): contoso.com;fileserver01. Off until set; none turns them off again." />
+-        <Control Id="VIEWERHTTP" Type="CheckBox" X="20" Y="109" Width="330" Height="12" Property="CB_VIEWERHTTP" CheckBoxValue="1" NoPrefix="yes" Text="Online Viewers may open http:// addresses" />
++        <Control Id="VIEWERHTTP" Type="CheckBox" X="20" Y="109" Width="330" Height="12" Property="CB_VIEWERHTTP" CheckBoxValue="1" Text="Online Viewers may open http:// addresses" />
+         <Control Id="VIEWERHTTPHelp" Type="Text" X="33" Y="122" Width="317" Height="17" NoPrefix="yes" Text="Also documents from plain http:// addresses, unencrypted. Off: no http:// addresses." />
+         <Control Id="ListNote" Type="Text" X="20" Y="143" Width="330" Height="33" NoPrefix="yes" Text="Lists: entries are separated by semicolons (;). Not by blanks: a blank can be part of an entry (the font name Times New Roman). Not by colons: a colon is part of an address (https://, a port as in :8443, an IPv6 address)." />
+         <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Empty: keep what is set; on a first installation, the default." />
+@@ -217,11 +220,11 @@
+       </Dialog>
+ 
+       <Dialog Id="OptFeaturesDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+-        <Control Id="EDITING" Type="CheckBox" X="20" Y="52" Width="330" Height="12" Property="CB_EDITING" CheckBoxValue="1" NoPrefix="yes" Text="Editing in the browser" />
++        <Control Id="EDITING" Type="CheckBox" X="20" Y="52" Width="330" Height="12" Property="CB_EDITING" CheckBoxValue="1" Text="Editing in the browser" />
+         <Control Id="EDITINGHelp" Type="Text" X="33" Y="65" Width="317" Height="25" NoPrefix="yes" Text="Documents of the formats that can be saved - .docx, .docm, .odt, .xlsx and .ods - can be edited in the browser. Everything else stays view-only." />
+-        <Control Id="BROADCAST" Type="CheckBox" X="20" Y="94" Width="330" Height="12" Property="CB_BROADCAST" CheckBoxValue="1" NoPrefix="yes" Text="Presentations in Skype for Business meetings" />
++        <Control Id="BROADCAST" Type="CheckBox" X="20" Y="94" Width="330" Height="12" Property="CB_BROADCAST" CheckBoxValue="1" Text="Presentations in Skype for Business meetings" />
+         <Control Id="BROADCASTHelp" Type="Text" X="33" Y="107" Width="317" Height="17" NoPrefix="yes" Text="PowerPoint's present and attend actions: the slides shown to the attendees of a meeting." />
+-        <Control Id="ONENOTE" Type="CheckBox" X="20" Y="128" Width="330" Height="12" Property="CB_ONENOTE" CheckBoxValue="1" NoPrefix="yes" Text="OneNote notebooks, read-only" />
++        <Control Id="ONENOTE" Type="CheckBox" X="20" Y="128" Width="330" Height="12" Property="CB_ONENOTE" CheckBoxValue="1" Text="OneNote notebooks, read-only" />
+         <Control Id="ONENOTEHelp" Type="Text" X="33" Y="141" Width="317" Height="17" NoPrefix="yes" Text="Announces OneNote to the hosts and shows notebooks read-only. On SharePoint, remove the binding and make it again afterwards." />
+         <Control Id="READINGLabel" Type="Text" X="20" Y="162" Width="330" Height="10" NoPrefix="yes" Text="Documents in the reading view:" />
+         <Control Id="READING" Type="Edit" X="20" Y="173" Width="330" Height="15" Property="READING" Text="{1024}" />
+@@ -348,11 +351,11 @@
+       </Dialog>
+ 
+       <Dialog Id="OptSandboxDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+-        <Control Id="LOWIL" Type="CheckBox" X="20" Y="52" Width="330" Height="12" Property="CB_LOWIL" CheckBoxValue="1" NoPrefix="yes" Text="Run the worker at low integrity" />
++        <Control Id="LOWIL" Type="CheckBox" X="20" Y="52" Width="330" Height="12" Property="CB_LOWIL" CheckBoxValue="1" Text="Run the worker at low integrity" />
+         <Control Id="LOWILHelp" Type="Text" X="33" Y="65" Width="317" Height="9" NoPrefix="yes" Text="The worker that reads the documents runs at low integrity. Keep it on." />
+-        <Control Id="MITIGATIONS" Type="CheckBox" X="20" Y="78" Width="330" Height="12" Property="CB_MITIGATIONS" CheckBoxValue="1" NoPrefix="yes" Text="Process mitigations for the worker" />
++        <Control Id="MITIGATIONS" Type="CheckBox" X="20" Y="78" Width="330" Height="12" Property="CB_MITIGATIONS" CheckBoxValue="1" Text="Process mitigations for the worker" />
+         <Control Id="MITIGATIONSHelp" Type="Text" X="33" Y="91" Width="317" Height="17" NoPrefix="yes" Text="Windows' process mitigation policies are applied to the worker. Keep it on." />
+-        <Control Id="SIDS" Type="CheckBox" X="20" Y="112" Width="330" Height="12" Property="CB_SIDS" CheckBoxValue="1" NoPrefix="yes" Text="Restricted worker token" />
++        <Control Id="SIDS" Type="CheckBox" X="20" Y="112" Width="330" Height="12" Property="CB_SIDS" CheckBoxValue="1" Text="Restricted worker token" />
+         <Control Id="SIDSHelp" Type="Text" X="33" Y="125" Width="317" Height="25" NoPrefix="yes" Text="The worker reaches its own job folder and what every local user may read - not the log, other jobs, the proof keys or other workers. Keep it on." />
+         <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="A box is installed as it is shown: ticked is on, cleared is off." />
+         <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Sandbox" />
+diff --git a/projects/common.props b/projects/common.props
+index 2c00edf..1dfd95f 100644
+--- a/projects/common.props
++++ b/projects/common.props
+@@ -120,19 +120,27 @@
+     from - so the build machine needs nothing it does not have. To link
+     with lld-link as before: /p:WopiLinker=lld, or an environment variable
+     of that name (set before Visual Studio is started).
++
++    A language DLL (wopiui.vcxproj, WopiResourceOnly=true) is linked with
++    link.exe as well, but without the flag. It imports nothing, so there
++    is nothing the flag would steer; and link.exe stores the flag in the
++    image's load configuration, which comes from the C runtime
++    (_load_config_used) - a DLL of resources, linked without any library,
++    has none, and link.exe says so for every language (LNK4266).
+   -->
+   <Target Name="WopiLinkWithLinkExe" BeforeTargets="Link"
+           Condition="'$(WopiLinker)' != 'lld' and ('$(ConfigurationType)' == 'Application' or '$(ConfigurationType)' == 'DynamicLibrary')">
+     <PropertyGroup>
+       <LinkToolExe>link.exe</LinkToolExe>
+     </PropertyGroup>
+-    <ItemGroup>
++    <ItemGroup Condition="'$(WopiResourceOnly)' != 'true'">
+       <Link>
+         <AdditionalOptions>/DEPENDENTLOADFLAG:0x800 %(Link.AdditionalOptions)</AdditionalOptions>
+       </Link>
+     </ItemGroup>
+     <!-- one line in the build log: which linker this was, and how to get the other -->
+-    <Message Importance="high" Text="$(ProjectName): linking with link.exe, /DEPENDENTLOADFLAG:0x800 (WopiLinker=lld links with lld-link)" />
++    <Message Importance="high" Condition="'$(WopiResourceOnly)' != 'true'"
++             Text="$(ProjectName): linking with link.exe, /DEPENDENTLOADFLAG:0x800 (WopiLinker=lld links with lld-link)" />
+   </Target>
+   <!--
+     Code signing. Every program - not the two static libraries - is signed
+diff --git a/projects/wopiui.vcxproj b/projects/wopiui.vcxproj
+index f6b0b4d..7b58024 100644
+--- a/projects/wopiui.vcxproj
++++ b/projects/wopiui.vcxproj
+@@ -25,7 +25,9 @@
+   table alone, with no entry point (/NOENTRY) and none of the default
+   libraries - there is nothing in the DLL that could call them. The build
+   settings of common.props hold all the same - link.exe, the protections
+-  of the image, the signature (target WopiSign, as for the programs).
++  of the image, the signature (target WopiSign, as for the programs) -
++  except /DEPENDENTLOADFLAG, which a DLL that imports nothing does not
++  need and cannot carry (WopiResourceOnly, below).
+ -->
+ <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+   <ItemGroup Label="ProjectConfigurations">
+@@ -65,6 +67,9 @@
+     the same time without writing into each other's files.
+   -->
+   <PropertyGroup>
++    <!-- no code: linked without /DEPENDENTLOADFLAG (common.props, target
++         WopiLinkWithLinkExe, says why) -->
++    <WopiResourceOnly>true</WopiResourceOnly>
+     <TargetName>wopiui</TargetName>
+     <OutDir>$(SolutionDir)bin\$(Platform)\$(Configuration)\lang\$(WopiLang)\</OutDir>
+     <IntDir>$(SolutionDir)obj\$(ProjectName)\$(WopiLang)\$(Platform)\$(Configuration)\</IntDir>
+@@ -78,6 +83,11 @@
+       <!-- no code, so nothing a debugger could use -->
+       <GenerateDebugInformation>false</GenerateDebugInformation>
+       <SubSystem>Windows</SubSystem>
++      <!-- A program learns its machine from its object files; this DLL is
++           linked from the compiled string table alone, which names none
++           (LNK4068 without it, and a default of X64 that holds only for
++           as long as the default does). -->
++      <TargetMachine>MachineX64</TargetMachine>
+     </Link>
+   </ItemDefinitionGroup>
+   <ItemGroup>
+diff --git a/test/check_projects.py b/test/check_projects.py
+index 4d9d4b1..382cbbf 100644
+--- a/test/check_projects.py
++++ b/test/check_projects.py
+@@ -264,11 +264,13 @@ def main():
+           ["..\\lang\\rc\\$(WopiLang).rc"] and
+           texts(ui, "NoEntryPoint") == ["true"] and texts(ui, "IgnoreAllDefaultLibraries") == ["true"] and
+           texts(ui, "AdditionalDependencies") == [""] and texts(ui, "TargetName") == ["wopiui"] and
++          texts(ui, "TargetMachine") == ["MachineX64"] and texts(ui, "WopiResourceOnly") == ["true"] and
+           texts(ui, "OutDir") == ["$(SolutionDir)bin\\$(Platform)\\$(Configuration)\\lang\\$(WopiLang)\\"] and
+           "$(WopiLang)" in "".join(texts(ui, "IntDir")) and
+           [e.get("Project") for e in ui.iter(NS + "Import") if e.get("Project") == "common.props"] == ["common.props"],
+           "wopiui.vcxproj: a DLL of one language's string table and nothing else (no source, no entry point, no "
+-          "library), in lang\\<tag>\\, built with the settings and the signature of every program")
++          "library), for x64 (no object names the machine), in lang\\<tag>\\, built with the settings and the "
++          "signature of every program but /DEPENDENTLOADFLAG (WopiResourceOnly)")
+     msb = [e for e in lp.iter(NS + "MSBuild")]
+     props = ET.parse(os.path.join(ROOT, "projects", "languages.props")).getroot()
+     tags = [e.get("Include") for e in props.iter(NS + "WopiLanguage")]
+@@ -377,10 +379,20 @@ def main():
+     imported = [n for n in names if proj[n].kind == "Application" and
+                 any(e.get("Project") == "common.props"
+                     for e in ET.parse(os.path.join(ROOT, "projects", n + ".vcxproj")).getroot().iter(NS + "Import"))]
++    # ... and not to a DLL without code (WopiResourceOnly, the language
++    # DLLs): it imports nothing, and link.exe cannot store the flag in an
++    # image without the C runtime's load configuration (LNK4266)
++    groups = [g.get("Condition") for t in hooks for g in t.iter(NS + "ItemGroup")
++              if list(g.iter(NS + "AdditionalOptions"))]
++    resource_only = sorted(f for f in os.listdir(os.path.join(ROOT, "projects")) if f.endswith(".vcxproj") and
++                           [e.text for e in ET.parse(os.path.join(ROOT, "projects", f)).getroot()
++                            .iter(NS + "WopiResourceOnly")] == ["true"])
+     check(len(hooks) == 1 and "'$(WopiLinker)' != 'lld'" in (hooks[0].get("Condition") or "") and tool == ["link.exe"] and
+-          len(opts) == 1 and opts[0].split() == [flag, "%(Link.AdditionalOptions)"] and said == 1 and len(imported) == 2,
++          len(opts) == 1 and opts[0].split() == [flag, "%(Link.AdditionalOptions)"] and said == 1 and len(imported) == 2 and
++          groups == ["'$(WopiResourceOnly)' != 'true'"] and resource_only == ["wopiui.vcxproj"],
+           "common.props: one target sets the linker to link.exe and gives it %s, under one condition that "
+-          "WopiLinker=lld switches off; both programs import it" % flag)
++          "WopiLinker=lld switches off; both programs import it; the language DLLs, which import nothing, link "
++          "without it" % flag)
+     # The worker's threads - LibreOffice's main thread among them, which
+     # is where documents are converted - get the stack LibreOffice links
+     # its own program with. The linker's default is a tenth of it.
+@@ -586,6 +598,22 @@ def main():
+           "a box starts as the command line, else the registry (a property of its own, from the service's value), "
+           "else the default of \"wopisvc install\"; set in the dialogs' sequence only%s"
+           % ((starts or private) and " - NOT " + "; ".join(starts + private) or ""))
++    # What candle accepts on a Control depends on its type: the attributes
++    # of a Text control (NoPrefix, NoWrap, FormatSize, UsersLanguage) on any
++    # other is an error (CNDL0004, unexpected attribute), which no schema
++    # check here would see - a check box once carried NoPrefix. So a check
++    # box's label cannot be told to show an ampersand as one: it has none
++    # (a doubled one, &&, shows as one).
++    text_only = ("NoPrefix", "NoWrap", "FormatSize", "UsersLanguage")
++    misplaced = sorted("%s %s (%s)" % (c.get("Id"), a, c.get("Type")) for root_ in (wix, opt)
++                       for c in root_.iter(W + "Control") for a in text_only
++                       if c.get(a) is not None and c.get("Type") != "Text")
++    amp = sorted(c.get("Id") for root_ in (wix, opt) for c in root_.iter(W + "Control")
++                 if c.get("Type") == "CheckBox" and "&" in (c.get("Text") or "").replace("&&", ""))
++    check(not misplaced and not amp,
++          "the attributes of a Text control are on Text controls only (candle refuses them elsewhere), and no "
++          "check box label has an ampersand that would become an access key%s"
++          % ((misplaced or amp) and " - NOT " + "; ".join(misplaced + amp) or ""))
+ 
+     # --- 6c. the XML files Windows tools read
+     # ElementTree reads with expat, which holds to the XML rules where a
+diff --git a/tools/Sign-WopiFiles.ps1 b/tools/Sign-WopiFiles.ps1
+index 5bf8eff..b89b3b7 100644
+--- a/tools/Sign-WopiFiles.ps1
++++ b/tools/Sign-WopiFiles.ps1
+@@ -102,6 +102,17 @@ function Write-Line([string]$Text) {
+     Write-Host ('Sign-WopiFiles: ' + $Text)
+ }
+ 
++# The name of a file in the report: its own name, and for a language DLL
++# its folder too - the 42 of them are all wopiui.dll, the folder (de-DE,
++# fr-FR, ...) is what tells them apart (lang\<tag>\wopiui.dll).
++function Get-ShownName([string]$File) {
++    $leaf = Split-Path -Leaf $File
++    if ($leaf -eq 'wopiui.dll') {
++        return ('lang\' + (Split-Path -Leaf (Split-Path -Parent $File)) + '\' + $leaf)
++    }
++    return $leaf
++}
++
+ # $Kind is 'error' or 'warning'. The first line has MSBuild's canonical
+ # form, so Visual Studio lists it under Errors or Warnings instead of
+ # showing only "exited with code 1"; the second puts it into the summary of
+@@ -364,7 +375,7 @@ $todo = @()
+ foreach ($file in $files) {
+     $state = Get-SignatureState $file $thumbprint
+     if ($state.State -eq 'signed') {
+-        Write-Line ((Split-Path -Leaf $file) + ': already signed and timestamped')
++        Write-Line ((Get-ShownName $file) + ': already signed and timestamped')
+     } else {
+         $todo += $file
+     }
+@@ -409,7 +420,7 @@ $failed = 0
+ foreach ($file in $todo) {
+     $said = Invoke-Signing $tool $file $thumbprint $certificate.Machine $urls $Description
+     if ($said -eq '') {
+-        Write-Line ((Split-Path -Leaf $file) + ': signed with "' + $certificate.Certificate.Subject + '" (' + $thumbprint +
++        Write-Line ((Get-ShownName $file) + ': signed with "' + $certificate.Certificate.Subject + '" (' + $thumbprint +
+                     '), timestamped')
+     } else {
+         $failed++
+-- 
+2.43.0
+

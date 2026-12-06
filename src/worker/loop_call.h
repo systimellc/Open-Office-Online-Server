@@ -125,31 +125,100 @@ static struct {
     int result;
 } g_loop_call;
 
+/*
+* Function: loop_because
+*
+* Description: Records why the calls into LibreOffice are not handed to its
+*              main loop (why: a constant), for a look at a step that hangs;
+*              NULL when they are.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       why        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if why is not a
+*               valid descriptor.
+*               Changes g_loop_why.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void loop_because(const struct dsc$descriptor *why)
 {
+    DSC_IN_OPT(why);
     __atomic_store_n(&g_loop_why, why, __ATOMIC_RELAXED);
 }
 
-/* For the watch thread: the thread of the main loop (0: not known) and,
- * returned, why calls are not handed over to it (NULL: they are). The two
- * are read one after the other, not as a pair - they are for a line of
- * text about a process that stands still. */
+/*
+* Function: loop_seen
+*
+* Description: For the watch thread: the thread of the main loop (0: not known)
+*              and, returned, why calls are not handed over to it (NULL: they
+*              are). The two are read one after the other, not as a pair - they
+*              are for a line of text about a process that stands still.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       tid        DWORD *   -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static const struct dsc$descriptor *loop_seen(DWORD *tid)
 {
     *tid = __atomic_load_n(&g_loop_tid, __ATOMIC_RELAXED);
     return __atomic_load_n(&g_loop_why, __ATOMIC_RELAXED);
 }
 
-/* The window procedure in front of LibreOffice's: runs in the loop's
- * thread, called by the loop for each message of that window - and by
- * Windows for each message another thread sends to it, which is how
- * LibreOffice's other threads ask its main thread for things. All of
- * them go to LibreOffice's procedure as they came.
- *
- * The call is taken out of g_loop_call before it is made. A call can
- * last long, and LibreOffice runs its loop inside it (it waits that way
- * for a document's parts to load): a second message for the same call,
- * if one ever came, would find nothing to do and be passed on. */
+/*
+* Function: loop_proc
+*
+* Description: The window procedure in front of LibreOffice's: runs in the
+*              loop's thread, called by the loop for each message of that
+*              window - and by Windows for each message another thread sends to
+*              it, which is how LibreOffice's other threads ask its main thread
+*              for things. All of them go to LibreOffice's procedure as they
+*              came.
+*
+*              The call is taken out of g_loop_call before it is made. A call
+*              can last long, and LibreOffice runs its loop inside it (it waits
+*              that way for a document's parts to load): a second message for
+*              the same call, if one ever came, would find nothing to do and be
+*              passed on.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       h          HWND      -               IN
+*       msg        UINT      -               IN
+*       wp         WPARAM    -               IN
+*       lp         LPARAM    -               IN
+*
+* Side effects: Changes g_loop_call.
+*               Signals events or other threads (SetEvent).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static LRESULT CALLBACK loop_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == LOOP_CALL_MSG && lp == (LPARAM) (uintptr_t) &g_loop_call && g_loop_call.fn) {
@@ -162,10 +231,33 @@ static LRESULT CALLBACK loop_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     return g_loop.pass(g_loop_orig, h, msg, wp, lp);
 }
 
-/* Finds the main loop's window - the one of class class_name that belongs
- * to this process - and puts loop_proc in front of its procedure. Called
- * once, by the asking thread. Whatever fails leaves g_loop_wnd NULL and
- * on_loop() calling directly, with the reason in g_loop_why. */
+/*
+* Function: loop_take
+*
+* Description: Finds the main loop's window - the one of class class_name that
+*              belongs to this process - and puts loop_proc in front of its
+*              procedure. Called once, by the asking thread. Whatever fails
+*              leaves g_loop_wnd NULL and on_loop() calling directly, with the
+*              reason in g_loop_why.
+*
+* Parameters:
+*
+*       Parameter   Datatype    const/volatile  Input/Output/Both
+*       api         loop_api *  const           IN
+*       class_name  wchar_t *   const           IN
+*
+* Side effects: Changes g_loop, g_loop_done, g_loop_orig, g_loop_tid and
+*               g_loop_wnd.
+*               Through loop_because: changes g_loop_why.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void loop_take(const loop_api *api, const wchar_t *class_name)
 {
     static const $DESCRIPTOR(y_window, "this process has no window of the main loop's class");
@@ -211,11 +303,35 @@ static void loop_take(const loop_api *api, const wchar_t *class_name)
     loop_because(NULL);
 }
 
-/* Runs fn(arg) in the thread of LibreOffice's main loop and returns what
- * it returned; in the calling thread if there is no such loop to ask (see
- * loop_take), or if the caller is that thread already - a call made from
- * inside a call. It does not return before the call has been made:
- * whatever fn works on is the caller's, often on its stack. */
+/*
+* Function: on_loop
+*
+* Description: Runs fn(arg) in the thread of LibreOffice's main loop and
+*              returns what it returned; in the calling thread if there is no
+*              such loop to ask (see loop_take), or if the caller is that
+*              thread already - a call made from inside a call. It does not
+*              return before the call has been made: whatever fn works on is
+*              the caller's, often on its stack.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       fn         loop_fn   -               IN
+*       arg        void *    -               IN/OUT
+*
+* Side effects: Changes g_loop_call and g_loop_wnd.
+*               Calls fn, which the caller passed: what that does is the
+*               caller's.
+*               Through loop_because: changes g_loop_why.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int on_loop(loop_fn fn, void *arg)
 {
     if (!g_loop_wnd || GetCurrentThreadId() == g_loop_tid) return fn(arg);

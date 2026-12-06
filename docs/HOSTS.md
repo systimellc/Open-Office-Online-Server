@@ -103,6 +103,44 @@ keys to press.
 If the farm still has bindings of an Office Online Server, remove those
 first (`Remove-SPWOPIBinding -All:$true`).
 
+### OneNote notebooks (from 0.50, read-only)
+
+With `EnableOneNote` set (`wopisvc install --onenote=1`, or the wizard's
+checkbox), discovery lists the app OneNote. Bind again so that SharePoint
+reads it, and check what it bound:
+
+```powershell
+Remove-SPWOPIBinding -All:$true
+New-SPWOPIBinding -ServerName oos.contoso.com
+Get-SPWOPIBinding -Application OneNote | Select Action, Extension, ProgId
+iisreset
+```
+
+The list should name `view`, `edit`, `open` and `embedview`, each for the
+progid `OneNote.Notebook` and for the extensions `one` and `onetoc2`. A
+notebook in a document library then opens in this server instead of being
+downloaded: SharePoint opens `WopiFrame.aspx?...&IsFolder=1` and posts the
+notebook's folder (`.../wopi.ashx/folders/<id>`) to `/oo/onenote`.
+
+What to look for in the server's log when a notebook is opened:
+
+- `OneNote view ready: 3 of 3 sections, ...` - the view was made;
+- `CheckFolderInfo failed` / `EnumerateChildren failed` with the status -
+  SharePoint did not answer the folder calls (an older SharePoint, or a
+  folder the user may not read);
+- `OneNote: section skipped: <name>: ...` - the address SharePoint gave
+  for a section was not used (another host, not a WOPI file);
+- `GetFile failed` or `OneNote: section not shown: <name>: ...` with what
+  the worker said - that section is shown as a line saying so, the others
+  are shown.
+
+The view is read-only: the edit action (the notebook's default in
+SharePoint) shows it as well, with a note in the bar. Pictures are shown,
+ink is not yet. OneNote's own clients and Office Online's OneNote speak
+FSSHTTP (cobalt) with SharePoint; this server does not. Opening the
+notebook in the OneNote application from SharePoint's menu does not involve
+this server at all.
+
 ### "Verifying signature failed"
 
 Every request of this server to SharePoint is signed, and SharePoint

@@ -1,0 +1,215 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Product.wxs - the Open Office Online Server installer (WiX v3).
+
+  This MSI is the installer, and the only package that is built and handed
+  out. It is normally driven by the branded wizard, OpenOfficeOnlineServer.exe
+  (installer/wrapper/wopisetup.c), which carries it inside, collects the
+  settings in a modern UI and runs this MSI quietly, passing each setting
+  as a public property:
+
+      msiexec /i WopiServerSetup.msi /qn EXTERNALURL="..." PORT=443 ...
+
+  It can also be run on its own - extracted from the wizard (its Extract
+  button, or OpenOfficeOnlineServer.exe /extract), or handed to Endpoint Configuration
+  Manager - with the same properties, or with none for defaults. Started
+  by hand it shows a page for each group of settings, a field for every
+  property and a checkbox for every on/off setting, each with a line that
+  says what it stands for (Options.wxs).
+
+  The package of the Visual Studio setup project that came before it, up
+  to 0.50, could not do that: its dialogs came from Visual Studio's
+  templates, twelve text fields at most, and a template's placeholder
+  properties once installed every field left empty as 1 (README, "Why the
+  settings reach the install"). It has been retired. This package has
+  dialogs of its own and no placeholder: a property holds what the command
+  line gave it, what a page set, or nothing.
+
+  The properties are public (upper-case) and marked Secure="yes". That is
+  for an install started by someone who is not an administrator and
+  elevated by another account: Windows Installer hands only secure public
+  properties to the elevated half then. An administrator's install passes
+  all of them either way.
+
+  The install itself is not reimplemented here: wopisvc.exe (setup.c,
+  "install"/"uninstall") does the service, HTTP.sys, certificate, proof
+  keys and firewall, and this MSI simply runs it with the settings on its
+  command line - one tested path, whether driven by the wizard, by ECM or
+  by hand.
+
+  Defaults live in ONE place, wopisvc.exe: every property here defaults to
+  empty, and an option that arrives without a value tells the program to
+  keep what an upgrade found, or to apply its own default on a first
+  install (setup.c, num_opt/bool_opt and the dflt_dw block). So the MSI
+  never has to know a setting's default, and a hand-run with no properties
+  cannot reset a customised server to installer defaults. The one
+  exception is in the dialogs: a checkbox cannot be empty, so the pages
+  start each box as the registry or wopisvc's default has it (Options.wxs
+  says how). The registry is searched into properties of the dialogs'
+  own, never into a setting, so AppSearch cannot overwrite a value the
+  command line gave.
+
+  Build: installer/wix/WopiServerSetupWix.wixproj and README ("Building the
+  installer"). WopiVersion/WopiProductCode come in as -d defines; the
+  project reads them from src/common/version.h, the file a build's numbers
+  are stamped into.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+
+  <!-- Id (ProductCode) and Version are those of the build
+       (src/common/version.h, stamped by tools/Set-BuildVersion.ps1;
+       WopiServerSetupWix.wixproj, WopiBuildNumbers): every build is a
+       product of its own. The UpgradeCode is the one every package of this
+       product has had - the Visual Studio setup project's included - so
+       this one replaces older installs in place. The PackageCode is left
+       to WiX, which makes a new one for every package it builds. -->
+  <Product Id="$(var.WopiProductCode)"
+           Name="Open Office Online Server"
+           Language="1033"
+           Version="$(var.WopiVersion)"
+           Manufacturer="Systime GmbH"
+           UpgradeCode="{39EFAFD7-EDA4-4786-84B5-F1ECCEBF4AEC}">
+
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             Platform="x64" Manufacturer="Systime GmbH"
+             Description="Open Office Online Server"
+             Comments="(C) Bruli, 2026. LGPL-2.1-or-later." />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Open Office Online Server is already installed. Remove it first if you really mean to install an older one." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="systime.ico" SourceFile="$(var.InstallerDir)\systime.ico" />
+    <Property Id="ARPPRODUCTICON" Value="systime.ico" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- Settings: public + Secure so a command-line value reaches the
+         elevated install; all default empty (defaults belong to
+         wopisvc.exe, see the header). The wrapper passes a concrete value
+         for every one it collects; bare runs may pass any subset. -->
+    <Property Id="EXTERNALURL" Secure="yes" />
+    <Property Id="INTERNALURL" Secure="yes" />
+    <Property Id="ALLOWEDHOSTS" Secure="yes" />
+    <Property Id="ONLINEVIEWERHOSTS" Secure="yes" />
+    <Property Id="PORT" Secure="yes" />
+    <Property Id="CERTHASH" Secure="yes" />
+    <Property Id="CERTHOST" Secure="yes" />
+    <Property Id="LODIR" Secure="yes" />
+    <Property Id="WORKBOOKLODIR" Secure="yes" />
+    <Property Id="FONTSDIR" Secure="yes" />
+    <Property Id="FONTALIASES" Secure="yes" />
+    <Property Id="CLUSTERDIR" Secure="yes" />
+    <Property Id="STARTURLS" Secure="yes" />
+    <Property Id="READING" Secure="yes" />
+    <Property Id="MAXFILEMB" Secure="yes" />
+    <Property Id="MAXSESSIONS" Secure="yes" />
+    <Property Id="EDITMEM" Secure="yes" />
+    <Property Id="EDITTIMEOUT" Secure="yes" />
+    <Property Id="EDITING" Secure="yes" />
+    <Property Id="BROADCAST" Secure="yes" />
+    <!-- announce OneNote in discovery and show notebooks read-only
+         (EnableOneNote). 1 or 0; empty keeps what is set, which after a
+         first install is off (setup.c, dflt_dw). -->
+    <Property Id="ONENOTE" Secure="yes" />
+    <Property Id="VIEWERHTTP" Secure="yes" />
+    <Property Id="LOWIL" Secure="yes" />
+    <Property Id="MITIGATIONS" Secure="yes" />
+    <Property Id="SIDS" Secure="yes" />
+    <!-- logging: where the logs are kept (empty = <DataDir>\logs) and how many
+         days of rotated logs to keep (empty = keep the 30-day default). Like
+         every setting above, empty means keep/default; wopisvc.exe makes the
+         log folder (compressed where the volume allows it). -->
+    <Property Id="LOGDIR" Secure="yes" />
+    <Property Id="LOGRETENTIONDAYS" Secure="yes" />
+
+    <!-- Files: the program's own only. The retired .vdproj also shipped
+         ncrypt/bcrypt/httpapi/crypt32/winhttp - Windows' own DLLs, pulled
+         in by its dependency scanner by mistake; redistributing them is
+         wrong, so they are deliberately absent here. The product's only
+         DLLs are its language DLLs, lang\<tag>\wopiui.dll (Languages.wxs,
+         group cg_languages): texts without code, in folders of their own
+         where no program looks for a DLL it imports, read by the service
+         as data. -->
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="VendorDir" Name="Systime">
+          <Directory Id="INSTALLFOLDER" Name="Open Office Online Server">
+            <Component Id="c_wopisvc" Guid="*" Win64="yes">
+              <File Id="fil_wopisvc" Name="wopisvc.exe" KeyPath="yes" Source="$(var.BinDir)\wopisvc.exe" />
+            </Component>
+            <Component Id="c_lokworker" Guid="*" Win64="yes">
+              <File Id="fil_lokworker" Name="lokworker.exe" KeyPath="yes" Source="$(var.BinDir)\lokworker.exe" />
+            </Component>
+            <Component Id="c_license" Guid="*" Win64="yes">
+              <File Id="fil_license" Name="COPYING.LESSER.txt" KeyPath="yes" Source="$(var.RepoRoot)\COPYING.LESSER" />
+            </Component>
+            <Component Id="c_icon" Guid="*" Win64="yes">
+              <File Id="fil_icon" Name="systime.ico" KeyPath="yes" Source="$(var.InstallerDir)\systime.ico" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <Feature Id="MainFeature" Title="Open Office Online Server" Level="1" Absent="disallow">
+      <ComponentRef Id="c_wopisvc" />
+      <ComponentRef Id="c_lokworker" />
+      <ComponentRef Id="c_license" />
+      <ComponentRef Id="c_icon" />
+      <ComponentGroupRef Id="cg_languages" />
+    </Feature>
+
+    <!-- Install/uninstall = run wopisvc.exe. The command line is assembled
+         from the properties while they are readable (immediate), then
+         handed to the deferred, elevated quiet-exec as its CustomActionData
+         by naming the setter after the action it feeds.
+
+         (The options are written without their two leading dashes in this
+         comment, and in every comment of this file: XML allows no two
+         hyphens in a row inside a comment. A comment that had them made
+         this file unreadable for the WiX compiler, error CNDL0104, and the
+         package was never built from it; test/check_projects.py now reads
+         every XML file of the tree with a strict parser.)
+
+         Only the program's path is quoted; the VALUES ARE NOT. A quoted
+         value breaks on the most ordinary directory: the C runtime that
+         splits wopisvc's command line reads a backslash in front of a
+         quote as "this quote is part of the value", so log-dir="D:\Logs\"
+         would lose its closing quote and swallow the options behind it.
+         Unquoted, a value with blanks (a path, a thumbprint copied with
+         its blanks) arrives as several words, and wopisvc puts every word
+         that does not begin with two dashes back onto the value before it
+         (setup.c, parse_opts). A ';' in a hosts list needs no quoting: no
+         command interpreter reads this line.
+
+         An option without a value means keep/default (see the header), so
+         passing every option is safe. check_projects.py compares the line
+         with the options setup.c knows, with the wizard's fields and with
+         the fields of the settings pages (Options.wxs). -->
+    <CustomAction Id="SetRunInstall" Property="RunInstall" Execute="immediate"
+      Value="&quot;[#fil_wopisvc]&quot; install --external-url=[EXTERNALURL] --internal-url=[INTERNALURL] --allowed-hosts=[ALLOWEDHOSTS] --viewer-hosts=[ONLINEVIEWERHOSTS] --viewer-http=[VIEWERHTTP] --port=[PORT] --cert=[CERTHASH] --cert-host=[CERTHOST] --editing=[EDITING] --broadcast=[BROADCAST] --onenote=[ONENOTE] --reading-view-documents=[READING] --libreoffice-dir=[LODIR] --workbook-libreoffice-dir=[WORKBOOKLODIR] --fonts=[FONTSDIR] --font-aliases=[FONTALIASES] --max-file-mb=[MAXFILEMB] --max-sessions=[MAXSESSIONS] --edit-worker-memory-mb=[EDITMEM] --edit-timeout-sec=[EDITTIMEOUT] --cluster-dir=[CLUSTERDIR] --start-page-urls=[STARTURLS] --sandbox-low-integrity=[LOWIL] --sandbox-mitigations=[MITIGATIONS] --sandbox-restricted-sids=[SIDS] --log-dir=[LOGDIR] --log-retention-days=[LOGRETENTIONDAYS]" />
+    <CustomAction Id="RunInstall" BinaryKey="WixCA" DllEntry="CAQuietExec64"
+                  Execute="deferred" Impersonate="no" Return="check" />
+
+    <CustomAction Id="SetRunUninstall" Property="RunUninstall" Execute="immediate"
+      Value="&quot;[#fil_wopisvc]&quot; uninstall" />
+    <CustomAction Id="RunUninstall" BinaryKey="WixCA" DllEntry="CAQuietExec64"
+                  Execute="deferred" Impersonate="no" Return="check" />
+
+    <InstallExecuteSequence>
+      <Custom Action="SetRunInstall" After="InstallFiles"><![CDATA[NOT REMOVE]]></Custom>
+      <Custom Action="RunInstall" After="SetRunInstall"><![CDATA[NOT REMOVE]]></Custom>
+      <Custom Action="SetRunUninstall" Before="RunUninstall"><![CDATA[REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE]]></Custom>
+      <Custom Action="RunUninstall" Before="RemoveFiles"><![CDATA[REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE]]></Custom>
+    </InstallExecuteSequence>
+
+    <!-- started by hand: welcome, licence, a page for each group of
+         settings, ready, progress (Options.wxs); the wizard runs the
+         package quietly and shows none of it -->
+    <UIRef Id="WopiUI" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.InstallerDir)\license.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(var.InstallerDir)\banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(var.InstallerDir)\dialog.bmp" />
+
+  </Product>
+</Wix>

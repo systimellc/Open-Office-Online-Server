@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->
+<!--
+  wopiui.vcxproj - lang\<tag>\wopiui.dll, the texts of the pages in one
+  language: a string table and a version, nothing else
+
+  The service loads the DLL of each language at start, as data
+  (winplat.c, plat_ui_load: LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE and
+  LOAD_LIBRARY_AS_IMAGE_RESOURCE - its entry point never runs, nothing it
+  imports is loaded), and answers each browser in the first of its
+  languages it has (README, "Languages"). A DLL rather than a file of our
+  own format: a string table is what Windows' own programs keep their
+  texts in, the file carries a version and a signature like every other
+  file of the package, and it is read by the loader of Windows, not by a
+  parser of ours.
+
+  One project for every language: WopiLang names the language, and the
+  resource script lang\rc\<tag>.rc is what tools\mk_lang.py made from
+  lang\<tag>.lang. projects\languages.vcxproj builds this project once for
+  each language of projects\languages.props; the solution lists that one,
+  not this one. Built by itself (opened on its own in Visual Studio) it is
+  German.
+
+  No code: nothing is compiled, the linker is given the compiled string
+  table alone, with no entry point (/NOENTRY) and none of the default
+  libraries - there is nothing in the DLL that could call them. The build
+  settings of common.props hold all the same - link.exe, the protections
+  of the image, the signature (target WopiSign, as for the programs) -
+  except /DEPENDENTLOADFLAG, which a DLL that imports nothing does not
+  need and cannot carry (WopiResourceOnly, below).
+-->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{17E55C8F-07A1-555E-A923-237F7925D0BF}</ProjectGuid>
+    <RootNamespace>wopiui</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <!-- the language; languages.vcxproj sets it for each build -->
+    <WopiLang Condition="'$(WopiLang)' == ''">de-DE</WopiLang>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <PlatformToolset>ClangCL</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+    <Import Project="common.props" />
+  </ImportGroup>
+  <!--
+    After common.props, whose folders these replace: each language has a
+    folder of its own for what is built (the name of every DLL is the
+    same; its folder is its language - the place the service looks) and
+    for what is made on the way, so that the languages can be built at
+    the same time without writing into each other's files.
+  -->
+  <PropertyGroup>
+    <!-- no code: linked without /DEPENDENTLOADFLAG (common.props, target
+         WopiLinkWithLinkExe, says why) -->
+    <WopiResourceOnly>true</WopiResourceOnly>
+    <TargetName>wopiui</TargetName>
+    <OutDir>$(SolutionDir)bin\$(Platform)\$(Configuration)\lang\$(WopiLang)\</OutDir>
+    <IntDir>$(SolutionDir)obj\$(ProjectName)\$(WopiLang)\$(Platform)\$(Configuration)\</IntDir>
+    <GenerateManifest>false</GenerateManifest>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <Link>
+      <NoEntryPoint>true</NoEntryPoint>
+      <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
+      <AdditionalDependencies></AdditionalDependencies>
+      <!-- no code, so nothing a debugger could use -->
+      <GenerateDebugInformation>false</GenerateDebugInformation>
+      <SubSystem>Windows</SubSystem>
+      <!-- A program learns its machine from its object files; this DLL is
+           linked from the compiled string table alone, which names none
+           (LNK4068 without it, and a default of X64 that holds only for
+           as long as the default does). -->
+      <TargetMachine>MachineX64</TargetMachine>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ResourceCompile Include="..\lang\rc\$(WopiLang).rc" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

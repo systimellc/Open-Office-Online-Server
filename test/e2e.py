@@ -44,12 +44,16 @@ READ_PORT = 18093       # the reading view, with LibreOffice (reading_checks)
 BLANK_PORT = 18094      # short-lived servers of blank_checks()
 # WOPI_E2E_ONLY=soak runs the long editing session alone, WOPI_E2E_ONLY=fonts
 # the two sections about fonts, WOPI_E2E_ONLY=browser the pages in Chromium,
-# WOPI_E2E_ONLY=edit what there is about editing (for work on them)
+# WOPI_E2E_ONLY=edit what there is about editing, WOPI_E2E_ONLY=onenote
+# OneNote in discovery (for work on them)
 ONLY = os.environ.get("WOPI_E2E_ONLY", "")
 # WOPI_E2E_SHOTS=<directory>: the browser section saves pictures of the
 # pages it opens there - to look at them after a change to the style sheet
 SHOTS = os.environ.get("WOPI_E2E_SHOTS", "")
 TOKEN = "tok-" + base64.urlsafe_b64encode(os.urandom(18)).decode()
+# the token a host gives each section of a notebook in EnumerateChildren -
+# another than the notebook's, as SharePoint's are
+CHILD_TOKEN = "child-" + base64.urlsafe_b64encode(os.urandom(12)).decode()
 
 checks = fails = 0
 def check(cond, msg):
@@ -476,6 +480,10 @@ SLOW = {}
 # edit (write protocol): the host's lock per file id, and the last PutFile body
 LOCKS, puts = {}, {}
 FILES = {}
+# folders (OneNote notebooks): id -> {"name": ..., "children": [(name, file id or full Url)]}
+FOLDERS = {}
+# (file id, token) of every GetFile/CheckFileInfo: which token a section was asked with
+file_tokens = []
 # Online Viewers: documents on a plain web server, fetched anonymously
 PUB = {}
 pub_requests = []
@@ -526,6 +534,27 @@ class Mock(http.server.BaseHTTPRequestHandler):
                 time.sleep(SLOW.get(name, 0))
                 return self.send(200, PUB[name])
             return self.send(404)
+        m = re.fullmatch(r"/wopi/folders/([^/]+)(/children)?", u.path)
+        if m:
+            # CheckFolderInfo and EnumerateChildren (MS-WOPI 3.3.5.2, 3.3.5.4)
+            ok, tok = self.proof_ok()
+            if not ok:
+                proof_fail.append(self.path)
+                return self.send(500)
+            if tok != TOKEN:
+                return self.send(401)
+            fo = FOLDERS.get(m.group(1))
+            if not fo:
+                return self.send(404)
+            wopi_seen.append(("FOLDER", m.group(1), dict(self.headers)))
+            if m.group(2):
+                kids = [{"Name": n, "Version": "1",
+                         "Url": t if t.startswith("http") else
+                         wopisrc(t) + "?access_token=" + urllib.parse.quote(CHILD_TOKEN, safe="")}
+                        for n, t in fo["children"]]
+                return self.send(200, json.dumps({"Children": kids}).encode(), "application/json")
+            return self.send(200, json.dumps({"FolderName": fo["name"], "OwnerId": "o", "UserId": "u"}).encode(),
+                             "application/json")
         m = re.fullmatch(r"/wopi/files/([^/]+)(/contents)?", u.path)
         if not m:
             return self.send(404)
@@ -543,9 +572,10 @@ class Mock(http.server.BaseHTTPRequestHandler):
         if not ok:
             proof_fail.append(self.path)
             return self.send(500)
-        if tok != TOKEN:
-            return self.send(401)
         fid = m.group(1)
+        file_tokens.append((fid, tok))
+        if tok != TOKEN and not (tok == CHILD_TOKEN and FILES.get(fid, {}).get("child")):
+            return self.send(401)
         wopi_seen.append(("GET", fid, dict(self.headers)))
         f = FILES.get(fid)
         if not f:
@@ -872,7 +902,18 @@ def main():
         f.write(HELLO)
     os.symlink(os.path.join(tmp, "outside.docx"), os.path.join(share, "link.docx"))
 
+    # The texts of the other languages: what each language DLL gives the
+    # service, made from the catalogs (lang/*.lang) into files the test
+    # build reads in its place (posix_plat.c, plat_ui_load). --check: a
+    # catalog that breaks a rule fails here too, before a server starts.
+    ui_dir = os.path.join(tmp, "lang")
+    mk = subprocess.run([sys.executable, "-I", os.path.join(HERE, "..", "tools", "mk_lang.py"), "--check",
+                         "--blobs", ui_dir], capture_output=True, text=True)
+    check(mk.returncode == 0, "the catalogs keep their rules, and the language files are made %s"
+          % (mk.stdout.strip().splitlines() or [""])[-1])
+
     env = dict(os.environ,
+               WOPI_UI_DIR=ui_dir,
                WOPI_LISTEN_PORT=str(SRV_PORT), WOPI_EXTERNAL_URL="http://127.0.0.1:%d" % SRV_PORT,
                WOPI_ALLOWED_HOSTS="127.0.0.1", WOPI_LO_DIR="/usr/lib/libreoffice/program",
                WOPI_DATA_DIR=os.path.join(tmp, "data"), WOPI_WORKER=os.path.join(BUILD, "lokworker"),
@@ -995,6 +1036,9 @@ def run_checks(tmp):
         return
     if ONLY == "blank":
         blank_checks(tmp)
+        return
+    if ONLY == "onenote":
+        onenote_checks(tmp)
         return
     if ONLY == "edit":
         edit_checks()
@@ -1186,6 +1230,9 @@ def run_checks(tmp):
     print("== start-up warnings for the switches that weaken the server")
     switch_checks(tmp)
 
+    print("== OneNote in discovery (EnableOneNote)")
+    onenote_checks(tmp)
+
     diag_checks(tmp)
 
     policy_checks(tmp)
@@ -1213,6 +1260,9 @@ def run_checks(tmp):
 
     print("== edit: the id of the host lock")
     lockid_checks(tmp)
+
+    print("== languages: the browser's, from the language DLLs")
+    lang_checks(tmp)
 
     print("== edit: keeping the host lock, saving unasked")
     keepalive_checks(tmp)
@@ -2234,6 +2284,171 @@ def switch_checks(tmp):
         check(up and len(warns) == 1 and word in warns[0],
               "%s: one warning at start, naming the registry value %s" % (word.split()[0], [w[:60] for w in warns]))
 
+def onenote_checks(tmp):
+    """EnableOneNote: OneNote in discovery, the way a host has to find it to
+    build its notebook links for this server. Without the switch it is not
+    there - the first discovery check of this file: four apps, none of them
+    OneNote."""
+    env = dict(BASE_ENV, WOPI_LISTEN_PORT=str(SWITCH_PORT), WOPI_EXTERNAL_URL="http://127.0.0.1:%d" % SWITCH_PORT,
+               WOPI_DATA_DIR=os.path.join(tmp, "data-onenote"), WOPI_ONENOTE="1",
+               WOPI_MAX_FILE_MB="16")       # a real section is megabytes (ONE_SAMPLE)
+    os.makedirs(env["WOPI_DATA_DIR"])
+    path = os.path.join(tmp, "onenote.log")
+    lf = open(path, "w")
+    p = server_start("onenote", env, lf, path)
+    try:
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", SWITCH_PORT), timeout=0.2).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        st, h, body = req("GET", "/hosting/discovery", port=SWITCH_PORT)
+        zones = ET.fromstring(body).findall("net-zone") if st == 200 else []
+        names = [sorted(a.get("name") for a in z.findall("app")) for z in zones]
+        check(st == 200 and len(zones) == 2 and
+              all(n == ["Excel", "OneNote", "PowerPoint", "Word", "WordPdf"] for n in names),
+              "EnableOneNote: discovery has the app OneNote, once in each net zone, beside the four others %s" % names)
+        files = [a for z in zones[:1] for ap in z.findall("app") if ap.get("name") != "OneNote" for a in ap.findall("action")]
+        check(len(files) == 4 * 24 and all(a.get("requires") is None and a.get("progid") is None for a in files),
+              "... and the actions of the other apps are what they are without it (%d)" % len(files))
+        one = [a for z in zones[:1] for ap in z.findall("app") if ap.get("name") == "OneNote" for a in ap.findall("action")]
+        # what an action is bound to: the notebook (a folder to the host,
+        # named by a progid), a section, or the index file of a notebook
+        by = {}
+        for a in one:
+            by.setdefault(("progid", a.get("progid")) if a.get("progid") else ("ext", a.get("ext")), {})[a.get("name")] = a
+        targets = {("progid", "OneNote.Notebook"), ("ext", "one"), ("ext", "onetoc2")}
+        check(len(one) == 12 and set(by) == targets and
+              all(sorted(v) == ["edit", "embedview", "open", "view"] for v in by.values()) and
+              all(not (a.get("progid") and a.get("ext")) for a in one) and
+              all((a.get("useParent") == "true") == (a.get("ext") == "onetoc2") and
+                  a.get("useParent") in (None, "true") for a in one) and
+              all((a.get("default") == "true") == (a.get("name") == "edit") for a in one),
+              "OneNote is bound to the notebook by its progid, to .one, and to .onetoc2 through its parent - a click "
+              "on the index opens the notebook -, each with view, edit, open and embedview, edit the default %s"
+              % sorted("%s=%s" % k for k in by))
+        base = "http://127.0.0.1:%d/oo/onenote?" % SWITCH_PORT
+        query = {"view": "edit=0&", "edit": "", "open": "", "embedview": "embed=1&edit=0&"}
+        check(one and all(a.get("requires") == ("cobalt,containers" if a.get("name") == "view" else "cobalt,containers,update") and
+                          a.get("urlsrc") == base + query.get(a.get("name"), "?") + "<ui=UI_LLCC&><rs=DC_LLCC&>"
+                          for a in one),
+              "view asks the host for cobalt and containers, the other three for update as well - as Office Online "
+              "Server's discovery has it -, and each points at /oo/onenote with the query of its kind")
+        onenote_view_checks(path)
+    finally:
+        server_stop(p)
+        lf.close()
+
+def onenote_view_checks(logpath):
+    """The OneNote view: a notebook - a folder to the host - is shown read-only
+    as the pages of its sections, each read by a worker; the sections come from
+    EnumerateChildren, and each is asked for with the token the host gave for
+    it. ONE_SAMPLE (a section file OneNote wrote, as for "make check-one")
+    adds the checks of what a real section looks like; without it the
+    failure paths are checked."""
+    sample = os.environ.get("ONE_SAMPLE")
+    form = urllib.parse.urlencode({"access_token": TOKEN, "access_token_ttl": "0"}).encode()
+    hdr = {"Content-Type": "application/x-www-form-urlencoded"}
+
+    def folder_src(fid):
+        return "http://127.0.0.1:%d/wopi/folders/%s" % (MOCK_PORT, fid)
+
+    def open_one(src, q="edit=0&", port=SWITCH_PORT):
+        return req("POST", "/oo/onenote?" + q + "WOPISrc=" + urllib.parse.quote(src, safe=""), form, hdr, port=port)
+
+    def view_of(html):
+        m = re.search(rb'<iframe src="(/oo/s/[A-Za-z0-9_-]{43}/view\.html)"', html)
+        return m.group(1).decode() if m else None
+
+    FILES["onebad"] = {"name": "Broken.one", "content": b"this is not a OneNote section", "child": True}
+    FILES["onetoc"] = {"name": "Open Notebook.onetoc2", "content": b"index", "child": True}
+    if sample:
+        with open(sample, "rb") as f:
+            FILES["onesec"] = {"name": "Unknown Register.one", "content": f.read(), "child": True}
+    FOLDERS["nb"] = {"name": "Field Notes", "children":
+                     ([("Unknown Register.one", "onesec")] if sample else []) +
+                     [("Open Notebook.onetoc2", "onetoc"), ("Broken.one", "onebad"),
+                      ("Elsewhere.one", "http://127.0.0.2:%d/wopi/files/onesec?access_token=x" % MOCK_PORT)]}
+    # a section as SharePoint keeps it ([MS-ONESTORE] 2.8): the guidFileType
+    # of a .one, then guidFile, guidLegacyFileVersion and the packaging's
+    # guidFileFormat {638DE92F-A6D4-4bc1-9A36-B3FC2511A5B7} - but nothing of
+    # the package after them, so the reader of the packaging must refuse it
+    packed = (bytes.fromhex("e4525c7b8cd8a74daeb15378d02996d3") + bytes(range(16)) + bytes(16) +
+              bytes.fromhex("2fe98d63d4a6c14b9a36b3fc2511a5b7") + bytes(4) + bytes(1100))
+    FILES["onepack"] = {"name": "Kept By SharePoint.one", "content": packed, "child": True}
+    FOLDERS["nbbad"] = {"name": "Only Broken", "children": [("Broken.one", "onebad"),
+                                                            ("Kept By SharePoint.one", "onepack")]}
+    # and a whole one: one_pack.py's own sample, made here (no one's notebook
+    # is in the repository) - two pages, the first one's paragraph replaced
+    # by its second revision, a picture, the pages' spaces stored before the
+    # section's
+    sys.path.insert(0, HERE)
+    import one_pack
+    FILES["onesrv"] = {"name": "Server Copy.one", "child": True,
+                       "content": one_pack.Packer(one_pack.Sample(), one_pack.random.Random(1), True,
+                                                  False).write(True)}
+    FOLDERS["nbsrv"] = {"name": "Kept By SharePoint", "children": [("Server Copy.one", "onesrv")]}
+
+    st, h, html = open_one(folder_src("nb"))
+    vp = view_of(html)
+    check(st == 200 and vp and b"Field Notes" in html,
+          "OneNote: a notebook (WOPISrc a folder) opens a frame named by CheckFolderInfo, around view.html (%s)" % st)
+    del file_tokens[:]
+    st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    csp = h.get("Content-Security-Policy", "")
+    if sample:
+        # (without a readable section there is no page, only the message
+        # that none could be shown - checked below with "nbbad")
+        check(st == 200 and h.get("Content-Type", "").startswith("text/html") and "default-src 'none'" in csp and
+              "sandbox" in csp and "script" not in csp and "img-src data:" in csp,
+              "the notebook's page is HTML under a policy that allows no script and loads nothing (%s)" % csp)
+        check(b"<h2>Broken</h2>" in body and b"This section could not be shown." in body and b"onetoc2" not in body,
+              "a section that is no section is named and said to be unreadable; the index (.onetoc2) is not a section")
+    else:
+        print("       (ONE_SAMPLE not set: the checks of a readable section are left out)")
+    check(file_tokens and all(tok == CHILD_TOKEN for fid, tok in file_tokens if fid in ("onebad", "onesec")),
+          "each section is fetched with the token EnumerateChildren gave for it %s" % sorted(set(file_tokens)))
+    with open(logpath, errors="replace") as f:
+        log = f.read()
+    check("section skipped: Elsewhere.one: a section's address is on another host than the notebook" in log,
+          "a section whose address is on another host is not asked for: the notebook's token stays with its host")
+    if sample:
+        check(body.count(b"<article") >= 1 and b"<h2>Unknown Register</h2>" in body and
+              b"<h3>Death Valley</h3>" in body and b"data:image/jpeg;base64," in body and b"<nav>" in body,
+              "the readable section shows its pages: the title as heading, its picture inline, a list of sections")
+        check(b"<script" not in body.lower(), "and no script is in the page")
+    st, h, html = open_one(folder_src("nbbad"))
+    vp = view_of(html)
+    st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    check(st == 200 and b"No section of this notebook could be shown." in body,
+          "a notebook none of whose sections can be read says so in the frame")
+    with open(logpath, errors="replace") as f:
+        log = f.read()
+    check(any("section not shown: Kept By SharePoint.one: worker exit code 17: the OneNote section could not be "
+              "read (by the server's own reader, not LibreOffice); the worker says: OneNote: the section could not "
+              "be opened: packaging: Packaging Start is missing" in l for l in log.splitlines()),
+          "a damaged section in SharePoint's packaging: the log says where it is damaged, and LibreOffice is not blamed")
+    st, h, html = open_one(folder_src("nbsrv"))
+    vp = view_of(html)
+    st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    i1, i2 = body.find(b"<h3>Read from SharePoint</h3>"), body.find(b"<h3>Second page</h3>")
+    check(st == 200 and b"<h2>Server Copy</h2>" in body and 0 <= i1 < i2,
+          "a section in SharePoint's packaging is shown: its pages, in the section's order (%s)" % st)
+    check(b"Text of the second revision, which replaces the first." in body and
+          b"Text of the first revision." not in body and b"Plain text on the second page." in body,
+          "... each page as its current revision has it (a later revision's object replaces the earlier)")
+    check(b"data:image/png;base64," in body, "... with its picture, from the package's Object Data BLOB")
+    st, h, html = open_one(wopisrc("onebad"), q="")
+    check(st == 200 and b"notebooks are shown, not yet edited, by this server" in html,
+          "a section opened with the edit action is shown read-only, and the bar says so")
+    st, h, html = open_one(wopisrc("hello"))
+    check(st == 415, "a file that is no section is not taken by the OneNote action (%s)" % st)
+    st, h, html = req("POST", "/oo/view?WOPISrc=" + urllib.parse.quote(folder_src("nb"), safe=""), form, hdr)
+    check(st == 400, "a folder is asked for only by the OneNote action, not by view (%s)" % st)
+    st, h, html = open_one(folder_src("nb"), port=None)
+    check(st == 404, "without EnableOneNote the OneNote action is not answered (%s)" % st)
+
 def farm_checks():
     form = urllib.parse.urlencode({"access_token": TOKEN, "access_token_ttl": "0"}).encode()
     q = "WOPISrc=" + urllib.parse.quote(wopisrc("farm"), safe="")
@@ -2256,6 +2471,108 @@ def farm_checks():
     sid3, j3 = open_on(EDIT2_PORT)
     check(j3.get("ok"), "server 2 opens it once server 1 has released the cluster lock")
     req("POST", "/oo/s/" + sid3 + "/close", b"", port=EDIT2_PORT)
+
+def catalogs():
+    """{tag: {key: text}} of every catalog in lang/, and the tags written
+    right to left - read as tools/mk_lang.py reads them"""
+    sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+    import mk_lang
+    keys, texts = mk_lang.load()
+    rtl = set(t for t, _, _, r in mk_lang.LANGUAGES if r)
+    return texts, rtl
+
+def esc(t):
+    return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;").replace("'", "&#39;")
+
+def lang_checks(tmp):
+    """Each browser is answered in the first of its languages the server
+    has (Accept-Language), from the language DLL of that language; English
+    where it has none of them. Pages and the editor alike."""
+    texts, rtl = catalogs()
+    others = sorted(t for t in texts if t != "en-US")
+    log = server_log(tmp)
+    m = re.search(r"\[INFO\] languages: (en-US[^\r\n]*)", log)
+    have = m.group(1).split() if m else []
+    check(have[:1] == ["en-US"] and sorted(have[1:]) == others,
+          "the server says at its start which languages it has: English and every catalog (%d) %s"
+          % (len(others) + 1, " ".join(have[:6]) + (" ..." if len(have) > 6 else "")))
+
+    def start(al):
+        st, h, html = req("GET", "/", headers={"Accept-Language": al} if al is not None else {})
+        m = re.search(rb'<html lang="([A-Za-z-]+)"( dir="rtl")?', html)
+        return st, h, html, (m.group(1).decode() if m else None), bool(m and m.group(2))
+
+    wrong = []
+    for tag in others:
+        st, h, html, lang, right_to_left = start(tag)
+        heading = esc(texts[tag].get("start.heading", texts["en-US"]["start.heading"]))
+        if not (st == 200 and lang == tag and heading.encode() in html and right_to_left == (tag in rtl) and
+                h.get("Vary") == "Accept-Language"):
+            wrong.append(tag)
+    check(others and not wrong,
+          "each language's start page is in that language, says which in <html lang>, right to left where the "
+          "language is written so, and varies with Accept-Language (%d)%s"
+          % (len(others), wrong and " - NOT " + ", ".join(wrong) or ""))
+
+    st, h, html, lang, _ = start(None)
+    check(lang == "en-US" and b"Open documents in a web browser" in html and h.get("Vary") == "Accept-Language",
+          "no Accept-Language: English (%s)" % lang)
+    picks = []
+    for al, want in (("de-AT", "de-DE"),                          # the language when its region is not there
+                     ("DE-de", "de-DE"),                          # tags are case-insensitive
+                     ("x-klingon, de;q=0.5", "de-DE"),            # the first the server has
+                     ("en;q=0.4, de;q=0.8", "de-DE"),             # by weight, not by order
+                     ("de;q=0, xx-YY", "en-US"),                  # q=0: not this one
+                     ("de;q=0.001", "de-DE"),                     # a low weight is a weight
+                     ("de;Q=0.5", "de-DE"),                       # the name of a parameter in either case
+                     ("de;q=0.0001, xx", "en-US"),                # more than three decimals: no weight
+                     ("de;q=1.5, xx", "en-US"),                   # a weight above 1: the entry is bad
+                     ("*", "en-US"),                              # any: the server's own, English
+                     ("", "en-US"),
+                     ("zz-ZZ,de-DE;q=0.8,de;q=0.7" + ",xx" * 300, "de-DE")):   # a long list
+        lang = start(al)[3]
+        if lang != want:
+            picks.append("%r: %s, not %s" % (al[:40], lang, want))
+    check(not picks, "the language is chosen as the browser weighs its languages, a region falls back to its "
+          "language, and a list the server has nothing of gives English%s" % (picks and " - " + "; ".join(picks) or ""))
+    check("de-DE" in texts and texts["de-DE"]["start.heading"] != texts["en-US"]["start.heading"],
+          "the German catalog is a translation")
+
+    # a page with a message, in the browser's language
+    st, h, html = req("GET", "/nothing/here", headers={"Accept-Language": "de"})
+    check(st == 404 and ("<h1>%s</h1>" % esc(texts["de-DE"]["page.not_found.title"])).encode() in html and
+          b'<html lang="de-DE"' in html and h.get("Vary") == "Accept-Language",
+          "a message page in German (%s)" % st)
+    st, h, _ = req("GET", "/oo/static/%s/start.js" % VER, headers={"Accept-Language": "de"})
+    check(st == 200 and "Vary" not in h, "a file that is the same in every language says nothing of languages")
+
+    # the editor: the page's own texts, the parts of web/ and the texts of
+    # the script - all three in the browser's language
+    FILES["langedit"] = {"name": "Sprache.docx", "content": HELLO,
+                         "extra": {"UserCanWrite": True, "SupportsUpdate": True, "SupportsLocks": True,
+                                   "SupportsGetLock": True}}
+    LOCKS["langedit"] = ""
+    form = urllib.parse.urlencode({"access_token": TOKEN, "access_token_ttl": "0"}).encode()
+    st, h, html = req("POST", "/oo/edit?WOPISrc=" + urllib.parse.quote(wopisrc("langedit"), safe=""), form,
+                      {"Content-Type": "application/x-www-form-urlencoded", "Accept-Language": "de-DE,de;q=0.9"},
+                      port=EDIT_PORT)
+    m = re.search(rb'<script type="application/json" id="ui-texts">(.*?)</script>', html, re.S)
+    try:
+        js = json.loads(m.group(1)) if m else {}
+    except ValueError:
+        js = {}
+    de = texts["de-DE"]
+    check(st == 200 and b'<html lang="de-DE"' in html and
+          ('title="%s"' % esc(de["ed.undo_ctrl_z"])).encode() in html and
+          ('>%s<' % esc(de["bar.save"])).encode() in html and
+          js.get("js.unsaved") == de["js.unsaved"] and js.get("js.page_of") == de["js.page_of"] and
+          all(k.startswith("js.") for k in js) and len(js) == sum(1 for k in texts["en-US"] if k.startswith("js.")) and
+          b"{{" not in html,
+          "the editor in German: its bar, the ribbon from web/ and the texts its script shows (%d), no key left "
+          "unfilled" % len(js))
+    sid = re.search(rb'data-sid="([A-Za-z0-9_-]{43})"', html)
+    if sid:
+        req("POST", "/oo/s/" + sid.group(1).decode() + "/close", b"", port=EDIT_PORT)
 
 def lockid_checks(tmp):
     """The id of the lock a server takes on a document's host: no
@@ -4072,6 +4389,7 @@ def book_read_checks(tmp):
             dragged = wait_for(pg, lambda: name() in ("A1:B2", "B2:A1"))
             pg.mouse.click(*at("B", "4"))
             same = wait_for(pg, lambda: name() == "B4" and fx() == "=SUM(B2:B3)")
+            pg.wait_for_selector("#colhdr", state="visible", timeout=30000)
             pg.click("#colhdr", position={"x": mid(cj["c"], "B"), "y": 5})
             column = wait_for(pg, lambda: name().startswith("B1:B") or name().startswith("B:B"))
             allowed = re.compile(r"^(t=k&a=[01]&b=0&c=\d+|t=u&a=\.uno%3A(SelectAll|SelectColumn|SelectRow)|t=a&a=[89]&b=.+)$")
@@ -4089,6 +4407,10 @@ def book_read_checks(tmp):
             tabs = lambda: pg.evaluate("Array.prototype.map.call(document.querySelectorAll('#s-sheets button'), "
                                        "function (b) { return b.textContent + (b.getAttribute('aria-selected') === 'true' ? '*' : ''); })")
             shown = wait_for(pg, lambda: tabs() == ["Budget*", "Third"])
+            # wait for the tab element itself before clicking it: under
+            # concurrent load the workbook can still be opening when we get
+            # here, and a bare click would sit on a 30s selector timeout
+            pg.wait_for_selector("#s-sheets button[data-i='2']", state="visible", timeout=30000)
             pg.click("#s-sheets button[data-i='2']")
             went = wait_for(pg, lambda: tabs() == ["Budget", "Third*"] and pg.input_value("#fx") == "t")
             pg.dblclick("#s-sheets button[data-i='2']")

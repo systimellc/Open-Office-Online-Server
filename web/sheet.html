@@ -29,101 +29,101 @@
 <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></symbol>
 <symbol id="i-more" viewBox="0 0 20 20"><circle class="dot" cx="5" cy="10" r="1.3"/><circle class="dot" cx="10" cy="10" r="1.3"/><circle class="dot" cx="15" cy="10" r="1.3"/></symbol>
 </svg>
-<nav id="ribbon" aria-label="Commands">
+<nav id="ribbon" aria-label="{{ed.commands}}">
 <div class="tabs" role="tablist">
-<button type="button" role="tab" id="tab-file" aria-controls="p-file" aria-selected="false">File</button>
-<button type="button" role="tab" id="tab-home" aria-controls="p-home" aria-selected="true">Home</button>
-<button type="button" role="tab" id="tab-view" aria-controls="p-view" aria-selected="false">View</button>
+<button type="button" role="tab" id="tab-file" aria-controls="p-file" aria-selected="false">{{ed.file}}</button>
+<button type="button" role="tab" id="tab-home" aria-controls="p-home" aria-selected="true">{{ed.home}}</button>
+<button type="button" role="tab" id="tab-view" aria-controls="p-view" aria-selected="false">{{ed.view}}</button>
 </div>
 <div class="row" id="p-file" role="tabpanel" aria-labelledby="tab-file" hidden>
-<span class="grp"><button type="button" class="btn text" data-do="save" title="Save (Ctrl+S)"><svg class="ic"><use href="#i-save"/></svg><span>Save</span></button></span>
+<span class="grp"><button type="button" class="btn text" data-do="save" title="{{ed.save_ctrl_s}}"><svg class="ic"><use href="#i-save"/></svg><span>{{ed.save}}</span></button></span>
 <span class="about" id="about"></span>
 </div>
 <div class="row" id="p-home" role="tabpanel" aria-labelledby="tab-home">
-<span class="grp" role="group" aria-label="Undo">
-<button type="button" class="btn" data-uno=".uno:Undo" data-able="Undo" title="Undo (Ctrl+Z)" aria-label="Undo"><svg class="ic"><use href="#i-undo"/></svg></button>
-<button type="button" class="btn" data-uno=".uno:Redo" data-able="Redo" title="Redo (Ctrl+Y)" aria-label="Redo"><svg class="ic"><use href="#i-redo"/></svg></button>
+<span class="grp" role="group" aria-label="{{ed.undo}}">
+<button type="button" class="btn" data-uno=".uno:Undo" data-able="Undo" title="{{ed.undo_ctrl_z}}" aria-label="{{ed.undo}}"><svg class="ic"><use href="#i-undo"/></svg></button>
+<button type="button" class="btn" data-uno=".uno:Redo" data-able="Redo" title="{{ed.redo_ctrl_y}}" aria-label="{{ed.redo}}"><svg class="ic"><use href="#i-redo"/></svg></button>
 </span>
-<span class="grp" role="group" aria-label="Clipboard">
-<button type="button" class="btn" data-do="paste" title="Paste (Ctrl+V)" aria-label="Paste"><svg class="ic"><use href="#i-paste"/></svg></button>
-<button type="button" class="btn" data-do="cut" title="Cut (Ctrl+X)" aria-label="Cut"><svg class="ic"><use href="#i-cut"/></svg></button>
-<button type="button" class="btn" data-do="copy" title="Copy (Ctrl+C)" aria-label="Copy"><svg class="ic"><use href="#i-copy"/></svg></button>
+<span class="grp" role="group" aria-label="{{ed.clipboard}}">
+<button type="button" class="btn" data-do="paste" title="{{ed.paste_ctrl_v}}" aria-label="{{ed.paste}}"><svg class="ic"><use href="#i-paste"/></svg></button>
+<button type="button" class="btn" data-do="cut" title="{{ed.cut_ctrl_x}}" aria-label="{{ed.cut}}"><svg class="ic"><use href="#i-cut"/></svg></button>
+<button type="button" class="btn" data-do="copy" title="{{ed.copy_ctrl_c}}" aria-label="{{ed.copy}}"><svg class="ic"><use href="#i-copy"/></svg></button>
 </span>
-<span class="grp" role="group" aria-label="Font">
-<select id="f-name" class="sel name" title="Font" aria-label="Font"></select>
-<select id="f-size" class="sel size" title="Font size" aria-label="Font size"></select>
-<button type="button" class="btn" data-uno=".uno:Bold" data-state="Bold" title="Bold (Ctrl+B)" aria-label="Bold" aria-pressed="false"><b>B</b></button>
-<button type="button" class="btn" data-uno=".uno:Italic" data-state="Italic" title="Italic (Ctrl+I)" aria-label="Italic" aria-pressed="false"><i class="it">I</i></button>
-<button type="button" class="btn" data-uno=".uno:Underline" data-state="Underline" title="Underline (Ctrl+U)" aria-label="Underline" aria-pressed="false"><u>U</u></button>
-<button type="button" class="btn" data-uno=".uno:Strikeout" data-state="Strikeout" title="Strikethrough" aria-label="Strikethrough" aria-pressed="false"><s>ab</s></button>
-<span class="split"><button type="button" class="btn" data-do="fill" title="Fill colour" aria-label="Fill colour"><span class="ca"><svg class="ic"><use href="#i-bucket"/></svg><span class="bar" id="c-fill"></span></span></button><button type="button" class="btn drop" data-pal="fill" title="More fill colours" aria-label="More fill colours" aria-haspopup="true"><svg class="ic sm"><use href="#i-down"/></svg></button></span>
-<span class="split"><button type="button" class="btn" data-do="color" title="Font colour" aria-label="Font colour"><span class="ca">A<span class="bar" id="c-color"></span></span></button><button type="button" class="btn drop" data-pal="color" title="More font colours" aria-label="More font colours" aria-haspopup="true"><svg class="ic sm"><use href="#i-down"/></svg></button></span>
-<button type="button" class="btn" data-uno=".uno:ResetAttributes" title="Clear formatting" aria-label="Clear formatting"><svg class="ic"><use href="#i-clear"/></svg></button>
+<span class="grp" role="group" aria-label="{{ed.font}}">
+<select id="f-name" class="sel name" title="{{ed.font}}" aria-label="{{ed.font}}"></select>
+<select id="f-size" class="sel size" title="{{ed.font_size}}" aria-label="{{ed.font_size}}"></select>
+<button type="button" class="btn" data-uno=".uno:Bold" data-state="Bold" title="{{ed.bold_ctrl_b}}" aria-label="{{ed.bold}}" aria-pressed="false"><b>B</b></button>
+<button type="button" class="btn" data-uno=".uno:Italic" data-state="Italic" title="{{ed.italic_ctrl_i}}" aria-label="{{ed.italic}}" aria-pressed="false"><i class="it">I</i></button>
+<button type="button" class="btn" data-uno=".uno:Underline" data-state="Underline" title="{{ed.underline_ctrl_u}}" aria-label="{{ed.underline}}" aria-pressed="false"><u>U</u></button>
+<button type="button" class="btn" data-uno=".uno:Strikeout" data-state="Strikeout" title="{{ed.strikethrough}}" aria-label="{{ed.strikethrough}}" aria-pressed="false"><s>ab</s></button>
+<span class="split"><button type="button" class="btn" data-do="fill" title="{{ed.fill_color}}" aria-label="{{ed.fill_color}}"><span class="ca"><svg class="ic"><use href="#i-bucket"/></svg><span class="bar" id="c-fill"></span></span></button><button type="button" class="btn drop" data-pal="fill" title="{{ed.more_fill_colors}}" aria-label="{{ed.more_fill_colors}}" aria-haspopup="true"><svg class="ic sm"><use href="#i-down"/></svg></button></span>
+<span class="split"><button type="button" class="btn" data-do="color" title="{{ed.font_color}}" aria-label="{{ed.font_color}}"><span class="ca">A<span class="bar" id="c-color"></span></span></button><button type="button" class="btn drop" data-pal="color" title="{{ed.more_font_colors}}" aria-label="{{ed.more_font_colors}}" aria-haspopup="true"><svg class="ic sm"><use href="#i-down"/></svg></button></span>
+<button type="button" class="btn" data-uno=".uno:ResetAttributes" title="{{ed.clear_formatting}}" aria-label="{{ed.clear_formatting}}"><svg class="ic"><use href="#i-clear"/></svg></button>
 </span>
-<span class="grp" role="group" aria-label="Alignment">
-<button type="button" class="btn" data-uno=".uno:AlignTop" title="Top align" aria-label="Top align"><svg class="ic"><use href="#i-top"/></svg></button>
-<button type="button" class="btn" data-uno=".uno:AlignVCenter" title="Middle align" aria-label="Middle align"><svg class="ic"><use href="#i-middle"/></svg></button>
-<button type="button" class="btn" data-uno=".uno:AlignBottom" title="Bottom align" aria-label="Bottom align"><svg class="ic"><use href="#i-bottom"/></svg></button>
-<button type="button" class="btn" data-uno=".uno:AlignLeft" data-state="AlignLeft" title="Align left" aria-label="Align left" aria-pressed="false"><svg class="ic"><use href="#i-left"/></svg></button>
-<button type="button" class="btn" data-uno=".uno:AlignHorizontalCenter" data-state="AlignHorizontalCenter" title="Centre" aria-label="Centre" aria-pressed="false"><svg class="ic"><use href="#i-center"/></svg></button>
-<button type="button" class="btn" data-uno=".uno:AlignRight" data-state="AlignRight" title="Align right" aria-label="Align right" aria-pressed="false"><svg class="ic"><use href="#i-right"/></svg></button>
-<button type="button" class="btn" data-uno=".uno:WrapText" data-state="WrapText" title="Wrap text" aria-label="Wrap text" aria-pressed="false"><svg class="ic"><use href="#i-wrap"/></svg></button>
-<button type="button" class="btn" id="b-merge" data-uno=".uno:ToggleMergeCells" data-state="ToggleMergeCells" data-able="ToggleMergeCells" title="Merge and centre" aria-label="Merge and centre" aria-pressed="false"><svg class="ic"><use href="#i-merge"/></svg></button>
+<span class="grp" role="group" aria-label="{{ed.alignment}}">
+<button type="button" class="btn" data-uno=".uno:AlignTop" title="{{ed.top_align}}" aria-label="{{ed.top_align}}"><svg class="ic"><use href="#i-top"/></svg></button>
+<button type="button" class="btn" data-uno=".uno:AlignVCenter" title="{{ed.middle_align}}" aria-label="{{ed.middle_align}}"><svg class="ic"><use href="#i-middle"/></svg></button>
+<button type="button" class="btn" data-uno=".uno:AlignBottom" title="{{ed.bottom_align}}" aria-label="{{ed.bottom_align}}"><svg class="ic"><use href="#i-bottom"/></svg></button>
+<button type="button" class="btn" data-uno=".uno:AlignLeft" data-state="AlignLeft" title="{{ed.align_left}}" aria-label="{{ed.align_left}}" aria-pressed="false"><svg class="ic"><use href="#i-left"/></svg></button>
+<button type="button" class="btn" data-uno=".uno:AlignHorizontalCenter" data-state="AlignHorizontalCenter" title="{{ed.center}}" aria-label="{{ed.center}}" aria-pressed="false"><svg class="ic"><use href="#i-center"/></svg></button>
+<button type="button" class="btn" data-uno=".uno:AlignRight" data-state="AlignRight" title="{{ed.align_right}}" aria-label="{{ed.align_right}}" aria-pressed="false"><svg class="ic"><use href="#i-right"/></svg></button>
+<button type="button" class="btn" data-uno=".uno:WrapText" data-state="WrapText" title="{{ed.wrap_text}}" aria-label="{{ed.wrap_text}}" aria-pressed="false"><svg class="ic"><use href="#i-wrap"/></svg></button>
+<button type="button" class="btn" id="b-merge" data-uno=".uno:ToggleMergeCells" data-state="ToggleMergeCells" data-able="ToggleMergeCells" title="{{ed.merge_and_center}}" aria-label="{{ed.merge_and_center}}" aria-pressed="false"><svg class="ic"><use href="#i-merge"/></svg></button>
 </span>
-<span class="grp" role="group" aria-label="Number">
-<button type="button" class="btn text" data-uno=".uno:NumberFormatStandard" title="General number format" aria-label="General number format"><span class="num">123</span></button>
-<button type="button" class="btn" data-uno=".uno:NumberFormatCurrency" data-state="NumberFormatCurrency" title="Currency" aria-label="Currency" aria-pressed="false"><span class="num">$</span></button>
-<button type="button" class="btn" data-uno=".uno:NumberFormatPercent" data-state="NumberFormatPercent" title="Percentage" aria-label="Percentage" aria-pressed="false"><span class="num">%</span></button>
-<button type="button" class="btn text" data-uno=".uno:NumberFormatDate" data-state="NumberFormatDate" title="Date" aria-label="Date" aria-pressed="false"><span class="num">Date</span></button>
-<button type="button" class="btn" data-uno=".uno:NumberFormatIncDecimals" title="Increase decimals" aria-label="Increase decimals"><svg class="ic"><use href="#i-moredec"/></svg></button>
-<button type="button" class="btn" data-uno=".uno:NumberFormatDecDecimals" title="Decrease decimals" aria-label="Decrease decimals"><svg class="ic"><use href="#i-lessdec"/></svg></button>
+<span class="grp" role="group" aria-label="{{ed.number}}">
+<button type="button" class="btn text" data-uno=".uno:NumberFormatStandard" title="{{ed.general_number_format}}" aria-label="{{ed.general_number_format}}"><span class="num">123</span></button>
+<button type="button" class="btn" data-uno=".uno:NumberFormatCurrency" data-state="NumberFormatCurrency" title="{{ed.currency}}" aria-label="{{ed.currency}}" aria-pressed="false"><span class="num">$</span></button>
+<button type="button" class="btn" data-uno=".uno:NumberFormatPercent" data-state="NumberFormatPercent" title="{{ed.percentage}}" aria-label="{{ed.percentage}}" aria-pressed="false"><span class="num">%</span></button>
+<button type="button" class="btn text" data-uno=".uno:NumberFormatDate" data-state="NumberFormatDate" title="{{ed.date}}" aria-label="{{ed.date}}" aria-pressed="false"><span class="num">{{ed.date}}</span></button>
+<button type="button" class="btn" data-uno=".uno:NumberFormatIncDecimals" title="{{ed.increase_decimals}}" aria-label="{{ed.increase_decimals}}"><svg class="ic"><use href="#i-moredec"/></svg></button>
+<button type="button" class="btn" data-uno=".uno:NumberFormatDecDecimals" title="{{ed.decrease_decimals}}" aria-label="{{ed.decrease_decimals}}"><svg class="ic"><use href="#i-lessdec"/></svg></button>
 </span>
-<span class="grp" role="group" aria-label="Cells">
-<button type="button" class="btn" data-uno=".uno:InsertRowsBefore" title="Insert rows above" aria-label="Insert rows above"><svg class="ic"><use href="#i-rowins"/></svg></button>
-<button type="button" class="btn" data-uno=".uno:InsertColumnsBefore" title="Insert columns to the left" aria-label="Insert columns to the left"><svg class="ic"><use href="#i-colins"/></svg></button>
-<button type="button" class="btn" data-uno=".uno:DeleteRows" title="Delete rows" aria-label="Delete rows"><svg class="ic"><use href="#i-rowdel"/></svg></button>
-<button type="button" class="btn" data-uno=".uno:DeleteColumns" title="Delete columns" aria-label="Delete columns"><svg class="ic"><use href="#i-coldel"/></svg></button>
+<span class="grp" role="group" aria-label="{{ed.cells}}">
+<button type="button" class="btn" data-uno=".uno:InsertRowsBefore" title="{{ed.insert_rows_above}}" aria-label="{{ed.insert_rows_above}}"><svg class="ic"><use href="#i-rowins"/></svg></button>
+<button type="button" class="btn" data-uno=".uno:InsertColumnsBefore" title="{{ed.insert_columns_to_the_left}}" aria-label="{{ed.insert_columns_to_the_left}}"><svg class="ic"><use href="#i-colins"/></svg></button>
+<button type="button" class="btn" data-uno=".uno:DeleteRows" title="{{ed.delete_rows}}" aria-label="{{ed.delete_rows}}"><svg class="ic"><use href="#i-rowdel"/></svg></button>
+<button type="button" class="btn" data-uno=".uno:DeleteColumns" title="{{ed.delete_columns}}" aria-label="{{ed.delete_columns}}"><svg class="ic"><use href="#i-coldel"/></svg></button>
 </span>
-<span class="grp" role="group" aria-label="Editing">
-<button type="button" class="btn" data-uno=".uno:AutoSum" title="AutoSum" aria-label="AutoSum"><span class="num sigma">&#931;</span></button>
-<button type="button" class="btn" data-uno=".uno:SortAscending" title="Sort A to Z" aria-label="Sort A to Z"><svg class="ic"><use href="#i-sortaz"/></svg></button>
-<button type="button" class="btn" data-uno=".uno:SortDescending" title="Sort Z to A" aria-label="Sort Z to A"><svg class="ic"><use href="#i-sortza"/></svg></button>
+<span class="grp" role="group" aria-label="{{ed.editing}}">
+<button type="button" class="btn" data-uno=".uno:AutoSum" title="{{ed.autosum}}" aria-label="{{ed.autosum}}"><span class="num sigma">&#931;</span></button>
+<button type="button" class="btn" data-uno=".uno:SortAscending" title="{{ed.sort_a_to_z}}" aria-label="{{ed.sort_a_to_z}}"><svg class="ic"><use href="#i-sortaz"/></svg></button>
+<button type="button" class="btn" data-uno=".uno:SortDescending" title="{{ed.sort_z_to_a}}" aria-label="{{ed.sort_z_to_a}}"><svg class="ic"><use href="#i-sortza"/></svg></button>
 </span>
-<button type="button" class="btn more" id="b-more" data-do="more" title="Show all commands" aria-label="Show all commands" aria-expanded="false" hidden><svg class="ic"><use href="#i-more"/></svg></button>
+<button type="button" class="btn more" id="b-more" data-do="more" title="{{ed.show_all_commands}}" aria-label="{{ed.show_all_commands}}" aria-expanded="false" hidden><svg class="ic"><use href="#i-more"/></svg></button>
 </div>
 <div class="row" id="p-view" role="tabpanel" aria-labelledby="tab-view" hidden>
-<span class="grp" role="group" aria-label="Zoom">
-<button type="button" class="btn" data-do="zoomout" title="Zoom out" aria-label="Zoom out"><svg class="ic"><use href="#i-zoomout"/></svg></button>
-<button type="button" class="btn" data-do="zoomin" title="Zoom in" aria-label="Zoom in"><svg class="ic"><use href="#i-zoomin"/></svg></button>
-<button type="button" class="btn text" data-do="zoom100" title="Show the sheet at 100 %"><span>100 %</span></button>
+<span class="grp" role="group" aria-label="{{ed.zoom}}">
+<button type="button" class="btn" data-do="zoomout" title="{{ed.zoom_out}}" aria-label="{{ed.zoom_out}}"><svg class="ic"><use href="#i-zoomout"/></svg></button>
+<button type="button" class="btn" data-do="zoomin" title="{{ed.zoom_in}}" aria-label="{{ed.zoom_in}}"><svg class="ic"><use href="#i-zoomin"/></svg></button>
+<button type="button" class="btn text" data-do="zoom100" title="{{ed.zoom_100_sheet}}"><span>100 %</span></button>
 </span>
 </div>
 </nav>
 <p class="ended" id="ended" role="alert" hidden></p>
 <div id="fbar">
-<input id="namebox" type="text" aria-label="Name box: the cell, or a cell to go to" title="The cell - type one, such as B7, and press Enter to go there" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="21">
+<input id="namebox" type="text" aria-label="{{ed.name_box}}" title="{{ed.name_box_tip}}" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="21">
 <span class="fx" aria-hidden="true">fx</span>
-<input id="fx" type="text" aria-label="Formula bar: the content of the cell" title="The content of the cell - change it and press Enter" autocomplete="off" autocapitalize="off" spellcheck="false">
+<input id="fx" type="text" aria-label="{{ed.formula_bar}}" title="{{ed.formula_bar_tip}}" autocomplete="off" autocapitalize="off" spellcheck="false">
 </div>
 <div id="grid">
-<div id="corner" title="Select all cells"></div>
+<div id="corner" title="{{ed.select_all_cells}}"></div>
 <canvas id="colhdr" aria-hidden="true"></canvas>
 <canvas id="rowhdr" aria-hidden="true"></canvas>
 <main id="paper">
 <div id="sheet"><canvas id="cv"></canvas></div>
-<textarea id="keys" aria-label="Cell content" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
-<p class="wait" id="wait">Opening the workbook&#8230;</p>
+<textarea id="keys" aria-label="{{ed.cell_content}}" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+<p class="wait" id="wait">{{ed.opening_the_workbook}}</p>
 </main>
 </div>
 <div class="pal" id="pal" role="menu" hidden></div>
 <footer id="bar">
-<span class="sheets" id="s-sheets" role="tablist" aria-label="Sheets"></span>
-<button type="button" class="btn addsheet" id="b-addsheet" title="New sheet" aria-label="New sheet"><svg class="ic sm"><use href="#i-plus"/></svg></button>
+<span class="sheets" id="s-sheets" role="tablist" aria-label="{{ed.sheets}}"></span>
+<button type="button" class="btn addsheet" id="b-addsheet" title="{{ed.new_sheet}}" aria-label="{{ed.new_sheet}}"><svg class="ic sm"><use href="#i-plus"/></svg></button>
 <span id="s-count"></span>
 <span id="s-sum"></span>
 <span class="zoom">
-<button type="button" class="btn" data-do="zoomout" title="Zoom out" aria-label="Zoom out"><svg class="ic sm"><use href="#i-zoomout"/></svg></button>
-<button type="button" class="btn text" id="z-val" data-do="zoom100" title="Show the sheet at 100 %">100 %</button>
-<button type="button" class="btn" data-do="zoomin" title="Zoom in" aria-label="Zoom in"><svg class="ic sm"><use href="#i-zoomin"/></svg></button>
+<button type="button" class="btn" data-do="zoomout" title="{{ed.zoom_out}}" aria-label="{{ed.zoom_out}}"><svg class="ic sm"><use href="#i-zoomout"/></svg></button>
+<button type="button" class="btn text" id="z-val" data-do="zoom100" title="{{ed.zoom_100_sheet}}">100 %</button>
+<button type="button" class="btn" data-do="zoomin" title="{{ed.zoom_in}}" aria-label="{{ed.zoom_in}}"><svg class="ic sm"><use href="#i-zoomin"/></svg></button>
 </span>
 </footer>

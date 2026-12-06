@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->
+<!--
+  BuildVersion.vcxproj - gives every build of WopiServer.sln version numbers
+  of its own, before anything is compiled
+
+  A project with nothing to compile (ConfigurationType Utility) whose
+  pre-build step runs tools\Set-BuildVersion.ps1 -PreBuild: the version in
+  src\common\version.h one higher, and a new ProductCode there (the script
+  says why each). Every other project of the solution depends on it
+  (WopiServer.sln), so the numbers are written before the first source
+  that includes version.h is compiled and before the package reads them -
+  also when Visual Studio builds projects in parallel. (The WiX project
+  reads them when it builds, so its package has this build's numbers.)
+
+  DisableFastUpToDateCheck: the project has no inputs and no outputs, so
+  Visual Studio would find it up to date and skip it - and with it the
+  stamp - from the second build on.
+
+  In the build pipeline the numbers are stamped by a step of its own, with
+  the pipeline's counter and commit (azure-pipelines.yml); the script finds
+  WOPI_BUILD_STAMPED set there and leaves them as they are.
+-->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{7C20472E-7D2B-4454-B6D4-96AB0DAB578E}</ProjectGuid>
+    <RootNamespace>BuildVersion</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Utility</ConfigurationType>
+    <PlatformToolset>ClangCL</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>$(SolutionDir)bin\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)obj\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <PreBuildEvent>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(MSBuildThisFileDirectory)..\tools\Set-BuildVersion.ps1" -PreBuild</Command>
+      <Message>Version numbers of this build (tools\Set-BuildVersion.ps1 -PreBuild)</Message>
+    </PreBuildEvent>
+  </ItemDefinitionGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

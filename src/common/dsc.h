@@ -79,7 +79,9 @@
  *                      STR$ (STR$GET1_DX, STR$COPY_DX ..., STR$FREE1_DX)
  *   blocks             zalloc/zfree below: LIB$GET_VM / LIB$FREE_VM in a
  *                      zone, the size kept in front of the block
- *   byte buffers       buf.h: one growing block of zalloc memory
+ *   64-bit strings     dsc64_get1/dsc64_free1 below and buf.h: one block
+ *                      from LIB$GET_VM_64 in the owner's zone, described by
+ *                      a 64-bit descriptor
  *   requests           every request thread has a zone of its own
  *                      (app_new_zone), a request's scratch strings come
  *                      from a pool and go back in rq_end (app.h)
@@ -154,8 +156,13 @@
  *
  * A descriptor holds at most 65535 bytes (dsc$w_length is a word). That
  * is the limit for every single string value - names, URLs, tokens, JSON
- * fields. Response bodies and file contents can be larger; they are byte
- * buffers (buf.h), assembled from descriptors.
+ * fields. Whatever can be longer - a response body, a file's contents, a
+ * tile's pixels, a frame of the editing worker, text LibreOffice returns -
+ * is described by a 64-bit descriptor (struct dsc64$descriptor, DSC64$ in
+ * the OpenVMS Calling Standard), whose length is a quadword, and goes from
+ * function to function as that descriptor, by reference, exactly as a
+ * string does. The section "data past 65535 bytes" below has the routines;
+ * buf.h has the 64-bit string that grows.
  */
 #ifndef WOPI_DSC_H
 #define WOPI_DSC_H
@@ -167,6 +174,7 @@
 #include "ssdef.h"
 #include "stsdef.h"
 #include "strdef.h"
+#include "libdef.h"
 #include "str$routines.h"
 #include "lib$routines.h"
 
@@ -198,12 +206,82 @@ void dsc_part(struct dsc$descriptor *v, const struct dsc$descriptor *s, size_t o
 /* the last c in s: 1-based position as STR$POSITION counts, 0 if none */
 int dsc_rposition(const struct dsc$descriptor *s, char c);
 
-/* appends v in decimal, or n bytes as lower-case hex; STR$ status */
+/* appends v in decimal, or the bytes of a string as lower-case hex; STR$
+ * status */
 unsigned int dsc_append_u64(struct dsc$descriptor *d, uint64_t v);
-unsigned int dsc_append_hex(struct dsc$descriptor *d, const unsigned char *p, size_t n);
+unsigned int dsc_append_hex(struct dsc$descriptor *d, const struct dsc$descriptor *bytes);
 
 /* decimal digits only, no sign, no overflow: 1 and *v; otherwise 0 */
 int dsc_to_u64(const struct dsc$descriptor *s, uint64_t *v);
+
+/* ---- a string's bytes, without handing out its pointer --------------------
+ * A descriptor is passed by reference wherever a string goes from one
+ * function to another: the length travels with the address, so the callee
+ * cannot read or write past what the caller owns. Taking dsc$a_pointer out
+ * of a descriptor and passing it on undoes that - the callee gets an address
+ * and a length somebody typed next to it. The four routines below cover the
+ * places where code used to do so for a whole string; dsc$a_pointer itself is
+ * then left to three kinds of code:
+ *   - the routines that implement strings (this file, text.c, buf.c);
+ *   - a byte loop over ONE string inside ONE function, bounded by that
+ *     string's dsc$w_length (parsers, validators);
+ *   - a call into something that knows no descriptors - the operating
+ *     system, LibreOfficeKit. Where such a callee takes the length
+ *     (WriteFile, HTTP.sys), the descriptor's own length is passed with the
+ *     pointer; where it wants a C string, the pointer is that of a string
+ *     known to end in a NUL: a $DESCRIPTOR constant (a C literal ends in
+ *     one, outside the counted length), or a copy made with dsc_nul
+ *     (STR$CONCAT(&z, s, &dsc_nul, DSC_END)) or to_utf16 / win_wide. */
+
+/* Overwrite the bytes of s with zeros - for a secret (an access token, a
+ * URL that carries one) before its memory goes back to STR$, which does not
+ * clear what it frees. The string keeps its length; a null or empty string
+ * is left alone. */
+void dsc_wipe(struct dsc$descriptor *s);
+
+/* 1 if a and b have the same length and the same bytes, taking the same
+ * time whatever the bytes are (see mem_eq_ct) - for secrets and ids. The
+ * lengths are not secret: differing ones return 0 at once. */
+int dsc_eq_ct(const struct dsc$descriptor *a, const struct dsc$descriptor *b);
+
+/* Store the bytes of src into dst from byte offset off (0-based), inside
+ * dst's CURRENT length: nothing grows, nothing is allocated. Returns 1, or 0
+ * - with dst untouched - if src would not fit there. For filling a string
+ * that was sized beforehand (STR$GET1_DX) piece by piece, where appending
+ * would copy the whole string for every piece. dst must be memory that may
+ * be written - a class D string or a view of a buffer, never a constant. */
+int dsc_put(struct dsc$descriptor *dst, size_t off, const struct dsc$descriptor *src);
+
+/* The C string of a descriptor, for a callee that takes no length - the C
+ * library's few system calls, the loader, LibreOfficeKit. Two forms, because
+ * a string can end in a NUL in two ways, and each form CHECKS that it does
+ * instead of trusting the caller's reading of the code:
+ *
+ *   dsc_z    for a string built to end in one: STR$CONCAT(&z, s, &dsc_nul,
+ *            DSC_END), with_nul. The NUL is the last counted byte.
+ *   dsc_zk   for a $DESCRIPTOR constant: the C literal behind it ends in a
+ *            NUL that the length does not count. ONLY for such constants -
+ *            the check reads the byte after the string, which exists for a
+ *            literal and for nothing else (on any other string the address
+ *            sanitizer of the tests reports that read).
+ *
+ * A string that fails the check is not passed on: the callee gets an empty
+ * C string and fails in its own way (no such file, no such command) rather
+ * than reading on through memory until it meets a zero. */
+const char *dsc_z(const struct dsc$descriptor *z);
+const char *dsc_zk(const struct dsc$descriptor *k);
+/* The same check for UTF-16 text as Windows APIs take it (winutil.h: the
+ * length of a wide descriptor counts its terminating NUL, constants
+ * included, so one form covers both): the pointer if the last two counted
+ * bytes are zero, else a pointer to an empty UTF-16 string. void *, because
+ * wchar_t is not 16 bits everywhere this file is compiled; the Windows
+ * files cast it (W(), winutil.h). */
+const void *dsc_z16(const struct dsc$descriptor *w);
+
+/* Copy the bytes of s into the block dst of cap bytes; returns how many were
+ * copied, which is less than the length of s when the block is smaller. For
+ * the few fixed-size fields that are not descriptors (a session's id). */
+size_t dsc_copy_out(void *dst, size_t cap, const struct dsc$descriptor *s);
 
 /* ---- bytes --------------------------------------------------------------- */
 /* Copies of any length through LIB$MOVC5, in pieces of at most 65535 bytes,
@@ -216,9 +294,219 @@ int    mem_eq_ct(const void *a, const void *b, size_t n);   /* constant time */
 /* length of a NUL-terminated string an API handed over (argv, getenv) */
 size_t z_len(const char *z);
 
+/* ---- data past 65535 bytes: 64-bit descriptors (DSC64$) --------------------
+ * A 32-bit descriptor's length is a word. Data that can be longer is NOT
+ * passed as an address and a length next to it - that is the form the
+ * descriptor exists to replace: the callee would have to believe a number
+ * somebody typed beside a pointer. It is described by a 64-bit descriptor
+ * and goes by reference, like every string:
+ *
+ *   struct dsc64$descriptor   dsc64$w_mbo = 1 and dsc64$l_mbmo = -1 mark the
+ *                             form (descrip.h), dsc64$q_length and
+ *                             dsc64$pq_pointer are the string
+ *   constants                 $DESCRIPTOR64(name, "text"), or
+ *                             $DESCRIPTOR64_A(name, array) for a byte array
+ *                             (the pages in web_assets.h)
+ *   views                     dsc64_view, dsc64_of, dsc64_part, dsc64_from_z:
+ *                             class S, memory somebody else owns
+ *   owned                     dsc64_get1 / dsc64_free1, and buf.h for the
+ *                             one that grows: memory from LIB$GET_VM_64 in a
+ *                             vmsrt zone - see "whose memory" below
+ *
+ * STR$ and a 64-bit descriptor. On OpenVMS every STR$ routine takes a
+ * descriptor of either form and tells them apart by the two marks. vmsrt's
+ * do not, and must not: on this port offset 4 of a 32-bit descriptor - where
+ * the MBMO mark of the 64-bit form stands - is compiler padding, whose
+ * content nothing defines (descrip.h, $IS_DESC64; str.c, src_of). A
+ * one-character string with -1 left in its padding would be read as a
+ * 64-bit descriptor. So here THE TYPE SAYS THE FORM, at compile time:
+ *   - "struct dsc$descriptor *" is a 32-bit string, for STR$ and for the
+ *     routines of this file and of text.h;
+ *   - "struct dsc64$descriptor *" is 64-bit data, for the dsc64_ routines
+ *     below and for buf.h. They read its fields themselves (or through
+ *     STR$ANALYZE_SDESC_64, the one vmsrt routine that takes the 64-bit
+ *     form, and verifies the marks);
+ *   - the compiler refuses to pass one for the other. A piece of 64-bit
+ *     data that is a string value becomes a 32-bit view through
+ *     dsc64_text, and a string becomes 64-bit data through dsc64_of.
+ * What STR$ does for strings, the dsc64_ routines below do for data:
+ * dsc64_find for STR$POSITION, dsc64_eq for STR$COMPARE_EQL, dsc64_part
+ * for a substring.
+ *
+ * Whose memory. A 64-bit string this program allocates comes from
+ * LIB$GET_VM_64 in a zone and goes back through LIB$FREE_VM_64 - never from
+ * the C library, and not from STR$ either, whose strings end at a word. The
+ * reasons are the ones given for all memory above: vmsrt puts a checked
+ * header and trailer around each block and verifies the zone (with
+ * VRT_VM_CHECK=full at every call), so a write past the end of a body or a
+ * pixel buffer is found by the allocator instead of quietly changing the
+ * neighbour; and a zone goes back as a whole, so a request's or a worker
+ * frame's large blocks cannot outlive it. Such a string is class S, not
+ * class D: class D says "STR$ owns this", and STR$ checks a class D source
+ * against ITS zone (and would refuse ours); class S says "the caller manages
+ * the memory", which is the case - the owner frees it with the zone and
+ * the length it was allocated with, both of which dsc64_free1 takes.
+ *
+ * Memory that is not ours (text LibreOfficeKit returns, an HTTP.sys request
+ * body) gets a class S view and is never written or freed through it. */
+
+/* a byte array as a 64-bit string constant - the form of $DESCRIPTOR64 for
+ * data that is not a C literal: every byte of the array counts */
+#define $DESCRIPTOR64_A(name, array) \
+    struct dsc64$descriptor name = { 1, DSC$K_DTYPE_T, DSC$K_CLASS_S, -1, \
+                                     sizeof(array), (char *) (array) }
+
+/* "no such position" of dsc64_find */
+#define DSC64_NONE UINT64_MAX
+
+/* an empty 64-bit string, for variables and structure members before they
+ * are given a view or memory */
+void dsc64_init(struct dsc64$descriptor *d);
+
+/* View of n bytes at p. SS$_NORMAL, or STR$_STRTOOLON - the view is then
+ * empty - for a null pointer with a non-zero length. The ONE place an
+ * address and a length are put together: where memory enters the program
+ * (a block just read, an array, an API's answer). */
+unsigned int dsc64_view(struct dsc64$descriptor *v, const void *p, size_t n);
+
+/* View of a 32-bit string - for passing a string to a routine that takes
+ * data of any length. Reads class S, D and Z strings, the classes used
+ * here. */
+void dsc64_of(struct dsc64$descriptor *v, const struct dsc$descriptor *s);
+
+/* View of len bytes of s from byte offset off (0-based); both are clamped
+ * to s, so the view never reaches outside it. */
+void dsc64_part(struct dsc64$descriptor *v, const struct dsc64$descriptor *s, uint64_t off, uint64_t len);
+
+/* The same as a 32-bit view, for a piece that is a string value (a name, a
+ * number, a key) and goes on to STR$ or the routines here. off and len are
+ * clamped to s; SS$_NORMAL, or STR$_STRTOOLON with an empty view when the
+ * piece is longer than a 32-bit descriptor holds. */
+unsigned int dsc64_text(struct dsc$descriptor *v, const struct dsc64$descriptor *s, uint64_t off, uint64_t len);
+
+/* View of NUL-terminated text an API handed over (LibreOfficeKit: a
+ * callback's payload, an answer of getCommandValues), without the NUL. The
+ * text is measured here, once - there is no other way to learn its length -
+ * and from then on its length travels with it. A null pointer gives an
+ * empty view. */
+void dsc64_from_z(struct dsc64$descriptor *v, const char *z);
+
+/* 0-based offset of the first occurrence of what in s at or after offset
+ * from, or DSC64_NONE - what STR$POSITION does for a 32-bit string. An
+ * empty "what" is found at from, as STR$POSITION finds it; from past the
+ * end finds nothing. */
+uint64_t dsc64_find(const struct dsc64$descriptor *s, uint64_t from, const struct dsc$descriptor *what);
+
+/* 1 if a and b have the same length and bytes - what STR$COMPARE_EQL == 0
+ * says of two 32-bit strings */
+int dsc64_eq(const struct dsc64$descriptor *a, const struct dsc64$descriptor *b);
+
+/* Copy n bytes of s from offset off into dst. 1, or 0 - with dst untouched -
+ * if s does not have them. For reading a fixed-size field (a header, a
+ * number) out of data from outside; the check is here, so no caller reads
+ * past the end by miscounting. */
+int dsc64_get(void *dst, size_t n, const struct dsc64$descriptor *s, uint64_t off);
+
+/* Store the bytes of src into dst from offset off, inside dst's length:
+ * nothing grows. 1, or 0 with dst untouched if src does not fit there. dst
+ * must be memory that may be written: dsc64_get1's, or a view of a block the
+ * caller owns - never a constant. */
+int dsc64_put(struct dsc64$descriptor *dst, uint64_t off, const struct dsc64$descriptor *src);
+
+/* Fill s with the byte c - zeros before a secret's or a document's memory
+ * goes back to its zone, which does not clear what it frees. */
+void dsc64_fill(struct dsc64$descriptor *s, unsigned char c);
+
+/* An owned 64-bit string of n bytes (n > 0) from LIB$GET_VM_64 in the zone;
+ * the bytes are not initialised. A condition value: SS$_NORMAL, or the
+ * status of LIB$GET_VM_64 - d is then empty. d must be empty before (init,
+ * or freed): a string that still has memory is not overwritten, because
+ * that would lose the block (LIB$_BADBLOADR is returned instead). */
+unsigned int dsc64_get1(struct dsc64$descriptor *d, uint64_t n, unsigned int zone);
+
+/* Gives the memory of dsc64_get1 back to the zone it came from, with the
+ * length it was allocated with (LIB$FREE_VM_64 checks both against the
+ * block's header), and empties d. An empty d is left alone, so clean-up
+ * code need not test. Only for dsc64_get1's strings - never a view. */
+unsigned int dsc64_free1(struct dsc64$descriptor *d, unsigned int zone);
+
 /* zone memory: LIB$GET_VM / LIB$FREE_VM, NULL on failure. The size is kept
  * in front of the block, because LIB$FREE_VM needs it back.            */
 void *zalloc(unsigned int zone, size_t n);
 void  zfree(unsigned int zone, void *p);
+
+/* ---- checked descriptor parameters (coding standard 15) -------------------
+ * Every function that takes a descriptor checks it at its head, before it
+ * reads a field of it: its class, its data type and its length.
+ *
+ *   DSC_IN(d)       a string (32-bit) the function reads, or a class D
+ *                   string it fills: d must be valid
+ *   DSC64_IN(d)     the same for 64-bit data
+ *   DSC_IN_OPT(d), DSC64_IN_OPT(d)
+ *                   the same where the function accepts NULL for "none"
+ *
+ * A descriptor the function only receives - an uninitialised variable of
+ * the caller that it makes into a view (dsc_view, dsc64_part, ...) - is an
+ * output and is not checked: it has nothing to be valid yet. The header of
+ * each function says which of its descriptors are which (IN, OUT, IN/OUT).
+ *
+ * Valid is:
+ *   32-bit   data type T; class S, or class D. Class S: a length without a
+ *            pointer is invalid. Class D: no pointer and length 0, or a
+ *            pointer to a live string of STR$'s zone (STR$ANALYZE_SDESC
+ *            checks the block's header and trailer).
+ *   64-bit   the two marks of the form (MBO 1, MBMO -1), data type T,
+ *            class S; a length without a pointer is invalid, and so is a
+ *            length that would reach past the end of the address space.
+ * Nothing else is a string of this program: a descriptor of another class
+ * or type, a zeroed one, or a 64-bit one handed in where a string is
+ * expected, is a fault of the caller.
+ *
+ * WHY a fault ends the process. An invalid descriptor is a bug or damaged
+ * memory; nothing the function could return would make the result right,
+ * and going on reads or writes through a length or a pointer that are not
+ * what they claim. On OpenVMS the STR$ facility signals STR$_ILLSTRCLA for
+ * such a descriptor, and an unhandled severe condition prints a traceback
+ * and ends the image. dsc_fatal does the same: it writes what the
+ * descriptor holds and the call stack (module and offset of every frame,
+ * innermost first) and stops the process - on Windows with
+ * RaiseFailFastException, so that Windows Error Reporting keeps a crash
+ * dump where one is configured, elsewhere with a trap (a core dump).
+ *
+ * Where the report goes: to the output set with dsc_set_fatal_output,
+ * line by line - the service sets its log (winplat.c), a worker its note
+ * for the service (lokworker.c) - and to the standard error stream when
+ * nothing was set (the tests). */
+#if defined(_MSC_VER) && !defined(__clang__)
+#define DSC_NORETURN __declspec(noreturn)
+#else
+#define DSC_NORETURN __attribute__((noreturn))
+#endif
+
+int dsc_ok(const struct dsc$descriptor *d);
+int dsc64_ok(const struct dsc64$descriptor *d);
+
+/* where the lines of a report go; NULL: the standard error stream */
+typedef void (*dsc_fatal_fn)(const struct dsc$descriptor *line);
+void dsc_set_fatal_output(dsc_fatal_fn out);
+
+/* The report and the end of the process. where: "file:line: parameter",
+ * a constant the macros below make; d: the descriptor as it was passed;
+ * bits: 32 or 64, the form the function expected. Does not return. */
+DSC_NORETURN void dsc_fatal(const struct dsc$descriptor *where, const void *d, int bits);
+
+/* the place of a check as one string literal: "src/x.c:123: name" */
+#define DSC__STR(x) #x
+#define DSC__LINE(x) DSC__STR(x)
+#define DSC__FAIL(d, bits)                                                              \
+    do {                                                                                \
+        static const $DESCRIPTOR(dsc__where, __FILE__ ":" DSC__LINE(__LINE__) ": " #d); \
+        dsc_fatal(&dsc__where, (const void *) (d), (bits));                             \
+    } while (0)
+
+#define DSC_IN(d)        do { if (!dsc_ok(d)) DSC__FAIL(d, 32); } while (0)
+#define DSC_IN_OPT(d)    do { if ((d) && !dsc_ok(d)) DSC__FAIL(d, 32); } while (0)
+#define DSC64_IN(d)      do { if (!dsc64_ok(d)) DSC__FAIL(d, 64); } while (0)
+#define DSC64_IN_OPT(d)  do { if ((d) && !dsc64_ok(d)) DSC__FAIL(d, 64); } while (0)
 
 #endif

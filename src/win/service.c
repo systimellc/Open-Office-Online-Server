@@ -68,16 +68,91 @@ static HANDLE                g_selftest_ev;
  * minutes unless configured otherwise). */
 #define STOP_LIMIT_MS (150u * 1000u)
 
+/*
+* Function: win_stop_event
+*
+* Description: The event behind plat_stopping() (plat.h): signalled from the
+*              moment the service is told to stop, and never reset. Everything
+*              a request thread can wait for long looks at it - a running
+*              conversion, a reply of an edit worker, a download - and gives
+*              up, so the request threads come back and the service can stop in
+*              order, without freeing what a request still uses (httpsys_stop).
+*              For a wait on several objects; NULL in the setup commands, which
+*              have nothing to stop.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 HANDLE win_stop_event(void)
 {
     return g_stop;
 }
 
+/*
+* Function: plat_stopping
+*
+* Description: 1 from the moment the service has been told to stop. Waits of
+*              the platform layer end then (a conversion is given up, a
+*              download broken off); the core asks where it would otherwise
+*              begin something long that nobody will wait for.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int plat_stopping(void)
 {
     return g_stop && WaitForSingleObject(g_stop, 0) == WAIT_OBJECT_0;
 }
 
+/*
+* Function: report
+*
+* Description: Tells the service control manager the service's state, with
+*              exit_code as the service's own exit code (0: none) and
+*              wait_hint. The controls the service takes - stop, pre-shutdown,
+*              parameter change - are offered only while it runs; the
+*              checkpoint counts up while it starts or stops.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       state      DWORD     -               IN
+*       exit_code  DWORD     -               IN
+*       wait_hint  DWORD     -               IN
+*
+* Side effects: Changes g_ss.
+*               Changes services or the service status (SetServiceStatus).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void report(DWORD state, DWORD exit_code, DWORD wait_hint)
 {
     static DWORD checkpoint = 1;
@@ -97,10 +172,38 @@ static void report(DWORD state, DWORD exit_code, DWORD wait_hint)
     SetServiceStatus(g_ssh, &g_ss);
 }
 
-/* message [": " detail] to the log; start and stop also to the Event Log
- * (a log text: STR$ statuses not checked, see dsc.h) */
+/*
+* Function: event_msg
+*
+* Description: message [": " detail] to the log; start and stop also to the
+*              Event Log (a log text: STR$ statuses not checked, see dsc.h)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       level      int               -               IN
+*       msg        dsc$descriptor *  const           IN
+*       detail     dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if msg or
+*               detail are not a valid descriptor.
+*               Through plat_log, win_event: changes g_evsrc, g_logdate and
+*               g_logfile; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; writes
+*               the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void event_msg(int level, const struct dsc$descriptor *msg, const struct dsc$descriptor *detail)
 {
+    DSC_IN(msg);
+    DSC_IN_OPT(detail);
     static const $DESCRIPTOR(k_sep, ": ");
     $DESCRIPTOR_D(m);
     if (detail && detail->dsc$w_length)
@@ -112,8 +215,28 @@ static void event_msg(int level, const struct dsc$descriptor *msg, const struct 
     str$free1_dx(&m);
 }
 
-/* Old job directories hold documents of users: whatever a crash left
- * behind is removed before the first request. */
+/*
+* Function: clean_jobs
+*
+* Description: Old job directories hold documents of users: whatever a crash
+*              left behind is removed before the first request.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          config *  const           IN
+*
+* Side effects: Through plat_mkdir, plat_remove_tree: changes w_nul; creates,
+*               moves or deletes files and directories.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void clean_jobs(const config *c)
 {
     static const $DESCRIPTOR(k_jobs, "\\jobs");
@@ -125,21 +248,63 @@ static void clean_jobs(const config *c)
     str$free1_dx(&j);
 }
 
-/* called every few seconds while the request threads are waited for: the
- * Service Control Manager takes a service that stays in STOP_PENDING
- * without a new checkpoint for hung */
+/*
+* Function: stop_tick
+*
+* Description: called every few seconds while the request threads are waited
+*              for: the Service Control Manager takes a service that stays in
+*              STOP_PENDING without a new checkpoint for hung
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Through report: changes g_ss; changes services or the service
+*               status.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void stop_tick(void)
 {
     report(SERVICE_STOP_PENDING, 0, 30000);
 }
 
-/* the result of a self-test as <data>\logs\selftest.txt, for "wopisvc
- * selftest": the lines about the fonts that go before every test (which
- * of Windows' the session has, which are the server's own, which names
- * are drawn with other fonts, which fonts a worker ends up with), then
- * the test's two. A line that is empty is
- * left out. Written under another name and then renamed, so the command
- * never reads half a file. Best effort: the log has all of it as well. */
+/*
+* Function: selftest_file
+*
+* Description: the result of a self-test as <data>\logs\selftest.txt, for
+*              "wopisvc selftest": the lines about the fonts that go before
+*              every test (which of Windows' the session has, which are the
+*              server's own, which names are drawn with other fonts, which
+*              fonts a worker ends up with), then the test's two. A line that
+*              is empty is left out. Written under another name and then
+*              renamed, so the command never reads half a file. Best effort:
+*              the log has all of it as well.
+*
+* Parameters:
+*
+*       Parameter  Datatype                 const/volatile  Input/Output/Both
+*       lines      dsc$descriptor *const *  const           IN
+*       n          unsigned                 -               IN
+*       passed     int                      -               IN
+*
+* Side effects: Creates, moves or deletes files and directories (DeleteFileW,
+*               MoveFileExW).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void selftest_file(const struct dsc$descriptor *const *lines, unsigned n, int passed)
 {
     static const $DESCRIPTOR(k_head, WOPI_PRODUCT_NAME " " WOPI_VERSION_FULL "\r\n");
@@ -173,7 +338,7 @@ static void selftest_file(const struct dsc$descriptor *const *lines, unsigned n,
         /* plat_write_file creates a file and never writes into one that
          * exists: what an interrupted run left behind has to go first */
         DeleteFileW(W(&wtmp));
-        if (plat_write_file(&tmp, text.dsc$a_pointer, text.dsc$w_length))
+        if (plat_write_text(&tmp, &text))
             MoveFileExW(W(&wtmp), W(&wfinal), MOVEFILE_REPLACE_EXISTING);
     }
     str$free1_dx(&text);
@@ -183,6 +348,36 @@ static void selftest_file(const struct dsc$descriptor *const *lines, unsigned n,
     str$free1_dx(&wfinal);
 }
 
+/*
+* Function: selftest_once
+*
+* Description: One self-test of the running service: makes the fonts installed
+*              since the last run available, converts the test documents with
+*              LibreOffice, counts the fonts a worker has, checks the network
+*              block of the workers, and writes the result to its file, the log
+*              and (passed or failed) the Event Log. A stop that ends the
+*              conversion is not reported as a finding.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Through app_fonts, app_selftest, event_msg, plat_log,
+*               selftest_file: changes dsc_nul, g_evsrc, g_logdate, g_logfile,
+*               g_selftest_failed and w_nul; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; starts, ends or controls processes and jobs;
+*               changes security settings of objects; writes the Event Log; may
+*               end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void selftest_once(void)
 {
     $DESCRIPTOR_D(conv);
@@ -245,10 +440,35 @@ done:
     str$free1_dx(&net);
 }
 
-/* runs the self-test whenever g_selftest_ev is set - it is created set,
- * so once at start - until the service stops. A thread of its own: the
- * test takes as long as a conversion, and a server whose LibreOffice
- * hangs still has to answer the Service Control Manager and its clients. */
+/*
+* Function: selftest_main
+*
+* Description: runs the self-test whenever g_selftest_ev is set - it is created
+*              set, so once at start - until the service stops. A thread of its
+*              own: the test takes as long as a conversion, and a server whose
+*              LibreOffice hangs still has to answer the Service Control
+*              Manager and its clients.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       arg        LPVOID    -               IN
+*
+* Side effects: Through selftest_once: changes dsc_nul, g_evsrc, g_logdate,
+*               g_logfile, g_selftest_failed and w_nul; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               changes security settings of objects; writes the Event Log; may
+*               end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static DWORD WINAPI selftest_main(LPVOID arg)
 {
     HANDLE ev[2];
@@ -260,7 +480,38 @@ static DWORD WINAPI selftest_main(LPVOID arg)
     return 0;
 }
 
-/* shared by service and console mode; returns 0 when stopped cleanly */
+/*
+* Function: run_server
+*
+* Description: shared by service and console mode; returns 0 when stopped
+*              cleanly
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       service    int       -               IN
+*
+* Side effects: Changes g_cfg, g_selftest_ev and g_selftest_thread.
+*               Starts threads (CreateThread).
+*               Signals events or other threads (SetEvent).
+*               Through app_start, app_stop, app_tick, clean_jobs,
+*               config_finish, event_msg and 15 more: changes g_anon_max,
+*               g_data, g_disc, g_disc_mtx, g_docs_mtx, g_docs_ready,
+*               g_edit_busy, g_edit_doc_max and 43 more; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; changes services or the service status;
+*               changes the HTTP.sys configuration; changes security settings
+*               of objects; writes the Event Log; changes the console, the
+*               desktop or windows; loads libraries into the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static DWORD run_server(int service)
 {
     static const $DESCRIPTOR(m_config, "configuration error");
@@ -287,7 +538,8 @@ static DWORD run_server(int service)
         rc = 2;
         goto out;
     }
-    win_log_open(&g_cfg.data_dir);
+    win_log_open(&g_cfg.data_dir, &g_cfg.log_dir);
+    win_log_cleanup();   /* prune logs that aged out while the service was stopped */
     clean_jobs(&g_cfg);
     /* before any worker exists: no worker may open this process
      * (sandbox.c). The service runs without it as well - it is one of
@@ -358,6 +610,40 @@ out:
     return rc;
 }
 
+/*
+* Function: ctrl
+*
+* Description: The service's control handler: stop, pre-shutdown and shutdown
+*              report STOP_PENDING and signal the stop event; the self-test
+*              control wakes the self-test thread; a parameter change ("wopisvc
+*              rotate-proof-keys") reopens the proof keys and republishes
+*              discovery; interrogate answers. Returns at once; other controls
+*              are not implemented.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       code       DWORD     -               IN
+*       type       DWORD     -               IN
+*       data       LPVOID    -               IN
+*       ctx        LPVOID    -               IN
+*
+* Side effects: Signals events or other threads (SetEvent).
+*               Through app_reload_keys, event_msg, proofkeys_load, report:
+*               changes g_disc, g_disc_mtx, g_evsrc, g_key, g_logdate,
+*               g_logfile, g_prov, g_sha and 1 more; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; changes services or the service status;
+*               writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static DWORD WINAPI ctrl(DWORD code, DWORD type, LPVOID data, LPVOID ctx)
 {
     (void) type; (void) data; (void) ctx;
@@ -393,6 +679,42 @@ static DWORD WINAPI ctrl(DWORD code, DWORD type, LPVOID data, LPVOID ctx)
     }
 }
 
+/*
+* Function: svc_main
+*
+* Description: What the service control manager calls. The control handler is
+*              registered first - without it no status can be reported - and
+*              "start pending" is reported before anything slow, so the manager
+*              does not give up on a service that is still reading its
+*              configuration. The stop event is manual-reset: every waiter must
+*              see it, not just the first.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       argc       DWORD     -               IN
+*       argv       LPWSTR *  -               IN/OUT
+*
+* Side effects: Changes g_ssh and g_stop.
+*               Changes services or the service status
+*               (RegisterServiceCtrlHandlerExW).
+*               Through report, run_server: changes g_anon_max, g_cfg, g_data,
+*               g_disc, g_disc_mtx, g_docs_mtx, g_docs_ready, g_edit_busy and
+*               46 more; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts
+*               threads; changes the HTTP.sys configuration; changes security
+*               settings of objects; writes the Event Log; changes the console,
+*               the desktop or windows; signals events or other threads; loads
+*               libraries into the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void WINAPI svc_main(DWORD argc, LPWSTR *argv)
 {
     DWORD rc;
@@ -405,6 +727,28 @@ static void WINAPI svc_main(DWORD argc, LPWSTR *argv)
     report(SERVICE_STOPPED, rc, 0);
 }
 
+/*
+* Function: on_ctrl_c
+*
+* Description: Ctrl+C and the other console events of "wopisvc console": signal
+*              the stop event, as a service stop does, and say the event is
+*              handled.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       type       DWORD     -               IN
+*
+* Side effects: Signals events or other threads (SetEvent).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static BOOL WINAPI on_ctrl_c(DWORD type)
 {
     (void) type;
@@ -412,15 +756,57 @@ static BOOL WINAPI on_ctrl_c(DWORD type)
     return TRUE;
 }
 
-/* a command-line word (UTF-16 from wmain) equal to an ASCII constant */
+/*
+* Function: arg_is
+*
+* Description: a command-line word (UTF-16 from wmain) equal to an ASCII
+*              constant
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       a          wchar_t *         const           IN
+*       k          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if k is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int arg_is(const wchar_t *a, const struct dsc$descriptor *k)
 {
+    DSC_IN(k);
     $DESCRIPTOR_D(u);
     int r = $VMS_STATUS_SUCCESS(dsc_from_w(&u, a, -1)) && str$compare_eql(&u, k) == 0;
     str$free1_dx(&u);
     return r;
 }
 
+/*
+* Function: usage
+*
+* Description: shown for a command line that is not understood
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Through out_dsc: writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void usage(void)
 {
     static const $DESCRIPTOR(m_usage,
@@ -435,6 +821,46 @@ static void usage(void)
     out_dsc(&m_usage);
 }
 
+/*
+* Function: wmain
+*
+* Description: The program's entry. Without arguments it runs as the service
+*              (the SCM's dispatcher; 1 if not started by the SCM); "console"
+*              runs the server in the console; install, uninstall [--purge],
+*              start, rotate-proof-keys, status and selftest are the setup
+*              commands (setup.c). The exit code is the command's; 1 for an
+*              unknown command.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       argc       int         -               IN
+*       argv       wchar_t **  -               IN/OUT
+*
+* Side effects: Changes g_stop and w_svc_name.
+*               Changes services or the service status
+*               (StartServiceCtrlDispatcherW).
+*               Changes the console, the desktop or windows
+*               (SetConsoleCtrlHandler).
+*               Through run_server, setup_install, setup_rotate,
+*               setup_selftest, setup_start, setup_status and 2 more: changes
+*               buf, g_anon_max, g_cfg, g_data, g_disc, g_disc_mtx, g_docs_mtx,
+*               g_docs_ready and 48 more; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; changes the registry; starts threads; changes
+*               the HTTP.sys configuration; changes certificate stores or keys;
+*               changes security settings of objects; writes the Event Log;
+*               signals events or other threads; changes the firewall; loads
+*               libraries into the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wmain(int argc, wchar_t **argv)
 {
     static const $DESCRIPTOR(c_console, "console");

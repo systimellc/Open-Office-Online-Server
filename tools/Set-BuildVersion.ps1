@@ -20,24 +20,24 @@
 #
 # Windows Installer decides by numbers, not by content, whether a package
 # replaces what is installed (src\common\version.h says how). This script,
-# run before anything is compiled - by the build pipeline, or by hand in a
-# checkout - writes into the source tree:
+# run before anything is compiled - by the build pipeline, or by the
+# solution itself (-PreBuild, below) - writes into the source tree:
 #
 #   src\common\version.h
 #       WOPI_VERSION_STR  "<major>.<minor>.<Build>"
 #       WOPI_VERSION_RC   <major>,<minor>,<Build>,0
 #       WOPI_BUILD_COMMIT "<Commit>"
-#   installer\WopiServerSetup.vdproj
-#       ProductVersion    <major>.<minor>.<Build>
-#       ProductCode       a new GUID
-#       PackageCode       a new GUID
+#       WOPI_PRODUCT_CODE "<a new GUID>"
 #
-# <major>.<minor> are read from version.h: raising them there (and, for
-# developer builds, in the setup project) is how a person changes the
-# version. A new product version needs a new ProductCode - to Windows
-# Installer it is a new product - and every package a PackageCode of its
-# own. The UpgradeCode is not touched: it is what tells Windows Installer
-# that the new product replaces the old one.
+# The programs take their version from there, and the package
+# (installer\wix\WopiServerSetupWix.wixproj) its version and ProductCode,
+# read when it builds. <major>.<minor> are read from version.h: raising them
+# there is how a person changes the version. A new product version needs a
+# new ProductCode - to Windows Installer it is a new product. Every package
+# needs a PackageCode of its own too; WiX makes a new one each time it
+# builds one. The UpgradeCode is not touched (it is in
+# installer\wix\Product.wxs): it is what tells Windows Installer that the
+# new product replaces the old one.
 #
 #   -Build   third version field, 1..65535, higher for every build (in
 #            Azure Pipelines a counter() variable). Left out: one more
@@ -49,33 +49,41 @@
 #            to 12 digits. Left out: what the tree says it was made from,
 #            marked as changed since ("4d2f387a91c0-local"); a checkout,
 #            which says "dev", becomes "local".
+#   -PreBuild  the call of the solution's first project,
+#            projects\BuildVersion.vcxproj, which every other project of
+#            WopiServer.sln depends on: so each build in Visual Studio gets
+#            numbers of its own without a step by hand. The pipeline stamps
+#            with its own counter and commit before it builds (and says so in
+#            WOPI_BUILD_STAMPED, below); with that set, -PreBuild keeps its
+#            numbers - stamping again would count past the pipeline's number
+#            and replace its commit with "...-local".
 #
 # The result is for building, not for committing: the repository keeps the
 # developer values (build number 0, "dev" and one product code), and
 # test\check_stamp.py fails on a checkout that carries stamped ones. A
 # source archive is the tree with numbers already in it
 # (tools\mkarchive.py), so that building it needs no step of its own; and
-# the setup project refuses to package a tree without
-# (tools\Test-BuildStamp.ps1).
-#
-# With Visual Studio open, the setup project has been read already: Visual
-# Studio notices that the file changed and asks whether to load it again.
-# Answer yes - otherwise the package keeps the numbers it had.
+# the package is not built from a tree without (tools\Test-BuildStamp.ps1).
 #
 # PowerShell is not available where the test suite runs. So that this
 # script cannot stop working unnoticed, everything it changes is in the
 # table $Edits, written as regular expressions that mean the same in .NET
 # and in Python: test\check_stamp.py reads the table from this file,
-# applies it to a copy of the two files and compiles the result. Keep the
+# applies it to a copy of version.h and compiles the result. Keep the
 # entries in the form File / Pattern / Template, in single quotes.
 param([int]$Build = 0,
-      [string]$Commit = '')
+      [string]$Commit = '',
+      [switch]$PreBuild)
 
 $ErrorActionPreference = 'Stop'
 
+if ($PreBuild -and $env:WOPI_BUILD_STAMPED -eq '1') {
+    Write-Host 'Set-BuildVersion: the numbers were given before the build (WOPI_BUILD_STAMPED) and are kept'
+    exit 0
+}
+
 # ${1} and ${2} are the text before and after the value (.NET replacement
-# syntax); {version}, {rc}, {commit}, {productcode} and {packagecode} are
-# filled in below. The patterns do not use $ for the end of a line: with
+# syntax); {version}, {rc}, {commit} and {productcode} are filled in below. The patterns do not use $ for the end of a line: with
 # CRLF line endings .NET and Python disagree about where that is.
 $Edits = @(
     @{
@@ -94,19 +102,9 @@ $Edits = @(
         Template = '${1}{commit}${2}'
     },
     @{
-        File     = 'installer\WopiServerSetup.vdproj'
-        Pattern  = '(?m)^([ \t]*"ProductVersion"[ \t]*=[ \t]*"8:)[^"\r\n]*(")'
-        Template = '${1}{version}${2}'
-    },
-    @{
-        File     = 'installer\WopiServerSetup.vdproj'
-        Pattern  = '(?m)^([ \t]*"ProductCode"[ \t]*=[ \t]*"8:)\{[0-9A-Fa-f-]{36}\}(")'
+        File     = 'src\common\version.h'
+        Pattern  = '(?m)^(#define[ \t]+WOPI_PRODUCT_CODE[ \t]+")\{[0-9A-F-]{36}\}(")'
         Template = '${1}{productcode}${2}'
-    },
-    @{
-        File     = 'installer\WopiServerSetup.vdproj'
-        Pattern  = '(?m)^([ \t]*"PackageCode"[ \t]*=[ \t]*"8:)\{[0-9A-Fa-f-]{36}\}(")'
-        Template = '${1}{packagecode}${2}'
     }
 )
 
@@ -129,7 +127,7 @@ if ($Build -eq 0) { $Build = [int]$found.Groups[3].Value + 1 }
 if ($Build -lt 1 -or $Build -gt 65535) {
     throw ('Set-BuildVersion: the build number must be 1..65535, the range of the third field of a ' +
            'Windows Installer product version; got ' + $Build + '. Beyond 65535, raise the minor ' +
-           'version in src\common\version.h and in the setup project and start again at 1')
+           'version in src\common\version.h and start again at 1')
 }
 
 # no -Commit: where the tree came from, and that it is no longer that
@@ -157,20 +155,19 @@ $values = @{
     '{version}'     = $version
     '{rc}'          = ('{0},{1},{2},0' -f $major, $minor, $Build)
     '{commit}'      = $Commit
-    # format "B": with braces, as the setup project writes its GUIDs
+    # format "B": with braces, as Windows Installer writes a ProductCode
     '{productcode}' = [guid]::NewGuid().ToString('B').ToUpperInvariant()
-    '{packagecode}' = [guid]::NewGuid().ToString('B').ToUpperInvariant()
 }
 
 # All edits are made in memory first and written at the end, so that a
-# pattern that does not fit leaves both files as they were.
+# pattern that does not fit leaves the file as it was.
 $texts = @{}
 foreach ($edit in $Edits) {
     $path = Join-Path $root $edit.File
     if (-not $texts.ContainsKey($path)) {
-        # The file is written back the way it was read: the setup project
-        # starts with a UTF-8 byte order mark (Visual Studio writes one),
-        # the header has none. Line endings are part of the text and stay.
+        # The file is written back the way it was read: with a UTF-8 byte
+        # order mark if it had one (version.h has none). Line endings are
+        # part of the text and stay.
         $bytes = [System.IO.File]::ReadAllBytes($path)
         $bom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
         $skip = 0
@@ -207,4 +204,8 @@ if ($env:TF_BUILD) {
     Write-Host ('##vso[build.updatebuildnumber]' + $version)
     Write-Host ('##vso[task.setvariable variable=WopiVersion]' + $version)
     Write-Host ('##vso[task.setvariable variable=WopiProductCode]' + $values['{productcode}'])
+    # and to the solution's own stamp (-PreBuild) that this build has its
+    # numbers: a pipeline variable reaches the steps after this one as an
+    # environment variable
+    Write-Host '##vso[task.setvariable variable=WOPI_BUILD_STAMPED]1'
 }

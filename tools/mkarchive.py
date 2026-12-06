@@ -22,7 +22,7 @@
 #   python3 -I tools/mkarchive.py [--rev REVISION] [--out FILE.zip]
 #
 # A checkout carries the developer values (version 0.2.0, commit "dev", one
-# ProductCode), and a setup package built from them cannot replace an
+# ProductCode), and a package built from them cannot replace an
 # installed one (src/common/version.h). The build pipeline gives its builds
 # numbers of their own with tools/Set-BuildVersion.ps1. Whoever builds from
 # an archive in Visual Studio has no pipeline, and a step that has to be
@@ -43,13 +43,16 @@
 #                those built from archives, and not the other way round.
 #   commit       the first twelve digits of the revision's hash
 #   ProductCode  made from the hash (a name-based UUID), so that the same
-#   PackageCode  revision is the same product and the same package to
-#                Windows Installer wherever the archive is made
+#                revision is the same product to Windows Installer wherever
+#                the archive is made. (The PackageCode is WiX's: a new one
+#                for every package it builds. Revisions from the time of
+#                the Visual Studio setup project stamp one made from the
+#                hash as well, into that project.)
 #
 # What is changed, and how, is not written down a second time here: the
 # table $Edits of tools/Set-BuildVersion.ps1 is read from the revision
 # being archived and applied with the rules of that script - every pattern
-# must match exactly once. Line endings and the byte order mark of the two
+# must match exactly once. Line endings and the byte order mark of the
 # files stay as "git archive" delivers them (.gitattributes).
 #
 # The archive is a zip file with one directory, wopisrv/, and the hash of
@@ -110,7 +113,7 @@ def stamp(files, edits, values):
 
 
 def code(kind, commit):
-    """A GUID as the setup project writes it: upper case, in braces."""
+    """A GUID as Set-BuildVersion.ps1 writes it: upper case, in braces."""
     return "{" + str(uuid.uuid5(NAMESPACE, kind + " " + commit)).upper() + "}"
 
 
@@ -147,11 +150,13 @@ def main():
     build = STEP * count
     if not 1 <= build < PIPELINE_FIRST:
         sys.exit("mkarchive: build number %d - the numbers from %d on belong to the build pipeline. Raise "
-                 "the minor version (src/common/version.h and the setup project); archives then count "
+                 "the minor version (src/common/version.h); archives then count "
                  "from the top again" % (build, PIPELINE_FIRST))
     version = "%s.%s.%d" % (m.group(1), m.group(2), build)
     values = {"{version}": version, "{rc}": "%s,%s,%d,0" % (m.group(1), m.group(2), build),
               "{commit}": commit[:12], "{productcode}": code("product", commit),
+              # for the table of an older revision, which stamped the setup
+              # project's PackageCode too; the table of today has no use for it
               "{packagecode}": code("package", commit)}
     _, script = split_bom(files.get("tools/Set-BuildVersion.ps1", b""))
     stamp(files, edits_of(script.replace("\r\n", "\n")), values)

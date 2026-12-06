@@ -217,11 +217,28 @@ static size_t          g_pagesize;
 
 /* ---- header / trailer --------------------------------------------- */
 /*
- * 64-bit finalizer (MurmurHash3/splitmix): every input bit changes about
- * half of the output bits. It is fast enough to run on every LIB$GET_VM and
- * LIB$FREE_VM; its purpose is that damaged or copied tags do not verify by
- * chance, not secrecy.
- */
+* Function: mix64
+*
+* Description: 64-bit finalizer (MurmurHash3/splitmix): every input bit changes
+*              about half of the output bits. It is fast enough to run on every
+*              LIB$GET_VM and LIB$FREE_VM; its purpose is that damaged or
+*              copied tags do not verify by chance, not secrecy.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       x          uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static uint64_t mix64(uint64_t x)
 {
     x ^= x >> 33;
@@ -246,6 +263,26 @@ static uint64_t hdr_sum(const struct zone *z, const char *b);
 static void trailer_vals(const struct zone *z, const char *b, uint64_t n,
                          uint64_t t[2]);
 
+/*
+* Function: pagesize
+*
+* Description: The size of a memory page of the system, asked for once and then
+*              kept.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static size_t pagesize(void)
 {
 #ifdef _WIN32
@@ -261,10 +298,28 @@ static size_t pagesize(void)
 }
 
 /*
- * The kernel name of a zone ("VMS:<zone>") appears in /proc/<pid>/maps,
- * pmap and core dumps, so memory can be attributed to a zone with standard
- * Linux tools.
- */
+* Function: make_kname
+*
+* Description: The kernel name of a zone ("VMS:<zone>") appears in
+*              /proc/<pid>/maps, pmap and core dumps, so memory can be
+*              attributed to a zone with standard Linux tools.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       out        char *    -               IN/OUT
+*       name       char *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void make_kname(char *out, const char *name)
 {
     /* the kernel accepts printable ASCII except \ ` $ [ ]             */
@@ -282,22 +337,43 @@ static void make_kname(char *out, const char *name)
 
 #ifdef _WIN32
 /*
- * Windows: the same layout as on Linux. The whole range (usable part +
- * guard) is reserved in one VirtualAlloc(MEM_RESERVE, PAGE_NOACCESS), then
- * only the usable part is committed PAGE_READWRITE. Because the guard is
- * part of the same reservation, nothing else can ever be placed directly
- * behind the area, and touching it raises an access violation - the
- * counterpart of the PROT_NONE page on Linux. PAGE_READWRITE never
- * includes execute permission, and DEP is always on for 64-bit
- * processes, so every committed page is NX.
- *
- * Windows has no per-mapping names (nothing like [anon:...] in
- * /proc/<pid>/maps), so `named` stays 0 and kname is unused; zone names
- * are still shown by LIB$SHOW_VM_ZONE. Reservations start on 64 KiB
- * boundaries (the allocation granularity), so the rest of the last 64 KiB
- * unit after the guard can never be allocated by anyone; it only widens
- * the inaccessible gap behind the area.
- */
+* Function: nx_map
+*
+* Description: Windows: the same layout as on Linux. The whole range (usable
+*              part + guard) is reserved in one VirtualAlloc(MEM_RESERVE,
+*              PAGE_NOACCESS), then only the usable part is committed
+*              PAGE_READWRITE. Because the guard is part of the same
+*              reservation, nothing else can ever be placed directly behind the
+*              area, and touching it raises an access violation - the
+*              counterpart of the PROT_NONE page on Linux. PAGE_READWRITE never
+*              includes execute permission, and DEP is always on for 64-bit
+*              processes, so every committed page is NX.
+*
+*              Windows has no per-mapping names (nothing like [anon:...] in
+*              /proc/<pid>/maps), so `named` stays 0 and kname is unused; zone
+*              names are still shown by LIB$SHOW_VM_ZONE. Reservations start on
+*              64 KiB boundaries (the allocation granularity), so the rest of
+*              the last 64 KiB unit after the guard can never be allocated by
+*              anyone; it only widens the inaccessible gap behind the area.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       len        size_t    -               IN
+*       guard      size_t    -               IN
+*       kname      char *    const           IN
+*       named      int *     -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void *nx_map(size_t len, size_t guard, const char *kname, int *named)
 {
     char *m;
@@ -312,9 +388,30 @@ static void *nx_map(size_t len, size_t guard, const char *kname, int *named)
     return m;
 }
 
-/* MEM_RELEASE frees the whole reservation, guard included; it requires the
- * base address and a size of 0. Every caller passes the start of a mapping
- * it obtained from nx_map(), never a part of one. */
+/*
+* Function: nx_unmap
+*
+* Description: MEM_RELEASE frees the whole reservation, guard included; it
+*              requires the base address and a size of 0. Every caller passes
+*              the start of a mapping it obtained from nx_map(), never a part
+*              of one.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       m          void *    -               IN/OUT
+*       maplen     size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void nx_unmap(void *m, size_t maplen)
 {
     (void) maplen;
@@ -335,10 +432,27 @@ static int g_naming = NAME_UNKNOWN;
 static pthread_once_t g_naming_once = PTHREAD_ONCE_INIT;
 
 /*
- * Probed once per process: which naming the kernel supports does not change
- * at run time, and a failing prctl() on every mapping would be wasted work.
- * VRT_ZONE_NAMING=memfd|none forces a variant (used by the tests).
- */
+* Function: naming_probe
+*
+* Description: Probed once per process: which naming the kernel supports does
+*              not change at run time, and a failing prctl() on every mapping
+*              would be wasted work. VRT_ZONE_NAMING=memfd|none forces a
+*              variant (used by the tests).
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_naming.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void naming_probe(void)
 {
     const char *e = getenv("VRT_ZONE_NAMING");
@@ -361,6 +475,29 @@ static void naming_probe(void)
     if (m != MAP_FAILED) munmap(m, ps);
 }
 
+/*
+* Function: memfd_nx
+*
+* Description: An anonymous memory file named kname for the zone's areas,
+*              closed on exec; sealed against execution (MFD_NOEXEC_SEAL) where
+*              the kernel knows that flag, plainly otherwise. The file
+*              descriptor, or -1.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       kname      char *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int memfd_nx(const char *kname)
 {
     int fd = -1;
@@ -372,17 +509,38 @@ static int memfd_nx(const char *kname)
 }
 
 /*
- * The whole range (usable part + guard) is reserved PROT_NONE in one call
- * first, then the usable part is made read/write. Because the guard is part
- * of the same reservation, nothing else can be mapped directly behind the
- * area. The memfd variant maps MAP_PRIVATE: the pages stay private to the
- * process (copy-on-write after fork), as P0 space is on OpenVMS.
- * MFD_NOEXEC_SEAL (Linux >= 6.3) creates the memfd without execute
- * permission and seals it so that it cannot get one later: the file can
- * never be run as a program (fexecve). The NX property of the mapping
- * itself comes, as for the anonymous variant, from never asking for
- * PROT_EXEC.
- */
+* Function: nx_map
+*
+* Description: The whole range (usable part + guard) is reserved PROT_NONE in
+*              one call first, then the usable part is made read/write. Because
+*              the guard is part of the same reservation, nothing else can be
+*              mapped directly behind the area. The memfd variant maps
+*              MAP_PRIVATE: the pages stay private to the process
+*              (copy-on-write after fork), as P0 space is on OpenVMS.
+*              MFD_NOEXEC_SEAL (Linux >= 6.3) creates the memfd without execute
+*              permission and seals it so that it cannot get one later: the
+*              file can never be run as a program (fexecve). The NX property of
+*              the mapping itself comes, as for the anonymous variant, from
+*              never asking for PROT_EXEC.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       len        size_t    -               IN
+*       guard      size_t    -               IN
+*       kname      char *    const           IN
+*       named      int *     -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void *nx_map(size_t len, size_t guard, const char *kname, int *named)
 {
     char *m;
@@ -414,6 +572,28 @@ static void *nx_map(size_t len, size_t guard, const char *kname, int *named)
     return m;
 }
 
+/*
+* Function: nx_unmap
+*
+* Description: Gives the mapping of an area back to the system (munmap of
+*              maplen bytes).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       m          void *    -               IN/OUT
+*       maplen     size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void nx_unmap(void *m, size_t maplen)
 {
     munmap(m, maplen);
@@ -421,11 +601,30 @@ static void nx_unmap(void *m, size_t maplen)
 #endif
 
 /*
- * Keyed with the zone secret (a header from another zone or another run
- * does not verify) and with the block address (a header copied or moved to
- * another place does not verify). Each field gets its own multiplier, so
- * that swapping or offsetting two fields does not cancel out.
- */
+* Function: hdr_sum
+*
+* Description: Keyed with the zone secret (a header from another zone or
+*              another run does not verify) and with the block address (a
+*              header copied or moved to another place does not verify). Each
+*              field gets its own multiplier, so that swapping or offsetting
+*              two fields does not cancel out.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    const           IN
+*       b          char *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static uint64_t hdr_sum(const zone *z, const char *b)
 {
     const blkhdr *h = (const blkhdr *) b;
@@ -435,15 +634,59 @@ static uint64_t hdr_sum(const zone *z, const char *b)
                  (h->nbytes * 0xD6E8FEB86659FD93ULL));
 }
 
-/* trailer depends on address and requested size: a trailer copied from a
- * block of another size or position does not match                      */
+/*
+* Function: trailer_vals
+*
+* Description: trailer depends on address and requested size: a trailer copied
+*              from a block of another size or position does not match
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       z          zone *       const           IN
+*       b          char *       const           IN
+*       n          uint64_t     -               IN
+*       t          uint64_t[2]  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void trailer_vals(const zone *z, const char *b, uint64_t n, uint64_t t[2])
 {
     t[0] = mix64((uint64_t) (uintptr_t) b ^ z->secret ^ 0x5452414C45522121ULL ^ n);
     t[1] = ~t[0] ^ (n << 1);
 }
 
-/* write header fields and trailer of an allocated block */
+/*
+* Function: set_tags
+*
+* Description: Writes the header fields and the trailer of the allocated block
+*              at b of zone z for a request of n bytes.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       b          char *    -               IN/OUT
+*       nbytes     uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void set_tags(zone *z, char *b, uint64_t nbytes)
 {
     blkhdr *h = (blkhdr *) b;
@@ -461,7 +704,28 @@ static void set_tags(zone *z, char *b, uint64_t nbytes)
  * is written without an addition on nbytes, so a huge value cannot wrap
  * around and pass.
  */
-/* 0 = intact, 1 = header damaged, 2 = trailer damaged                   */
+/*
+* Function: tags_bad
+*
+* Description: 0 if the header and the trailer of the allocated block at b are
+*              intact, 1 if the header is damaged, 2 if the trailer is.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    const           IN
+*       b          char *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int tags_bad(const zone *z, const char *b)
 {
     const blkhdr *h = (const blkhdr *) b;
@@ -477,10 +741,30 @@ static int tags_bad(const zone *z, const char *b)
 }
 
 /*
- * Damage is counted and remembered, never repaired: a repaired block would
- * hide the bug. CHK_ABORT (VRT_VM_CHECK=abort) stops at the moment of
- * detection, so the core dump shows the call that found it.
- */
+* Function: report_bad
+*
+* Description: Damage is counted and remembered, never repaired: a repaired
+*              block would hide the bug. CHK_ABORT (VRT_VM_CHECK=abort) stops
+*              at the moment of detection, so the core dump shows the call that
+*              found it.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       b          char *    const           IN
+*       kind       int       -               IN
+*
+* Side effects: Ends the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void report_bad(zone *z, const char *b, int kind)
 {
     z->bad_tags++;
@@ -492,6 +776,30 @@ static void report_bad(zone *z, const char *b, int kind)
     }
 }
 
+/*
+* Function: set_hdr
+*
+* Description: Writes the header of the block at b: the size of what lies in
+*              front of the caller's bytes (head), the id of zone z and the
+*              magic number that marks a live block.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       b          char *    -               IN/OUT
+*       head       size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void set_hdr(zone *z, char *b, size_t head)
 {
     blkhdr *h = (blkhdr *) b;
@@ -500,6 +808,28 @@ static void set_hdr(zone *z, char *b, size_t head)
     h->magic = BLK_MAGIC;
 }
 
+/*
+* Function: link_free
+*
+* Description: Puts the free block at b at the head of zone z's list of free
+*              blocks.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       b          char *    -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void link_free(zone *z, char *b)
 {
     fblk *f = (fblk *) b;
@@ -509,6 +839,27 @@ static void link_free(zone *z, char *b)
     z->free_head = f;
 }
 
+/*
+* Function: unlink_free
+*
+* Description: Takes the free block at b out of zone z's list of free blocks.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               OUT
+*       b          char *    -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void unlink_free(zone *z, char *b)
 {
     fblk *f = (fblk *) b;
@@ -518,11 +869,29 @@ static void unlink_free(zone *z, char *b)
 }
 
 /*
- * QUICK_FIT rounds the request to multiples of the zone's block size, so
- * neighbouring sizes share one lookaside list (OpenVMS semantics). The
- * minimum block must be able to hold the free-list node and footer once it
- * is freed.
- */
+* Function: block_size_for
+*
+* Description: QUICK_FIT rounds the request to multiples of the zone's block
+*              size, so neighbouring sizes share one lookaside list (OpenVMS
+*              semantics). The minimum block must be able to hold the free-list
+*              node and footer once it is freed.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       nbytes     uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static size_t block_size_for(zone *z, uint64_t nbytes)
 {
     size_t n = (size_t) nbytes;
@@ -537,12 +906,32 @@ static size_t block_size_for(zone *z, uint64_t nbytes)
 /* areas                                                              */
 /* ================================================================== */
 /*
- * A new area is at least the extend size, so a zone grows in a few large
- * mappings (area_of() walks them linearly). With a caller-supplied
- * get_page routine (OpenVMS allows one) the mapping is not ours: no guard
- * page, no kernel name. The page limit fails with ENOSPC, which the caller
- * turns into LIB$_PAGLIMEXC as on OpenVMS.
- */
+* Function: area_new
+*
+* Description: A new area is at least the extend size, so a zone grows in a few
+*              large mappings (area_of() walks them linearly). With a
+*              caller-supplied get_page routine (OpenVMS allows one) the
+*              mapping is not ours: no guard page, no kernel name. The page
+*              limit fails with ENOSPC, which the caller turns into
+*              LIB$_PAGLIMEXC as on OpenVMS.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       need       size_t    -               IN
+*
+* Side effects: Calls z->get_page, which the caller passed: what that does is
+*               the caller's.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static area *area_new(zone *z, size_t need)
 {
     size_t ps = pagesize();
@@ -590,6 +979,29 @@ static area *area_new(zone *z, size_t need)
     return a;
 }
 
+/*
+* Function: area_release
+*
+* Description: Gives the memory of area a back: to the zone's free-page routine
+*              for pages that routine supplied, to the system otherwise.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       a          area *    -               IN/OUT
+*
+* Side effects: Calls z->free_page, which the caller passed: what that does is
+*               the caller's.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void area_release(zone *z, area *a)
 {
     if (a->user_pages) {
@@ -602,10 +1014,29 @@ static void area_release(zone *z, area *a)
 }
 
 /*
- * Called before any header is read: a pointer that lies in no area of this
- * zone is rejected without touching the memory it points to, so a wild
- * pointer passed to LIB$FREE_VM returns LIB$_BADBLOADR instead of faulting.
- */
+* Function: area_of
+*
+* Description: Called before any header is read: a pointer that lies in no area
+*              of this zone is rejected without touching the memory it points
+*              to, so a wild pointer passed to LIB$FREE_VM returns
+*              LIB$_BADBLOADR instead of faulting.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       p          char *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static area *area_of(zone *z, const char *p)
 {
     area *a;
@@ -618,11 +1049,30 @@ static area *area_of(zone *z, const char *p)
 /* first fit                                                          */
 /* ================================================================== */
 /*
- * First fit as LIB$K_VM_FIRST_FIT on OpenVMS. A block is split only if the
- * remainder can still be a block of its own; otherwise the caller gets the
- * whole block. This wastes a few bytes but never leaves fragments that no
- * request can use. LIB$M_VM_NO_EXTEND: no new area after the first one.
- */
+* Function: ff_alloc
+*
+* Description: First fit as LIB$K_VM_FIRST_FIT on OpenVMS. A block is split
+*              only if the remainder can still be a block of its own; otherwise
+*              the caller gets the whole block. This wastes a few bytes but
+*              never leaves fragments that no request can use.
+*              LIB$M_VM_NO_EXTEND: no new area after the first one.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       bs         size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static char *ff_alloc(zone *z, size_t bs)
 {
     for (;;) {
@@ -652,10 +1102,28 @@ static char *ff_alloc(zone *z, size_t bs)
 }
 
 /*
- * Immediate coalescing with both neighbours: two free blocks are never
- * adjacent. The verifier relies on this invariant (two adjacent free
- * blocks mean damage).
- */
+* Function: ff_free
+*
+* Description: Immediate coalescing with both neighbours: two free blocks are
+*              never adjacent. The verifier relies on this invariant (two
+*              adjacent free blocks mean damage).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       b          char *    -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void ff_free(zone *z, char *b)
 {
     size_t sz = BSIZE(b);
@@ -684,15 +1152,34 @@ static void ff_free(zone *z, char *b)
 /* lookaside lists                                                    */
 /* ================================================================== */
 /*
- * Lookaside lists trade memory for speed, as on OpenVMS: a parked block is
- * reused for the same size in O(1) and never merges.
- *   QUICK_FIT:  one list per multiple of the block size, 1..alg_arg.
- *   FREQ_SIZES: the first alg_arg distinct block sizes seen get a list.
- *   FIXED:      one list. A block can be a little larger than the fixed
- *               size (ff_alloc() hands out a whole free block when the
- *               rest would be too small to split off); it serves every
- *               request just as well, so it goes to the same list.
- */
+* Function: la_find
+*
+* Description: Lookaside lists trade memory for speed, as on OpenVMS: a parked
+*              block is reused for the same size in O(1) and never merges.
+*                QUICK_FIT:  one list per multiple of the block size, 1..alg_arg.
+*                FREQ_SIZES: the first alg_arg distinct block sizes seen get a list.
+*                FIXED:      one list. A block can be a little larger than the fixed
+*                            size (ff_alloc() hands out a whole free block when the
+*                            rest would be too small to split off); it serves every
+*                            request just as well, so it goes to the same list.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       bs         size_t    -               IN
+*       create     int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static lalist *la_find(zone *z, size_t bs, int create)
 {
     int i;
@@ -722,9 +1209,28 @@ static unsigned int g_default_zone;
 static vrt$$once_t g_default_once = VRT$ONCE_INIT;
 
 /*
- * Zone id 0 means the default zone, as on OpenVMS. It is created on first
- * use: a program that never calls LIB$GET_VM with zone 0 never maps it.
- */
+* Function: default_zone_init
+*
+* Description: Zone id 0 means the default zone, as on OpenVMS. It is created
+*              on first use: a program that never calls LIB$GET_VM with zone 0
+*              never maps it.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_default_zone.
+*               Through lib$create_vm_zone: changes g_default_once, g_reg,
+*               g_strzone_once and g_zones; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void default_zone_init(void)
 {
     int alg = LIB$K_VM_QUICK_FIT, arg = 32;
@@ -735,10 +1241,29 @@ static void default_zone_init(void)
 }
 
 /*
- * The registry lock is held only for the lookup. Deleting a zone while
- * another thread still uses it is the caller's error, as on OpenVMS; the
- * registry only guarantees that a deleted id is not found again.
- */
+* Function: zone_get
+*
+* Description: The registry lock is held only for the lookup. Deleting a zone
+*              while another thread still uses it is the caller's error, as on
+*              OpenVMS; the registry only guarantees that a deleted id is not
+*              found again.
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       zone_id    unsigned int *  const           IN
+*       status     unsigned int *  -               OUT
+*
+* Side effects: Changes g_default_once and g_reg.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static zone *zone_get(const unsigned int *zone_id, unsigned int *status)
 {
     unsigned int id = zone_id ? *zone_id : 0;
@@ -755,6 +1280,32 @@ static zone *zone_get(const unsigned int *zone_id, unsigned int *status)
     return z;
 }
 
+/*
+* Function: desc_text
+*
+* Description: The string that d describes as a C string in out (n bytes of
+*              room, the text cut to n - 1 bytes), for the zone name the system
+*              sees; an empty string if d is NULL or not a string STR$ can
+*              read.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       d          dsc$descriptor *  const           IN
+*       out        char *            -               OUT
+*       n          size_t            -               IN
+*
+* Side effects: Through str$analyze_sdesc: changes g_default_once, g_reg and
+*               g_strzone_once; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void desc_text(const struct dsc$descriptor *d, char *out, size_t n)
 {
     unsigned short len = 0;
@@ -766,6 +1317,48 @@ static void desc_text(const struct dsc$descriptor *d, char *out, size_t n)
     out[len] = '\0';
 }
 
+/*
+* Function: lib$create_vm_zone
+*
+* Description: LIB$CREATE_VM_ZONE: creates a zone with the given algorithm
+*              (first fit, quick fit, frequent sizes, fixed size), flags,
+*              sizes, alignment, page limit, name and page routines - each
+*              argument optional, with OpenVMS's defaults - and returns its id
+*              in zone_id. The zone's checking level comes from VRT_VM_CHECK.
+*              SS$_NORMAL; LIB$_WRONUMARG without zone_id, LIB$_INVARG for an
+*              algorithm argument, a flag combination, an alignment or a pair
+*              of page routines that do not fit together, LIB$_INSVIRMEM when
+*              the zone cannot be made.
+*
+* Parameters:
+*
+*       Parameter            Datatype          const/volatile  Input/Output/Both
+*       zone_id              unsigned int *    -               OUT
+*       algorithm            int *             const           IN
+*       algorithm_argument   int *             const           IN
+*       flags                unsigned int *    const           IN
+*       extend_size          unsigned int *    const           IN
+*       initial_size         unsigned int *    const           IN
+*       block_size           unsigned int *    const           IN
+*       alignment            unsigned int *    const           IN
+*       page_limit           unsigned int *    const           IN
+*       smallest_block_size  unsigned int *    const           IN
+*       zone_name            dsc$descriptor *  const           IN
+*       get_page             lib$vm_page_rtn   -               IN
+*       free_page            lib$vm_page_rtn   -               IN
+*
+* Side effects: Changes g_reg and g_zones.
+*               Through desc_text: changes g_default_once and g_strzone_once;
+*               may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int lib$create_vm_zone(unsigned int *zone_id,
                                 const int *algorithm,
                                 const int *algorithm_argument,
@@ -893,6 +1486,28 @@ unsigned int lib$create_vm_zone(unsigned int *zone_id,
     return SS$_NORMAL;
 }
 
+/*
+* Function: zone_clear
+*
+* Description: Gives every area of zone z back and makes the zone empty: no
+*              free list, no lookaside lists, nothing mapped or in use. The
+*              zone itself stays.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void zone_clear(zone *z)
 {
     area *a = z->areas, *n;
@@ -914,9 +1529,27 @@ static void zone_clear(zone *z)
 }
 
 /*
- * The zone leaves the registry first, so no new call can find it; then its
- * areas are released under its own mutex.
- */
+* Function: lib$delete_vm_zone
+*
+* Description: The zone leaves the registry first, so no new call can find it;
+*              then its areas are released under its own mutex.
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       zone_id    unsigned int *  const           IN
+*
+* Side effects: Changes g_reg and g_zones.
+*               Through zone_get: changes g_default_once.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int lib$delete_vm_zone(const unsigned int *zone_id)
 {
     unsigned int st = SS$_NORMAL;
@@ -935,6 +1568,28 @@ unsigned int lib$delete_vm_zone(const unsigned int *zone_id)
     return SS$_NORMAL;
 }
 
+/*
+* Function: lib$reset_vm_zone
+*
+* Description: LIB$RESET_VM_ZONE: frees every block of the zone at once and
+*              gives its areas back; a zone with an initial size gets a fresh
+*              initial area. SS$_NORMAL, or the status for an unknown zone id.
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       zone_id    unsigned int *  const           IN
+*
+* Side effects: Through zone_get: changes g_default_once and g_reg.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int lib$reset_vm_zone(const unsigned int *zone_id)
 {
     unsigned int st = SS$_NORMAL;
@@ -959,8 +1614,28 @@ static unsigned int verify_locked(zone *z);
  * predecessor is checked because ff_free() would merge with it: a damaged
  * footer would otherwise make us merge with a wrong address.
  */
-/* neighbours of block b: next allocated block must be intact, a free
- * predecessor must carry a valid header and footer                     */
+/*
+* Function: neighbours_ok
+*
+* Description: neighbours of block b: next allocated block must be intact, a
+*              free predecessor must carry a valid header and footer
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       b          char *    -               IN/OUT
+*
+* Side effects: Through report_bad: may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int neighbours_ok(zone *z, char *b)
 {
     char *n = b + BSIZE(b);
@@ -990,7 +1665,27 @@ static unsigned int neighbours_ok(zone *z, char *b)
  * pattern stays intact, and a write into a freed block's data cannot
  * redirect the list.
  */
-/* give a block back (lookaside or first fit); z->mtx held             */
+/*
+* Function: release_block
+*
+* Description: give a block back (lookaside or first fit); z->mtx held
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       b          char *    -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void release_block(zone *z, char *b)
 {
     lalist *l = la_find(z, BSIZE(b), 1);
@@ -1004,6 +1699,37 @@ static void release_block(zone *z, char *b)
     }
 }
 
+/*
+* Function: get_common
+*
+* Description: The common part of LIB$GET_VM and LIB$GET_VM_64: a block of
+*              nbytes in the zone (the default zone for no zone id), its
+*              address stored at base. The size is checked before any size
+*              arithmetic (at most 2^46 bytes, and the fixed size of a
+*              fixed-size zone); with full checking the zone is verified first.
+*              The block comes from a lookaside list where one has it, from the
+*              free list or a new area otherwise, and gets its header and
+*              trailer. SS$_NORMAL or the failure status (LIB$_BADBLOSIZ,
+*              LIB$_INSVIRMEM, the verification's).
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       nbytes     uint64_t        -               IN
+*       base       void *          -               IN/OUT
+*       zone_id    unsigned int *  const           IN
+*
+* Side effects: Through neighbours_ok, report_bad, verify_locked, zone_get:
+*               changes g_default_once and g_reg; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int get_common(uint64_t nbytes, void *base,
                                const unsigned int *zone_id)
 {
@@ -1074,7 +1800,28 @@ static unsigned int get_common(uint64_t nbytes, void *base,
  * wild pointer must not fault). A parked or free block yields
  * LIB$_MEMALRFRE: double free is reported, not executed.
  */
-/* locate and validate an allocated block; z->mtx held                  */
+/*
+* Function: block_of
+*
+* Description: locate and validate an allocated block; z->mtx held
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       p          char *    const           IN
+*       pb         char **   -               OUT
+*
+* Side effects: Through report_bad: may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int block_of(zone *z, const char *p, char **pb)
 {
     char *b;
@@ -1093,6 +1840,35 @@ static unsigned int block_of(zone *z, const char *p, char **pb)
     return SS$_NORMAL;
 }
 
+/*
+* Function: free_common
+*
+* Description: The common part of LIB$FREE_VM and LIB$FREE_VM_64: gives the
+*              block at base back to its zone. The block's header, trailer,
+*              zone and size are checked against nbytes and zone_id first - a
+*              block that does not match is refused, not freed - and with full
+*              checking the whole zone is verified. SS$_NORMAL, or
+*              LIB$_BADBLOADR, LIB$_BADBLOSIZ, LIB$_WRONUMARG or the
+*              verification's status.
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       nbytes     uint64_t        -               IN
+*       base       void *          const           IN
+*       zone_id    unsigned int *  const           IN
+*
+* Side effects: Through block_of, neighbours_ok, verify_locked, zone_get:
+*               changes g_default_once and g_reg; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int free_common(uint64_t nbytes, const void *base,
                                 const unsigned int *zone_id)
 {
@@ -1136,7 +1912,34 @@ static unsigned int free_common(uint64_t nbytes, const void *base,
     return SS$_NORMAL;
 }
 
-unsigned int vrt$vm_check(const void *base_address, const unsigned int *zone_id)
+/*
+* Function: check_common
+*
+* Description: The common part of VRT$VM_CHECK and vrt$$zcheck_len: verifies
+*              the header and the trailer of the allocated block whose address
+*              is stored at base_address, and its neighbours, under the zone's
+*              lock; with nbytes not 0 also that the block was allocated with
+*              exactly nbytes bytes (LIB$_BADBLOSIZ otherwise).
+*
+* Parameters:
+*
+*       Parameter     Datatype        const/volatile  Input/Output/Both
+*       base_address  void *          const           IN
+*       zone_id       unsigned int *  const           IN
+*       nbytes        uint64_t        -               IN
+*
+* Side effects: Through block_of, neighbours_ok, zone_get: changes
+*               g_default_once and g_reg; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       Taken out of vrt$vm_check, size comparison added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned int check_common(const void *base_address, const unsigned int *zone_id, uint64_t nbytes)
 {
     unsigned int st = SS$_NORMAL;
     zone *z = zone_get(zone_id, &st);
@@ -1146,15 +1949,134 @@ unsigned int vrt$vm_check(const void *base_address, const unsigned int *zone_id)
     vrt$$mutex_lock(&z->mtx);
     st = block_of(z, *(char * const *) base_address, &b);
     if (VRT$OK(st)) st = neighbours_ok(z, b);
+    /* A descriptor whose length is larger than its block would let a reader
+     * run past the block, and the trailer check would not notice: the
+     * trailer lies where the block ends, not where the descriptor says. So
+     * a caller that knows the length a block must have (STR$, for a class D
+     * string: its length is the size it was allocated with) has it compared
+     * with what the header recorded. */
+    if (VRT$OK(st) && nbytes && nbytes != ((blkhdr *) b)->nbytes) st = LIB$_BADBLOSIZ;
     vrt$$mutex_unlock(&z->mtx);
     return st;
 }
 
+/*
+* Function: vrt$vm_check
+*
+* Description: Verify header and trailer of one allocated block (base_address
+*              is the address of the pointer, as for LIB$FREE_VM).
+*              LIB$_BADTAGVAL if the block or a neighbour is damaged.
+*
+* Parameters:
+*
+*       Parameter     Datatype        const/volatile  Input/Output/Both
+*       base_address  void *          const           IN
+*       zone_id       unsigned int *  const           IN
+*
+* Side effects: Through check_common: changes g_default_once and g_reg; may end
+*               the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-06  Bruli       Claude       Body moved to check_common
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int vrt$vm_check(const void *base_address, const unsigned int *zone_id)
+{
+    return check_common(base_address, zone_id, 0);
+}
+
+/*
+* Function: vrt$$zcheck
+*
+* Description: Checks the header and the trailer of the block p of zone zone_id
+*              (vrt$vm_check). SS$_NORMAL or the damage found.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       zone_id    unsigned int  -               IN
+*       p          void *        const           IN
+*
+* Side effects: Through vrt$vm_check: changes g_default_once and g_reg; may end
+*               the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$$zcheck(unsigned int zone_id, const void *p)
 {
     return vrt$vm_check(&p, &zone_id);
 }
 
+/*
+* Function: vrt$$zcheck_len
+*
+* Description: Checks the header and the trailer of the block p of zone zone_id
+*              and that it was allocated with exactly n bytes. SS$_NORMAL,
+*              LIB$_BADBLOSIZ for another size, or the damage found.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       zone_id    unsigned int  -               IN
+*       p          void *        const           IN
+*       n          uint64_t      -               IN
+*
+* Side effects: Through check_common: changes g_default_once and g_reg; may end
+*               the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New: the length of a class D string is checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int vrt$$zcheck_len(unsigned int zone_id, const void *p, uint64_t n)
+{
+    /* n of 0 would mean "do not compare" to check_common; a class D string
+     * of length 0 has no block, so a block asked about here is never 0 */
+    if (n == 0) return LIB$_BADBLOSIZ;
+    return check_common(&p, &zone_id, n);
+}
+
+/*
+* Function: lib$get_vm
+*
+* Description: LIB$GET_VM: a block of *number_of_bytes bytes in the zone
+*              *zone_id (the default zone if none), its address stored at
+*              base_address - the address of a pointer, as on OpenVMS (see
+*              get_common).
+*
+* Parameters:
+*
+*       Parameter        Datatype        const/volatile  Input/Output/Both
+*       number_of_bytes  int *           const           IN
+*       base_address     void *          -               IN/OUT
+*       zone_id          unsigned int *  const           IN
+*
+* Side effects: Through get_common: changes g_default_once and g_reg; may end
+*               the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int lib$get_vm(const int *number_of_bytes, void *base_address,
                         const unsigned int *zone_id)
 {
@@ -1163,6 +2085,31 @@ unsigned int lib$get_vm(const int *number_of_bytes, void *base_address,
     return get_common((uint64_t) *number_of_bytes, base_address, zone_id);
 }
 
+/*
+* Function: lib$free_vm
+*
+* Description: LIB$FREE_VM: gives the block whose address is stored at
+*              base_address back to the zone *zone_id; the size must be the one
+*              it was allocated with (see free_common).
+*
+* Parameters:
+*
+*       Parameter        Datatype        const/volatile  Input/Output/Both
+*       number_of_bytes  int *           const           IN
+*       base_address     void *          const           IN
+*       zone_id          unsigned int *  const           IN
+*
+* Side effects: Through free_common: changes g_default_once and g_reg; may end
+*               the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int lib$free_vm(const int *number_of_bytes, const void *base_address,
                          const unsigned int *zone_id)
 {
@@ -1171,6 +2118,29 @@ unsigned int lib$free_vm(const int *number_of_bytes, const void *base_address,
                        base_address, zone_id);
 }
 
+/*
+* Function: lib$get_vm_64
+*
+* Description: LIB$GET_VM_64: as LIB$GET_VM, with a quadword size.
+*
+* Parameters:
+*
+*       Parameter        Datatype        const/volatile  Input/Output/Both
+*       number_of_bytes  uint64_t *      const           IN
+*       base_address     void *          -               IN/OUT
+*       zone_id          unsigned int *  const           IN
+*
+* Side effects: Through get_common: changes g_default_once and g_reg; may end
+*               the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int lib$get_vm_64(const uint64_t *number_of_bytes, void *base_address,
                            const unsigned int *zone_id)
 {
@@ -1178,6 +2148,29 @@ unsigned int lib$get_vm_64(const uint64_t *number_of_bytes, void *base_address,
     return get_common(*number_of_bytes, base_address, zone_id);
 }
 
+/*
+* Function: lib$free_vm_64
+*
+* Description: LIB$FREE_VM_64: as LIB$FREE_VM, with a quadword size.
+*
+* Parameters:
+*
+*       Parameter        Datatype        const/volatile  Input/Output/Both
+*       number_of_bytes  uint64_t *      const           IN
+*       base_address     void *          const           IN
+*       zone_id          unsigned int *  const           IN
+*
+* Side effects: Through free_common: changes g_default_once and g_reg; may end
+*               the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int lib$free_vm_64(const uint64_t *number_of_bytes,
                             const void *base_address,
                             const unsigned int *zone_id)
@@ -1200,6 +2193,31 @@ unsigned int lib$free_vm_64(const uint64_t *number_of_bytes,
 static struct { char *p; size_t len; } g_pages[MAX_PAGEMAPS];
 static vrt$$mutex g_pmtx = VRT$MUTEX_INITIALIZER;
 
+/*
+* Function: lib$get_vm_page
+*
+* Description: LIB$GET_VM_PAGE: *number_of_pagelets pagelets (512 bytes each,
+*              rounded up to whole pages) in a mapping of their own, not
+*              executable and named VMS:LIB_VM_PAGE, their address stored at
+*              base_address. LIB$_WRONUMARG, LIB$_BADBLOSIZ for 0 pagelets,
+*              LIB$_INSVIRMEM.
+*
+* Parameters:
+*
+*       Parameter           Datatype        const/volatile  Input/Output/Both
+*       number_of_pagelets  unsigned int *  const           IN
+*       base_address        void *          -               IN/OUT
+*
+* Side effects: Changes g_pages and g_pmtx.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int lib$get_vm_page(const unsigned int *number_of_pagelets,
                              void *base_address)
 {
@@ -1223,6 +2241,29 @@ unsigned int lib$get_vm_page(const unsigned int *number_of_pagelets,
     return SS$_NORMAL;
 }
 
+/*
+* Function: lib$free_vm_page
+*
+* Description: LIB$FREE_VM_PAGE: gives back the pagelets that LIB$GET_VM_PAGE
+*              stored at base_address; the count must be the one they were
+*              allocated with (LIB$_BADBLOADR otherwise).
+*
+* Parameters:
+*
+*       Parameter           Datatype        const/volatile  Input/Output/Both
+*       number_of_pagelets  unsigned int *  const           IN
+*       base_address        void *          const           IN
+*
+* Side effects: Changes g_pages and g_pmtx.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int lib$free_vm_page(const unsigned int *number_of_pagelets,
                               const void *base_address)
 {
@@ -1249,21 +2290,39 @@ unsigned int lib$free_vm_page(const unsigned int *number_of_pagelets,
 /* verify, find, show, statistics                                     */
 /* ================================================================== */
 /*
- * Invariants of a zone, checked area by area:
- *   every block: magic, zone id, size >= minimum, aligned, inside the area;
- *   PINUSE matches the state of the previous block;
- *   no two adjacent free blocks (coalescing is immediate);
- *   a free block's footer equals its size;
- *   the walk ends exactly at the sentinel;
- *   the free list holds as many blocks as the walk found, all in the zone;
- *   lookaside lists hold parked blocks of their size, counts match;
- *   the number of allocated blocks matches the statistics.
- * Broken structure returns LIB$_BADZONE (the zone cannot be trusted any
- * more); intact structure with damaged tags returns LIB$_BADTAGVAL (some
- * block was overrun). The list walks check every entry against the areas
- * before reading it and stop after as many entries as the area walk found
- * blocks, so a damaged link can neither fault nor loop.
- */
+* Function: verify_locked
+*
+* Description: Invariants of a zone, checked area by area:
+*                every block: magic, zone id, size >= minimum, aligned, inside the area;
+*                PINUSE matches the state of the previous block;
+*                no two adjacent free blocks (coalescing is immediate);
+*                a free block's footer equals its size;
+*                the walk ends exactly at the sentinel;
+*                the free list holds as many blocks as the walk found, all in the zone;
+*                lookaside lists hold parked blocks of their size, counts match;
+*                the number of allocated blocks matches the statistics.
+*              Broken structure returns LIB$_BADZONE (the zone cannot be
+*              trusted any more); intact structure with damaged tags returns
+*              LIB$_BADTAGVAL (some block was overrun). The list walks check
+*              every entry against the areas before reading it and stop after
+*              as many entries as the area walk found blocks, so a damaged link
+*              can neither fault nor loop.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*
+* Side effects: Through report_bad: may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int verify_locked(zone *z)
 {
     unsigned int st = SS$_NORMAL, tag = SS$_NORMAL;
@@ -1323,6 +2382,29 @@ static unsigned int verify_locked(zone *z)
     return VRT$OK(st) ? tag : st;
 }
 
+/*
+* Function: lib$verify_vm_zone
+*
+* Description: LIB$VERIFY_VM_ZONE: checks every block of the zone (headers,
+*              trailers, free lists) under the zone's lock. SS$_NORMAL, or the
+*              status of the first damage found or of an unknown zone id.
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       zone_id    unsigned int *  const           IN
+*
+* Side effects: Through verify_locked, zone_get: changes g_default_once and
+*               g_reg; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int lib$verify_vm_zone(const unsigned int *zone_id)
 {
     unsigned int st = SS$_NORMAL;
@@ -1334,6 +2416,30 @@ unsigned int lib$verify_vm_zone(const unsigned int *zone_id)
     return st;
 }
 
+/*
+* Function: lib$find_vm_zone
+*
+* Description: LIB$FIND_VM_ZONE: the next zone after the one context names (0
+*              to start): its id into zone_id and context. LIB$_NOTFOU (context
+*              reset to 0) when there is none, LIB$_WRONUMARG for a missing
+*              argument.
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       context    unsigned int *  -               IN/OUT
+*       zone_id    unsigned int *  -               OUT
+*
+* Side effects: Changes g_reg.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int lib$find_vm_zone(unsigned int *context, unsigned int *zone_id)
 {
     unsigned int i;
@@ -1355,6 +2461,33 @@ static unsigned int show_line(lib$vm_action_rtn act, void *arg,
                               const char *fmt, ...)
     VRT$PRINTF(3, 4);
 
+/*
+* Function: show_line
+*
+* Description: One line of LIB$SHOW_VM_ZONE, formatted like printf: to the
+*              action routine act (with arg) as a string, or to the standard
+*              output if there is none. The line is cut to 255 characters.
+*              Returns the action routine's status.
+*
+* Parameters:
+*
+*       Parameter  Datatype           const/volatile  Input/Output/Both
+*       act        lib$vm_action_rtn  -               IN
+*       arg        void *             -               IN/OUT
+*       fmt        char *             const           IN
+*       ...        ...                -               IN
+*
+* Side effects: Calls act, which the caller passed: what that does is the
+*               caller's.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int show_line(lib$vm_action_rtn act, void *arg,
                               const char *fmt, ...)
 {
@@ -1378,6 +2511,32 @@ static unsigned int show_line(lib$vm_action_rtn act, void *arg,
     return act(&d, arg);
 }
 
+/*
+* Function: lib$show_vm_zone
+*
+* Description: LIB$SHOW_VM_ZONE: describes the zone - its name, algorithm,
+*              sizes and, at higher detail levels, its areas and blocks - line
+*              by line to the action routine act, or to the standard output.
+*              SS$_NORMAL or the action routine's failure status.
+*
+* Parameters:
+*
+*       Parameter     Datatype           const/volatile  Input/Output/Both
+*       zone_id       unsigned int *     const           IN
+*       detail_level  int *              const           IN
+*       act           lib$vm_action_rtn  -               IN
+*       arg           void *             -               IN/OUT
+*
+* Side effects: Through zone_get: changes g_default_once and g_reg.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int lib$show_vm_zone(const unsigned int *zone_id,
                               const int *detail_level,
                               lib$vm_action_rtn act, void *arg)
@@ -1450,6 +2609,31 @@ unsigned int lib$show_vm_zone(const unsigned int *zone_id,
     return SS$_NORMAL;
 }
 
+/*
+* Function: vrt$zone_stats
+*
+* Description: The usage of zone zone_id - bytes mapped from the system, bytes
+*              and blocks in use - into the arguments given. SS$_NORMAL, or the
+*              status for an unknown zone.
+*
+* Parameters:
+*
+*       Parameter      Datatype        const/volatile  Input/Output/Both
+*       zone_id        unsigned int *  const           IN
+*       bytes_mapped   uint64_t *      -               OUT
+*       bytes_in_use   uint64_t *      -               OUT
+*       blocks_in_use  uint64_t *      -               OUT
+*
+* Side effects: Through zone_get: changes g_default_once and g_reg.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$zone_stats(const unsigned int *zone_id, uint64_t *bytes_mapped,
                             uint64_t *bytes_in_use, uint64_t *blocks_in_use)
 {
@@ -1466,17 +2650,35 @@ unsigned int vrt$zone_stats(const unsigned int *zone_id, uint64_t *bytes_mapped,
 
 #ifdef _WIN32
 /*
- * Asks the memory manager, not our own bookkeeping. Every area must be
- * committed with exactly PAGE_READWRITE (no execute, no other modifier)
- * as one region of its own reservation, and the page behind it must be
- * reserved but not committed, as part of that same reservation. The last
- * condition is stricter than "inaccessible": a free page behind the area
- * would be inaccessible now, but anything could be mapped there later, so
- * it would not be a guard. Areas from a user get_page routine have no
- * guard of ours and are only checked for "committed, no execute".
- * Evidence for tests and audits that the NX promise holds, as the
- * /proc/self/maps check is on Linux.
- */
+* Function: vrt$zone_check_nx
+*
+* Description: Asks the memory manager, not our own bookkeeping. Every area
+*              must be committed with exactly PAGE_READWRITE (no execute, no
+*              other modifier) as one region of its own reservation, and the
+*              page behind it must be reserved but not committed, as part of
+*              that same reservation. The last condition is stricter than
+*              "inaccessible": a free page behind the area would be
+*              inaccessible now, but anything could be mapped there later, so
+*              it would not be a guard. Areas from a user get_page routine have
+*              no guard of ours and are only checked for "committed, no
+*              execute". Evidence for tests and audits that the NX promise
+*              holds, as the /proc/self/maps check is on Linux.
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       zone_id    unsigned int *  const           IN
+*
+* Side effects: Through zone_get: changes g_default_once and g_reg.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$zone_check_nx(const unsigned int *zone_id)
 {
     unsigned int st = SS$_NORMAL;
@@ -1504,10 +2706,27 @@ unsigned int vrt$zone_check_nx(const unsigned int *zone_id)
 }
 #else
 /*
- * Asks the kernel, not our own bookkeeping, whether every area is mapped
- * rw- (no x) and carries the zone name: evidence for tests and audits that
- * the NX promise holds.
- */
+* Function: vrt$zone_check_nx
+*
+* Description: Asks the kernel, not our own bookkeeping, whether every area is
+*              mapped rw- (no x) and carries the zone name: evidence for tests
+*              and audits that the NX promise holds.
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       zone_id    unsigned int *  const           IN
+*
+* Side effects: Through zone_get: changes g_default_once and g_reg.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$zone_check_nx(const unsigned int *zone_id)
 {
     unsigned int st = SS$_NORMAL;
@@ -1547,12 +2766,34 @@ unsigned int vrt$zone_check_nx(const unsigned int *zone_id)
 static vrt$$mutex g_named = VRT$MUTEX_INITIALIZER;
 
 /*
- * Find-or-create by name for the runtime's own zones (STR$STRING_ZONE,
- * VRT$AST_ZONE, VRT$LOCK_ZONE). g_named serializes the whole find-or-create,
- * so two threads never create two zones with the same name;
- * lib$create_vm_zone() takes g_reg itself after we released it (lock order
- * g_named -> g_reg).
- */
+* Function: vrt$$named_zone
+*
+* Description: Find-or-create by name for the runtime's own zones
+*              (STR$STRING_ZONE, VRT$AST_ZONE, VRT$LOCK_ZONE). g_named
+*              serializes the whole find-or-create, so two threads never create
+*              two zones with the same name; lib$create_vm_zone() takes g_reg
+*              itself after we released it (lock order g_named -> g_reg).
+*
+* Parameters:
+*
+*       Parameter        Datatype      const/volatile  Input/Output/Both
+*       name             char *        const           IN
+*       algorithm        int           -               IN
+*       argument         int           -               IN
+*       extend_pagelets  unsigned int  -               IN
+*
+* Side effects: Changes g_named and g_reg.
+*               Through lib$create_vm_zone: changes g_default_once,
+*               g_strzone_once and g_zones; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$$named_zone(const char *name, int algorithm, int argument,
                              unsigned int extend_pagelets)
 {
@@ -1585,16 +2826,57 @@ unsigned int vrt$$named_zone(const char *name, int algorithm, int argument,
  * "out of memory" from "damage found next to the new block"            */
 static VRT$TLS unsigned int t_zstatus = SS$_NORMAL;
 
+/*
+* Function: vrt$$zstatus
+*
+* Description: The status of the calling thread's last vrt$$zalloc: why it
+*              returned NULL.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$$zstatus(void)
 {
     return t_zstatus;
 }
 
 /*
- * calloc-like helper for the runtime: zeroed memory, and a size of 0 becomes
- * 1 because LIB$GET_VM refuses 0. The status stays in t_zstatus, so callers
- * that only see NULL can still report damage as damage (vrt$$zstatus()).
- */
+* Function: vrt$$zalloc
+*
+* Description: calloc-like helper for the runtime: zeroed memory, and a size of
+*              0 becomes 1 because LIB$GET_VM refuses 0. The status stays in
+*              t_zstatus, so callers that only see NULL can still report damage
+*              as damage (vrt$$zstatus()).
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       zone_id    unsigned int  -               IN
+*       n          size_t        -               IN
+*
+* Side effects: Changes t_zstatus.
+*               Through lib$get_vm_64: changes g_default_once and g_reg; may
+*               end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void *vrt$$zalloc(unsigned int zone_id, size_t n)
 {
     void *p = NULL;
@@ -1605,6 +2887,31 @@ void *vrt$$zalloc(unsigned int zone_id, size_t n)
     return p;
 }
 
+/*
+* Function: vrt$$zfree
+*
+* Description: Gives the block p of n bytes (0 counts as 1, as vrt$$zalloc
+*              allocated it) back to zone zone_id; nothing for NULL.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       zone_id    unsigned int  -               IN
+*       p          void *        -               IN/OUT
+*       n          size_t        -               IN
+*
+* Side effects: Can give the memory of p back (it is empty then).
+*               Through lib$free_vm_64: changes g_default_once and g_reg; may
+*               end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void vrt$$zfree(unsigned int zone_id, void *p, size_t n)
 {
     uint64_t nb = n ? n : 1;

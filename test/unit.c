@@ -33,10 +33,20 @@
 #include "wopi.h"
 #include "viewer.h"
 #include "wframe.h"
+
+/* the next n bytes of a frame as a pointer (NULL if the frame is short) -
+ * the form these tests compare with memcmp; the product takes them as a
+ * view (wf_get_bytes) */
+static const unsigned char *twf_bytes(wfrd *r, size_t n)
+{
+    struct dsc64$descriptor v;
+    return wf_get_bytes(r, n, &v) ? (const unsigned char *) v.dsc64$pq_pointer : NULL;
+}
 #include "tile.h"
 #include "font.h"
 #include "cluster.h"
 #include "app.h"
+#include "uitext.h"
 #include "plat.h"
 #include "session.h"
 #include "version.h"
@@ -45,6 +55,10 @@
 #include <string.h>
 #include <stdlib.h>
 #include <wchar.h>
+#include <signal.h>
+#include <unistd.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
 
 static int g_n, g_fail;
 #define CHECK(c, m) do { g_n++; if (c) printf("  ok   %s\n", m); else { g_fail++; printf("  FAIL %s (%s:%d)\n", m, __FILE__, __LINE__); } } while (0)
@@ -90,7 +104,7 @@ static void t_ds(void)
     v = tv("18446744073709551616");
     CHECK(!dsc_to_u64(&v, &u), "dsc_to_u64 overflow refused");
     str$free1_dx(&a);
-    CHECK($VMS_STATUS_SUCCESS(dsc_append_hex(&a, (const unsigned char *) "\x00\xab\xff", 3)) && tis(&a, "00abff"),
+    CHECK($VMS_STATUS_SUCCESS(dsc_append_hex(&a, T32((const unsigned char *) "\x00\xab\xff", 3))) && tis(&a, "00abff"),
           "dsc_append_hex");
     for (i = 0; i < sizeof big; i++) big[i] = (unsigned char) (i * 7 + (i >> 9));
     memcpy(ref, big, sizeof big);
@@ -105,8 +119,242 @@ static void t_ds(void)
         ;
     CHECK(i == 140001 && big[140001] == ref[140001], "mem_fill exact");
     CHECK(mem_eq_ct("abcd", "abcd", 4) && !mem_eq_ct("abcd", "abce", 4), "constant-time compare");
+    {
+        /* the routines that keep dsc$a_pointer out of the callers (dsc.h) */
+        static const $DESCRIPTOR(k_abc, "abc");
+        static const $DESCRIPTOR(k_abd, "abd");
+        static const $DESCRIPTOR(k_ab, "ab");
+        static const $DESCRIPTOR(k_xy, "xy");
+        static const $DESCRIPTOR(k_bad, "\xC3");        /* a lead byte with nothing after it */
+        static const unsigned short w16[] = { 'a', 'b', 0 }, w16_open[] = { 'a', 'b' };
+        $DESCRIPTOR_D(t);
+        $DESCRIPTOR_D(z);
+        struct dsc$descriptor part, wide, wide_open, empty;
+        unsigned short five = 5;
+        char out4[4] = { 'q', 'q', 'q', 'q' };
+        dsc_view(&empty, NULL, 0);
+        CHECK(dsc_eq_ct(&k_abc, &k_abc) && !dsc_eq_ct(&k_abc, &k_abd) && !dsc_eq_ct(&k_abc, &k_ab),
+              "dsc_eq_ct: same length and bytes; another byte or another length is unequal");
+        str$copy_dx(&t, &k_abc);
+        dsc_wipe(&t);
+        CHECK(t.dsc$w_length == 3 && t.dsc$a_pointer[0] == 0 && t.dsc$a_pointer[1] == 0 && t.dsc$a_pointer[2] == 0,
+              "dsc_wipe: the bytes are zero, the length stays");
+        str$free1_dx(&t);
+        dsc_wipe(&t);                                   /* empty: nothing to do, no fault */
+        CHECK($VMS_STATUS_SUCCESS(str$get1_dx(&five, &t)) && dsc_put(&t, 0, &k_abc) && dsc_put(&t, 3, &k_xy) &&
+              !dsc_put(&t, 4, &k_xy) && !dsc_put(&t, 6, &k_ab) && dsc_put(&t, 5, &empty),
+              "dsc_put: stores inside the string's length, refuses what would pass its end");
+        dsc_view(&part, "abcxy", 5);
+        CHECK(str$compare_eql(&t, &part) == 0, "dsc_put: the pieces are where they were put, a refused one changed nothing");
+        str$free1_dx(&t);
+        CHECK(dsc_copy_out(out4, sizeof out4, &k_ab) == 2 && out4[0] == 'a' && out4[1] == 'b' && out4[2] == 'q' &&
+              dsc_copy_out(out4, 2, &k_abc) == 2 && out4[1] == 'b' && out4[2] == 'q',
+              "dsc_copy_out: at most the block's size, and no byte beyond what was copied");
+        /* C strings for callees without a length: only a string that ends
+         * in a NUL is handed out */
+        str$concat(&z, &k_abc, &dsc_nul, DSC_END);
+        CHECK(dsc_z(&z) == z.dsc$a_pointer && dsc_z(&k_abc)[0] == 0 && dsc_z(&t)[0] == 0,
+              "dsc_z: a string ending in dsc_nul as it is; one without a NUL, or empty, as an empty C string");
+        str$free1_dx(&z);
+        CHECK(dsc_zk(&k_abc) == k_abc.dsc$a_pointer, "dsc_zk: a $DESCRIPTOR constant, whose literal ends in a NUL");
+        dsc_view(&wide, w16, sizeof w16);
+        dsc_view(&wide_open, w16_open, sizeof w16_open);
+        CHECK(dsc_z16(&wide) == (const void *) w16 && dsc_z16(&wide_open) != (const void *) w16_open &&
+              *(const unsigned short *) dsc_z16(&wide_open) == 0 && *(const unsigned short *) dsc_z16(&t) == 0,
+              "dsc_z16: UTF-16 that ends in a NUL as it is; otherwise an empty UTF-16 string");
+        CHECK(utf8_valid_dx(&k_abc) && !utf8_valid_dx(&k_bad) && utf8_valid_dx(&empty),
+              "utf8_valid_dx: the descriptor form of utf8_valid");
+    }
     str$free1_dx(&a);
     str$free1_dx(&b);
+}
+
+/* the 64-bit descriptor routines (dsc.h, "data past 65535 bytes") and the
+ * buffer built on them (buf.h) */
+static void t_ds64(void)
+{
+    static const unsigned char arr[5] = { 1, 2, 3, 4, 5 };
+    static const $DESCRIPTOR64_A(k_arr, arr);
+    static const $DESCRIPTOR64(k_lit, "needle in a haystack");
+    static const $DESCRIPTOR(k_needle, "needle");
+    static const $DESCRIPTOR(k_hay, "hay");
+    static const $DESCRIPTOR(k_none, "straw");
+    static const $DESCRIPTOR(k_empty, "");
+    struct dsc64$descriptor v, part, own, own2;
+    struct dsc$descriptor s32;
+    $DESCRIPTOR_D(dyn);
+    unsigned char out[8];
+    static unsigned char big[200000];
+    unsigned int zone = 0, st;
+    size_t i;
+    buf b;
+    printf("== 64-bit descriptors: views, parts, search and comparison, zone memory, the growing buffer\n");
+
+    CHECK($IS_DESC64(&k_arr) && k_arr.dsc64$q_length == 5 && $IS_DESC64(&k_lit) && k_lit.dsc64$q_length == 20,
+          "$DESCRIPTOR64_A counts every byte of an array, $DESCRIPTOR64 a literal without its NUL");
+    dsc64_init(&v);
+    CHECK($IS_DESC64(&v) && v.dsc64$q_length == 0 && v.dsc64$pq_pointer == NULL, "dsc64_init: empty, and marked 64-bit");
+    CHECK($VMS_STATUS_SUCCESS(dsc64_view(&v, big, sizeof big)) && v.dsc64$q_length == sizeof big &&
+          !$VMS_STATUS_SUCCESS(dsc64_view(&part, NULL, 3)) && part.dsc64$q_length == 0,
+          "dsc64_view: 200000 bytes in one descriptor; a length without memory is refused and leaves it empty");
+
+    /* a part is clamped to its string, whatever is asked */
+    dsc64_part(&part, &k_lit, 7, 2);
+    CHECK(part.dsc64$q_length == 2 && memcmp(part.dsc64$pq_pointer, "in", 2) == 0, "dsc64_part: bytes 7 and 8");
+    dsc64_part(&part, &k_lit, 15, 100);
+    CHECK(part.dsc64$q_length == 5, "dsc64_part: a length past the end is cut to what is there");
+    dsc64_part(&part, &k_lit, 21, 1);
+    CHECK(part.dsc64$q_length == 0, "dsc64_part: an offset past the end gives nothing");
+    dsc64_part(&part, &k_lit, UINT64_MAX, UINT64_MAX);
+    CHECK(part.dsc64$q_length == 0, "dsc64_part: the largest offset and length do not wrap");
+
+    /* a piece as a 32-bit string, and the refusal of one that is too long */
+    CHECK($VMS_STATUS_SUCCESS(dsc64_text(&s32, &k_lit, 0, 6)) && str$compare_eql(&s32, &k_needle) == 0,
+          "dsc64_text: a piece of 64-bit data as a string for STR$");
+    CHECK(!$VMS_STATUS_SUCCESS(dsc64_text(&s32, &v, 0, 65536)) && s32.dsc$w_length == 0 &&
+          $VMS_STATUS_SUCCESS(dsc64_text(&s32, &v, 0, 65535)) && s32.dsc$w_length == 65535,
+          "dsc64_text: 65535 bytes are a string, 65536 are refused and leave it empty");
+
+    /* a 32-bit string widened: class S and class D */
+    dsc64_of(&part, &k_needle);
+    tset(&dyn, "dynamic");
+    dsc64_of(&own, &dyn);
+    CHECK(part.dsc64$q_length == 6 && part.dsc64$pq_pointer == k_needle.dsc$a_pointer && own.dsc64$q_length == 7 &&
+          memcmp(own.dsc64$pq_pointer, "dynamic", 7) == 0,
+          "dsc64_of: a 64-bit view of a class S and of a class D string");
+    str$free1_dx(&dyn);
+
+    dsc64_from_z(&part, "four");
+    dsc64_from_z(&own, NULL);
+    dsc64_from_z(&own2, "");
+    CHECK(part.dsc64$q_length == 4 && own.dsc64$q_length == 0 && own.dsc64$pq_pointer == NULL && own2.dsc64$q_length == 0,
+          "dsc64_from_z: a C string without its NUL; NULL and \"\" are empty");
+
+    /* STR$ reads the 64-bit form: position and comparison */
+    CHECK(dsc64_find(&k_lit, 0, &k_needle) == 0 && dsc64_find(&k_lit, 0, &k_hay) == 12 &&
+          dsc64_find(&k_lit, 13, &k_hay) == DSC64_NONE && dsc64_find(&k_lit, 0, &k_none) == DSC64_NONE &&
+          dsc64_find(&k_lit, 5, &k_empty) == 5 && dsc64_find(&k_lit, 21, &k_hay) == DSC64_NONE,
+          "dsc64_find: offsets from 0, an empty needle where the search starts, none past the end");
+    for (i = 0; i < sizeof big; i++) big[i] = 'a';
+    memcpy(big + 150000, "needle", 6);
+    CHECK(dsc64_find(&v, 0, &k_needle) == 150000 && dsc64_find(&v, 150001, &k_needle) == DSC64_NONE,
+          "dsc64_find: a match past 65535 bytes is found at its true offset");
+    dsc64_part(&part, &k_lit, 0, 6);
+    dsc64_of(&own, &k_needle);
+    dsc64_init(&own2);
+    CHECK(dsc64_eq(&part, &own) && !dsc64_eq(&part, &k_lit) && dsc64_eq(&own2, &own2) && !dsc64_eq(&own2, &own),
+          "dsc64_eq: the same bytes in two places are equal, a longer string is not, two empty ones are");
+    {
+        /* STR$ANALYZE_SDESC_64 is the one vmsrt routine that reads the
+         * 64-bit form, and it verifies what it is given */
+        uint64_t n64 = 0;
+        void *p64 = NULL;
+        struct dsc64$descriptor bad;
+        dsc64_part(&bad, &k_lit, 0, 6);
+        bad.dsc64$l_mbmo = 0;
+        CHECK($VMS_STATUS_SUCCESS(str$analyze_sdesc_64(&k_lit, &n64, &p64, NULL)) && n64 == 20 &&
+              p64 == (void *) k_lit.dsc64$pq_pointer && str$analyze_sdesc_64(&bad, &n64, &p64, NULL) == STR$_ILLSTRCLA,
+              "STR$ANALYZE_SDESC_64: a 64-bit descriptor's length and address; one without the marks is refused");
+    }
+    {
+        /* The form of a descriptor is said by its type, not read out of it.
+         * A 32-bit descriptor has four bytes of compiler padding where the
+         * 64-bit form has its mark of -1; a view of ONE character with -1
+         * left there was once read by STR$ as a 64-bit descriptor - its
+         * pointer as a length (the fuzz tests found it). The padding is
+         * written here on purpose, as a 64-bit descriptor leaves it in a
+         * stack slot, and STR$ must read the one character. */
+        union {
+            struct dsc$descriptor d;
+            unsigned char raw[sizeof(struct dsc$descriptor)];
+        } u, fresh;
+        static char one[1] = { 'x' };
+        static const $DESCRIPTOR(k_x, "x");
+        $DESCRIPTOR_D(copy);
+        int start = 1;
+        memset(u.raw, 0xFF, sizeof u.raw);
+        u.d.dsc$w_length = 1;
+        u.d.dsc$b_dtype = DSC$K_DTYPE_T;
+        u.d.dsc$b_class = DSC$K_CLASS_S;
+        u.d.dsc$a_pointer = one;
+        CHECK(u.raw[0] == 1 && u.raw[1] == 0 && u.raw[4] == 0xFF && u.raw[7] == 0xFF &&
+              str$compare_eql(&u.d, &k_x) == 0 && str$position(&u.d, &k_x, &start) == 1 &&
+              $VMS_STATUS_SUCCESS(str$copy_dx(&copy, &u.d)) && copy.dsc$w_length == 1 && copy.dsc$a_pointer[0] == 'x',
+              "a 1-byte string with -1 in its descriptor's padding (it carries the 64-bit marks) is read by STR$ as the 32-bit string it is");
+        str$free1_dx(&copy);
+        /* and the descriptors this program builds have no leftovers there */
+        memset(fresh.raw, 0xFF, sizeof fresh.raw);
+        dsc_view(&fresh.d, one, 1);
+        CHECK(fresh.raw[4] == 0 && fresh.raw[5] == 0 && fresh.raw[6] == 0 && fresh.raw[7] == 0,
+              "dsc_view zeroes the whole descriptor, padding included, before it sets the fields");
+        memset(fresh.raw, 0xFF, sizeof fresh.raw);
+        dsc_init(&fresh.d);
+        CHECK(fresh.raw[4] == 0 && fresh.raw[5] == 0 && fresh.raw[6] == 0 && fresh.raw[7] == 0 &&
+              fresh.d.dsc$b_class == DSC$K_CLASS_D,
+              "dsc_init does the same");
+    }
+
+    /* checked reads and writes */
+    memset(out, 0xEE, sizeof out);
+    CHECK(dsc64_get(out, 3, &k_arr, 2) && out[0] == 3 && out[2] == 5 && out[3] == 0xEE &&
+          !dsc64_get(out, 3, &k_arr, 3) && !dsc64_get(out, 1, &k_arr, 5) && dsc64_get(out, 0, &k_arr, 5) &&
+          !dsc64_get(out, 1, &k_arr, UINT64_MAX) && out[0] == 3,
+          "dsc64_get: bytes that are there; a read past the end is refused and copies nothing");
+
+    /* owned 64-bit strings come from LIB$GET_VM_64 in a zone */
+    dsc64_init(&own);
+    st = dsc64_get1(&own, 100000, zone);
+    CHECK($VMS_STATUS_SUCCESS(st) && own.dsc64$q_length == 100000 && own.dsc64$pq_pointer != NULL &&
+          own.dsc64$b_class == DSC$K_CLASS_S && $IS_DESC64(&own),
+          "dsc64_get1: 100000 bytes from the zone, class S (the caller owns them)");
+    CHECK($VMS_STATUS_SUCCESS(vrt$vm_check(&own.dsc64$pq_pointer, &zone)),
+          "dsc64_get1: the block is one of the zone's (vrt$vm_check verifies its guards)");
+    CHECK(dsc64_get1(&own, 10, zone) == LIB$_BADBLOADR && own.dsc64$q_length == 100000,
+          "dsc64_get1: a string that still has memory is not overwritten");
+    dsc64_fill(&own, 0x5A);
+    dsc64_part(&part, &v, 149990, 20);
+    CHECK(dsc64_put(&own, 99980, &part) && memcmp(own.dsc64$pq_pointer + 99990, "needle", 6) == 0 &&
+          (unsigned char) own.dsc64$pq_pointer[99979] == 0x5A && !dsc64_put(&own, 99981, &part) &&
+          !dsc64_put(&own, UINT64_MAX, &part) && (unsigned char) own.dsc64$pq_pointer[0] == 0x5A,
+          "dsc64_fill and dsc64_put: a piece that fits is stored; one byte too far is refused");
+    CHECK($VMS_STATUS_SUCCESS(vrt$vm_check(&own.dsc64$pq_pointer, &zone)), "the block's guards are intact after the stores");
+    {
+        /* a descriptor whose length was changed by mistake is refused at the
+         * free: LIB$FREE_VM_64 compares the size with the block's header */
+        void *p16;
+        uint64_t n16 = 16;
+        dsc64_init(&own2);
+        st = dsc64_get1(&own2, 16, zone);
+        p16 = own2.dsc64$pq_pointer;
+        own2.dsc64$q_length = 17;
+        CHECK($VMS_STATUS_SUCCESS(st) && dsc64_free1(&own2, zone) == LIB$_BADBLOSIZ && own2.dsc64$pq_pointer == NULL,
+              "dsc64_free1: a length that is not the allocated one is refused by LIB$FREE_VM_64 (and the descriptor emptied)");
+        /* the test gives the refused block back itself, with its true size */
+        CHECK($VMS_STATUS_SUCCESS(lib$free_vm_64(&n16, &p16, &zone)), "(the refused block is still whole: freed with its true size)");
+    }
+    CHECK($VMS_STATUS_SUCCESS(dsc64_free1(&own, zone)) && own.dsc64$pq_pointer == NULL && own.dsc64$q_length == 0 &&
+          $VMS_STATUS_SUCCESS(dsc64_free1(&own, zone)),
+          "dsc64_free1: the block goes back; freeing an empty descriptor is harmless");
+
+    /* the growing buffer: its content is a 64-bit descriptor */
+    buf_init(&b, zone, 0);
+    CHECK(b.d.dsc64$q_length == 0 && $IS_DESC64(&b.d), "buf: empty, and its descriptor is a 64-bit one");
+    CHECK(buf_append(&b, &k_needle) && buf_append64(&b, &v) && buf_append64(&b, &k_arr) && !b.failed &&
+          b.d.dsc64$q_length == 6 + sizeof big + 5 && memcmp(b.d.dsc64$pq_pointer, "needle", 6) == 0 &&
+          dsc64_find(&b.d, 6, &k_needle) == 150006 &&
+          memcmp(b.d.dsc64$pq_pointer + 6 + sizeof big, arr, 5) == 0,
+          "buf: a string, 200000 bytes and an array appended; the content is found through its descriptor");
+    dsc64_part(&part, &b.d, 0, 6);
+    CHECK(buf_append64(&b, &part) && b.d.dsc64$q_length == 6 + sizeof big + 5 + 6 &&
+          memcmp(b.d.dsc64$pq_pointer + b.d.dsc64$q_length - 6, "needle", 6) == 0,
+          "buf: a part of the buffer itself is appended to it (the block may move under the view)");
+    CHECK($VMS_STATUS_SUCCESS(vrt$vm_check(&b.d.dsc64$pq_pointer, &zone)), "buf: its block is the zone's, guards intact");
+    buf_free(&b);
+    buf_init(&b, zone, 8);
+    CHECK(buf_append(&b, &k_needle) && !buf_append(&b, &k_hay) && b.failed && !buf_append(&b, &k_empty) &&
+          b.d.dsc64$q_length == 6,
+          "buf: the limit holds, and a buffer that failed takes nothing more");
+    buf_free(&b);
 }
 
 static void t_text(void)
@@ -116,13 +364,13 @@ static void t_text(void)
     struct dsc$descriptor v;
     printf("== encodings\n");
     tset(&o, "");
-    b64_append(&o, (const unsigned char *) "foobar", 6, 0);
+    b64_append(&o, T32((const unsigned char *) "foobar", 6), 0);
     CHECK(tis(&o, "Zm9vYmFy"), "base64");
     tset(&o, "");
-    b64_append(&o, (const unsigned char *) "fo", 2, 0);
+    b64_append(&o, T32((const unsigned char *) "fo", 2), 0);
     CHECK(tis(&o, "Zm8="), "base64 padding");
     tset(&o, "");
-    b64_append(&o, (const unsigned char *) "\xfb\xff", 2, 1);
+    b64_append(&o, T32((const unsigned char *) "\xfb\xff", 2), 1);
     CHECK(tis(&o, "-_8"), "base64url, no padding");
     v = tv("<a href=\"x\">'&'</a>\x01");
     tset(&o, "");
@@ -146,10 +394,10 @@ static void t_text(void)
     CHECK(param_get(&v, &n_wopisrc, 0, &o) == 1, "repeated identical value accepted");
     v = tv("y=2");
     CHECK(param_get(&v, &n_wopisrc, 0, &o) == 0, "absent parameter");
-    CHECK(utf8_valid((const unsigned char *) "\xC3\xA4\xE2\x82\xAC\xF0\x9F\x98\x80", 9), "valid UTF-8");
-    CHECK(!utf8_valid((const unsigned char *) "\xC0\xAF", 2), "overlong refused");
-    CHECK(!utf8_valid((const unsigned char *) "\xED\xA0\x80", 3), "surrogate refused");
-    CHECK(!utf8_valid((const unsigned char *) "\xE2\x82", 2), "truncated sequence refused");
+    CHECK(utf8_valid_dx64(T64((const unsigned char *) "\xC3\xA4\xE2\x82\xAC\xF0\x9F\x98\x80", 9)), "valid UTF-8");
+    CHECK(!utf8_valid_dx64(T64((const unsigned char *) "\xC0\xAF", 2)), "overlong refused");
+    CHECK(!utf8_valid_dx64(T64((const unsigned char *) "\xED\xA0\x80", 3)), "surrogate refused");
+    CHECK(!utf8_valid_dx64(T64((const unsigned char *) "\xE2\x82", 2)), "truncated sequence refused");
     str$free1_dx(&o);
 }
 
@@ -168,7 +416,7 @@ static int jparse(const char *z, jc *c)
     c->n = 0;
     c->size = -1;
     dsc_init(&c->name);
-    return json_members((const unsigned char *) z, strlen(z), jcb, c);
+    return json_members(T64((const unsigned char *) z, strlen(z)), jcb, c);
 }
 
 static void t_json(void)
@@ -403,6 +651,58 @@ static void t_policy(void)
         CHECK(ok, "other paths refused: no wopi.../files/<id>, dot segments, hidden slashes");
     }
     {
+        /* LogDirectory: setup replaces the folder's access control list, so
+         * it must be a folder below a root, written fully qualified */
+        static const char *const good[] = {
+            "D:\\Logs",
+            "D:\\Logs\\",                        /* a trailing separator, as a folder dialog leaves it */
+            "d:/logs/oos",                       /* either separator, either case of the drive letter  */
+            "E:\\\\Logs\\\\OOS",                 /* doubled separators count once                      */
+            "D:\\Open Office\\logs.d",           /* blanks and periods inside a name                   */
+            "\\\\fileserver\\oos$\\logs",        /* a share, and a folder below it                     */
+            "\\\\fileserver\\oos$\\logs\\",
+            "D:\\\xC3\x9C" "bung",               /* UTF-8 beyond ASCII                                 */
+        };
+        static const char *const bad[] = {
+            "",
+            "D:\\",                              /* the root of a drive                                */
+            "D:",
+            "D:\\\\",
+            "D:/",
+            "\\\\fileserver\\oos$",              /* the root of a share                                */
+            "\\\\fileserver\\oos$\\",
+            "\\\\fileserver",
+            "\\\\",
+            "logs",                              /* relative                                           */
+            "D:logs",                            /* relative to the drive's current directory          */
+            "\\logs",                            /* relative to the current drive                      */
+            "D:\\.",                             /* the root again                                     */
+            "D:\\..",
+            "D:\\Logs\\..",
+            "D:\\. ",                            /* cut away when Windows normalises the path          */
+            "D:\\ ",
+            "D:\\Logs\\ \\x",
+            "\\\\fileserver\\oos$\\..",
+            "\\\\?\\D:\\Logs",                   /* extended-length: the root is one name further in   */
+            "\\\\?\\UNC\\fileserver\\oos$",
+            "\\\\.\\D:\\Logs",                   /* a device path                                      */
+            "1D:\\Logs",                         /* no drive letter                                    */
+        };
+        unsigned k;
+        int ok = 1;
+        for (k = 0; k < sizeof good / sizeof good[0]; k++) {
+            struct dsc$descriptor v = tv(good[k]);
+            if (!policy_log_dir(&v)) { ok = 0; printf("       not accepted: %s\n", good[k]); }
+        }
+        CHECK(ok, "LogDirectory: a folder below a drive or a share accepted");
+        ok = 1;
+        for (k = 0; k < sizeof bad / sizeof bad[0]; k++) {
+            struct dsc$descriptor v = tv(bad[k]);
+            if (policy_log_dir(&v)) { ok = 0; printf("       not refused: %s\n", bad[k]); }
+        }
+        CHECK(ok, "LogDirectory: roots, relative paths, dot names and device paths refused");
+    }
+    {
         struct dsc$descriptor f = tv("Report.Final.DOCX");
         $DESCRIPTOR_D(e);
         CHECK(policy_app_for(&f, &e) == APP_WORD && tis(&e, "docx"), "extension lookup");
@@ -490,8 +790,7 @@ static void t_policy(void)
         memset(aa, 0xaa, sizeof aa);
         memset(dd, 0xdd, sizeof dd);
         for (i = 0; i < sizeof tc / sizeof tc[0]; i++) {
-            if (!plat_hmac_sha256(tc[i].key ? (const void *) tc[i].key : (const void *) aa, tc[i].klen,
-                                  tc[i].data ? (const void *) tc[i].data : (const void *) dd, tc[i].n, mac))
+            if (!plat_hmac_sha256(T32(tc[i].key ? (const void *) tc[i].key : (const void *) aa, tc[i].klen), T32(tc[i].data ? (const void *) tc[i].data : (const void *) dd, tc[i].n), mac))
                 continue;
             for (k = 0; k < 32; k++) snprintf(hex + 2 * k, 3, "%02x", mac[k]);
             if (strcmp(hex, tc[i].hex) == 0) good++;
@@ -560,11 +859,11 @@ static void t_proof(void)
     unsigned char mod[256], e[3] = { 1, 0, 1 };
     printf("== proof data\n");
     buf_init(&b, 0, 0);
-    CHECK(proof_data(&b, &tok, &url, 0x08D8B384E2000000ULL) && b.len == sizeof want && memcmp(b.p, want, b.len) == 0,
+    CHECK(proof_data(&b, &tok, &url, 0x08D8B384E2000000ULL) && D64N(b.d) == sizeof want && memcmp(D64P(b.d), want, D64N(b.d)) == 0,
           "proof bytes: lengths, upper-case URL, big-endian ticks");
     buf_free(&b);
     memset(mod, 0xC3, sizeof mod);
-    CHECK(proof_csp_blob(&v, mod, sizeof mod, e, 3) && v.dsc$w_length >= 16 && memcmp(v.dsc$a_pointer, "BgIAAACkAABSU0Ex", 16) == 0,
+    CHECK(proof_csp_blob(&v, T32(mod, sizeof mod), T32(e, 3)) && v.dsc$w_length >= 16 && memcmp(v.dsc$a_pointer, "BgIAAACkAABSU0Ex", 16) == 0,
           "CSP PUBLICKEYBLOB header (BgIAAACkAABSU0Ex)");
     str$free1_dx(&v);
 }
@@ -690,7 +989,7 @@ static void t_viewer(void)
     {
         struct dsc$descriptor t = tv("a\"<b>.docx");
         char *z;
-        z = $VMS_STATUS_SUCCESS(viewer_embed_code(&out, &c, &s, &t)) ? tz(&out) : NULL;
+        z = $VMS_STATUS_SUCCESS(viewer_embed_code(&out, &c, 0, &s, &t)) ? tz(&out) : NULL;
         static const char head[] = "<iframe src=\"https://oos.contoso.com/op/embed.aspx?src=%5C%5Cservername";
         CHECK(z && strncmp(z, head, sizeof head - 1) == 0 &&
               strstr(z, "title=\"a&quot;&lt;b&gt;.docx\"") != NULL &&
@@ -1000,15 +1299,15 @@ static void t_editor(void)
                                    "</td><td></td><td>\xC3\xA4</td></tr></table></body></html>";
         buf_init(&t, zone, 0);
         v = tv("a&b\t<img src=x>\n\"12.5\"\t\t\xC3\xA4\n");
-        ok = wf_paste_is_table(&v) && wf_paste_table(&t, &v) && t.len == sizeof want - 1 && !memcmp(t.p, want, t.len);
+        ok = wf_paste_is_table(&v) && wf_paste_table(&t, &v) && D64N(t.d) == sizeof want - 1 && !memcmp(D64P(t.d), want, D64N(t.d));
         buf_free(&t);
         v = tv("one cell");
         ok = ok && !wf_paste_is_table(&v);
         v = tv("x\n");
         ok = ok && wf_paste_is_table(&v);
         buf_init(&t, zone, 0);
-        CHECK(ok && wf_paste_table(&t, &v) && strstr((const char *) t.p, "<tr><td>x</td></tr></table>") != NULL &&
-              strstr((const char *) t.p, "<tr><td></td></tr>") == NULL,
+        CHECK(ok && wf_paste_table(&t, &v) && strstr((const char *) D64P(t.d), "<tr><td>x</td></tr></table>") != NULL &&
+              strstr((const char *) D64P(t.d), "<tr><td></td></tr>") == NULL,
               "text of several cells becomes rows and cells of an HTML table, every character that means something escaped, "
               "and the line feed at its end begins no row");
         buf_free(&t);
@@ -1063,52 +1362,52 @@ static void t_editor(void)
             }
         }
         buf_init(&b, zone, 0);
-        ok = tile_pack(&b, px, N);
-        got = ok ? t_unpack(b.p, b.len, back, N) : 0;
-        CHECK(ok && got == N && !memcmp(px, back, sizeof px) && b.len < sizeof px,
+        ok = tile_pack(&b, T64(px, (size_t) (N) * 4));
+        got = ok ? t_unpack(D64P(b.d), D64N(b.d), back, N) : 0;
+        CHECK(ok && got == N && !memcmp(px, back, sizeof px) && D64N(b.d) < sizeof px,
               "packed pixels of every kind - white, greys, colours, transparent - unpack to what they were");
         buf_free(&b);
         memset(white, 0xFF, sizeof white);
         buf_init(&b, zone, 0);
-        ok = tile_pack(&b, white, 512 * 32);
-        CHECK(ok && b.len == 256 && t_unpack(b.p, b.len, back, 0) == (size_t) -1,
+        ok = tile_pack(&b, T64(white, (size_t) (512 * 32) * 4));
+        CHECK(ok && D64N(b.d) == 256 && t_unpack(D64P(b.d), D64N(b.d), back, 0) == (size_t) -1,
               "a band of paper is 256 bytes for 65536; what does not fit its place is not unpacked");
         buf_free(&b);
         buf_init(&b, zone, 0);
-        ok = tile_pack(&b, px, 1) && b.len >= 2 && tile_pack(&b, px, 0);
+        ok = tile_pack(&b, T64(px, (size_t) (1) * 4)) && D64N(b.d) >= 2 && tile_pack(&b, T64(px, (size_t) (0) * 4));
         CHECK(ok, "one pixel and none are packed");
         buf_free(&b);
         /* the answer for a tile: its bands, and of those only the ones asked for */
         buf_init(&b, zone, 0);
-        sent = tile_bands(&b, px, W, H, NULL, 0);
-        ok = sent == 3 && b.len > 1 && b.p[0] == 3;
+        sent = tile_bands(&b, T64(px, (size_t) (W) * (H) * 4), W, H, NULL, 0);
+        ok = sent == 3 && D64N(b.d) > 1 && D64P(b.d)[0] == 3;
         for (at = 1, i = 0; ok && i < 3; i++) {
             size_t rows = i < 2 ? 32 : H - 64, len;
             uint64_t h = 0;
             int k;
-            for (k = 0; k < 8; k++) h = h << 8 | b.p[at + k];
+            for (k = 0; k < 8; k++) h = h << 8 | D64P(b.d)[at + k];
             has[i] = h;
-            ok = h == tile_hash(px + (size_t) i * 32 * W * 4, rows * W * 4) && b.p[at + 8] == 1;
-            len = (size_t) b.p[at + 9] << 24 | (size_t) b.p[at + 10] << 16 | (size_t) b.p[at + 11] << 8 | b.p[at + 12];
+            ok = h == tile_hash(T64(px + (size_t) i * 32 * W * 4, rows * W * 4)) && D64P(b.d)[at + 8] == 1;
+            len = (size_t) D64P(b.d)[at + 9] << 24 | (size_t) D64P(b.d)[at + 10] << 16 | (size_t) D64P(b.d)[at + 11] << 8 | D64P(b.d)[at + 12];
             at += 13;
-            ok = ok && at + len <= b.len && t_unpack(b.p + at, len, back, rows * W) == rows * W &&
+            ok = ok && at + len <= D64N(b.d) && t_unpack(D64P(b.d) + at, len, back, rows * W) == rows * W &&
                  !memcmp(back, px + (size_t) i * 32 * W * 4, rows * W * 4);
             at += len;
         }
-        CHECK(ok && at == b.len, "a tile of 70 rows is answered in three bands - 32, 32 and 6 rows - each with its number and its pixels");
+        CHECK(ok && at == D64N(b.d), "a tile of 70 rows is answered in three bands - 32, 32 and 6 rows - each with its number and its pixels");
         buf_init(&same, zone, 0);
-        CHECK(tile_bands(&same, px, W, H, has, 3) == 0 && same.len == 1 + 3 * 9,
+        CHECK(tile_bands(&same, T64(px, (size_t) (W) * (H) * 4), W, H, has, 3) == 0 && D64N(same.d) == 1 + 3 * 9,
               "asked for again with the three numbers, no band has pixels in the answer");
         buf_free(&same);
         px[4 * (40 * W + 5)] ^= 1;                                /* one pixel in the second band */
         buf_init(&same, zone, 0);
-        sent = tile_bands(&same, px, W, H, has, 3);
-        CHECK(sent == 1 && same.p[1 + 8] == 0 && same.p[1 + 9 + 8] == 1 && same.p[same.len - 1 - 8] != 1 && same.p[same.len - 1] == 0,
+        sent = tile_bands(&same, T64(px, (size_t) (W) * (H) * 4), W, H, has, 3);
+        CHECK(sent == 1 && D64P(same.d)[1 + 8] == 0 && D64P(same.d)[1 + 9 + 8] == 1 && D64P(same.d)[D64N(same.d) - 1 - 8] != 1 && D64P(same.d)[D64N(same.d) - 1] == 0,
               "one pixel changed: the band it is in, and no other, is sent");
         buf_free(&same);
         buf_init(&same, zone, 0);
-        CHECK(tile_bands(&same, px, W, H, has, 2) == 2 && tile_bands(&same, px, 0, H, NULL, 0) == -1 &&
-              tile_bands(&same, px, W, 1025, NULL, 0) == -1 && tile_hash(px, 0) != 0 && tile_hash(px, 8) != tile_hash(px, 9),
+        CHECK(tile_bands(&same, T64(px, (size_t) (W) * (H) * 4), W, H, has, 2) == 2 && tile_bands(&same, T64(px, (size_t) (0) * (H) * 4), 0, H, NULL, 0) == -1 &&
+              tile_bands(&same, T64(px, (size_t) (W) * (1025) * 4), W, 1025, NULL, 0) == -1 && tile_hash(T64(px, 0)) != 0 && tile_hash(T64(px, 8)) != tile_hash(T64(px, 9)),
               "fewer numbers than bands: the rest is sent; a tile without pixels or with too many rows is none");
         buf_free(&same);
         buf_free(&b);
@@ -1137,31 +1436,47 @@ static void t_wframe(void)
     wf_i32(&b, -12345);
     wf_u32(&b, 0xDEADBEEFu);
     wf_str(&b, &s);
-    wf_bytes(&b, "\x01\x02\x03\x04", 4);
+    wf_bytes(&b, T64("\x01\x02\x03\x04", 4));
     CHECK(!b.failed, "wframe writer: fields appended");
 
     /* read the type byte, then the payload with a cursor */
-    wf_read_init(&r, b.p, b.len);
+    wf_read_init(&r, &b.d);
     CHECK(wf_get_u8(&r) == WF_TILEDATA, "wf type byte");
     CHECK(wf_get_i32(&r) == -12345, "wf i32 negative round-trips (two's complement)");
     CHECK(wf_get_u32(&r) == 0xDEADBEEFu, "wf u32 round-trips big-endian");
     CHECK(wf_get_str(&r, &got) && tis(&got, "Hello"), "wf string round-trips");
-    bytes = wf_get_bytes(&r, 4);
+    bytes = twf_bytes(&r, 4);
     CHECK(bytes && bytes[0] == 1 && bytes[3] == 4, "wf raw bytes round-trip");
     CHECK(wf_done(&r), "wf cursor fully consumed, no bad read");
 
     /* a short read sets bad and every later read yields zero, not a crash */
-    wf_read_init(&r, b.p, 3);
+    wf_read_init(&r, T64(D64P(b.d), 3));
     (void) wf_get_u32(&r);         /* only 3 bytes: over-read */
     CHECK(!wf_ok(&r), "wf short read is detected (bad set)");
-    CHECK(wf_get_u32(&r) == 0 && !wf_get_bytes(&r, 1), "wf reads after bad return zero/NULL");
+    CHECK(wf_get_u32(&r) == 0 && !twf_bytes(&r, 1), "wf reads after bad return zero/NULL");
+    {
+        /* a frame without payload: reading no bytes from it succeeds - there
+         * is nothing wrong with the frame - and any byte is one too many.
+         * (The reader handed out addresses once, and "no bytes of an empty
+         * payload" had none: it would have read as a failure.) */
+        static const $DESCRIPTOR64(k_no_payload, "");
+        struct dsc64$descriptor none, got;
+        wfrd e;
+        dsc64_init(&none);
+        wf_read_init(&e, &none);
+        CHECK(wf_get_bytes(&e, 0, &got) && got.dsc64$q_length == 0 && wf_ok(&e) && wf_done(&e),
+              "wf: no bytes out of an empty payload is a good read, and the frame is done");
+        wf_read_init(&e, &k_no_payload);
+        CHECK(wf_done(&e) && !wf_get_bytes(&e, 1, &got) && got.dsc64$q_length == 0 && !wf_ok(&e),
+              "wf: one byte out of an empty payload is refused, and the view stays empty");
+    }
 
     /* a string whose length claims more than remains: refused, not read */
     buf_free(&b);
     buf_init(&b, zone, 64);
     wf_u32(&b, 1000);              /* claims a 1000-byte string */
-    wf_bytes(&b, "abc", 3);
-    wf_read_init(&r, b.p, b.len);
+    wf_bytes(&b, T64("abc", 3));
+    wf_read_init(&r, &b.d);
     CHECK(!wf_get_str(&r, &got) && got.dsc$w_length == 0, "wf string longer than the frame is refused");
     buf_free(&b);
     {
@@ -1169,11 +1484,11 @@ static void t_wframe(void)
          * can say: refused as a failed read, not returned as an empty one */
         static unsigned char big[4 + 65536 + 4];
         big[1] = 1;                    /* length 0x00010000, big-endian */
-        wf_read_init(&r, big, sizeof big);
+        wf_read_init(&r, T64(big, sizeof big));
         CHECK(!wf_get_str(&r, &got) && got.dsc$w_length == 0 && !wf_ok(&r),
               "wf string of 65,536 bytes is refused: a descriptor cannot hold it");
         big[0] = 0; big[1] = 0; big[2] = 0xFF; big[3] = 0xFF;      /* 65,535: the longest that fits */
-        wf_read_init(&r, big, sizeof big);
+        wf_read_init(&r, T64(big, sizeof big));
         CHECK(wf_get_str(&r, &got) && got.dsc$w_length == 65535 && wf_ok(&r), "wf string of 65,535 bytes is read");
     }
     {
@@ -1184,21 +1499,21 @@ static void t_wframe(void)
         static const char junk[] = "1, 2, 3, 4; x, 2, 3, 4; 5, 6, 7, 8";
         uint32_t rc[4];
         size_t at = 0;
-        int ok = wf_page_next(lo, sizeof lo - 1, &at, rc) && rc[0] == 284 && rc[1] == 284 && rc[2] == 12240 &&
-                 rc[3] == 15840 && wf_page_next(lo, sizeof lo - 1, &at, rc) && rc[1] == 16408 &&
-                 !wf_page_next(lo, sizeof lo - 1, &at, rc) && !wf_page_next(lo, sizeof lo - 1, &at, rc);
+        int ok = wf_page_next(T64(lo, sizeof lo - 1), &at, rc) && rc[0] == 284 && rc[1] == 284 && rc[2] == 12240 &&
+                 rc[3] == 15840 && wf_page_next(T64(lo, sizeof lo - 1), &at, rc) && rc[1] == 16408 &&
+                 !wf_page_next(T64(lo, sizeof lo - 1), &at, rc) && !wf_page_next(T64(lo, sizeof lo - 1), &at, rc);
         CHECK(ok, "wf_page_next: LibreOffice's page rectangles, one after the other, then none");
         at = 0;
-        ok = wf_page_next(odd, sizeof odd - 1, &at, rc) && rc[0] == 1 && rc[3] == 4 &&
-             wf_page_next(odd, sizeof odd - 1, &at, rc) && rc[0] == 0 && rc[1] == WF_COORD_MAX && rc[2] == 9 &&
-             rc[3] == 10 && !wf_page_next(odd, sizeof odd - 1, &at, rc);
+        ok = wf_page_next(T64(odd, sizeof odd - 1), &at, rc) && rc[0] == 1 && rc[3] == 4 &&
+             wf_page_next(T64(odd, sizeof odd - 1), &at, rc) && rc[0] == 0 && rc[1] == WF_COORD_MAX && rc[2] == 9 &&
+             rc[3] == 10 && !wf_page_next(T64(odd, sizeof odd - 1), &at, rc);
         CHECK(ok, "wf_page_next: an empty rectangle is skipped, a minus sign is 0, a number beyond WF_COORD_MAX is "
                   "WF_COORD_MAX, three numbers are no rectangle");
         at = 0;
-        ok = wf_page_next(junk, sizeof junk - 1, &at, rc) && !wf_page_next(junk, sizeof junk - 1, &at, rc) &&
-             at == sizeof junk - 1 && !wf_page_next(junk, sizeof junk - 1, &at, rc) && !wf_page_next(NULL, 0, &at, rc);
+        ok = wf_page_next(T64(junk, sizeof junk - 1), &at, rc) && !wf_page_next(T64(junk, sizeof junk - 1), &at, rc) &&
+             at == sizeof junk - 1 && !wf_page_next(T64(junk, sizeof junk - 1), &at, rc) && !wf_page_next(T64(NULL, 0), &at, rc);
         at = 0;
-        CHECK(ok && !wf_page_next("", 0, &at, rc), "wf_page_next: anything else ends the list, for good");
+        CHECK(ok && !wf_page_next(T64("", 0), &at, rc), "wf_page_next: anything else ends the list, for good");
     }
     lib$delete_vm_zone(&zone);
 }
@@ -1208,12 +1523,12 @@ static void t_font(void)
     int pos = 0;
     struct dsc$descriptor from, to, list;
     printf("== font validation and aliases\n");
-    CHECK(font_sfnt_kind((const unsigned char *) "\x00\x01\x00\x00", 4) == FONT_TTF, "TrueType magic");
-    CHECK(font_sfnt_kind((const unsigned char *) "OTTO", 4) == FONT_OTF, "OpenType/CFF magic");
-    CHECK(font_sfnt_kind((const unsigned char *) "ttcf", 4) == FONT_TTC, "TrueType collection magic");
-    CHECK(font_sfnt_kind((const unsigned char *) "true", 4) == FONT_LEGACY, "legacy sfnt magic");
-    CHECK(font_sfnt_kind((const unsigned char *) "PK\x03\x04", 4) == FONT_NONE, "a ZIP is not a font");
-    CHECK(font_sfnt_kind((const unsigned char *) "\x00\x01", 2) == FONT_NONE, "too short is not a font");
+    CHECK(font_sfnt_kind(T32((const unsigned char *) "\x00\x01\x00\x00", 4)) == FONT_TTF, "TrueType magic");
+    CHECK(font_sfnt_kind(T32((const unsigned char *) "OTTO", 4)) == FONT_OTF, "OpenType/CFF magic");
+    CHECK(font_sfnt_kind(T32((const unsigned char *) "ttcf", 4)) == FONT_TTC, "TrueType collection magic");
+    CHECK(font_sfnt_kind(T32((const unsigned char *) "true", 4)) == FONT_LEGACY, "legacy sfnt magic");
+    CHECK(font_sfnt_kind(T32((const unsigned char *) "PK\x03\x04", 4)) == FONT_NONE, "a ZIP is not a font");
+    CHECK(font_sfnt_kind(T32((const unsigned char *) "\x00\x01", 2)) == FONT_NONE, "too short is not a font");
 
     {
         struct dsc$descriptor a = tv("Bembo.ttf"), b = tv("FRUTIGER.TTF"), c2 = tv("x.OtF"), d = tv("many.ttc"),
@@ -1462,6 +1777,187 @@ static void t_sessions(void)
 }
 
 /* the three small pieces every log line and error page now rests on */
+/* the records a language DLL gives (plat_ui_load): number and length,
+ * each 16 bits little-endian, then the bytes */
+static void ui_record(FILE *f, unsigned id, const char *text)
+{
+    size_t n = strlen(text);
+    unsigned char head[4] = { (unsigned char) (id & 255), (unsigned char) (id >> 8),
+                              (unsigned char) (n & 255), (unsigned char) (n >> 8) };
+    fwrite(head, 1, 4, f);
+    fwrite(text, 1, n, f);
+}
+
+/* the buffer holds exactly z */
+static int bis(const buf *b, const char *z)
+{
+    return !b->failed && b->d.dsc64$q_length == strlen(z) && memcmp(b->d.dsc64$pq_pointer, z, strlen(z)) == 0;
+}
+
+static void t_uitext(void)
+{
+    char dir[] = "/tmp/wopi-ui-XXXXXX", path[256];
+    $DESCRIPTOR_D(report);
+    $DESCRIPTOR_D(o);
+    struct dsc$descriptor v, a, k;
+    ui_choice c;
+    buf b;
+    int de = -1, i;
+    FILE *f;
+    printf("== texts in the browser's language (uitext.c)\n");
+    CHECK(tis(ui_text(0, UI_BAR_SAVE), "Save") && tis(ui_text(7, UI_BAR_SAVE), "Save") &&
+          ui_text(0, UI_COUNT)->dsc$w_length == 0,
+          "before the languages are read every text is the English one; a number that is no text is empty");
+
+    /* German as a DLL would give it: the fingerprint, two texts, one beyond
+     * the catalog and one with a control character - and French made from
+     * another catalog */
+    CHECK(mkdtemp(dir) != NULL, "a folder for the language files");
+    snprintf(path, sizeof path, "%s/de-DE.ui", dir);
+    f = fopen(path, "wb");
+    ui_record(f, UI_CATALOG_ID, UI_CATALOG);
+    ui_record(f, UI_BAR_SAVE, "Speichern");
+    ui_record(f, UI_BAR_READONLY, "Schreibgesch\xC3\xBCtzt: {1}");
+    ui_record(f, UI_COUNT + 5, "beyond");
+    ui_record(f, UI_BAR_CLOSE, "Schlie\x01en");
+    ui_record(f, UI_JS_SAVED, "</script>&");
+    fclose(f);
+    setenv("WOPI_UI_DIR", dir, 1);
+    CHECK(ui_init(0, &report) && tis(&report, "languages: en-US de-DE; texts left out: de-DE:2"),
+          "the languages that are there are taken; a text beyond the catalog or with a control character is left "
+          "out - and the log line says so");
+    for (i = 0; i < UI_NLANG; i++)
+        if (tis(ui_tag(i), "de-DE")) de = i;
+    CHECK(de > 0 && ui_loaded(de) && ui_loaded(0) && !ui_loaded(UI_NLANG) && !ui_rtl(de),
+          "German is there, English always");
+    CHECK(tis(ui_text(de, UI_BAR_SAVE), "Speichern") && tis(ui_text(de, UI_BAR_CLOSE), "Close") &&
+          tis(ui_text(de, UI_BAR_PRINT), "Print"),
+          "a text the language has is its own; one it lacks, or that was left out, is English");
+
+    /* the choice */
+    v = tv("de");
+    CHECK(ui_match(&v) == de, "de is de-DE");
+    v = tv("DE-at");
+    CHECK(ui_match(&v) == de, "a region that is not there: its language, in either case");
+    v = tv("de-CH-1996");
+    CHECK(ui_match(&v) == de, "subtags are taken off from the end (RFC 4647, lookup)");
+    v = tv("fr");
+    CHECK(ui_match(&v) == -1, "a language whose DLL was refused is not offered");
+    v = tv("*");
+    CHECK(ui_match(&v) == 0, "* is English");
+    v = tv("en-AU");
+    CHECK(ui_match(&v) == 0, "English of a region that is not there: English");
+    v = tv("de_DE");
+    CHECK(ui_match(&v) == -1, "a range of other characters asks for nothing");
+    v = tv("x-klingon");
+    CHECK(ui_match(&v) == -1, "a private range asks for nothing");
+    ui_choice_init(&c);
+    CHECK(ui_choice_lang(&c) == 0, "no header: English");
+    v = tv("fr-FR, x-klingon;q=0.9, de ; q=0.5");
+    ui_pick(&c, &v);
+    CHECK(ui_choice_lang(&c) == de, "the first one there is, blanks around the weight allowed");
+    ui_choice_init(&c);
+    v = tv("en;q=0.4,de;Q=0.8");
+    ui_pick(&c, &v);
+    CHECK(ui_choice_lang(&c) == de, "by weight, not by order; Q in either case");
+    ui_choice_init(&c);
+    v = tv("en;q=0.5");
+    ui_pick(&c, &v);
+    v = tv("de;q=0.6");
+    ui_pick(&c, &v);
+    CHECK(ui_choice_lang(&c) == de, "a list spread over two header lines is one list");
+    ui_choice_init(&c);
+    v = tv("de;q=0, de-CH;q=1.001, de-AT;q=0.0001, de-LI;q=x");
+    ui_pick(&c, &v);
+    CHECK(ui_choice_lang(&c) == 0, "q=0 and weights that are none (above 1, four decimals, no number): English");
+    ui_choice_init(&c);
+    v = tv("en, de");
+    ui_pick(&c, &v);
+    CHECK(ui_choice_lang(&c) == 0, "two of the same weight: the first stays");
+
+    /* into a page */
+    buf_init(&b, 0, 0);
+    a = tv("<x & \"y\">");
+    ui_put(&b, de, UI_BAR_READONLY, &a, NULL, NULL);
+    CHECK(bis(&b, "Schreibgesch\xC3\xBCtzt: &lt;x &amp; &quot;y&quot;&gt;"),
+          "ui_put: the language's text, the argument escaped in place of {1}");
+    buf_free(&b);
+    buf_init(&b, 0, 0);
+    a = tv("a<b");
+    ui_put(&b, de, UI_PAGE_REF_HTML, &a, NULL, NULL);
+    CHECK(bis(&b, "Reference for the administrator: <code>a&lt;b</code>"),
+          "a .html text keeps its markup, its argument is escaped all the same");
+    buf_free(&b);
+    a = tv("<1>");
+    CHECK($VMS_STATUS_SUCCESS(ui_fmt(&o, de, UI_BAR_READONLY, &a, NULL, NULL)) &&
+          tis(&o, "Schreibgesch\xC3\xBCtzt: <1>"),
+          "ui_fmt: the same, not escaped - for a routine that escapes");
+    buf_init(&b, 0, 0);
+    {
+        static const char page[] = "<b title=\"{{bar.save}}\">{{one.more|7}}</b>{{no.such}}{{bar.print}";
+        ui_expand(&b, de, T64(page, sizeof page - 1));
+    }
+    CHECK(bis(&b, "<b title=\"Speichern\">Pages not shown: 7 (a section shows at most 2000).</b>{{no.such}}"
+                  "{{bar.print}"),
+          "ui_expand: {{key}} and {{key|argument}} filled in; a key the catalog lacks, and a marker that is not "
+          "closed, stay as they are");
+    buf_free(&b);
+    buf_init(&b, 0, 0);
+    k = tv("js.");
+    ui_json(&b, de, &k);
+    {
+        struct dsc$descriptor unsaved = tv("\"js.unsaved\":\"Unsaved changes\""),
+                              saved = tv("\"js.saved\":\"\\u003c/script\\u003e\\u0026\""),
+                              other = tv("bar.save");
+        CHECK(!b.failed && b.d.dsc64$q_length > 2 && b.d.dsc64$pq_pointer[0] == '{' &&
+              b.d.dsc64$pq_pointer[b.d.dsc64$q_length - 1] == '}' &&
+              dsc64_find(&b.d, 0, &unsaved) != DSC64_NONE && dsc64_find(&b.d, 0, &other) == DSC64_NONE,
+              "ui_json: the texts of the prefix as one object - English where the language has none - and no "
+              "other");
+        /* inside <script type="application/json">: the characters that
+         * would end the element, or begin a reference, escaped as JSON */
+        CHECK(dsc64_find(&b.d, 0, &saved) != DSC64_NONE,
+              "ui_json: < > & of a text are \\u escapes, so no text can end the script element it is put in");
+    }
+    buf_free(&b);
+
+    /* given back */
+    ui_done();
+    CHECK(!ui_loaded(de) && tis(ui_text(de, UI_BAR_SAVE), "Save"), "ui_done: every language is English again");
+
+    /* a DLL made from another catalog: its numbers are another catalog's,
+     * its texts would be shown under the wrong ones */
+    snprintf(path, sizeof path, "%s/de-DE.ui", dir);
+    f = fopen(path, "wb");
+    ui_record(f, UI_BAR_SAVE, "Speichern");
+    ui_record(f, UI_CATALOG_ID, "00000000");
+    fclose(f);
+    CHECK(ui_init(0, &report) && tis(&report, "languages: en-US; refused (not of this catalog, or damaged): de-DE") &&
+          !ui_loaded(de) && tis(ui_text(de, UI_BAR_SAVE), "Save"),
+          "a language DLL of another catalog is refused, and the log line says so");
+    f = fopen(path, "wb");
+    ui_record(f, UI_BAR_SAVE, "Speichern");
+    fclose(f);
+    CHECK(ui_init(0, &report) && tis(&report, "languages: en-US; refused (not of this catalog, or damaged): de-DE"),
+          "... and one without the fingerprint");
+    f = fopen(path, "wb");
+    ui_record(f, UI_CATALOG_ID, UI_CATALOG);
+    {
+        /* number 5, then a length of 255 for the two bytes that follow */
+        static const unsigned char cut[] = { 5, 0, 255, 0, 'a', 'b' };
+        fwrite(cut, 1, sizeof cut, f);
+    }
+    fclose(f);
+    CHECK(ui_init(0, &report) && tis(&report, "languages: en-US; refused (not of this catalog, or damaged): de-DE"),
+          "... and one whose record claims more bytes than there are");
+    ui_done();
+    unlink(path);
+    rmdir(dir);
+    unsetenv("WOPI_UI_DIR");
+    str$free1_dx(&report);
+    str$free1_dx(&o);
+}
+
 static void t_diag(void)
 {
     $DESCRIPTOR_D(o);
@@ -1495,7 +1991,7 @@ static void t_diag(void)
      * set, or somebody trying. 0x9B alone is CSI to an 8-bit terminal. */
     v = tv("a\x9B" "31m b\xC3 c\xE2\x82 d\xC0\xAF e\xED\xA0\x80 f\xFF");
     CHECK($VMS_STATUS_SUCCESS(log_clean(&o, &v, LOG_LINE_MAX)) && tis(&o, "a?31m b? c?? d?? e??? f?") &&
-          utf8_valid((const unsigned char *) o.dsc$a_pointer, o.dsc$w_length),
+          utf8_valid_dx64(T64((const unsigned char *) o.dsc$a_pointer, o.dsc$w_length)),
           "log_clean: a lone C1 byte, cut-off, overlong and surrogate sequences become '?', byte for byte");
     v = tv("ab\x80\x80\x80\x80\x80\x80" "c");
     CHECK($VMS_STATUS_SUCCESS(log_clean(&o, &v, 7)) && tis(&o, "ab??..."),
@@ -1572,6 +2068,9 @@ static void t_diag(void)
 
     wx_text(&o, WX_LOAD_DOC, 0);
     CHECK(tis(&o, "worker exit code 14: LibreOffice could not load the document"), "wx_text: the worker's own codes in words");
+    wx_text(&o, WX_ONE_READ, 0);
+    CHECK(tis(&o, "worker exit code 17: the OneNote section could not be read (by the server's own reader, "
+                  "not LibreOffice)"), "wx_text: a OneNote section the reader refused does not blame LibreOffice");
     wx_text(&o, 0xC0000142ul, 0);
     CHECK(tis(&o, "worker exit code 0xc0000142: a DLL failed to initialise - often the process may not use the "
                   "window station or desktop"), "wx_text: NTSTATUS in hex, as Windows documents it, with its meaning");
@@ -1605,6 +2104,198 @@ static void t_diag(void)
     str$free1_dx(&big);
 }
 
+/* The report a child process writes when it hands checked_fn an invalid
+ * descriptor, into out (NUL-terminated, cut to cap - 1 bytes); the signal
+ * that ended the child, 0 if it ended otherwise (it must not survive). */
+static int fault_child(void (*checked_fn)(void), char *out, size_t cap)
+{
+    int fds[2], status = 0;
+    size_t have = 0;
+    pid_t pid;
+    if (pipe(fds) != 0) return 0;
+    pid = fork();
+    if (pid < 0) return 0;
+    if (pid == 0) {
+        /* no core file for a fault that is the test's own */
+        struct rlimit none;
+        none.rlim_cur = 0;
+        none.rlim_max = 0;
+        setrlimit(RLIMIT_CORE, &none);
+        dup2(fds[1], 2);
+        close(fds[0]);
+        checked_fn();
+        _exit(0);                          /* reached only if nothing stopped it */
+    }
+    close(fds[1]);
+    for (;;) {
+        ssize_t k = read(fds[0], out + have, cap - 1 - have);
+        if (k <= 0) break;
+        have += (size_t) k;
+        if (have == cap - 1) break;
+    }
+    out[have] = 0;
+    close(fds[0]);
+    waitpid(pid, &status, 0);
+    return WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+}
+
+static void bad_class(void)
+{
+    struct dsc$descriptor d;
+    d = tv("abc");
+    d.dsc$b_class = 99;
+    (void) utf8_valid_dx(&d);
+}
+
+static void bad_null(void)
+{
+    (void) utf8_valid_dx(NULL);
+}
+
+static void bad_64(void)
+{
+    struct dsc64$descriptor d;
+    static const char k[] = "abc";
+    dsc64_view(&d, k, 3);
+    d.dsc64$l_mbmo = 0;
+    (void) utf8_valid_dx64(&d);
+}
+
+static void t_dsccheck(void)
+{
+    static char report[8192];
+    struct dsc$descriptor s, forged;
+    struct dsc64$descriptor s64;
+    $DESCRIPTOR_D(dyn);
+    $DESCRIPTOR_D(dst);
+    static const char k[] = "abcdef";
+    int sig;
+    printf("== descriptor parameters: validity and the fault report (coding standard 15)\n");
+
+    s = tv("abc");
+    CHECK(dsc_ok(&s), "class S view: valid");
+    dsc_view(&s, NULL, 0);
+    CHECK(dsc_ok(&s), "class S, no pointer, length 0: valid (an empty string)");
+    s.dsc$w_length = 3;
+    CHECK(!dsc_ok(&s), "class S, no pointer, a length: invalid");
+    s = tv("abc");
+    s.dsc$b_dtype = DSC$K_DTYPE_BU;
+    CHECK(!dsc_ok(&s), "a data type other than text: invalid");
+    s = tv("abc");
+    s.dsc$b_class = DSC$K_CLASS_VS;
+    CHECK(!dsc_ok(&s), "a class other than S and D: invalid");
+    CHECK(!dsc_ok(NULL), "no descriptor: invalid");
+
+    CHECK(dsc_ok(&dyn), "class D, empty: valid");
+    CHECK(tset(&dyn, "abcdef") && dsc_ok(&dyn), "class D from STR$: valid");
+    forged = dyn;
+    forged.dsc$w_length = 3;
+    CHECK(!dsc_ok(&forged), "class D with a length that is not its block's: invalid");
+    forged.dsc$w_length = 60000;
+    CHECK(!dsc_ok(&forged), "class D with a length past its block: invalid (no read beyond it)");
+    forged.dsc$w_length = 6;
+    forged.dsc$a_pointer = dyn.dsc$a_pointer + 1;
+    CHECK(!dsc_ok(&forged), "class D whose pointer is not a block of STR$: invalid");
+    forged = dyn;
+    forged.dsc$w_length = 3;
+    CHECK(str$free1_dx(&forged) == LIB$_BADBLOSIZ && dsc_ok(&dyn),
+          "STR$FREE1_DX refuses a class D string of the wrong length and leaves the block alone");
+    CHECK(str$copy_dx(&dst, &forged) == LIB$_BADBLOSIZ && dst.dsc$w_length == 0,
+          "STR$ refuses to read a class D source of the wrong length");
+    str$free1_dx(&dyn);
+    str$free1_dx(&dst);
+
+    dsc64_view(&s64, k, 6);
+    CHECK(dsc64_ok(&s64), "64-bit view: valid");
+    s64.dsc64$w_mbo = 0;
+    CHECK(!dsc64_ok(&s64), "64-bit, MBO not 1: invalid");
+    dsc64_view(&s64, k, 6);
+    s64.dsc64$l_mbmo = 0;
+    CHECK(!dsc64_ok(&s64), "64-bit, MBMO not -1: invalid");
+    dsc64_view(&s64, NULL, 0);
+    s64.dsc64$q_length = 5;
+    CHECK(!dsc64_ok(&s64), "64-bit, no pointer, a length: invalid");
+    dsc64_view(&s64, k, 6);
+    s64.dsc64$q_length = ~(uint64_t) 0;
+    CHECK(!dsc64_ok(&s64), "64-bit, a length that wraps the address space: invalid");
+
+    /* the report and the end of the process, in a child */
+    dsc_set_fatal_output(NULL);
+    sig = fault_child(bad_class, report, sizeof report);
+    CHECK(sig == SIGILL || sig == SIGTRAP, "an invalid descriptor stops the process");
+    CHECK(strstr(report, "%DSC-F-BADDSC, invalid descriptor at ") != NULL && strstr(report, "text.c:") != NULL &&
+              strstr(report, ": s\n") != NULL,
+          "the report names the file, line and parameter that refused it");
+    CHECK(strstr(report, "-DSC-I-FIELDS, ") != NULL && strstr(report, "class 99") != NULL,
+          "the report shows the fields of the descriptor");
+    CHECK(strstr(report, "-DSC-I-FRAME, #") != NULL, "the report has a stack dump");
+    if (getenv("UNIT_SHOW_REPORT")) printf("%s", report);
+    sig = fault_child(bad_null, report, sizeof report);
+    CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "the descriptor pointer is NULL") != NULL,
+          "a NULL descriptor: stopped and reported as such");
+    sig = fault_child(bad_64, report, sizeof report);
+    CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "expected a 64-bit descriptor") != NULL,
+          "a damaged 64-bit descriptor: stopped and reported with its marks");
+}
+
+/* json_elements: what EnumerateChildren is read with */
+typedef struct { char seen[512]; size_t n; } elem_log;
+
+static int log_elem(void *ctx, uint32_t index, const struct dsc$descriptor *key, const json_val *v)
+{
+    elem_log *l = (elem_log *) ctx;
+    int k = snprintf(l->seen + l->n, sizeof l->seen - l->n, "%u.%.*s=%.*s;", (unsigned) index,
+                     (int) key->dsc$w_length, key->dsc$a_pointer,
+                     v->type == J_STR ? (int) v->str.dsc$w_length : 1, v->type == J_STR ? v->str.dsc$a_pointer : "#");
+    if (k > 0 && (size_t) k < sizeof l->seen - l->n) l->n += (size_t) k;
+    return 1;
+}
+
+static void t_onenote_host(void)
+{
+    static const char doc1[] = "{\"Size\":3,\"Children\":[{\"Name\":\"a.one\",\"Url\":\"u1\"},{\"Name\":\"b\"},5,"
+                               "[1,{\"x\":1}],{\"Url\":\"u3\",\"Version\":\"7\"}],\"More\":{\"Children\":[1]}}";
+    static const char doc2[] = "{\"Children\":[],\"Children\":[{\"Name\":\"x\"}]}";
+    static const char doc3[] = "{\"Children\":[{\"Name\":\"x\"}";
+    static const char doc4[] = "{\"ChildFiles\":[{\"Name\":\"c.one\"}]}";
+    static const $DESCRIPTOR(k_children, "Children");
+    struct dsc64$descriptor d;
+    struct dsc$descriptor p;
+    elem_log l;
+    printf("== OneNote on the host: EnumerateChildren, folder addresses\n");
+    l.n = 0;
+    l.seen[0] = 0;
+    dsc64_view(&d, doc1, sizeof doc1 - 1);
+    CHECK(json_elements(&d, &k_children, log_elem, &l) &&
+              strcmp(l.seen, "0.Name=a.one;0.Url=u1;1.Name=b;4.Url=u3;4.Version=7;") == 0,
+          "json_elements: the members of each object of the array, with its place; other elements and other "
+          "members passed over, and a nested member of the same name not taken");
+    if (strcmp(l.seen, "0.Name=a.one;0.Url=u1;1.Name=b;4.Url=u3;4.Version=7;") != 0) printf("       %s\n", l.seen);
+    l.n = 0;
+    dsc64_view(&d, doc2, sizeof doc2 - 1);
+    CHECK(!json_elements(&d, &k_children, log_elem, &l), "json_elements: the list given twice is refused");
+    dsc64_view(&d, doc3, sizeof doc3 - 1);
+    CHECK(!json_elements(&d, &k_children, log_elem, &l), "json_elements: a document cut short is refused");
+    l.n = 0;
+    l.seen[0] = 0;
+    dsc64_view(&d, doc4, sizeof doc4 - 1);
+    CHECK(json_elements(&d, &k_children, log_elem, &l) && l.n == 0,
+          "json_elements: no such member, nothing reported, and the document is still valid");
+    p = tv("/_vti_bin/wopi.ashx/folders/0f3e2b");
+    CHECK(policy_wopisrc_kind(&p) == WOPISRC_FOLDER && !policy_wopisrc_path(&p),
+          "a SharePoint folder (a notebook) is a folder, and no file");
+    p = tv("/_vti_bin/wopi.ashx/files/0f3e2b");
+    CHECK(policy_wopisrc_kind(&p) == WOPISRC_FILE && policy_wopisrc_path(&p), "a file is a file");
+    p = tv("/wopi/FOLDERS/abc");
+    CHECK(policy_wopisrc_kind(&p) == WOPISRC_FOLDER, "\"folders\" in any case");
+    p = tv("/wopi/folders/");
+    CHECK(policy_wopisrc_kind(&p) == 0, "a folder without an id is nothing");
+    p = tv("/wopi/folders/x/%2e%2e/%2E%2E/files/y");
+    CHECK(policy_wopisrc_kind(&p) == 0, "dots in escapes are refused for folders as for files");
+    p = tv("/library/folders/x");
+    CHECK(policy_wopisrc_kind(&p) == 0, "\"folders\" not after a wopi segment is nothing");
+}
+
 int main(void)
 {
     /* The runtime checks the trailer of every block of a zone, but by
@@ -1616,8 +2307,11 @@ int main(void)
      * one; a value from outside wins. */
     setenv("VRT_VM_CHECK", "full,abort", 0);
     t_ds();
+    t_ds64();
+    t_dsccheck();
     t_text();
     t_json();
+    t_onenote_host();
     t_url();
     t_policy();
     t_proof();
@@ -1630,6 +2324,7 @@ int main(void)
     t_http_get();
     t_sessions();
     t_diag();
+    t_uitext();
     /* Each test above frees what it allocated. What a zone still holds
      * now, the code under test has lost: this is the leak check of the
      * product code, which LeakSanitizer cannot do (tdsc.h). */

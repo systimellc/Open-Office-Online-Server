@@ -1,0 +1,273 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->
+<!--
+  Languages.wxs - the language DLLs: lang\<tag>\wopiui.dll below the
+  installation folder, where the service looks for them (winplat.c,
+  plat_ui_load). One component for each, its file the key path; the
+  group cg_languages is part of MainFeature (Product.wxs).
+  Made by tools/mk_lang.py from the catalogs in lang\ - do not edit.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Directory Id="LangDir" Name="lang">
+        <Directory Id="LangDir_ar_SA" Name="ar-SA">
+          <Component Id="c_lang_ar_SA" Guid="*" Win64="yes">
+            <File Id="fil_lang_ar_SA" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\ar-SA\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_bg_BG" Name="bg-BG">
+          <Component Id="c_lang_bg_BG" Guid="*" Win64="yes">
+            <File Id="fil_lang_bg_BG" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\bg-BG\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_ca_ES" Name="ca-ES">
+          <Component Id="c_lang_ca_ES" Guid="*" Win64="yes">
+            <File Id="fil_lang_ca_ES" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\ca-ES\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_cs_CZ" Name="cs-CZ">
+          <Component Id="c_lang_cs_CZ" Guid="*" Win64="yes">
+            <File Id="fil_lang_cs_CZ" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\cs-CZ\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_da_DK" Name="da-DK">
+          <Component Id="c_lang_da_DK" Guid="*" Win64="yes">
+            <File Id="fil_lang_da_DK" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\da-DK\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_de_DE" Name="de-DE">
+          <Component Id="c_lang_de_DE" Guid="*" Win64="yes">
+            <File Id="fil_lang_de_DE" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\de-DE\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_el_GR" Name="el-GR">
+          <Component Id="c_lang_el_GR" Guid="*" Win64="yes">
+            <File Id="fil_lang_el_GR" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\el-GR\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_en_GB" Name="en-GB">
+          <Component Id="c_lang_en_GB" Guid="*" Win64="yes">
+            <File Id="fil_lang_en_GB" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\en-GB\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_es_ES" Name="es-ES">
+          <Component Id="c_lang_es_ES" Guid="*" Win64="yes">
+            <File Id="fil_lang_es_ES" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\es-ES\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_es_MX" Name="es-MX">
+          <Component Id="c_lang_es_MX" Guid="*" Win64="yes">
+            <File Id="fil_lang_es_MX" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\es-MX\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_et_EE" Name="et-EE">
+          <Component Id="c_lang_et_EE" Guid="*" Win64="yes">
+            <File Id="fil_lang_et_EE" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\et-EE\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_eu_ES" Name="eu-ES">
+          <Component Id="c_lang_eu_ES" Guid="*" Win64="yes">
+            <File Id="fil_lang_eu_ES" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\eu-ES\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_fi_FI" Name="fi-FI">
+          <Component Id="c_lang_fi_FI" Guid="*" Win64="yes">
+            <File Id="fil_lang_fi_FI" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\fi-FI\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_fr_CA" Name="fr-CA">
+          <Component Id="c_lang_fr_CA" Guid="*" Win64="yes">
+            <File Id="fil_lang_fr_CA" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\fr-CA\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_fr_FR" Name="fr-FR">
+          <Component Id="c_lang_fr_FR" Guid="*" Win64="yes">
+            <File Id="fil_lang_fr_FR" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\fr-FR\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_gl_ES" Name="gl-ES">
+          <Component Id="c_lang_gl_ES" Guid="*" Win64="yes">
+            <File Id="fil_lang_gl_ES" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\gl-ES\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_he_IL" Name="he-IL">
+          <Component Id="c_lang_he_IL" Guid="*" Win64="yes">
+            <File Id="fil_lang_he_IL" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\he-IL\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_hr_HR" Name="hr-HR">
+          <Component Id="c_lang_hr_HR" Guid="*" Win64="yes">
+            <File Id="fil_lang_hr_HR" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\hr-HR\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_hu_HU" Name="hu-HU">
+          <Component Id="c_lang_hu_HU" Guid="*" Win64="yes">
+            <File Id="fil_lang_hu_HU" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\hu-HU\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_id_ID" Name="id-ID">
+          <Component Id="c_lang_id_ID" Guid="*" Win64="yes">
+            <File Id="fil_lang_id_ID" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\id-ID\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_it_IT" Name="it-IT">
+          <Component Id="c_lang_it_IT" Guid="*" Win64="yes">
+            <File Id="fil_lang_it_IT" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\it-IT\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_ja_JP" Name="ja-JP">
+          <Component Id="c_lang_ja_JP" Guid="*" Win64="yes">
+            <File Id="fil_lang_ja_JP" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\ja-JP\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_ko_KR" Name="ko-KR">
+          <Component Id="c_lang_ko_KR" Guid="*" Win64="yes">
+            <File Id="fil_lang_ko_KR" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\ko-KR\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_lt_LT" Name="lt-LT">
+          <Component Id="c_lang_lt_LT" Guid="*" Win64="yes">
+            <File Id="fil_lang_lt_LT" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\lt-LT\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_lv_LV" Name="lv-LV">
+          <Component Id="c_lang_lv_LV" Guid="*" Win64="yes">
+            <File Id="fil_lang_lv_LV" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\lv-LV\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_nb_NO" Name="nb-NO">
+          <Component Id="c_lang_nb_NO" Guid="*" Win64="yes">
+            <File Id="fil_lang_nb_NO" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\nb-NO\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_nl_NL" Name="nl-NL">
+          <Component Id="c_lang_nl_NL" Guid="*" Win64="yes">
+            <File Id="fil_lang_nl_NL" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\nl-NL\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_pl_PL" Name="pl-PL">
+          <Component Id="c_lang_pl_PL" Guid="*" Win64="yes">
+            <File Id="fil_lang_pl_PL" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\pl-PL\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_pt_BR" Name="pt-BR">
+          <Component Id="c_lang_pt_BR" Guid="*" Win64="yes">
+            <File Id="fil_lang_pt_BR" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\pt-BR\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_pt_PT" Name="pt-PT">
+          <Component Id="c_lang_pt_PT" Guid="*" Win64="yes">
+            <File Id="fil_lang_pt_PT" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\pt-PT\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_ro_RO" Name="ro-RO">
+          <Component Id="c_lang_ro_RO" Guid="*" Win64="yes">
+            <File Id="fil_lang_ro_RO" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\ro-RO\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_ru_RU" Name="ru-RU">
+          <Component Id="c_lang_ru_RU" Guid="*" Win64="yes">
+            <File Id="fil_lang_ru_RU" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\ru-RU\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_sk_SK" Name="sk-SK">
+          <Component Id="c_lang_sk_SK" Guid="*" Win64="yes">
+            <File Id="fil_lang_sk_SK" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\sk-SK\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_sl_SI" Name="sl-SI">
+          <Component Id="c_lang_sl_SI" Guid="*" Win64="yes">
+            <File Id="fil_lang_sl_SI" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\sl-SI\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_sr_Latn_RS" Name="sr-Latn-RS">
+          <Component Id="c_lang_sr_Latn_RS" Guid="*" Win64="yes">
+            <File Id="fil_lang_sr_Latn_RS" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\sr-Latn-RS\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_sv_SE" Name="sv-SE">
+          <Component Id="c_lang_sv_SE" Guid="*" Win64="yes">
+            <File Id="fil_lang_sv_SE" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\sv-SE\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_th_TH" Name="th-TH">
+          <Component Id="c_lang_th_TH" Guid="*" Win64="yes">
+            <File Id="fil_lang_th_TH" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\th-TH\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_tr_TR" Name="tr-TR">
+          <Component Id="c_lang_tr_TR" Guid="*" Win64="yes">
+            <File Id="fil_lang_tr_TR" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\tr-TR\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_uk_UA" Name="uk-UA">
+          <Component Id="c_lang_uk_UA" Guid="*" Win64="yes">
+            <File Id="fil_lang_uk_UA" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\uk-UA\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_vi_VN" Name="vi-VN">
+          <Component Id="c_lang_vi_VN" Guid="*" Win64="yes">
+            <File Id="fil_lang_vi_VN" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\vi-VN\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_zh_CN" Name="zh-CN">
+          <Component Id="c_lang_zh_CN" Guid="*" Win64="yes">
+            <File Id="fil_lang_zh_CN" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\zh-CN\wopiui.dll" />
+          </Component>
+        </Directory>
+        <Directory Id="LangDir_zh_TW" Name="zh-TW">
+          <Component Id="c_lang_zh_TW" Guid="*" Win64="yes">
+            <File Id="fil_lang_zh_TW" Name="wopiui.dll" KeyPath="yes" Source="$(var.BinDir)\lang\zh-TW\wopiui.dll" />
+          </Component>
+        </Directory>
+      </Directory>
+    </DirectoryRef>
+  </Fragment>
+  <Fragment>
+    <ComponentGroup Id="cg_languages">
+      <ComponentRef Id="c_lang_ar_SA" />
+      <ComponentRef Id="c_lang_bg_BG" />
+      <ComponentRef Id="c_lang_ca_ES" />
+      <ComponentRef Id="c_lang_cs_CZ" />
+      <ComponentRef Id="c_lang_da_DK" />
+      <ComponentRef Id="c_lang_de_DE" />
+      <ComponentRef Id="c_lang_el_GR" />
+      <ComponentRef Id="c_lang_en_GB" />
+      <ComponentRef Id="c_lang_es_ES" />
+      <ComponentRef Id="c_lang_es_MX" />
+      <ComponentRef Id="c_lang_et_EE" />
+      <ComponentRef Id="c_lang_eu_ES" />
+      <ComponentRef Id="c_lang_fi_FI" />
+      <ComponentRef Id="c_lang_fr_CA" />
+      <ComponentRef Id="c_lang_fr_FR" />
+      <ComponentRef Id="c_lang_gl_ES" />
+      <ComponentRef Id="c_lang_he_IL" />
+      <ComponentRef Id="c_lang_hr_HR" />
+      <ComponentRef Id="c_lang_hu_HU" />
+      <ComponentRef Id="c_lang_id_ID" />
+      <ComponentRef Id="c_lang_it_IT" />
+      <ComponentRef Id="c_lang_ja_JP" />
+      <ComponentRef Id="c_lang_ko_KR" />
+      <ComponentRef Id="c_lang_lt_LT" />
+      <ComponentRef Id="c_lang_lv_LV" />
+      <ComponentRef Id="c_lang_nb_NO" />
+      <ComponentRef Id="c_lang_nl_NL" />
+      <ComponentRef Id="c_lang_pl_PL" />
+      <ComponentRef Id="c_lang_pt_BR" />
+      <ComponentRef Id="c_lang_pt_PT" />
+      <ComponentRef Id="c_lang_ro_RO" />
+      <ComponentRef Id="c_lang_ru_RU" />
+      <ComponentRef Id="c_lang_sk_SK" />
+      <ComponentRef Id="c_lang_sl_SI" />
+      <ComponentRef Id="c_lang_sr_Latn_RS" />
+      <ComponentRef Id="c_lang_sv_SE" />
+      <ComponentRef Id="c_lang_th_TH" />
+      <ComponentRef Id="c_lang_tr_TR" />
+      <ComponentRef Id="c_lang_uk_UA" />
+      <ComponentRef Id="c_lang_vi_VN" />
+      <ComponentRef Id="c_lang_zh_CN" />
+      <ComponentRef Id="c_lang_zh_TW" />
+    </ComponentGroup>
+  </Fragment>
+</Wix>

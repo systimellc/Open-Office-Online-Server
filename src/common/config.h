@@ -52,6 +52,18 @@ typedef struct config {
     int      allow_loopback;      /* test only: hosts resolving to 127/8, ::1 */
     unsigned max_file_mb;         /* largest document accepted               */
     unsigned conv_timeout_s;      /* LibreOffice conversion limit            */
+    unsigned logging_level;       /* developer debug switch (1..5): how much
+                                     is written to the log. 1 = errors only,
+                                     2 += warnings, 3 += info (the default,
+                                     and what an absent registry value gives),
+                                     4 += debug, 5 += trace. Registry value
+                                     "LoggingLevel"; not written at install.  */
+    unsigned log_keep_days;       /* how many days of rotated log files are
+                                     kept before the daily cleanup deletes
+                                     them; 0 = keep forever. Registry value
+                                     "LogRetentionDays", default 30, written
+                                     at install (a real setup option, unlike
+                                     LoggingLevel).                           */
     unsigned threads;             /* request threads                         */
     unsigned max_sessions;
     unsigned session_idle_min;
@@ -68,6 +80,17 @@ typedef struct config {
                                      the service's (Windows)                 */
     int      editing;             /* offer in-browser editing (edit action)  */
     int      broadcast;           /* offer SfB present/attend broadcast      */
+    int      onenote;             /* advertise the OneNote app in discovery
+                                     (progid OneNote.Notebook, .one/.onetoc2,
+                                     requires cobalt,containers): makes a host
+                                     build the notebook WOPI link instead of
+                                     downloading the .onetoc2. Off by default:
+                                     only turn it on once the server answers
+                                     the OneNote folder/cobalt surface, or to
+                                     capture what a host sends. Registry value
+                                     "EnableOneNote", set by "wopisvc install
+                                     --onenote=1" (the wizard's checkbox, the
+                                     packages' property ONENOTE).            */
     unsigned reading_docs;        /* the reading view (app.c): how many texts
                                      may be open in it at once, each with a
                                      LibreOffice of its own for as long as
@@ -92,6 +115,14 @@ typedef struct config {
                                               the editor (README, "Workbooks
                                               on Windows")                  */
     struct dsc$descriptor data_dir;        /* jobs\ and logs\ live here      */
+    struct dsc$descriptor log_dir;         /* where the log files are kept;
+                                              empty = <data_dir>\logs. A site
+                                              points this off the system drive
+                                              (C: is usually the wrong place
+                                              for growing logs). Registry
+                                              value "LogDirectory"; the install
+                                              creates it compressed where the
+                                              volume (NTFS) allows it.        */
     struct dsc$descriptor worker_path;     /* full path of lokworker(.exe)   */
     struct dsc$descriptor fonts_dir;       /* font files for every worker    */
     struct dsc$descriptor font_aliases;    /* "From=To; ...": other fonts    */
@@ -138,12 +169,45 @@ int  policy_host_allowed(const config *c, const url_t *u);
  * percent-escape: the path the host resolves must be the one checked here.
  */
 int  policy_wopisrc_path(const struct dsc$descriptor *path);
+/* The same check for both kinds of WOPI resource: WOPISRC_FILE for
+ * ".../wopi*" "files" <id>, WOPISRC_FOLDER for ".../wopi*" "folders" <id> -
+ * a OneNote notebook on SharePoint, the only thing a folder is asked for
+ * (app.c, the OneNote view) - and 0 for anything else, with the same rules
+ * on dots and hidden slashes. */
+enum { WOPISRC_FILE = 1, WOPISRC_FOLDER = 2 };
+int  policy_wopisrc_kind(const struct dsc$descriptor *path);
 
 /* Online Viewers: may a document opened by its address come from this host
  * (the host of a URL, the server of a UNC path; lower case)? The same
  * matching as for AllowedHosts, against OnlineViewerHosts. Always 0 when
  * that list is empty - the viewers are off. */
 int  policy_viewer_host(const config *c, const struct dsc$descriptor *host, int host_is_ip);
+
+/*
+ * May setup take this path as LogDirectory?
+ *
+ * Setup makes that folder the server's own: it replaces the folder's access
+ * control list (SYSTEM, Administrators, the service account), and
+ * everything below inherits the new list. Pointed at the root of a drive or
+ * of a share, that would take the whole volume away from everybody else in
+ * one call. So a LogDirectory has to be a folder BELOW a root, fully
+ * qualified:
+ *     X:\name[\...]                a drive, a separator, at least one name
+ *     \\server\share\name[\...]    a share, then at least one name
+ * Refused: a root ("D:\", "\\srv\logs"); a relative path ("logs", "D:logs"),
+ * which would be resolved against the service's working directory, nobody's
+ * choice; a path with a "." or ".." name or a name of only periods and
+ * blanks, which Windows resolves to another directory than the one written
+ * ("D:\x\.." is the root); a device or extended-length path ("\\.\...",
+ * "\\?\..."), whose root sits one name further in. '\' and '/' both
+ * separate; doubled and trailing separators do not count.
+ *
+ * A check of the path as it is written, not of the file system: a junction
+ * that leads to a root is not seen. And it does not make a shared folder
+ * safe to name - README says that the folder has to be one for the logs
+ * alone.
+ */
+int  policy_log_dir(const struct dsc$descriptor *dir);
 
 /* May the server connect to this address? family 4: addr is 4 bytes,
  * family 6: 16 bytes. Refused: unspecified, loopback (unless
@@ -154,7 +218,9 @@ int  policy_viewer_host(const config *c, const struct dsc$descriptor *host, int 
  * servers. */
 int  policy_ip_allowed(const config *c, int family, const unsigned char *addr);
 
-enum { APP_NONE, APP_WORD, APP_EXCEL, APP_POWERPOINT, APP_PDF };
+/* APP_ONENOTE is no entry of the extension table below: OneNote is not one
+ * of the file apps discovery lists per extension (discovery.c, onenote_app) */
+enum { APP_NONE, APP_WORD, APP_EXCEL, APP_POWERPOINT, APP_PDF, APP_ONENOTE };
 /* application for a file name's extension; ext (class D) gets the
  * extension in lower case without the dot */
 int  policy_app_for(const struct dsc$descriptor *filename, struct dsc$descriptor *ext);

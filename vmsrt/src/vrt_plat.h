@@ -54,10 +54,90 @@
 
 typedef SRWLOCK vrt$$mutex;
 #  define VRT$MUTEX_INITIALIZER SRWLOCK_INIT
+/*
+* Function: vrt$$mutex_init
+*
+* Description: Makes m an unlocked mutex (Windows: an SRW lock).
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       m          vrt$$mutex *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static inline void vrt$$mutex_init(vrt$$mutex *m)    { InitializeSRWLock(m); }
+/*
+* Function: vrt$$mutex_lock
+*
+* Description: Locks the mutex m, waiting until it is free (Windows: exclusive
+*              SRW lock).
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       m          vrt$$mutex *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static inline void vrt$$mutex_lock(vrt$$mutex *m)    { AcquireSRWLockExclusive(m); }
+/*
+* Function: vrt$$mutex_unlock
+*
+* Description: Unlocks the mutex m (Windows: releases the SRW lock).
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       m          vrt$$mutex *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static inline void vrt$$mutex_unlock(vrt$$mutex *m)  { ReleaseSRWLockExclusive(m); }
-/* an SRWLOCK owns no kernel object: nothing to destroy */
+/*
+* Function: vrt$$mutex_destroy
+*
+* Description: Nothing to do on Windows: an SRW lock owns no kernel object.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       m          vrt$$mutex *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static inline void vrt$$mutex_destroy(vrt$$mutex *m) { (void) m; }
 
 typedef INIT_ONCE vrt$$once_t;
@@ -67,7 +147,30 @@ typedef INIT_ONCE vrt$$once_t;
  * itself: converting a function pointer to PVOID is not portable C. */
 typedef struct { void (*fn)(void); } vrt$$once_box;
 
-/* inline: files that never call vrt$$once() must not get an unused copy */
+/*
+* Function: vrt$$once_tramp
+*
+* Description: The InitOnceExecuteOnce callback: calls the function in the box
+*              param. Inline, so that files that never call vrt$$once get no
+*              unused copy.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       once       PINIT_ONCE  -               IN
+*       param      PVOID       -               IN
+*       ctx        PVOID *     -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static inline BOOL CALLBACK vrt$$once_tramp(PINIT_ONCE once, PVOID param, PVOID *ctx)
 {
     (void) once;
@@ -76,6 +179,29 @@ static inline BOOL CALLBACK vrt$$once_tramp(PINIT_ONCE once, PVOID param, PVOID 
     return TRUE;
 }
 
+/*
+* Function: vrt$$once
+*
+* Description: Runs fn once per process for the control word once, however many
+*              threads ask (Windows: InitOnceExecuteOnce, with fn carried in a
+*              box through the trampoline vrt$$once_tramp).
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       once       vrt$$once_t *   -               IN/OUT
+*       fn         void (*)(void)  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static inline void vrt$$once(vrt$$once_t *once, void (*fn)(void))
 {
     vrt$$once_box box;
@@ -94,13 +220,117 @@ static inline void vrt$$once(vrt$$once_t *once, void (*fn)(void))
 
 typedef pthread_mutex_t vrt$$mutex;
 #  define VRT$MUTEX_INITIALIZER PTHREAD_MUTEX_INITIALIZER
+/*
+* Function: vrt$$mutex_init
+*
+* Description: Makes m an unlocked mutex (POSIX: pthread_mutex_init with
+*              default attributes).
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       m          vrt$$mutex *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static inline void vrt$$mutex_init(vrt$$mutex *m)    { pthread_mutex_init(m, NULL); }
+/*
+* Function: vrt$$mutex_lock
+*
+* Description: Locks the mutex m, waiting until it is free (POSIX).
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       m          vrt$$mutex *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static inline void vrt$$mutex_lock(vrt$$mutex *m)    { pthread_mutex_lock(m); }
+/*
+* Function: vrt$$mutex_unlock
+*
+* Description: Unlocks the mutex m (POSIX).
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       m          vrt$$mutex *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static inline void vrt$$mutex_unlock(vrt$$mutex *m)  { pthread_mutex_unlock(m); }
+/*
+* Function: vrt$$mutex_destroy
+*
+* Description: Releases what the system holds for the mutex m (POSIX:
+*              pthread_mutex_destroy).
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       m          vrt$$mutex *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static inline void vrt$$mutex_destroy(vrt$$mutex *m) { pthread_mutex_destroy(m); }
 
 typedef pthread_once_t vrt$$once_t;
 #  define VRT$ONCE_INIT PTHREAD_ONCE_INIT
+/*
+* Function: vrt$$once
+*
+* Description: Runs fn once per process for the control word once, however many
+*              threads ask (POSIX: pthread_once).
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       once       vrt$$once_t *   -               IN/OUT
+*       fn         void (*)(void)  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static inline void vrt$$once(vrt$$once_t *once, void (*fn)(void)) { pthread_once(once, fn); }
 
 #  define VRT$TLS __thread

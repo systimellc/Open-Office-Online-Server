@@ -1,0 +1,532 @@
+#!/usr/bin/env python3
+# Copyright (C) Bruli, 2026
+# SPDX-License-Identifier: LGPL-2.1-or-later
+#
+# one_pack.py - a OneNote section (.one, as the desktop program writes it)
+# re-written in the server packaging that SharePoint keeps
+# ([MS-ONESTORE] 2.7 and 2.8 over [MS-FSSHTTPB] 2.2.1). A test tool.
+#
+#   python3 -I one_pack.py [--shuffle] [--extras] [--split] in.one out.one
+#   python3 -I one_pack.py --sample [--shuffle] [--extras] out.one
+#
+# Why it exists. src/one/onepkg.c reads the packaging, and SharePoint gives no
+# way to download a section in it by hand. This tool makes such a file from a
+# desktop section, by the same specification the reader is written from, so
+# that the two forms of one section can be rendered and compared: the HTML of
+# the packaged file must be the HTML of the desktop file. A mistake in reading
+# the specification would be made the same way here and there, so this does
+# not replace a file from SharePoint; what it does test is everything else -
+# the walk of the stream objects, the tables, the revision chains, the
+# pairing of declarations and data, the references, the pictures, the order
+# of the pages - and it gives the fuzzers and the end-to-end test a packaged
+# section to start from.
+#
+# What it writes, per [MS-ONESTORE] 2.7: every object space of the section a
+# cell (Cell ID: the default context, the object space's identity); every
+# revision of the space's current chain a revision manifest, its base the
+# revision it depends on; every object group of a revision an object group
+# data element; every object a JCID (partition 4) and an
+# ObjectSpaceObjectPropSet (partition 1), its references - the CompactIDs of
+# its OIDs stream resolved through the group's global id table - as the
+# Extended GUID array of its data, the object spaces it references as Cell
+# IDs; a file data object a property set with FileDataObject_GUID and
+# FileDataObject_Extension, and its bytes an Object Data BLOB (partition 2).
+# Plus the header cell, the storage manifest and the storage index.
+#
+# --shuffle  writes the data elements in a random (but repeatable) order:
+#            nothing in the format orders them, so the reader must not care
+# --extras   adds what the reader must pass over: a data element hash and
+#            object metadata in each object group, a data element fragment,
+#            serial numbers of both forms
+# --split    gives each revision of the chain one object group per group of
+#            the desktop file and, where a space has one revision, splits it
+#            into a base and a revision on it, so a chain is always read
+# --sample   writes a small section of its own instead, which needs no
+#            desktop file: two pages - the first with a title, a paragraph
+#            that its second revision replaces, and a picture; the second
+#            with a title and a paragraph - the page spaces listed before
+#            the section's, so that the reader has to find the order. No
+#            one's notebook is in it, so the end-to-end test and the fuzzer
+#            can start from it in every run (make check).
+import hashlib, random, struct, sys, uuid, zlib
+
+# ---- constants ---------------------------------------------------------------
+
+def gbytes(text):
+    """a GUID as its 16 bytes are stored ([MS-DTYP]: first three groups
+    little-endian)"""
+    return uuid.UUID(text).bytes_le
+
+PKG_FORMAT  = gbytes("638DE92F-A6D4-4bc1-9A36-B3FC2511A5B7")
+SCHEMA_ONE  = gbytes("1F937CB4-B26F-445F-B9F8-17E20160E461")
+ROOT_HEADER = gbytes("1A5A319C-C26B-41AA-B9C5-9BD8C44E07D4")
+DEFAULT_CTX = gbytes("84DEFAB9-AAA3-4A0D-A3A8-520C77AC7073")
+HEADER_OSID = gbytes("111E4CF3-7FEF-4087-AF6A-B9544ACD334D")
+HEADER_ROOT = gbytes("B4760B1A-FBDF-4AE3-9D08-53219D8A8D21")
+REV_ROOT    = gbytes("4A3717F8-1C14-49E7-9526-81D942DE1741")
+GUID_ONE    = gbytes("7B5C52E4-D88C-4DA7-AEB1-5378D02996D3")
+ZERO = bytes(16)
+
+PRID_FDO_GUID = 0x1C00343E
+PRID_FDO_EXT  = 0x1C003424
+
+# ---- the desktop file -----------------------------------------------------------
+
+def u16(d, o): return struct.unpack_from("<H", d, o)[0]
+def u32(d, o): return struct.unpack_from("<I", d, o)[0]
+def u64(d, o): return struct.unpack_from("<Q", d, o)[0]
+
+def ref(d, off, stpfmt, cbfmt):
+    """a file node's chunk reference ([MS-ONESTORE] 2.2.4): (stp, cb, bytes used)"""
+    if stpfmt == 0: stp, k = u64(d, off), 8
+    elif stpfmt == 1: stp, k = u32(d, off), 4
+    elif stpfmt == 2: stp, k = u16(d, off) * 8, 2
+    else: stp, k = u32(d, off) * 8, 4
+    o = off + k
+    if cbfmt == 0: cb, j = u32(d, o), 4
+    elif cbfmt == 1: cb, j = u64(d, o), 8
+    elif cbfmt == 2: cb, j = d[o] * 8, 1
+    else: cb, j = u16(d, o) * 8, 2
+    return stp, cb, k + j
+
+def nodes(d, stp, cb):
+    """the file nodes of the list that begins with the fragment at stp:
+    (id, base_type, fnd_off, fnd_len, child (stp, cb) or None, bytes the
+    reference takes)"""
+    out = []
+    while cb and stp != 0xFFFFFFFFFFFFFFFF and stp + cb <= len(d):
+        end = stp + cb - 20
+        off = stp + 16
+        while off + 4 <= end:
+            h = u32(d, off)
+            nid = h & 0x3FF
+            if nid == 0 or nid == 0xFF:
+                break
+            size = (h >> 10) & 0x1FFF
+            stpfmt, cbfmt, base = (h >> 23) & 3, (h >> 25) & 3, (h >> 27) & 0xF
+            child, used = None, 0
+            if base in (1, 2):
+                s2, c2, used = ref(d, off + 4, stpfmt, cbfmt)
+                child = (s2, c2)
+            out.append((nid, base, off + 4, size - 4, child, used))
+            off += size
+        stp, cb = u64(d, end), u32(d, end + 8)
+    return out
+
+def exguid(d, o):
+    return (bytes(d[o:o + 16]), u32(d, o + 16))
+
+def parse_ifndf(text):
+    """the GUID of an "<ifndf>{GUID}" file data reference, or None"""
+    if not text.startswith("<ifndf>{"):
+        return None
+    return gbytes(text[8:44])
+
+def utf16(d, o, cch):
+    return bytes(d[o:o + cch * 2]).decode("utf-16-le", "replace")
+
+class Section:
+    """what the packaging needs of a desktop section: its object spaces in
+    file order, each with its live revisions (oldest first), each revision's
+    roots and object groups, each group's objects"""
+
+    def __init__(self, d):
+        self.d = d
+        self.root_osid = None
+        self.spaces = []            # [(osid, [revision])]
+        self.files = {}             # GUID -> (offset, length) of a file's bytes
+        root = (u64(d, 0xAC), u32(d, 0xB4))
+        for nid, base, fo, fl, child, used in nodes(d, *root):
+            if nid == 0x004:
+                self.root_osid = exguid(d, fo)
+            elif nid == 0x090:
+                for n2 in nodes(d, *child):
+                    if n2[0] == 0x094:
+                        s2, c2 = n2[4]
+                        g = bytes(d[n2[2] + n2[5]:n2[2] + n2[5] + 16])
+                        self.files[g] = (s2 + 36, u64(d, s2 + 16))
+            elif nid == 0x008:
+                osid = exguid(d, fo + used)
+                lists = [n2[4] for n2 in nodes(d, *child) if n2[0] == 0x010]
+                if lists:
+                    self.spaces.append((osid, self.revisions(lists[-1])))
+
+    def revisions(self, rlist):
+        """the live revisions of a revision manifest list: the one the
+        default context's role 1 names, and those it depends on"""
+        d = self.d
+        revs, active, cur = [], None, None
+        for nid, base, fo, fl, child, used in nodes(d, *rlist):
+            if nid in (0x01B, 0x01E, 0x01F):
+                cur = {"rid": exguid(d, fo), "dep": exguid(d, fo + 20), "roots": [], "groups": []}
+                revs.append(cur)
+                role_off = 48 if nid == 0x01B else 40
+                if u32(d, fo + role_off) == 1 and (nid != 0x01F or d[fo + 46:fo + 66] == bytes(20)):
+                    active = cur["rid"]
+            elif nid == 0x05C and u32(d, fo + 20) == 1:
+                active = exguid(d, fo)
+            elif nid == 0x05D and u32(d, fo + 20) == 1 and d[fo + 24:fo + 44] == bytes(20):
+                active = exguid(d, fo)
+            elif nid == 0x05A and cur is not None:
+                cur["roots"].append((exguid(d, fo), u32(d, fo + 20)))
+            elif nid == 0x0B0 and cur is not None:
+                cur["groups"].append(self.group(child))
+            elif nid == 0x01C:
+                cur = None
+        byid = {r["rid"]: r for r in revs}
+        chain, r = [], byid.get(active, revs[0] if revs else None)
+        while r is not None and r not in chain:
+            chain.append(r)
+            r = byid.get(r["dep"])
+        return list(reversed(chain))
+
+    def group(self, glist):
+        """an object group: [(oid, jcid, pset bytes or None, refs, osids, ctxids, file)]"""
+        d = self.d
+        gid, objs = {}, []
+        for nid, base, fo, fl, child, used in nodes(d, *glist):
+            if nid in (0x021, 0x022):
+                gid = {}
+            elif nid == 0x024:
+                gid[u32(d, fo)] = bytes(d[fo + 4:fo + 20])
+            elif nid in (0x0A4, 0x0A5):
+                body = fo + used
+                oid, jcid = u32(d, body), u32(d, body + 4)
+                ps, pc = child
+                objs.append(self.obj(gid, oid, jcid, ps, pc))
+            elif nid in (0x072, 0x073):
+                oid, jcid = u32(d, fo), u32(d, fo + 4)
+                p = fo + 8 + (1 if nid == 0x072 else 4)
+                cch = u32(d, p)
+                name = utf16(d, p + 4, cch)
+                p += 4 + cch * 2
+                ext = utf16(d, p + 4, u32(d, p))
+                objs.append((self.cid(gid, oid), jcid, None, [], [], [], (name, ext)))
+            elif nid in (0x02D, 0x02E):
+                raise SystemExit("one_pack: ObjectDeclarationWithRefCountFND is not written by this tool")
+        return objs
+
+    @staticmethod
+    def cid(gid, c):
+        """a CompactID through the global id table; None if it names no entry"""
+        if (c >> 8) not in gid:
+            return None
+        return (gid[c >> 8], c & 0xFF)
+
+    def obj(self, gid, oid, jcid, ps, pc):
+        d = self.d
+        o, end = ps, ps + pc
+        streams = []
+        h = u32(d, o)
+        ext, no_osids = (h >> 30) & 1, (h >> 31) & 1
+        ids = [u32(d, o + 4 + 4 * i) for i in range(h & 0xFFFFFF)]
+        o += 4 + 4 * len(ids)
+        streams.append(ids)
+        osids, ctxids = [], []
+        if not no_osids:
+            h = u32(d, o)
+            osids = [u32(d, o + 4 + 4 * i) for i in range(h & 0xFFFFFF)]
+            o += 4 + 4 * len(osids)
+            ext = (h >> 30) & 1
+        if ext:
+            h = u32(d, o)
+            ctxids = [u32(d, o + 4 + 4 * i) for i in range(h & 0xFFFFFF)]
+        return (self.cid(gid, oid), jcid, bytes(d[ps:end]),
+                [self.cid(gid, c) for c in ids], [self.cid(gid, c) for c in osids],
+                [self.cid(gid, c) for c in ctxids], None)
+
+# ---- the packaging -----------------------------------------------------------------
+
+def cu64(v):
+    """a compact unsigned 64-bit integer ([MS-FSSHTTPB] 2.2.1.1)"""
+    if v == 0:
+        return b"\x00"
+    for k in range(1, 8):
+        if v < (1 << (7 * k)):
+            return ((v << k) | (1 << (k - 1))).to_bytes(k, "little")
+    return b"\x80" + v.to_bytes(8, "little")
+
+def xg(g):
+    """an Extended GUID ([MS-FSSHTTPB] 2.2.1.7); None or (zero GUID, 0) is the
+    null one"""
+    if g is None or (g[0] == ZERO and g[1] == 0):
+        return b"\x00"
+    guid, n = g
+    if n < 0x20:
+        return bytes([(n << 3) | 4]) + guid
+    if n < 0x400:
+        return ((n << 6) | 0x20).to_bytes(2, "little") + guid
+    if n < 0x20000:
+        return ((n << 7) | 0x40).to_bytes(3, "little") + guid
+    return b"\x80" + n.to_bytes(4, "little") + guid
+
+def start(typ, payload, compound=False, wide=False):
+    """a stream object start header and its own data ([MS-FSSHTTPB] 2.2.1.5.1,
+    2.2.1.5.2): 16-bit where type and length fit, else 32-bit, with a
+    compact length after it from 32767 bytes on"""
+    n = len(payload)
+    c = 1 if compound else 0
+    if typ <= 0x3F and n <= 127 and not wide:
+        return ((c << 2) | (typ << 3) | (n << 9)).to_bytes(2, "little") + payload
+    if n >= 32767:
+        return (2 | (c << 2) | (typ << 3) | (32767 << 17)).to_bytes(4, "little") + cu64(n) + payload
+    return (2 | (c << 2) | (typ << 3) | (n << 17)).to_bytes(4, "little") + payload
+
+def end(typ, wide=False):
+    """an end header: 8-bit where the type fits in 6 bits, else 16-bit"""
+    if typ <= 0x3F and not wide:
+        return bytes([(typ << 2) | 1])
+    return ((typ << 2) | 3).to_bytes(2, "little")
+
+class Packer:
+    def __init__(self, sec, rnd, extras, split):
+        self.sec, self.rnd, self.extras, self.split = sec, rnd, extras, split
+        self.k = 0
+        self.elements = []          # bytes of each data element
+        self.cells = []             # (cell, cell manifest id)
+        self.revmaps = []           # (revision id, revision manifest id)
+
+    def newid(self):
+        """a fresh Extended GUID: GUIDs from a counter, numbers spread over
+        the four widths of the encoding"""
+        self.k += 1
+        g = hashlib.md5(b"one_pack %d" % self.k).digest()
+        n = [1, 7, 31, 32, 1023, 1024, 131071, 131072, 0xFFFFFFFF][self.k % 9]
+        return (g, n)
+
+    def serial(self):
+        if self.extras and self.k % 2:
+            return b"\x80" + hashlib.md5(b"serial %d" % self.k).digest() + self.k.to_bytes(8, "little")
+        return b"\x00"
+
+    def element(self, etype, body):
+        eid = self.newid()
+        own = xg(eid) + self.serial() + cu64(etype)
+        self.elements.append(start(0x01, own, compound=True) + body + end(0x01))
+        return eid
+
+    def blob(self, data):
+        return self.element(0x0A, start(0x02, data))
+
+    def group(self, objs, osid):
+        decls, datas = b"", b""
+        d = self.sec.d
+        for (oid, jcid, pset, refs, osids, ctxids, filedata) in objs:
+            if oid is None:
+                continue
+            if filedata is not None:
+                name, ext = filedata
+                g = parse_ifndf(name)
+                e16 = ext.encode("utf-16-le")
+                pset = (struct.pack("<I", 0x80000000) + struct.pack("<H", 2) +
+                        struct.pack("<II", PRID_FDO_GUID, PRID_FDO_EXT) +
+                        struct.pack("<I", 16) + (g or ZERO) + struct.pack("<I", len(e16)) + e16)
+                refs, osids, ctxids = [], [], []
+            jb = struct.pack("<I", jcid)
+            decls += start(0x18, xg(oid) + cu64(4) + cu64(4) + cu64(0) + cu64(0))
+            datas += start(0x16, cu64(0) + cu64(0) + cu64(4) + jb)
+            arr = cu64(len(refs)) + b"".join(xg(r) for r in refs)
+            cells = [((DEFAULT_CTX, 1), o) for o in osids] + [(c, osid) for c in ctxids]
+            carr = cu64(len(cells)) + b"".join(xg(a) + xg(b) for a, b in cells)
+            decls += start(0x18, xg(oid) + cu64(1) + cu64(len(pset)) + cu64(len(refs)) + cu64(len(cells)))
+            datas += start(0x16, arr + carr + cu64(len(pset)) + pset)
+            if filedata is not None and g in self.sec.files:
+                off, ln = self.sec.files[g]
+                bid = self.blob(bytes(d[off:off + ln]))
+                decls += start(0x05, xg(oid) + xg(bid) + cu64(2) + cu64(0) + cu64(0))
+                datas += start(0x1C, cu64(0) + cu64(0) + xg(bid))
+        body = b""
+        if self.extras:
+            body += start(0x06, cu64(1) + cu64(20) + bytes(20))
+        body += start(0x1D, b"", compound=True) + decls + end(0x1D)
+        if self.extras:
+            meta = b"".join(start(0x78, cu64(2), wide=True) for _ in range(3))
+            body += start(0x79, b"", compound=True, wide=True) + meta + end(0x79, wide=True)
+        body += start(0x1E, b"", compound=True) + datas + end(0x1E)
+        return self.element(0x05, body)
+
+    def revision(self, rid, base, roots, groups):
+        body = start(0x1A, xg(rid) + xg(base))
+        for (oid, role) in roots:
+            body += start(0x0A, xg((REV_ROOT, role)) + xg(oid))
+        for g in groups:
+            body += start(0x19, xg(g))
+        mid = self.element(0x04, body)
+        self.revmaps.append((rid, mid))
+        return mid
+
+    def cell(self, cell, current):
+        cid = self.element(0x03, start(0x0B, xg(current)))
+        self.cells.append((cell, cid))
+
+    def space(self, osid, revs):
+        chain = []
+        for r in revs:
+            gids = [self.group(g, osid) for g in r["groups"]]
+            chain.append((r["rid"], r["dep"], r["roots"], gids))
+        if self.split and len(chain) == 1 and len(chain[0][3]) > 1:
+            # one revision made two: the first group in a base, the rest in a
+            # revision built on it
+            rid, dep, roots, gids = chain[0]
+            base = self.newid()
+            chain = [(base, None, roots, gids[:1]), (rid, base, roots, gids[1:])]
+        prev = None
+        for rid, dep, roots, gids in chain:
+            self.revision(rid, prev, roots, gids)
+            prev = rid
+        if chain:
+            self.cell(((DEFAULT_CTX, 1), osid), chain[-1][0])
+
+    def header(self):
+        pset = struct.pack("<I", 0x80000000) + struct.pack("<H", 0)
+        decls = start(0x18, xg((HEADER_ROOT, 1)) + cu64(1) + cu64(len(pset)) + cu64(0) + cu64(0))
+        datas = start(0x16, cu64(0) + cu64(0) + cu64(len(pset)) + pset)
+        g = self.element(0x05, start(0x1D, b"", compound=True) + decls + end(0x1D) +
+                         start(0x1E, b"", compound=True) + datas + end(0x1E))
+        rid = self.newid()
+        self.revision(rid, None, [((HEADER_ROOT, 1), 1)], [g])
+        cell = ((DEFAULT_CTX, 1), (HEADER_OSID, 1))
+        self.cell(cell, rid)
+        return cell
+
+    def write(self, shuffle):
+        for osid, revs in self.sec.spaces:
+            self.space(osid, revs)
+        hcell = self.header()
+        if self.extras:
+            self.element(0x06, start(0x6A, xg(self.newid()) + cu64(10) + cu64(0) + cu64(0) + bytes(10),
+                                     wide=True))
+        si = b""
+        for (a, b), cid in self.cells:
+            si += start(0x0E, xg(a) + xg(b) + xg(cid) + self.serial())
+        for rid, mid in self.revmaps:
+            si += start(0x0D, xg(rid) + xg(mid) + self.serial())
+        si += start(0x11, xg(self.newid()) + self.serial())
+        sm = start(0x0C, SCHEMA_ONE)
+        sm += start(0x07, xg((ROOT_HEADER, 1)) + xg(hcell[0]) + xg(hcell[1]))
+        sm += start(0x07, xg((DEFAULT_CTX, 2)) + xg((DEFAULT_CTX, 1)) + xg(self.sec.root_osid))
+        tail = self.elements
+        self.elements = []
+        sid = self.element(0x01, si)
+        self.element(0x02, sm)
+        elements = self.elements + tail
+        if shuffle:
+            self.rnd.shuffle(elements)
+        d = self.sec.d
+        out = GUID_ONE + bytes(d[0x10:0x20]) + hashlib.md5(b"legacy").digest() + PKG_FORMAT + bytes(4)
+        out += start(0x7A, xg(sid) + SCHEMA_ONE, compound=True, wide=True)
+        out += start(0x15, b"\x00", compound=True) + b"".join(elements) + end(0x15)
+        out += end(0x7A)
+        return out
+
+# ---- a section of its own (--sample) ---------------------------------------------
+
+# JCIDs ([MS-ONE] 2.1.13) and properties ([MS-ONE] 2.1.12) of the objects
+# the sample is made of. Which property holds a reference does not matter to
+# the reader (every reference of an object is a child to the model), only
+# that each property has the type its value is laid out by.
+J_SECTION, J_SERIES, J_PAGE, J_OUTLINE = 0x00060007, 0x00060008, 0x0006000B, 0x0006000C
+J_ELEMENT, J_RICH, J_IMAGE, J_TITLE = 0x0006000D, 0x0006000E, 0x00060011, 0x0006002C
+J_PICTURE = 0x00080039                       # jcidPictureContainer14: IsFileData
+P_CHILDREN = 0x24001C1F                      # an array of object IDs
+P_SPACES = 0x2C001D63                        # an array of object space IDs
+P_TEXT = 0x1C001C22                          # RichEditTextUnicode
+P_Y = 0x14001C15                             # OffsetFromParentVert (4 bytes)
+
+def sample_pset(nrefs, ncells, props):
+    """an ObjectSpaceObjectPropSet ([MS-ONESTORE] 2.6.1): the OIDs stream (and
+    the OSIDs stream when there are cells), then the property set. The
+    CompactIDs are only counted - in the packaging the identities are the
+    data's arrays, in order (2.7.8)."""
+    out = struct.pack("<I", nrefs | (0 if ncells else 0x80000000))
+    out += b"".join(struct.pack("<I", (k + 1) << 8) for k in range(nrefs))
+    if ncells:
+        out += struct.pack("<I", ncells) + b"".join(struct.pack("<I", (k + 1) << 8) for k in range(ncells))
+    out += struct.pack("<H", len(props)) + b"".join(struct.pack("<I", p) for p, v in props)
+    return out + b"".join(v for p, v in props)
+
+def sample_text(t):
+    b = t.encode("utf-16-le")
+    return (P_TEXT, struct.pack("<I", len(b)) + b)
+
+def sample_png():
+    """a 2x2 picture (red, green / blue, white), written here so that the
+    sample needs no file: each row a filter byte 0 and three RGB pixels' worth
+    of bytes"""
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    rows = b"\x00" + b"\xff\x00\x00" + b"\x00\xff\x00" + b"\x00" + b"\x00\x00\xff" + b"\xff\xff\xff"
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+class Sample:
+    """the same shape as Section, made up"""
+
+    def __init__(self):
+        png = sample_png()
+        self.d = bytes(16) + hashlib.md5(b"sample file").digest() + png
+        picture = gbytes("5A0D2C14-8E2B-4B64-9F13-6A1B2C3D4E5F")
+        self.files = {picture: (32, len(png))}
+        gs, g1, g2 = (hashlib.md5(t).digest() for t in (b"section", b"page one", b"page two"))
+        self.root_osid = (gs, 1)
+        def obj(g, n, jcid, refs=(), cells=(), props=(), filedata=None):
+            refs = [(g, r) for r in refs]
+            return ((g, n), jcid, None if filedata else sample_pset(len(refs), len(cells), list(props)),
+                    refs, list(cells), [], filedata)
+        f32 = lambda v: struct.pack("<f", v)
+        p1 = [obj(g1, 2, J_PAGE, refs=[3, 6], props=[(P_CHILDREN, struct.pack("<I", 2))]),
+              obj(g1, 3, J_TITLE, refs=[4], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+              obj(g1, 4, J_ELEMENT, refs=[5], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+              obj(g1, 5, J_RICH, props=[sample_text("Read from SharePoint")]),
+              obj(g1, 6, J_OUTLINE, refs=[7, 9], props=[(P_CHILDREN, struct.pack("<I", 2)), (P_Y, f32(2.0))]),
+              obj(g1, 7, J_ELEMENT, refs=[8], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+              obj(g1, 8, J_RICH, props=[sample_text("Text of the first revision.")]),
+              obj(g1, 9, J_ELEMENT, refs=[10], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+              obj(g1, 10, J_IMAGE, refs=[11], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+              obj(g1, 11, J_PICTURE, filedata=("<ifndf>{5A0D2C14-8E2B-4B64-9F13-6A1B2C3D4E5F}", ".png"))]
+        p1b = [obj(g1, 8, J_RICH, props=[sample_text("Text of the second revision, which replaces the first.")])]
+        p2 = [obj(g2, 2, J_PAGE, refs=[3, 6], props=[(P_CHILDREN, struct.pack("<I", 2))]),
+              obj(g2, 3, J_TITLE, refs=[4], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+              obj(g2, 4, J_ELEMENT, refs=[5], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+              obj(g2, 5, J_RICH, props=[sample_text("Second page")]),
+              obj(g2, 6, J_OUTLINE, refs=[7], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+              obj(g2, 7, J_ELEMENT, refs=[8], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+              obj(g2, 8, J_RICH, props=[sample_text("Plain text on the second page.")])]
+        sec = [obj(gs, 2, J_SECTION, refs=[3], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+               obj(gs, 3, J_SERIES, cells=[(g1, 1), (g2, 1)], props=[(P_SPACES, struct.pack("<I", 2))])]
+        def rev(tag, dep, root, groups):
+            return {"rid": (hashlib.md5(tag).digest(), 1), "dep": dep, "roots": [(root, 1)], "groups": groups}
+        r1 = rev(b"page one base", None, (g1, 2), [p1])
+        r2 = rev(b"page one second", r1["rid"], (g1, 2), [p1b])
+        # the pages' spaces before the section's: the order must come from
+        # the section, not from the package
+        self.spaces = [((g2, 1), [rev(b"page two", None, (g2, 2), [p2])]),
+                       ((g1, 1), [r1, r2]),
+                       ((gs, 1), [rev(b"section", None, (gs, 2), [sec])])]
+
+def main(argv):
+    flags = [a for a in argv if a.startswith("--")]
+    args = [a for a in argv if not a.startswith("--")]
+    sample = "--sample" in flags
+    if len(args) != (1 if sample else 2) or \
+       any(f not in ("--shuffle", "--extras", "--split", "--sample") for f in flags):
+        sys.stderr.write("usage: one_pack.py [--shuffle] [--extras] [--split] in.one out.one\n"
+                         "       one_pack.py --sample [--shuffle] [--extras] out.one\n")
+        return 2
+    if sample:
+        sec = Sample()
+    else:
+        with open(args[0], "rb") as f:
+            d = f.read()
+        if d[:16] != GUID_ONE:
+            sys.stderr.write("one_pack: not a .one section\n")
+            return 1
+        sec = Section(d)
+    p = Packer(sec, random.Random(1), "--extras" in flags, "--split" in flags)
+    out = p.write("--shuffle" in flags)
+    with open(args[-1], "wb") as f:
+        f.write(out)
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

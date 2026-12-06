@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Lithuanian (Lithuania) - lietuvių (Lietuva)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = Neteisinga užklausa
+page.not_found.title = Nerasta
+page.method.title = Metodas neleidžiamas
+page.method.text = Šis metodas nepalaikomas.
+page.busy.title = Serveris užimtas
+page.busy.text = Atidaryta per daug dokumentų. Bandykite dar kartą vėliau.
+page.nothing.text = Šiuo adresu nieko nėra.
+page.ref.html = Nuoroda administratoriui: <code>{1}</code>
+page.wait.title = Akimirką
+page.wait.text = Serveris šiuo metu rengia kitus dokumentus. Šis puslapis po kelių sekundžių pats bandys dar kartą.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = Tik skaityti: {1}
+bar.edit = Redaguoti naršyklėje
+bar.edit.tip = Atidaryti šį dokumentą redaguoti
+bar.close = Uždaryti
+bar.print = Spausdinti
+bar.print.tip = Atidaryti dokumentą kaip PDF failą, kad galėtumėte jį išspausdinti arba įrašyti
+bar.save = Įrašyti
+bar.save.tip = Įrašyti (Ctrl+S)
+bar.preparing = Rengiamas dokumentas…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = redagavimas šiame serveryje neįjungtas
+bar.noedit.type = šis serveris neredaguoja šio tipo failų
+bar.noedit.write = dokumentų biblioteka neleidžia jums keisti šio failo
+bar.noedit.readonly = dokumentų biblioteka nurodo, kad failas skirtas tik skaityti
+bar.noedit.web = dokumentų biblioteka neleidžia jo redaguoti naršyklėje
+bar.noedit.locks = dokumentų biblioteka nesiūlo jam užrakinimo
+bar.noedit.update = dokumentų biblioteka nepriima jo įrašymo
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = Šį adresą atidaro WOPI pagrindinis kompiuteris formos POST užklausa, kurioje yra prieigos atpažinimo ženklas.
+wopi.large.title = Užklausa per didelė
+wopi.large.text = Užklausos turinys per didelis.
+wopi.form.title = Nepalaikoma užklausa
+wopi.form.text = Užklausa turi būti HTML formos POST užklausa.
+wopi.src_bad = WOPISrc netinkamo formato arba nurodytas du kartus.
+wopi.src_missing = Trūksta WOPISrc.
+wopi.token_missing = Trūksta prieigos atpažinimo ženklo.
+wopi.ttl_bad = access_token_ttl netinkamo formato.
+wopi.expired.title = Prieiga nebegalioja
+wopi.expired.text = Prieigos atpažinimo ženklas nebegalioja. Iš naujo įkelkite puslapį dokumentų bibliotekoje.
+wopi.src_invalid = WOPISrc nėra tinkamas adresas.
+wopi.host.title = Pagrindinis kompiuteris neleidžiamas
+wopi.host.text = Šis serveris neteikia dokumentų šiam pagrindiniam kompiuteriui.
+wopi.denied.title = Prieiga uždrausta
+wopi.denied.text = Dokumentų biblioteka uždraudė prieigą prie šio dokumento.
+wopi.gone.text = Dokumento nebėra.
+wopi.unavailable.title = Dokumentų biblioteka nepasiekiama
+wopi.unavailable.text = Nepavyko susisiekti su dokumentų biblioteka.
+wopi.host_error.title = Dokumentų bibliotekos klaida
+wopi.host_status.text = Dokumentų biblioteka atsakė klaida (HTTP {1}).
+wopi.host_answer.text = Dokumentų biblioteka atsiuntė atsakymą, kurio šis serveris negali naudoti.
+wopi.type.title = Nepalaikomas failo tipas
+wopi.type.text = Šio tipo failo negalima rodyti.
+wopi.restricted.title = Apribotas dokumentas
+wopi.restricted.text = Dokumentų biblioteka neleidžia spausdinti, kopijuoti ar atsisiųsti šio dokumento; ši peržiūros programa negali to užtikrinti.
+wopi.too_big.title = Dokumentas per didelis
+wopi.too_big.text = Dokumentas didesnis, nei priima šis serveris.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote neįjungtas
+onenote.off.text = Šis serveris nerodo OneNote bloknotų (EnableOneNote yra 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Office dokumentai žiniatinklio naršyklėje
+start.off.lead = Šis serveris rodo Word, Excel ir PowerPoint dokumentus SharePoint Server, Exchange Server ir Skype for Business Server.
+start.off.note = Dokumentų atidarymas pagal jų adresą šiame serveryje išjungtas.
+start.heading = Dokumentų atidarymas žiniatinklio naršyklėje
+start.lead = Sukurkite saitą, kuris rodo Word, Excel arba PowerPoint dokumentą bet kurioje žiniatinklio naršyklėje. Norint jį skaityti, nieko nereikia diegti.
+start.address.label = Dokumento adresas (http, https arba \\serveris\bendrinimas\failas)
+start.create = Kurti saitą
+start.result.link.heading = Dokumento atidarymas naršyklėje
+start.result.link.label = Saitas
+start.result.test = Išbandyti šį saitą
+start.result.code.heading = Dokumento įdėjimas į tinklalapį
+start.result.code.label = Įdėjimo kodas
+start.copy = Kopijuoti į mainų sritį
+start.manual.heading = Saitų rašymas patiems
+start.manual.intro.html = Įrašykite dokumento adresą, užkoduotą URL formatu, į parametrą <code>src</code>. Dokumentui adresu <code>{1}</code>:
+start.types.heading = Failų tipai
+start.note = Dokumentas turi būti skaitomas neprisijungus, iš vietos, kurią leido šio serverio administratorius.
+start.footer.rendered = dokumentai atvaizduojami naudojant LibreOffice
+start.footer.discovery = WOPI aptikimas
+js.copied = Nukopijuota
+viewer.off = Dokumentų atidarymas pagal jų adresą šiame serveryje išjungtas.
+viewer.scheme = Šis serveris atidaro dokumentus tik iš https adresų.
+viewer.host = Šis serveris neatidaro dokumentų iš šios vietos.
+viewer.type = Šio tipo failo negalima rodyti. Word, Excel, PowerPoint, OpenDocument ir PDF failus galima.
+viewer.syntax = Tai netinkamas adresas. Įveskite dokumento http arba https adresą arba failų bendrinimo kelią, pvz., \\serveris\bendrinimas\aplankas\ataskaita.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = Tai įdėtasis dokumentas, kurį rodo {1}.
+viewer.unavailable.title = Nepasiekiama
+viewer.src_bad = Adresas (src) netinkamo formato arba nurodytas du kartus.
+viewer.src_missing = Trūksta dokumento adreso (src).
+viewer.location.title = Vieta neleidžiama
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = Nepavyko įkelti dokumento iš dokumentų bibliotekos.
+doc.fetch.notfound = Dokumentas nerastas jo adresu.
+doc.fetch.denied = Šiam serveriui neleidžiama skaityti dokumento. Pagal adresą atidaryti dokumentai turi būti skaitomi neprisijungus.
+doc.fetch.toobig = Dokumentas didesnis, nei priima šis serveris.
+doc.fetch.redirect = Adresas peradresuoja į kitą vietą. Naudokite galutinį dokumento adresą.
+doc.fetch.failed = Nepavyko įkelti dokumento iš jo adreso.
+one.prepare = Nepavyko parengti bloknoto.
+one.list = Dokumentų biblioteka negalėjo pateikti bloknoto sekcijų sąrašo.
+one.none = Šiame bloknote nėra sekcijų, kurias būtų galima rodyti.
+one.failed = Nepavyko parodyti nė vienos šio bloknoto sekcijos.
+one.section_bad = Nepavyko parodyti šios sekcijos.
+one.sections_more = Nerodomos sekcijos: {1} (bloknotas rodo daugiausia 64).
+one.untitled = Puslapis be pavadinimo
+one.ink = Šiame puslapyje yra rašalo, kuris čia nerodomas.
+one.empty = Šioje sekcijoje nėra puslapių.
+one.more = Nerodomi puslapiai: {1} (sekcija rodo daugiausia 2000).
+doc.prepare = Nepavyko parengti dokumento.
+doc.notpdf = Failas nėra PDF dokumentas.
+doc.magic = Failo turinys neatitinka jo tipo.
+doc.timeout = Dokumento rengimas truko per ilgai.
+doc.failed = Nepavyko parodyti dokumento. Jis gali būti sugadintas arba apsaugotas slaptažodžiu.
+doc.ended.title = Seansas baigėsi
+doc.ended.text = Šis rodinys nebegalioja. Iš naujo įkelkite puslapį dokumentų bibliotekoje.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = Neįrašyti pakeitimai
+js.saved_all = Visi pakeitimai įrašyti
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = prieš {1} s
+js.ago_minutes = prieš {1} min
+js.read_expired = Šis rodinys nebegalioja. Iš naujo įkelkite puslapį dokumentų bibliotekoje, kad perskaitytumėte dokumentą.
+js.session_ended = Šis redagavimo seansas baigėsi: jis nebegalioja arba buvo uždarytas.
+js.maybe_unsaved = Paskutiniai pakeitimai galėjo būti neįrašyti.
+js.close_reopen = Uždarykite šį langą ir dar kartą atidarykite dokumentą, kad galėtumėte tęsti.
+js.stopped_host = Redagavimas sustabdytas: dokumentą jo bibliotekoje pakeitė arba užrakino kažkas kitas.
+js.stopped_failed = Redagavimas sustabdytas, nes serverio dokumentų rengyklė veikė netinkamai.
+js.lost_all = Pakeitimai, atlikti nuo dokumento atidarymo, neįrašyti.
+js.lost_since = Pakeitimai, atlikti po paskutinio įrašymo ({1}), prarasti.
+js.saved = Įrašyta
+js.not_saved = Neįrašyta
+js.not_saved_why = Neįrašyta: {1}
+js.unsaved_write = nepavyko įrašyti dokumento jo formatu
+js.unsaved_conflict = kažkas kitas užrakino dokumentą jo bibliotekoje
+js.unsaved_size = dokumentas per didelis savo bibliotekai
+js.unsaved_denied = biblioteka nebepriima jūsų pakeitimų - jūsų prisijungimas galėjo nebegalioti
+js.unsaved_host = dokumentų biblioteka neatsakė
+js.saving = Įrašoma…
+js.paste_cut = Tekstas buvo per ilgas: įklijuota jo pradžia
+js.press_cut = Paspauskite {1}, kad iškirptumėte
+js.press_cut_again = Dar kartą paspauskite {1}, kad iškirptumėte
+js.press_copy = Paspauskite {1}, kad nukopijuotumėte
+js.press_copy_again = Dar kartą paspauskite {1}, kad nukopijuotumėte
+js.press_paste = Paspauskite {1}, kad įklijuotumėte
+js.no_highlight = Be paryškinimo
+js.no_fill = Be užpildo
+js.automatic = Automatinė
+js.color = Spalva {1}
+js.fx_too_long = Turinys per ilgas formulės juostai
+js.fx_cell_only = Šį turinį galima keisti tik langelyje
+js.name_box = Įveskite langelį, pvz., B7, arba diapazoną, pvz., A1:C4
+js.merge_content = Langeliai suliejami tik tada, kai jokiame langelyje, išskyrus pirmąjį, nėra turinio
+js.sheet_not_added = Nepavyko įtraukti lapo - ar darbaknygė apsaugota?
+js.sheet_name = Lapo pavadinimas
+js.sheet_name_rule = Lapo pavadinime yra nuo 1 iki 31 simbolio, nė vieno iš [ ] : * ? / \, ir pradžioje ar pabaigoje nėra apostrofo
+js.sheet_delete_ask = Naikinti lapą „{1}“ ir viską, kas jame yra? Anuliuoti jį grąžins.
+js.delete = Naikinti
+js.cancel = Atšaukti
+js.sheet_insert = Įterpti lapą
+js.rename = Pervardyti
+js.page_of = {1} puslapis iš {2}
+js.open_locked = Dokumentą kitoje programoje redaguoja kažkas kitas. Čia jį bus galima redaguoti, kai tas asmuo jį uždarys.
+js.open_here = Dokumentas jau redaguojamas naršyklėje, atidarytas iš kitos vietos: per kitą jo bibliotekos adresą arba kitame serveryje. Atidarykite jį taip pat, kaip kiti, kad galėtumėte dirbti su juo kartu.
+js.open_refused = Dokumentų biblioteka neleido užrakinti dokumento redagavimui.
+js.open_full = Serveryje šiuo metu redaguoti atidaryta per daug dokumentų. Bandykite dar kartą vėliau.
+js.open_farm = Dokumentas atidarytas redaguoti kitame ūkio serveryje.
+js.open_sheets = Šioje darbaknygėje yra daugiau lapų, nei galima redaguoti naršyklėje (256). Uždarykite šį langą, kad ją peržiūrėtumėte, arba redaguokite ją programoje Excel.
+js.open_kind = Failas nėra tai, ką nurodo jo pavadinimas, ir jo negalima redaguoti naršyklėje.
+js.open_draw = Šis serveris šiuo metu negali rodyti darbaknygių naršyklės rengyklėje. Uždarykite šį langą, kad peržiūrėtumėte darbaknygę. Serverio žurnalas administratoriui nurodo priežastį.
+js.open_failed = Nepavyko atidaryti dokumento redaguoti.
+js.show_ended = Pateiktis čia nebėra rodoma: šis rodinys nebegalioja arba buvo uždarytas. Dar kartą atidarykite ją iš susitikimo.
+js.show_expired = Šis rodinys nebegalioja. Iš naujo įkelkite puslapį dokumentų bibliotekoje, kad pamatytumėte pateiktį.
+js.following = Sekama pranešėjo
+js.presentation = Pateiktis
+js.slide_n = {1} skaidrė
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = Komandos
+ed.save_ctrl_s = Įrašyti (Ctrl+S)
+ed.undo = Anuliuoti
+ed.undo_ctrl_z = Anuliuoti (Ctrl+Z)
+ed.redo_ctrl_y = Perdaryti (Ctrl+Y)
+ed.redo = Perdaryti
+ed.clipboard = Mainų sritis
+ed.paste_ctrl_v = Įklijuoti (Ctrl+V)
+ed.paste = Įklijuoti
+ed.cut_ctrl_x = Iškirpti (Ctrl+X)
+ed.cut = Iškirpti
+ed.copy_ctrl_c = Kopijuoti (Ctrl+C)
+ed.copy = Kopijuoti
+ed.font = Šriftas
+ed.font_size = Šrifto dydis
+ed.bold_ctrl_b = Paryškintasis (Ctrl+B)
+ed.bold = Paryškintasis
+ed.italic_ctrl_i = Pasvirasis (Ctrl+I)
+ed.italic = Pasvirasis
+ed.underline_ctrl_u = Pabrauktasis (Ctrl+U)
+ed.underline = Pabrauktasis
+ed.strikethrough = Perbrauktasis
+ed.subscript = Apatinis indeksas
+ed.superscript = Viršutinis indeksas
+ed.font_color = Šrifto spalva
+ed.more_font_colors = Daugiau šrifto spalvų
+ed.highlight = Teksto žymėjimas
+ed.more_highlight_colors = Daugiau žymėjimo spalvų
+ed.clear_formatting = Valyti formatavimą
+ed.paragraph = Pastraipa
+ed.bullets = Ženkleliai
+ed.numbering = Numeravimas
+ed.decrease_indent = Mažinti įtrauką
+ed.increase_indent = Didinti įtrauką
+ed.align_left = Lygiuoti kairėje
+ed.center = Centruoti
+ed.align_right = Lygiuoti dešinėje
+ed.justify = Lygiuoti abiejuose kraštuose
+ed.styles = Stiliai
+ed.paragraph_style = Pastraipos stilius
+ed.show_all_commands = Rodyti visas komandas
+ed.zoom = Mastelis
+ed.zoom_out = Tolinti
+ed.zoom_in = Artinti
+ed.zoom_100_doc = Rodyti dokumentą 100% masteliu
+ed.page_width_tip = Pritaikyti puslapio plotį prie lango
+ed.document_text = Dokumento tekstas
+ed.zoom_toggle_tip = Perjungti tarp lango pločio ir 100%
+ed.file = Failas
+ed.home = Pagrindinis
+ed.view = Rodinys
+ed.save = Įrašyti
+ed.page_width = Puslapio plotis
+ed.opening_the_document = Atidaromas dokumentas…
+ed.fill_color = Užpildo spalva
+ed.more_fill_colors = Daugiau užpildo spalvų
+ed.alignment = Lygiuotė
+ed.top_align = Lygiuoti viršuje
+ed.middle_align = Lygiuoti viduryje
+ed.bottom_align = Lygiuoti apačioje
+ed.wrap_text = Laužyti tekstą
+ed.merge_and_center = Sulieti ir centruoti
+ed.number = Skaičius
+ed.general_number_format = Bendrasis skaičių formatas
+ed.currency = Valiuta
+ed.percentage = Procentai
+ed.date = Data
+ed.increase_decimals = Didinti dešimtainių skaitmenų skaičių
+ed.decrease_decimals = Mažinti dešimtainių skaitmenų skaičių
+ed.cells = Langeliai
+ed.insert_rows_above = Įterpti eilutes aukščiau
+ed.insert_columns_to_the_left = Įterpti stulpelius kairėje
+ed.delete_rows = Naikinti eilutes
+ed.delete_columns = Naikinti stulpelius
+ed.editing = Redagavimas
+ed.autosum = Automatinė suma
+ed.sort_a_to_z = Rikiuoti nuo A iki Z
+ed.sort_z_to_a = Rikiuoti nuo Z iki A
+ed.zoom_100_sheet = Rodyti lapą 100% masteliu
+ed.name_box = Pavadinimo laukas: langelis arba langelis, į kurį pereiti
+ed.name_box_tip = Langelis - įveskite jį, pvz., B7, ir paspauskite Enter, kad ten pereitumėte
+ed.formula_bar = Formulės juosta: langelio turinys
+ed.formula_bar_tip = Langelio turinys - pakeiskite jį ir paspauskite Enter
+ed.select_all_cells = Pažymėti visus langelius
+ed.cell_content = Langelio turinys
+ed.sheets = Lapai
+ed.new_sheet = Naujas lapas
+ed.opening_the_workbook = Atidaroma darbaknygė…
+ed.print_doc_tip = Atidaryti dokumentą kaip PDF failą, kad galėtumėte jį išspausdinti arba įrašyti (Ctrl+P)
+ed.copy_text_tip = Kopijuoti pažymėtą tekstą (Ctrl+C)
+ed.select_all_text_tip = Pažymėti visą tekstą (Ctrl+A)
+ed.print = Spausdinti
+ed.document = Dokumentas
+ed.select_all = Pažymėti viską
+ed.print_book_tip = Atidaryti darbaknygę kaip PDF failą, kad galėtumėte ją išspausdinti arba įrašyti (Ctrl+P)
+ed.copy_cells_tip = Kopijuoti pažymėtus langelius (Ctrl+C)
+ed.select_all_cells_tip = Pažymėti visus langelius (Ctrl+A)
+ed.cell_content_read = Langelio turinys
+ed.sheet = Lapas
+ed.slides = Skaidrės
+ed.slide = Skaidrė
+ed.previous_slide_tip = Ankstesnė skaidrė (rodyklė kairėn, Page Up)
+ed.previous_slide = Ankstesnė skaidrė
+ed.next_slide_tip = Kita skaidrė (rodyklė dešinėn, Page Down, tarpas)
+ed.next_slide = Kita skaidrė
+ed.slide_show_tip = Rodyti skaidres visame ekrane, pradedant šia (Shift+F5). Esc baigia skaidrių demonstravimą.
+ed.opening_the_presentation = Atidaroma pateiktis…
+ed.slide_show = Skaidrių demonstravimas

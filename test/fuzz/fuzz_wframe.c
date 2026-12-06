@@ -36,6 +36,14 @@
  */
 #include "fuzz.h"
 #include "wframe.h"
+
+/* the next n bytes of a frame as a pointer (NULL if the frame is short);
+ * the product takes them as a view (wf_get_bytes) */
+static const unsigned char *twf_bytes(wfrd *r, size_t n)
+{
+    struct dsc64$descriptor v;
+    return wf_get_bytes(r, n, &v) ? (const unsigned char *) v.dsc64$pq_pointer : NULL;
+}
 #include "tile.h"
 #include "json.h"
 #include "buf.h"
@@ -54,7 +62,7 @@ static void check_reader(const uint8_t *ops, size_t nops, const uint8_t *frame, 
     wfrd r;
     size_t used = 0, i;
     int ok = 1;                              /* no read has failed so far */
-    wf_read_init(&r, frame, n);
+    wf_read_init(&r, T64(frame, n));
     for (i = 0; i < nops; i++) {
         size_t left = n - used;
         switch (ops[i] % 6) {
@@ -95,14 +103,24 @@ static void check_reader(const uint8_t *ops, size_t nops, const uint8_t *frame, 
         }
         case 4: {
             size_t len = ops[i] / 6;         /* 0 .. 42 */
-            const unsigned char *p = wf_get_bytes(&r, len);
-            if (ok && len <= left) { FZ_REQUIRE(p == frame + used, "wf_get_bytes returns the bytes at the cursor"); used += len; }
-            else { ok = 0; FZ_REQUIRE(p == NULL, "bytes past the end are refused"); }
+            struct dsc64$descriptor v;
+            int got = wf_get_bytes(&r, len, &v);
+            if (ok && len <= left) {
+                /* a view of exactly len bytes at the cursor; one of no bytes
+                 * has no address to compare */
+                FZ_REQUIRE(got && v.dsc64$q_length == len &&
+                           (len == 0 || (const unsigned char *) v.dsc64$pq_pointer == frame + used),
+                           "wf_get_bytes returns the bytes at the cursor");
+                used += len;
+            } else {
+                ok = 0;
+                FZ_REQUIRE(!got && v.dsc64$q_length == 0, "bytes past the end are refused, and the view is empty");
+            }
             break;
         }
         default: {
             /* a length that only fits if the addition wraps */
-            const unsigned char *p = wf_get_bytes(&r, (size_t) -1 - (size_t) (ops[i] / 6));
+            const unsigned char *p = twf_bytes(&r, (size_t) -1 - (size_t) (ops[i] / 6));
             ok = 0;
             FZ_REQUIRE(p == NULL, "an absurd length is refused");
             break;
@@ -126,13 +144,13 @@ static void check_writer(unsigned int zone, const uint8_t *data, size_t size)
     wf_u32(&b, word);
     wf_i32(&b, (int32_t) ~word);
     wf_str(&b, &s);
-    wf_bytes(&b, data, size > 64 ? 64 : size);
+    wf_bytes(&b, T64(data, size > 64 ? 64 : size));
     FZ_REQUIRE(!b.failed, "five small fields fit a buffer of 1024 bytes");
-    wf_read_init(&r, b.p, b.len);
+    wf_read_init(&r, &b.d);
     FZ_REQUIRE(wf_get_u8(&r) == (size & 255) && wf_get_u32(&r) == word && wf_get_i32(&r) == (int32_t) ~word,
                "numbers come back as written");
     FZ_REQUIRE(wf_get_str(&r, &got) && fz_same(&got, &s), "a string comes back as written");
-    raw = wf_get_bytes(&r, size > 64 ? 64 : size);
+    raw = twf_bytes(&r, size > 64 ? 64 : size);
     FZ_REQUIRE((size == 0 || raw != NULL) && (size == 0 || memcmp(raw, data, size > 64 ? 64 : size) == 0) && wf_done(&r),
                "bytes come back as written, and nothing is left over");
     buf_free(&b);
@@ -149,7 +167,7 @@ static void check_font(const uint8_t *data, size_t size)
     unsigned i;
     for (i = 0; i < sizeof known / sizeof known[0]; i++)
         if (size >= 4 && memcmp(data, known[i].tag, 4) == 0) want = known[i].kind;
-    FZ_REQUIRE(font_sfnt_kind(data, size) == want, "font_sfnt_kind goes by the first four bytes, and by nothing shorter");
+    FZ_REQUIRE(font_sfnt_kind(T32(data, size)) == want, "font_sfnt_kind goes by the first four bytes, and by nothing shorter");
 
     /* "name=substitute;name=substitute": every pair it reports lies in the
      * list, and the walk ends */
@@ -218,7 +236,7 @@ static void check_value(const uint8_t *data, size_t size)
     FZ_REQUIRE(args.dsc$w_length >= 2 && args.dsc$a_pointer[args.dsc$w_length - 1] == 0 &&
                memchr(args.dsc$a_pointer, 0, args.dsc$w_length) == args.dsc$a_pointer + args.dsc$w_length - 1,
                "the arguments end in a NUL and have no other");
-    FZ_REQUIRE(json_members((const unsigned char *) args.dsc$a_pointer, args.dsc$w_length - 1u, any_member, NULL),
+    FZ_REQUIRE(json_members(T64((const unsigned char *) args.dsc$a_pointer, args.dsc$w_length - 1u), any_member, NULL),
                "the arguments are a JSON document");
     str$free1_dx(&cmd);
     str$free1_dx(&args);
@@ -270,31 +288,31 @@ static void check_tile(unsigned int zone, const uint8_t *data, size_t size)
     uint64_t has[TILE_BANDS_MAX];
     buf b, again;
     buf_init(&b, zone, 0);
-    FZ_REQUIRE(tile_pack(&b, data, npx) && b.len <= npx * 4 + npx / 64 + 1, "packed pixels are at most a byte in 256 longer");
-    got = unpack(b.p, b.len, back, npx);
+    FZ_REQUIRE(tile_pack(&b, T64(data, (size_t) (npx) * 4)) && D64N(b.d) <= npx * 4 + npx / 64 + 1, "packed pixels are at most a byte in 256 longer");
+    got = unpack(D64P(b.d), D64N(b.d), back, npx);
     FZ_REQUIRE(got == npx && (npx == 0 || memcmp(back, data, npx * 4) == 0), "packed pixels unpack to what they were");
     buf_free(&b);
     if (ch == 0 || ch > 1024) return;
     buf_init(&b, zone, 0);
     n = (ch + TILE_BAND_ROWS - 1) / TILE_BAND_ROWS;
-    FZ_REQUIRE(tile_bands(&b, data, cw, ch, NULL, 0) == (int) n && b.len >= 1 && b.p[0] == n, "every band of a tile is answered");
+    FZ_REQUIRE(tile_bands(&b, T64(data, (size_t) (cw) * (ch) * 4), cw, ch, NULL, 0) == (int) n && D64N(b.d) >= 1 && D64P(b.d)[0] == n, "every band of a tile is answered");
     for (at = 1, i = 0; i < n; i++) {
         size_t rows = ch - i * TILE_BAND_ROWS < TILE_BAND_ROWS ? ch - i * TILE_BAND_ROWS : TILE_BAND_ROWS, len;
         unsigned k;
-        FZ_REQUIRE(at + 13 <= b.len && b.p[at + 8] == 1, "a band the asker does not have comes with its pixels");
-        for (has[i] = 0, k = 0; k < 8; k++) has[i] = has[i] << 8 | b.p[at + k];
-        FZ_REQUIRE(has[i] == tile_hash(data + (size_t) i * TILE_BAND_ROWS * cw * 4, rows * cw * 4) && has[i] != 0,
+        FZ_REQUIRE(at + 13 <= D64N(b.d) && D64P(b.d)[at + 8] == 1, "a band the asker does not have comes with its pixels");
+        for (has[i] = 0, k = 0; k < 8; k++) has[i] = has[i] << 8 | D64P(b.d)[at + k];
+        FZ_REQUIRE(has[i] == tile_hash(T64(data + (size_t) i * TILE_BAND_ROWS * cw * 4, rows * cw * 4)) && has[i] != 0,
                    "a band's number is the number of its pixels");
-        len = (size_t) be32(b.p + at + 9);
+        len = (size_t) be32(D64P(b.d) + at + 9);
         at += 13;
-        FZ_REQUIRE(at + len <= b.len && unpack(b.p + at, len, back, rows * cw) == rows * cw &&
+        FZ_REQUIRE(at + len <= D64N(b.d) && unpack(D64P(b.d) + at, len, back, rows * cw) == rows * cw &&
                    memcmp(back, data + (size_t) i * TILE_BAND_ROWS * cw * 4, rows * cw * 4) == 0,
                    "the pixels of a band are the tile's");
         at += len;
     }
-    FZ_REQUIRE(at == b.len, "the answer ends with its last band");
+    FZ_REQUIRE(at == D64N(b.d), "the answer ends with its last band");
     buf_init(&again, zone, 0);
-    FZ_REQUIRE(tile_bands(&again, data, cw, ch, has, n) == 0 && again.len == 1 + 9u * n,
+    FZ_REQUIRE(tile_bands(&again, T64(data, (size_t) (cw) * (ch) * 4), cw, ch, has, n) == 0 && D64N(again.d) == 1 + 9u * n,
                "an asker that has every band is sent the numbers and no pixels");
     buf_free(&again);
     buf_free(&b);
@@ -388,11 +406,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             static const char tail[] = "</td></tr></table></body></html>";
             size_t k;
             buf_init(&t, zone, 0);
-            FZ_REQUIRE(wf_paste_table(&t, &in) && t.len >= sizeof head - 1 + sizeof tail - 1 &&
-                       memcmp(t.p, head, sizeof head - 1) == 0 && memcmp(t.p + t.len - (sizeof tail - 1), tail, sizeof tail - 1) == 0,
+            FZ_REQUIRE(wf_paste_table(&t, &in) && D64N(t.d) >= sizeof head - 1 + sizeof tail - 1 &&
+                       memcmp(D64P(t.d), head, sizeof head - 1) == 0 && memcmp(D64P(t.d) + D64N(t.d) - (sizeof tail - 1), tail, sizeof tail - 1) == 0,
                        "a pasted table begins and ends as the worker's");
-            for (k = sizeof head - 1; k + sizeof tail - 1 < t.len; k++)
-                FZ_REQUIRE(t.p[k] != '"', "no quotation mark of the text is left as one");
+            for (k = sizeof head - 1; k + sizeof tail - 1 < D64N(t.d); k++)
+                FZ_REQUIRE(D64P(t.d)[k] != '"', "no quotation mark of the text is left as one");
             buf_free(&t);
         }
         /* pasted text: lines and tabs of well-formed UTF-8, no more than fits */
@@ -411,7 +429,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             uint32_t rc[4];
             for (;;) {
                 was = at;
-                if (!wf_page_next((const char *) data, size, &at, rc)) break;
+                if (!wf_page_next(T64((const char *) data, size), &at, rc)) break;
                 FZ_REQUIRE(at > was && at <= size && rc[2] && rc[3] && rc[0] <= WF_COORD_MAX && rc[1] <= WF_COORD_MAX &&
                            rc[2] <= WF_COORD_MAX && rc[3] <= WF_COORD_MAX,
                            "a page rectangle is one, within bounds, and the cursor moves on");

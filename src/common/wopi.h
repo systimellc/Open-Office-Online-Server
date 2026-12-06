@@ -120,6 +120,26 @@ int wopi_check_file_info(const config *c, const url_t *src, const struct dsc$des
                          unsigned int zone, cfi *f, wopi_trace *t, int *status, struct dsc$descriptor *err);
 
 /* GET <WOPISrc>/contents?access_token=... into file, at most max bytes */
+/* The folder operations OneNote needs (MS-WOPI 3.3.5.2, 3.3.5.4): on
+ * SharePoint a notebook is a folder, and its sections are the .one files in
+ * it. src is the folder's address (on SharePoint .../wopi.ashx/folders/<id>).
+ *
+ * wopi_check_folder_info: CheckFolderInfo; the folder's name (FolderName)
+ * into name. 1, or 0 with *status and err as for CheckFileInfo.
+ *
+ * wopi_children: EnumerateChildren (GET src/children); cb is called for
+ * each child with its Name and its Url - the child's own WOPI address with
+ * an access token for it, as the host wrote it (the caller checks it before
+ * using it: it comes from the host, but it names where the next request
+ * goes). Return 0 from cb to stop. 1 if the list was read (and perhaps
+ * stopped), 0 with *status and err otherwise. */
+int wopi_check_folder_info(const config *c, const url_t *src, const struct dsc$descriptor *token,
+                           unsigned int zone, struct dsc$descriptor *name, wopi_trace *t, int *status,
+                           struct dsc$descriptor *err);
+typedef int (*wopi_child_cb)(void *ctx, const struct dsc$descriptor *name, const struct dsc$descriptor *url);
+int wopi_children(const config *c, const url_t *src, const struct dsc$descriptor *token, unsigned int zone,
+                  wopi_child_cb cb, void *ctx, wopi_trace *t, int *status, struct dsc$descriptor *err);
+
 int wopi_get_file(const config *c, const url_t *src, const struct dsc$descriptor *token, uint64_t max,
                   const struct dsc$descriptor *file, unsigned int zone, wopi_trace *t, int *status,
                   struct dsc$descriptor *err);

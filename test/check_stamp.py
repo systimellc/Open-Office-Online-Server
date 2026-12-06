@@ -20,8 +20,8 @@
 # Checks that every build gets version numbers of its own, as far as that
 # is possible without Windows.
 #
-# tools/Set-BuildVersion.ps1 writes a build's version numbers into
-# version.h and the setup project on the build machine. PowerShell does not
+# tools/Set-BuildVersion.ps1 writes a build's version numbers and its
+# ProductCode into version.h on the build machine. PowerShell does not
 # exist where this test suite runs, and a stamping step that quietly stops
 # matching brings back what it was written against: builds that cannot
 # replace an installed one. So this check
@@ -29,32 +29,32 @@
 #   1. reads the table of edits ($Edits: File / Pattern / Template) out of
 #      the script itself and refuses patterns that use anything .NET and
 #      Python could read differently,
-#   2. applies the table with Python's regular expressions to copies of the
-#      two files, with LF and with CRLF line endings, demanding one match
+#   2. applies the table with Python's regular expressions to a copy of
+#      version.h, with LF and with CRLF line endings, demanding one match
 #      per pattern as the script does,
-#   3. compares each stamped file with its original line by line: the three
+#   3. compares the stamped file with its original line by line: the four
 #      intended lines changed, nothing else - line endings and byte order
 #      mark included,
 #   4. compiles a program against the stamped version.h, once as C sees the
 #      file and once as the resource compiler does (RC_INVOKED), and
 #      compares what it prints with the stamped values,
 #   5. checks what an upgrade relies on in the repository itself: developer
-#      values in both files, the UpgradeCode, and the settings of the setup
-#      project an upgrade depends on (previous versions are removed, the
-#      uninstall action does not run then, the dialog has no defaults).
+#      values in version.h, and in the package (installer/wix/Product.wxs)
+#      the UpgradeCode, the removal of previous versions, and an uninstall
+#      action that does not run then.
 #
 # Stamping in the pipeline was not enough: whoever builds a source archive
 # in Visual Studio has no pipeline, built the developer values every time,
 # and a server kept the first build while each later package was reported
 # as installed. Two more things are therefore checked:
 #
-#  5a. the guard. The setup project calls tools/Test-BuildStamp.ps1 before
-#      it builds, and the three patterns of that script, applied here to
-#      the two files as they are and as stamped, tell a tree with developer
-#      values from a stamped one and from one whose two files disagree.
+#  5a. the guard. The WiX project calls tools/Test-BuildStamp.ps1 before it
+#      builds, and the two patterns of that script, applied here to
+#      version.h as it is and as stamped, tell a tree with developer values
+#      from a stamped one.
 #  5b. the archive. tools/mkarchive.py is run on the last commit: the
 #      archive holds the files of the commit, differs from "git archive" in
-#      the six stamped lines and nothing else, carries the build number the
+#      the stamped lines and nothing else, carries the build number the
 #      rule gives (below the pipeline's first), codes of its own, and is
 #      the same archive when made a second time. (Skipped outside a Git
 #      checkout - in an unpacked archive, which also carries stamped values
@@ -74,19 +74,19 @@
 #      task or demand that depends on which Visual Studio versions the
 #      server knows.
 #
-#   9. code signing: that the three places which must call
+#   9. code signing: that the places which must call
 #      tools/Sign-WopiFiles.ps1 do - the C projects after their build, the
-#      setup project after its own, the pipeline before it publishes - and
-#      that the script asks for what a signature is worth nothing without:
-#      a certificate named by its whole hash, SHA-256, a timestamp. None
-#      of it can be run here; what can be lost by an edit is that one of
-#      the calls disappears, and then a build is unsigned without anybody
-#      being told. (Visual Studio rewrites the setup project whenever a
-#      property of it is changed in the IDE.)
+#      WiX project before it hands the package to the wizard, the wizard
+#      after its build, the pipeline before it publishes - and that the
+#      script asks for what a signature is worth nothing without: a
+#      certificate named by its whole hash, SHA-256, a timestamp. None of it
+#      can be run here; what can be lost by an edit is that one of the calls
+#      disappears, and then a build is unsigned without anybody being told.
 #
 #   python3 -I check_stamp.py      (run from the test directory)
 
 import io, os, re, subprocess, sys, tarfile, tempfile, zipfile
+import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -164,29 +164,27 @@ def changed_lines(a, b):
         return None
     return [(x, y) for x, y in zip(la, lb) if x != y]
 
-# ------------------------------------------- the guard of the setup project
+# --------------------------------------------- the guard of the package
 
 def guard_patterns(text):
     """The patterns of Test-BuildStamp.ps1, by the variable each result is
     assigned to: $foundVersion = [regex]::Match($header, '...')"""
     return dict(re.findall(r"(?m)^\s*\$(found[A-Za-z]+) = \[regex\]::Match\(\$[a-z]+, '([^']*)'\)$", text))
 
-def guard_state(patterns, header, vdproj):
+def guard_state(patterns, header):
     """What the script decides about a tree, worked out with its own
-    patterns: 'stamped', 'developer' or 'mismatch' - None if a pattern does
-    not find its line exactly once (the script then lets the build go on
-    with a warning, which is not what a working check does)."""
+    patterns: 'stamped' or 'developer' - None if a pattern does not find its
+    line exactly once (the script then lets the build go on with a warning,
+    which is not what a working check does)."""
     found = {}
-    for name, text in (("foundVersion", header), ("foundCommit", header), ("foundPackaged", vdproj)):
-        hits = re.findall(patterns.get(name, "(?!)"), text)
+    for name in ("foundVersion", "foundCommit"):
+        hits = re.findall(patterns.get(name, "(?!)"), header)
         if len(hits) != 1:
             return None
         found[name] = hits[0]
     if not isinstance(found["foundVersion"], tuple) or len(found["foundVersion"]) != 2:
         return None
-    version, build = found["foundVersion"]
-    if found["foundPackaged"] != version:
-        return "mismatch"
+    _, build = found["foundVersion"]
     return "developer" if int(build) == 0 else "stamped"
 
 # ------------------------------------------------------ the source archive
@@ -230,20 +228,29 @@ def archive_checks(patterns, first_of_pipeline):
         packed = dict((n, z.read(n)) for n in z.namelist())
         check(sorted(packed) == sorted("wopisrv/" + n for n in plain) and z.comment == head.encode("ascii"),
               "the archive holds the %d files of the commit under wopisrv/, and names the commit" % len(plain))
-        special = ["installer/WopiServerSetup.vdproj", "src/common/version.h"]
+        # the files the commit's own table stamps, and how many lines in each
+        # (mkarchive.py applies the table of the revision it archives: the
+        # commit may be older than this tree's script)
+        script = plain.get("tools/Set-BuildVersion.ps1", b"")
+        script = (script[3:] if script.startswith(b"\xef\xbb\xbf") else script).decode("utf-8").replace("\r\n", "\n")
+        table = re.search(r"^\$Edits = @\(\n(.*?)^\)\n", script, re.S | re.M)
+        stamped_in = re.findall(r"File\s*=\s*'([^']*)'", table.group(1)) if table else []
+        special = sorted(set(f.replace("\\", "/") for f in stamped_in))
         other = [n for n in plain if n not in special and packed.get("wopisrv/" + n) != plain[n]]
-        check(other == [], "every other file is byte for byte what \"git archive\" delivers %s" % other[:3])
+        check(special != [] and other == [],
+              "every other file is byte for byte what \"git archive\" delivers %s" % other[:3])
         texts = {}
         for n in special:
-            a, b = plain[n], packed.get("wopisrv/" + n, b"")
+            a, b = plain.get(n, b""), packed.get("wopisrv/" + n, b"")
             texts[n] = b[3:].decode("utf-8") if b.startswith(b"\xef\xbb\xbf") else b.decode("utf-8")
             d = changed_lines(a.decode("utf-8"), b.decode("utf-8"))
-            check(d is not None and len(d) == 3 and a[:3] == b[:3] and a.count(b"\r") == b.count(b"\r"),
-                  "%s: three lines differ from the commit, byte order mark and line endings do not" % n)
+            lines = sum(1 for f in stamped_in if f.replace("\\", "/") == n)
+            check(d is not None and len(d) == lines and a[:3] == b[:3] and a.count(b"\r") == b.count(b"\r"),
+                  "%s: %d lines differ from the commit, byte order mark and line endings do not" % (n, lines))
         def one(pattern, text):
             found = re.findall(pattern, text)
             return found[0] if len(found) == 1 else None
-        h, v = texts["src/common/version.h"], texts["installer/WopiServerSetup.vdproj"]
+        h = texts.get("src/common/version.h", "")
         version = one(r'(?m)^#define[ \t]+WOPI_VERSION_STR[ \t]+"([^"]*)"', h) or ""
         build = int(version.split(".")[2]) if version.count(".") == 2 and version.split(".")[2].isdigit() else -1
         check(build == 10 * count and 0 < build < first_of_pipeline and
@@ -251,16 +258,17 @@ def archive_checks(patterns, first_of_pipeline):
               one(r'(?m)^#define[ \t]+WOPI_VERSION_RC[ \t]+([0-9,]+)', h) == version.replace(".", ",") + ",0",
               "the archive is build %d: ten times the %d commits, below the pipeline's first (%d), "
               "and names its commit" % (build, count, first_of_pipeline))
+        # the ProductCode: a name-based UUID made from the commit, where the
+        # table of the commit puts it - version.h, or in a commit from the
+        # time of the Visual Studio setup project, that project
         guid = r"\{[0-9A-F]{8}-[0-9A-F]{4}-5[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}\}"
-        codes = [one(r'"%s" = "8:(%s)"' % (k, guid), v) for k in ("ProductCode", "PackageCode")]
-        _, repo = read(os.path.join(ROOT, "installer", "WopiServerSetup.vdproj"))
-        check(None not in codes and codes[0] != codes[1] and all(c not in repo for c in codes) and
-              one(r'"ProductVersion" = "8:([^"]*)"', v) == version and
-              one(r'"UpgradeCode" = "8:([^"]*)"', v) == one(r'"UpgradeCode" = "8:([^"]*)"', repo),
-              "its setup project has the same version, a ProductCode and a PackageCode of its own, and "
-              "the UpgradeCode of all packages")
-        check(guard_state(patterns, h, v) == "stamped",
-              "the setup project's guard takes the archive for what it is: a stamped tree")
+        code = one(r'(?m)^#define[ \t]+WOPI_PRODUCT_CODE[ \t]+"(%s)"' % guid, h)
+        if code is None and "installer/WopiServerSetup.vdproj" in texts:
+            code = one(r'"ProductCode" = "8:(%s)"' % guid, texts["installer/WopiServerSetup.vdproj"])
+        check(code is not None and all(code.encode("ascii") not in plain.get(n, b"") for n in special),
+              "the archive has a ProductCode of its own (%s)" % code)
+        check(guard_state(patterns, h) == "stamped",
+              "the package's guard takes the archive for what it is: a stamped tree")
         # a later commit is a higher number: the commit before the last
         earlier, said = make(tmp, "c.zip", "HEAD~1")
         if earlier is not None:
@@ -374,11 +382,10 @@ def main():
     check(all(portable(p) for _, p, _ in edits),
           "the patterns use only syntax that .NET and Python read alike")
     files = sorted(set(f.replace("\\", "/") for f, _, _ in edits))
-    check(files == ["installer/WopiServerSetup.vdproj", "src/common/version.h"],
-          "the table edits version.h and the setup project, nothing else")
+    check(files == ["src/common/version.h"] and len(edits) == 4,
+          "the table edits four lines of version.h, nothing else - the package reads its numbers from there")
 
     hbom, header = read(os.path.join(ROOT, "src", "common", "version.h"))
-    vbom, vdproj = read(os.path.join(ROOT, "installer", "WopiServerSetup.vdproj"))
 
     # the script reads major.minor from version.h with a pattern of its own
     m = re.search(r"\[regex\]::Match\(.*?'([^']*)'\)", script, re.S)
@@ -392,59 +399,49 @@ def main():
           "param([int]$Build = 0," in script,
           "without -Build the script takes the next number after the one in version.h (%s)" % mm.group(mm.lastindex))
 
-    # the guard of the setup project: its patterns, for the loop below
+    # the guard of the package: its patterns, for the loop below
     with open(GUARD, "rb") as f:
         graw = f.read()
     check(graw.startswith(b"\xef\xbb\xbf") and all(c < 128 for c in graw[3:]),
           "Test-BuildStamp.ps1 is ASCII with a byte order mark")
     guard = graw[3:].decode("ascii", "replace").replace("\r\n", "\n")
     patterns = guard_patterns(guard)
-    check(sorted(patterns) == ["foundCommit", "foundPackaged", "foundVersion"] and
+    check(sorted(patterns) == ["foundCommit", "foundVersion"] and
           all(portable(q) for q in patterns.values()),
-          "Test-BuildStamp.ps1 reads version, commit and package version with patterns .NET and Python read alike")
+          "Test-BuildStamp.ps1 reads version and commit with patterns .NET and Python read alike")
     # a checkout has the developer values; an unpacked source archive is
     # stamped already (and is then stamped a second time below, which the
     # script must be able to do as well)
     as_found = "developer" if mm.group(3) == "0" else "stamped"
     build, commit = "4321", "0123456789ab"
     version = "%s.%s.%s" % (major, minor, build)
+    code = "{11111111-2222-3333-4444-555555555555}"
     values = {"{version}": version, "{rc}": "%s,%s,%s,0" % (major, minor, build), "{commit}": commit,
-              "{productcode}": "{11111111-2222-3333-4444-555555555555}",
-              "{packagecode}": "{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}"}
-    check(all(k in "".join(t for _, _, t in edits) for k in values),
-          "every value the script computes is used by an entry")
+              "{productcode}": code}
+    check(all(k in "".join(t for _, _, t in edits) for k in values) and
+          "'{productcode}' = [guid]::NewGuid().ToString('B').ToUpperInvariant()" in script,
+          "every value the script computes is used by an entry; the ProductCode is a new GUID, upper case, in "
+          "braces")
 
     want_h = sorted(['#define WOPI_VERSION_STR  "%s"' % version,
                      "#define WOPI_VERSION_RC   %s,%s,%s,0" % (major, minor, build),
-                     '#define WOPI_BUILD_COMMIT "%s"' % commit])
-    want_v = sorted(['"ProductCode" = "8:{11111111-2222-3333-4444-555555555555}"',
-                     '"PackageCode" = "8:{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}"',
-                     '"ProductVersion" = "8:%s"' % version])
+                     '#define WOPI_BUILD_COMMIT "%s"' % commit,
+                     '#define WOPI_PRODUCT_CODE "%s"' % code])
     stamped_header = None
     # a checkout has LF or CRLF depending on the machine; the script must
     # cope with both and leave them as they are
     for eol in ("\n", "\r\n"):
         label = "CRLF" if eol == "\r\n" else "LF"
         h = header.replace("\r\n", "\n").replace("\n", eol)
-        v = vdproj.replace("\r\n", "\n").replace("\n", eol)
         h2, hc = stamp(h, edits, "src/common/version.h", values)
-        v2, vc = stamp(v, edits, "installer/WopiServerSetup.vdproj", values)
-        check(hc == [1, 1, 1] and vc == [1, 1, 1],
-              "%s: every pattern matches exactly once (version.h %s, setup project %s)" % (label, hc, vc))
-        dh, dv = changed_lines(h, h2), changed_lines(v, v2)
+        check(hc == [1, 1, 1, 1], "%s: every pattern matches exactly once %s" % (label, hc))
+        dh = changed_lines(h, h2)
         check(dh is not None and sorted(y.strip() for _, y in dh) == want_h,
-              "%s: version.h - the three lines changed, nothing else" % label)
-        check(dv is not None and sorted(y.strip() for _, y in dv) == want_v,
-              "%s: setup project - version, ProductCode, PackageCode changed, nothing else" % label)
-        check(h2.count("\r") == h.count("\r") and v2.count("\r") == v.count("\r"),
-              "%s: the line endings are untouched" % label)
-        # the tree as it is, stamped, and with only one of the two files
-        # stamped - which is what a stamp by hand in one file would leave
-        states = [guard_state(patterns, h, v), guard_state(patterns, h2, v2),
-                  guard_state(patterns, h2, v), guard_state(patterns, h, v2)]
-        check(states == [as_found, "stamped", "mismatch", "mismatch"],
-              "%s: the guard tells the tree as it is (%s) from a stamped one and from one whose files disagree %s"
-              % (label, as_found, states))
+              "%s: version.h - the four lines changed, nothing else" % label)
+        check(h2.count("\r") == h.count("\r"), "%s: the line endings are untouched" % label)
+        states = [guard_state(patterns, h), guard_state(patterns, h2)]
+        check(states == [as_found, "stamped"],
+              "%s: the guard tells the tree as it is (%s) from a stamped one %s" % (label, as_found, states))
         if eol == "\n":
             stamped_header = h2
 
@@ -456,8 +453,9 @@ def main():
         with open(os.path.join(tmp, "c.c"), "w") as f:
             f.write('#include <stdio.h>\n#include <wchar.h>\n#include "version.h"\n'
                     "int main(void)\n{\n    static const int rc[] = { WOPI_VERSION_RC };\n"
-                    '    printf("%s|%d.%d.%d.%d|%s|%s|%ls\\n", WOPI_VERSION_STR, rc[0], rc[1], rc[2], rc[3],\n'
-                    "           WOPI_BUILD_COMMIT, WOPI_VERSION_FULL, WOPI_USER_AGENT);\n    return 0;\n}\n")
+                    '    printf("%s|%d.%d.%d.%d|%s|%s|%ls|%s\\n", WOPI_VERSION_STR, rc[0], rc[1], rc[2], rc[3],\n'
+                    "           WOPI_BUILD_COMMIT, WOPI_VERSION_FULL, WOPI_USER_AGENT, WOPI_PRODUCT_CODE);\n"
+                    "    return 0;\n}\n")
         # what a resource script uses - and the C-only part must be gone
         with open(os.path.join(tmp, "rc.c"), "w") as f:
             f.write('#include <stdio.h>\n#include "version.h"\n'
@@ -474,8 +472,8 @@ def main():
             out[name] = (subprocess.run([exe], capture_output=True, text=True).stdout.strip()
                          if p.returncode == 0 else "does not compile: " + p.stderr.strip()[:300])
         dotted = "%s.%s.%s.0" % (major, minor, build)
-        check(out["c"] == "%s|%s|%s|%s (%s)|OpenOfficeOnlineServer/%s" % (version, dotted, commit, version, commit,
-                                                                           version),
+        check(out["c"] == "%s|%s|%s|%s (%s)|OpenOfficeOnlineServer/%s|%s" % (version, dotted, commit, version, commit,
+                                                                              version, code),
               "the stamped version.h compiles and carries the stamped values (%s)" % out["c"])
         check(out["rc"] == "%s|%s|Open Office Online Server" % (version, dotted),
               "with RC_INVOKED it offers the resource scripts their three names only (%s)" % out["rc"])
@@ -495,43 +493,59 @@ def main():
         # an unpacked source archive: stamped is what it is meant to be
         check(one(r'(?m)^#define[ \t]+WOPI_BUILD_COMMIT[ \t]+"([^"]*)"', header) != "dev",
               "this tree is a source archive with numbers of its own (%s)" % own)
-    check(one(r'"ProductVersion" = "8:([^"]*)"', vdproj) == own,
-          "version.h and the setup project name the same version (%s)" % own)
-    check(hbom is False and vbom is True,
-          "version.h has no byte order mark, the setup project has one (as Visual Studio writes it)")
-    # The UpgradeCode is what makes a new package find the installed product.
-    # A different value cuts every installed server off: the new version
-    # would install beside the old one instead of replacing it.
-    check(one(r'"UpgradeCode" = "8:([^"]*)"', vdproj) == "{39EFAFD7-EDA4-4786-84B5-F1ECCEBF4AEC}",
-          "the UpgradeCode is the one all released packages carry")
-    check(one(r'"RemovePreviousVersions" = "11:([A-Z]*)"', vdproj) == "TRUE" and
-          one(r'"DetectNewerInstalledVersion" = "11:([A-Z]*)"', vdproj) == "TRUE",
-          "the setup project removes previous versions and refuses to install over a newer one")
-    # During an upgrade Windows Installer removes the old product after the
-    # new one is in place. If the old product's uninstall action ran then,
-    # "wopisvc uninstall" would take away the service, the URL reservations
-    # and the proof keys the new version has just set up or taken over.
-    actions = re.findall(r'"Condition" = "8:([^"]*)"[^{}]*?"InstallAction" = "3:([0-9])"[^{}]*?'
-                         r'"Arguments" = "8:([^"]*)"', vdproj)
-    by_phase = dict((phase, (cond, args)) for cond, phase, args in actions)
-    check(len(actions) == 4 and by_phase.get("4") == ("NOT UPGRADINGPRODUCTCODE", "uninstall"),
-          "the uninstall action does not run when the product is removed by an upgrade")
-    inst = by_phase.get("1", ("", ""))[1]
-    check(inst.startswith("install ") and by_phase.get("2", ("", ""))[1] == "start",
-          "the install and commit actions run \"wopisvc install\" and \"wopisvc start\"")
-    # An empty field means "keep the setting". A default in the dialog would
-    # be passed on every upgrade and overwrite what the administrator set:
-    # the port field once defaulted to 443.
-    defaults = re.findall(r'"Name" = "8:Edit[1-4]Value"[^{}]*?"Value" = "8:([^"]*)"', vdproj)
-    check(defaults == [""] * 8,
-          "no field of the two configuration dialogs has a default that an upgrade would write back %s" % defaults)
-    # The guard is worth what its call is worth: Visual Studio rewrites the
-    # setup project whenever a property is changed in the IDE. (In the
-    # project file a quote is written \" and a backslash \\.)
-    before = one(r'"PreBuildEvent" = "8:((?:[^"\\]|\\.)*)"', vdproj) or ""
-    before = before.replace('\\"', '"').replace("\\\\", "\\")
-    check(before == 'powershell -NoProfile -ExecutionPolicy Bypass -File "$(ProjectDir)..\\tools\\Test-BuildStamp.ps1"',
-          "the setup project runs Test-BuildStamp.ps1 before it builds (PreBuildEvent)")
+    check(one(r'(?m)^#define[ \t]+WOPI_PRODUCT_CODE[ \t]+"(\{[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}\})"', header)
+          is not None and hbom is False,
+          "version.h carries a ProductCode as the script writes it (upper case, in braces), and has no byte "
+          "order mark")
+    # The package. Its UpgradeCode is what makes a new package find the
+    # installed product. A different value cuts every installed server off:
+    # the new version would install beside the old one instead of replacing
+    # it.
+    W = "{http://schemas.microsoft.com/wix/2006/wi}"
+    wxs = ET.parse(os.path.join(ROOT, "installer", "wix", "Product.wxs")).getroot()
+    product = list(wxs.iter(W + "Product"))
+    check(len(product) == 1 and product[0].get("UpgradeCode") == "{39EFAFD7-EDA4-4786-84B5-F1ECCEBF4AEC}" and
+          product[0].get("Id") == "$(var.WopiProductCode)" and product[0].get("Version") == "$(var.WopiVersion)",
+          "the package has the UpgradeCode all released packages carry, and the version and ProductCode of the build")
+    # MajorUpgrade removes the versions before it and refuses to go back to
+    # an older one. Its default place, after InstallValidate, removes the old
+    # version before the new files are installed: a package of the retired
+    # Visual Studio setup project has other component codes for the same
+    # files, and removed after the new ones were in place it would take them
+    # along (tools/Test-SetupPackage.ps1 prints where the package has it).
+    major = list(wxs.iter(W + "MajorUpgrade"))
+    check(len(major) == 1 and major[0].get("DowngradeErrorMessage") and
+          major[0].get("Schedule") in (None, "afterInstallValidate") and
+          major[0].get("AllowDowngrades") in (None, "no") and major[0].get("AllowSameVersionUpgrades") in (None, "no"),
+          "the package removes previous versions before it installs, and refuses to install over a newer one")
+    # During an upgrade Windows Installer removes the old product. If the
+    # old product's uninstall action ran then, "wopisvc uninstall" would
+    # take away the service, the URL reservations and the proof keys the
+    # new version keeps or has just set up.
+    custom = dict((c.get("Action"), (c.text or "").strip()) for c in wxs.iter(W + "Custom"))
+    check(custom.get("RunUninstall") == 'REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE' and
+          custom.get("SetRunUninstall") == custom.get("RunUninstall") and
+          custom.get("RunInstall") == "NOT REMOVE" and custom.get("SetRunInstall") == "NOT REMOVE",
+          "the uninstall action does not run when the product is removed by an upgrade; the install action runs "
+          "on every installation but a removal")
+    # An empty property means "keep the setting". A value of the package's
+    # own would be passed on every upgrade and overwrite what the
+    # administrator set: the port field of the setup project once started
+    # as 443.
+    valued = sorted(e.get("Id") for e in wxs.iter(W + "Property")
+                    if e.get("Secure") == "yes" and (e.get("Value") is not None or (e.text or "").strip() or len(e)))
+    check(not valued, "no setting of the package has a value of its own that an upgrade would write back%s"
+          % (valued and " - NOT " + ", ".join(valued) or ""))
+    # The guard is worth what its call is worth: the WiX project runs it
+    # when it reads the numbers of the build (check_projects.py, 6d, has
+    # the rest of that target).
+    wixproj = ET.parse(os.path.join(ROOT, "installer", "wix", "WopiServerSetupWix.wixproj")).getroot()
+    NS = "{http://schemas.microsoft.com/developer/msbuild/2003}"
+    numbers = [t for t in wixproj.iter(NS + "Target") if t.get("Name") == "WopiBuildNumbers"]
+    guard_call = [e.get("Command") for t in numbers for e in t.iter(NS + "Exec")]
+    check(guard_call == ['powershell -NoProfile -ExecutionPolicy Bypass -File '
+                         '"$(MSBuildThisFileDirectory)..\\..\\tools\\Test-BuildStamp.ps1"'],
+          "the WiX project runs Test-BuildStamp.ps1 before it builds the package")
     check("exit 1" in guard and "$env:WOPI_DEV_PACKAGE -eq '1'" in guard and
           guard.index("if ($state -eq 'stamped')") < guard.index("$env:WOPI_DEV_PACKAGE") and
           guard.rstrip().endswith("exit 1"),
@@ -573,7 +587,7 @@ def main():
         missing = ps_unassigned(code) if code else []
         if why or missing:
             bad.append("script %d: %s" % (n + 1, why or "not assigned: " + ", ".join("$" + v for v in missing)))
-    check(len(blocks) == 7 and not bad,
+    check(len(blocks) == 6 and not bad,
           "azure-pipelines.yml: the %d inline scripts balance and assign what they read %s" % (len(blocks), bad))
     # every $(Name) is a variable of the file, one the server defines, or one
     # a step sets - a name nobody defines is left in the script as it is,
@@ -618,19 +632,42 @@ def main():
           re.fullmatch(call % (r"\$\(SolutionDir\)", r"\$\(TargetPath\)"), command) is not None,
           "common.props: every program is signed after its post-build step (target WopiSign)")
     # all four C projects take their settings from common.props, and with
-    # them the target
-    projects = sorted(f for f in os.listdir(os.path.join(ROOT, "projects")) if f.endswith(".vcxproj"))
-    check(len(projects) == 4 and
+    # them the target - and so does the project of the language DLLs,
+    # which are signed like the programs (projects/wopiui.vcxproj; the
+    # other two projects, BuildVersion and languages, build nothing
+    # themselves)
+    projects = sorted(f for f in os.listdir(os.path.join(ROOT, "projects"))
+                      if f.endswith(".vcxproj") and f not in ("BuildVersion.vcxproj", "languages.vcxproj"))
+    check(len(projects) == 5 and "wopiui.vcxproj" in projects and
           all('<Import Project="common.props" />' in read(os.path.join(ROOT, "projects", f))[1] for f in projects),
-          "all %d C projects import common.props" % len(projects))
-    # in the setup project a quote is written \" and a backslash \\; the
-    # name of the macro for the package is misspelt by Visual Studio itself
-    # ("Ouput") - with the missing letter added it expands to nothing
-    event = one(r'"PostBuildEvent" = "8:((?:[^"\\]|\\.)*)"', vdproj) or ""
-    event = event.replace('\\"', '"').replace("\\\\", "\\")
-    check(re.fullmatch(call % (r"\$\(ProjectDir\)\.\.\\", r"\$\(BuiltOuputPath\)"), event) is not None and
-          one(r'"RunPostBuildEvent" = "3:([0-9])"', vdproj) == "0",
-          "the setup project signs the package it has built (PostBuildEvent, on a successful build)")
+          "the 4 C projects and the language DLLs' project import common.props, and with it the signing (%d)"
+          % len(projects))
+    # The package is signed before the wizard gets it, and the wizard after
+    # its own build (both after everything is written that the signature
+    # covers). In the project files a quote is written &quot;.
+    copy_target = [t for t in wixproj.iter(NS + "Target") if t.get("Name") == "CopyMsiToWrapper"]
+    msi_steps = [(e.tag[len(NS):], e.get("Command") or e.get("SourceFiles"), e.get("DestinationFiles"))
+                 for t in copy_target for e in t]
+    check(len(copy_target) == 1 and copy_target[0].get("AfterTargets") == "Build" and len(msi_steps) == 2 and
+          msi_steps[0][0] == "Exec" and
+          re.fullmatch(call % (r"\$\(MSBuildThisFileDirectory\)\.\.\\\.\.\\", r"\$\(TargetPath\)"),
+                       msi_steps[0][1] or "") is not None and
+          msi_steps[1] == ("Copy", "$(TargetPath)", "$(MSBuildThisFileDirectory)..\\wrapper\\WopiServerSetup.msi"),
+          "the WiX project signs the package it has built, then copies it to the wizard (target CopyMsiToWrapper)")
+    wrapper = ET.parse(os.path.join(ROOT, "installer", "wrapper", "wopisetup.vcxproj")).getroot()
+    wsign = [t for t in wrapper.iter(NS + "Target") if t.get("Name") == "WopiSign"]
+    wcall = [e.get("Command") or "" for t in wsign for e in t.iter(NS + "Exec")]
+    check(len(wsign) == 1 and wsign[0].get("AfterTargets") == "PostBuildEvent" and len(wcall) == 1 and
+          re.fullmatch(call % (r"\$\(SolutionDir\)", r"\$\(TargetPath\)"), wcall[0]) is not None,
+          "the wizard is signed after its build, the package already in it (target WopiSign)")
+    # the solution's own stamp, and what keeps it from stamping over the
+    # pipeline's numbers
+    check("[switch]$PreBuild" in script and
+          "if ($PreBuild -and $env:WOPI_BUILD_STAMPED -eq '1') {" in script and
+          script.index("if ($PreBuild -and") < script.index("$root = Split-Path") and
+          "##vso[task.setvariable variable=WOPI_BUILD_STAMPED]1" in script,
+          "Set-BuildVersion.ps1 -PreBuild keeps the numbers the pipeline stamped (WOPI_BUILD_STAMPED), which the "
+          "pipeline's own call sets")
     hash_ = one(r"(?m)^\$DefaultThumbprint = '([^']*)'$", sign) or ""
     servers = re.findall(r"'(https?://[^']+)'", one(r"(?m)^\$DefaultTimestampUrls = @\(([^)]*)\)$", sign) or "")
     check(re.fullmatch(r"[0-9A-F]{40}", hash_) is not None and len(servers) >= 1,

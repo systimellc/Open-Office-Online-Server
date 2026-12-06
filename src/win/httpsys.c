@@ -81,32 +81,150 @@ typedef struct pctx {
 /* the $DESCRIPTOR initializer, for the elements of a table */
 #define HDR_ENTRY(lit, id) { { sizeof(lit) - 1, DSC$K_DTYPE_T, DSC$K_CLASS_S, (char *) (lit) }, (id) }
 
-/* exact length and case-blind bytes: the names compared are ASCII
- * constants (see dsc.h on STR$CASE_BLIND_COMPARE) */
+/*
+* Function: same_name
+*
+* Description: exact length and case-blind bytes: the names compared are ASCII
+*              constants (see dsc.h on STR$CASE_BLIND_COMPARE)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       a          dsc$descriptor *  const           IN
+*       b          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if a or b are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int same_name(const struct dsc$descriptor *a, const struct dsc$descriptor *b)
 {
+    DSC_IN(a);
+    DSC_IN(b);
     return a->dsc$w_length == b->dsc$w_length && str$case_blind_compare(a, b) == 0;
 }
 
-/* request headers HTTP.sys parses into KnownHeaders: the ones we read */
+/*
+* Function: known_header
+*
+* Description: The number HTTP.sys gives the request header name in
+*              KnownHeaders; -1 for any other name (it is then among the
+*              unknown headers). Every header HTTP.sys knows is in the table,
+*              not only those the server reads today: HTTP.sys puts a header it
+*              knows into KnownHeaders and nowhere else, so a name missing here
+*              is looked for among the unknown headers, never found, and the
+*              header is silently "not there" - which is what happened to
+*              Accept-Language (every page was English on Windows).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int known_header(const struct dsc$descriptor *name)
 {
+    DSC_IN(name);
+    /* HTTP_HEADER_ID of http.h, the request's numbers: all of them,
+     * HttpHeaderRequestMaximum in number */
     static const struct { struct dsc$descriptor n; int id; } k[] = {
-        HDR_ENTRY("Content-Type", HttpHeaderContentType),
+        HDR_ENTRY("Cache-Control", HttpHeaderCacheControl),
+        HDR_ENTRY("Connection", HttpHeaderConnection),
+        HDR_ENTRY("Date", HttpHeaderDate),
+        HDR_ENTRY("Keep-Alive", HttpHeaderKeepAlive),
+        HDR_ENTRY("Pragma", HttpHeaderPragma),
+        HDR_ENTRY("Trailer", HttpHeaderTrailer),
+        HDR_ENTRY("Transfer-Encoding", HttpHeaderTransferEncoding),
+        HDR_ENTRY("Upgrade", HttpHeaderUpgrade),
+        HDR_ENTRY("Via", HttpHeaderVia),
+        HDR_ENTRY("Warning", HttpHeaderWarning),
+        HDR_ENTRY("Allow", HttpHeaderAllow),
         HDR_ENTRY("Content-Length", HttpHeaderContentLength),
-        HDR_ENTRY("Host", HttpHeaderHost),
-        HDR_ENTRY("User-Agent", HttpHeaderUserAgent),
-        HDR_ENTRY("Referer", HttpHeaderReferer),
+        HDR_ENTRY("Content-Type", HttpHeaderContentType),
+        HDR_ENTRY("Content-Encoding", HttpHeaderContentEncoding),
+        HDR_ENTRY("Content-Language", HttpHeaderContentLanguage),
+        HDR_ENTRY("Content-Location", HttpHeaderContentLocation),
+        HDR_ENTRY("Content-MD5", HttpHeaderContentMd5),
+        HDR_ENTRY("Content-Range", HttpHeaderContentRange),
+        HDR_ENTRY("Expires", HttpHeaderExpires),
+        HDR_ENTRY("Last-Modified", HttpHeaderLastModified),
+        HDR_ENTRY("Accept", HttpHeaderAccept),
+        HDR_ENTRY("Accept-Charset", HttpHeaderAcceptCharset),
+        HDR_ENTRY("Accept-Encoding", HttpHeaderAcceptEncoding),
+        HDR_ENTRY("Accept-Language", HttpHeaderAcceptLanguage),
+        HDR_ENTRY("Authorization", HttpHeaderAuthorization),
         HDR_ENTRY("Cookie", HttpHeaderCookie),
+        HDR_ENTRY("Expect", HttpHeaderExpect),
+        HDR_ENTRY("From", HttpHeaderFrom),
+        HDR_ENTRY("Host", HttpHeaderHost),
+        HDR_ENTRY("If-Match", HttpHeaderIfMatch),
+        HDR_ENTRY("If-Modified-Since", HttpHeaderIfModifiedSince),
+        HDR_ENTRY("If-None-Match", HttpHeaderIfNoneMatch),
+        HDR_ENTRY("If-Range", HttpHeaderIfRange),
+        HDR_ENTRY("If-Unmodified-Since", HttpHeaderIfUnmodifiedSince),
+        HDR_ENTRY("Max-Forwards", HttpHeaderMaxForwards),
+        HDR_ENTRY("Proxy-Authorization", HttpHeaderProxyAuthorization),
+        HDR_ENTRY("Referer", HttpHeaderReferer),
+        HDR_ENTRY("Range", HttpHeaderRange),
+        HDR_ENTRY("TE", HttpHeaderTe),
+        HDR_ENTRY("Translate", HttpHeaderTranslate),
+        HDR_ENTRY("User-Agent", HttpHeaderUserAgent),
     };
+    /* the build fails if a header of http.h has no line here */
+    _Static_assert(sizeof k / sizeof k[0] == HttpHeaderRequestMaximum, "every request header of http.h");
     unsigned i;
     for (i = 0; i < sizeof k / sizeof k[0]; i++)
         if (same_name(name, &k[i].n)) return k[i].id;
     return -1;
 }
 
+/*
+* Function: get_header
+*
+* Description: A request header as a view into HTTP.sys's own buffer - nothing
+*              is copied, the buffer lives as long as the request. HTTP.sys
+*              keeps the headers it knows in a table by number and the rest as
+*              a list of names; both are looked in. A value too long for a
+*              descriptor is "not there".
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       name       dsc$descriptor *  const           IN
+*       view       dsc$descriptor *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int get_header(rq *r, const struct dsc$descriptor *name, struct dsc$descriptor *view)
 {
+    DSC_IN(name);
     HTTP_REQUEST_V1 *q = ((pctx *) r->plat)->req;
     int id = known_header(name);
     USHORT i;
@@ -124,11 +242,36 @@ static int get_header(rq *r, const struct dsc$descriptor *name, struct dsc$descr
     return 0;
 }
 
-/* The nth line of a header that is not one HTTP.sys knows by number: it
- * lists those lines one by one, in the order of the request. (A header it
- * does know has one value there; nth 0 is that one.) */
+/*
+* Function: get_header_at
+*
+* Description: The nth line of a header that is not one HTTP.sys knows by
+*              number: it lists those lines one by one, in the order of the
+*              request. (A header it does know has one value there; nth 0 is
+*              that one.)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       name       dsc$descriptor *  const           IN
+*       nth        unsigned          -               IN
+*       view       dsc$descriptor *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int get_header_at(rq *r, const struct dsc$descriptor *name, unsigned nth, struct dsc$descriptor *view)
 {
+    DSC_IN(name);
     HTTP_REQUEST_V1 *q = ((pctx *) r->plat)->req;
     USHORT i;
     struct dsc$descriptor nm;
@@ -143,20 +286,102 @@ static int get_header_at(rq *r, const struct dsc$descriptor *name, unsigned nth,
     return 0;
 }
 
-/* response headers HTTP.sys knows by number must go into KnownHeaders */
+/*
+* Function: resp_known
+*
+* Description: The number of the response header name in HTTP.sys's
+*              KnownHeaders; -1 for any other name. As for a request
+*              (known_header), every header HTTP.sys knows by number for a
+*              response is in the table: one it knows is sent from there, the
+*              way HTTP.sys expects it, and not as an unknown header with a
+*              known name, which HTTP.sys refuses for some (Cache-Control,
+*              Allow, Location) and might for any.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int resp_known(const struct dsc$descriptor *name)
 {
+    DSC_IN(name);
+    /* HTTP_HEADER_ID of http.h, the response's numbers: the first 20
+     * are those of a request, 20 and on its own - HttpHeaderResponseMaximum
+     * in number. Content-Type and Content-Length are set from the
+     * response's own fields (send_response). */
     static const struct { struct dsc$descriptor n; int id; } k[] = {
         HDR_ENTRY("Cache-Control", HttpHeaderCacheControl),
+        HDR_ENTRY("Connection", HttpHeaderConnection),
+        HDR_ENTRY("Date", HttpHeaderDate),
+        HDR_ENTRY("Keep-Alive", HttpHeaderKeepAlive),
+        HDR_ENTRY("Pragma", HttpHeaderPragma),
+        HDR_ENTRY("Trailer", HttpHeaderTrailer),
+        HDR_ENTRY("Transfer-Encoding", HttpHeaderTransferEncoding),
+        HDR_ENTRY("Upgrade", HttpHeaderUpgrade),
+        HDR_ENTRY("Via", HttpHeaderVia),
+        HDR_ENTRY("Warning", HttpHeaderWarning),
         HDR_ENTRY("Allow", HttpHeaderAllow),
+        HDR_ENTRY("Content-Encoding", HttpHeaderContentEncoding),
+        HDR_ENTRY("Content-Language", HttpHeaderContentLanguage),
+        HDR_ENTRY("Content-Location", HttpHeaderContentLocation),
+        HDR_ENTRY("Content-MD5", HttpHeaderContentMd5),
+        HDR_ENTRY("Content-Range", HttpHeaderContentRange),
+        HDR_ENTRY("Expires", HttpHeaderExpires),
+        HDR_ENTRY("Last-Modified", HttpHeaderLastModified),
+        HDR_ENTRY("Accept-Ranges", HttpHeaderAcceptRanges),
+        HDR_ENTRY("Age", HttpHeaderAge),
+        HDR_ENTRY("ETag", HttpHeaderEtag),
         HDR_ENTRY("Location", HttpHeaderLocation),
+        HDR_ENTRY("Proxy-Authenticate", HttpHeaderProxyAuthenticate),
+        HDR_ENTRY("Retry-After", HttpHeaderRetryAfter),
+        HDR_ENTRY("Server", HttpHeaderServer),
+        HDR_ENTRY("Set-Cookie", HttpHeaderSetCookie),
+        HDR_ENTRY("Vary", HttpHeaderVary),
+        HDR_ENTRY("WWW-Authenticate", HttpHeaderWwwAuthenticate),
     };
+    /* the build fails if a header of http.h has no line here - but the
+     * two the response fields carry */
+    _Static_assert(sizeof k / sizeof k[0] == HttpHeaderResponseMaximum - 2,
+                   "every response header of http.h but the two the response fields carry");
     unsigned i;
     for (i = 0; i < sizeof k / sizeof k[0]; i++)
         if (same_name(name, &k[i].n)) return k[i].id;
     return -1;
 }
 
+/*
+* Function: reason
+*
+* Description: the reason phrases of the statuses this server sends; any other
+*              status would be a mistake of ours and is announced as what it
+*              then is, a 500
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       st         int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static const struct dsc$descriptor *reason(int st)
 {
     static const $DESCRIPTOR(r200, "OK");
@@ -189,10 +414,33 @@ static const struct dsc$descriptor *reason(int st)
     }
 }
 
-/* remote address for the log, without any library formatting; a log
- * text, so STR$ statuses are not checked (see dsc.h) */
+/*
+* Function: addr_text
+*
+* Description: remote address for the log, without any library formatting; a
+*              log text, so STR$ statuses are not checked (see dsc.h)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       sa         SOCKADDR *        const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*               Can give the memory of out back (it is empty then).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void addr_text(struct dsc$descriptor *out, const SOCKADDR *sa)
 {
+    DSC_IN(out);
     static const $DESCRIPTOR(k_unknown, "?");
     static const $DESCRIPTOR(k_dot, ".");
     static const $DESCRIPTOR(k_colon, ":");
@@ -223,12 +471,32 @@ static void addr_text(struct dsc$descriptor *out, const SOCKADDR *sa)
 }
 
 /*
- * With version 2 of the API, HttpSendHttpResponse reads an HTTP_RESPONSE_V2:
- * the V1 fields followed by ResponseInfoCount/pResponseInfo. The V2 struct
- * is therefore what is allocated and zeroed; the V1 part (its first member,
- * same layout) is filled through a V1 pointer, which avoids relying on the
- * anonymous-struct extension the header uses for C.
- */
+* Function: send_response
+*
+* Description: With version 2 of the API, HttpSendHttpResponse reads an
+*              HTTP_RESPONSE_V2: the V1 fields followed by
+*              ResponseInfoCount/pResponseInfo. The V2 struct is therefore what
+*              is allocated and zeroed; the V1 part (its first member, same
+*              layout) is filled through a V1 pointer, which avoids relying on
+*              the anonymous-struct extension the header uses for C.
+*
+* Parameters:
+*
+*       Parameter  Datatype           const/volatile  Input/Output/Both
+*       q          HTTP_REQUEST_V1 *  -               IN/OUT
+*       r          rq *               -               IN/OUT
+*
+* Side effects: Sends on the network (HttpSendHttpResponse).
+*               Through open_plain_file: opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void send_response(HTTP_REQUEST_V1 *q, rq *r)
 {
     HTTP_RESPONSE_V2 full;
@@ -237,7 +505,7 @@ static void send_response(HTTP_REQUEST_V1 *q, rq *r)
     HTTP_DATA_CHUNK chunk;
     $DESCRIPTOR_D(cl);
     HANDLE fh = INVALID_HANDLE_VALUE;
-    uint64_t len = r->out.len;
+    uint64_t len = r->out.d.dsc64$q_length;
     const struct dsc$descriptor *rs = reason(r->status);
     int i, nu = 0;
     ULONG sent = 0, flags = 0;
@@ -291,8 +559,11 @@ static void send_response(HTTP_REQUEST_V1 *q, rq *r)
             chunk.FromFileHandle.FileHandle = fh;
         } else {
             chunk.DataChunkType = HttpDataChunkFromMemory;
-            chunk.FromMemory.pBuffer = r->out.p;
-            chunk.FromMemory.BufferLength = (ULONG) r->out.len;
+            /* HTTP.sys takes the address with its length: both are the
+             * response buffer's descriptor (a buffer holds at most 256 MiB,
+             * buf.h, so the length fits the ULONG) */
+            chunk.FromMemory.pBuffer = r->out.d.dsc64$pq_pointer;
+            chunk.FromMemory.BufferLength = (ULONG) r->out.d.dsc64$q_length;
         }
         resp1->EntityChunkCount = 1;
         resp1->pEntityChunks = &chunk;
@@ -307,6 +578,29 @@ static void send_response(HTTP_REQUEST_V1 *q, rq *r)
     str$free1_dx(&cl);
 }
 
+/*
+* Function: simple_error
+*
+* Description: A status and nothing else, for a request that is turned away
+*              before the core sees it (431, 503): built on the stack, so it
+*              can be sent when nothing can be allocated.
+*
+* Parameters:
+*
+*       Parameter  Datatype         const/volatile  Input/Output/Both
+*       id         HTTP_REQUEST_ID  -               IN
+*       status     USHORT           -               IN
+*
+* Side effects: Sends on the network (HttpSendHttpResponse).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void simple_error(HTTP_REQUEST_ID id, USHORT status)
 {
     HTTP_RESPONSE_V2 full;
@@ -320,11 +614,36 @@ static void simple_error(HTTP_REQUEST_ID id, USHORT status)
                          NULL, 0, NULL, NULL);
 }
 
-/* A receive failed with an error that is neither "a client left" nor "the
- * queue is shut down". The thread goes on - see worker() - and the error
- * is logged, but not every time: an error that comes back at once would
- * otherwise fill the log from every thread. One line per thread for each
- * new error code, and one for every thousandth repetition. */
+/*
+* Function: receive_failed
+*
+* Description: A receive failed with an error that is neither "a client left"
+*              nor "the queue is shut down". The thread goes on - see worker()
+*              - and the error is logged, but not every time: an error that
+*              comes back at once would otherwise fill the log from every
+*              thread. One line per thread for each new error code, and one for
+*              every thousandth repetition.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       thread     unsigned    -               IN
+*       rc         ULONG       -               IN
+*       last       ULONG *     -               IN/OUT
+*       repeats    unsigned *  -               IN/OUT
+*
+* Side effects: Through plat_log: changes g_evsrc, g_logdate and g_logfile;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void receive_failed(unsigned thread, ULONG rc, ULONG *last, unsigned *repeats)
 {
     static const $DESCRIPTOR(m_recv, "HTTP.sys receive failed, request thread ");
@@ -346,6 +665,41 @@ static void receive_failed(unsigned thread, ULONG rc, ULONG *last, unsigned *rep
     str$free1_dx(&line);
 }
 
+/*
+* Function: worker
+*
+* Description: A thread of the request pool (arg: its number). In a zone of its
+*              own ("RQ_<n>") it takes requests from the HTTP.sys queue one
+*              after the other, reads the head and the body (a bigger buffer
+*              when the head does not fit), turns them into an rq with views
+*              into the receive buffer, lets app_handle answer, sends the
+*              response, and resets its zone. It ends only when the queue is
+*              shut down or its handle is gone; an error that returns at once
+*              is not allowed to become a busy loop. Returns 0 when it ends
+*              normally, 1 if it could not start.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       arg        LPVOID    -               IN
+*
+* Side effects: Through app_handle, receive_failed, send_response,
+*               simple_error: changes dsc_nul, g_disc_mtx, g_docs_mtx,
+*               g_edit_busy, g_evicted, g_evsrc, g_gate_mtx, g_logdate and 8
+*               more; writes files, pipes or devices; creates, moves or deletes
+*               files and directories; opens or creates files; starts, ends or
+*               controls processes and jobs; sends on the network; changes
+*               security settings of objects; writes the Event Log; may end the
+*               process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static DWORD WINAPI worker(LPVOID arg)
 {
     static const $DESCRIPTOR(k_zone, "RQ_");
@@ -454,11 +808,12 @@ static DWORD WINAPI worker(LPVOID arg)
         dsc_view(&r->path, raw, (size_t) (qm - raw));
         if (qm < raw + rawlen) dsc_view(&r->query, qm + 1, (size_t) (raw + rawlen - qm - 1));
         else dsc_view(&r->query, NULL, 0);
-        r->body = body;
-        r->body_len = too_big ? 0 : blen;
+        /* the body as a view of the receive buffer; none of it when it was
+         * too big (body_too_big says so) */
+        dsc64_view(&r->body, body, too_big ? 0 : blen);
         r->body_too_big = too_big;
         addr_text(&remote, q->Address.pRemoteAddress);
-        dsc_view(&r->remote, remote.dsc$a_pointer, remote.dsc$w_length);
+        dsc_part(&r->remote, &remote, 0, remote.dsc$w_length);
         pc.req = q;
         r->plat = &pc;
         r->header = get_header;
@@ -481,14 +836,38 @@ static DWORD WINAPI worker(LPVOID arg)
 }
 
 /*
- * host NULL: https://+:443/oo/ - the strong wildcard: every host name, so
- * the SNI binding (not the URL) decides which certificate is used.
- * host given: https://oos.contoso.com:443/ - for the start page at the
- * root, see httpsys_start().
- */
+* Function: add_prefix
+*
+* Description: host NULL: https://+:443/oo/ - the strong wildcard: every host
+*              name, so the SNI binding (not the URL) decides which certificate
+*              is used. host given: https://oos.contoso.com:443/ - for the
+*              start page at the root, see httpsys_start().
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       host       url_t *           const           IN
+*       path       dsc$descriptor *  const           IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path or err
+*               are not a valid descriptor.
+*               Changes the HTTP.sys configuration (HttpAddUrlToUrlGroup).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int add_prefix(const config *c, const url_t *host, const struct dsc$descriptor *path,
                       struct dsc$descriptor *err)
 {
+    DSC_IN(path);
+    DSC_IN(err);
     static const $DESCRIPTOR(k_https, "https://");
     static const $DESCRIPTOR(k_http, "http://");
     static const $DESCRIPTOR(k_strong, "+");
@@ -516,8 +895,45 @@ static int add_prefix(const config *c, const url_t *host, const struct dsc$descr
     return rc == NO_ERROR;
 }
 
+/*
+* Function: httpsys_start
+*
+* Description: Starts HTTP.sys for the configuration c: the server session, the
+*              URL group with the reservations of the server's addresses (and
+*              the start page at "/" for its own names, where no other site
+*              holds it), the request queue with its limits and timeouts, and
+*              the threads of the request pool. 1, or 0 with the reason in err.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
+*               valid descriptor.
+*               Changes g_group, g_init, g_nthreads, g_queue, g_sess and
+*               g_threads.
+*               Starts threads (CreateThread).
+*               Changes the HTTP.sys configuration (HttpCreateRequestQueue,
+*               HttpCreateServerSession, HttpCreateUrlGroup, HttpInitialize,
+*               HttpSetRequestQueueProperty, HttpSetUrlGroupProperty).
+*               Through add_prefix, plat_log: changes g_evsrc, g_logdate and
+*               g_logfile; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; writes
+*               the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int httpsys_start(const config *c, struct dsc$descriptor *err)
 {
+    DSC_IN(err);
     static const $DESCRIPTOR(m_init, "HttpInitialize");
     static const $DESCRIPTOR(m_queue, "cannot create the HTTP.sys request queue");
     static const $DESCRIPTOR(m_bind, "cannot bind the URL group");
@@ -594,23 +1010,49 @@ int httpsys_start(const config *c, struct dsc$descriptor *err)
 }
 
 /*
- * Ends the listener. The order matters: what the threads use - sessions,
- * the configuration, the HTTP client - is freed by the caller afterwards,
- * so every thread has to be gone first. They used to be given 60 seconds
- * each, after which the caller went on and freed under them.
- *
- * Now nothing a thread waits for outlasts a stop: the service's stop
- * event (plat_stopping) ends conversions, replies of edit workers and
- * downloads; shutting the queue down ends the receives; and cancelling the
- * queue's I/O ends the sends that are on their way to clients (HTTP.sys
- * performs every call as overlapped I/O on the queue handle, also those
- * that look synchronous here, so CancelIoEx reaches them). What remains is
- * one step of a call to a WOPI host, a minute at most.
- *
- * limit_ms is therefore generous, and reaching it means something is
- * wrong: 0 is returned with the threads still running, and the caller
- * leaves without freeing anything (the process ends; Windows cleans up).
- */
+* Function: httpsys_stop
+*
+* Description: Ends the listener. The order matters: what the threads use -
+*              sessions, the configuration, the HTTP client - is freed by the
+*              caller afterwards, so every thread has to be gone first. They
+*              used to be given 60 seconds each, after which the caller went on
+*              and freed under them.
+*
+*              Now nothing a thread waits for outlasts a stop: the service's
+*              stop event (plat_stopping) ends conversions, replies of edit
+*              workers and downloads; shutting the queue down ends the
+*              receives; and cancelling the queue's I/O ends the sends that are
+*              on their way to clients (HTTP.sys performs every call as
+*              overlapped I/O on the queue handle, also those that look
+*              synchronous here, so CancelIoEx reaches them). What remains is
+*              one step of a call to a WOPI host, a minute at most.
+*
+*              limit_ms is therefore generous, and reaching it means something
+*              is wrong: 0 is returned with the threads still running, and the
+*              caller leaves without freeing anything (the process ends;
+*              Windows cleans up).
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       tick       void (*)(void)  -               IN
+*       limit_ms   unsigned        -               IN
+*
+* Side effects: Changes g_group, g_init, g_queue, g_sess and g_threads.
+*               Changes the HTTP.sys configuration (HttpCloseRequestQueue,
+*               HttpCloseServerSession, HttpCloseUrlGroup,
+*               HttpShutdownRequestQueue, HttpTerminate).
+*               Calls tick, which the caller passed: what that does is the
+*               caller's.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int httpsys_stop(void (*tick)(void), unsigned limit_ms)
 {
     unsigned i;

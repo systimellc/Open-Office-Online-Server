@@ -46,9 +46,9 @@
 
 enum { FONT_NONE = 0, FONT_TTF, FONT_OTF, FONT_TTC, FONT_LEGACY };
 
-/* the sfnt kind from the first bytes of a font file, or FONT_NONE if the
- * magic is not one of the font signatures */
-int font_sfnt_kind(const unsigned char *head, size_t n);
+/* the sfnt kind from the first bytes of a font file (head: four of them or
+ * more), or FONT_NONE if the magic is not one of the font signatures */
+int font_sfnt_kind(const struct dsc$descriptor *head);
 
 /* 1 if a file of that name is called like a font file: it ends in .ttf,
  * .otf or .ttc, in any mix of upper and lower case, and is more than

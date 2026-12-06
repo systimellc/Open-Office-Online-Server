@@ -194,8 +194,7 @@ static void serve(int fd, unsigned int zone)
             if (k <= 0) break;
             have += (size_t) k;
         }
-        r->body = (const unsigned char *) hend + 4;
-        r->body_len = have < want ? have : want;
+        dsc64_view(&r->body, hend + 4, have < want ? have : want);
     }
     sp1 = strchr(buf, ' ');
     sp2 = sp1 ? strchr(sp1 + 1, ' ') : NULL;
@@ -220,7 +219,7 @@ static void serve(int fd, unsigned int zone)
         char head[8192];
         size_t n = 0;
         int i;
-        uint64_t blen = (r->file).dsc$w_length ? r->file_size : r->out.len;
+        uint64_t blen = (r->file).dsc$w_length ? r->file_size : r->out.d.dsc64$q_length;
         n += (size_t) snprintf(head + n, sizeof head - n, "HTTP/1.1 %d X\r\nContent-Type: %.*s\r\nContent-Length: %llu\r\nConnection: close\r\n",
                                r->status, (int) (r->ctype).dsc$w_length, (r->ctype).dsc$a_pointer, (unsigned long long) blen);
         for (i = 0; i < r->nh; i++)
@@ -241,7 +240,7 @@ static void serve(int fd, unsigned int zone)
                     close(f);
                 }
             } else {
-                send_all(fd, r->out.p, r->out.len);
+                send_all(fd, r->out.d.dsc64$pq_pointer, (size_t) r->out.d.dsc64$q_length);
             }
         }
     }
@@ -348,6 +347,7 @@ int main(void)
     c.sandbox_sids = (int) env_u("WOPI_SANDBOX_SIDS", 1);
     c.editing = (int) env_u("WOPI_EDITING", 0);
     c.broadcast = (int) env_u("WOPI_BROADCAST", 0);
+    c.onenote = (int) env_u("WOPI_ONENOTE", 0);
     /* off unless a test asks: the tests of the PDF view expect a PDF */
     c.reading_docs = (unsigned) env_u("WOPI_READING", 0);
     c.edit_timeout_s = (unsigned) env_u("WOPI_EDIT_TIMEOUT_S", 60);

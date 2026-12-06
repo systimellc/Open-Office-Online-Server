@@ -20,7 +20,7 @@
 # it will do on an upgrade, and checks it against what the build meant to
 # produce
 #
-# Run by the build pipeline after the setup project has been built:
+# Run by the build pipeline after the package (installer\wix) has been built:
 #
 #   -Path               the .msi
 #   -ExpectVersion      the version Set-BuildVersion.ps1 stamped
@@ -28,28 +28,31 @@
 #
 # Whether a package replaces an installed version is decided by a few values
 # inside it (src\common\version.h). Two of them come from the stamping step
-# and are compared here; the others are written by Visual Studio when it
-# builds the setup project, cannot be set in the project, and are printed
-# so that they can be read in the build log instead of with Orca:
+# and are compared here; the others are written by the WiX toolset from
+# MajorUpgrade (installer\wix\Product.wxs) and are printed so that they can
+# be read in the build log instead of with Orca:
 #
 #   - the Upgrade table: which installed versions the package looks for.
-#     Visual Studio 2005 wrote a lower limit of 1.0.0 there, and packages
-#     with versions below 1.0.0 then installed beside each other instead of
-#     replacing each other. Visual Studio 2008 is reported to have ended
-#     that; what the Visual Studio of this build machine writes is what
-#     counts. This product is at 0.x, so the limit is checked.
-#   - the position of RemoveExistingProducts: after the new files are
-#     installed (6550, between InstallExecute and InstallFinalize) is what
-#     README.md describes under "Upgrading".
+#     A lower limit there leaves the versions below it installed beside the
+#     new one (Visual Studio 2005 wrote 1.0.0 there for its setup
+#     projects). This product is at 0.x, so the limit is checked.
+#   - the position of RemoveExistingProducts. WiX puts it after
+#     InstallValidate: the old version is removed before the new files are
+#     installed - its uninstall action skipped (README, "Upgrading"). That
+#     order is also what lets a package of this project replace one of the
+#     retired Visual Studio setup project, whose components have other
+#     codes for the same files: removed after the new files were in place,
+#     the old components would take those files with them.
 #
-# The files of the package are listed too, and each must be one of the five
-# this product consists of. Visual Studio adds to a setup project what it
-# finds the programs to depend on, and that has included DLLs of Windows
-# taken from the build machine (bcrypt, ncrypt, crypt32, winhttp, httpapi):
+# The files of the package are listed too, and each must be one of the four
+# this product consists of, or one of its language DLLs (wopiui.dll, once
+# for each language of projects\languages.props). A setup tool that adds what it finds the
+# programs to depend on once put DLLs of Windows into the package, taken
+# from the build machine (bcrypt, ncrypt, crypt32, winhttp, httpapi):
 # installed next to the programs they are found before Windows' own, and no
-# update of Windows ever reaches them. The setup project excludes them by
-# name, test\check_projects.py checks the project - and this is the look at
-# what Visual Studio actually put into the package.
+# update of Windows ever reaches them. Product.wxs names its files one by
+# one, test\check_projects.py checks it - and this is the look at what the
+# package actually contains.
 #
 # A package that does not carry the expected version or ProductCode, or that
 # installs a file which is not the product's, ends the script with an
@@ -153,10 +156,21 @@ Write-Host ('  Sequence: InstallExecute ' + $sequence['InstallExecute'] + ', Rem
             $sequence['RemoveExistingProducts'] + ', InstallFinalize ' + $sequence['InstallFinalize'])
 
 # The files, and those among them that are not this product. Its files are
-# the two programs, the icon and the banner the setup project shows, and the
-# licence; it has no DLL of its own. (installer\WopiServerSetup.vdproj: the
-# two project outputs and the entries under "File" that are not excluded.)
-$own = @('wopisvc.exe', 'lokworker.exe', 'systime.ico', 'banner.bmp', 'COPYING.LESSER.txt')
+# the two programs, the icon and the licence (installer\wix\Product.wxs,
+# the components of MainFeature), and a language DLL for each language that
+# has a catalog: lang\<tag>\wopiui.dll, texts without code (Languages.wxs).
+# How many languages there are is in projects\languages.props, which
+# tools\mk_lang.py writes; the File table holds names without folders, so
+# the DLLs are counted, not told apart.
+$own = @('wopisvc.exe', 'lokworker.exe', 'systime.ico', 'COPYING.LESSER.txt')
+$languageProps = Join-Path $PSScriptRoot '..\projects\languages.props'
+$languages = 0
+if (Test-Path -LiteralPath $languageProps) {
+    $languages = @(([xml](Get-Content -LiteralPath $languageProps -Raw)).Project.ItemGroup.WopiLanguage).Count
+} else {
+    Write-Problem ('Test-SetupPackage: ' + $languageProps + ' is missing: the language DLLs are not counted')
+}
+$dlls = 0
 $foreign = @()
 Write-Host '  Files (name, version, bytes):'
 foreach ($row in $files) {
@@ -167,7 +181,8 @@ foreach ($row in $files) {
     if ($bar -ge 0) { $name = $name.Substring($bar + 1) }
     Write-Host ('    ' + $name + '  ' + $row[1] + '  ' + $row[2])
     # -notcontains compares without regard to case, as Windows does with names
-    if ($own -notcontains $name) { $foreign += $name }
+    if ($name -eq 'wopiui.dll') { $dlls++ }
+    elseif ($own -notcontains $name) { $foreign += $name }
 }
 
 # --- what the package must carry
@@ -180,14 +195,19 @@ if ($ExpectProductCode -ne '' -and $code -ne $ExpectProductCode) {
 }
 if ($foreign.Count -gt 0) {
     throw ('Test-SetupPackage: the package installs files that are not part of this product: ' +
-           ($foreign -join ', ') + '. If they are DLLs of Windows, Visual Studio found them as dependencies of the ' +
-           'programs: exclude them in the setup project (Detected Dependencies, Exclude), as the others are')
+           ($foreign -join ', ') + '. installer\wix\Product.wxs names the files of the package; DLLs of ' +
+           'Windows are not among them')
 }
-if ($files.Count -ne $own.Count) {
-    Write-Problem ('Test-SetupPackage: the package has ' + $files.Count + ' files, the product has ' + $own.Count)
+if ($dlls -ne $languages) {
+    throw ('Test-SetupPackage: the package has ' + $dlls + ' language DLLs, projects\languages.props names ' +
+           $languages + ' languages')
+}
+if ($files.Count -ne $own.Count + $languages) {
+    Write-Problem ('Test-SetupPackage: the package has ' + $files.Count + ' files, the product has ' +
+                   ($own.Count + $languages))
 }
 
-# --- what Visual Studio wrote
+# --- what the WiX toolset wrote
 # The value 2 in Attributes (msidbUpgradeAttributesOnlyDetect): the row only
 # reports a product - that is the "a newer version is installed" row. A row
 # without it names the versions this package removes.

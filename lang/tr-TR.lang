@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Turkish (Turkiye) - Türkçe (Türkiye)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = Hatalı istek
+page.not_found.title = Bulunamadı
+page.method.title = Yönteme izin verilmiyor
+page.method.text = Bu yöntem desteklenmiyor.
+page.busy.title = Sunucu meşgul
+page.busy.text = Çok fazla belge açık. Lütfen daha sonra yeniden deneyin.
+page.nothing.text = Bu adreste hiçbir şey yok.
+page.ref.html = Yönetici için başvuru: <code>{1}</code>
+page.wait.title = Bir dakika
+page.wait.text = Sunucu şu anda başka belgeleri hazırlıyor. Bu sayfa birkaç saniye içinde kendiliğinden yeniden deneyecek.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = Salt okunur: {1}
+bar.edit = Tarayıcıda düzenle
+bar.edit.tip = Bu belgeyi düzenlemek için aç
+bar.close = Kapat
+bar.print = Yazdır
+bar.print.tip = Belgeyi yazdırmak veya kaydetmek için PDF dosyası olarak aç
+bar.save = Kaydet
+bar.save.tip = Kaydet (Ctrl+S)
+bar.preparing = Belge hazırlanıyor…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = bu sunucuda düzenleme etkin değil
+bar.noedit.type = bu sunucu bu dosya türünü düzenlemiyor
+bar.noedit.write = belge kitaplığı bu dosyayı değiştirmenize izin vermiyor
+bar.noedit.readonly = belge kitaplığı dosyanın salt okunur olduğunu bildiriyor
+bar.noedit.web = belge kitaplığı tarayıcıda düzenlenmesine izin vermiyor
+bar.noedit.locks = belge kitaplığı bunun için kilit sunmuyor
+bar.noedit.update = belge kitaplığı kaydedilmesini kabul etmiyor
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = Bu adres, erişim belirtecini içeren bir form POST isteğiyle bir WOPI ana bilgisayarı tarafından açılır.
+wopi.large.title = İstek çok büyük
+wopi.large.text = İstek gövdesi çok büyük.
+wopi.form.title = Desteklenmeyen istek
+wopi.form.text = İstek bir HTML form POST isteği olmalıdır.
+wopi.src_bad = WOPISrc hatalı biçimlendirilmiş veya iki kez verilmiş.
+wopi.src_missing = WOPISrc eksik.
+wopi.token_missing = Erişim belirteci eksik.
+wopi.ttl_bad = access_token_ttl hatalı biçimlendirilmiş.
+wopi.expired.title = Erişimin süresi doldu
+wopi.expired.text = Erişim belirtecinin süresi doldu. Sayfayı belge kitaplığınızda yeniden yükleyin.
+wopi.src_invalid = WOPISrc geçerli bir adres değil.
+wopi.host.title = Ana bilgisayara izin verilmiyor
+wopi.host.text = Bu sunucu bu ana bilgisayar için belge sunmuyor.
+wopi.denied.title = Erişim reddedildi
+wopi.denied.text = Belge kitaplığı bu belgeye erişimi reddetti.
+wopi.gone.text = Belge artık mevcut değil.
+wopi.unavailable.title = Belge kitaplığı kullanılamıyor
+wopi.unavailable.text = Belge kitaplığına ulaşılamadı.
+wopi.host_error.title = Belge kitaplığı hatası
+wopi.host_status.text = Belge kitaplığı bir hatayla yanıt verdi (HTTP {1}).
+wopi.host_answer.text = Belge kitaplığı, bu sunucunun kullanamayacağı bir yanıt gönderdi.
+wopi.type.title = Desteklenmeyen dosya türü
+wopi.type.text = Bu dosya türü görüntülenemiyor.
+wopi.restricted.title = Kısıtlı belge
+wopi.restricted.text = Belge kitaplığı bu belgenin yazdırılmasına, kopyalanmasına veya indirilmesine izin vermiyor; bu görüntüleyici bunu uygulayamaz.
+wopi.too_big.title = Belge çok büyük
+wopi.too_big.text = Belge, bu sunucunun kabul ettiğinden daha büyük.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote etkin değil
+onenote.off.text = Bu sunucu OneNote not defterlerini göstermiyor (EnableOneNote değeri 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Web tarayıcısında Office belgeleri
+start.off.lead = Bu sunucu SharePoint Server, Exchange Server ve Skype Kurumsal Server için Word, Excel ve PowerPoint belgelerini gösterir.
+start.off.note = Belgeleri adresleriyle açma bu sunucuda kapalı.
+start.heading = Belgeleri bir web tarayıcısında açın
+start.lead = Herhangi bir web tarayıcısında bir Word, Excel veya PowerPoint belgesini gösteren bir bağlantı oluşturun. Okumak için hiçbir şey yüklemek gerekmez.
+start.address.label = Belgenin adresi (http, https veya \\sunucu\paylaşım\dosya)
+start.create = Bağlantı oluştur
+start.result.link.heading = Belgeyi bir tarayıcıda açın
+start.result.link.label = Bağlantı
+start.result.test = Bu bağlantıyı test et
+start.result.code.heading = Belgeyi bir web sayfasına ekleyin
+start.result.code.label = Ekleme kodu
+start.copy = Panoya kopyala
+start.manual.heading = Bağlantıları kendiniz yazma
+start.manual.intro.html = Belgenin URL ile kodlanmış adresini <code>src</code> parametresine yerleştirin. <code>{1}</code> konumundaki bir belge için:
+start.types.heading = Dosya türleri
+start.note = Bir belge, bu sunucunun yöneticisinin izin verdiği bir konumdan, oturum açmadan okunabilir olmalıdır.
+start.footer.rendered = belgeler LibreOffice ile işlenir
+start.footer.discovery = WOPI bulma
+js.copied = Kopyalandı
+viewer.off = Belgeleri adresleriyle açma bu sunucuda kapalı.
+viewer.scheme = Bu sunucu belgeleri yalnızca https adreslerinden açar.
+viewer.host = Bu sunucu bu konumdan belge açmaz.
+viewer.type = Bu dosya türü görüntülenemiyor. Word, Excel, PowerPoint, OpenDocument ve PDF dosyaları görüntülenebilir.
+viewer.syntax = Bu kullanılabilir bir adres değil. Bir belgenin http veya https adresini ya da \\sunucu\paylaşım\klasör\rapor.docx gibi bir dosya paylaşımı yolunu girin.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = Bu, {1} tarafından gösterilen eklenmiş bir belgedir.
+viewer.unavailable.title = Kullanılamıyor
+viewer.src_bad = Adres (src) hatalı biçimlendirilmiş veya iki kez verilmiş.
+viewer.src_missing = Belgenin adresi (src) eksik.
+viewer.location.title = Konuma izin verilmiyor
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = Belge, belge kitaplığından yüklenemedi.
+doc.fetch.notfound = Belge adresinde bulunamadı.
+doc.fetch.denied = Bu sunucunun belgeyi okuma izni yok. Adresleriyle açılan belgeler oturum açmadan okunabilir olmalıdır.
+doc.fetch.toobig = Belge, bu sunucunun kabul ettiğinden daha büyük.
+doc.fetch.redirect = Adres başka bir konuma yönlendiriyor. Belgenin son adresini kullanın.
+doc.fetch.failed = Belge, adresinden yüklenemedi.
+one.prepare = Not defteri hazırlanamadı.
+one.list = Belge kitaplığı not defterinin bölümlerini listeleyemedi.
+one.none = Bu not defterinde gösterilebilecek bölüm yok.
+one.failed = Bu not defterinin hiçbir bölümü gösterilemedi.
+one.section_bad = Bu bölüm gösterilemedi.
+one.sections_more = Gösterilmeyen bölümler: {1} (bir not defteri en fazla 64 gösterir).
+one.untitled = Başlıksız sayfa
+one.ink = Bu sayfada burada gösterilmeyen mürekkep var.
+one.empty = Bu bölümde sayfa yok.
+one.more = Gösterilmeyen sayfalar: {1} (bir bölüm en fazla 2000 gösterir).
+doc.prepare = Belge hazırlanamadı.
+doc.notpdf = Dosya bir PDF belgesi değil.
+doc.magic = Dosyanın içeriği türüyle eşleşmiyor.
+doc.timeout = Belgenin hazırlanması çok uzun sürdü.
+doc.failed = Belge görüntülenemedi. Hasarlı veya parola korumalı olabilir.
+doc.ended.title = Oturum sona erdi
+doc.ended.text = Bu görünümün süresi doldu. Sayfayı belge kitaplığınızda yeniden yükleyin.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = Kaydedilmemiş değişiklikler
+js.saved_all = Tüm değişiklikler kaydedildi
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = {1} sn önce
+js.ago_minutes = {1} dk önce
+js.read_expired = Bu görünümün süresi doldu. Belgeyi okumak için sayfayı belge kitaplığınızda yeniden yükleyin.
+js.session_ended = Bu düzenleme oturumu sona erdi: süresi doldu veya kapatıldı.
+js.maybe_unsaved = Son değişiklikler kaydedilmemiş olabilir.
+js.close_reopen = Devam etmek için bu pencereyi kapatıp belgeyi yeniden açın.
+js.stopped_host = Düzenleme durdu: belge, kitaplığında başka biri tarafından değiştirildi veya kilitlendi.
+js.stopped_failed = Sunucudaki belge düzenleyicisi başarısız olduğu için düzenleme durdu.
+js.lost_all = Belge açıldığından beri yapılan değişiklikler kaydedilmedi.
+js.lost_since = Son kaydetmeden ({1}) sonra yapılan değişiklikler kayboldu.
+js.saved = Kaydedildi
+js.not_saved = Kaydedilmedi
+js.not_saved_why = Kaydedilmedi: {1}
+js.unsaved_write = belge kendi biçiminde yazılamadı
+js.unsaved_conflict = başka biri belgeyi kitaplığında kilitledi
+js.unsaved_size = belge, kitaplığı için çok büyük
+js.unsaved_denied = kitaplık artık sizden değişiklik kabul etmiyor - oturumunuzun süresi dolmuş olabilir
+js.unsaved_host = belge kitaplığı yanıt vermedi
+js.saving = Kaydediliyor…
+js.paste_cut = Metin çok uzundu: başlangıcı yapıştırıldı
+js.press_cut = Kesmek için {1} tuşlarına basın
+js.press_cut_again = Kesmek için {1} tuşlarına yeniden basın
+js.press_copy = Kopyalamak için {1} tuşlarına basın
+js.press_copy_again = Kopyalamak için {1} tuşlarına yeniden basın
+js.press_paste = Yapıştırmak için {1} tuşlarına basın
+js.no_highlight = Vurgu yok
+js.no_fill = Dolgu yok
+js.automatic = Otomatik
+js.color = Renk {1}
+js.fx_too_long = İçerik formül çubuğu için çok uzun
+js.fx_cell_only = Bu içerik yalnızca hücrede değiştirilebilir
+js.name_box = B7 gibi bir hücre veya A1:C4 gibi bir aralık yazın
+js.merge_content = Hücreler yalnızca ilki dışında hiçbir hücrede içerik olmadığında birleştirilir
+js.sheet_not_added = Sayfa eklenemedi - çalışma kitabı korumalı mı?
+js.sheet_name = Sayfanın adı
+js.sheet_name_rule = Bir sayfa adı 1 ile 31 karakter arasındadır, [ ] : * ? / \ karakterlerinden hiçbirini içermez ve başında veya sonunda kesme işareti olmaz
+js.sheet_delete_ask = "{1}" sayfası ve üzerindeki her şey silinsin mi? Geri Al onu geri getirir.
+js.delete = Sil
+js.cancel = İptal
+js.sheet_insert = Sayfa ekle
+js.rename = Yeniden adlandır
+js.page_of = Sayfa {1} / {2}
+js.open_locked = Belge başka biri tarafından başka bir uygulamada düzenleniyor. O kişi kapattığında burada düzenlenebilir.
+js.open_here = Belge zaten tarayıcıda düzenleniyor ve başka bir yerden açılmış: kitaplığının başka bir adresi üzerinden veya başka bir sunucuda. Birlikte çalışmak için diğerleriyle aynı şekilde açın.
+js.open_refused = Belge kitaplığı belgenin düzenleme için kilitlenmesine izin vermedi.
+js.open_full = Şu anda sunucuda düzenleme için çok fazla belge açık. Lütfen daha sonra yeniden deneyin.
+js.open_farm = Belge, grubun başka bir sunucusunda düzenleme için açık.
+js.open_sheets = Bu çalışma kitabında tarayıcıda düzenlenebilecekten daha fazla sayfa var (256). Görüntülemek için bu pencereyi kapatın veya Excel'de düzenleyin.
+js.open_kind = Dosya, adının söylediği şey değil ve tarayıcıda düzenlenemez.
+js.open_draw = Bu sunucu şu anda tarayıcı düzenleyicisinde çalışma kitaplarını gösteremiyor. Çalışma kitabını görüntülemek için bu pencereyi kapatın. Sunucunun günlüğü yöneticiye nedenini bildirir.
+js.open_failed = Belge düzenleme için açılamadı.
+js.show_ended = Sunu artık burada gösterilmiyor: bu görünümün süresi doldu veya kapatıldı. Toplantıdan yeniden açın.
+js.show_expired = Bu görünümün süresi doldu. Sunuyu görmek için sayfayı belge kitaplığınızda yeniden yükleyin.
+js.following = Sunucu kişi izleniyor
+js.presentation = Sunu
+js.slide_n = Slayt {1}
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = Komutlar
+ed.save_ctrl_s = Kaydet (Ctrl+S)
+ed.undo = Geri Al
+ed.undo_ctrl_z = Geri Al (Ctrl+Z)
+ed.redo_ctrl_y = Yinele (Ctrl+Y)
+ed.redo = Yinele
+ed.clipboard = Pano
+ed.paste_ctrl_v = Yapıştır (Ctrl+V)
+ed.paste = Yapıştır
+ed.cut_ctrl_x = Kes (Ctrl+X)
+ed.cut = Kes
+ed.copy_ctrl_c = Kopyala (Ctrl+C)
+ed.copy = Kopyala
+ed.font = Yazı tipi
+ed.font_size = Yazı tipi boyutu
+ed.bold_ctrl_b = Kalın (Ctrl+B)
+ed.bold = Kalın
+ed.italic_ctrl_i = İtalik (Ctrl+I)
+ed.italic = İtalik
+ed.underline_ctrl_u = Altı çizili (Ctrl+U)
+ed.underline = Altı çizili
+ed.strikethrough = Üstü çizili
+ed.subscript = Alt simge
+ed.superscript = Üst simge
+ed.font_color = Yazı tipi rengi
+ed.more_font_colors = Diğer yazı tipi renkleri
+ed.highlight = Vurgu
+ed.more_highlight_colors = Diğer vurgu renkleri
+ed.clear_formatting = Biçimlendirmeyi temizle
+ed.paragraph = Paragraf
+ed.bullets = Madde işaretleri
+ed.numbering = Numaralandırma
+ed.decrease_indent = Girintiyi azalt
+ed.increase_indent = Girintiyi artır
+ed.align_left = Sola hizala
+ed.center = Ortala
+ed.align_right = Sağa hizala
+ed.justify = İki yana yasla
+ed.styles = Stiller
+ed.paragraph_style = Paragraf stili
+ed.show_all_commands = Tüm komutları göster
+ed.zoom = Yakınlaştırma
+ed.zoom_out = Uzaklaştır
+ed.zoom_in = Yakınlaştır
+ed.zoom_100_doc = Belgeyi %100 göster
+ed.page_width_tip = Sayfa genişliğini pencereye sığdır
+ed.document_text = Belge metni
+ed.zoom_toggle_tip = Pencere genişliği ile %100 arasında geçiş yap
+ed.file = Dosya
+ed.home = Giriş
+ed.view = Görünüm
+ed.save = Kaydet
+ed.page_width = Sayfa genişliği
+ed.opening_the_document = Belge açılıyor…
+ed.fill_color = Dolgu rengi
+ed.more_fill_colors = Diğer dolgu renkleri
+ed.alignment = Hizalama
+ed.top_align = Üste hizala
+ed.middle_align = Ortaya hizala
+ed.bottom_align = Alta hizala
+ed.wrap_text = Metni kaydır
+ed.merge_and_center = Birleştir ve ortala
+ed.number = Sayı
+ed.general_number_format = Genel sayı biçimi
+ed.currency = Para birimi
+ed.percentage = Yüzde
+ed.date = Tarih
+ed.increase_decimals = Ondalık ekle
+ed.decrease_decimals = Ondalık azalt
+ed.cells = Hücreler
+ed.insert_rows_above = Üste satır ekle
+ed.insert_columns_to_the_left = Sola sütun ekle
+ed.delete_rows = Satırları sil
+ed.delete_columns = Sütunları sil
+ed.editing = Düzenleme
+ed.autosum = Otomatik Toplam
+ed.sort_a_to_z = A'dan Z'ye sırala
+ed.sort_z_to_a = Z'den A'ya sırala
+ed.zoom_100_sheet = Sayfayı %100 göster
+ed.name_box = Ad kutusu: hücre veya gidilecek bir hücre
+ed.name_box_tip = Hücre - B7 gibi bir hücre yazın ve oraya gitmek için Enter tuşuna basın
+ed.formula_bar = Formül çubuğu: hücrenin içeriği
+ed.formula_bar_tip = Hücrenin içeriği - değiştirip Enter tuşuna basın
+ed.select_all_cells = Tüm hücreleri seç
+ed.cell_content = Hücre içeriği
+ed.sheets = Sayfalar
+ed.new_sheet = Yeni sayfa
+ed.opening_the_workbook = Çalışma kitabı açılıyor…
+ed.print_doc_tip = Belgeyi yazdırmak veya kaydetmek için PDF dosyası olarak aç (Ctrl+P)
+ed.copy_text_tip = Seçili metni kopyala (Ctrl+C)
+ed.select_all_text_tip = Tüm metni seç (Ctrl+A)
+ed.print = Yazdır
+ed.document = Belge
+ed.select_all = Tümünü seç
+ed.print_book_tip = Çalışma kitabını yazdırmak veya kaydetmek için PDF dosyası olarak aç (Ctrl+P)
+ed.copy_cells_tip = Seçili hücreleri kopyala (Ctrl+C)
+ed.select_all_cells_tip = Tüm hücreleri seç (Ctrl+A)
+ed.cell_content_read = Hücrenin içeriği
+ed.sheet = Sayfa
+ed.slides = Slaytlar
+ed.slide = Slayt
+ed.previous_slide_tip = Önceki slayt (Sol ok, Page Up)
+ed.previous_slide = Önceki slayt
+ed.next_slide_tip = Sonraki slayt (Sağ ok, Page Down, Ara çubuğu)
+ed.next_slide = Sonraki slayt
+ed.slide_show_tip = Slaytları bundan başlayarak tam ekranda göster (Shift+F5). Esc slayt gösterisini sonlandırır.
+ed.opening_the_presentation = Sunu açılıyor…
+ed.slide_show = Slayt gösterisi

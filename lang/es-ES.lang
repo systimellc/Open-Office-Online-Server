@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Spanish (Spain) - español (España)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = Solicitud incorrecta
+page.not_found.title = No encontrado
+page.method.title = Método no permitido
+page.method.text = Este método no se admite.
+page.busy.title = Servidor ocupado
+page.busy.text = Hay demasiados documentos abiertos. Vuelva a intentarlo más tarde.
+page.nothing.text = No hay nada en esta dirección.
+page.ref.html = Referencia para el administrador: <code>{1}</code>
+page.wait.title = Un momento
+page.wait.text = El servidor está preparando otros documentos en este momento. Esta página lo volverá a intentar por sí sola en unos segundos.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = Solo lectura: {1}
+bar.edit = Editar en el explorador
+bar.edit.tip = Abrir este documento para editarlo
+bar.close = Cerrar
+bar.print = Imprimir
+bar.print.tip = Abrir el documento como archivo PDF, para imprimirlo o guardarlo
+bar.save = Guardar
+bar.save.tip = Guardar (Ctrl+S)
+bar.preparing = Preparando el documento…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = la edición no está habilitada en este servidor
+bar.noedit.type = este servidor no edita este tipo de archivo
+bar.noedit.write = la biblioteca de documentos no le permite cambiar este archivo
+bar.noedit.readonly = la biblioteca de documentos indica que el archivo es de solo lectura
+bar.noedit.web = la biblioteca de documentos no permite editarlo en el explorador
+bar.noedit.locks = la biblioteca de documentos no ofrece bloqueos para él
+bar.noedit.update = la biblioteca de documentos no acepta que se guarde
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = Esta dirección la abre un host WOPI con un formulario POST que contiene el token de acceso.
+wopi.large.title = Solicitud demasiado grande
+wopi.large.text = El cuerpo de la solicitud es demasiado grande.
+wopi.form.title = Solicitud no admitida
+wopi.form.text = La solicitud debe ser un formulario HTML enviado con POST.
+wopi.src_bad = WOPISrc tiene un formato incorrecto o se ha indicado dos veces.
+wopi.src_missing = Falta WOPISrc.
+wopi.token_missing = Falta el token de acceso.
+wopi.ttl_bad = access_token_ttl tiene un formato incorrecto.
+wopi.expired.title = Acceso caducado
+wopi.expired.text = El token de acceso ha caducado. Vuelva a cargar la página en su biblioteca de documentos.
+wopi.src_invalid = WOPISrc no es una dirección válida.
+wopi.host.title = Host no permitido
+wopi.host.text = Este servidor no proporciona documentos para este host.
+wopi.denied.title = Acceso denegado
+wopi.denied.text = La biblioteca de documentos ha denegado el acceso a este documento.
+wopi.gone.text = El documento ya no existe.
+wopi.unavailable.title = Biblioteca de documentos no disponible
+wopi.unavailable.text = No se ha podido conectar con la biblioteca de documentos.
+wopi.host_error.title = Error de la biblioteca de documentos
+wopi.host_status.text = La biblioteca de documentos ha respondido con un error (HTTP {1}).
+wopi.host_answer.text = La biblioteca de documentos ha enviado una respuesta que este servidor no puede usar.
+wopi.type.title = Tipo de archivo no admitido
+wopi.type.text = Este tipo de archivo no se puede mostrar.
+wopi.restricted.title = Documento restringido
+wopi.restricted.text = La biblioteca de documentos no permite imprimir, copiar ni descargar este documento; este visor no puede garantizarlo.
+wopi.too_big.title = Documento demasiado grande
+wopi.too_big.text = El documento es más grande de lo que acepta este servidor.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote no está habilitado
+onenote.off.text = Este servidor no muestra blocs de notas de OneNote (EnableOneNote es 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Documentos de Office en el explorador web
+start.off.lead = Este servidor muestra documentos de Word, Excel y PowerPoint para SharePoint Server, Exchange Server y Skype Empresarial Server.
+start.off.note = La apertura de documentos por su dirección está desactivada en este servidor.
+start.heading = Abrir documentos en un explorador web
+start.lead = Cree un vínculo que muestre un documento de Word, Excel o PowerPoint en cualquier explorador web. No es necesario instalar nada para leerlo.
+start.address.label = Dirección del documento (http, https o \\servidor\recurso\archivo)
+start.create = Crear vínculo
+start.result.link.heading = Abrir el documento en un explorador
+start.result.link.label = Vínculo
+start.result.test = Probar este vínculo
+start.result.code.heading = Insertar el documento en una página web
+start.result.code.label = Código para insertar
+start.copy = Copiar al Portapapeles
+start.manual.heading = Escribir los vínculos usted mismo
+start.manual.intro.html = Ponga la dirección del documento, codificada para URL, en el parámetro <code>src</code>. Para un documento en <code>{1}</code>:
+start.types.heading = Tipos de archivo
+start.note = Un documento debe poder leerse sin iniciar sesión, desde una ubicación que el administrador de este servidor haya permitido.
+start.footer.rendered = los documentos se representan con LibreOffice
+start.footer.discovery = detección de WOPI
+js.copied = Copiado
+viewer.off = La apertura de documentos por su dirección está desactivada en este servidor.
+viewer.scheme = Este servidor solo abre documentos desde direcciones https.
+viewer.host = Este servidor no abre documentos desde esta ubicación.
+viewer.type = Este tipo de archivo no se puede mostrar. Los archivos de Word, Excel, PowerPoint, OpenDocument y PDF sí.
+viewer.syntax = Esta no es una dirección utilizable. Escriba una dirección http o https de un documento, o una ruta de recurso compartido como \\servidor\recurso\carpeta\informe.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = Este es un documento insertado, mostrado por {1}.
+viewer.unavailable.title = No disponible
+viewer.src_bad = La dirección (src) tiene un formato incorrecto o se ha indicado dos veces.
+viewer.src_missing = Falta la dirección del documento (src).
+viewer.location.title = Ubicación no permitida
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = No se ha podido cargar el documento desde la biblioteca de documentos.
+doc.fetch.notfound = No se ha encontrado el documento en su dirección.
+doc.fetch.denied = Este servidor no puede leer el documento. Los documentos abiertos por su dirección deben poder leerse sin iniciar sesión.
+doc.fetch.toobig = El documento es más grande de lo que acepta este servidor.
+doc.fetch.redirect = La dirección redirige a otra ubicación. Use la dirección final del documento.
+doc.fetch.failed = No se ha podido cargar el documento desde su dirección.
+one.prepare = No se ha podido preparar el bloc de notas.
+one.list = La biblioteca de documentos no ha podido enumerar las secciones del bloc de notas.
+one.none = Este bloc de notas no tiene secciones que se puedan mostrar.
+one.failed = No se ha podido mostrar ninguna sección de este bloc de notas.
+one.section_bad = No se ha podido mostrar esta sección.
+one.sections_more = Secciones no mostradas: {1} (un bloc de notas muestra como máximo 64).
+one.untitled = Página sin título
+one.ink = Esta página tiene entradas de lápiz, que no se muestran aquí.
+one.empty = Esta sección no tiene páginas.
+one.more = Páginas no mostradas: {1} (una sección muestra como máximo 2000).
+doc.prepare = No se ha podido preparar el documento.
+doc.notpdf = El archivo no es un documento PDF.
+doc.magic = El contenido del archivo no coincide con su tipo.
+doc.timeout = La preparación del documento ha tardado demasiado.
+doc.failed = No se ha podido mostrar el documento. Puede que esté dañado o protegido con contraseña.
+doc.ended.title = Sesión finalizada
+doc.ended.text = Esta vista ha caducado. Vuelva a cargar la página en su biblioteca de documentos.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = Cambios sin guardar
+js.saved_all = Todos los cambios guardados
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = hace {1} s
+js.ago_minutes = hace {1} min
+js.read_expired = Esta vista ha caducado. Vuelva a cargar la página en su biblioteca de documentos para leer el documento.
+js.session_ended = Esta sesión de edición ha terminado: ha caducado o se ha cerrado.
+js.maybe_unsaved = Puede que los últimos cambios no se hayan guardado.
+js.close_reopen = Cierre esta ventana y vuelva a abrir el documento para continuar.
+js.stopped_host = La edición se ha detenido: otra persona ha cambiado o bloqueado el documento en su biblioteca.
+js.stopped_failed = La edición se ha detenido porque ha fallado el editor de documentos del servidor.
+js.lost_all = Los cambios realizados desde que se abrió el documento no se han guardado.
+js.lost_since = Los cambios realizados después de la última vez que se guardó ({1}) se han perdido.
+js.saved = Guardado
+js.not_saved = No guardado
+js.not_saved_why = No guardado: {1}
+js.unsaved_write = no se ha podido escribir el documento en su formato
+js.unsaved_conflict = otra persona ha bloqueado el documento en su biblioteca
+js.unsaved_size = el documento es demasiado grande para su biblioteca
+js.unsaved_denied = la biblioteca ya no acepta sus cambios - puede que su sesión haya caducado
+js.unsaved_host = la biblioteca de documentos no ha respondido
+js.saving = Guardando…
+js.paste_cut = El texto era demasiado largo: se ha pegado su comienzo
+js.press_cut = Presione {1} para cortar
+js.press_cut_again = Presione {1} de nuevo para cortar
+js.press_copy = Presione {1} para copiar
+js.press_copy_again = Presione {1} de nuevo para copiar
+js.press_paste = Presione {1} para pegar
+js.no_highlight = Sin resaltado
+js.no_fill = Sin relleno
+js.automatic = Automático
+js.color = Color {1}
+js.fx_too_long = El contenido es demasiado largo para la barra de fórmulas
+js.fx_cell_only = Este contenido solo se puede cambiar en la celda
+js.name_box = Escriba una celda como B7 o un rango como A1:C4
+js.merge_content = Las celdas solo se combinan cuando ninguna celda salvo la primera tiene contenido
+js.sheet_not_added = No se ha podido agregar ninguna hoja: ¿está protegido el libro?
+js.sheet_name = Nombre de la hoja
+js.sheet_name_rule = El nombre de una hoja tiene de 1 a 31 caracteres, ninguno de [ ] : * ? / \, y ningún apóstrofo al principio ni al final
+js.sheet_delete_ask = ¿Eliminar la hoja «{1}» y todo lo que contiene? Deshacer la recupera.
+js.delete = Eliminar
+js.cancel = Cancelar
+js.sheet_insert = Insertar una hoja
+js.rename = Cambiar nombre
+js.page_of = Página {1} de {2}
+js.open_locked = Otra persona está editando el documento en otra aplicación. Se podrá editar aquí cuando lo haya cerrado.
+js.open_here = El documento ya se está editando en el explorador, abierto desde otro lugar: a través de otra dirección de su biblioteca o en otro servidor. Ábralo de la misma forma que los demás para trabajar juntos en él.
+js.open_refused = La biblioteca de documentos no ha permitido bloquear el documento para editarlo.
+js.open_full = Hay demasiados documentos abiertos para edición en el servidor en este momento. Vuelva a intentarlo más tarde.
+js.open_farm = El documento está abierto para edición en otro servidor de la granja.
+js.open_sheets = Este libro tiene más hojas de las que se pueden editar en el explorador (256). Cierre esta ventana para verlo o edítelo en Excel.
+js.open_kind = El archivo no es lo que indica su nombre y no se puede editar en el explorador.
+js.open_draw = Este servidor no puede mostrar libros en el editor del explorador en este momento. Cierre esta ventana para ver el libro. El registro del servidor indica el motivo al administrador.
+js.open_failed = No se ha podido abrir el documento para editarlo.
+js.show_ended = La presentación ya no se muestra aquí: esta vista ha caducado o se ha cerrado. Vuelva a abrirla desde la reunión.
+js.show_expired = Esta vista ha caducado. Vuelva a cargar la página en su biblioteca de documentos para ver la presentación.
+js.following = Siguiendo al moderador
+js.presentation = Presentación
+js.slide_n = Diapositiva {1}
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = Comandos
+ed.save_ctrl_s = Guardar (Ctrl+S)
+ed.undo = Deshacer
+ed.undo_ctrl_z = Deshacer (Ctrl+Z)
+ed.redo_ctrl_y = Rehacer (Ctrl+Y)
+ed.redo = Rehacer
+ed.clipboard = Portapapeles
+ed.paste_ctrl_v = Pegar (Ctrl+V)
+ed.paste = Pegar
+ed.cut_ctrl_x = Cortar (Ctrl+X)
+ed.cut = Cortar
+ed.copy_ctrl_c = Copiar (Ctrl+C)
+ed.copy = Copiar
+ed.font = Fuente
+ed.font_size = Tamaño de fuente
+ed.bold_ctrl_b = Negrita (Ctrl+B)
+ed.bold = Negrita
+ed.italic_ctrl_i = Cursiva (Ctrl+I)
+ed.italic = Cursiva
+ed.underline_ctrl_u = Subrayado (Ctrl+U)
+ed.underline = Subrayado
+ed.strikethrough = Tachado
+ed.subscript = Subíndice
+ed.superscript = Superíndice
+ed.font_color = Color de fuente
+ed.more_font_colors = Más colores de fuente
+ed.highlight = Resaltado
+ed.more_highlight_colors = Más colores de resaltado
+ed.clear_formatting = Borrar formato
+ed.paragraph = Párrafo
+ed.bullets = Viñetas
+ed.numbering = Numeración
+ed.decrease_indent = Disminuir sangría
+ed.increase_indent = Aumentar sangría
+ed.align_left = Alinear a la izquierda
+ed.center = Centrar
+ed.align_right = Alinear a la derecha
+ed.justify = Justificar
+ed.styles = Estilos
+ed.paragraph_style = Estilo de párrafo
+ed.show_all_commands = Mostrar todos los comandos
+ed.zoom = Zoom
+ed.zoom_out = Alejar
+ed.zoom_in = Acercar
+ed.zoom_100_doc = Mostrar el documento al 100 %
+ed.page_width_tip = Ajustar el ancho de la página a la ventana
+ed.document_text = Texto del documento
+ed.zoom_toggle_tip = Cambiar entre el ancho de la ventana y el 100 %
+ed.file = Archivo
+ed.home = Inicio
+ed.view = Vista
+ed.save = Guardar
+ed.page_width = Ancho de página
+ed.opening_the_document = Abriendo el documento…
+ed.fill_color = Color de relleno
+ed.more_fill_colors = Más colores de relleno
+ed.alignment = Alineación
+ed.top_align = Alinear en la parte superior
+ed.middle_align = Alinear en el medio
+ed.bottom_align = Alinear en la parte inferior
+ed.wrap_text = Ajustar texto
+ed.merge_and_center = Combinar y centrar
+ed.number = Número
+ed.general_number_format = Formato de número General
+ed.currency = Moneda
+ed.percentage = Porcentaje
+ed.date = Fecha
+ed.increase_decimals = Aumentar decimales
+ed.decrease_decimals = Disminuir decimales
+ed.cells = Celdas
+ed.insert_rows_above = Insertar filas encima
+ed.insert_columns_to_the_left = Insertar columnas a la izquierda
+ed.delete_rows = Eliminar filas
+ed.delete_columns = Eliminar columnas
+ed.editing = Edición
+ed.autosum = Autosuma
+ed.sort_a_to_z = Ordenar de A a Z
+ed.sort_z_to_a = Ordenar de Z a A
+ed.zoom_100_sheet = Mostrar la hoja al 100 %
+ed.name_box = Cuadro de nombres: la celda, o una celda a la que ir
+ed.name_box_tip = La celda: escriba una, como B7, y presione Entrar para ir allí
+ed.formula_bar = Barra de fórmulas: el contenido de la celda
+ed.formula_bar_tip = El contenido de la celda: cámbielo y presione Entrar
+ed.select_all_cells = Seleccionar todas las celdas
+ed.cell_content = Contenido de la celda
+ed.sheets = Hojas
+ed.new_sheet = Nueva hoja
+ed.opening_the_workbook = Abriendo el libro…
+ed.print_doc_tip = Abrir el documento como archivo PDF, para imprimirlo o guardarlo (Ctrl+P)
+ed.copy_text_tip = Copiar el texto seleccionado (Ctrl+C)
+ed.select_all_text_tip = Seleccionar todo el texto (Ctrl+A)
+ed.print = Imprimir
+ed.document = Documento
+ed.select_all = Seleccionar todo
+ed.print_book_tip = Abrir el libro como archivo PDF, para imprimirlo o guardarlo (Ctrl+P)
+ed.copy_cells_tip = Copiar las celdas seleccionadas (Ctrl+C)
+ed.select_all_cells_tip = Seleccionar todas las celdas (Ctrl+A)
+ed.cell_content_read = El contenido de la celda
+ed.sheet = Hoja
+ed.slides = Diapositivas
+ed.slide = Diapositiva
+ed.previous_slide_tip = Diapositiva anterior (Flecha izquierda, Re Pág)
+ed.previous_slide = Diapositiva anterior
+ed.next_slide_tip = Diapositiva siguiente (Flecha derecha, Av Pág, Espacio)
+ed.next_slide = Diapositiva siguiente
+ed.slide_show_tip = Mostrar las diapositivas en toda la pantalla, desde esta (Mayús+F5). Esc finaliza la presentación con diapositivas.
+ed.opening_the_presentation = Abriendo la presentación…
+ed.slide_show = Presentación con diapositivas

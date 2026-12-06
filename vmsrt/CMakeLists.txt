@@ -34,6 +34,7 @@ project(vmsrt VERSION 0.4.0 LANGUAGES C)
 
 set(VMSRT_CORE_SOURCES
     src/movc.c
+    src/ots.c
     src/vm_zone.c
     src/descrip.c
     src/str.c)

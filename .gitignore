@@ -5,7 +5,30 @@ bin/
 obj/
 installer/Debug/
 installer/Release/
+# the package the wizard embeds: copied next to its resource script by the
+# WiX project (or by hand), a build product like the two directories above;
+# and the resource script compiled by hand
+installer/wrapper/WopiServerSetup.msi
+installer/wrapper/wopisetup.res
 # Linux test builds (make, make check-tsan)
 test/build/
 test/build-tsan/
 __pycache__/
+# vmsrt's own build (make -C vmsrt, and its tests): objects, libraries,
+# test programs - made from the sources next to them
+vmsrt/src/*.o
+vmsrt/*.a
+vmsrt/*.so
+vmsrt/test/syms/
+vmsrt/test/vrt_test
+vmsrt/test/vrt_test_plain
+vmsrt/test/vrt_core_test
+vmsrt/test/vrt_core_test_winsim
+vmsrt/test/ots_sdesc64_test_O0
+vmsrt/test/ots_sdesc64_test_O2
+# what libFuzzer leaves in the folder it runs in when an input fails
+# (make fuzz keeps its own in test/build/fuzz/)
+test/crash-*
+test/leak-*
+test/timeout-*
+test/oom-*

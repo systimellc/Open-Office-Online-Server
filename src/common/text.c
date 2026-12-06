@@ -27,8 +27,34 @@
  * STR$APPEND per character would reallocate the destination each time. */
 #define PIECE 96
 
+/*
+* Function: flush
+*
+* Description: Appends the k characters collected in t to out and sets *k to 0.
+*              The STR$ status of the append (SS$_NORMAL when there was
+*              nothing).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       t          char *            const           IN
+*       k          size_t *          -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int flush(struct dsc$descriptor *out, const char *t, size_t *k)
 {
+    DSC_IN(out);
     struct dsc$descriptor piece;
     unsigned int st = SS$_NORMAL;
     if (*k) {
@@ -39,8 +65,37 @@ static unsigned int flush(struct dsc$descriptor *out, const char *t, size_t *k)
     return st;
 }
 
-unsigned int b64_append(struct dsc$descriptor *out, const unsigned char *p, size_t n, int url_safe)
+/*
+* Function: b64_append
+*
+* Description: base64 (RFC 4648). url_safe: '-' and '_' instead of '+' and '/',
+*              no padding - for session ids that appear in URL paths.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       bytes      dsc$descriptor *  const           IN
+*       url_safe   int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out or bytes
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int b64_append(struct dsc$descriptor *out, const struct dsc$descriptor *bytes, int url_safe)
 {
+    DSC_IN(out);
+    DSC_IN(bytes);
+    /* unsigned: the bytes are shifted into a number below */
+    const unsigned char *p = (const unsigned char *) bytes->dsc$a_pointer;
+    size_t n = bytes->dsc$w_length;
     /* the two alphabets of RFC 4648 (section 4 and 5), 64 characters each,
      * indexed through the descriptor's pointer */
     static const $DESCRIPTOR(std, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
@@ -73,8 +128,27 @@ unsigned int b64_append(struct dsc$descriptor *out, const unsigned char *p, size
     return flush(out, t, &k);
 }
 
-/* what xml_esc_append() writes for the byte c: the replacement, or NULL
- * when the byte stays as it is */
+/*
+* Function: xml_replacement
+*
+* Description: what xml_esc_append() writes for the byte c: the replacement, or
+*              NULL when the byte stays as it is
+*
+* Parameters:
+*
+*       Parameter  Datatype       const/volatile  Input/Output/Both
+*       c          unsigned char  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static const struct dsc$descriptor *xml_replacement(unsigned char c)
 {
     static const $DESCRIPTOR(amp, "&amp;");
@@ -93,8 +167,36 @@ static const struct dsc$descriptor *xml_replacement(unsigned char c)
     }
 }
 
+/*
+* Function: xml_esc_append
+*
+* Description: Escapes & < > " ' for text and attribute values alike. Control
+*              characters that XML 1.0 forbids (all below 0x20 except tab, LF,
+*              CR) are replaced by '?': a file name from a WOPI host could
+*              contain them, and a single one makes the whole discovery or HTML
+*              document invalid.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       in         dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out or in
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int xml_esc_append(struct dsc$descriptor *out, const struct dsc$descriptor *in)
 {
+    DSC_IN(out);
+    DSC_IN(in);
     /* Two passes: how long the escaped text is, then one string of that
      * length, filled and appended. Appending piece by piece is simpler and
      * was how this worked, but every append to a class D string copies
@@ -118,7 +220,9 @@ unsigned int xml_esc_append(struct dsc$descriptor *out, const struct dsc$descrip
     for (i = 0; i < n; i++) {
         const struct dsc$descriptor *rep = xml_replacement(s[i]);
         if (rep) {
-            mem_move(tmp.dsc$a_pointer + k, rep->dsc$a_pointer, rep->dsc$w_length);
+            /* into the string sized above; dsc_put refuses a piece that
+             * would not fit, which the first pass has ruled out */
+            dsc_put(&tmp, k, rep);
             k += rep->dsc$w_length;
         } else {
             tmp.dsc$a_pointer[k++] = (char) s[i];
@@ -129,14 +233,63 @@ unsigned int xml_esc_append(struct dsc$descriptor *out, const struct dsc$descrip
     return st;
 }
 
+/*
+* Function: unreserved
+*
+* Description: 1 if c is an unreserved character of RFC 3986 (letters, digits,
+*              - . _ ~), which a URL carries without percent-encoding; else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype       const/volatile  Input/Output/Both
+*       c          unsigned char  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int unreserved(unsigned char c)
 {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
            c == '-' || c == '.' || c == '_' || c == '~';
 }
 
+/*
+* Function: url_enc_append
+*
+* Description: Percent-encoding of everything but RFC 3986's unreserved
+*              characters. Collected in a small buffer and appended in pieces:
+*              an append to a class D string copies the string, so one append
+*              per character would cost the square of the length (see
+*              xml_esc_append).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       in         dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out or in
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int url_enc_append(struct dsc$descriptor *out, const struct dsc$descriptor *in)
 {
+    DSC_IN(out);
+    DSC_IN(in);
     static const $DESCRIPTOR(hx, "0123456789ABCDEF");
     char t[PIECE];
     size_t i, k = 0;
@@ -155,6 +308,26 @@ unsigned int url_enc_append(struct dsc$descriptor *out, const struct dsc$descrip
     return flush(out, t, &k);
 }
 
+/*
+* Function: hexval
+*
+* Description: The value of the hex digit c (0..15), or -1 if c is none.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          char      -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int hexval(char c)
 {
     if (c >= '0' && c <= '9') return c - '0';
@@ -163,8 +336,35 @@ static int hexval(char c)
     return -1;
 }
 
+/*
+* Function: url_dec
+*
+* Description: Percent-decodes into out (replacing its value). form: '+' means
+*              space (application/x-www-form-urlencoded). SS$_BADPARAM for a
+*              malformed escape and for an encoded NUL; out is then unchanged.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       in         dsc$descriptor *  const           IN
+*       form       int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out or in
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int url_dec(struct dsc$descriptor *out, const struct dsc$descriptor *in, int form)
 {
+    DSC_IN(out);
+    DSC_IN(in);
     /* The result is never longer than the input: it is written into a
      * class D string of the input's length (STR$GET1_DX) and then copied
      * to out at its real length with STR$LEFT - one allocation for the
@@ -201,9 +401,41 @@ bad:
     return SS$_BADPARAM;
 }
 
+/*
+* Function: param_get
+*
+* Description: Looks up a parameter in a query string or form body ("a=1&b=2"):
+*              the name (an ASCII constant) is compared case-insensitively -
+*              hosts write WOPISrc and wopisrc. Returns 1 and the decoded value
+*              in val, 0 if absent, -1 if malformed or if the parameter is
+*              present twice with different values: two WOPISrc values in one
+*              request must never be resolved by guessing which one counts.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       qs         dsc$descriptor *  const           IN
+*       name       dsc$descriptor *  const           IN
+*       form       int               -               IN
+*       val        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if qs, name or
+*               val are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int param_get(const struct dsc$descriptor *qs, const struct dsc$descriptor *name, int form,
               struct dsc$descriptor *val)
 {
+    DSC_IN(qs);
+    DSC_IN(name);
+    DSC_IN(val);
     static const $DESCRIPTOR(amp, "&");
     static const $DESCRIPTOR(eq, "=");
     $DESCRIPTOR_D(first);
@@ -247,10 +479,29 @@ done:
 }
 
 /*
- * The length of the well-formed UTF-8 sequence that begins at p (n bytes
- * are there), or 0 if none does: no overlong forms, no surrogates, nothing
- * above U+10FFFF, no sequence cut off by the end.
- */
+* Function: utf8_seq
+*
+* Description: The length of the well-formed UTF-8 sequence that begins at p (n
+*              bytes are there), or 0 if none does: no overlong forms, no
+*              surrogates, nothing above U+10FFFF, no sequence cut off by the
+*              end.
+*
+* Parameters:
+*
+*       Parameter  Datatype         const/volatile  Input/Output/Both
+*       p          unsigned char *  const           IN
+*       n          size_t           -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static size_t utf8_seq(const unsigned char *p, size_t n)
 {
     unsigned c, cp, min;
@@ -271,8 +522,37 @@ static size_t utf8_seq(const unsigned char *p, size_t n)
     return k + 1;
 }
 
+/*
+* Function: log_clean
+*
+* Description: A copy of in that is safe as one line of the log, into out: cut
+*              to max bytes at a character boundary with "..." appended, and
+*              control characters (C0, DEL, C1), the line and paragraph
+*              separators U+2028/U+2029 and bytes that are not UTF-8 replaced
+*              with '?'. The STR$ status of building it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       in         dsc$descriptor *  const           IN
+*       max        size_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out or in
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int log_clean(struct dsc$descriptor *out, const struct dsc$descriptor *in, size_t max)
 {
+    DSC_IN(out);
+    DSC_IN(in);
     static const $DESCRIPTOR(k_more, "...");
     struct dsc$descriptor part;
     size_t n = in->dsc$w_length, i;
@@ -321,8 +601,38 @@ unsigned int log_clean(struct dsc$descriptor *out, const struct dsc$descriptor *
     return SS$_NORMAL;
 }
 
+/*
+* Function: json_text_append
+*
+* Description: Text from outside as the inside of a JSON string, appended to
+*              out (class D): first made what a log line is (log_clean:
+*              well-formed UTF-8, no control character, cut at max bytes), then
+*              with quotation mark and backslash escaped - after the first step
+*              they are the only two characters JSON does not take as they are.
+*              What is written between two quotation marks stays between them.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       in         dsc$descriptor *  const           IN
+*       max        size_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out or in
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int json_text_append(struct dsc$descriptor *out, const struct dsc$descriptor *in, size_t max)
 {
+    DSC_IN(out);
+    DSC_IN(in);
     static const $DESCRIPTOR(k_bs, "\\");
     $DESCRIPTOR_D(clean);
     struct dsc$descriptor run;
@@ -343,7 +653,30 @@ unsigned int json_text_append(struct dsc$descriptor *out, const struct dsc$descr
     return st;
 }
 
-int utf8_valid(const unsigned char *p, size_t n)
+/*
+* Function: valid_run
+*
+* Description: sequence by sequence through utf8_seq, which knows the rules;
+*              one place decides what well-formed means for names, logs and
+*              JSON alike
+*
+* Parameters:
+*
+*       Parameter  Datatype         const/volatile  Input/Output/Both
+*       p          unsigned char *  const           IN
+*       n          size_t           -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int valid_run(const unsigned char *p, size_t n)
 {
     size_t i = 0;
     while (i < n) {
@@ -354,16 +687,144 @@ int utf8_valid(const unsigned char *p, size_t n)
     return 1;
 }
 
+/*
+* Function: utf8_valid_dx
+*
+* Description: 1 if the string s is well-formed UTF-8 (no overlong forms, no
+*              surrogates, nothing above U+10FFFF), else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       s          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int utf8_valid_dx(const struct dsc$descriptor *s)
+{
+    DSC_IN(s);
+    return valid_run((const unsigned char *) s->dsc$a_pointer, s->dsc$w_length);
+}
+
+/*
+* Function: utf8_valid_dx64
+*
+* Description: 1 if the data that s describes is well-formed UTF-8 (no overlong
+*              forms, no surrogates, nothing above U+10FFFF), else 0. The form
+*              for data that can be longer than a string (a JSON body, pasted
+*              text).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       s          dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int utf8_valid_dx64(const struct dsc64$descriptor *s)
+{
+    DSC64_IN(s);
+    return valid_run((const unsigned char *) s->dsc64$pq_pointer, s->dsc64$pq_pointer ? (size_t) s->dsc64$q_length : 0);
+}
+
 /* ---- X-Forwarded-For ---------------------------------------------------- */
 
+/*
+* Function: fwd_dec
+*
+* Description: 1 if c is a decimal digit, else 0 (the X-Forwarded-For parser).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          char      -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int fwd_dec(char c) { return c >= '0' && c <= '9'; }
+/*
+* Function: fwd_hex
+*
+* Description: 1 if c is a hex digit (either case), else 0 (the X-Forwarded-For
+*              parser).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          char      -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int fwd_hex(char c) { return fwd_dec(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
 
-/* the n bytes at s are four decimal numbers of 0..255, without leading
- * zeros, with dots between them */
-static int fwd_v4(const char *s, size_t n)
+/* The parsers below take the piece they look at as a descriptor - a view
+ * into the header made with dsc_part - and never as an address with a length
+ * beside it: each one can then only see its own piece, whatever offsets the
+ * caller computed, and dsc_part clamps a piece to the string it is cut from.
+ * Inside a parser the bytes are read through p[i] with i below the piece's
+ * length. */
+
+/*
+* Function: fwd_v4
+*
+* Description: a is four decimal numbers of 0..255, without leading zeros, with
+*              dots between them
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       a          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if a is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int fwd_v4(const struct dsc$descriptor *a)
 {
-    size_t i = 0;
+    DSC_IN(a);
+    const char *s = a->dsc$a_pointer;
+    size_t n = a->dsc$w_length, i = 0;
     int part;
     for (part = 0; part < 4; part++) {
         unsigned v = 0;
@@ -383,13 +844,36 @@ static int fwd_v4(const char *s, size_t n)
     return i == n;
 }
 
-/* the n bytes at s are an IPv6 address as RFC 4291, 2.2 writes them: up to
- * eight groups of one to four hexadecimal digits, "::" at most once in
- * place of one or more groups, the last two groups optionally as an IPv4
- * address. No zone ("%eth0"): that is a name, not part of an address. */
-static int fwd_v6(const char *s, size_t n)
+/*
+* Function: fwd_v6
+*
+* Description: a is an IPv6 address as RFC 4291, 2.2 writes them: up to eight
+*              groups of one to four hexadecimal digits, "::" at most once in
+*              place of one or more groups, the last two groups optionally as
+*              an IPv4 address. No zone ("%eth0"): that is a name, not part of
+*              an address.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       a          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if a is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int fwd_v6(const struct dsc$descriptor *a)
 {
-    size_t i = 0, groups = 0;
+    DSC_IN(a);
+    const char *s = a->dsc$a_pointer;
+    size_t n = a->dsc$w_length, i = 0, groups = 0;
     int gap = 0;
     if (n < 2 || n > 45) return 0;
     if (s[0] == ':') {
@@ -408,7 +892,9 @@ static int fwd_v6(const char *s, size_t n)
         if (i < n && s[i] == '.') {
             /* from the start of this group on it is an IPv4 address: it
              * stands for two groups and is the end */
-            if (!fwd_v4(s + start, n - start)) return 0;
+            struct dsc$descriptor v4;
+            dsc_part(&v4, a, start, n - start);
+            if (!fwd_v4(&v4)) return 0;
             groups += 2;
             break;
         }
@@ -427,32 +913,82 @@ static int fwd_v6(const char *s, size_t n)
     return gap ? groups <= 7 : groups == 8;
 }
 
-/* ":" and one to five digits */
-static int fwd_port(const char *s, size_t n)
+/*
+* Function: fwd_port
+*
+* Description: 1 if port is a colon and one to five decimal digits (the port
+*              after an address in X-Forwarded-For), else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       port       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if port is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int fwd_port(const struct dsc$descriptor *port)
 {
-    size_t i;
+    DSC_IN(port);
+    const char *s = port->dsc$a_pointer;
+    size_t n = port->dsc$w_length, i;
     if (n < 2 || n > 6 || s[0] != ':') return 0;
     for (i = 1; i < n; i++)
         if (!fwd_dec(s[i])) return 0;
     return 1;
 }
 
-/* One entry of the list, the n bytes at s without the blanks around it:
- * 1 if it is an address, with or without a port. If out is given, the
- * address is appended to it - without port and brackets, in lower case. */
-static int fwd_entry(struct dsc$descriptor *out, const char *s, size_t n)
+/*
+* Function: fwd_entry
+*
+* Description: One entry of the list, without the blanks around it: 1 if it is
+*              an address, with or without a port. If out is given, the address
+*              is appended to it - without port and brackets, in lower case.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       entry      dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out or entry
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int fwd_entry(struct dsc$descriptor *out, const struct dsc$descriptor *entry)
 {
-    const char *a = s;
-    size_t alen = n, i, colons = 0, last = 0;
+    DSC_IN_OPT(out);
+    DSC_IN(entry);
+    const char *s = entry->dsc$a_pointer;
+    size_t n = entry->dsc$w_length, i, colons = 0, last = 0;
+    struct dsc$descriptor addr, port;
     int v6;
     if (n == 0) return 0;
+    dsc_part(&addr, entry, 0, n);                   /* the whole entry, until a port is found */
     if (s[0] == '[') {
         /* "[address]" or "[address]:port" - the form for IPv6 only */
         for (i = 1; i < n && s[i] != ']'; i++) { }
         if (i == n) return 0;
-        a = s + 1;
-        alen = i - 1;
-        if (i + 1 < n && !fwd_port(s + i + 1, n - i - 1)) return 0;
+        dsc_part(&addr, entry, 1, i - 1);
+        if (i + 1 < n) {
+            dsc_part(&port, entry, i + 1, n - i - 1);
+            if (!fwd_port(&port)) return 0;
+        }
         v6 = 1;
     } else {
         for (i = 0; i < n; i++) {
@@ -464,16 +1000,22 @@ static int fwd_entry(struct dsc$descriptor *out, const char *s, size_t n)
         /* one colon: "address:port", which without brackets can only be
          * an IPv4 address; more than one: an IPv6 address */
         if (colons == 1) {
-            if (!fwd_port(s + last, n - last)) return 0;
-            alen = last;
+            dsc_part(&port, entry, last, n - last);
+            if (!fwd_port(&port)) return 0;
+            dsc_part(&addr, entry, 0, last);
         }
         v6 = colons > 1;
     }
-    if (!(v6 ? fwd_v6(a, alen) : fwd_v4(a, alen))) return 0;
+    if (!(v6 ? fwd_v6(&addr) : fwd_v4(&addr))) return 0;
     if (out) {
-        /* 45 bytes is the longest an address gets (fwd_v6 has checked) */
+        /* 45 bytes is the longest an address gets (fwd_v6 has checked, and
+         * an IPv4 address is at most 15); the test is repeated here because
+         * this copy must not depend on a check made somewhere else */
         char t[46];
         struct dsc$descriptor v;
+        const char *a = addr.dsc$a_pointer;
+        size_t alen = addr.dsc$w_length;
+        if (alen > sizeof t) return 0;
         for (i = 0; i < alen; i++) t[i] = a[i] >= 'A' && a[i] <= 'F' ? (char) (a[i] + ('a' - 'A')) : a[i];
         dsc_view(&v, t, alen);
         str$append(out, &v);
@@ -481,47 +1023,100 @@ static int fwd_entry(struct dsc$descriptor *out, const char *s, size_t n)
     return 1;
 }
 
-/* The next entry of a comma-separated list in the n bytes at s. *pos is
- * where to go on (0 at first) and moves past the entry and its comma; the
- * entry, without the blanks and tabs around it, is the *en bytes at *e.
- * Returns 0 after the last entry. "a," has two entries, the second one
- * empty: a comma separates, it does not end. */
-static int fwd_next(const char *s, size_t n, size_t *pos, const char **e, size_t *en)
+/*
+* Function: fwd_next
+*
+* Description: The next entry of the comma-separated list. *pos is where to go
+*              on (0 at first) and moves past the entry and its comma; entry
+*              becomes a view of the entry without the blanks and tabs around
+*              it. Returns 0 after the last entry. "a," has two entries, the
+*              second one empty: a comma separates, it does not end.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       list       dsc$descriptor *  const           IN
+*       pos        size_t *          -               IN/OUT
+*       entry      dsc$descriptor *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if list is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int fwd_next(const struct dsc$descriptor *list, size_t *pos, struct dsc$descriptor *entry)
 {
-    size_t i = *pos, j;
+    DSC_IN(list);
+    const char *s = list->dsc$a_pointer;
+    size_t n = list->dsc$w_length, i = *pos, j;
     if (i > n) return 0;
     for (j = i; j < n && s[j] != ','; j++) { }
     *pos = j + 1;                                   /* n + 1 after the last */
     while (i < j && (s[i] == ' ' || s[i] == '\t')) i++;
     while (j > i && (s[j - 1] == ' ' || s[j - 1] == '\t')) j--;
-    *e = s + i;
-    *en = j - i;
+    dsc_part(entry, list, i, j - i);
     return 1;
 }
 
+/*
+* Function: fwd_clients
+*
+* Description: The client addresses of an X-Forwarded-For header, for the log,
+*              into out: separated by ", ", of more than FWD_SHOWN only the
+*              last FWD_SHOWN after "..., " (text.h says what counts as an
+*              address and why). 1 if the header is a list of addresses and
+*              nothing else; 0 and out empty otherwise, or for a header longer
+*              than FWD_MAX.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       header     dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out or
+*               header are not a valid descriptor.
+*               Can give the memory of out back (it is empty then).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int fwd_clients(struct dsc$descriptor *out, const struct dsc$descriptor *header)
 {
+    DSC_IN(out);
+    DSC_IN(header);
     static const $DESCRIPTOR(k_sep, ", ");
     static const $DESCRIPTOR(k_more, "..., ");
-    const char *s = header->dsc$a_pointer, *e = NULL;
-    size_t n = header->dsc$w_length, pos = 0, en = 0, count = 0, skip, k = 0;
+    struct dsc$descriptor entry;
+    size_t n = header->dsc$w_length, pos = 0, count = 0, skip, k = 0;
     str$free1_dx(out);
     if (n == 0 || n > FWD_MAX) return 0;
     /* first all of it is checked - one entry that is not an address, and
      * the header is not a list of addresses - then the part that is shown
      * is written */
-    while (fwd_next(s, n, &pos, &e, &en)) {
-        if (!fwd_entry(NULL, e, en)) return 0;
+    while (fwd_next(header, &pos, &entry)) {
+        if (!fwd_entry(NULL, &entry)) return 0;
         count++;
     }
     skip = count > FWD_SHOWN ? count - FWD_SHOWN : 0;
     /* text for a log line: STR$ statuses are not checked (see dsc.h) */
     if (skip) str$append(out, &k_more);
     pos = 0;
-    while (fwd_next(s, n, &pos, &e, &en)) {
+    while (fwd_next(header, &pos, &entry)) {
         if (k++ < skip) continue;
         if (k > skip + 1) str$append(out, &k_sep);
-        fwd_entry(out, e, en);
+        fwd_entry(out, &entry);
     }
     return 1;
 }

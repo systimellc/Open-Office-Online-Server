@@ -54,6 +54,17 @@
 
   function $(id) { return document.getElementById(id); }
   var body = document.body;
+  /* the texts of the page's language: data of the page (app.c,
+   * edit_frame_page), as in editor.js; the key where one is missing */
+  var TEXTS = {};
+  try {
+    TEXTS = JSON.parse(document.getElementById('ui-texts').textContent) || {};
+  } catch (e) { TEXTS = {}; }
+  function T(key) {
+    var t = typeof TEXTS[key] === 'string' ? TEXTS[key] : key, i;
+    for (i = 1; i < arguments.length; i++) t = t.split('{' + i + '}').join(String(arguments[i]));
+    return t;
+  }
   var sid = body.getAttribute('data-sid') || '';
   /* read, presenter or attendee (app.c says which) */
   var role = body.getAttribute('data-role') || 'read';
@@ -128,8 +139,8 @@
     if (waitEl) waitEl.hidden = true;
     if (!endedEl) return;
     endedEl.textContent = BCAST
-      ? 'The presentation is no longer shown here: this view expired or was closed. Open it again from the meeting.'
-      : 'This view has expired. Reload the page in your document library to see the presentation.';
+      ? T('js.show_ended')
+      : T('js.show_expired');
     endedEl.hidden = false;
   }
   function toPdf() {
@@ -143,7 +154,7 @@
     if (bShow) bShow.hidden = true;
     frame = document.createElement('iframe');
     frame.id = 'pdf';
-    frame.title = 'Presentation';
+    frame.title = T('js.presentation');
     stage.appendChild(frame);
     pdfShow();
   }
@@ -403,7 +414,7 @@
   function count() {
     var t = 'Slide ' + (cur + 1) + (parts ? ' of ' + parts : '');
     if (countEl) countEl.textContent = t;
-    if (statusEl && ATT) statusEl.textContent = 'Following the presenter';
+    if (statusEl && ATT) statusEl.textContent = T('js.following');
     if (bPrev) bPrev.disabled = ATT || cur <= 0;
     if (bNext) bNext.disabled = ATT || (parts > 0 && cur >= parts - 1);
   }
@@ -479,7 +490,7 @@
     var c = document.createElement('canvas'), job;
     btn.type = 'button';
     btn.className = 'thumb';
-    btn.title = 'Slide ' + (i + 1);
+    btn.title = T('js.slide_n', i + 1);
     num.className = 'n';
     num.textContent = String(i + 1);
     c.style.width = w + 'px';

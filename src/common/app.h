@@ -48,8 +48,10 @@ struct rq {
     int                   method;
     struct dsc$descriptor path;   /* class S view: raw path, percent-encoded */
     struct dsc$descriptor query;  /* class S view: raw query, without '?'    */
-    const unsigned char  *body;
-    size_t                body_len;
+    struct dsc64$descriptor body; /* class S view: the request's body - a
+                                     64-bit descriptor, because a body can
+                                     be longer than a string (dsc.h); empty
+                                     if there is none or it was too big   */
     int                   body_too_big;
     struct dsc$descriptor remote; /* class S view: client address (log)      */
     void                 *plat;
@@ -88,6 +90,9 @@ struct rq {
      * the WOPI host, to which it is sent as X-WOPI-CorrelationId. */
     struct dsc$descriptor ref;
     uint64_t              t0;        /* plat_mono_ms when the request began */
+    /* the language of the texts of the response (uitext.h): -1 until
+     * rq_lang has read the request's Accept-Language */
+    int                   lang;
 };
 
 void rq_begin(rq *r, unsigned int zone);
@@ -96,6 +101,7 @@ struct dsc$descriptor *rq_dsc(rq *r);   /* new empty class D string         */
 /* the request's reference, created on first use; empty only if the system
  * has no randomness to give */
 const struct dsc$descriptor *rq_ref(rq *r);
+int  rq_lang(rq *r);                    /* the language its pages are in   */
 /* adds a response header (copies of name and value); a failure marks the
  * request oom, so it ends with a 500 instead of a response without it    */
 void rq_hdr(rq *r, const struct dsc$descriptor *name, const struct dsc$descriptor *value);

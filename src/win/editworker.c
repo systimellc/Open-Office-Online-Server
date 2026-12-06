@@ -61,11 +61,34 @@ struct edit_worker {
     HANDLE rd;     /* worker stdout -> service                            */
 };
 
-/* append "arg" quoted; our paths contain no quotes and do not end in a
- * backslash (config_finish, wincfg strip_slash, job paths) - mirror of
- * sandbox.c add_arg() */
+/*
+* Function: add_arg
+*
+* Description: append "arg" quoted; our paths contain no quotes and do not end
+*              in a backslash (config_finish, wincfg strip_slash, job paths) -
+*              mirror of sandbox.c add_arg()
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       cmd        dsc$descriptor *  -               IN/OUT
+*       a          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if cmd or a are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int add_arg(struct dsc$descriptor *cmd, const struct dsc$descriptor *a)
 {
+    DSC_IN(cmd);
+    DSC_IN(a);
     static const $DESCRIPTOR(k_quote, "\"");
     static const $DESCRIPTOR(k_blank_quote, " \"");
     size_t n = a->dsc$w_length;
@@ -75,9 +98,36 @@ static int add_arg(struct dsc$descriptor *cmd, const struct dsc$descriptor *a)
         str$concat(cmd, cmd, cmd->dsc$w_length ? &k_blank_quote : &k_quote, a, &k_quote, DSC_END));
 }
 
-/* the minimal environment LibreOffice needs - mirror of plat_run_worker()*/
+/*
+* Function: build_env
+*
+* Description: the minimal environment LibreOffice needs - mirror of
+*              plat_run_worker()
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       lodir      dsc$descriptor *  const           IN
+*       tmp        dsc$descriptor *  const           IN
+*       env        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if lodir, tmp
+*               or env are not a valid descriptor.
+*               Changes dsc_nul.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int build_env(const struct dsc$descriptor *lodir, const struct dsc$descriptor *tmp, struct dsc$descriptor *env)
 {
+    DSC_IN(lodir);
+    DSC_IN(tmp);
+    DSC_IN(env);
     static const $DESCRIPTOR(k_semi, ";");
     static const $DESCRIPTOR(k_system32, "\\System32");
     static const $DESCRIPTOR(e_path, "PATH=");
@@ -91,10 +141,19 @@ static int build_env(const struct dsc$descriptor *lodir, const struct dsc$descri
     struct dsc$descriptor drive;
     UINT n = 0;
     int ok = 0;
+    /* the Windows directory from the system, not from this process's own
+     * environment: the worker's environment is built from nothing, so that
+     * no variable of the service's - a PATH with other directories, a
+     * proxy setting, a profile location - reaches LibreOffice. n is the
+     * length without the NUL; n >= the buffer means it did not fit. */
     if ($VMS_STATUS_SUCCESS(dsc_get_w(&sr, MAX_PATH + 1))) n = GetSystemWindowsDirectoryW(WBUF(&sr), WCHARS(&sr));
-    if (n == 0 || n >= WCHARS(&sr) || !$VMS_STATUS_SUCCESS(dsc_from_w(&sysroot, W(&sr), (int) n))) goto out;
+    if (n == 0 || n >= WCHARS(&sr) || !$VMS_STATUS_SUCCESS(dsc_from_wd(&sysroot, &sr, (int) n))) goto out;
+    /* PATH: LibreOffice's program directory and System32, nothing else */
     if (!$VMS_STATUS_SUCCESS(str$concat(&path, lodir, &k_semi, &sysroot, &k_system32, DSC_END))) goto out;
-    dsc_part(&drive, &sysroot, 0, 2);
+    dsc_part(&drive, &sysroot, 0, 2);                 /* "C:" of "C:\Windows" */
+    /* an environment block: NAME=value, each ended by a NUL, and one more
+     * NUL after the last (CreateProcess). TEMP and TMP point into the
+     * worker's job directory, which is where it may write (plat.h). */
     ok = $VMS_STATUS_SUCCESS(str$concat(env, &e_path, &path, &dsc_nul, &e_drive, &drive, &dsc_nul, &e_root, &sysroot,
                                         &dsc_nul, &e_temp, tmp, &dsc_nul, &e_tmp, tmp, &dsc_nul, &dsc_nul, DSC_END));
 out:
@@ -104,9 +163,52 @@ out:
     return ok;
 }
 
+/*
+* Function: plat_edit_start
+*
+* Description: start the worker in edit mode on the already-fetched document
+*              in, with a prepared profile directory, with the LibreOffice in
+*              lodir (its program directory: c->lo_program_dir, or for a
+*              workbook c->lo_book_dir where that is set); NULL on failure (err
+*              set). The caller holds the only pipe to it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       lodir      dsc$descriptor *  const           IN
+*       profile    dsc$descriptor *  const           IN
+*       in         dsc$descriptor *  const           IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if lodir,
+*               profile, in or err are not a valid descriptor.
+*               Ends the process.
+*               Opens or creates files (CreateFileW).
+*               Starts, ends or controls processes and jobs
+*               (AssignProcessToJobObject, CreateProcessAsUserW, ResumeThread,
+*               TerminateJobObject, TerminateProcess).
+*               Through build_env, make_job, plat_mkdir, sandbox_open,
+*               sandbox_started: changes dsc_nul, g_evsrc, g_logdate and
+*               g_logfile; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; changes security settings of
+*               objects; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 edit_worker *plat_edit_start(const config *c, const struct dsc$descriptor *lodir, const struct dsc$descriptor *profile,
                              const struct dsc$descriptor *in, struct dsc$descriptor *err)
 {
+    DSC_IN(lodir);
+    DSC_IN(profile);
+    DSC_IN(in);
+    DSC_IN(err);
     static const $DESCRIPTOR(k_edit, "edit");
     static const $DESCRIPTOR(k_tmp, "\\tmp");
     static const DESCRIPTOR_W(w_nul_dev, L"NUL");
@@ -259,14 +361,43 @@ done:
     return w;
 }
 
-static int write_all(HANDLE h, const void *p, size_t n)
+/*
+* Function: write_all
+*
+* Description: a pipe takes what fits: WriteFile may write less than asked, so
+*              it is called until all is written; 0 bytes written is the worker
+*              gone. The block is passed as its descriptor: the address and the
+*              count WriteFile is given are the two halves of it, and the
+*              loop's offset is tested against its length. (At most 1 GiB a
+*              call: the count is a DWORD.)
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       h          HANDLE              -               IN
+*       data       dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if data is not
+*               a valid descriptor.
+*               Writes files, pipes or devices (WriteFile).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int write_all(HANDLE h, const struct dsc64$descriptor *data)
 {
-    const char *c = p;
-    while (n) {
+    DSC64_IN(data);
+    uint64_t n = data->dsc64$pq_pointer ? data->dsc64$q_length : 0, put = 0;
+    while (put < n) {
         DWORD k = 0;
-        if (!WriteFile(h, c, (DWORD) n, &k, NULL) || k == 0) return 0;
-        c += k;
-        n -= k;
+        DWORD ask = n - put > 0x40000000u ? 0x40000000u : (DWORD) (n - put);
+        if (!WriteFile(h, data->dsc64$pq_pointer + put, ask, &k, NULL) || k == 0) return 0;
+        put += k;
     }
     return 1;
 }
@@ -277,29 +408,49 @@ static int write_all(HANDLE h, const void *p, size_t n)
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
 #endif
 
-/* wait until the pipe holds data, the worker is gone, or the deadline (on
- * the plat_mono_ms clock) passes: 1 data, 0 closed or failed, -1 too late.
- * An anonymous pipe cannot be waited on with a timeout (no overlapped I/O),
- * so this polls PeekNamedPipe, which also fails with ERROR_BROKEN_PIPE as
- * soon as the worker has exited (the service holds no copy of the worker's
- * end - see plat_edit_start). A service that is stopping does not wait for
- * replies any more (plat_stopping): to the caller the worker has failed,
- * and its request thread returns.
- *
- * How it waits between two looks decides what every call to the worker
- * costs on top of the worker's own time - two calls for a key, one for
- * every tile of a repaint:
- *
- *   first        for about a millisecond it only yields the processor.
- *                The acknowledgement of a key is there within that.
- *   then         naps that grow from 1 to 10 ms, on a high-resolution
- *                timer. Sleep(1) lasts until the next tick of the system
- *                clock, and by default that comes every 15.6 ms: with it,
- *                every call cost up to a tick - some 0.4 s for the tiles
- *                of one repaint (review E11; reasoned, not measured). The
- *                timer does not depend on the tick. Where Windows has
- *                none (before 1803) the nap is the Sleep it used to be.
- */
+/*
+* Function: wait_readable
+*
+* Description: wait until the pipe holds data, the worker is gone, or the
+*              deadline (on the plat_mono_ms clock) passes: 1 data, 0 closed or
+*              failed, -1 too late. An anonymous pipe cannot be waited on with
+*              a timeout (no overlapped I/O), so this polls PeekNamedPipe,
+*              which also fails with ERROR_BROKEN_PIPE as soon as the worker
+*              has exited (the service holds no copy of the worker's end - see
+*              plat_edit_start). A service that is stopping does not wait for
+*              replies any more (plat_stopping): to the caller the worker has
+*              failed, and its request thread returns.
+*
+*              How it waits between two looks decides what every call to the
+*              worker costs on top of the worker's own time - two calls for a
+*              key, one for every tile of a repaint:
+*
+*                first        for about a millisecond it only yields the processor.
+*                             The acknowledgement of a key is there within that.
+*                then         naps that grow from 1 to 10 ms, on a high-resolution
+*                             timer. Sleep(1) lasts until the next tick of the system
+*                             clock, and by default that comes every 15.6 ms: with it,
+*                             every call cost up to a tick - some 0.4 s for the tiles
+*                             of one repaint (review E11; reasoned, not measured). The
+*                             timer does not depend on the tick. Where Windows has
+*                             none (before 1803) the nap is the Sleep it used to be.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       h          HANDLE    -               IN
+*       deadline   uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int wait_readable(HANDLE h, uint64_t deadline)
 {
     LARGE_INTEGER freq, t0, t;
@@ -336,60 +487,167 @@ static int wait_readable(HANDLE h, uint64_t deadline)
     return ret;
 }
 
-/* read exactly n bytes before the deadline: 1 done, 0 closed/failed, -1
- * too late. ReadFile on a pipe returns once some data is there, and
- * wait_readable has seen data, so the ReadFile below does not block. */
-static int read_all_dl(HANDLE h, void *p, size_t n, uint64_t deadline)
+/*
+* Function: read_all_dl
+*
+* Description: Fill the block that into describes - all of it - before the
+*              deadline: 1 done, 0 closed/failed, -1 too late. ReadFile on a
+*              pipe returns once some data is there, and wait_readable has seen
+*              data, so the ReadFile below does not block. As in write_all, the
+*              address and the count are the descriptor's own.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       h          HANDLE              -               IN
+*       into       dsc64$descriptor *  -               IN/OUT
+*       deadline   uint64_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if into is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int read_all_dl(HANDLE h, struct dsc64$descriptor *into, uint64_t deadline)
 {
-    char *c = p;
-    while (n) {
+    DSC64_IN(into);
+    uint64_t n = into->dsc64$pq_pointer ? into->dsc64$q_length : 0, got = 0;
+    while (got < n) {
         DWORD k = 0;
+        DWORD ask = n - got > 0x40000000u ? 0x40000000u : (DWORD) (n - got);
         int rdy = wait_readable(h, deadline);
         if (rdy <= 0) return rdy;
-        if (!ReadFile(h, c, n > 0x40000000u ? 0x40000000u : (DWORD) n, &k, NULL) || k == 0) return 0;
-        c += k;
-        n -= k;
+        if (!ReadFile(h, into->dsc64$pq_pointer + got, ask, &k, NULL) || k == 0) return 0;
+        got += k;
     }
     return 1;
 }
 
-int plat_edit_send(edit_worker *w, unsigned char type, const void *payload, size_t n, struct dsc$descriptor *err)
+/*
+* Function: plat_edit_send
+*
+* Description: One frame to the worker: length (of type and payload), type,
+*              payload - the length big-endian and byte by byte, as wframe.h
+*              has it. Two writes, not one buffer: a payload can be large and
+*              is not copied only to put five bytes in front of it.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          edit_worker *       -               IN/OUT
+*       type       unsigned char       -               IN
+*       payload    dsc64$descriptor *  const           IN
+*       err        dsc$descriptor *    -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if payload or
+*               err are not a valid descriptor.
+*               Through write_all: writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int plat_edit_send(edit_worker *w, unsigned char type, const struct dsc64$descriptor *payload,
+                   struct dsc$descriptor *err)
 {
+    DSC64_IN(payload);
+    DSC_IN(err);
     static const $DESCRIPTOR(m_write, "edit worker write failed");
-    unsigned char len4[4];
-    uint32_t len = (uint32_t) (n + 1);
-    len4[0] = (unsigned char) (len >> 24); len4[1] = (unsigned char) (len >> 16);
-    len4[2] = (unsigned char) (len >> 8);  len4[3] = (unsigned char) len;
-    if (!write_all(w->wr, len4, 4) || !write_all(w->wr, &type, 1) || (n && !write_all(w->wr, payload, n))) {
+    static const $DESCRIPTOR(m_big, "edit worker frame too large");
+    unsigned char head[5];
+    struct dsc64$descriptor head_d;
+    uint64_t n = payload->dsc64$pq_pointer ? payload->dsc64$q_length : 0;
+    uint32_t len;
+    /* the frame's length is 32 bits and counts the type byte: a payload
+     * that does not fit is refused, not sent with a length that wrapped */
+    if (n > 0xFFFFFFFEu) { str$copy_dx(err, &m_big); return 0; }
+    len = (uint32_t) (n + 1);
+    head[0] = (unsigned char) (len >> 24); head[1] = (unsigned char) (len >> 16);
+    head[2] = (unsigned char) (len >> 8);  head[3] = (unsigned char) len;
+    head[4] = type;
+    dsc64_view(&head_d, head, sizeof head);
+    /* two writes: the five bytes in front, then the payload as it is */
+    if (!write_all(w->wr, &head_d) || !write_all(w->wr, payload)) {
         str$copy_dx(err, &m_write);
         return 0;
     }
     return 1;
 }
 
+/*
+* Function: plat_edit_recv
+*
+* Description: receive one frame: the type byte into *type, the payload
+*              appended to body (emptied first). 1 on success, 0 on worker
+*              exit, error, or when the whole frame has not arrived within
+*              timeout_ms (err says which). max caps the payload so a runaway
+*              worker cannot exhaust memory.
+*
+* Parameters:
+*
+*       Parameter   Datatype          const/volatile  Input/Output/Both
+*       w           edit_worker *     -               IN/OUT
+*       type        unsigned char *   -               IN/OUT
+*       body        buf *             -               IN/OUT
+*       max         size_t            -               IN
+*       timeout_ms  unsigned          -               IN
+*       err         dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int plat_edit_recv(edit_worker *w, unsigned char *type, buf *body, size_t max, unsigned timeout_ms,
                    struct dsc$descriptor *err)
 {
+    DSC_IN(err);
     static const $DESCRIPTOR(m_read, "edit worker closed or failed");
     static const $DESCRIPTOR(m_late, "edit worker did not answer in time");
     static const $DESCRIPTOR(m_big, "edit worker frame too large");
     static const $DESCRIPTOR(m_mem, "out of memory");
-    unsigned char len4[4], *mem = NULL;
+    unsigned char len4[4];
+    struct dsc64$descriptor part;   /* the block a read fills, as its descriptor */
+    struct dsc64$descriptor mem;    /* the payload: a 64-bit string of its size */
     uint32_t len;
     size_t paylen;
     uint64_t deadline = plat_mono_ms() + timeout_ms;   /* one deadline for the whole frame */
     int k;
-    if ((k = read_all_dl(w->rd, len4, 4, deadline)) <= 0) goto fail;
+    dsc64_view(&part, len4, sizeof len4);
+    if ((k = read_all_dl(w->rd, &part, deadline)) <= 0) goto fail;
     len = ((uint32_t) len4[0] << 24) | ((uint32_t) len4[1] << 16) | ((uint32_t) len4[2] << 8) | len4[3];
     if (len < 1 || len - 1 > max) { str$copy_dx(err, &m_big); return 0; }
-    if ((k = read_all_dl(w->rd, type, 1, deadline)) <= 0) goto fail;
+    dsc64_view(&part, type, 1);
+    if ((k = read_all_dl(w->rd, &part, deadline)) <= 0) goto fail;
     paylen = len - 1;
     if (paylen) {
-        mem = (unsigned char *) zalloc(0, paylen);
-        if (!mem) { str$copy_dx(err, &m_mem); return 0; }
-        if ((k = read_all_dl(w->rd, mem, paylen, deadline)) <= 0) { zfree(0, mem); goto fail; }
-        if (!buf_add(body, mem, paylen)) { zfree(0, mem); str$copy_dx(err, &m_mem); return 0; }
-        zfree(0, mem);
+        /* read into a string of exactly the payload's length from
+         * LIB$GET_VM_64 in the body's zone (dsc64_get1: vmsrt's guards stand
+         * around what the worker sends), then appended to the body and
+         * given back */
+        int took;
+        dsc64_init(&mem);
+        if (!$VMS_STATUS_SUCCESS(dsc64_get1(&mem, paylen, body->zone))) { str$copy_dx(err, &m_mem); return 0; }
+        if ((k = read_all_dl(w->rd, &mem, deadline)) <= 0) { dsc64_free1(&mem, body->zone); goto fail; }
+        took = buf_append64(body, &mem);
+        dsc64_free1(&mem, body->zone);
+        if (!took) { str$copy_dx(err, &m_mem); return 0; }
     }
     return 1;
 fail:
@@ -397,12 +655,61 @@ fail:
     return 0;
 }
 
+/*
+* Function: plat_edit_alive
+*
+* Description: 0 once the worker process has exited (it crashed or was killed),
+*              else 1; never blocks. The handle stays valid - plat_edit_stop
+*              still frees it.
+*
+* Parameters:
+*
+*       Parameter  Datatype       const/volatile  Input/Output/Both
+*       w          edit_worker *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int plat_edit_alive(edit_worker *w)
 {
     /* the process handle is signalled once the process has exited */
     return !w->proc || WaitForSingleObject(w->proc, 0) == WAIT_TIMEOUT;
 }
 
+/*
+* Function: plat_edit_stop
+*
+* Description: kill the worker, wait (bounded) until it has exited, and free
+*              the handle. No polite WF_QUIT first: the worker holds nothing
+*              that needs an orderly LibreOffice shutdown (the caller removes
+*              its job directory), and writing to the pipe of a hung worker
+*              could block. Waiting for the exit matters on Windows, where a
+*              dying process may still hold files in the job directory.
+*
+* Parameters:
+*
+*       Parameter  Datatype       const/volatile  Input/Output/Both
+*       w          edit_worker *  -               IN/OUT
+*
+* Side effects: Can give the memory of w back (it is empty then).
+*               Starts, ends or controls processes and jobs
+*               (TerminateJobObject).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void plat_edit_stop(edit_worker *w)
 {
     if (!w) return;

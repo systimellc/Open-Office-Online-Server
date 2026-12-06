@@ -34,6 +34,17 @@
 #include <lib$routines.h>
 #include <vrt$routines.h>
 
+/* A C block as the descriptor the product's routines take - 64-bit for
+ * data (T64), 32-bit for a string of bytes (T32). A compound literal: it
+ * lives until the end of the enclosing block, which covers the call it is
+ * written in. Tests only; product code builds its views with dsc_view /
+ * dsc64_view, which check their arguments. */
+#define T64(p, n) (&(struct dsc64$descriptor){ 1, DSC$K_DTYPE_T, DSC$K_CLASS_S, -1, (uint64_t) (n), (char *) (p) })
+#define T32(p, n) (&(struct dsc$descriptor){ (unsigned short) (n), DSC$K_DTYPE_T, DSC$K_CLASS_S, (char *) (p) })
+/* what a 64-bit string holds, as the tests compare it with memcmp */
+#define D64P(d) ((const unsigned char *) (d).dsc64$pq_pointer)
+#define D64N(d) ((size_t) (d).dsc64$q_length)
+
 /* class S view of a C string */
 static inline struct dsc$descriptor tv(const char *z)
 {

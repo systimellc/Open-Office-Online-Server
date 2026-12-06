@@ -8,19 +8,19 @@
 
 .DESCRIPTION
   The pipeline needs, on the agent:
-    * Visual Studio - a FULL edition (Community / Professional / Enterprise),
-      NOT "Build Tools" - with the "Desktop development with C++" workload.
-      A full edition is required because the installer project (.vdproj) is
-      built with devenv.com, which ships only with the IDE, not with the
-      Build Tools SKU.
+    * Visual Studio 2022 or 2026 with the "Desktop development with C++"
+      workload. Everything is built with MSBuild.
     * The optional component "C++ Clang tools for Windows" of that workload
       (clang-cl and its MSBuild toolset). The four C projects use the
       ClangCL platform toolset and a post-build step runs llvm-nm; without
       this component MSBuild stops with "The build tools for ClangCL cannot
       be found". It is NOT part of --includeRecommended, so it is added by
       name, here and in the layout command below.
-    * The "Microsoft Visual Studio Installer Projects" extension (VSIX), which
-      adds .vdproj support to that Visual Studio.
+    * The WiX Toolset v3.14 build tools (wix314.exe), which build the
+      package (installer\wix\WopiServerSetupWix.wixproj). They put their
+      MSBuild targets where every MSBuild finds them. (Up to 0.50 the package
+      was a Visual Studio Installer project and needed the "Installer
+      Projects" extension and devenv.com; that project has been retired.)
   LibreOffice is deliberately NOT installed here: it is a RUNTIME dependency of
   the server (loaded with LoadLibrary at run time), not a build-time one, so
   the build node does not need it.
@@ -35,9 +35,9 @@
        Copy C:\vslayout to the worker node and pass its bootstrapper
        (e.g. C:\vslayout\vs_enterprise.exe) as -VsBootstrapper.
 
-    2) The "Microsoft Visual Studio Installer Projects" VSIX for your exact VS
-       version, downloaded from the Visual Studio Marketplace on that same
-       internet machine; copy it over and pass it as -InstallerProjectsVsix.
+    2) The WiX Toolset v3.14 installer, wix314.exe, from
+       https://github.com/wixtoolset/wix3/releases on that same internet
+       machine; copy it over and pass it as -WixInstaller.
 
   NOTE: the components the script --adds must exist in the offline layout, so
   create the layout with the SAME workload/flags shown above.
@@ -53,10 +53,8 @@
            --work C:\agent\_work --runAsService ^
            --windowsLogonAccount <DOMAIN\build account> --windowsLogonPassword <password>
        Run the service under an ordinary user account kept for builds, not
-       as Local System or Network Service: the installer project is built by
-       devenv.com, which keeps settings per user. One of them - the one
-       DisableOutOfProcBuild.exe makes - has to exist for that account; the
-       pipeline makes it itself on every run, as the account it runs under.
+       as Local System or Network Service: the code-signing certificate is
+       looked for in the personal store of that account (step 4).
 
     4) For code signing (README, "Code signing"): import the code-signing
        certificate with its private key into the personal certificate store
@@ -75,11 +73,12 @@
   Path to the VS bootstrapper inside the copied offline layout
   (e.g. C:\vslayout\vs_enterprise.exe). Not needed with -SkipVisualStudio.
 
-.PARAMETER InstallerProjectsVsix
-  Path to the staged "Microsoft Visual Studio Installer Projects" .vsix.
+.PARAMETER WixInstaller
+  Path to the staged WiX Toolset v3.14 installer (wix314.exe).
 
 .PARAMETER SkipVisualStudio
-  Visual Studio is already installed; only install the VSIX and verify.
+  Visual Studio is already installed; only install the WiX Toolset and
+  verify.
   If the verification then reports clang-cl as missing, add "C++ Clang tools
   for Windows" to that installation (Visual Studio Installer, Modify,
   Individual components) and run this script again.
@@ -87,13 +86,13 @@
 .EXAMPLE
   .\Install-WopiBuildPrereqs.ps1 `
      -VsBootstrapper C:\stage\vslayout\vs_enterprise.exe `
-     -InstallerProjectsVsix C:\stage\InstallerProjects.vsix
+     -WixInstaller C:\stage\wix314.exe
 #>
 
 [CmdletBinding()]
 param(
     [string] $VsBootstrapper,
-    [Parameter(Mandatory)] [string] $InstallerProjectsVsix,
+    [Parameter(Mandatory)] [string] $WixInstaller,
     [switch] $SkipVisualStudio
 )
 
@@ -140,23 +139,22 @@ $vsPath = & $vswhere -latest -products * `
 if (-not $vsPath) { throw 'No Visual Studio instance with the C++ x64 toolset was found.' }
 Write-Host "Using Visual Studio at: $vsPath"
 
-# --- 3. The Installer Projects extension (needed to build the .vdproj) --------
-$vsix = Resolve-Staged $InstallerProjectsVsix 'Installer Projects VSIX'
-$vsixInstaller = Join-Path $vsPath 'Common7\IDE\VSIXInstaller.exe'
-if (-not (Test-Path $vsixInstaller)) { throw "VSIXInstaller.exe not found at $vsixInstaller" }
-
-Write-Host "Installing extension: $vsix ..."
-# /admin installs the extension for ALL users, so it is available to whatever
-# service account the Azure DevOps agent runs as.
-$p = Start-Process -FilePath $vsixInstaller -ArgumentList @('/quiet', '/admin', "`"$vsix`"") -Wait -PassThru
+# --- 3. The WiX Toolset build tools (needed to build the package) -----------
+$wix = Resolve-Staged $WixInstaller 'WiX Toolset installer'
+Write-Host "Installing the WiX Toolset: $wix ..."
+# A Burn bundle: /install /quiet /norestart installs it for the machine, so
+# it is there for whatever account the Azure DevOps agent runs as.
+$p = Start-Process -FilePath $wix -ArgumentList @('/install', '/quiet', '/norestart') -Wait -PassThru
 switch ($p.ExitCode) {
-    0    { Write-Host 'Installer Projects extension installed.' }
-    1001 { Write-Host 'Installer Projects extension was already installed.' }
-    default { throw "VSIX install failed (exit $($p.ExitCode))." }
+    0     { Write-Host 'WiX Toolset installed.' }
+    3010  { Write-Warning 'WiX Toolset installed - a reboot is required (exit 3010).' }
+    default { throw "WiX Toolset install failed (exit $($p.ExitCode))." }
 }
 
 # --- 4. Verify the toolchain the pipeline actually invokes --------------------
-$devenv  = Join-Path $vsPath 'Common7\IDE\devenv.com'
+# where the WiX Toolset puts its MSBuild targets, the place the WiX project
+# imports them from (WopiServerSetupWix.wixproj)
+$wixTargets = Join-Path ${env:ProgramFiles(x86)} 'MSBuild\Microsoft\WiX\v3.x\Wix.targets'
 $msbuild = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
                -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
 $sdk = Test-Path 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Microsoft SDKs\Windows\v10.0'
@@ -169,8 +167,8 @@ $llvm = @('VC\Tools\Llvm\x64\bin', 'VC\Tools\Llvm\bin') | ForEach-Object { Join-
 
 $ok = $true
 $checks = @(
-    @{ Name = 'devenv.com  (builds the .vdproj / MSI)'; Value = (Test-Path $devenv) }
-    @{ Name = 'MSBuild.exe (builds the C projects)';    Value = [bool]$msbuild }
+    @{ Name = 'MSBuild.exe (builds the solution)';      Value = [bool]$msbuild }
+    @{ Name = 'WiX Toolset v3 (builds the MSI)';        Value = (Test-Path $wixTargets) }
     @{ Name = 'clang-cl, llvm-nm (C++ Clang tools)';    Value = [bool]$llvm }
     @{ Name = 'Windows 10/11 SDK';                      Value = $sdk }
 )
@@ -184,6 +182,6 @@ if (-not $ok) { throw 'One or more prerequisites are missing - see the list abov
 
 Write-Host ''
 Write-Host 'All build prerequisites are present.' -ForegroundColor Green
-Write-Host 'The agent can now build WopiServer.sln (MSBuild) and WopiServerSetup.msi (devenv).'
+Write-Host 'The agent can now build WopiServer.sln with MSBuild: the programs, WopiServerSetup.msi and the wizard.'
 Write-Host 'Next: register the agent, install the signing certificate and create the pipeline - steps 3 to 5 in the'
 Write-Host 'description of this script (Get-Help .\Install-WopiBuildPrereqs.ps1 -Full).'

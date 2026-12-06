@@ -23,6 +23,28 @@
  */
 #include "url.h"
 
+/*
+* Function: url_init
+*
+* Description: an empty URL whose strings are valid class D descriptors:
+*              url_free and every STR$ call may be applied to it before
+*              anything was parsed
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       u          url_t *   -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void url_init(url_t *u)
 {
     u->https = 0;
@@ -35,6 +57,27 @@ void url_init(url_t *u)
     dsc_init(&u->origin);
 }
 
+/*
+* Function: url_free
+*
+* Description: frees and re-initialises, so a url_t can be parsed into again
+*              and a second url_free does nothing
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       u          url_t *   -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void url_free(url_t *u)
 {
     str$free1_dx(&u->host);
@@ -44,23 +87,88 @@ void url_free(url_t *u)
     url_init(u);
 }
 
+/*
+* Function: fail
+*
+* Description: Stores the reason in why, if the caller wants one, and returns 0
+*              - the end of every failed check of the URL parser.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       why        dsc$descriptor *  -               IN/OUT
+*       reason     dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if why or
+*               reason are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int fail(struct dsc$descriptor *why, const struct dsc$descriptor *reason)
 {
+    DSC_IN_OPT(why);
+    DSC_IN(reason);
     if (why) str$copy_dx(why, reason);
     return 0;
 }
 
+/*
+* Function: is_digit
+*
+* Description: 1 if c is a decimal digit, else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          char      -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int is_digit(char c) { return c >= '0' && c <= '9'; }
 
 /*
- * A dotted quad with exactly four decimal parts of 0..255 and no leading
- * zeros ("010" is octal 8 for some resolvers). Returns 1 for such a quad,
- * 0 if the host is not numeric at all, -1 if it is numeric-looking in any
- * other way (all digits and dots, or a last label that starts with a digit
- * and is hex/decimal-like), which is refused.
- */
+* Function: ipv4_kind
+*
+* Description: A dotted quad with exactly four decimal parts of 0..255 and no
+*              leading zeros ("010" is octal 8 for some resolvers). Returns 1
+*              for such a quad, 0 if the host is not numeric at all, -1 if it
+*              is numeric-looking in any other way (all digits and dots, or a
+*              last label that starts with a digit and is hex/decimal-like),
+*              which is refused.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       h          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if h is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int ipv4_kind(const struct dsc$descriptor *h)
 {
+    DSC_IN(h);
     size_t i, parts = 0, plen = 0, n = h->dsc$w_length;
     unsigned val = 0;
     int all_numeric = 1, last_dot;
@@ -96,8 +204,33 @@ static int ipv4_kind(const struct dsc$descriptor *h)
     return 0;
 }
 
+/*
+* Function: valid_name
+*
+* Description: 1 if the host h is a DNS name as the parser accepts it:
+*              lower-case letters, digits, '-' and '_', labels of 1 to 63
+*              bytes, at most 253 bytes, no empty label and no trailing dot;
+*              else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       h          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if h is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int valid_name(const struct dsc$descriptor *h)
 {
+    DSC_IN(h);
     size_t i, label = 0, n = h->dsc$w_length;
     if (n == 0 || n > 253) return 0;
     for (i = 0; i < n; i++) {
@@ -115,8 +248,32 @@ static int valid_name(const struct dsc$descriptor *h)
     return label != 0;          /* no trailing dot: "host." is a second name */
 }
 
+/*
+* Function: valid_ipv6
+*
+* Description: 1 if the host h looks like an IPv6 literal (2 to 45 bytes of hex
+*              digits, dots and at least two colons); the resolver does the
+*              full check. Else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       h          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if h is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int valid_ipv6(const struct dsc$descriptor *h)
 {
+    DSC_IN(h);
     size_t i, colons = 0, n = h->dsc$w_length;
     if (n < 2 || n > 45) return 0;
     for (i = 0; i < n; i++) {
@@ -127,8 +284,34 @@ static int valid_ipv6(const struct dsc$descriptor *h)
     return colons >= 2;        /* the resolver does the full check */
 }
 
+/*
+* Function: url_parse
+*
+* Description: 1 on success; on failure why (class D) holds a short reason for
+*              the log
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       u          url_t *           -               IN/OUT
+*       s          dsc$descriptor *  const           IN
+*       why        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s or why are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int url_parse(url_t *u, const struct dsc$descriptor *s, struct dsc$descriptor *why)
 {
+    DSC_IN(s);
+    DSC_IN(why);
     static const $DESCRIPTOR(r_chars, "URL contains space, control or non-ASCII characters");
     static const $DESCRIPTOR(r_backslash, "URL contains a backslash");
     static const $DESCRIPTOR(r_scheme, "URL scheme is not http or https");
@@ -255,8 +438,32 @@ int url_parse(url_t *u, const struct dsc$descriptor *s, struct dsc$descriptor *w
     return 1;
 }
 
+/*
+* Function: url_full
+*
+* Description: The whole URL u as text into out: origin and path, and '?' and
+*              the query if there is one. The STR$ status.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       u          url_t *           const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int url_full(struct dsc$descriptor *out, const url_t *u)
 {
+    DSC_IN(out);
     static const $DESCRIPTOR(k_qm, "?");
     if (u->query.dsc$w_length)
         return str$concat(out, &u->origin, &u->path, &k_qm, &u->query, DSC_END);

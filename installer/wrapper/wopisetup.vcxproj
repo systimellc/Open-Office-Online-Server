@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->
+<!--
+  wopisetup.vcxproj - OpenOfficeOnlineServer.exe, the branded installer
+  front end (the wizard).
+
+  Unlike the service and the worker, this program is a normal Win32 GUI
+  application: it MAY use the C runtime and the ordinary UI libraries
+  (wopisetup.c's header says so), so this project deliberately does NOT
+  import common.props - that sheet enforces the no-C-library rule, the
+  Console subsystem and the -fno-builtin build the service needs, none of
+  which apply here. The settings below are therefore spelled out in full,
+  and kept close to common.props where it makes sense (static CRT so the
+  wrapper is self-contained on a clean server; the solution's bin/obj
+  layout; ClangCL, the toolset the rest of the solution uses).
+
+  It embeds the MSI. wopisetup.rc binds WopiServerSetup.msi as an RCDATA
+  resource, by a path relative to the .rc (this directory). So the package
+  of THIS build must sit next to the .rc before the resource compiler runs.
+  The WiX project (installer\wix\WopiServerSetupWix.wixproj), the one
+  package of the product, copies its signed MSI here after it has built it
+  (target CopyMsiToWrapper). The build order is therefore programs -> MSI
+  -> this wrapper: the wrapper depends on the WiX project in
+  WopiServer.sln. (The Visual Studio setup project that could be embedded
+  instead up to 0.50 has been retired: its dialogs could not take every
+  setting.)
+  The target WopiCheckEmbeddedMsi below refuses a package that is missing
+  or older than the programs: an old file left here from an earlier build
+  is embedded without a word otherwise, and what is then handed out
+  installs another build than the one just made.
+-->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{B0F5CC91-C65D-413F-8254-696724757118}</ProjectGuid>
+    <RootNamespace>wopisetup</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>ClangCL</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <UseDebugLibraries>true</UseDebugLibraries>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <!-- the same bin/obj layout the other projects get from common.props.
+       The program is called after the product: OpenOfficeOnlineServer.exe
+       is what an administrator downloads and starts (the project keeps its
+       name, wopisetup). wopisetup.rc says the same in its version
+       resource, and the pipeline publishes it under this name. -->
+  <PropertyGroup>
+    <TargetName>OpenOfficeOnlineServer</TargetName>
+    <OutDir>$(SolutionDir)bin\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)obj\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
+    <LinkIncremental Condition="'$(Configuration)'=='Release'">false</LinkIncremental>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <CompileAs>CompileAsC</CompileAs>
+      <LanguageStandard_C>stdc11</LanguageStandard_C>
+      <WarningLevel>Level4</WarningLevel>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_WIN32_WINNT=0x0A00;UNICODE;_UNICODE;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <!-- static CRT, so the wrapper needs no redistributable on the server -->
+      <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebug</RuntimeLibrary>
+      <RuntimeLibrary Condition="'$(Configuration)'=='Release'">MultiThreaded</RuntimeLibrary>
+      <Optimization Condition="'$(Configuration)'=='Release'">MaxSpeed</Optimization>
+      <Optimization Condition="'$(Configuration)'=='Debug'">Disabled</Optimization>
+      <ControlFlowGuard>Guard</ControlFlowGuard>
+      <BufferSecurityCheck>true</BufferSecurityCheck>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+      <AdditionalOptions>-Wno-unused-parameter %(AdditionalOptions)</AdditionalOptions>
+      <!-- version.h: /? names the version of the build -->
+      <AdditionalIncludeDirectories>$(SolutionDir)src\common;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ResourceCompile>
+      <!-- wopisetup.rc includes version.h: the wizard carries the version
+           of the build it installs -->
+      <AdditionalIncludeDirectories>$(SolutionDir)src\common;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ResourceCompile>
+    <Link>
+      <!-- a windowed program: the entry point is wWinMain -->
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <RandomizedBaseAddress>true</RandomizedBaseAddress>
+      <DataExecutionPrevention>true</DataExecutionPrevention>
+      <AdditionalOptions>/HIGHENTROPYVA %(AdditionalOptions)</AdditionalOptions>
+      <!-- UI, common/file dialogs, GDI, registry, shell. kernel32 (process
+           creation, temp files) is a default import library. -->
+      <AdditionalDependencies>comctl32.lib;comdlg32.lib;user32.lib;gdi32.lib;advapi32.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <!-- no UAC entry from the linker: wopisetup.manifest states the
+           level (asInvoker), and two entries that differ stop the manifest
+           tool ("Values of attribute level not equal") -->
+      <EnableUAC>false</EnableUAC>
+    </Link>
+    <Manifest>
+      <!-- embed the application manifest (asInvoker + themed Common
+           Controls v6) through the manifest tool, the single source. It must
+           NOT also be in wopisetup.rc, or there are two RT_MANIFEST resources
+           and the linker reports a duplicate. -->
+      <AdditionalManifestFiles>$(ProjectDir)wopisetup.manifest</AdditionalManifestFiles>
+    </Manifest>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="wopisetup.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="wopisetup.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="wopisetup.manifest" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!--
+    The package that is about to be embedded must be there, and must be of
+    this build. Checked before anything is compiled.
+
+    "Of this build" is judged by time: an MSI that packs wopisvc.exe is made
+    after wopisvc.exe, so a package that is OLDER than the program next to
+    it in the output directory cannot contain it. (Copying keeps the time
+    the file was written, so a package copied here by hand or by the WiX
+    project still carries the time it was built.) This is what catches the
+    file an earlier build left behind: when the WiX project fails or is
+    unloaded, nothing replaces it, and without this check the wizard would
+    quietly carry the old package - an old build, installed by a new wizard.
+
+    The times are compared as ticks (100 ns) read with MSBuild's own
+    property functions. The comparison sits in a PropertyGroup of its own
+    whose condition is that both times were read: a numeric comparison with
+    an empty operand is an MSBuild error, and this way it is never
+    evaluated when a file is missing (the first Error covers a missing
+    package; without wopisvc.exe there is nothing to compare with).
+  -->
+  <Target Name="WopiCheckEmbeddedMsi" BeforeTargets="ClCompile">
+    <PropertyGroup>
+      <WopiEmbeddedMsi>$(ProjectDir)WopiServerSetup.msi</WopiEmbeddedMsi>
+      <WopiPackedProgram>$(OutDir)wopisvc.exe</WopiPackedProgram>
+      <WopiEmbeddedMsiTicks Condition="Exists('$(WopiEmbeddedMsi)')">$([System.IO.File]::GetLastWriteTime('$(WopiEmbeddedMsi)').Ticks)</WopiEmbeddedMsiTicks>
+      <WopiPackedProgramTicks Condition="Exists('$(WopiPackedProgram)')">$([System.IO.File]::GetLastWriteTime('$(WopiPackedProgram)').Ticks)</WopiPackedProgramTicks>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(WopiEmbeddedMsiTicks)' != '' And '$(WopiPackedProgramTicks)' != ''">
+      <WopiEmbeddedMsiIsOld Condition="$(WopiEmbeddedMsiTicks) &lt; $(WopiPackedProgramTicks)">true</WopiEmbeddedMsiIsOld>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(WopiEmbeddedMsi)')"
+           Text="wopisetup: there is no WopiServerSetup.msi in installer\wrapper to embed. Build the WopiServerSetupWix project - it copies its package here after it has built it; look at that project's own errors if it did not." />
+    <Error Condition="'$(WopiEmbeddedMsiIsOld)' == 'true'"
+           Text="wopisetup: installer\wrapper\WopiServerSetup.msi is older than $(WopiPackedProgram) - it is the package of an earlier build and does not contain these programs. Build the WopiServerSetupWix project again - it copies its package here; look at that project's own errors if it did not." />
+    <Message Importance="high" Text="wopisetup: embedding $(WopiEmbeddedMsi)" />
+  </Target>
+  <!--
+    Sign the wizard, the same way common.props signs the programs (that
+    sheet is not imported here, so the step is repeated): same script, same
+    certificate, SHA-256 + RFC 3161 timestamp. AfterTargets="PostBuildEvent"
+    so it runs last, once the MSI is embedded and nothing more is written to
+    the file - a signature covers the bytes as they are. Sign-WopiFiles.ps1
+    skips a file that is already signed and, on a machine without the
+    certificate, leaves a build unsigned rather than failing.
+  -->
+  <Target Name="WopiSign" AfterTargets="PostBuildEvent">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(TargetPath)&quot;" />
+  </Target>
+</Project>

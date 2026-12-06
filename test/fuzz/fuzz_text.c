@@ -111,7 +111,7 @@ static void check_json_text(const struct dsc$descriptor *in, size_t max)
     memcpy(doc, head, at);
     if (n) memcpy(doc + at, out.dsc$a_pointer, n);
     memcpy(doc + at + n, tail, sizeof tail - 1);
-    FZ_REQUIRE(json_members(doc, at + n + sizeof tail - 1, any_member, NULL), "a document around the string is JSON");
+    FZ_REQUIRE(json_members(T64(doc, at + n + sizeof tail - 1), any_member, NULL), "a document around the string is JSON");
     str$free1_dx(&out);
 }
 
@@ -189,7 +189,7 @@ static void check_base64(const uint8_t *data, size_t size, int url_safe)
     size_t i, n, k = 0, body;
     unsigned acc = 0, bits = 0;
     if (size > 40000) size = 40000;                       /* four bytes for three */
-    FZ_REQUIRE($VMS_STATUS_SUCCESS(b64_append(&out, data, size, url_safe)), "b64_append succeeds");
+    FZ_REQUIRE($VMS_STATUS_SUCCESS(b64_append(&out, T32(data, size), url_safe)), "b64_append succeeds");
     n = out.dsc$w_length;
     if (url_safe) FZ_REQUIRE(n == (size * 4 + 2) / 3, "URL-safe base64 has no padding");
     else FZ_REQUIRE(n == (size + 2) / 3 * 4, "base64 is padded to a multiple of four");
@@ -377,7 +377,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         check_log(&in, 16);
         check_log(&in, 200);
         check_log(&in, LOG_LINE_MAX);
-        FZ_REQUIRE(utf8_valid(data, size) == fz_utf8_ok(data, size), "utf8_valid agrees with the standard's table");
+        FZ_REQUIRE(utf8_valid_dx64(T64(data, size)) == fz_utf8_ok(data, size), "utf8_valid agrees with the standard's table");
         check_json_text(&in, 16);
         check_json_text(&in, 120);
         check_xml(&in);

@@ -46,6 +46,29 @@
 /* bytes per ReadFile, and the size of the copy buffer */
 #define CHUNK 65536
 
+/*
+* Function: open_error
+*
+* Description: The fetch result for a Windows error of opening a file on a
+*              share: FETCH_NOTFOUND for a missing file, path, server or share,
+*              FETCH_DENIED for access denied or an unknown computer account,
+*              FETCH_FAILED otherwise.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       e          DWORD     -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int open_error(DWORD e)
 {
     switch (e) {
@@ -62,9 +85,42 @@ static int open_error(DWORD e)
     }
 }
 
+/*
+* Function: plat_unc_read
+*
+* Description: Copies \\server\share\...\file (already checked by unc_check()
+*              and against OnlineViewerHosts) to dst, at most max bytes. Only a
+*              plain file is read - no directory, no reparse point. FETCH_*;
+*              err gets a detail for the log.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       unc        dsc$descriptor *  const           IN
+*       max        uint64_t          -               IN
+*       dst        dsc$descriptor *  const           IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if unc, dst or
+*               err are not a valid descriptor.
+*               Writes files, pipes or devices (WriteFile).
+*               Opens or creates files (CreateFileW).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int plat_unc_read(const config *c, const struct dsc$descriptor *unc, uint64_t max,
                   const struct dsc$descriptor *dst, struct dsc$descriptor *err)
 {
+    DSC_IN(unc);
+    DSC_IN(dst);
+    DSC_IN(err);
     static const $DESCRIPTOR(m_unc, "not a UNC path");
     static const $DESCRIPTOR(m_open, "cannot open the file on the share");
     static const $DESCRIPTOR(m_plain, "not a plain file");

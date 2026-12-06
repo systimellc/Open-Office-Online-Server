@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  The wizard asks for no administrator rights here (asInvoker): /? and
+  /extract need none, and a program that Windows elevates on start gets
+  neither the console it was started from nor a redirected output, so
+  "OpenOfficeOnlineServer.exe /? > options.txt" would write nothing. The
+  wizard itself asks for them before it shows a page: it starts itself
+  again with the verb "runas" (wopisetup.c, run_elevated), so the msiexec
+  it launches is elevated - one UAC prompt, and no unelevated-UI /
+  elevated-execute split to lose the settings across.
+
+  The level is stated all the same. A program without it whose name says
+  "setup" or "install" is elevated by Windows' installer detection; stated,
+  it is not. This file is the one place that states it: the project tells
+  the linker not to write a UAC entry of its own (EnableUAC false in
+  wopisetup.vcxproj) - two entries with different levels stop the manifest
+  tool with an error.
+
+  It also opts into Common Controls v6, so the edit boxes, checkboxes and
+  the progress bar render themed (the modern look) rather than as
+  Windows-95 grey controls, and declares awareness of recent Windows so it
+  is not shimmed or virtualised.
+-->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="Systime.OpenOfficeOnlineServer.Setup" version="1.0.0.0" processorArchitecture="amd64"/>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+                        processorArchitecture="amd64" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/> <!-- Windows 10/11 -->
+      <supportedOS Id="{1f676c76-80e1-4239-95bb-83d0f6d0da78}"/> <!-- Windows 8.1 -->
+    </application>
+  </compatibility>
+</assembly>

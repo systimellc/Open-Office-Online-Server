@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Hungarian (Hungary) - magyar (Magyarország)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = Hibás kérés
+page.not_found.title = Nem található
+page.method.title = A metódus nem engedélyezett
+page.method.text = Ez a metódus nem támogatott.
+page.busy.title = A kiszolgáló foglalt
+page.busy.text = Túl sok dokumentum van megnyitva. Próbálkozzon újra később.
+page.nothing.text = Ezen a címen nincs semmi.
+page.ref.html = Hivatkozás a rendszergazda számára: <code>{1}</code>
+page.wait.title = Egy pillanat
+page.wait.text = A kiszolgáló éppen más dokumentumokat készít elő. Ez a lap néhány másodperc múlva magától újra próbálkozik.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = Írásvédett: {1}
+bar.edit = Szerkesztés a böngészőben
+bar.edit.tip = A dokumentum megnyitása szerkesztésre
+bar.close = Bezárás
+bar.print = Nyomtatás
+bar.print.tip = A dokumentum megnyitása PDF-fájlként nyomtatáshoz vagy mentéshez
+bar.save = Mentés
+bar.save.tip = Mentés (Ctrl+S)
+bar.preparing = A dokumentum előkészítése…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = a szerkesztés nincs engedélyezve ezen a kiszolgálón
+bar.noedit.type = ez a kiszolgáló nem szerkeszti ezt a fájltípust
+bar.noedit.write = a dokumentumtár nem engedi, hogy módosítsa ezt a fájlt
+bar.noedit.readonly = a dokumentumtár szerint a fájl írásvédett
+bar.noedit.web = a dokumentumtár nem engedi a böngészőben való szerkesztését
+bar.noedit.locks = a dokumentumtár nem kínál hozzá zárolást
+bar.noedit.update = a dokumentumtár nem fogadja el a mentését
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = Ezt a címet egy WOPI-gazdagép nyitja meg egy űrlap POST-kérésével, amely tartalmazza a hozzáférési jogkivonatot.
+wopi.large.title = Túl nagy kérés
+wopi.large.text = A kérés törzse túl nagy.
+wopi.form.title = Nem támogatott kérés
+wopi.form.text = A kérésnek HTML-űrlap POST-kérésének kell lennie.
+wopi.src_bad = A WOPISrc formátuma hibás, vagy kétszer van megadva.
+wopi.src_missing = Hiányzik a WOPISrc.
+wopi.token_missing = Hiányzik a hozzáférési jogkivonat.
+wopi.ttl_bad = Az access_token_ttl formátuma hibás.
+wopi.expired.title = A hozzáférés lejárt
+wopi.expired.text = A hozzáférési jogkivonat lejárt. Töltse be újra a lapot a dokumentumtárban.
+wopi.src_invalid = A WOPISrc nem érvényes cím.
+wopi.host.title = A gazdagép nem engedélyezett
+wopi.host.text = Ez a kiszolgáló nem szolgáltat dokumentumokat ennek a gazdagépnek.
+wopi.denied.title = Hozzáférés megtagadva
+wopi.denied.text = A dokumentumtár megtagadta a hozzáférést ehhez a dokumentumhoz.
+wopi.gone.text = A dokumentum már nem létezik.
+wopi.unavailable.title = A dokumentumtár nem érhető el
+wopi.unavailable.text = A dokumentumtár nem volt elérhető.
+wopi.host_error.title = Dokumentumtár-hiba
+wopi.host_status.text = A dokumentumtár hibával válaszolt (HTTP {1}).
+wopi.host_answer.text = A dokumentumtár olyan választ küldött, amelyet ez a kiszolgáló nem tud használni.
+wopi.type.title = Nem támogatott fájltípus
+wopi.type.text = Ez a fájltípus nem jeleníthető meg.
+wopi.restricted.title = Korlátozott dokumentum
+wopi.restricted.text = A dokumentumtár nem engedélyezi a dokumentum nyomtatását, másolását vagy letöltését; ez a megjelenítő ezt nem tudja biztosítani.
+wopi.too_big.title = Túl nagy dokumentum
+wopi.too_big.text = A dokumentum nagyobb annál, amit ez a kiszolgáló elfogad.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = A OneNote nincs engedélyezve
+onenote.off.text = Ez a kiszolgáló nem jelenít meg OneNote-jegyzetfüzeteket (az EnableOneNote értéke 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Office-dokumentumok a webböngészőben
+start.off.lead = Ez a kiszolgáló Word-, Excel- és PowerPoint-dokumentumokat jelenít meg a SharePoint Server, az Exchange Server és a Skype Vállalati verzió Server számára.
+start.off.note = A dokumentumok címük alapján történő megnyitása ki van kapcsolva ezen a kiszolgálón.
+start.heading = Dokumentumok megnyitása webböngészőben
+start.lead = Hozzon létre egy hivatkozást, amely bármely webböngészőben megjelenít egy Word-, Excel- vagy PowerPoint-dokumentumot. Az olvasásához semmit sem kell telepíteni.
+start.address.label = A dokumentum címe (http, https vagy \\kiszolgáló\megosztás\fájl)
+start.create = Hivatkozás létrehozása
+start.result.link.heading = A dokumentum megnyitása böngészőben
+start.result.link.label = Hivatkozás
+start.result.test = A hivatkozás kipróbálása
+start.result.code.heading = A dokumentum beágyazása egy weblapba
+start.result.code.label = Beágyazási kód
+start.copy = Másolás a vágólapra
+start.manual.heading = Hivatkozások saját kezű megírása
+start.manual.intro.html = Írja a dokumentum URL-kódolt címét az <code>src</code> paraméterbe. Egy <code>{1}</code> helyen lévő dokumentum esetén:
+start.types.heading = Fájltípusok
+start.note = A dokumentumnak bejelentkezés nélkül olvashatónak kell lennie, a kiszolgáló rendszergazdája által engedélyezett helyről.
+start.footer.rendered = a dokumentumokat a LibreOffice jeleníti meg
+start.footer.discovery = WOPI-felderítés
+js.copied = Másolva
+viewer.off = A dokumentumok címük alapján történő megnyitása ki van kapcsolva ezen a kiszolgálón.
+viewer.scheme = Ez a kiszolgáló csak https-címekről nyit meg dokumentumokat.
+viewer.host = Ez a kiszolgáló nem nyit meg dokumentumokat erről a helyről.
+viewer.type = Ez a fájltípus nem jeleníthető meg. A Word-, Excel-, PowerPoint-, OpenDocument- és PDF-fájlok igen.
+viewer.syntax = Ez nem használható cím. Adja meg egy dokumentum http- vagy https-címét, vagy egy fájlmegosztás elérési útját, például \\kiszolgáló\megosztás\mappa\jelentés.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = Ez egy beágyazott dokumentum, amelyet a(z) {1} jelenít meg.
+viewer.unavailable.title = Nem érhető el
+viewer.src_bad = A cím (src) formátuma hibás, vagy kétszer van megadva.
+viewer.src_missing = Hiányzik a dokumentum címe (src).
+viewer.location.title = A hely nem engedélyezett
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = A dokumentumot nem sikerült betölteni a dokumentumtárból.
+doc.fetch.notfound = A dokumentum nem található a címén.
+doc.fetch.denied = Ez a kiszolgáló nem olvashatja a dokumentumot. A cím alapján megnyitott dokumentumoknak bejelentkezés nélkül olvashatónak kell lenniük.
+doc.fetch.toobig = A dokumentum nagyobb annál, amit ez a kiszolgáló elfogad.
+doc.fetch.redirect = A cím egy másik helyre irányít át. Használja a dokumentum végleges címét.
+doc.fetch.failed = A dokumentumot nem sikerült betölteni a címéről.
+one.prepare = A jegyzetfüzetet nem sikerült előkészíteni.
+one.list = A dokumentumtár nem tudta listázni a jegyzetfüzet szakaszait.
+one.none = Ennek a jegyzetfüzetnek nincsenek megjeleníthető szakaszai.
+one.failed = A jegyzetfüzet egyetlen szakaszát sem sikerült megjeleníteni.
+one.section_bad = Ezt a szakaszt nem sikerült megjeleníteni.
+one.sections_more = Meg nem jelenített szakaszok: {1} (egy jegyzetfüzet legfeljebb 64-et jelenít meg).
+one.untitled = Névtelen lap
+one.ink = Ezen a lapon kézírás van, amely itt nem jelenik meg.
+one.empty = Ennek a szakasznak nincsenek lapjai.
+one.more = Meg nem jelenített lapok: {1} (egy szakasz legfeljebb 2000-et jelenít meg).
+doc.prepare = A dokumentumot nem sikerült előkészíteni.
+doc.notpdf = A fájl nem PDF-dokumentum.
+doc.magic = A fájl tartalma nem egyezik a típusával.
+doc.timeout = A dokumentum előkészítése túl sokáig tartott.
+doc.failed = A dokumentumot nem sikerült megjeleníteni. Lehet, hogy sérült, vagy jelszó védi.
+doc.ended.title = A munkamenet véget ért
+doc.ended.text = Ez a nézet lejárt. Töltse be újra a lapot a dokumentumtárban.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = Nem mentett módosítások
+js.saved_all = Minden módosítás mentve
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = {1} másodperce
+js.ago_minutes = {1} perce
+js.read_expired = Ez a nézet lejárt. Töltse be újra a lapot a dokumentumtárban a dokumentum olvasásához.
+js.session_ended = Ez a szerkesztési munkamenet véget ért: lejárt, vagy bezárták.
+js.maybe_unsaved = Előfordulhat, hogy a legutóbbi módosítások nem lettek mentve.
+js.close_reopen = A folytatáshoz zárja be ezt az ablakot, és nyissa meg újra a dokumentumot.
+js.stopped_host = A szerkesztés leállt: a dokumentumot valaki más módosította vagy zárolta a tárában.
+js.stopped_failed = A szerkesztés leállt, mert a kiszolgáló dokumentumszerkesztője hibát észlelt.
+js.lost_all = A dokumentum megnyitása óta végzett módosítások nem lettek mentve.
+js.lost_since = A legutóbbi mentés ({1}) után végzett módosítások elvesztek.
+js.saved = Mentve
+js.not_saved = Nincs mentve
+js.not_saved_why = Nincs mentve: {1}
+js.unsaved_write = a dokumentumot nem sikerült a formátumában kiírni
+js.unsaved_conflict = valaki más zárolta a dokumentumot a tárában
+js.unsaved_size = a dokumentum túl nagy a tárához
+js.unsaved_denied = a tár már nem fogad el módosításokat Öntől - lehet, hogy a bejelentkezése lejárt
+js.unsaved_host = a dokumentumtár nem válaszolt
+js.saving = Mentés…
+js.paste_cut = A szöveg túl hosszú volt: az eleje lett beillesztve
+js.press_cut = A kivágáshoz nyomja le a következőt: {1}
+js.press_cut_again = A kivágáshoz nyomja le újra a következőt: {1}
+js.press_copy = A másoláshoz nyomja le a következőt: {1}
+js.press_copy_again = A másoláshoz nyomja le újra a következőt: {1}
+js.press_paste = A beillesztéshez nyomja le a következőt: {1}
+js.no_highlight = Nincs kiemelés
+js.no_fill = Nincs kitöltés
+js.automatic = Automatikus
+js.color = {1} szín
+js.fx_too_long = A tartalom túl hosszú a szerkesztőléchez
+js.fx_cell_only = Ez a tartalom csak a cellában módosítható
+js.name_box = Írjon be egy cellát, például B7, vagy egy tartományt, például A1:C4
+js.merge_content = A cellák csak akkor egyesíthetők, ha az elsőn kívül egyik cellának sincs tartalma
+js.sheet_not_added = Nem sikerült munkalapot hozzáadni - védett a munkafüzet?
+js.sheet_name = A munkalap neve
+js.sheet_name_rule = A munkalap neve 1-31 karakter hosszú, nem tartalmazza a [ ] : * ? / \ karaktereket, és nem kezdődik és nem végződik aposztróffal
+js.sheet_delete_ask = Törli a(z) „{1}” munkalapot és mindent, ami rajta van? A Visszavonás visszahozza.
+js.delete = Törlés
+js.cancel = Mégse
+js.sheet_insert = Munkalap beszúrása
+js.rename = Átnevezés
+js.page_of = {1}. oldal / {2}
+js.open_locked = A dokumentumot valaki más szerkeszti egy másik alkalmazásban. Itt akkor szerkeszthető, amikor az illető bezárta.
+js.open_here = A dokumentumot már szerkesztik a böngészőben, egy másik helyről megnyitva: a tár egy másik címén keresztül vagy egy másik kiszolgálón. Nyissa meg ugyanúgy, ahogy a többiek, hogy együtt dolgozhassanak rajta.
+js.open_refused = A dokumentumtár nem engedélyezte a dokumentum zárolását szerkesztéshez.
+js.open_full = A kiszolgálón jelenleg túl sok dokumentum van megnyitva szerkesztésre. Próbálkozzon újra később.
+js.open_farm = A dokumentum szerkesztésre meg van nyitva a farm egy másik kiszolgálóján.
+js.open_sheets = Ebben a munkafüzetben több munkalap van, mint amennyi a böngészőben szerkeszthető (256). A megtekintéséhez zárja be ezt az ablakot, vagy szerkessze az Excelben.
+js.open_kind = A fájl nem az, aminek a neve mutatja, és nem szerkeszthető a böngészőben.
+js.open_draw = Ez a kiszolgáló jelenleg nem tud munkafüzeteket megjeleníteni a böngésző szerkesztőjében. A munkafüzet megtekintéséhez zárja be ezt az ablakot. A kiszolgáló naplója megmondja a rendszergazdának az okát.
+js.open_failed = A dokumentumot nem sikerült megnyitni szerkesztésre.
+js.show_ended = A bemutató itt már nem látható: ez a nézet lejárt, vagy bezárták. Nyissa meg újra az értekezletből.
+js.show_expired = Ez a nézet lejárt. Töltse be újra a lapot a dokumentumtárban a bemutató megtekintéséhez.
+js.following = Az előadó követése
+js.presentation = Bemutató
+js.slide_n = {1}. dia
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = Parancsok
+ed.save_ctrl_s = Mentés (Ctrl+S)
+ed.undo = Visszavonás
+ed.undo_ctrl_z = Visszavonás (Ctrl+Z)
+ed.redo_ctrl_y = Mégis (Ctrl+Y)
+ed.redo = Mégis
+ed.clipboard = Vágólap
+ed.paste_ctrl_v = Beillesztés (Ctrl+V)
+ed.paste = Beillesztés
+ed.cut_ctrl_x = Kivágás (Ctrl+X)
+ed.cut = Kivágás
+ed.copy_ctrl_c = Másolás (Ctrl+C)
+ed.copy = Másolás
+ed.font = Betűtípus
+ed.font_size = Betűméret
+ed.bold_ctrl_b = Félkövér (Ctrl+B)
+ed.bold = Félkövér
+ed.italic_ctrl_i = Dőlt (Ctrl+I)
+ed.italic = Dőlt
+ed.underline_ctrl_u = Aláhúzott (Ctrl+U)
+ed.underline = Aláhúzott
+ed.strikethrough = Áthúzott
+ed.subscript = Alsó index
+ed.superscript = Felső index
+ed.font_color = Betűszín
+ed.more_font_colors = További betűszínek
+ed.highlight = Kiemelés
+ed.more_highlight_colors = További kiemelési színek
+ed.clear_formatting = Formázás törlése
+ed.paragraph = Bekezdés
+ed.bullets = Felsorolás
+ed.numbering = Számozás
+ed.decrease_indent = Behúzás csökkentése
+ed.increase_indent = Behúzás növelése
+ed.align_left = Balra igazítás
+ed.center = Középre igazítás
+ed.align_right = Jobbra igazítás
+ed.justify = Sorkizárt
+ed.styles = Stílusok
+ed.paragraph_style = Bekezdésstílus
+ed.show_all_commands = Az összes parancs megjelenítése
+ed.zoom = Nagyítás
+ed.zoom_out = Kicsinyítés
+ed.zoom_in = Nagyítás
+ed.zoom_100_doc = A dokumentum megjelenítése 100%-os nagyításban
+ed.page_width_tip = Az oldal szélességének igazítása az ablakhoz
+ed.document_text = A dokumentum szövege
+ed.zoom_toggle_tip = Váltás az ablak szélessége és a 100% között
+ed.file = Fájl
+ed.home = Kezdőlap
+ed.view = Nézet
+ed.save = Mentés
+ed.page_width = Oldalszélesség
+ed.opening_the_document = A dokumentum megnyitása…
+ed.fill_color = Kitöltőszín
+ed.more_fill_colors = További kitöltőszínek
+ed.alignment = Igazítás
+ed.top_align = Igazítás felülre
+ed.middle_align = Igazítás középre
+ed.bottom_align = Igazítás alulra
+ed.wrap_text = Sortöréssel több sorba
+ed.merge_and_center = Cellaegyesítés és középre igazítás
+ed.number = Szám
+ed.general_number_format = Általános számformátum
+ed.currency = Pénznem
+ed.percentage = Százalék
+ed.date = Dátum
+ed.increase_decimals = Tizedesjegyek számának növelése
+ed.decrease_decimals = Tizedesjegyek számának csökkentése
+ed.cells = Cellák
+ed.insert_rows_above = Sorok beszúrása fölé
+ed.insert_columns_to_the_left = Oszlopok beszúrása balra
+ed.delete_rows = Sorok törlése
+ed.delete_columns = Oszlopok törlése
+ed.editing = Szerkesztés
+ed.autosum = AutoSzum
+ed.sort_a_to_z = Rendezés A-Z
+ed.sort_z_to_a = Rendezés Z-A
+ed.zoom_100_sheet = A munkalap megjelenítése 100%-os nagyításban
+ed.name_box = Névmező: a cella vagy egy cella, ahová ugrani kell
+ed.name_box_tip = A cella - írjon be egyet, például B7, és nyomja le az Enter billentyűt az odaugráshoz
+ed.formula_bar = Szerkesztőléc: a cella tartalma
+ed.formula_bar_tip = A cella tartalma - módosítsa, és nyomja le az Enter billentyűt
+ed.select_all_cells = Az összes cella kijelölése
+ed.cell_content = Cellatartalom
+ed.sheets = Munkalapok
+ed.new_sheet = Új munkalap
+ed.opening_the_workbook = A munkafüzet megnyitása…
+ed.print_doc_tip = A dokumentum megnyitása PDF-fájlként nyomtatáshoz vagy mentéshez (Ctrl+P)
+ed.copy_text_tip = A kijelölt szöveg másolása (Ctrl+C)
+ed.select_all_text_tip = A teljes szöveg kijelölése (Ctrl+A)
+ed.print = Nyomtatás
+ed.document = Dokumentum
+ed.select_all = Az összes kijelölése
+ed.print_book_tip = A munkafüzet megnyitása PDF-fájlként nyomtatáshoz vagy mentéshez (Ctrl+P)
+ed.copy_cells_tip = A kijelölt cellák másolása (Ctrl+C)
+ed.select_all_cells_tip = Az összes cella kijelölése (Ctrl+A)
+ed.cell_content_read = A cella tartalma
+ed.sheet = Munkalap
+ed.slides = Diák
+ed.slide = Dia
+ed.previous_slide_tip = Előző dia (Balra nyíl, Page Up)
+ed.previous_slide = Előző dia
+ed.next_slide_tip = Következő dia (Jobbra nyíl, Page Down, Szóköz)
+ed.next_slide = Következő dia
+ed.slide_show_tip = A diák megjelenítése teljes képernyőn, ettől kezdve (Shift+F5). Az Esc befejezi a diavetítést.
+ed.opening_the_presentation = A bemutató megnyitása…
+ed.slide_show = Diavetítés

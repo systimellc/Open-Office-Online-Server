@@ -58,8 +58,27 @@ static NCRYPT_KEY_HANDLE g_key[2];       /* [0] current, [1] old           */
 static BCRYPT_ALG_HANDLE g_sha;
 
 /* index of the current key: 0 = A, 1 = B */
-/* ProofKeyCurrent as read; 0 if absent. v: a small class D buffer the
- * registry may fill up to its size, never beyond. */
+/*
+* Function: read_current
+*
+* Description: ProofKeyCurrent as read; 0 if absent. v: a small class D buffer
+*              the registry may fill up to its size, never beyond.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       first      wchar_t *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int read_current(wchar_t *first)
 {
     $DESCRIPTOR_D(v);
@@ -69,19 +88,60 @@ static int read_current(wchar_t *first)
     sz = v.dsc$w_length;
     if (RegGetValueW(HKEY_LOCAL_MACHINE, W(&w_reg_key), W(&rv_proof_current), RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
                      NULL, WBUF(&v), &sz) == ERROR_SUCCESS) {
-        *first = W(&v)[0];
+        *first = WBUF(&v)[0];        /* the buffer has 8 characters; the first is read */
         ok = 1;
     }
     str$free1_dx(&v);
     return ok;
 }
 
+/*
+* Function: current_slot
+*
+* Description: Which proof key is the current one, as the registry says: 1 for
+*              key B, 0 for key A (also when nothing is recorded).
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int current_slot(void)
 {
     wchar_t c = 0;
     return read_current(&c) && c == L'B';
 }
 
+/*
+* Function: set_current_slot
+*
+* Description: Records slot (0: key A, 1: key B) as the current proof key in
+*              the registry. 1 if it was written.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       slot       int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int set_current_slot(int slot)
 {
     static const DESCRIPTOR_W(w_a, L"A");
@@ -92,6 +152,27 @@ static int set_current_slot(int slot)
                            v->dsc$w_length) == ERROR_SUCCESS;
 }
 
+/*
+* Function: proofkeys_unload
+*
+* Description: Lets go of the key handles when the service stops, under the
+*              lock a signing request takes: a key is never freed while a
+*              signature is being made with it.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_key, g_prov and g_sha.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void proofkeys_unload(void)
 {
     int i;
@@ -107,8 +188,34 @@ void proofkeys_unload(void)
     ReleaseSRWLockExclusive(&g_mtx);
 }
 
+/*
+* Function: proofkeys_load
+*
+* Description: Opens the current and the old proof key in the machine key
+*              store, and SHA-256, and makes them the ones the service signs
+*              with (at start and after a rotation). 1, or 0 with the reason in
+*              err (the keys in use stay).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
+*               valid descriptor.
+*               Changes g_key, g_prov and g_sha.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int proofkeys_load(struct dsc$descriptor *err)
 {
+    DSC_IN(err);
     static const $DESCRIPTOR(m_open, "cannot open a proof key (run \"wopisvc install\" as administrator)");
     static const $DESCRIPTOR(m_sha, "SHA-256 not available");
     int cur = current_slot(), i;
@@ -170,58 +277,190 @@ int proofkeys_load(struct dsc$descriptor *err)
     return 1;
 }
 
-static int sha256(BCRYPT_ALG_HANDLE alg, const unsigned char *p, size_t n, unsigned char out[32])
+/*
+* Function: sha256
+*
+* Description: one-shot SHA-256 with the system's provider; the hash object is
+*              destroyed on every path. BCryptHashData takes a 32-bit length,
+*              so more than that is refused rather than cut.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       alg        BCRYPT_ALG_HANDLE   -               IN
+*       data       dsc64$descriptor *  const           IN
+*       out        unsigned char[32]   -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if data is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int sha256(BCRYPT_ALG_HANDLE alg, const struct dsc64$descriptor *data, unsigned char out[32])
 {
+    DSC64_IN(data);
     BCRYPT_HASH_HANDLE h = NULL;
+    uint64_t n = data->dsc64$pq_pointer ? data->dsc64$q_length : 0;
     int ok;
     if (n > 0xFFFFFFFFu) return 0;
+    /* the address and the count CNG is given are the one descriptor's */
     ok = BCRYPT_SUCCESS(BCryptCreateHash(alg, &h, NULL, 0, NULL, 0, 0)) &&
-         BCRYPT_SUCCESS(BCryptHashData(h, (PUCHAR) p, (ULONG) n, 0)) &&
+         BCRYPT_SUCCESS(BCryptHashData(h, (PUCHAR) data->dsc64$pq_pointer, (ULONG) n, 0)) &&
          BCRYPT_SUCCESS(BCryptFinishHash(h, out, 32, 0));
     if (h) BCryptDestroyHash(h);
     return ok;
 }
 
-int plat_proof_sign(int old, const unsigned char *data, size_t n,
-                    unsigned char *sig, size_t cap, size_t *len)
+/*
+* Function: plat_proof_sign
+*
+* Description: PKCS#1 v1.5 / SHA-256 signature of data with the current (old =
+*              0) or previous (old = 1) proof key, into sig: a class D string
+*              of the signature's bytes (replaced; emptied on failure)
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       old        int                 -               IN
+*       data       dsc64$descriptor *  const           IN
+*       sig        dsc$descriptor *    -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if data or sig
+*               are not a valid descriptor.
+*               Can give the memory of sig back (it is empty then).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int plat_proof_sign(int old, const struct dsc64$descriptor *data, struct dsc$descriptor *sig)
 {
+    DSC64_IN(data);
+    DSC_IN(sig);
     unsigned char hash[32];
+    /* room for the signature of a key of up to 8192 bits; a larger key's
+     * is refused by NCryptSignHash (NTE_BUFFER_TOO_SMALL), not cut */
+    unsigned char out[1024];
+    struct dsc$descriptor signature;
     BCRYPT_PKCS1_PADDING_INFO pad;
     DWORD got = 0;
     SECURITY_STATUS st = NTE_INVALID_HANDLE;
     pad.pszAlgId = BCRYPT_SHA256_ALGORITHM;
+    str$free1_dx(sig);                  /* empty on every failure below */
     AcquireSRWLockExclusive(&g_mtx);
-    if (g_key[old ? 1 : 0] && sha256(g_sha, data, n, hash))
-        st = NCryptSignHash(g_key[old ? 1 : 0], &pad, hash, sizeof hash, sig, (DWORD) cap, &got,
+    if (g_key[old ? 1 : 0] && sha256(g_sha, data, hash))
+        st = NCryptSignHash(g_key[old ? 1 : 0], &pad, hash, sizeof hash, out, (DWORD) sizeof out, &got,
                             BCRYPT_PAD_PKCS1 | NCRYPT_SILENT_FLAG);
     ReleaseSRWLockExclusive(&g_mtx);
-    *len = got;
-    return st == ERROR_SUCCESS && got > 0;
+    /* CNG's count against the block it was given, then the bytes as a
+     * string (a view of the block) copied into the caller's class D string */
+    if (st != ERROR_SUCCESS || got == 0 || got > sizeof out) return 0;
+    if (!$VMS_STATUS_SUCCESS(dsc_view(&signature, out, got))) return 0;
+    return $VMS_STATUS_SUCCESS(str$copy_dx(sig, &signature));
 }
 
-/* BCRYPT_RSAPUBLIC_BLOB: header, then exponent and modulus, big-endian */
-int plat_proof_public(int old, buf *modulus, buf *exponent)
+/*
+* Function: plat_proof_public
+*
+* Description: The public part of the current (old 0) or the old (old 1) proof
+*              key, big-endian as discovery publishes it, into modulus and
+*              exponent. 1, or 0 if there is no key or the exported blob is not
+*              an RSA public key blob.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       old        int               -               IN
+*       modulus    dsc$descriptor *  -               IN/OUT
+*       exponent   dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if modulus or
+*               exponent are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int plat_proof_public(int old, struct dsc$descriptor *modulus, struct dsc$descriptor *exponent)
 {
-    unsigned char blob[1024];
+    DSC_IN(modulus);
+    DSC_IN(exponent);
+    /* BCRYPT_RSAKEY_BLOB (six ULONGs) followed by the exponent and the
+     * modulus. Declared as ULONGs so the header can be read through a
+     * pointer of its type; the bytes behind it are addressed through raw */
+    ULONG blob[256];
+    const unsigned char *raw = (const unsigned char *) blob;
+    struct dsc$descriptor all, part;    /* what was exported, and a number in it */
     DWORD got = 0;
     SECURITY_STATUS st = NTE_INVALID_HANDLE;
     const BCRYPT_RSAKEY_BLOB *h = (const BCRYPT_RSAKEY_BLOB *) blob;
     AcquireSRWLockExclusive(&g_mtx);
     if (g_key[old ? 1 : 0])
-        st = NCryptExportKey(g_key[old ? 1 : 0], 0, BCRYPT_RSAPUBLIC_BLOB, NULL, blob, sizeof blob, &got, 0);
+        st = NCryptExportKey(g_key[old ? 1 : 0], 0, BCRYPT_RSAPUBLIC_BLOB, NULL, (PBYTE) blob, sizeof blob, &got, 0);
     ReleaseSRWLockExclusive(&g_mtx);
     if (st != ERROR_SUCCESS || got < sizeof *h || h->Magic != BCRYPT_RSAPUBLIC_MAGIC ||
         sizeof *h + (size_t) h->cbPublicExp + h->cbModulus > got)
         return 0;
-    return buf_add(exponent, blob + sizeof *h, h->cbPublicExp) &&
-           buf_add(modulus, blob + sizeof *h + h->cbPublicExp, h->cbModulus);
+    /* The exported bytes as a string, and the two numbers as parts of it:
+     * dsc_part clamps a part to the string, so even a header that lied
+     * about a length could not make a number reach outside what CNG
+     * exported (the sum was checked against "got" above as well). */
+    if (got > sizeof blob || !$VMS_STATUS_SUCCESS(dsc_view(&all, raw, got))) return 0;
+    dsc_part(&part, &all, sizeof *h, h->cbPublicExp);
+    if (!$VMS_STATUS_SUCCESS(str$copy_dx(exponent, &part))) return 0;
+    dsc_part(&part, &all, sizeof *h + (size_t) h->cbPublicExp, h->cbModulus);
+    return $VMS_STATUS_SUCCESS(str$copy_dx(modulus, &part));
 }
 
 /* ======================================================================== */
 /* setup side (runs as SYSTEM in the MSI, or as an administrator)           */
 
+/*
+* Function: key_grant_service
+*
+* Description: The access list of a machine key of the key storage provider
+*              (key: an NCRYPT_KEY_HANDLE): SYSTEM and Administrators
+*              everything, the service account may use the key, nobody else
+*              anything. For the proof keys and for the key of a certificate
+*              setup makes itself.
+*
+* Parameters:
+*
+*       Parameter    Datatype          const/volatile  Input/Output/Both
+*       key          ULONG_PTR         -               IN
+*       service_sid  dsc$descriptor *  const           IN
+*       err          dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if service_sid
+*               or err are not a valid descriptor.
+*               Changes certificate stores or keys (NCryptSetProperty).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int key_grant_service(ULONG_PTR key, const struct dsc$descriptor *service_sid, struct dsc$descriptor *err)
 {
+    DSC_IN(service_sid);
+    DSC_IN(err);
     NCRYPT_KEY_HANDLE k = (NCRYPT_KEY_HANDLE) key;
     /* D:P - protected: nothing inherited. GA full, GR read (= use) */
     static const $DESCRIPTOR(k_head, "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;");
@@ -234,7 +473,7 @@ int key_grant_service(ULONG_PTR key, const struct dsc$descriptor *service_sid, s
     PSECURITY_DESCRIPTOR sd = NULL;
     ULONG sdlen = 0;
     SECURITY_STATUS st;
-    int ok = $VMS_STATUS_SUCCESS(dsc_from_w(&sid, W(service_sid), -1)) &&
+    int ok = $VMS_STATUS_SUCCESS(dsc_from_wd(&sid, service_sid, -1)) &&
              $VMS_STATUS_SUCCESS(str$concat(&sddl, &k_head, &sid, &k_close, DSC_END)) &&
              $VMS_STATUS_SUCCESS(dsc_to_w(&w, &sddl)) &&
              ConvertStringSecurityDescriptorToSecurityDescriptorW(W(&w), SDDL_REVISION_1, &sd, &sdlen);
@@ -254,9 +493,42 @@ int key_grant_service(ULONG_PTR key, const struct dsc$descriptor *service_sid, s
     return 1;
 }
 
+/*
+* Function: create_key
+*
+* Description: Creates the proof key of slot in the machine's key storage
+*              provider prov: RSA 2048 bits, for signing only, neither
+*              exportable nor archivable, an existing key of that name
+*              replaced, and the service's SID (service_sid) given read access.
+*              A key that cannot be finished or granted is deleted again. 1, or
+*              0 with the reason in err.
+*
+* Parameters:
+*
+*       Parameter    Datatype            const/volatile  Input/Output/Both
+*       prov         NCRYPT_PROV_HANDLE  -               IN
+*       slot         int                 -               IN
+*       service_sid  dsc$descriptor *    const           IN
+*       err          dsc$descriptor *    -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if service_sid
+*               or err are not a valid descriptor.
+*               Changes certificate stores or keys (NCryptCreatePersistedKey,
+*               NCryptDeleteKey, NCryptFinalizeKey, NCryptSetProperty).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int create_key(NCRYPT_PROV_HANDLE prov, int slot, const struct dsc$descriptor *service_sid,
                       struct dsc$descriptor *err)
 {
+    DSC_IN(service_sid);
+    DSC_IN(err);
     static const $DESCRIPTOR(m_create, "cannot create a proof key");
     static const $DESCRIPTOR(m_final, "cannot finalise a proof key");
     NCRYPT_KEY_HANDLE k = 0;
@@ -282,11 +554,37 @@ static int create_key(NCRYPT_PROV_HANDLE prov, int slot, const struct dsc$descri
     return 1;
 }
 
-/* creates missing keys; existing keys are kept and only get their ACL
- * set again (the service SID is derived from the service name and does not
- * change, but a repair install should leave a correct ACL in any case) */
+/*
+* Function: proofkeys_create
+*
+* Description: creates missing keys; existing keys are kept and only get their
+*              ACL set again (the service SID is derived from the service name
+*              and does not change, but a repair install should leave a correct
+*              ACL in any case)
+*
+* Parameters:
+*
+*       Parameter    Datatype          const/volatile  Input/Output/Both
+*       service_sid  dsc$descriptor *  const           IN
+*       err          dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if service_sid
+*               or err are not a valid descriptor.
+*               Through create_key, key_grant_service: changes certificate
+*               stores or keys.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int proofkeys_create(const struct dsc$descriptor *service_sid, struct dsc$descriptor *err)
 {
+    DSC_IN(service_sid);
+    DSC_IN(err);
     NCRYPT_PROV_HANDLE prov = 0;
     int slot, ok = 1;
     if (NCryptOpenStorageProvider(&prov, MS_KEY_STORAGE_PROVIDER, 0) != ERROR_SUCCESS) {
@@ -311,8 +609,36 @@ int proofkeys_create(const struct dsc$descriptor *service_sid, struct dsc$descri
     return ok;
 }
 
+/*
+* Function: proofkeys_rotate
+*
+* Description: Makes a new key in the slot of the old proof key, readable by
+*              service_sid, and makes that slot the current one (for "wopisvc
+*              rotate-proof-keys", run as administrator). 1, or 0 with the
+*              reason in err.
+*
+* Parameters:
+*
+*       Parameter    Datatype          const/volatile  Input/Output/Both
+*       service_sid  dsc$descriptor *  const           IN
+*       err          dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if service_sid
+*               or err are not a valid descriptor.
+*               Through create_key: changes certificate stores or keys.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int proofkeys_rotate(const struct dsc$descriptor *service_sid, struct dsc$descriptor *err)
 {
+    DSC_IN(service_sid);
+    DSC_IN(err);
     NCRYPT_PROV_HANDLE prov = 0;
     int old = 1 - current_slot(), ok;
     if (NCryptOpenStorageProvider(&prov, MS_KEY_STORAGE_PROVIDER, 0) != ERROR_SUCCESS) {
@@ -326,6 +652,26 @@ int proofkeys_rotate(const struct dsc$descriptor *service_sid, struct dsc$descri
     return ok;
 }
 
+/*
+* Function: proofkeys_delete
+*
+* Description: Deletes both proof keys from the machine key store (for "wopisvc
+*              uninstall --purge").
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes certificate stores or keys (NCryptDeleteKey).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void proofkeys_delete(void)
 {
     NCRYPT_PROV_HANDLE prov = 0;

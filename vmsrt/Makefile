@@ -28,13 +28,13 @@ override CFLAGS += -fPIC -pthread
 CPPFLAGS = -Iinclude -Isrc
 LDLIBS   = -ldlm -lpthread
 
-SRCS = src/movc.c src/vm_zone.c src/descrip.c src/str.c src/ast.c src/enq.c src/cmode.c
+SRCS = src/movc.c src/ots.c src/vm_zone.c src/descrip.c src/str.c src/ast.c src/enq.c src/cmode.c
 OBJS = $(SRCS:.c=.o)
 
 # Core: zones, descriptors, STR$ -- no lock manager, no threads, no libdlm.
 # For processes that already use libdlm_lt themselves (dlmbt, nginx):
 # libvmsrt.so links the threaded libdlm, and both must not share a process.
-CORE_SRCS = src/movc.c src/vm_zone.c src/descrip.c src/str.c
+CORE_SRCS = src/movc.c src/ots.c src/vm_zone.c src/descrip.c src/str.c
 CORE_OBJS = $(CORE_SRCS:.c=.o)
 
 all: libvmsrt.a libvmsrt.so libvmsrt_core.a
@@ -102,14 +102,29 @@ test/vrt_core_test_winsim: test/vrt_core_test.c $(CORE_SRCS) test/winsim/windows
 	$(CC) $(TESTFLAGS) -D_WIN32 -DVRT_WINSIM -Itest/winsim -Iinclude -Isrc -o $@ \
 	    test/vrt_core_test.c test/winsim/winsim.c $(CORE_SRCS)
 
-test: test/vrt_test test/vrt_test_plain test/vrt_core_test test/vrt_core_test_winsim check-syms
+# OTS$MOVE3/MOVE5, STR$ANALYZE_SDESC_64, and that STR$ reads a 32-bit
+# descriptor as one whatever its padding holds. Built twice, unoptimised and
+# optimised: what a compiler leaves in a descriptor's padding differs
+# between the two, and the test must pass with either.
+test/ots_sdesc64_test_O0: test/ots_sdesc64_test.c $(CORE_SRCS) src/vrt_int.h src/vrt_plat.h include/*.h
+	$(CC) -std=gnu11 -O0 -g -Wall -fsanitize=address,undefined -fno-builtin -pthread -Iinclude -Isrc -o $@ \
+	    test/ots_sdesc64_test.c $(CORE_SRCS)
+test/ots_sdesc64_test_O2: test/ots_sdesc64_test.c $(CORE_SRCS) src/vrt_int.h src/vrt_plat.h include/*.h
+	$(CC) -std=gnu11 -O2 -g -Wall -fsanitize=address,undefined -fno-builtin -pthread -Iinclude -Isrc -o $@ \
+	    test/ots_sdesc64_test.c $(CORE_SRCS)
+
+test: test/vrt_test test/vrt_test_plain test/vrt_core_test test/vrt_core_test_winsim \
+      test/ots_sdesc64_test_O0 test/ots_sdesc64_test_O2 check-syms
 	./test/vrt_test_plain
 	ASAN_OPTIONS=detect_leaks=0 ./test/vrt_test
 	ASAN_OPTIONS=detect_leaks=0 ./test/vrt_core_test
 	ASAN_OPTIONS=detect_leaks=0 ./test/vrt_core_test_winsim
+	ASAN_OPTIONS=detect_leaks=0 ./test/ots_sdesc64_test_O0
+	ASAN_OPTIONS=detect_leaks=0 ./test/ots_sdesc64_test_O2
 
 clean:
 	rm -f $(OBJS) libvmsrt.a libvmsrt.so libvmsrt_core.a test/vrt_test test/vrt_test_plain \
+	    test/ots_sdesc64_test_O0 test/ots_sdesc64_test_O2 \
 	      test/vrt_core_test test/vrt_core_test_winsim
 	rm -rf test/syms
 

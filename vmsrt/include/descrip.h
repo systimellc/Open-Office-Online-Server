@@ -228,6 +228,42 @@ struct dsc64$descriptor {
 };
 #define dsc64$descriptor_s dsc64$descriptor
 
+/*
+ * $IS_DESC64 - does this descriptor pointer address a 64-bit (DSC64$)
+ * descriptor rather than a 32-bit one? It is the test the OpenVMS
+ * $IS_DESC64 macro makes, and it is what lets one routine accept either
+ * form: a 64-bit descriptor carries an MBO ("must be one") word of 1 where
+ * a 32-bit descriptor keeps its length, and an MBMO ("must be minus one")
+ * longword of -1 four bytes further on.
+ *
+ * WHAT IT CAN AND CANNOT TELL ON THIS PORT.
+ *   - On OpenVMS the longword at offset 4 of a 32-bit descriptor is its
+ *     data pointer, and a length of 1 with a pointer of 0xFFFFFFFF never
+ *     denotes real data: the test is sound for both forms.
+ *   - On this 64-bit port the data pointer is native (8 bytes) and offset 4
+ *     of a 32-bit descriptor is 4 bytes of compiler PADDING (see the struct
+ *     above). Padding has no defined content. Measured (x86-64): GCC -O0
+ *     leaves stack contents there for $DESCRIPTOR_D, clang -O0 for
+ *     $DESCRIPTOR_S, GCC -O1 for an initialiser with variables, and every
+ *     compiler for a descriptor filled field by field; only a descriptor
+ *     with static storage, or one zeroed as a whole before its fields are
+ *     set, has zeros there. A 32-bit descriptor of length 1 whose padding
+ *     happens to hold -1 - what a 64-bit descriptor leaves behind in a
+ *     stack slot - satisfies this test.
+ *   So: the macro is TRUE for every 64-bit descriptor, and for a 32-bit
+ *   one its answer is only as good as that descriptor's padding. VMSRT's
+ *   own routines therefore do NOT use it to decide how to read a descriptor
+ *   they are given (str.c, src_of); the form is said by the routine that is
+ *   called. Use it on descriptors whose construction you control.
+ *
+ * d is read only through the 64-bit overlay to reach the two marker fields
+ * at their fixed offsets (0 and 4); it does not assume d is in fact 64-bit.
+ * d is evaluated more than once, so pass a plain descriptor pointer.
+ */
+#define $IS_DESC64(d) \
+    (((const struct dsc64$descriptor *) (const void *) (d))->dsc64$w_mbo == 1 \
+  && ((const struct dsc64$descriptor *) (const void *) (d))->dsc64$l_mbmo == -1)
+
 /* ---- initialisation macros ---------------------------------------------- */
 #define $DESCRIPTOR(name, string) \
     struct dsc$descriptor name = { sizeof(string) - 1, DSC$K_DTYPE_T, \

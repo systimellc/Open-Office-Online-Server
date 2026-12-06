@@ -23,6 +23,8 @@
  */
 #include "config.h"
 #include "text.h"
+#include "plat.h"   /* plat_log_set_level / plat_log_set_keep_days: the logging
+                     * level and retention are pushed to the platform logger */
 
 /* the initializer $DESCRIPTOR uses, for the elements of a table */
 #define EXT(lit, app) { { sizeof(lit) - 1, DSC$K_DTYPE_T, DSC$K_CLASS_S, (char *) (lit) }, (app) }
@@ -51,6 +53,28 @@ static const $DESCRIPTOR(k_blank, " ");
 static const $DESCRIPTOR(k_lbr, "[");
 static const $DESCRIPTOR(k_rbr, "]");
 
+/*
+* Function: config_init
+*
+* Description: Gives every field of c its default value (empty strings, the
+*              documented defaults of the numbers and switches), before the
+*              configuration is loaded.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          config *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void config_init(config *c)
 {
     dsc_init(&c->external_url);
@@ -73,15 +97,18 @@ void config_init(config *c)
     c->sandbox_sids = 1;
     c->editing = 0;
     c->broadcast = 0;
+    c->onenote = 0;
     /* sixteen LibreOffices of some 200 MB each, at most: what a server
      * that edits has to spare, and the PDF view for whoever comes after */
     c->reading_docs = 16;
     c->edit_timeout_s = 60;
     c->lock_refresh_s = 600;
     c->autosave_s = 60;
+    c->log_keep_days = 30;        /* a month of rotated logs; 0 = keep forever */
     dsc_init(&c->lo_program_dir);
     dsc_init(&c->lo_book_dir);
     dsc_init(&c->data_dir);
+    dsc_init(&c->log_dir);
     dsc_init(&c->worker_path);
     dsc_init(&c->fonts_dir);
     dsc_init(&c->font_aliases);
@@ -94,6 +121,28 @@ void config_init(config *c)
     dsc_init(&c->viewer_ancestors);
 }
 
+/*
+* Function: config_free
+*
+* Description: Every string the configuration owns, then config_init again: the
+*              structure is left empty and valid, so a second config_free, or
+*              reading a new configuration into it, is safe.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          config *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void config_free(config *c)
 {
     int i;
@@ -104,6 +153,7 @@ void config_free(config *c)
     str$free1_dx(&c->lo_program_dir);
     str$free1_dx(&c->lo_book_dir);
     str$free1_dx(&c->data_dir);
+    str$free1_dx(&c->log_dir);
     str$free1_dx(&c->worker_path);
     str$free1_dx(&c->fonts_dir);
     str$free1_dx(&c->font_aliases);
@@ -117,10 +167,35 @@ void config_free(config *c)
     config_init(c);
 }
 
-/* err = message [": " detail]; returns 0 for "return err_set(...)" */
+/*
+* Function: err_set
+*
+* Description: err = message [": " detail]; returns 0 for "return err_set(...)"
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       err        dsc$descriptor *  -               IN/OUT
+*       msg        dsc$descriptor *  const           IN
+*       detail     dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if err, msg or
+*               detail are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int err_set(struct dsc$descriptor *err, const struct dsc$descriptor *msg,
                    const struct dsc$descriptor *detail)
 {
+    DSC_IN(err);
+    DSC_IN(msg);
+    DSC_IN_OPT(detail);
     if (detail && detail->dsc$w_length)
         str$concat(err, msg, &k_sep, detail, DSC_END);
     else
@@ -128,9 +203,37 @@ static int err_set(struct dsc$descriptor *err, const struct dsc$descriptor *msg,
     return 0;
 }
 
-/* the base URLs must be bare origins: discovery appends "/oo/view..." */
+/*
+* Function: check_base
+*
+* Description: Parses ExternalUrl or InternalUrl raw (a trailing '/' ignored)
+*              into u and checks that it is a bare origin - no path, no query,
+*              as discovery appends "/oo/view..." to it - and that it uses
+*              https where need_https. 1, or 0 with the reason in err.
+*
+* Parameters:
+*
+*       Parameter   Datatype          const/volatile  Input/Output/Both
+*       u           url_t *           -               IN/OUT
+*       raw         dsc$descriptor *  const           IN
+*       err         dsc$descriptor *  -               IN/OUT
+*       need_https  int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if raw or err
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int check_base(url_t *u, const struct dsc$descriptor *raw, struct dsc$descriptor *err, int need_https)
 {
+    DSC_IN(raw);
+    DSC_IN(err);
     static const $DESCRIPTOR(m_invalid, "ExternalUrl/InternalUrl is not a valid URL");
     static const $DESCRIPTOR(m_path, "ExternalUrl/InternalUrl must not have a path or query");
     static const $DESCRIPTOR(m_https, "ExternalUrl/InternalUrl must use https");
@@ -153,15 +256,42 @@ static int check_base(url_t *u, const struct dsc$descriptor *raw, struct dsc$des
 }
 
 /*
- * A host list ("contoso.com; sp.fabrikam.net"): entries separated by ';',
- * ',' or blanks; "*.x" and ".x" mean the same as "x" (x and its
- * subdomains), as with OOS. Each entry is validated with the URL parser's
- * host rules, so a list entry can never be a spelling the parser would
- * refuse in a request (decimal IPs, user-info, ports).
- */
+* Function: parse_hosts
+*
+* Description: A host list ("contoso.com; sp.fabrikam.net"): entries separated
+*              by ';', ',' or blanks; "*.x" and ".x" mean the same as "x" (x
+*              and its subdomains), as with OOS. Each entry is validated with
+*              the URL parser's host rules, so a list entry can never be a
+*              spelling the parser would refuse in a request (decimal IPs,
+*              user-info, ports).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       raw        dsc$descriptor *  const           IN
+*       list       dsc$descriptor *  -               IN/OUT
+*       is_ip      int *             -               OUT
+*       n          int *             -               IN/OUT
+*       what       dsc$descriptor *  const           IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if raw, what or
+*               err are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int parse_hosts(const struct dsc$descriptor *raw, struct dsc$descriptor *list, int *is_ip, int *n,
                        const struct dsc$descriptor *what, struct dsc$descriptor *err)
 {
+    DSC_IN(raw);
+    DSC_IN(what);
+    DSC_IN(err);
     static const $DESCRIPTOR(m_many, "too many entries");
     static const $DESCRIPTOR(m_invalid, "invalid entry: ");
     static const $DESCRIPTOR(k_star, "*.");
@@ -212,12 +342,37 @@ static int parse_hosts(const struct dsc$descriptor *raw, struct dsc$descriptor *
     return 1;
 }
 
-/* CSP frame-ancestors sources for a host list: https://host, the
- * wildcard source for its subdomains (as in policy_host_allowed; an IP
- * has none), and with http also http://host:<any port> */
+/*
+* Function: add_ancestors
+*
+* Description: CSP frame-ancestors sources for a host list: https://host, the
+*              wildcard source for its subdomains (as in policy_host_allowed;
+*              an IP has none), and with http also http://host:<any port>
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       list       dsc$descriptor *  const           IN
+*       is_ip      int *             const           IN
+*       n          int               -               IN
+*       http       int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int add_ancestors(struct dsc$descriptor *out, const struct dsc$descriptor *list,
                                   const int *is_ip, int n, int http)
 {
+    DSC_IN(out);
     static const $DESCRIPTOR(k_sub, " https://*.");
     static const $DESCRIPTOR(k_http, " http://");
     static const $DESCRIPTOR(k_anyport, ":*");
@@ -239,8 +394,33 @@ static unsigned int add_ancestors(struct dsc$descriptor *out, const struct dsc$d
     return st;
 }
 
+/*
+* Function: config_finish
+*
+* Description: 1 if usable; otherwise err names the first problem
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          -               IN/OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
+*               valid descriptor.
+*               Through plat_log_set_keep_days, plat_log_set_level: changes
+*               g_log_keep and g_log_level.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int config_finish(config *c, struct dsc$descriptor *err)
 {
+    DSC_IN(err);
     static const $DESCRIPTOR(m_noext, "ExternalUrl is not set");
     static const $DESCRIPTOR(m_port, "Port is out of range");
     static const $DESCRIPTOR(m_size, "MaxFileSizeMB must be 1..1024");
@@ -305,20 +485,61 @@ int config_finish(config *c, struct dsc$descriptor *err)
         st = add_ancestors(&c->viewer_ancestors, c->viewer, c->viewer_ip, c->nviewer,
                            c->allow_http || c->viewer_http);
     if (!$VMS_STATUS_SUCCESS(st)) return err_set(err, &m_memory, NULL);
+
+    /* LoggingLevel is a developer-only debug switch (1..5); it is never
+     * written by the installer, so an absent value reads as 0 here. A value
+     * outside 1..5 (including the absent 0) is not an error - it falls back
+     * to the normal level 3 (INFO), so a typo never stops the service. The
+     * level is pushed to the platform logger, which filters every line by it. */
+    if (c->logging_level < 1 || c->logging_level > 5) c->logging_level = 3;
+    plat_log_set_level((int) c->logging_level);
+
+    /* LogRetentionDays: how many days of rotated logs to keep. 0 means keep
+     * forever (cleanup disabled); any other value is capped at ten years so a
+     * typo cannot turn cleanup effectively off while looking finite. The limit
+     * is pushed to the platform logger, which runs the cleanup. */
+    if (c->log_keep_days > 3650) c->log_keep_days = 3650;
+    plat_log_set_keep_days((int) c->log_keep_days);
     return 1;
 }
 
-/* host equal to an entry, or a subdomain of one: host ends with "." +
- * entry. Never a suffix match where an IP literal is involved, on either
- * side: an address has no subdomains. The entry's side matters as much as
- * the host's - "evil.10.0.0.5" is a well-formed host NAME, and with the
- * entry 10.0.0.5 it ended in "." + entry and was let through, until a
- * fuzz target's cross-check asked for it (test/fuzz/fuzz_url.c). Such a
- * name does not resolve unless somebody controls the resolver the server
- * uses, but an allow-list must not depend on that. */
+/*
+* Function: host_in
+*
+* Description: host equal to an entry, or a subdomain of one: host ends with
+*              "." + entry. Never a suffix match where an IP literal is
+*              involved, on either side: an address has no subdomains. The
+*              entry's side matters as much as the host's - "evil.10.0.0.5" is
+*              a well-formed host NAME, and with the entry 10.0.0.5 it ended in
+*              "." + entry and was let through, until a fuzz target's
+*              cross-check asked for it (test/fuzz/fuzz_url.c). Such a name
+*              does not resolve unless somebody controls the resolver the
+*              server uses, but an allow-list must not depend on that.
+*
+* Parameters:
+*
+*       Parameter   Datatype          const/volatile  Input/Output/Both
+*       list        dsc$descriptor *  const           IN
+*       list_ip     int *             const           IN
+*       n           int               -               IN
+*       host        dsc$descriptor *  const           IN
+*       host_is_ip  int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if host is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int host_in(const struct dsc$descriptor *list, const int *list_ip, int n,
                    const struct dsc$descriptor *host, int host_is_ip)
 {
+    DSC_IN(host);
     int i;
     size_t hl = host->dsc$w_length;
     for (i = 0; i < n; i++) {
@@ -334,17 +555,63 @@ static int host_in(const struct dsc$descriptor *list, const int *list_ip, int n,
     return 0;
 }
 
+/*
+* Function: policy_host_allowed
+*
+* Description: Is this URL acceptable as WOPISrc / CloseUrl? Scheme https (or
+*              http when allow_http), host equal to an allowed entry or a
+*              subdomain of one, the way Office Online Server's allow list
+*              (New-OfficeWebAppsHost) works.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          config *  const           IN
+*       u          url_t *   const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int policy_host_allowed(const config *c, const url_t *u)
 {
     if (!u->https && !c->allow_http) return 0;
     return host_in(c->allowed, c->allowed_ip, c->nallowed, &u->host, u->host_is_ip);
 }
 
-/* one path segment, with "%2e" read as the dot it stands for: is it "."
- * or ".."? */
-static int dot_segment(const char *p, size_t n)
+/*
+* Function: dot_segment
+*
+* Description: one path segment, with "%2e" read as the dot it stands for: is
+*              it "." or ".."?
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       seg        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if seg is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int dot_segment(const struct dsc$descriptor *seg)
 {
-    size_t i = 0, dots = 0;
+    DSC_IN(seg);
+    const char *p = seg->dsc$a_pointer;
+    size_t n = seg->dsc$w_length, i = 0, dots = 0;
     while (i < n) {
         if (p[i] == '.') {
             i++;
@@ -358,50 +625,127 @@ static int dot_segment(const char *p, size_t n)
     return dots == 1 || dots == 2;
 }
 
-/* "wopi" at the start of a segment, in either case (ASCII, byte by byte:
- * STR$CASE_BLIND_COMPARE would fold more than letters - see dsc.h) */
-static int starts_wopi(const char *p, size_t n)
+/*
+* Function: starts_wopi
+*
+* Description: "wopi" at the start of a segment, in either case (ASCII, byte by
+*              byte: STR$CASE_BLIND_COMPARE would fold more than letters - see
+*              dsc.h)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       seg        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if seg is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int starts_wopi(const struct dsc$descriptor *seg)
 {
+    DSC_IN(seg);
     static const $DESCRIPTOR(k_wopi, "wopi");
     size_t i;
-    if (n < k_wopi.dsc$w_length) return 0;
+    if (seg->dsc$w_length < k_wopi.dsc$w_length) return 0;
     for (i = 0; i < k_wopi.dsc$w_length; i++) {
-        char c = p[i];
+        char c = seg->dsc$a_pointer[i];
         if (c >= 'A' && c <= 'Z') c = (char) (c - 'A' + 'a');
         if (c != k_wopi.dsc$a_pointer[i]) return 0;
     }
     return 1;
 }
 
-static int is_files(const char *p, size_t n)
+/*
+* Function: is_word
+*
+* Description: 1 if the whole path segment seg is the lower-case word word, in
+*              either case ("files" and "folders" of a WOPISrc), else 0 - the
+*              same byte-wise folding as in starts_wopi, and for the same
+*              reason.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       seg        dsc$descriptor *  const           IN
+*       word       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if seg or word
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-06  Bruli       Claude       Was is_files; compares with any word
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int is_word(const struct dsc$descriptor *seg, const struct dsc$descriptor *word)
 {
-    static const $DESCRIPTOR(k_files, "files");
-    size_t i;
-    if (n != k_files.dsc$w_length) return 0;
+    DSC_IN(seg);
+    DSC_IN(word);
+    size_t i, n = seg->dsc$w_length;
+    if (n != word->dsc$w_length) return 0;
     for (i = 0; i < n; i++) {
-        char c = p[i];
+        char c = seg->dsc$a_pointer[i];
         if (c >= 'A' && c <= 'Z') c = (char) (c - 'A' + 'a');
-        if (c != k_files.dsc$a_pointer[i]) return 0;
+        if (c != word->dsc$a_pointer[i]) return 0;
     }
     return 1;
 }
 
-int policy_wopisrc_path(const struct dsc$descriptor *path)
+/*
+* Function: policy_wopisrc_kind
+*
+* Description: The kind of WOPI resource the path of a WOPISrc names:
+*              WOPISRC_FILE for a segment that begins with "wopi", then
+*              "files", then the id; WOPISRC_FOLDER for "wopi...", "folders",
+*              id (a OneNote notebook); 0 for anything else, and for any path
+*              with a "." or ".." segment or a slash or backslash hidden in a
+*              percent-escape (config.h says why).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       path       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-06  Bruli       Claude       Was policy_wopisrc_path; folders as well
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int policy_wopisrc_kind(const struct dsc$descriptor *path)
 {
+    DSC_IN(path);
+    static const $DESCRIPTOR(k_files, "files");
+    static const $DESCRIPTOR(k_folders, "folders");
     const char *p = path->dsc$a_pointer;
     size_t n = path->dsc$w_length, i = 0, seg, len;
-    int prev_wopi = 0, after_files = 0, shape = 0;
-    /* segment by segment; an empty one (a doubled slash, the end after a
-     * final slash) is neither a name nor an id */
+    struct dsc$descriptor part;
+    int prev_wopi = 0, after = 0, shape = 0;
     while (i < n) {
         if (p[i] != '/') return 0;                 /* a path starts with a slash */
         seg = ++i;
         while (i < n && p[i] != '/') i++;
         len = i - seg;
-        if (dot_segment(p + seg, len)) return 0;
+        dsc_part(&part, path, seg, len);
+        if (dot_segment(&part)) return 0;
         {
-            /* an encoded slash or backslash: a server that decodes it
-             * before it resolves the path sees other segments than these */
             size_t k;
             for (k = seg; k + 2 < i; k++) {
                 if (p[k] == '%' && ((p[k + 1] == '2' && (p[k + 2] == 'f' || p[k + 2] == 'F')) ||
@@ -409,18 +753,235 @@ int policy_wopisrc_path(const struct dsc$descriptor *path)
                     return 0;
             }
         }
-        if (after_files && len) shape = 1;         /* "wopi..." "files" <id>    */
-        after_files = prev_wopi && is_files(p + seg, len);
-        prev_wopi = starts_wopi(p + seg, len);
+        /* "wopi..." "files" <id> is a file, "wopi..." "folders" <id> a
+         * folder; the first such triple decides */
+        if (after && len && !shape) shape = after;
+        after = !prev_wopi ? 0 : is_word(&part, &k_files) ? WOPISRC_FILE : is_word(&part, &k_folders) ? WOPISRC_FOLDER : 0;
+        prev_wopi = starts_wopi(&part);
     }
     return shape;
 }
 
+/*
+* Function: policy_wopisrc_path
+*
+* Description: 1 if the path of a WOPISrc is that of a WOPI file
+*              (policy_wopisrc_kind), else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       path       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       Now a call of policy_wopisrc_kind
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int policy_wopisrc_path(const struct dsc$descriptor *path)
+{
+    DSC_IN(path);
+    return policy_wopisrc_kind(path) == WOPISRC_FILE;
+}
+
+/*
+* Function: policy_viewer_host
+*
+* Description: Online Viewers: may a document opened by its address come from
+*              this host (the host of a URL, the server of a UNC path; lower
+*              case)? The same matching as for AllowedHosts, against
+*              OnlineViewerHosts. Always 0 when that list is empty - the
+*              viewers are off.
+*
+* Parameters:
+*
+*       Parameter   Datatype          const/volatile  Input/Output/Both
+*       c           config *          const           IN
+*       host        dsc$descriptor *  const           IN
+*       host_is_ip  int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if host is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int policy_viewer_host(const config *c, const struct dsc$descriptor *host, int host_is_ip)
 {
+    DSC_IN(host);
     return c->nviewer > 0 && host_in(c->viewer, c->viewer_ip, c->nviewer, host, host_is_ip);
 }
 
+/*
+* Function: path_sep
+*
+* Description: '\' or '/': Windows takes either between the names of a path
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          char      -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int path_sep(char c)
+{
+    return c == '\\' || c == '/';
+}
+
+/*
+* Function: vanishing_name
+*
+* Description: A name in a path that Windows does not keep as it is written:
+*              "." and ".." stand for another directory, and a name of nothing
+*              but periods and blanks is dropped or cut when the path is
+*              normalised. Any of them can turn "X:\name" back into the root,
+*              so none is counted as a name.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int vanishing_name(const struct dsc$descriptor *name)
+{
+    DSC_IN(name);
+    size_t i;
+    for (i = 0; i < name->dsc$w_length; i++) {
+        if (name->dsc$a_pointer[i] != '.' && name->dsc$a_pointer[i] != ' ') return 0;
+    }
+    return 1;
+}
+
+/*
+* Function: policy_log_dir
+*
+* Description: May setup take this path as LogDirectory?
+*
+*              Setup makes that folder the server's own: it replaces the
+*              folder's access control list (SYSTEM, Administrators, the
+*              service account), and everything below inherits the new list.
+*              Pointed at the root of a drive or of a share, that would take
+*              the whole volume away from everybody else in one call. So a
+*              LogDirectory has to be a folder BELOW a root, fully qualified:
+*                  X:\name[\...]                a drive, a separator, at least one name
+*                  \\server\share\name[\...]    a share, then at least one name
+*              Refused: a root ("D:\", "\\srv\logs"); a relative path ("logs",
+*              "D:logs"), which would be resolved against the service's working
+*              directory, nobody's choice; a path with a "." or ".." name or a
+*              name of only periods and blanks, which Windows resolves to
+*              another directory than the one written ("D:\x\.." is the root);
+*              a device or extended-length path ("\\.\...", "\\?\..."), whose
+*              root sits one name further in. '\' and '/' both separate;
+*              doubled and trailing separators do not count.
+*
+*              A check of the path as it is written, not of the file system: a
+*              junction that leads to a root is not seen. And it does not make
+*              a shared folder safe to name - README says that the folder has
+*              to be one for the logs alone.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       dir        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if dir is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int policy_log_dir(const struct dsc$descriptor *dir)
+{
+    DSC_IN(dir);
+    const char *p = dir->dsc$a_pointer;
+    size_t n = dir->dsc$w_length, i, start, names = 0, need;
+    struct dsc$descriptor name;
+    if (n >= 3 && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' && path_sep(p[2])) {
+        i = 3;
+        need = 1;                       /* X:\ and at least one name below it */
+    } else if (n >= 2 && path_sep(p[0]) && path_sep(p[1])) {
+        i = 2;
+        need = 3;                       /* \\server\share and a name below it */
+    } else {
+        return 0;                       /* relative, or relative to a drive ("X:logs") */
+    }
+    /* name by name; doubled separators and trailing ones are passed over */
+    while (i < n) {
+        while (i < n && path_sep(p[i])) i++;
+        start = i;
+        while (i < n && !path_sep(p[i])) i++;
+        if (i == start) break;          /* nothing but separators was left */
+        dsc_part(&name, dir, start, i - start);
+        if (vanishing_name(&name)) return 0;
+        /* "\\?\..." is not a server: an extended-length path, in which the
+         * drive or the share comes one name later ("\\.\...", a device, has
+         * been refused as a vanishing name already) */
+        if (need == 3 && names == 0 && i - start == 1 && p[start] == '?') return 0;
+        names++;
+    }
+    return names >= need;
+}
+
+/*
+* Function: ip4_allowed
+*
+* Description: 1 if the IPv4 address a (four bytes) may be a WOPI host: not
+*              0.0.0.0/8, not link-local 169.254/16, not multicast, reserved or
+*              broadcast (224 and above); loopback 127/8 only if the
+*              configuration allows it. Else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype         const/volatile  Input/Output/Both
+*       c          config *         const           IN
+*       a          unsigned char *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int ip4_allowed(const config *c, const unsigned char *a)
 {
     if (a[0] == 0) return 0;                                  /* 0.0.0.0/8      */
@@ -431,19 +992,38 @@ static int ip4_allowed(const config *c, const unsigned char *a)
 }
 
 /*
- * An IPv6 address can carry an IPv4 address inside, and what then answers
- * is the IPv4 one - reached directly or through a translator or a tunnel.
- * The IPv4 rules have to be asked for it, or "the loopback address" and
- * "the link-local range" are refused in one spelling and accepted in
- * another:
- *   ::ffff:a.b.c.d    IPv4-mapped: the socket connects to a.b.c.d
- *   64:ff9b::a.b.c.d  the well-known NAT64 prefix (RFC 6052): a gateway
- *                     passes the connection on to a.b.c.d
- *   2002:AABB:CCDD::  6to4 (RFC 3056): the packet is tunnelled to a.b.c.d
- *   ::a.b.c.d         "IPv4-compatible", long deprecated (RFC 4291): no
- *                     host has such an address. Refused as a whole, apart
- *                     from ::1, which is the loopback address.
- */
+* Function: policy_ip_allowed
+*
+* Description: An IPv6 address can carry an IPv4 address inside, and what then
+*              answers is the IPv4 one - reached directly or through a
+*              translator or a tunnel. The IPv4 rules have to be asked for it,
+*              or "the loopback address" and "the link-local range" are refused
+*              in one spelling and accepted in another:
+*                ::ffff:a.b.c.d    IPv4-mapped: the socket connects to a.b.c.d
+*                64:ff9b::a.b.c.d  the well-known NAT64 prefix (RFC 6052): a gateway
+*                                  passes the connection on to a.b.c.d
+*                2002:AABB:CCDD::  6to4 (RFC 3056): the packet is tunnelled to a.b.c.d
+*                ::a.b.c.d         "IPv4-compatible", long deprecated (RFC 4291): no
+*                                  host has such an address. Refused as a whole, apart
+*                                  from ::1, which is the loopback address.
+*
+* Parameters:
+*
+*       Parameter  Datatype         const/volatile  Input/Output/Both
+*       c          config *         const           IN
+*       family     int              -               IN
+*       a          unsigned char *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int policy_ip_allowed(const config *c, int family, const unsigned char *a)
 {
     static const unsigned char mapped[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF };
@@ -465,8 +1045,33 @@ int policy_ip_allowed(const config *c, int family, const unsigned char *a)
     return 1;
 }
 
+/*
+* Function: policy_app_for
+*
+* Description: application for a file name's extension; ext (class D) gets the
+*              extension in lower case without the dot
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       filename   dsc$descriptor *  const           IN
+*       ext        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if filename or
+*               ext are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int policy_app_for(const struct dsc$descriptor *filename, struct dsc$descriptor *ext)
 {
+    DSC_IN(filename);
+    DSC_IN(ext);
     int dot = dsc_rposition(filename, '.');
     struct dsc$descriptor e;
     unsigned i;

@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Japanese (Japan) - 日本語 (日本)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = 無効な要求
+page.not_found.title = 見つかりません
+page.method.title = 許可されていないメソッド
+page.method.text = このメソッドはサポートされていません。
+page.busy.title = サーバーがビジー状態です
+page.busy.text = 開いているドキュメントが多すぎます。しばらくしてからもう一度お試しください。
+page.nothing.text = このアドレスには何もありません。
+page.ref.html = 管理者向けの参照: <code>{1}</code>
+page.wait.title = しばらくお待ちください
+page.wait.text = サーバーは現在ほかのドキュメントを準備しています。このページは数秒後に自動的に再試行します。
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = 読み取り専用: {1}
+bar.edit = ブラウザーで編集
+bar.edit.tip = このドキュメントを開いて編集する
+bar.close = 閉じる
+bar.print = 印刷
+bar.print.tip = ドキュメントを PDF ファイルとして開き、印刷または保存する
+bar.save = 保存
+bar.save.tip = 上書き保存 (Ctrl+S)
+bar.preparing = ドキュメントを準備しています…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = このサーバーでは編集が有効になっていません
+bar.noedit.type = このサーバーはこの種類のファイルを編集しません
+bar.noedit.write = ドキュメント ライブラリでこのファイルの変更が許可されていません
+bar.noedit.readonly = ドキュメント ライブラリによると、このファイルは読み取り専用です
+bar.noedit.web = ドキュメント ライブラリでブラウザーでの編集が許可されていません
+bar.noedit.locks = ドキュメント ライブラリがこのファイルのロックを提供していません
+bar.noedit.update = ドキュメント ライブラリが保存を受け付けません
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = このアドレスは、アクセス トークンを含むフォーム POST を使用して WOPI ホストによって開かれます。
+wopi.large.title = 要求が大きすぎます
+wopi.large.text = 要求の本文が大きすぎます。
+wopi.form.title = サポートされていない要求
+wopi.form.text = 要求は HTML フォームの POST である必要があります。
+wopi.src_bad = WOPISrc の形式が正しくないか、2 回指定されています。
+wopi.src_missing = WOPISrc がありません。
+wopi.token_missing = アクセス トークンがありません。
+wopi.ttl_bad = access_token_ttl の形式が正しくありません。
+wopi.expired.title = アクセスの有効期限が切れました
+wopi.expired.text = アクセス トークンの有効期限が切れました。ドキュメント ライブラリでページを再読み込みしてください。
+wopi.src_invalid = WOPISrc は有効なアドレスではありません。
+wopi.host.title = 許可されていないホスト
+wopi.host.text = このサーバーはこのホストにドキュメントを提供しません。
+wopi.denied.title = アクセスが拒否されました
+wopi.denied.text = ドキュメント ライブラリがこのドキュメントへのアクセスを拒否しました。
+wopi.gone.text = ドキュメントは存在しなくなりました。
+wopi.unavailable.title = ドキュメント ライブラリを利用できません
+wopi.unavailable.text = ドキュメント ライブラリに接続できませんでした。
+wopi.host_error.title = ドキュメント ライブラリのエラー
+wopi.host_status.text = ドキュメント ライブラリがエラーを返しました (HTTP {1})。
+wopi.host_answer.text = ドキュメント ライブラリから、このサーバーで使用できない応答が返されました。
+wopi.type.title = サポートされていないファイルの種類
+wopi.type.text = この種類のファイルは表示できません。
+wopi.restricted.title = 制限付きドキュメント
+wopi.restricted.text = ドキュメント ライブラリでは、このドキュメントの印刷、コピー、ダウンロードが許可されていません。このビューアーではそれを強制できません。
+wopi.too_big.title = ドキュメントが大きすぎます
+wopi.too_big.text = ドキュメントがこのサーバーで受け付けるサイズを超えています。
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote が有効になっていません
+onenote.off.text = このサーバーは OneNote ノートブックを表示しません (EnableOneNote が 0 です)。
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Web ブラウザーでの Office ドキュメント
+start.off.lead = このサーバーは、SharePoint Server、Exchange Server、Skype for Business Server 向けに Word、Excel、PowerPoint のドキュメントを表示します。
+start.off.note = このサーバーでは、アドレスによるドキュメントのオープンが無効になっています。
+start.heading = Web ブラウザーでドキュメントを開く
+start.lead = 任意の Web ブラウザーで Word、Excel、PowerPoint のドキュメントを表示するリンクを作成します。閲覧のために何もインストールする必要はありません。
+start.address.label = ドキュメントのアドレス (http、https、または \\サーバー\共有\ファイル)
+start.create = リンクの作成
+start.result.link.heading = ブラウザーでドキュメントを開く
+start.result.link.label = リンク
+start.result.test = このリンクをテスト
+start.result.code.heading = Web ページにドキュメントを埋め込む
+start.result.code.label = 埋め込みコード
+start.copy = クリップボードにコピー
+start.manual.heading = リンクを自分で作成する
+start.manual.intro.html = ドキュメントのアドレスを URL エンコードして <code>src</code> パラメーターに指定します。<code>{1}</code> にあるドキュメントの場合:
+start.types.heading = ファイルの種類
+start.note = ドキュメントは、このサーバーの管理者が許可した場所から、サインインせずに読み取れる必要があります。
+start.footer.rendered = ドキュメントは LibreOffice で表示されます
+start.footer.discovery = WOPI 探索
+js.copied = コピーしました
+viewer.off = このサーバーでは、アドレスによるドキュメントのオープンが無効になっています。
+viewer.scheme = このサーバーは https アドレスのドキュメントのみを開きます。
+viewer.host = このサーバーはこの場所のドキュメントを開きません。
+viewer.type = この種類のファイルは表示できません。Word、Excel、PowerPoint、OpenDocument、PDF のファイルは表示できます。
+viewer.syntax = 使用できるアドレスではありません。ドキュメントの http または https アドレス、または \\サーバー\共有\フォルダー\レポート.docx のようなファイル共有のパスを入力してください。
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = これは {1} によって表示される埋め込みドキュメントです。
+viewer.unavailable.title = 利用できません
+viewer.src_bad = アドレス (src) の形式が正しくないか、2 回指定されています。
+viewer.src_missing = ドキュメントのアドレス (src) がありません。
+viewer.location.title = 許可されていない場所
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = ドキュメント ライブラリからドキュメントを読み込めませんでした。
+doc.fetch.notfound = ドキュメントがそのアドレスに見つかりませんでした。
+doc.fetch.denied = このサーバーにはドキュメントを読み取る権限がありません。アドレスで開くドキュメントは、サインインせずに読み取れる必要があります。
+doc.fetch.toobig = ドキュメントがこのサーバーで受け付けるサイズを超えています。
+doc.fetch.redirect = アドレスは別の場所にリダイレクトされます。ドキュメントの最終的なアドレスを使用してください。
+doc.fetch.failed = ドキュメントをそのアドレスから読み込めませんでした。
+one.prepare = ノートブックを準備できませんでした。
+one.list = ドキュメント ライブラリでノートブックのセクションを一覧表示できませんでした。
+one.none = このノートブックには表示できるセクションがありません。
+one.failed = このノートブックのセクションを 1 つも表示できませんでした。
+one.section_bad = このセクションを表示できませんでした。
+one.sections_more = 表示されていないセクション: {1} (ノートブックに表示されるのは最大 64 個です)。
+one.untitled = 無題のページ
+one.ink = このページには手書きのインクが含まれていますが、ここには表示されません。
+one.empty = このセクションにはページがありません。
+one.more = 表示されていないページ: {1} (セクションに表示されるのは最大 2000 個です)。
+doc.prepare = ドキュメントを準備できませんでした。
+doc.notpdf = ファイルは PDF ドキュメントではありません。
+doc.magic = ファイルの内容がその種類と一致しません。
+doc.timeout = ドキュメントの準備に時間がかかりすぎました。
+doc.failed = ドキュメントを表示できませんでした。破損しているか、パスワードで保護されている可能性があります。
+doc.ended.title = セッションが終了しました
+doc.ended.text = このビューの有効期限が切れました。ドキュメント ライブラリでページを再読み込みしてください。
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = 保存されていない変更
+js.saved_all = すべての変更を保存しました
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = {1} 秒前
+js.ago_minutes = {1} 分前
+js.read_expired = このビューの有効期限が切れました。ドキュメントを読むには、ドキュメント ライブラリでページを再読み込みしてください。
+js.session_ended = この編集セッションは終了しました: 有効期限が切れたか、閉じられました。
+js.maybe_unsaved = 最後の変更は保存されていない可能性があります。
+js.close_reopen = 続行するには、このウィンドウを閉じてドキュメントをもう一度開いてください。
+js.stopped_host = 編集が停止しました: ライブラリでほかのユーザーがドキュメントを変更またはロックしました。
+js.stopped_failed = サーバーのドキュメント エディターでエラーが発生したため、編集が停止しました。
+js.lost_all = ドキュメントを開いてから行った変更は保存されていません。
+js.lost_since = 最後の保存 ({1}) 以降に行った変更は失われました。
+js.saved = 保存済み
+js.not_saved = 保存されていません
+js.not_saved_why = 保存されていません: {1}
+js.unsaved_write = ドキュメントをその形式で書き込めませんでした
+js.unsaved_conflict = ほかのユーザーがライブラリでドキュメントをロックしました
+js.unsaved_size = ドキュメントがライブラリに対して大きすぎます
+js.unsaved_denied = ライブラリはあなたの変更を受け付けなくなりました - サインインの有効期限が切れた可能性があります
+js.unsaved_host = ドキュメント ライブラリが応答しませんでした
+js.saving = 保存しています…
+js.paste_cut = テキストが長すぎました: 先頭部分が貼り付けられました
+js.press_cut = 切り取るには {1} を押してください
+js.press_cut_again = 切り取るには {1} をもう一度押してください
+js.press_copy = コピーするには {1} を押してください
+js.press_copy_again = コピーするには {1} をもう一度押してください
+js.press_paste = 貼り付けるには {1} を押してください
+js.no_highlight = 蛍光ペンなし
+js.no_fill = 塗りつぶしなし
+js.automatic = 自動
+js.color = 色 {1}
+js.fx_too_long = 内容が長すぎて数式バーに表示できません
+js.fx_cell_only = この内容はセルでのみ変更できます
+js.name_box = B7 のようなセルまたは A1:C4 のような範囲を入力してください
+js.merge_content = セルは、最初のセル以外に内容のあるセルがない場合にのみ結合されます
+js.sheet_not_added = シートを追加できませんでした - ブックが保護されていませんか?
+js.sheet_name = シートの名前
+js.sheet_name_rule = シート名は 1 ～ 31 文字で、[ ] : * ? / \ を含まず、先頭と末尾にアポストロフィを付けることはできません
+js.sheet_delete_ask = シート「{1}」とその内容をすべて削除しますか? 元に戻す操作で復元できます。
+js.delete = 削除
+js.cancel = キャンセル
+js.sheet_insert = シートの挿入
+js.rename = 名前の変更
+js.page_of = {1} / {2} ページ
+js.open_locked = ほかのユーザーが別のアプリケーションでドキュメントを編集しています。そのユーザーが閉じると、ここで編集できるようになります。
+js.open_here = ドキュメントは別の場所から開かれ、既にブラウザーで編集されています: ライブラリの別のアドレス経由、または別のサーバー上です。共同で作業するには、ほかのユーザーと同じ方法で開いてください。
+js.open_refused = ドキュメント ライブラリで、編集のためのドキュメントのロックが許可されませんでした。
+js.open_full = 現在、サーバーで編集のために開かれているドキュメントが多すぎます。しばらくしてからもう一度お試しください。
+js.open_farm = ドキュメントはファームの別のサーバーで編集用に開かれています。
+js.open_sheets = このブックには、ブラウザーで編集できる数 (256) を超えるシートがあります。このウィンドウを閉じて表示するか、Excel で編集してください。
+js.open_kind = ファイルの内容が名前と一致しないため、ブラウザーで編集できません。
+js.open_draw = このサーバーは現在、ブラウザーのエディターでブックを表示できません。ブックを表示するには、このウィンドウを閉じてください。理由はサーバーのログで管理者に通知されます。
+js.open_failed = ドキュメントを編集用に開けませんでした。
+js.show_ended = プレゼンテーションはここには表示されなくなりました: このビューの有効期限が切れたか、閉じられました。会議からもう一度開いてください。
+js.show_expired = このビューの有効期限が切れました。プレゼンテーションを表示するには、ドキュメント ライブラリでページを再読み込みしてください。
+js.following = 発表者に従っています
+js.presentation = プレゼンテーション
+js.slide_n = スライド {1}
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = コマンド
+ed.save_ctrl_s = 上書き保存 (Ctrl+S)
+ed.undo = 元に戻す
+ed.undo_ctrl_z = 元に戻す (Ctrl+Z)
+ed.redo_ctrl_y = やり直し (Ctrl+Y)
+ed.redo = やり直し
+ed.clipboard = クリップボード
+ed.paste_ctrl_v = 貼り付け (Ctrl+V)
+ed.paste = 貼り付け
+ed.cut_ctrl_x = 切り取り (Ctrl+X)
+ed.cut = 切り取り
+ed.copy_ctrl_c = コピー (Ctrl+C)
+ed.copy = コピー
+ed.font = フォント
+ed.font_size = フォント サイズ
+ed.bold_ctrl_b = 太字 (Ctrl+B)
+ed.bold = 太字
+ed.italic_ctrl_i = 斜体 (Ctrl+I)
+ed.italic = 斜体
+ed.underline_ctrl_u = 下線 (Ctrl+U)
+ed.underline = 下線
+ed.strikethrough = 取り消し線
+ed.subscript = 下付き
+ed.superscript = 上付き
+ed.font_color = フォントの色
+ed.more_font_colors = その他のフォントの色
+ed.highlight = 蛍光ペンの色
+ed.more_highlight_colors = その他の蛍光ペンの色
+ed.clear_formatting = 書式のクリア
+ed.paragraph = 段落
+ed.bullets = 箇条書き
+ed.numbering = 段落番号
+ed.decrease_indent = インデントを減らす
+ed.increase_indent = インデントを増やす
+ed.align_left = 左揃え
+ed.center = 中央揃え
+ed.align_right = 右揃え
+ed.justify = 両端揃え
+ed.styles = スタイル
+ed.paragraph_style = 段落スタイル
+ed.show_all_commands = すべてのコマンドを表示
+ed.zoom = ズーム
+ed.zoom_out = 縮小
+ed.zoom_in = 拡大
+ed.zoom_100_doc = ドキュメントを 100% で表示
+ed.page_width_tip = ページの幅をウィンドウに合わせる
+ed.document_text = ドキュメントのテキスト
+ed.zoom_toggle_tip = ウィンドウの幅と 100% を切り替える
+ed.file = ファイル
+ed.home = ホーム
+ed.view = 表示
+ed.save = 保存
+ed.page_width = ページ幅
+ed.opening_the_document = ドキュメントを開いています…
+ed.fill_color = 塗りつぶしの色
+ed.more_fill_colors = その他の塗りつぶしの色
+ed.alignment = 配置
+ed.top_align = 上揃え
+ed.middle_align = 上下中央揃え
+ed.bottom_align = 下揃え
+ed.wrap_text = 折り返して全体を表示する
+ed.merge_and_center = セルを結合して中央揃え
+ed.number = 数値
+ed.general_number_format = 表示形式「標準」
+ed.currency = 通貨
+ed.percentage = パーセンテージ
+ed.date = 日付
+ed.increase_decimals = 小数点以下の表示桁数を増やす
+ed.decrease_decimals = 小数点以下の表示桁数を減らす
+ed.cells = セル
+ed.insert_rows_above = 上に行を挿入
+ed.insert_columns_to_the_left = 左に列を挿入
+ed.delete_rows = 行の削除
+ed.delete_columns = 列の削除
+ed.editing = 編集
+ed.autosum = オート SUM
+ed.sort_a_to_z = 昇順 (A から Z)
+ed.sort_z_to_a = 降順 (Z から A)
+ed.zoom_100_sheet = シートを 100% で表示
+ed.name_box = 名前ボックス: セル、または移動先のセル
+ed.name_box_tip = セル - B7 のように入力し、Enter キーを押すとそこに移動します
+ed.formula_bar = 数式バー: セルの内容
+ed.formula_bar_tip = セルの内容 - 変更して Enter キーを押します
+ed.select_all_cells = すべてのセルを選択
+ed.cell_content = セルの内容
+ed.sheets = シート
+ed.new_sheet = 新しいシート
+ed.opening_the_workbook = ブックを開いています…
+ed.print_doc_tip = ドキュメントを PDF ファイルとして開き、印刷または保存する (Ctrl+P)
+ed.copy_text_tip = 選択したテキストをコピー (Ctrl+C)
+ed.select_all_text_tip = すべてのテキストを選択 (Ctrl+A)
+ed.print = 印刷
+ed.document = ドキュメント
+ed.select_all = すべて選択
+ed.print_book_tip = ブックを PDF ファイルとして開き、印刷または保存する (Ctrl+P)
+ed.copy_cells_tip = 選択したセルをコピー (Ctrl+C)
+ed.select_all_cells_tip = すべてのセルを選択 (Ctrl+A)
+ed.cell_content_read = セルの内容
+ed.sheet = シート
+ed.slides = スライド
+ed.slide = スライド
+ed.previous_slide_tip = 前のスライド (左方向キー、PageUp)
+ed.previous_slide = 前のスライド
+ed.next_slide_tip = 次のスライド (右方向キー、PageDown、Space)
+ed.next_slide = 次のスライド
+ed.slide_show_tip = このスライドから全画面でスライドを表示 (Shift+F5)。Esc キーでスライド ショーを終了します。
+ed.opening_the_presentation = プレゼンテーションを開いています…
+ed.slide_show = スライド ショー

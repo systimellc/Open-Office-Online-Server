@@ -58,6 +58,8 @@
 #include "font.h"
 #include "text.h"
 #include "lok_abi.h"
+#include "onemodel.h"
+#include "onehtml.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -74,11 +76,37 @@
 #endif
 
 /*
- * Strings for C APIs (LibreOfficeKit, GetProcAddress, dlopen): constants
- * are $DESCRIPTOR constants, whose dsc$a_pointer is NUL-terminated because
- * it points at a C string literal; built strings get their NUL appended
- * in STR$ memory (STR$CONCAT with dsc_nul).
+ * Strings for C APIs (LibreOfficeKit, GetProcAddress, dlopen, open): these
+ * take a pointer and read up to a NUL, so a descriptor has to be taken
+ * apart for them - and this is the only place in the worker where one is.
+ * It is done through accessors that check the NUL is there (dsc.h):
+ *
+ *   dsc_zk(&k)   a $DESCRIPTOR constant: the C literal behind it ends in a
+ *                NUL the length does not count;
+ *   dsc_z(&z)    a string built to end in one: with_nul, or STR$CONCAT /
+ *                STR$APPEND with dsc_nul as the last piece - the names of
+ *                such strings begin with z, or the place that builds them
+ *                says so;
+ *   WZ(&w)       UTF-16 for Windows, made by to_utf16, which writes the
+ *                terminator and counts it.
+ *
+ * Each returns an empty string for a descriptor that does not end in a NUL,
+ * so a mistake at a call site makes LibreOffice or the system fail on an
+ * empty name; it cannot make them read past the string.
+ *
+ * The other direction - text LibreOffice hands back (a callback's payload,
+ * getCommandValues, getError) - is its memory, NUL-terminated by it and of
+ * any length: a list of fonts or of page rectangles passes the 65535 bytes
+ * a 32-bit descriptor counts. At the place it arrives it is given a 64-bit
+ * descriptor (dsc64_from_z, dsc.h: measured there, once) and from then on
+ * it goes to the readers below as that descriptor, by reference - never as
+ * an address with a length beside it. The descriptor is a class S view:
+ * the memory stays LibreOffice's, is never written through the view, and
+ * goes back through LibreOffice's own freeError (LO_FREE).
  */
+#ifdef _WIN32
+#define WZ(d) ((const wchar_t *) dsc_z16(d))
+#endif
 
 /* ---- what went wrong, for the service's log ------------------------------
  * Collected in g_diag while the worker runs and written to <profile>.err
@@ -89,21 +117,78 @@ static struct dsc$descriptor g_diag_path;   /* empty: nowhere to write     */
 static struct dsc$descriptor g_diag;
 #define DIAG_PART_MAX 600                   /* of one detail, bytes        */
 
-/* what: the step; detail: a NUL-terminated string from LibreOffice or the
- * system, or NULL */
-static void diag(const struct dsc$descriptor *what, const char *detail)
+/*
+* Function: diag
+*
+* Description: what: the step; detail: what LibreOffice or the system said
+*              about it (a view made with dsc64_from_z where their C string
+*              arrived), or NULL
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       what       dsc$descriptor *    const           IN
+*       detail     dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if what or
+*               detail are not a valid descriptor.
+*               Changes g_diag.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void diag(const struct dsc$descriptor *what, const struct dsc64$descriptor *detail)
 {
+    DSC_IN(what);
+    DSC64_IN_OPT(detail);
     static const $DESCRIPTOR(k_join, "; ");
     static const $DESCRIPTOR(k_sep, ": ");
     /* diagnostics: a failed STR$ call only makes the text shorter */
     if (g_diag.dsc$w_length) str$append(&g_diag, &k_join);
     str$append(&g_diag, what);
-    if (detail && detail[0]) {
+    if (detail && detail->dsc64$q_length) {
         struct dsc$descriptor d;
-        size_t n = z_len(detail);
-        dsc_view(&d, detail, n > DIAG_PART_MAX ? DIAG_PART_MAX : n);
+        /* the first DIAG_PART_MAX bytes of it: dsc64_text clamps to the text */
+        dsc64_text(&d, detail, 0, DIAG_PART_MAX);
         str$concat(&g_diag, &g_diag, &k_sep, &d, DSC_END);
     }
+}
+
+/*
+* Function: diag_z
+*
+* Description: the same for a C string as it arrives (dlerror, getError): the
+*              one place such a detail gets its descriptor
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       what       dsc$descriptor *  const           IN
+*       detail     char *            const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if what is not
+*               a valid descriptor.
+*               Through diag: changes g_diag.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void diag_z(const struct dsc$descriptor *what, const char *detail)
+{
+    DSC_IN(what);
+    struct dsc64$descriptor d;
+    dsc64_from_z(&d, detail);
+    diag(what, &d);
 }
 
 #ifdef _WIN32
@@ -112,11 +197,37 @@ static int to_utf16(struct dsc$descriptor *w, const struct dsc$descriptor *s);
 static int with_nul(struct dsc$descriptor *z, const struct dsc$descriptor *s);
 #endif
 
-/* (re)writes one of the worker's files with text. A failure is not
- * reported: there is nobody to report it to, and the service copes
- * without. */
+/*
+* Function: file_put_at
+*
+* Description: (re)writes one of the worker's files with text. A failure is not
+*              reported: there is nobody to report it to, and the service copes
+*              without.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       path       dsc$descriptor *  const           IN
+*       text       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path or text
+*               are not a valid descriptor.
+*               Writes files, pipes or devices (WriteFile, write).
+*               Opens or creates files (CreateFileW, open).
+*               Through with_nul: changes dsc_nul.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void file_put_at(const struct dsc$descriptor *path, const struct dsc$descriptor *text)
 {
+    DSC_IN(path);
+    DSC_IN(text);
     if (!text->dsc$w_length || !path->dsc$w_length) return;
 #ifdef _WIN32
     {
@@ -124,7 +235,7 @@ static void file_put_at(const struct dsc$descriptor *path, const struct dsc$desc
         HANDLE h;
         DWORD done = 0;
         if (!to_utf16(&w, path)) return;
-        h = CreateFileW((const wchar_t *) w.dsc$a_pointer, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+        h = CreateFileW(WZ(&w), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
                         FILE_ATTRIBUTE_NORMAL, NULL);
         if (h != INVALID_HANDLE_VALUE) {
             WriteFile(h, text->dsc$a_pointer, text->dsc$w_length, &done, NULL);
@@ -137,7 +248,7 @@ static void file_put_at(const struct dsc$descriptor *path, const struct dsc$desc
         $DESCRIPTOR_D(z);
         int fd;
         if (!with_nul(&z, path)) return;
-        fd = open(z.dsc$a_pointer, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+        fd = open(dsc_z(&z), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
         if (fd >= 0) {
             ssize_t k = write(fd, text->dsc$a_pointer, text->dsc$w_length);
             (void) k;
@@ -148,9 +259,33 @@ static void file_put_at(const struct dsc$descriptor *path, const struct dsc$desc
 #endif
 }
 
-/* the file of the progress and of the reason for a failure */
+/*
+* Function: file_put
+*
+* Description: Writes text as the whole content of the worker's diagnosis file
+*              (<job>.err), which the service reads when the worker has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       text       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if text is not
+*               a valid descriptor.
+*               Through file_put_at: changes dsc_nul; writes files, pipes or
+*               devices; opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void file_put(const struct dsc$descriptor *text)
 {
+    DSC_IN(text);
     file_put_at(&g_diag_path, text);
 }
 
@@ -173,12 +308,128 @@ static void file_put(const struct dsc$descriptor *text)
  * the state or write the file, and never while LibreOffice is called.   */
 #ifdef _WIN32
 static SRWLOCK g_prog_lock = SRWLOCK_INIT;
+/*
+* Function: prog_lock
+*
+* Description: Takes the lock of the progress note, which the watch thread and
+*              the main thread both write (Windows: an SRW lock).
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void prog_lock(void) { AcquireSRWLockExclusive(&g_prog_lock); }
+/*
+* Function: prog_unlock
+*
+* Description: Gives the lock of the progress note back.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void prog_unlock(void) { ReleaseSRWLockExclusive(&g_prog_lock); }
+/*
+* Function: mono_ms
+*
+* Description: Milliseconds of a monotonic clock (GetTickCount64).
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static uint64_t mono_ms(void) { return GetTickCount64(); }
 #else
+/*
+* Function: prog_lock
+*
+* Description: Nothing to do: outside Windows there is no watch thread that
+*              writes the progress note.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void prog_lock(void) {}
+/*
+* Function: prog_unlock
+*
+* Description: Nothing to do (see prog_lock).
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void prog_unlock(void) {}
+/*
+* Function: mono_ms
+*
+* Description: Milliseconds of the monotonic clock (CLOCK_MONOTONIC).
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static uint64_t mono_ms(void)
 {
     struct timespec t;
@@ -197,8 +448,29 @@ static const struct dsc$descriptor *g_step_done;  /* "document loaded"         *
 static struct dsc$descriptor g_before;            /* the steps before it       */
 static struct dsc$descriptor g_seen;              /* what the watch thread saw */
 
-/* the text for the file, from the state; called with the lock held. Like
- * all diagnostics: a failed STR$ call only makes it shorter. */
+/*
+* Function: prog_write
+*
+* Description: the text for the file, from the state; called with the lock
+*              held. Like all diagnostics: a failed STR$ call only makes it
+*              shorter.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_before and g_seen.
+*               Through file_put: changes dsc_nul; writes files, pipes or
+*               devices; opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void prog_write(void)
 {
     static const $DESCRIPTOR(k_begun, ", begun ");
@@ -217,12 +489,41 @@ static void prog_write(void)
     str$free1_dx(&t);
 }
 
-/* The worker begins a step: now is what it does from here on, done what
- * the step is called once it is over (both constants). watched: the step
- * is one that ends by itself - an edit session, which lasts as long as
- * its users stay, is not, and nobody looks into why it "takes so long". */
+/*
+* Function: step
+*
+* Description: The worker begins a step: now is what it does from here on, done
+*              what the step is called once it is over (both constants).
+*              watched: the step is one that ends by itself - an edit session,
+*              which lasts as long as its users stay, is not, and nobody looks
+*              into why it "takes so long".
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       now        dsc$descriptor *  const           IN
+*       done       dsc$descriptor *  const           IN
+*       watched    int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if now or done
+*               are not a valid descriptor.
+*               Changes g_before, g_seen, g_step_at, g_step_done, g_step_no,
+*               g_step_now and g_step_watched.
+*               Through prog_write: changes dsc_nul; writes files, pipes or
+*               devices; opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void step(const struct dsc$descriptor *now, const struct dsc$descriptor *done, int watched)
 {
+    DSC_IN(now);
+    DSC_IN(done);
     static const $DESCRIPTOR(k_in, " in ");
     static const $DESCRIPTOR(k_ms, " ms");
     static const $DESCRIPTOR(k_next, ", ");
@@ -245,7 +546,27 @@ static void step(const struct dsc$descriptor *now, const struct dsc$descriptor *
     prog_unlock();
 }
 
-/* the reason for a failure replaces the progress when the worker exits */
+/*
+* Function: diag_write
+*
+* Description: the reason for a failure replaces the progress when the worker
+*              exits
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Through file_put: changes dsc_nul; writes files, pipes or
+*               devices; opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void diag_write(void)
 {
     if (!g_diag.dsc$w_length) return;
@@ -256,6 +577,73 @@ static void diag_write(void)
     file_put(&g_diag);
 }
 
+/*
+* Function: fatal_to_note
+*
+* Description: The report of an invalid descriptor (dsc.h, dsc_fatal), line by
+*              line, into the reason the service reads when the worker has
+*              ended (the .err note: "the worker says: ..."). Each line
+*              replaces what g_diag held so far with the report up to it, and
+*              the note is written at once - the process stops after the last
+*              line, with no exit path that would write it. The lock is not
+*              taken: the fault may have been found by the watch thread while
+*              it holds it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       line       dsc$descriptor *  const           IN
+*
+* Side effects: Changes g_diag.
+*               Through file_put: changes dsc_nul; writes files, pipes or
+*               devices; opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void fatal_to_note(const struct dsc$descriptor *line)
+{
+    static const $DESCRIPTOR(k_join, "; ");
+    static int lines;
+    if (lines++ == 0) str$free1_dx(&g_diag);
+    else str$append(&g_diag, &k_join);
+    str$append(&g_diag, line);
+    file_put(&g_diag);
+}
+
+/*
+* Function: quit
+*
+* Description: The only way out of the worker. The reason is written first;
+*              then the process is ended without running exit handlers or
+*              unloading libraries - LibreOffice's shutdown can hang or crash,
+*              and by now the result is on disk (see the note on
+*              TerminateProcess/_exit at the top of this file).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       code       int       -               IN
+*
+* Side effects: Ends the process.
+*               Starts, ends or controls processes and jobs (TerminateProcess,
+*               _exit).
+*               Through diag_write: changes dsc_nul; writes files, pipes or
+*               devices; opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void quit(int code)
 {
     diag_write();
@@ -266,14 +654,35 @@ static void quit(int code)
 }
 
 /*
- * file:// URL of a local path, for LibreOffice: backslashes become
- * slashes, every byte outside the unreserved set (and '/', ':') is
- * percent-encoded, so blanks, '#', '%' or non-ASCII names survive.
- *   C:\Jobs\a b\in.docx  ->  file:///C:/Jobs/a%20b/in.docx
- *   /tmp/x/in.docx       ->  file:///tmp/x/in.docx
- */
+* Function: file_url
+*
+* Description: file:// URL of a local path, for LibreOffice: backslashes become
+*              slashes, every byte outside the unreserved set (and '/', ':') is
+*              percent-encoded, so blanks, '#', '%' or non-ASCII names survive.
+*                C:\Jobs\a b\in.docx  ->  file:///C:/Jobs/a%20b/in.docx
+*                /tmp/x/in.docx       ->  file:///tmp/x/in.docx
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       path       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out or path
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int file_url(struct dsc$descriptor *out, const struct dsc$descriptor *path)
 {
+    DSC_IN(out);
+    DSC_IN(path);
     static const $DESCRIPTOR(k_scheme, "file://");
     static const $DESCRIPTOR(k_slash, "/");
     static const $DESCRIPTOR(hx, "0123456789ABCDEF");
@@ -307,17 +716,65 @@ static int file_url(struct dsc$descriptor *out, const struct dsc$descriptor *pat
     return $VMS_STATUS_SUCCESS(str$append(out, &piece));
 }
 
-/* a NUL-terminated copy of s in STR$ memory (z), for a C API */
+/*
+* Function: with_nul
+*
+* Description: a NUL-terminated copy of s in STR$ memory (z), for a C API
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       z          dsc$descriptor *  -               IN/OUT
+*       s          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if z or s are
+*               not a valid descriptor.
+*               Changes dsc_nul.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int with_nul(struct dsc$descriptor *z, const struct dsc$descriptor *s)
 {
+    DSC_IN(z);
+    DSC_IN(s);
     return $VMS_STATUS_SUCCESS(str$concat(z, s, &dsc_nul, DSC_END));
 }
 
 #ifdef _WIN32
-/* UTF-8 to NUL-terminated UTF-16, in a class D string (STR$GET1_DX), so
- * vmsrt's guard checks cover it; the length counts the terminator */
+/*
+* Function: to_utf16
+*
+* Description: UTF-8 to NUL-terminated UTF-16, in a class D string
+*              (STR$GET1_DX), so vmsrt's guard checks cover it; the length
+*              counts the terminator
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       w          dsc$descriptor *  -               IN/OUT
+*       s          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if w or s are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int to_utf16(struct dsc$descriptor *w, const struct dsc$descriptor *s)
 {
+    DSC_IN(w);
+    DSC_IN(s);
     int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s->dsc$a_pointer, (int) s->dsc$w_length, NULL, 0);
     unsigned short bytes;
     if (n <= 0 && s->dsc$w_length) return 0;
@@ -338,15 +795,37 @@ static DWORD g_load_err[2];
 static DWORD g_load_dirs_err;
 
 /*
- * DLL search order: the program's own directory, System32 and the
- * LibreOffice program directory only (LOAD_LIBRARY_SEARCH_DEFAULT_DIRS plus
- * AddDllDirectory). Neither the current directory nor PATH nor the job
- * directory is searched, so a DLL planted next to the input cannot be
- * loaded. LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR lets mergedlo.dll find its
- * dependencies beside it.
- */
+* Function: load_lo
+*
+* Description: DLL search order: the program's own directory, System32 and the
+*              LibreOffice program directory only
+*              (LOAD_LIBRARY_SEARCH_DEFAULT_DIRS plus AddDllDirectory). Neither
+*              the current directory nor PATH nor the job directory is
+*              searched, so a DLL planted next to the input cannot be loaded.
+*              LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR lets mergedlo.dll find its
+*              dependencies beside it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       lodir      dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if lodir is not
+*               a valid descriptor.
+*               Changes g_load_dirs_err and g_load_err.
+*               Loads libraries into the process (LoadLibraryExW).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void *load_lo(const struct dsc$descriptor *lodir)
 {
+    DSC_IN(lodir);
     static const $DESCRIPTOR(k_merged, "\\mergedlo.dll");
     static const $DESCRIPTOR(k_app, "\\sofficeapp.dll");
     static const struct dsc$descriptor *const names[] = { &k_merged, &k_app };
@@ -359,7 +838,7 @@ static void *load_lo(const struct dsc$descriptor *lodir)
     /* without the restricted search order nothing is loaded: the order
      * is the protection against planted DLLs */
     if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) ||
-        !AddDllDirectory((const wchar_t *) wdir.dsc$a_pointer)) {
+        !AddDllDirectory(WZ(&wdir))) {
         g_load_dirs_err = GetLastError();
         str$free1_dx(&wdir);
         return NULL;
@@ -370,7 +849,7 @@ static void *load_lo(const struct dsc$descriptor *lodir)
         $DESCRIPTOR_D(wp);
         HMODULE h = NULL;
         if ($VMS_STATUS_SUCCESS(str$concat(&p, lodir, names[i], DSC_END)) && to_utf16(&wp, &p)) {
-            h = LoadLibraryExW((const wchar_t *) wp.dsc$a_pointer, NULL,
+            h = LoadLibraryExW(WZ(&wp), NULL,
                                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
             if (!h) g_load_err[i] = GetLastError();
         } else {
@@ -383,13 +862,59 @@ static void *load_lo(const struct dsc$descriptor *lodir)
     return NULL;
 }
 
+/*
+* Function: sym
+*
+* Description: The address of the entry point name of the loaded library lib
+*              (GetProcAddress), or NULL. name is one of the $DESCRIPTOR
+*              constants of this file, which are NUL-terminated (dsc_zk checks
+*              it).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       lib        void *            -               IN/OUT
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void *sym(void *lib, const struct dsc$descriptor *name)
 {
-    return (void *) GetProcAddress((HMODULE) lib, name->dsc$a_pointer);
+    DSC_IN(name);
+    /* name is always one of the $DESCRIPTOR constants above */
+    return (void *) GetProcAddress((HMODULE) lib, dsc_zk(name));
 }
 
-/* appends " <code> (<what it usually means>)", with words for the codes
- * that loading a DLL commonly fails with */
+/*
+* Function: diag_code
+*
+* Description: appends " <code> (<what it usually means>)", with words for the
+*              codes that loading a DLL commonly fails with
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       e          DWORD     -               IN
+*
+* Side effects: Changes g_diag.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void diag_code(DWORD e)
 {
     static const $DESCRIPTOR(k_blank, " ");
@@ -427,20 +952,44 @@ static void diag_code(DWORD e)
     }
 }
 
-/* why no library loaded, for each of the two that were tried:
- *   LibreOffice library not loaded: mergedlo.dll 1114 (a DLL failed ...),
- *   sofficeapp.dll 126 (the DLL, or one it needs, was not found)
- * Both, because the second is tried only after the first has failed and
- * may fail for another reason.
- *
- * Error 1114 does not say which DLL failed to initialise: LibreOffice
- * brings dozens with it. The usual one is user32, when the process may
- * not use the window station or desktop it was started on - so user32 is
- * then loaded on its own, and the report says how that went:
- *   ..., user32.dll alone: 1114 (...)      the window station or desktop
- *   ..., user32.dll alone: loads           another DLL; not those two */
+/*
+* Function: diag_load
+*
+* Description: why no library loaded, for each of the two that were tried:
+*                LibreOffice library not loaded: mergedlo.dll 1114 (a DLL failed ...),
+*                sofficeapp.dll 126 (the DLL, or one it needs, was not found)
+*              Both, because the second is tried only after the first has
+*              failed and may fail for another reason.
+*
+*              Error 1114 does not say which DLL failed to initialise:
+*              LibreOffice brings dozens with it. The usual one is user32, when
+*              the process may not use the window station or desktop it was
+*              started on - so user32 is then loaded on its own, and the report
+*              says how that went:
+*                ..., user32.dll alone: 1114 (...)      the window station or desktop
+*                ..., user32.dll alone: loads           another DLL; not those two
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       what       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if what is not
+*               a valid descriptor.
+*               Changes g_diag.
+*               Loads libraries into the process (LoadLibraryExW).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void diag_load(const struct dsc$descriptor *what)
 {
+    DSC_IN(what);
     static const $DESCRIPTOR(k_join, "; ");
     static const $DESCRIPTOR(k_sep, ": ");
     static const $DESCRIPTOR(k_comma, ", ");
@@ -469,7 +1018,7 @@ static void diag_load(const struct dsc$descriptor *what)
         $DESCRIPTOR_D(w);
         /* from System32 and nowhere else */
         if (to_utf16(&w, &n_user32)) {
-            HMODULE h = LoadLibraryExW((const wchar_t *) w.dsc$a_pointer, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+            HMODULE h = LoadLibraryExW(WZ(&w), NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
             DWORD e = h ? 0 : GetLastError();
             str$append(&g_diag, &k_alone);
             if (h) str$append(&g_diag, &k_loads);
@@ -479,8 +1028,36 @@ static void diag_load(const struct dsc$descriptor *what)
     }
 }
 #else
+/*
+* Function: load_lo
+*
+* Description: LibreOffice's library by its full path - never by a bare name,
+*              which the dynamic linker would look for along its search path.
+*              Two names: a build has either the merged library or the
+*              application library. RTLD_LOCAL: its symbols are not offered to
+*              anything loaded later.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       lodir      dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if lodir is not
+*               a valid descriptor.
+*               Changes dsc_nul.
+*               Loads libraries into the process (dlopen).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void *load_lo(const struct dsc$descriptor *lodir)
 {
+    DSC_IN(lodir);
     static const $DESCRIPTOR(k_merged, "/libmergedlo.so");
     static const $DESCRIPTOR(k_app, "/libsofficeapp.so");
     static const struct dsc$descriptor *const names[] = { &k_merged, &k_app };
@@ -489,22 +1066,70 @@ static void *load_lo(const struct dsc$descriptor *lodir)
         $DESCRIPTOR_D(p);
         void *h = NULL;
         if ($VMS_STATUS_SUCCESS(str$concat(&p, lodir, names[i], &dsc_nul, DSC_END)))
-            h = dlopen(p.dsc$a_pointer, RTLD_NOW | RTLD_LOCAL);
+            h = dlopen(dsc_z(&p), RTLD_NOW | RTLD_LOCAL);
         str$free1_dx(&p);
         if (h) return h;
     }
     return NULL;
 }
 
+/*
+* Function: sym
+*
+* Description: The address of the entry point name of the loaded library lib
+*              (dlsym), or NULL. name is one of the $DESCRIPTOR constants of
+*              this file, which are NUL-terminated (dsc_zk checks it).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       lib        void *            -               IN/OUT
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void *sym(void *lib, const struct dsc$descriptor *name)
 {
-    return dlsym(lib, name->dsc$a_pointer);
+    DSC_IN(name);
+    /* name is always one of the $DESCRIPTOR constants of this file */
+    return dlsym(lib, dsc_zk(name));
 }
 
-/* why the last library did not load, in the dynamic linker's words */
+/*
+* Function: diag_load
+*
+* Description: why the last library did not load, in the dynamic linker's words
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       what       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if what is not
+*               a valid descriptor.
+*               Through diag_z: changes g_diag.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void diag_load(const struct dsc$descriptor *what)
 {
-    diag(what, dlerror());
+    DSC_IN(what);
+    diag_z(what, dlerror());
 }
 #endif
 
@@ -612,14 +1237,32 @@ typedef int (*loop_fn)(void *arg);
 #ifdef _WIN32
 #include "loop_call.h"
 
-/* Called once, by the worker's thread, when LibreOffice has started: looks
- * up what loop_call.h needs of user32 and has it take the main loop's
- * window. user32 is not among the worker's imports - LibreOffice has
- * loaded it by now, and a worker that linked to it would start with a
- * part of Windows it has no use for until then. Whatever fails leaves
- * the calls where they are asked for; a look at a step that hangs says
- * why (loop_seen). The two strings stay allocated: there is one of each
- * per process. */
+/*
+* Function: loop_attach
+*
+* Description: Called once, by the worker's thread, when LibreOffice has
+*              started: looks up what loop_call.h needs of user32 and has it
+*              take the main loop's window. user32 is not among the worker's
+*              imports - LibreOffice has loaded it by now, and a worker that
+*              linked to it would start with a part of Windows it has no use
+*              for until then. Whatever fails leaves the calls where they are
+*              asked for; a look at a step that hangs says why (loop_seen). The
+*              two strings stay allocated: there is one of each per process.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void loop_attach(void)
 {
     static const $DESCRIPTOR(k_user32, "user32.dll");
@@ -639,7 +1282,7 @@ static void loop_attach(void)
     HMODULE u;
     loop_because(&y_user32);
     if (!to_utf16(&w_user32, &k_user32) || !to_utf16(&w_class, &k_class)) return;
-    u = GetModuleHandleW((const wchar_t *) w_user32.dsc$a_pointer);
+    u = GetModuleHandleW(WZ(&w_user32));
     if (!u) return;
     api.find = (u_find_fn) sym((void *) u, &k_find);
     api.owner = (u_owner_fn) sym((void *) u, &k_owner);
@@ -651,10 +1294,53 @@ static void loop_attach(void)
     api.peek = (u_peek_fn) sym((void *) u, &k_peek);
     if (!api.find || !api.owner || !api.getlong || !api.setlong || !api.pass || !api.post || !api.wait || !api.peek)
         return;
-    loop_take(&api, (const wchar_t *) w_class.dsc$a_pointer);
+    loop_take(&api, WZ(&w_class));
 }
 #else
+/*
+* Function: loop_attach
+*
+* Description: Nothing to do: outside Windows the calls into LibreOffice are
+*              made on the thread that asks for them.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void loop_attach(void) {}
+/*
+* Function: on_loop
+*
+* Description: Calls fn with arg where it is asked for and returns its result:
+*              outside Windows there is no main loop to hand the call to.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       fn         loop_fn   -               IN
+*       arg        void *    -               IN/OUT
+*
+* Side effects: Calls fn, which the caller passed: what that does is the
+*               caller's.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int on_loop(loop_fn fn, void *arg) { return fn(arg); }
 #endif
 
@@ -701,7 +1387,11 @@ typedef struct lo_call {
     int view;
     int n[6];
     int part;                       /* LO_TILE: the slide to paint, -1: none */
-    unsigned char *pixels;
+    /* A block of ours that LibreOffice reads or writes, as its descriptor:
+     * LO_TILE paints into it (and lo_do checks first that it is as large
+     * as the tile's width and height say), LO_PASTE reads it. The address
+     * and the length LibreOffice is given are this one descriptor's. */
+    struct dsc64$descriptor *data;
     long wide, high;                /* out: the document's size, twips      */
     int kind, parts;                /* out: LO_EDIT_BEGIN, what the document is
                                        (LOK_DOCTYPE_*: WF_KIND_*) and its parts */
@@ -735,8 +1425,37 @@ static struct {
 } g_sheets;
 static void sheets_fill(lo_call *c);
 
-/* makes the call c describes; 1 if it did what was asked. Runs in the
- * thread of LibreOffice's main loop where there is one to hand it to. */
+/*
+* Function: lo_do
+*
+* Description: makes the call c describes; 1 if it did what was asked. Runs in
+*              the thread of LibreOffice's main loop where there is one to hand
+*              it to.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          void *    -               IN/OUT
+*
+* Side effects: Calls LibreOfficeKit (createView, destroyView,
+*               documentLoadWithOptions, freeError, getCommandValues,
+*               getDocumentSize, getDocumentType, getError, getPartName,
+*               getPartPageRectangles, getParts, getTextSelection,
+*               getVersionInfo, getView, initializeForRendering, paintPartTile,
+*               paintTile, paste, postKeyEvent, postMouseEvent, postUnoCommand,
+*               registerCallback, saveAs, setClientVisibleArea, setClientZoom,
+*               setTextSelection, setView), which changes the document or
+*               LibreOffice's state.
+*               Through sheets_fill: changes g_sheets.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int lo_do(void *p)
 {
     lo_call *c = (lo_call *) p;
@@ -793,11 +1512,20 @@ static int lo_do(void *p)
          * (LibreOffice 24.2). A view that went there itself would report
          * the whole slide changed every time, and every page would be
          * told to paint it again, for ever. c->part < 0: no part. */
+        /* paintTile takes an address and writes width x height x 4 bytes
+         * to it - it is given no length. So the length is checked here,
+         * against the descriptor of the block: a tile whose numbers ask for
+         * more than the block holds is not painted. (Both are positive and
+         * at most a tile's limits, wf_tile_ok; the product fits 64 bits.) */
+        if (!c->data || !c->data->dsc64$pq_pointer || c->n[0] <= 0 || c->n[1] <= 0 ||
+            (uint64_t) c->n[0] * (uint64_t) c->n[1] * 4u > c->data->dsc64$q_length)
+            return 0;
         if (c->part >= 0)
-            c->doc->pClass->paintPartTile(c->doc, c->pixels, c->part, 0, c->n[0], c->n[1], c->n[2], c->n[3], c->n[4],
-                                          c->n[5]);
+            c->doc->pClass->paintPartTile(c->doc, (unsigned char *) c->data->dsc64$pq_pointer, c->part, 0, c->n[0],
+                                          c->n[1], c->n[2], c->n[3], c->n[4], c->n[5]);
         else
-            c->doc->pClass->paintTile(c->doc, c->pixels, c->n[0], c->n[1], c->n[2], c->n[3], c->n[4], c->n[5]);
+            c->doc->pClass->paintTile(c->doc, (unsigned char *) c->data->dsc64$pq_pointer, c->n[0], c->n[1], c->n[2],
+                                      c->n[3], c->n[4], c->n[5]);
         return 1;
     case LO_KEY:
         c->doc->pClass->setView(c->doc, c->view);
@@ -823,7 +1551,12 @@ static int lo_do(void *p)
         return c->said != NULL;
     case LO_PASTE:
         c->doc->pClass->setView(c->doc, c->view);
-        return c->doc->pClass->paste(c->doc, c->more ? c->more : "text/plain;charset=utf-8", c->text, (size_t) c->n[0]);
+        /* paste() takes the data with its length and reads no further, so
+         * no terminator is needed: the address and the length are those of
+         * the one descriptor */
+        if (!c->data) return 0;
+        return c->doc->pClass->paste(c->doc, c->more ? c->more : "text/plain;charset=utf-8", c->data->dsc64$pq_pointer,
+                                     (size_t) c->data->dsc64$q_length);
     case LO_PARTS:
         sheets_fill(c);
         return 1;
@@ -862,7 +1595,31 @@ static int lo_do(void *p)
     return 0;
 }
 
-/* a call of kind op on doc, ready for its own fields to be set */
+/*
+* Function: lo_init
+*
+* Description: Makes c a fresh LibreOfficeKit call of kind op on office and
+*              doc, every other field zero and no part (-1), ready for its own
+*              fields to be set.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       c          lo_call *     -               OUT
+*       op         lo_op         -               IN
+*       office     lok_office *  -               IN/OUT
+*       doc        lok_doc *     -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void lo_init(lo_call *c, lo_op op, lok_office *office, lok_doc *doc)
 {
     mem_fill(c, 0, sizeof *c);
@@ -872,6 +1629,28 @@ static void lo_init(lo_call *c, lo_op op, lok_office *office, lok_doc *doc)
     c->doc = doc;
 }
 
+/*
+* Function: lo
+*
+* Description: Makes the call into LibreOffice that c describes, on
+*              LibreOffice's main loop where there is one (on_loop, lo_do).
+*              Returns lo_do's result: 1 if the call was made and succeeded.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       c          lo_call *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int lo(lo_call *c)
 {
     return on_loop(lo_do, c);
@@ -922,14 +1701,42 @@ static size_t g_fonts_n;
  * once it is complete. */
 static int g_fonts_state;
 
+/*
+* Function: fonts_cb
+*
+* Description: LibreOffice's callback for the fonts a document asks for and
+*              does not have (LOKCB_FONTS_MISSING), taken once per process: the
+*              names between the brackets of the payload, cut to whole names
+*              where they are too long for a log line, are kept in g_fonts for
+*              fonts_ask. Other callbacks are ignored.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       type       int       -               IN
+*       payload    char *    const           IN
+*       data       void *    -               IN/OUT
+*
+* Side effects: Changes g_fonts_n and g_fonts_state.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void fonts_cb(int type, const char *payload, void *data)
 {
     int none = 0;
+    struct dsc64$descriptor pay;    /* the payload, measured once (dsc64_from_z) */
     size_t n, a, b;
     (void) data;
     if (type != LOKCB_FONTS_MISSING || !payload) return;
     if (!__atomic_compare_exchange_n(&g_fonts_state, &none, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
-    n = z_len(payload);
+    dsc64_from_z(&pay, payload);
+    n = (size_t) pay.dsc64$q_length;
     /* the names are what stands between the brackets; a text without
      * them is taken as it is */
     for (a = 0; a < n && payload[a] != '['; a++) {}
@@ -948,17 +1755,21 @@ static void fonts_cb(int type, const char *payload, void *data)
         /* too long for a log line: whole names only, as far as they fit -
          * back to the end of a name (a quotation mark before a comma), or
          * failing that to the start of a character */
-        static const char more[] = ", ...";
-        size_t k, m;
+        static const $DESCRIPTOR(more, ", ...");
+        size_t k;
         n = FONTS_MAX;
         for (k = n; k > 1 && !(payload[a + k - 1] == '"' && payload[a + k] == ','); k--) {}
         if (k > 1) n = k;
         else
             while (n && ((unsigned char) payload[a + n] & 0xC0) == 0x80) n--;
-        mem_move(g_fonts, payload + a, n);
-        for (m = 0; m < sizeof more - 1; m++) g_fonts[n++] = more[m];
+        /* n bytes of the payload from offset a: dsc64_get checks both
+         * against the payload's length */
+        dsc64_get(g_fonts, n, &pay, a);
+        /* g_fonts has room for the mark behind FONTS_MAX bytes (its
+         * declaration); dsc_copy_out is given what is left of it all the same */
+        n += dsc_copy_out(g_fonts + n, sizeof g_fonts - n, &more);
     } else {
-        mem_move(g_fonts, payload + a, n);
+        dsc64_get(g_fonts, n, &pay, a);
     }
     g_fonts_n = n;
     __atomic_store_n(&g_fonts_state, 2, __ATOMIC_RELEASE);
@@ -990,31 +1801,80 @@ static void fonts_cb(int type, const char *payload, void *data)
 static struct dsc$descriptor g_want_path, g_list_path;
 static struct dsc$descriptor g_alias_path;      /* <profile>.alias: see fonts_ask */
 
+/*
+* Function: file_there
+*
+* Description: 1 if a file or directory exists at path, else 0 (also for an
+*              empty path or one that cannot be converted).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       path       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path is not
+*               a valid descriptor.
+*               Through with_nul: changes dsc_nul.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int file_there(const struct dsc$descriptor *path)
 {
+    DSC_IN(path);
     int there = 0;
 #ifdef _WIN32
     $DESCRIPTOR_D(w);
     if (path->dsc$w_length && to_utf16(&w, path))
-        there = GetFileAttributesW((const wchar_t *) w.dsc$a_pointer) != INVALID_FILE_ATTRIBUTES;
+        there = GetFileAttributesW(WZ(&w)) != INVALID_FILE_ATTRIBUTES;
     str$free1_dx(&w);
 #else
     $DESCRIPTOR_D(z);
-    if (path->dsc$w_length && with_nul(&z, path)) there = access(z.dsc$a_pointer, F_OK) == 0;
+    if (path->dsc$w_length && with_nul(&z, path)) there = access(dsc_z(&z), F_OK) == 0;
     str$free1_dx(&z);
 #endif
     return there;
 }
 
-/* The names out of LibreOffice's answer, into out (class D), one per
- * line. A name is a string that is followed by a colon, in the object
- * inside the outer one, outside every array. A backslash in a string
- * takes the next character with it; of the escapes only the three that
- * stand for themselves are undone (\", \\, \/). */
-static void fontlist_names(const char *json, struct dsc$descriptor *out)
+/*
+* Function: fontlist_names
+*
+* Description: The names out of LibreOffice's answer, into out (class D), one
+*              per line. A name is a string that is followed by a colon, in the
+*              object inside the outer one, outside every array. A backslash in
+*              a string takes the next character with it; of the escapes only
+*              the three that stand for themselves are undone (\", \\, \/).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       answer     dsc64$descriptor *  const           IN
+*       out        dsc$descriptor *    -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if answer or
+*               out are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void fontlist_names(const struct dsc64$descriptor *answer, struct dsc$descriptor *out)
 {
+    DSC64_IN(answer);
+    DSC_IN(out);
     static const $DESCRIPTOR(k_eol, "\n");
-    size_t n = z_len(json), i = 0;
+    /* the answer's bytes, read in this function only, every index against n */
+    const char *json = answer->dsc64$pq_pointer;
+    size_t n = json ? (size_t) answer->dsc64$q_length : 0, i = 0;
     int objects = 0, arrays = 0;
     while (i < n) {
         char ch = json[i++];
@@ -1050,18 +1910,49 @@ static void fontlist_names(const char *json, struct dsc$descriptor *out)
     }
 }
 
-/* the first max bytes of a small file; 0 if there is none */
-static size_t file_get(const struct dsc$descriptor *path, char *p, size_t max)
+/*
+* Function: file_get
+*
+* Description: The first bytes of a small file into the block that into
+*              describes (a view of the caller's memory): at most as many as it
+*              is long. Returns how many were read; 0 if there is no such file.
+*              The address and the count the system's read is given are the
+*              descriptor's own.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       path       dsc$descriptor *  const           IN
+*       into       dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path or into
+*               are not a valid descriptor.
+*               Opens or creates files (CreateFileW, open).
+*               Through with_nul: changes dsc_nul.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t file_get(const struct dsc$descriptor *path, struct dsc$descriptor *into)
 {
+    DSC_IN(path);
+    DSC_IN(into);
+    char *p = into->dsc$a_pointer;
+    size_t max = into->dsc$w_length;
     size_t got = 0;
-    if (!path->dsc$w_length) return 0;
+    if (!path->dsc$w_length || !p) return 0;
 #ifdef _WIN32
     {
         $DESCRIPTOR_D(w);
         HANDLE h;
         DWORD done = 0;
         if (!to_utf16(&w, path)) return 0;
-        h = CreateFileW((const wchar_t *) w.dsc$a_pointer, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        h = CreateFileW(WZ(&w), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
         if (h != INVALID_HANDLE_VALUE) {
             if (ReadFile(h, p, (DWORD) max, &done, NULL)) got = done;
             CloseHandle(h);
@@ -1073,7 +1964,7 @@ static size_t file_get(const struct dsc$descriptor *path, char *p, size_t max)
         $DESCRIPTOR_D(z);
         int fd;
         if (!with_nul(&z, path)) return 0;
-        fd = open(z.dsc$a_pointer, O_RDONLY | O_CLOEXEC);
+        fd = open(dsc_z(&z), O_RDONLY | O_CLOEXEC);
         if (fd >= 0) {
             ssize_t k = read(fd, p, max);
             if (k > 0) got = (size_t) k;
@@ -1122,14 +2013,62 @@ static size_t file_get(const struct dsc$descriptor *path, char *p, size_t max)
  * binary Word document passes on the alternative that file names for a
  * font. LibreOffice tries them in turn. The first is the font the
  * document wants, and it is the one that is looked at and reported.     */
+/*
+* Function: font_lower
+*
+* Description: ch in lower case, for the ASCII letters A-Z; any other byte as
+*              it is.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       ch         char      -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static char font_lower(char ch)
 {
     return ch >= 'A' && ch <= 'Z' ? (char) (ch - 'A' + 'a') : ch;
 }
 
-static int font_same(const char *a, size_t an, const char *b, size_t bn)
+/*
+* Function: font_same
+*
+* Description: 1 if the font names x and y are the same as LibreOffice compares
+*              them: the same letters in any case, with blanks and hyphens left
+*              out, and at least one letter. Else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       x          dsc$descriptor *  const           IN
+*       y          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if x or y are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int font_same(const struct dsc$descriptor *x, const struct dsc$descriptor *y)
 {
-    size_t i = 0, j = 0, same = 0;
+    DSC_IN(x);
+    DSC_IN(y);
+    const char *a = x->dsc$a_pointer, *b = y->dsc$a_pointer;
+    size_t an = x->dsc$w_length, bn = y->dsc$w_length, i = 0, j = 0, same = 0;
     for (;;) {
         while (i < an && (a[i] == ' ' || a[i] == '-')) i++;
         while (j < bn && (b[j] == ' ' || b[j] == '-')) j++;
@@ -1142,32 +2081,84 @@ static int font_same(const char *a, size_t an, const char *b, size_t bn)
     }
 }
 
-/* is there a font of that name in list (a name per line)? */
-static int font_listed(const struct dsc$descriptor *list, const char *name, size_t n)
+/*
+* Function: font_listed
+*
+* Description: is there a font of that name in list (a name per line)?
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       list       dsc$descriptor *  const           IN
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if list or name
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int font_listed(const struct dsc$descriptor *list, const struct dsc$descriptor *name)
 {
+    DSC_IN(list);
+    DSC_IN(name);
     const char *p = list->dsc$a_pointer;
     size_t len = list->dsc$w_length, from = 0, i;
     for (i = 0; i <= len; i++) {
+        struct dsc$descriptor line;
         if (i < len && p[i] != '\n') continue;
-        if (i > from && font_same(p + from, i - from, name, n)) return 1;
+        /* one line of the list as a string of its own */
+        dsc_part(&line, list, from, i - from);
+        if (i > from && font_same(&line, name)) return 1;
         from = i + 1;
     }
     return 0;
 }
 
-/* has the administrator named a font to draw name with, and is that font
- * there? aliases: the text of FontAliases, "From=To; From2=To2" */
-static int font_aliased(const struct dsc$descriptor *aliases, const struct dsc$descriptor *list, const char *name,
-                        size_t n)
+/*
+* Function: font_aliased
+*
+* Description: has the administrator named a font to draw name with, and is
+*              that font there? aliases: the text of FontAliases, "From=To;
+*              From2=To2"
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       aliases    dsc$descriptor *  const           IN
+*       list       dsc$descriptor *  const           IN
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if aliases,
+*               list or name are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int font_aliased(const struct dsc$descriptor *aliases, const struct dsc$descriptor *list,
+                        const struct dsc$descriptor *name)
 {
+    DSC_IN(aliases);
+    DSC_IN(list);
+    DSC_IN(name);
     struct dsc$descriptor from, to;
     unsigned pairs = 0;
     int pos = 0;
     /* the pairs LibreOffice was given, and of those the first for this
      * name: it applies the first, and that one once */
     while (font_pair_next(aliases, &pos, &pairs, &from, &to))
-        if (font_same(from.dsc$a_pointer, from.dsc$w_length, name, n))
-            return font_listed(list, to.dsc$a_pointer, to.dsc$w_length);
+        if (font_same(&from, name))
+            return font_listed(list, &to);
     return 0;
 }
 
@@ -1177,6 +2168,32 @@ static int font_aliased(const struct dsc$descriptor *aliases, const struct dsc$d
 #define ALIAS_NOTE_MAX 8192u
 static char g_alias_text[ALIAS_NOTE_MAX];
 
+/*
+* Function: fonts_ask
+*
+* Description: Writes the note of the fonts the document asked for and
+*              LibreOffice did not have (the .fonts note the service reads):
+*              the names fonts_cb kept, less those LibreOffice has under that
+*              name or through a FontAliases entry (the .alias note), each
+*              once. Nothing when no font was missing.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       office     lok_office *  -               IN/OUT
+*       doc        lok_doc *     -               IN/OUT
+*
+* Side effects: Through file_get, file_put_at: changes dsc_nul; writes files,
+*               pipes or devices; opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void fonts_ask(lok_office *office, lok_doc *doc)
 {
     static const $DESCRIPTOR(k_cmd, ".uno:CharFontName");
@@ -1188,7 +2205,7 @@ static void fonts_ask(lok_office *office, lok_doc *doc)
     $DESCRIPTOR_D(have);                /* the fonts LibreOffice has, a name per line */
     $DESCRIPTOR_D(out);                 /* the names that stay                         */
     $DESCRIPTOR_D(kept);                /* the same, a name per line: for "said already" */
-    struct dsc$descriptor aliases;
+    struct dsc$descriptor alias_room, aliases, said, tail;
     lo_call c;
     size_t n, alias_n;
     int cut = 0, list = 0;
@@ -1199,10 +2216,12 @@ static void fonts_ask(lok_office *office, lok_doc *doc)
     n = g_fonts_n;
     if (LOK_HAS(doc, lok_doc_class, getCommandValues)) {
         lo_init(&c, LO_FONTLIST, office, doc);
-        c.text = k_cmd.dsc$a_pointer;
+        c.text = dsc_zk(&k_cmd);
         if (lo(&c)) {
             const char *said = c.said;
-            fontlist_names(said, &have);
+            struct dsc64$descriptor answer;
+            dsc64_from_z(&answer, said);
+            fontlist_names(&answer, &have);
             /* given back to LibreOffice, by its own function (LO_FREE):
              * an editing worker lives on after this */
             lo_init(&c, LO_FREE, office, doc);
@@ -1210,8 +2229,12 @@ static void fonts_ask(lok_office *office, lok_doc *doc)
             (void) lo(&c);
         }
     }
-    alias_n = file_get(&g_alias_path, g_alias_text, sizeof g_alias_text);
-    if (!$VMS_STATUS_SUCCESS(dsc_view(&aliases, g_alias_text, alias_n))) dsc_view(&aliases, g_alias_text, 0);
+    /* the note's block as a string, read into, then cut to what was read */
+    if ($VMS_STATUS_SUCCESS(dsc_view(&alias_room, g_alias_text, sizeof g_alias_text)))
+        alias_n = file_get(&g_alias_path, &alias_room);
+    else
+        alias_n = 0;
+    dsc_part(&aliases, &alias_room, 0, alias_n);
     /* The list is "name", "name", ... - and LibreOffice writes a name
      * as it is, with whatever is in it, a quotation mark included (seen
      * with LibreOffice 24.2). So a name does not end at the next
@@ -1219,7 +2242,13 @@ static void fonts_ask(lok_office *office, lok_doc *doc)
      * characters between two names, or at the end of the list. Behind
      * the list there may be the ", ..." fonts_cb puts where it had to
      * cut. A text that is not of that form goes on as it came. */
-    if (n >= k_more.dsc$w_length && mem_eq(g_fonts + n - k_more.dsc$w_length, k_more.dsc$a_pointer, k_more.dsc$w_length)) {
+    /* g_fonts is a byte array filled by fonts_cb; from here on it is looked
+     * at as a string. Should it ever not fit a descriptor the view is
+     * empty, nothing below matches, and the text goes to the file as it
+     * came (the !list branch). */
+    if (!$VMS_STATUS_SUCCESS(dsc_view(&said, g_fonts, n))) n = 0;
+    dsc_part(&tail, &said, n >= k_more.dsc$w_length ? n - k_more.dsc$w_length : 0, k_more.dsc$w_length);
+    if (str$compare_eql(&tail, &k_more) == 0) {
         cut = 1;
         n -= k_more.dsc$w_length;
     }
@@ -1227,21 +2256,26 @@ static void fonts_ask(lok_office *office, lok_doc *doc)
         size_t a = 1, end = n - 1;
         list = 1;
         while (a <= end) {
-            struct dsc$descriptor name;
+            struct dsc$descriptor name, sep;
             size_t b = a, first;
-            while (b < end && !(b + k_next.dsc$w_length <= end &&
-                                mem_eq(g_fonts + b, k_next.dsc$a_pointer, k_next.dsc$w_length)))
-                b++;
+            /* b moves on to where the four characters between two names
+             * begin, or to the end; the candidate is cut out with dsc_part,
+             * which cannot reach past the list */
+            for (; b < end; b++) {
+                if (b + k_next.dsc$w_length > end) continue;
+                dsc_part(&sep, &said, b, k_next.dsc$w_length);
+                if (str$compare_eql(&sep, &k_next) == 0) break;
+            }
             for (first = a; first < b && g_fonts[first] != ';'; first++) {}
+            dsc_part(&name, &said, a, first - a);
             /* taken off: a font LibreOffice has under that name, in its
              * own way of comparing, or has another for by FontAliases */
             if (first > a &&
-                !(have.dsc$w_length && (font_listed(&have, g_fonts + a, first - a) ||
-                                        font_aliased(&aliases, &have, g_fonts + a, first - a))) &&
+                !(have.dsc$w_length && (font_listed(&have, &name) ||
+                                        font_aliased(&aliases, &have, &name))) &&
                 /* one font, one mention: a name with and without its
                  * alternative is on LibreOffice's list twice */
-                !font_listed(&kept, g_fonts + a, first - a) &&
-                $VMS_STATUS_SUCCESS(dsc_view(&name, g_fonts + a, first - a))) {
+                !font_listed(&kept, &name)) {
                 str$concat(&out, &out, out.dsc$w_length ? &k_next : &k_quote, &name, DSC_END);
                 str$concat(&kept, &kept, &name, &k_eol, DSC_END);
             }
@@ -1267,12 +2301,42 @@ static void fonts_ask(lok_office *office, lok_doc *doc)
  * a row - and once more with an "@" in front for a font that can be set
  * vertically */
 typedef struct gdi_list {
-    char *p;
-    size_t n;
+    struct dsc$descriptor room;     /* where the names go: g_gdi_names, as a
+                                       string of its whole size            */
+    size_t n;                       /* how much of it is written           */
     wchar_t last[LF_FACESIZE];
 } gdi_list;
 static char g_gdi_names[FONTLIST_MAX];
 
+/*
+* Function: gdi_family
+*
+* Description: One font family as GDI enumerates them, appended to the list as
+*              UTF-8, a name per line. GDI reports a family once per script it
+*              covers, one after the other: the name last written is remembered
+*              and a repetition passed over. Names beginning with @ are the
+*              vertical variants of East Asian fonts, not fonts of their own. A
+*              name that no longer fits the list is dropped; the enumeration
+*              goes on (return 1) either way.
+*
+* Parameters:
+*
+*       Parameter  Datatype       const/volatile  Input/Output/Both
+*       lf         LOGFONTW *     const           IN
+*       tm         TEXTMETRICW *  const           IN
+*       type       DWORD          -               IN
+*       lp         LPARAM         -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int CALLBACK gdi_family(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM lp)
 {
     gdi_list *l = (gdi_list *) lp;
@@ -1295,10 +2359,16 @@ static int CALLBACK gdi_family(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD 
     l->last[k] = 0;
     if (!k) return 1;
     m = WideCharToMultiByte(CP_UTF8, 0, name, (int) k, t, (int) sizeof t, NULL, NULL);
-    if (m <= 0 || l->n + (size_t) m + 1 > FONTLIST_MAX) return 1;
-    mem_move(l->p + l->n, t, (size_t) m);
-    l->n += (size_t) m;
-    l->p[l->n++] = '\n';
+    if (m <= 0 || (size_t) m > sizeof t || l->n + (size_t) m + 1 > FONTLIST_MAX) return 1;
+    {
+        /* the name and its line feed, stored with dsc_put - which checks
+         * each against the room's length, whatever the test above says */
+        static const $DESCRIPTOR(k_lf, "\n");
+        struct dsc$descriptor name;
+        if (!$VMS_STATUS_SUCCESS(dsc_view(&name, t, (size_t) m)) || !dsc_put(&l->room, l->n, &name)) return 1;
+        if (!dsc_put(&l->room, l->n + (size_t) m, &k_lf)) return 1;
+        l->n += (size_t) m + 1;
+    }
     return 1;
 }
 
@@ -1306,10 +2376,33 @@ typedef HDC (WINAPI *g_newdc_fn)(HDC);
 typedef BOOL (WINAPI *g_enddc_fn)(HDC);
 typedef int (WINAPI *g_enumfonts_fn)(HDC, LPLOGFONTW, FONTENUMPROCW, LPARAM, DWORD);
 
-/* gdi32 is not among the worker's imports either; LibreOffice has loaded
- * it long before a document is open */
+/*
+* Function: gdilist_write
+*
+* Description: gdi32 is not among the worker's imports either; LibreOffice has
+*              loaded it long before a document is open
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       profile    dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if profile is
+*               not a valid descriptor.
+*               Through file_put_at: changes dsc_nul; writes files, pipes or
+*               devices; opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void gdilist_write(const struct dsc$descriptor *profile)
 {
+    DSC_IN(profile);
     static const $DESCRIPTOR(k_gdi32, "gdi32.dll");
     static const $DESCRIPTOR(k_newdc, "CreateCompatibleDC");
     static const $DESCRIPTOR(k_enddc, "DeleteDC");
@@ -1325,7 +2418,7 @@ static void gdilist_write(const struct dsc$descriptor *profile)
     gdi_list l;
     LOGFONTW lf;
     HDC dc;
-    if (to_utf16(&w, &k_gdi32)) g = GetModuleHandleW((const wchar_t *) w.dsc$a_pointer);
+    if (to_utf16(&w, &k_gdi32)) g = GetModuleHandleW(WZ(&w));
     str$free1_dx(&w);
     if (!g) return;
     newdc = (g_newdc_fn) sym((void *) g, &k_newdc);
@@ -1335,32 +2428,61 @@ static void gdilist_write(const struct dsc$descriptor *profile)
     dc = newdc(NULL);                             /* like the screen: every font there is */
     if (!dc) return;
     mem_fill(&l, 0, sizeof l);
-    l.p = g_gdi_names;
+    if (!$VMS_STATUS_SUCCESS(dsc_view(&l.room, g_gdi_names, sizeof g_gdi_names))) { enddc(dc); return; }
     mem_fill(&lf, 0, sizeof lf);
     lf.lfCharSet = DEFAULT_CHARSET;               /* no name, every script: all families */
     enumfonts(dc, &lf, (FONTENUMPROCW) gdi_family, (LPARAM) &l, 0);
     enddc(dc);
-    if (l.n && l.n <= 65535u && $VMS_STATUS_SUCCESS(dsc_view(&text, g_gdi_names, l.n)) &&
-        $VMS_STATUS_SUCCESS(str$concat(&path, profile, &k_suffix, DSC_END)))
+    /* what was written: the first l.n bytes of the room, as a part of it */
+    dsc_part(&text, &l.room, 0, l.n);
+    if (l.n && $VMS_STATUS_SUCCESS(str$concat(&path, profile, &k_suffix, DSC_END)))
         file_put_at(&path, &text);
     str$free1_dx(&path);
 }
 #endif
 
-/* writes the lists if the service has asked for them; the PDF is made
- * whatever comes of this */
+/*
+* Function: fontlist_ask
+*
+* Description: writes the lists if the service has asked for them; the PDF is
+*              made whatever comes of this
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       office     lok_office *      -               IN/OUT
+*       doc        lok_doc *         -               IN/OUT
+*       profile    dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if profile is
+*               not a valid descriptor.
+*               Through file_put_at, file_there, gdilist_write: changes
+*               dsc_nul; writes files, pipes or devices; opens or creates
+*               files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void fontlist_ask(lok_office *office, lok_doc *doc, const struct dsc$descriptor *profile)
 {
+    DSC_IN(profile);
     static const $DESCRIPTOR(k_cmd, ".uno:CharFontName");
     $DESCRIPTOR_D(names);
     lo_call c;
     if (!file_there(&g_want_path)) return;
     if (LOK_HAS(doc, lok_doc_class, getCommandValues)) {
         lo_init(&c, LO_FONTLIST, office, doc);
-        c.text = k_cmd.dsc$a_pointer;
+        c.text = dsc_zk(&k_cmd);
         if (lo(&c)) {
             const char *said = c.said;
-            fontlist_names(said, &names);
+            struct dsc64$descriptor answer;
+            dsc64_from_z(&answer, said);
+            fontlist_names(&answer, &names);
             lo_init(&c, LO_FREE, office, doc);         /* LibreOffice's string, given back */
             c.text = said;
             (void) lo(&c);
@@ -1393,8 +2515,35 @@ static void fontlist_ask(lok_office *office, lok_doc *doc, const struct dsc$desc
  * do, and gdi32 is not even loaded for it.                                 */
 typedef int (WINAPI *g_addfont_fn)(LPCWSTR, DWORD, PVOID);
 
+/*
+* Function: fonts_take
+*
+* Description: Hands every font file the service put into <profile>\user\fonts
+*              to Windows for this process alone (AddFontResourceExW,
+*              FR_PRIVATE), before LibreOffice starts (see the comment above).
+*              A file Windows does not take is passed over; without the
+*              directory nothing is done.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       profile    dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if profile is
+*               not a valid descriptor.
+*               Loads libraries into the process (LoadLibraryExW).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void fonts_take(const struct dsc$descriptor *profile)
 {
+    DSC_IN(profile);
     static const $DESCRIPTOR(k_dir, "\\user\\fonts\\");
     static const $DESCRIPTOR(k_all, "*");
     static const $DESCRIPTOR(k_gdi32, "gdi32.dll");
@@ -1410,10 +2559,10 @@ static void fonts_take(const struct dsc$descriptor *profile)
     g_addfont_fn add = NULL;
     if ($VMS_STATUS_SUCCESS(str$concat(&dir, profile, &k_dir, DSC_END)) &&
         $VMS_STATUS_SUCCESS(str$concat(&pat, &dir, &k_all, DSC_END)) && to_utf16(&wdir, &dir) && to_utf16(&wpat, &pat))
-        f = FindFirstFileW((const wchar_t *) wpat.dsc$a_pointer, &fd);
+        f = FindFirstFileW(WZ(&wpat), &fd);
     if (f != INVALID_HANDLE_VALUE) {
         if (to_utf16(&wgdi, &k_gdi32))
-            g = LoadLibraryExW((const wchar_t *) wgdi.dsc$a_pointer, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+            g = LoadLibraryExW(WZ(&wgdi), NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (g) add = (g_addfont_fn) sym((void *) g, &k_add);
         do {
             struct dsc$descriptor head, name;
@@ -1424,10 +2573,11 @@ static void fonts_take(const struct dsc$descriptor *profile)
             /* <directory>\ and the name, both as Windows has them: the
              * directory without its terminator, the name with one */
             if (k < MAX_PATH &&
-                $VMS_STATUS_SUCCESS(dsc_view(&head, wdir.dsc$a_pointer, (size_t) wdir.dsc$w_length - sizeof(wchar_t))) &&
+                wdir.dsc$w_length >= sizeof(wchar_t) &&
+                (dsc_part(&head, &wdir, 0, (size_t) wdir.dsc$w_length - sizeof(wchar_t)), 1) &&
                 $VMS_STATUS_SUCCESS(dsc_view(&name, (const char *) fd.cFileName, (k + 1) * sizeof(wchar_t))) &&
                 $VMS_STATUS_SUCCESS(str$concat(&wpath, &head, &name, DSC_END)))
-                add((const wchar_t *) wpath.dsc$a_pointer, FR_PRIVATE, NULL);
+                add(WZ(&wpath), FR_PRIVATE, NULL);
             str$free1_dx(&wpath);
         } while (FindNextFileW(f, &fd));
         FindClose(f);
@@ -1439,25 +2589,110 @@ static void fonts_take(const struct dsc$descriptor *profile)
     str$free1_dx(&wgdi);
 }
 #else
-/* elsewhere LibreOffice finds them where the service has put them */
-static void fonts_take(const struct dsc$descriptor *profile) { (void) profile; }
+/*
+* Function: fonts_take
+*
+* Description: Nothing to do outside Windows: LibreOffice finds the fonts where
+*              the service has put them.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       profile    dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if profile is
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void fonts_take(const struct dsc$descriptor *profile)
+{
+    DSC_IN(profile);
+}
 #endif
 
-/* what LibreOffice itself says about the failure, and which LibreOffice it
- * is (getVersionInfo returns a small JSON object). Neither string is freed:
- * the process ends right after. */
+/*
+* Function: diag_lo
+*
+* Description: what LibreOffice itself says about the failure, and which
+*              LibreOffice it is (getVersionInfo returns a small JSON object).
+*              Neither string is freed: the process ends right after.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       office     lok_office *      -               IN/OUT
+*       what       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if what is not
+*               a valid descriptor.
+*               Through diag_z: changes g_diag.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void diag_lo(lok_office *office, const struct dsc$descriptor *what)
 {
+    DSC_IN(what);
     lo_call c;
     lo_init(&c, LO_WHY, office, NULL);
     lo(&c);
-    diag(what, c.said);
-    if (c.version) diag(&d_version, c.version);
+    diag_z(what, c.said);
+    if (c.version) diag_z(&d_version, c.version);
 }
 
+/*
+* Function: run
+*
+* Description: The conversion of one document: loads LibreOffice from lodir
+*              with the profile profile, loads the document in (Batch=true:
+*              LibreOffice must never wait for an answer nobody can give),
+*              exports it as PDF to out and returns the worker's exit code -
+*              WX_OK, or the WX_ code of the step that failed, with the reason
+*              in the diagnostics.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       lodir      dsc$descriptor *  const           IN
+*       profile    dsc$descriptor *  const           IN
+*       in         dsc$descriptor *  const           IN
+*       out        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if lodir,
+*               profile, in or out are not a valid descriptor.
+*               Through diag, diag_lo, diag_load, fontlist_ask, fonts_ask,
+*               fonts_take and 3 more: changes dsc_nul, g_before, g_diag,
+*               g_load_dirs_err, g_load_err, g_seen, g_step_at, g_step_done and
+*               3 more; writes files, pipes or devices; opens or creates files;
+*               loads libraries into the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int run(const struct dsc$descriptor *lodir, const struct dsc$descriptor *profile,
                const struct dsc$descriptor *in, const struct dsc$descriptor *out)
 {
+    DSC_IN(lodir);
+    DSC_IN(profile);
+    DSC_IN(in);
+    DSC_IN(out);
     /* constants: NUL-terminated as C literals, see above */
     static const $DESCRIPTOR(k_hook, "libreofficekit_hook_2");
     static const $DESCRIPTOR(k_batch, "Batch=true");
@@ -1488,7 +2723,7 @@ static int run(const struct dsc$descriptor *lodir, const struct dsc$descriptor *
     if (!hook) { diag(&d_hook, NULL); return WX_NO_HOOK; }
     step(&s_start, &s_start_done, 1);
     fonts_take(profile);
-    office = hook(zdir.dsc$a_pointer, zprof.dsc$a_pointer);
+    office = hook(dsc_z(&zdir), dsc_z(&zprof));
     if (!office) { diag(&d_init, NULL); return WX_INIT; }
     /* LibreOffice runs, and its main loop with it: from here on the calls
      * are made there (see "where the calls into LibreOffice are made") */
@@ -1501,8 +2736,8 @@ static int run(const struct dsc$descriptor *lodir, const struct dsc$descriptor *
      * answer; with it the load fails at once. Observed with LibreOffice
      * 24.2: 0 s with Batch=true, still waiting after 40 s without. */
     lo_init(&c, LO_LOAD, office, NULL);
-    c.text = zin.dsc$a_pointer;
-    c.more = k_batch.dsc$a_pointer;
+    c.text = dsc_z(&zin);
+    c.more = dsc_zk(&k_batch);
     if (!lo(&c)) { diag_lo(office, &d_doc); return WX_LOAD_DOC; }
     doc = c.doc;
     if (!LOK_HAS(doc, lok_doc_class, saveAs)) { diag_lo(office, &d_old); return WX_OLD_LO; }
@@ -1510,8 +2745,8 @@ static int run(const struct dsc$descriptor *lodir, const struct dsc$descriptor *
     fontlist_ask(office, doc, profile);
     step(&s_pdf, &s_pdf_done, 1);
     lo_init(&c, LO_SAVE, office, doc);
-    c.text = zout.dsc$a_pointer;
-    c.more = k_pdf.dsc$a_pointer;
+    c.text = dsc_z(&zout);
+    c.more = dsc_zk(&k_pdf);
     if (!lo(&c)) {
         diag_lo(office, &d_export);
         return WX_EXPORT;
@@ -1575,6 +2810,26 @@ static int g_view0;                 /* the load-time view: it holds our
 static int g_views[MAX_VIEWS];
 static int g_nviews;
 
+/*
+* Function: view_known
+*
+* Description: 1 if v is one of the views the service opened (WF_VIEW), else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       v          uint32_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int view_known(uint32_t v)
 {
     int i;
@@ -1583,6 +2838,27 @@ static int view_known(uint32_t v)
     return 0;
 }
 
+/*
+* Function: view_forget
+*
+* Description: Takes the view v out of the list of the service's views (its
+*              place is taken by the last one); nothing if it is not there.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       v          uint32_t  -               IN
+*
+* Side effects: Changes g_nviews and g_views.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void view_forget(uint32_t v)
 {
     int i;
@@ -1649,9 +2925,27 @@ static long g_doc_w, g_doc_h;            /* the document's size, twips: it grows
 static unsigned g_cb_seen, g_cb_mark;
 static int g_cb_marked;
 
-/* before input is posted: from here on LibreOffice's reports are about it.
- * Once for a row of events - a click is two, and what it changes is
- * reported after the first of them. */
+/*
+* Function: input_mark
+*
+* Description: before input is posted: from here on LibreOffice's reports are
+*              about it. Once for a row of events - a click is two, and what it
+*              changes is reported after the first of them.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_cb_mark and g_cb_marked.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void input_mark(void)
 {
     if (g_cb_marked) return;
@@ -1724,6 +3018,26 @@ static pthread_mutex_t g_rect_lock = PTHREAD_MUTEX_INITIALIZER;
  * the one timer is that thread's.
  */
 #ifdef _WIN32
+/*
+* Function: fine_ms
+*
+* Description: Milliseconds of the performance counter (finer than the tick
+*              count), or of GetTickCount64 where there is none.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static uint64_t fine_ms(void)
 {
     static LARGE_INTEGER freq;
@@ -1733,6 +3047,29 @@ static uint64_t fine_ms(void)
     return (uint64_t) (t.QuadPart / freq.QuadPart) * 1000u + (uint64_t) (t.QuadPart % freq.QuadPart) * 1000u / (uint64_t) freq.QuadPart;
 }
 
+/*
+* Function: sleep_ms
+*
+* Description: Waits ms milliseconds - with a high-resolution waitable timer
+*              where Windows has one (a plain Sleep waits a whole timer tick,
+*              about 16 ms, however short the wait asked for), with Sleep
+*              otherwise.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       ms         unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void sleep_ms(unsigned ms)
 {
     static HANDLE timer;
@@ -1749,8 +3086,48 @@ static void sleep_ms(unsigned ms)
         Sleep(ms);
 }
 #else
+/*
+* Function: fine_ms
+*
+* Description: Milliseconds of the monotonic clock (mono_ms): outside Windows
+*              it is fine enough.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static uint64_t fine_ms(void) { return mono_ms(); }
 
+/*
+* Function: sleep_ms
+*
+* Description: Waits ms milliseconds (nanosleep).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       ms         unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void sleep_ms(unsigned ms)
 {
     struct timespec ts;
@@ -1760,64 +3137,115 @@ static void sleep_ms(unsigned ms)
 }
 #endif
 
-/* does hay (n bytes) contain needle? - the callback payloads are small, so
- * a plain scan is enough, and it keeps C-library string functions out */
-static int z_has(const char *hay, size_t n, const char *needle)
+/*
+* Function: uno_failed
+*
+* Description: did a UNO command result report failure? The payload is
+*              LibreOffice's JSON, e.g. {"commandName": ".uno:SaveAs",
+*              "success": false}; the spacing is not fixed, so skip blanks and
+*              the colon after the key. A result without a "success" field did
+*              not report a failure.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       result     dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if result is
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int uno_failed(const struct dsc64$descriptor *result)
 {
-    size_t m = z_len(needle), i, j;
-    if (m == 0) return 1;
-    for (i = 0; i + m <= n; i++) {
-        for (j = 0; j < m && hay[i + j] == needle[j]; j++)
-            ;
-        if (j == m) return 1;
-    }
-    return 0;
+    DSC64_IN(result);
+    static const $DESCRIPTOR(key, "\"success\"");
+    static const $DESCRIPTOR(k_false, "false");
+    struct dsc$descriptor val;
+    const char *p = result->dsc64$pq_pointer;
+    size_t n = p ? (size_t) result->dsc64$q_length : 0, i;
+    /* the key, searched for in the 64-bit text (dsc64_find) */
+    uint64_t at = dsc64_find(result, 0, &key);
+    if (at == DSC64_NONE) return 0;
+    i = (size_t) at + key.dsc$w_length;
+    while (i < n && (p[i] == ' ' || p[i] == ':')) i++;
+    /* the bytes after the colon as a string of the constant's length:
+     * dsc64_text clamps to the text, so a shorter rest compares unequal */
+    dsc64_text(&val, result, i, k_false.dsc$w_length);
+    return str$compare_eql(&val, &k_false) == 0;
 }
 
-/* did a UNO command result report failure? The payload is LibreOffice's
- * JSON, e.g. {"commandName": ".uno:SaveAs", "success": false}; the
- * spacing is not fixed, so skip blanks and the colon after the key. A
- * result without a "success" field did not report a failure. */
-static int uno_failed(const char *p, size_t n)
+/*
+* Function: info_hidden
+*
+* Description: Is a sheet hidden, by what LibreOffice says of it - getPartInfo:
+*              { "visible": "0", "selected": "0", "rtllayout": "0" } (24.2)?
+*              The value after the key, with or without quotation marks;
+*              whatever is not plainly "0" or false is taken for shown.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       info       dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if info is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int info_hidden(const struct dsc64$descriptor *info)
 {
-    static const char key[] = "\"success\"";
-    size_t m = sizeof key - 1, i, j;
-    for (i = 0; i + m <= n; i++) {
-        for (j = 0; j < m && p[i + j] == key[j]; j++)
-            ;
-        if (j == m) {
-            i += m;
-            while (i < n && (p[i] == ' ' || p[i] == ':')) i++;
-            return i + 5 <= n && p[i] == 'f' && p[i + 1] == 'a' && p[i + 2] == 'l' && p[i + 3] == 's' &&
-                   p[i + 4] == 'e';
-        }
-    }
-    return 0;
+    DSC64_IN(info);
+    static const $DESCRIPTOR(key, "\"visible\"");
+    const char *s = info->dsc64$pq_pointer;
+    size_t n = s ? (size_t) info->dsc64$q_length : 0, i;
+    uint64_t at = dsc64_find(info, 0, &key);
+    if (at == DSC64_NONE) return 0;
+    for (i = (size_t) at + key.dsc$w_length; i < n && (s[i] == ' ' || s[i] == ':' || s[i] == '"'); i++) {}
+    return i < n && (s[i] == '0' || s[i] == 'f');
 }
 
-/* Is a sheet hidden, by what LibreOffice says of it - getPartInfo:
- * { "visible": "0", "selected": "0", "rtllayout": "0" } (24.2)? The value
- * after the key, with or without quotation marks; whatever is not plainly
- * "0" or false is taken for shown. */
-static int info_hidden(const char *s)
-{
-    static const char key[] = "\"visible\"";
-    size_t n = z_len(s), m = sizeof key - 1, i, j;
-    for (i = 0; i + m <= n; i++) {
-        for (j = 0; j < m && s[i + j] == key[j]; j++) {}
-        if (j < m) continue;
-        for (i += m; i < n && (s[i] == ' ' || s[i] == ':' || s[i] == '"'); i++) {}
-        return i < n && (s[i] == '0' || s[i] == 'f');
-    }
-    return 0;
-}
-
-/* The workbook's sheets as view c->view sees them, into g_sheets: one
- * call into LibreOffice's thread for all of them (lo_do, LO_PARTS) - each
- * call there is a message to another thread on Windows, and this is done
- * for every poll of a workbook's editor. The names and the answers of
- * getPartInfo are LibreOffice's strings and go back to it at once. A
- * LibreOffice without getPartInfo has no hidden sheets here. */
+/*
+* Function: sheets_fill
+*
+* Description: The workbook's sheets as view c->view sees them, into g_sheets:
+*              one call into LibreOffice's thread for all of them (lo_do,
+*              LO_PARTS) - each call there is a message to another thread on
+*              Windows, and this is done for every poll of a workbook's editor.
+*              The names and the answers of getPartInfo are LibreOffice's
+*              strings and go back to it at once. A LibreOffice without
+*              getPartInfo has no hidden sheets here.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       c          lo_call *  -               IN/OUT
+*
+* Side effects: Changes g_sheets.
+*               Calls LibreOfficeKit (freeError, getPart, getPartInfo,
+*               getPartName, getParts, setView), which changes the document or
+*               LibreOffice's state.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void sheets_fill(lo_call *c)
 {
     lok_doc *d = c->doc;
@@ -1831,22 +3259,50 @@ static void sheets_fill(lo_call *c)
     for (i = 0; i < n; i++) {
         char *name = d->pClass->getPartName(d, i);
         char *info = info_ok ? d->pClass->getPartInfo(d, i) : NULL;
-        size_t k = name ? z_len(name) : 0;
+        /* LibreOffice's two strings get their descriptors here, where they
+         * arrive; they go back to it at the end of this pass of the loop */
+        struct dsc64$descriptor name_d, info_d;
+        size_t k;
+        dsc64_from_z(&name_d, name);
+        dsc64_from_z(&info_d, info);
+        k = (size_t) name_d.dsc64$q_length;
         if (k > WF_SHEET_NAME_MAX) {
             k = WF_SHEET_NAME_MAX;
             while (k && ((unsigned char) name[k] & 0xC0) == 0x80) k--;
         }
-        if (k) mem_move(g_sheets.name[i], name, k);
+        /* k is at most the name's length and at most the slot's size */
+        if (k) dsc64_get(g_sheets.name[i], k, &name_d, 0);
         g_sheets.len[i] = (unsigned char) k;
-        g_sheets.hidden[i] = (unsigned char) (info && info_hidden(info));
+        g_sheets.hidden[i] = (unsigned char) (info && info_hidden(&info_d));
         if (give && name) c->office->pClass->freeError(name);
         if (give && info) c->office->pClass->freeError(info);
     }
 }
 
-/* g_sheets for a view, fresh; and a number for what it holds (FNV-1a over
- * the sheet shown, the names and which are hidden), by which a change is
- * seen without keeping the last one */
+/*
+* Function: sheets_take
+*
+* Description: g_sheets for a view, fresh; and a number for what it holds
+*              (FNV-1a over the sheet shown, the names and which are hidden),
+*              by which a change is seen without keeping the last one
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       office     lok_office *  -               IN/OUT
+*       doc        lok_doc *     -               IN/OUT
+*       view       uint32_t      -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static uint64_t sheets_take(lok_office *office, lok_doc *doc, uint32_t view)
 {
     lo_call c;
@@ -1872,19 +3328,51 @@ static uint64_t sheets_take(lok_office *office, lok_doc *doc, uint32_t view)
  * the page sent the command, the worker passed it on, LibreOffice did
  * what it did with it, and the tabs stayed as they were. Here the number
  * of sheets is looked at after the command, for a moment (LibreOffice may
- * carry out a command a little later, in its main loop); where it did not
- * grow, the sheet is asked for once more with a name of the worker's -
- * the one LibreOffice gives a new sheet itself, "Sheet<n>" - and failing
- * that, once more at the end of the workbook (".uno:Add"). Each only
- * after the one before came to nothing, so that a sheet is never added
- * twice. 1 if there is a new sheet; 0 is told to the service, which says
- * so in its log (app.c, h_edit_input) - a workbook whose structure is
- * protected takes no new sheet at all.
+ * carry out a command a little later, in its main loop - postUnoCommand
+ * is fired without bNotifyWhenFinished and does not wait); where it did
+ * not grow, the sheet is asked for once more with a name of the worker's,
+ * and failing that with a second command (".uno:Add" in place of
+ * ".uno:Insert"). The reason for three tries is that LibreOffice 25.2 was
+ * seen to ignore the first silently: a different name and then a different
+ * command are the levers that might still take where the first did not.
+ *
+ * Each try runs only after the one before it waited the full window and
+ * saw no new sheet, so the tries do not stack - the one caveat being that
+ * an insert LibreOffice finally carries out *after* the window would let
+ * the next try add a second sheet; the window is set long enough that a
+ * queued insert lands inside it in practice. 1 if there is a new sheet; 0
+ * is told to the service, which says so in its log (app.c, h_edit_input) -
+ * a workbook whose structure is protected takes no new sheet at all.
  */
 #define SHEET_WAIT_MS 1500u
 #ifdef WOPI_TEST_DEAF
 static int g_test_nosheet;                  /* see WF_ARG (the test build) */
 #endif
+/*
+* Function: sheets_grew
+*
+* Description: After an insert of a sheet: asks LibreOffice for the sheets
+*              again until there are more than had, for at most SHEET_WAIT_MS.
+*              1 if a sheet was added, else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       office     lok_office *  -               IN/OUT
+*       doc        lok_doc *     -               IN/OUT
+*       view       uint32_t      -               IN
+*       had        unsigned      -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int sheets_grew(lok_office *office, lok_doc *doc, uint32_t view, unsigned had)
 {
     uint64_t start = fine_ms();
@@ -1896,35 +3384,59 @@ static int sheets_grew(lok_office *office, lok_doc *doc, uint32_t view, unsigned
     }
 }
 
-/* "Sheet<n>": the first n from had + 1 on that no sheet has (sheet names
- * are compared without regard to case, as Calc compares them; the names
- * here are ASCII) */
-static void sheet_new_name(unsigned had, char *out, size_t cap)
+/*
+* Function: sheet_new_name
+*
+* Description: A fresh "Sheet<n>" the workbook does not already hold. Why not
+*              just ask for an empty name again (as the first command did): a
+*              name LibreOffice already uses would make the insert fail on a
+*              clash, and an empty name is the one it was seen to ignore - so
+*              the retry hands it a concrete, free name instead. n starts at
+*              had + 1 (what LibreOffice itself would number the next sheet)
+*              and climbs past any clash; the comparison ignores case because
+*              Calc's sheet names are case-insensitive, and the names here are
+*              ASCII so a byte-wise fold is enough. The search is bounded
+*              because there are at most WF_PARTS_MAX sheets, so one of
+*              WF_PARTS_MAX + 1 candidates is always free. out is a class D
+*              string; 1 if it holds the name, 0 if STR$ had no memory for it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       had        unsigned          -               IN
+*       out        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int sheet_new_name(unsigned had, struct dsc$descriptor *out)
 {
+    DSC_IN(out);
+    static const $DESCRIPTOR(k_sheet, "Sheet");
     unsigned n, i;
     for (n = had + 1; n < had + 1 + WF_PARTS_MAX + 1; n++) {
-        char num[12];
-        size_t k = 0, len, j;
-        unsigned v = n;
         int taken = 0;
-        do { num[k++] = (char) ('0' + v % 10u); v /= 10u; } while (v && k < sizeof num);
-        len = 5 + k;
-        if (len + 1 > cap) return;
-        mem_move(out, "Sheet", 5);
-        for (j = 0; j < k; j++) out[5 + j] = num[k - 1 - j];
-        out[len] = 0;
+        if (!$VMS_STATUS_SUCCESS(str$copy_dx(out, &k_sheet)) || !$VMS_STATUS_SUCCESS(dsc_append_u64(out, n)))
+            return 0;
         for (i = 0; i < g_sheets.n && !taken; i++) {
-            if (g_sheets.len[i] != len) continue;
-            for (j = 0; j < len; j++) {
-                char a = g_sheets.name[i][j], b = out[j];
-                if (a >= 'a' && a <= 'z') a = (char) (a - 32);
-                if (b >= 'a' && b <= 'z') b = (char) (b - 32);
-                if (a != b) break;
-            }
-            taken = j == len;
+            struct dsc$descriptor have;
+            dsc_view(&have, g_sheets.name[i], g_sheets.len[i]);
+            /* STR$CASE_BLIND_COMPARE with the length test beside it, as
+             * dsc.h asks: the candidate is ASCII, so the folding of bytes
+             * above 0x7F in a sheet's name cannot produce a match */
+            taken = have.dsc$w_length == out->dsc$w_length && str$case_blind_compare(&have, out) == 0;
         }
-        if (!taken) return;
+        if (!taken) return 1;
     }
+    return 0;       /* not reached (see above); the caller then answers with an error */
 }
 
 /*
@@ -1947,21 +3459,45 @@ static void sheet_new_name(unsigned had, char *out, size_t cap)
  * does not edit the workbook and says why (wframe.h, WF_LOADED).
  */
 #define PROBE_PX 32
-/* A presentation's first slide is tried the same way, from 0.30.640: how
- * a slide is painted on Windows has not been seen yet, and a slide that
- * came out black would be a show of black slides. (A slide whose corner
- * is black has a black first pixel, and is taken as drawn.) */
+/*
+* Function: sheet_drawn
+*
+* Description: A presentation's first slide is tried the same way, from
+*              0.30.640: how a slide is painted on Windows has not been seen
+*              yet, and a slide that came out black would be a show of black
+*              slides. (A slide whose corner is black has a black first pixel,
+*              and is taken as drawn.)
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       office     lok_office *  -               IN/OUT
+*       doc        lok_doc *     -               IN/OUT
+*       view       int           -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int sheet_drawn(lok_office *office, lok_doc *doc, int view)
 {
     /* static: no initialised array on the stack (README, "Strings and
      * memory"); one probe a worker */
     static unsigned char px[PROBE_PX * PROBE_PX * 4];
+    struct dsc64$descriptor px_d;      /* the block above, as LO_TILE takes it */
     lo_call c;
     size_t i;
     mem_fill(px, 0, sizeof px);
+    dsc64_view(&px_d, px, sizeof px);
     lo_init(&c, LO_TILE, office, doc);
     c.view = view;
-    c.pixels = px;
+    c.data = &px_d;
     c.n[0] = PROBE_PX; c.n[1] = PROBE_PX;
     c.n[2] = 0; c.n[3] = 0;
     c.n[4] = PROBE_PX * 15; c.n[5] = PROBE_PX * 15;
@@ -2004,11 +3540,39 @@ static int32_t g_prect[WF_PAGES_MAX][4];    /* x, y, w, h of each page    */
 static unsigned g_nprect;
 static long g_prect_w = -1, g_prect_h = -1; /* the size they belong to    */
 
+/*
+* Function: pages_take
+*
+* Description: The rectangles of the pages of a text document of the size dw x
+*              dh, from LibreOffice (getPartPageRectangles), into g_prect -
+*              asked again only when the size has changed. A list whose pages
+*              do not go downwards is discarded. The string is given back to
+*              LibreOffice.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       office     lok_office *  -               IN/OUT
+*       doc        lok_doc *     -               IN/OUT
+*       dw         long          -               IN
+*       dh         long          -               IN
+*
+* Side effects: Changes g_nprect, g_prect, g_prect_h and g_prect_w.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void pages_take(lok_office *office, lok_doc *doc, long dw, long dh)
 {
     lo_call c;
     const char *said;
-    size_t n, at = 0;
+    struct dsc64$descriptor list;      /* LibreOffice's string, measured once */
+    size_t at = 0;
     uint32_t rc[4];
     if (dw == g_prect_w && dh == g_prect_h) return;
     g_prect_w = dw;
@@ -2017,8 +3581,8 @@ static void pages_take(lok_office *office, lok_doc *doc, long dw, long dh)
     lo_init(&c, LO_PAGES, office, doc);
     if (!lo(&c)) return;
     said = c.said;
-    n = z_len(said);
-    while (g_nprect < WF_PAGES_MAX && wf_page_next(said, n, &at, rc)) {
+    dsc64_from_z(&list, said);
+    while (g_nprect < WF_PAGES_MAX && wf_page_next(&list, &at, rc)) {
         /* (each value is at most WF_COORD_MAX: an int32 holds it) */
         if (g_nprect && (int32_t) rc[1] < g_prect[g_nprect - 1][1]) { g_nprect = 0; break; }
         g_prect[g_nprect][0] = (int32_t) rc[0];
@@ -2032,15 +3596,49 @@ static void pages_take(lok_office *office, lok_doc *doc, long dw, long dh)
     lo(&c);
 }
 
-/* the tile of tw x th twips at tx, ty in cw x ch pixels: the pixels that
- * lie wholly outside every one of the n pages rect made transparent. A
- * slide is one page: the slide's own size (WF_TILE). */
-static void outside_clear(const int32_t (*rect)[4], unsigned n, unsigned char *px, int cw, int ch, int tx, int ty,
-                          int tw, int th)
+/*
+* Function: outside_clear
+*
+* Description: the tile of tw x th twips at tx, ty in cw x ch pixels: the
+*              pixels that lie wholly outside every one of the n pages rect
+*              made transparent. A slide is one page: the slide's own size
+*              (WF_TILE).
+*
+* Parameters:
+*
+*       Parameter                 Datatype                  const/volatile  Input/Output/Both
+*       const int32_t (*rect)[4]  const int32_t (*rect)[4]  -               IN
+*       n                         unsigned                  -               IN
+*       pixels                    dsc64$descriptor *        -               IN/OUT
+*       cw                        int                       -               IN
+*       ch                        int                       -               IN
+*       tx                        int                       -               IN
+*       ty                        int                       -               IN
+*       tw                        int                       -               IN
+*       th                        int                       -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if pixels is
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void outside_clear(const int32_t (*rect)[4], unsigned n, struct dsc64$descriptor *pixels, int cw, int ch, int tx,
+                          int ty, int tw, int th)
 {
+    DSC64_IN(pixels);
+    unsigned char *px = (unsigned char *) pixels->dsc64$pq_pointer;
     unsigned p = 0;
     int row, from, to;
     if (!n || cw <= 0 || ch <= 0) return;
+    /* the rows and columns below are computed from cw and ch: they must lie
+     * inside the block, whose size the descriptor says */
+    if (!px || (uint64_t) cw * (uint64_t) ch * 4u > pixels->dsc64$q_length) return;
     for (row = 0; row < ch; row++) {
         /* the twips the row covers: [y0, y1) */
         int64_t y0 = ty + (int64_t) row * th / ch, y1 = ty + (int64_t) (row + 1) * th / ch;
@@ -2063,18 +3661,66 @@ static void outside_clear(const int32_t (*rect)[4], unsigned n, unsigned char *p
     }
 }
 
-/* a decimal integer from a cursor over the callback payload ("x, y, w, h") */
-static int cb_int(const char **p, const char *end)
+/*
+* Function: cb_int
+*
+* Description: a decimal integer out of a callback's payload ("x, y, w, h"),
+*              from offset *at on, which is moved past it. The payload is
+*              passed as its descriptor and read against its length - the
+*              cursor is an offset into it, not a pointer that could be moved
+*              past its end.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       pay        dsc64$descriptor *  const           IN
+*       at         size_t *            -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if pay is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int cb_int(const struct dsc64$descriptor *pay, size_t *at)
 {
+    DSC64_IN(pay);
+    const char *s = pay->dsc64$pq_pointer;
+    size_t n = s ? (size_t) pay->dsc64$q_length : 0, i = *at;
     int v = 0, neg = 0;
-    while (*p < end && (**p == ' ' || **p == ',')) (*p)++;
-    if (*p < end && **p == '-') { neg = 1; (*p)++; }
-    while (*p < end && **p >= '0' && **p <= '9') { v = v * 10 + (**p - '0'); (*p)++; }
+    while (i < n && (s[i] == ' ' || s[i] == ',')) i++;
+    if (i < n && s[i] == '-') { neg = 1; i++; }
+    while (i < n && s[i] >= '0' && s[i] <= '9') { v = v * 10 + (s[i] - '0'); i++; }
+    *at = i;
     return neg ? -v : v;
 }
 
-/* the slot of a view, or NULL; and the opening of one for a view that is
- * about to register (lo_do, LO_VIEW_NEW) */
+/*
+* Function: view_slot
+*
+* Description: the slot of a view, or NULL; and the opening of one for a view
+*              that is about to register (lo_do, LO_VIEW_NEW)
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       id         uint32_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static view_state *view_slot(uint32_t id)
 {
     int i;
@@ -2083,6 +3729,32 @@ static view_state *view_slot(uint32_t id)
     return NULL;
 }
 
+/*
+* Function: view_open
+*
+* Description: A view's state before LibreOffice reports anything for it. seq
+*              starts at 1, so a page that has seen nothing (it names 0) is
+*              told everything on its first poll; every command state starts as
+*              "none yet" (NO_STATE), which is not the same as an empty value.
+*              Under the lock the callbacks take: they may fire for this view
+*              as soon as it is registered.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       slot       void *    -               IN/OUT
+*       id         int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void view_open(void *slot, int id)
 {
     view_state *v = (view_state *) slot;
@@ -2102,32 +3774,66 @@ static void view_open(void *slot, int id)
     RECT_UNLOCK();
 }
 
-/* What LibreOffice reports while a document is edited.
- *
- * To every view that has a callback: the areas to paint again (type 0,
- * "x, y, w, h" in twips or "EMPTY" for all of it) and the document's new
- * size. They are taken from every view - the one the document was loaded
- * with (data is NULL for it) and the editors' - although each change is
- * then reported once per view: an area that is in the list twice is
- * painted again once all the same, and the size is the same number. Up
- * to 0.30.500 they were taken from the load-time view alone, and on the
- * first Windows server that ran the editor that view was told nothing:
- * text that was typed was in the document and on no page. (Why it is
- * told nothing there is not known; that it costs nothing to listen to
- * all views is.)
- *
- * To a view about itself: its cursor, its selection, the states of the
- * commands. Those go into the view's slot.
- *
- * A payload is LibreOffice's text and is read as that: numbers are taken
- * digit by digit until something else comes, a state's name is looked up
- * in the list of the ones the page shows, and its value is cut where the
- * slot ends.                                                              */
+/*
+* Function: edit_cb
+*
+* Description: What LibreOffice reports while a document is edited.
+*
+*              To every view that has a callback: the areas to paint again
+*              (type 0, "x, y, w, h" in twips or "EMPTY" for all of it) and the
+*              document's new size. They are taken from every view - the one
+*              the document was loaded with (data is NULL for it) and the
+*              editors' - although each change is then reported once per view:
+*              an area that is in the list twice is painted again once all the
+*              same, and the size is the same number. Up to 0.30.500 they were
+*              taken from the load-time view alone, and on the first Windows
+*              server that ran the editor that view was told nothing: text that
+*              was typed was in the document and on no page. (Why it is told
+*              nothing there is not known; that it costs nothing to listen to
+*              all views is.)
+*
+*              To a view about itself: its cursor, its selection, the states of
+*              the commands. Those go into the view's slot.
+*
+*              A payload is LibreOffice's text and is read as that: numbers are
+*              taken digit by digit until something else comes, a state's name
+*              is looked up in the list of the ones the page shows, and its
+*              value is cut where the slot ends.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       type       int       -               IN
+*       payload    char *    const           IN
+*       data       void *    -               IN/OUT
+*
+* Side effects: Changes g_all, g_cb_seen, g_doc_h, g_doc_w, g_nrect, g_rect,
+*               g_rect_who, g_save_done and g_save_ok.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void edit_cb(int type, const char *payload, void *data)
 {
     view_state *v = (view_state *) data;
-    const char *p = payload ? payload : "", *end = p + z_len(p);
+    /* The payload is LibreOffice's C string. It gets its descriptor here,
+     * at the door (measured once), and is read below through it: numbers by
+     * cb_int at the offset "at", pieces as views (dsc64_text), single
+     * characters by index against its length. */
+    struct dsc64$descriptor pay;
+    const char *p;                  /* its bytes, for the loops of this function */
+    size_t len, at = 0;
+    char first;                     /* its first character; 0 if it is empty */
     int x = 0, y = 0, w = 0, h = 0, whole;
+    dsc64_from_z(&pay, payload);
+    p = pay.dsc64$pq_pointer;
+    len = (size_t) pay.dsc64$q_length;
+    first = len ? p[0] : 0;
 #ifdef WOPI_TEST_DEAF
     /* Only in a build for the tests (test/Makefile, lokworker-deaf): the
      * load-time view is told nothing, and no view is told which areas
@@ -2140,9 +3846,9 @@ static void edit_cb(int type, const char *payload, void *data)
     if (type == LOKCB_UNO_RESULT) {
         /* we post only .uno:SaveAs with "notify when finished", so this
          * is the end of a save (WF_SAVE waits for it) */
-        size_t n = payload ? z_len(payload) : 0;
-        if (n && z_has(payload, n, ".uno:SaveAs")) {
-            int ok = !uno_failed(payload, n);
+        static const $DESCRIPTOR(k_saveas_cmd, ".uno:SaveAs");
+        if (len && dsc64_find(&pay, 0, &k_saveas_cmd) != DSC64_NONE) {
+            int ok = !uno_failed(&pay);
             RECT_LOCK();
             g_save_ok = ok;
             g_save_done = 1;
@@ -2153,8 +3859,8 @@ static void edit_cb(int type, const char *payload, void *data)
     switch (type) {
     case LOKCB_INVALIDATE_TILES:
         /* parse outside the lock: the payload belongs to this call only */
-        whole = !payload || payload[0] == 'E';
-        if (!whole) { x = cb_int(&p, end); y = cb_int(&p, end); w = cb_int(&p, end); h = cb_int(&p, end); }
+        whole = !payload || first == 'E';
+        if (!whole) { x = cb_int(&pay, &at); y = cb_int(&pay, &at); w = cb_int(&pay, &at); h = cb_int(&pay, &at); }
         RECT_LOCK();
         if (whole || g_all || g_nrect >= MAX_RECT) {
             g_all = 1;                            /* whole document, or too many: repaint all */
@@ -2168,7 +3874,7 @@ static void edit_cb(int type, const char *payload, void *data)
         break;
     case LOKCB_DOC_SIZE:
         /* a spreadsheet says "" after a cell was cleared: nothing to take */
-        w = cb_int(&p, end); h = cb_int(&p, end);
+        w = cb_int(&pay, &at); h = cb_int(&pay, &at);
         if (w <= 0 || h <= 0) return;
         RECT_LOCK();
         g_doc_w = w;
@@ -2179,9 +3885,9 @@ static void edit_cb(int type, const char *payload, void *data)
     case LOKCB_CELL_CURSOR: {
         /* "x, y, w, h, column, row" - the last two are not needed: the
          * address comes on its own (LOKCB_CELL_ADDRESS) */
-        int hidden = p[0] == 'E';
+        int hidden = first == 'E';
         if (!v) return;
-        if (!hidden) { x = cb_int(&p, end); y = cb_int(&p, end); w = cb_int(&p, end); h = cb_int(&p, end); }
+        if (!hidden) { x = cb_int(&pay, &at); y = cb_int(&pay, &at); w = cb_int(&pay, &at); h = cb_int(&pay, &at); }
         RECT_LOCK();
         v->cell_hidden = hidden;
         if (!hidden) { v->cell[0] = x; v->cell[1] = y; v->cell[2] = w; v->cell[3] = h; }
@@ -2196,7 +3902,7 @@ static void edit_cb(int type, const char *payload, void *data)
          * characters: an address is short, a cell may hold 32767
          * characters, of which the first WF_FX_MAX bytes travel - and the
          * page is told that there was more (wframe.h) */
-        size_t n = (size_t) (end - p), room = type == LOKCB_CELL_FORMULA ? WF_FX_MAX : WF_ADDR_MAX;
+        size_t n = len, room = type == LOKCB_CELL_FORMULA ? WF_FX_MAX : WF_ADDR_MAX;
         int cut = n > room;
         if (!v) return;
         if (cut) {
@@ -2205,11 +3911,12 @@ static void edit_cb(int type, const char *payload, void *data)
         }
         RECT_LOCK();
         if (type == LOKCB_CELL_FORMULA) {
-            mem_move(v->fx, p, n);
+            /* n is at most the payload's length and at most the room */
+            dsc64_get(v->fx, n, &pay, 0);
             v->fx_len = (unsigned short) n;
             v->fx_cut = cut;
         } else {
-            mem_move(v->addr, p, n);
+            dsc64_get(v->addr, n, &pay, 0);
             v->addr_len = (unsigned short) n;
         }
         v->seq++;
@@ -2218,7 +3925,7 @@ static void edit_cb(int type, const char *payload, void *data)
     }
     case LOKCB_CURSOR:
         if (!v) return;
-        x = cb_int(&p, end); y = cb_int(&p, end); w = cb_int(&p, end); h = cb_int(&p, end);
+        x = cb_int(&pay, &at); y = cb_int(&pay, &at); w = cb_int(&pay, &at); h = cb_int(&pay, &at);
         RECT_LOCK();
         v->cur[0] = x; v->cur[1] = y; v->cur[2] = w; v->cur[3] = h;
         v->cur_set = 1;
@@ -2232,7 +3939,7 @@ static void edit_cb(int type, const char *payload, void *data)
          * hidden */
         if (!v) return;
         RECT_LOCK();
-        v->cur_hidden = p[0] != 't';
+        v->cur_hidden = first != 't';
         v->seq++;
         RECT_UNLOCK();
         break;
@@ -2243,10 +3950,10 @@ static void edit_cb(int type, const char *payload, void *data)
         /* rectangle after rectangle, a semicolon between two; one without
          * a digit in it ends the list, and so does the room for them */
         while (n < WF_SEL_MAX) {
-            while (p < end && (*p == ' ' || *p == ';')) p++;
-            if (p >= end || ((*p < '0' || *p > '9') && *p != '-')) break;
-            v->sel[n][0] = cb_int(&p, end); v->sel[n][1] = cb_int(&p, end);
-            v->sel[n][2] = cb_int(&p, end); v->sel[n][3] = cb_int(&p, end);
+            while (at < len && (p[at] == ' ' || p[at] == ';')) at++;
+            if (at >= len || ((p[at] < '0' || p[at] > '9') && p[at] != '-')) break;
+            v->sel[n][0] = cb_int(&pay, &at); v->sel[n][1] = cb_int(&pay, &at);
+            v->sel[n][2] = cb_int(&pay, &at); v->sel[n][3] = cb_int(&pay, &at);
             n++;
         }
         v->nsel = n;
@@ -2255,21 +3962,28 @@ static void edit_cb(int type, const char *payload, void *data)
         break;
     }
     case LOKCB_STATE: {
-        static const char uno[] = ".uno:";
-        struct dsc$descriptor name;
-        size_t k = 0, eq, n = (size_t) (end - p), vn;
+        static const $DESCRIPTOR(uno, ".uno:");
+        struct dsc$descriptor head, name;
+        struct dsc64$descriptor value;
+        size_t k = uno.dsc$w_length, eq, n = len, vn;
         int idx;
         if (!v) return;
-        while (k < sizeof uno - 1 && k < n && p[k] == uno[k]) k++;
-        if (k != sizeof uno - 1) return;              /* the JSON form: none of ours */
+        /* the payload must BEGIN with ".uno:": its first bytes, as a string
+         * of the constant's length, are the constant (a shorter payload
+         * gives a shorter view, which is not equal) */
+        dsc64_text(&head, &pay, 0, k);
+        if (str$compare_eql(&head, &uno) != 0) return;     /* the JSON form: none of ours */
         for (eq = k; eq < n && p[eq] != '='; eq++) {}
-        if (eq == n || !$VMS_STATUS_SUCCESS(dsc_view(&name, p + k, eq - k))) return;
+        if (eq == n || !$VMS_STATUS_SUCCESS(dsc64_text(&name, &pay, k, eq - k))) return;
         idx = wf_state_index(&name);
         if (idx < 0) return;
         vn = n - eq - 1;
         if (vn > WF_STATE_VALUE_MAX) vn = WF_STATE_VALUE_MAX;
+        /* the value as a part of the payload, copied into the slot with the
+         * slot's size as the bound (dsc64_get) */
+        dsc64_part(&value, &pay, eq + 1, vn);
         RECT_LOCK();
-        mem_move(v->sval[idx], p + eq + 1, vn);
+        dsc64_get(v->sval[idx], vn, &value, 0);
         v->slen[idx] = (unsigned short) vn;
         v->seq++;
         RECT_UNLOCK();
@@ -2300,6 +4014,29 @@ static void edit_cb(int type, const char *payload, void *data)
  * 20 ms before it applies them.                                           */
 #define SETTLE_FIRST_MS 60u
 #define SETTLE_QUIET_MS 12u
+/*
+* Function: settle
+*
+* Description: Waits, after input, until LibreOffice's callbacks have come to
+*              rest: while callbacks keep arriving, until none came for
+*              SETTLE_QUIET_MS; if none comes at all, SETTLE_FIRST_MS; never
+*              longer than wait_ms. Nothing if no input was marked.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       wait_ms    unsigned  -               IN
+*
+* Side effects: Changes g_cb_marked.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void settle(unsigned wait_ms)
 {
     unsigned seen = g_cb_mark, now;
@@ -2332,17 +4069,44 @@ static void settle(unsigned wait_ms)
  * and everything beyond ASCII as it is). A name of more than 100 bytes
  * is left out: it could not be chosen (wframe.h, WF_ARG_STYLE). */
 #define STYLES_MAX 16000u
-static void style_names(const char *json, struct dsc$descriptor *out)
+/*
+* Function: style_names
+*
+* Description: Appends the paragraph style names of LibreOffice's answer (the
+*              "ParagraphStyles" list of getCommandValues) to out, one per
+*              line; names longer than 100 bytes are passed over, and the list
+*              stops at STYLES_MAX bytes.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       answer     dsc64$descriptor *  const           IN
+*       out        dsc$descriptor *    -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if answer or
+*               out are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void style_names(const struct dsc64$descriptor *answer, struct dsc$descriptor *out)
 {
-    static const char key[] = "\"ParagraphStyles\"";
+    DSC64_IN(answer);
+    DSC_IN(out);
+    static const $DESCRIPTOR(key, "\"ParagraphStyles\"");
     static const $DESCRIPTOR(k_eol, "\n");
-    size_t n = z_len(json), i, m = sizeof key - 1, j;
-    for (i = 0; i + m <= n; i++) {
-        for (j = 0; j < m && json[i + j] == key[j]; j++) {}
-        if (j == m) break;
-    }
-    if (i + m > n) return;
-    for (i += m; i < n && json[i] != '['; i++)
+    /* the bytes of LibreOffice's answer (getCommandValues), read in this
+     * function only, with every index checked against n */
+    const char *json = answer->dsc64$pq_pointer;
+    size_t n = json ? (size_t) answer->dsc64$q_length : 0, i;
+    uint64_t at = dsc64_find(answer, 0, &key);
+    if (at == DSC64_NONE) return;
+    for (i = (size_t) at + key.dsc$w_length; i < n && json[i] != '['; i++)
         if (json[i] == '{' || json[i] == '}') return;
     for (i++; i < n && json[i] != ']'; i++) {
         char t[100];
@@ -2360,55 +4124,109 @@ static void style_names(const char *json, struct dsc$descriptor *out)
     }
 }
 
-/* One list of a spreadsheet's headers out of LibreOffice's answer to
- * ".uno:ViewRowColumnHeaders?x=..&y=..&width=..&height=.." -
- *
- *   { "commandName": ".uno:ViewRowColumnHeaders",
- *     "rows": [ { "text": 6, "size": 66, "groupLevels": 0 },
- *               { "text": "7", "size": 77 }, { "text": "8", "size": 88 }, ... ],
- *     "columns": [ ... ] }
- *
- * (LibreOffice 24.2): the first entry of a list has a number for its text
- * - the index of the first column or row in the area - and where that one
- * begins; every further entry is a label and where that one ends, in
- * pixels of the view's zoom. Appended to b as wframe.h has it (WF_HEADERS):
- * u32 first, i32 start, u32 n, n * (str label, i32 end), with at most
- * WF_HDR_MAX entries and labels of at most WF_HDR_LABEL_MAX bytes - longer
- * ones are cut, a label is "XFD" or "1048576". Members other than text and
- * size are passed over, whatever their value. 0 if there is no such list,
- * or it is not made as above.
- *
- * Read as style_names reads: a character at a time, with the bounds of
- * the answer checked at each - the answer is LibreOffice's, about a
- * document from outside, and a hand-written reader for this one shape
- * is shorter than the JSON reader of the service (which the worker does
- * not have) would be to use. */
-static size_t hdr_skip(const char *s, size_t i, size_t n)
+/*
+* Function: hdr_skip
+*
+* Description: One list of a spreadsheet's headers out of LibreOffice's answer
+*              to ".uno:ViewRowColumnHeaders?x=..&y=..&width=..&height=.." -
+*
+*                { "commandName": ".uno:ViewRowColumnHeaders",
+*                  "rows": [ { "text": 6, "size": 66, "groupLevels": 0 },
+*                            { "text": "7", "size": 77 }, { "text": "8", "size": 88 }, ... ],
+*                  "columns": [ ... ] }
+*
+*              (LibreOffice 24.2): the first entry of a list has a number for
+*              its text
+*              - the index of the first column or row in the area - and where that one
+*              begins; every further entry is a label and where that one ends,
+*              in pixels of the view's zoom. Appended to b as wframe.h has it
+*              (WF_HEADERS): u32 first, i32 start, u32 n, n * (str label, i32
+*              end), with at most WF_HDR_MAX entries and labels of at most
+*              WF_HDR_LABEL_MAX bytes - longer ones are cut, a label is "XFD"
+*              or "1048576". Members other than text and size are passed over,
+*              whatever their value. 0 if there is no such list, or it is not
+*              made as above.
+*
+*              Read as style_names reads: a character at a time, with the
+*              bounds of the answer checked at each - the answer is
+*              LibreOffice's, about a document from outside, and a hand-written
+*              reader for this one shape is shorter than the JSON reader of the
+*              service (which the worker does not have) would be to use.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       text       dsc64$descriptor *  const           IN
+*       i          size_t              -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if text is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t hdr_skip(const struct dsc64$descriptor *text, size_t i)
 {
+    DSC64_IN(text);
+    const char *s = text->dsc64$pq_pointer;
+    size_t n = s ? (size_t) text->dsc64$q_length : 0;
     while (i < n && (s[i] == ' ' || s[i] == '\n' || s[i] == '\r' || s[i] == '\t' || s[i] == ',')) i++;
     return i;
 }
 
-static int header_list(buf *b, const char *s, size_t n, const char *key)
+/*
+* Function: header_list
+*
+* Description: The column or row headers (key: "columns" or "rows") of
+*              LibreOffice's answer for the visible area of a sheet, appended
+*              to the frame b: a count, then for each header its size and its
+*              label. 1, or 0 for an answer that is not of that form (or a
+*              frame that failed).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       b          buf *               -               IN/OUT
+*       text       dsc64$descriptor *  const           IN
+*       key        dsc$descriptor *    const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if text or key
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int header_list(buf *b, const struct dsc64$descriptor *text, const struct dsc$descriptor *key)
 {
-    size_t m = z_len(key), i, j, at_n = 0;
+    DSC64_IN(text);
+    DSC_IN(key);
+    /* the answer's bytes, read in this function with every index against n */
+    const char *s = text->dsc64$pq_pointer;
+    size_t n = s ? (size_t) text->dsc64$q_length : 0, i, at_n = 0;
+    uint64_t found = dsc64_find(text, 0, key);
     uint32_t count = 0;
     int first = 1;
-    for (i = 0; i + m <= n; i++) {
-        for (j = 0; j < m && s[i + j] == key[j]; j++) {}
-        if (j == m) break;
-    }
-    if (i + m > n) return 0;
-    i = hdr_skip(s, i + m, n);
+    if (found == DSC64_NONE) return 0;
+    i = hdr_skip(text, (size_t) found + key->dsc$w_length);
     if (i >= n || s[i] != ':') return 0;
-    i = hdr_skip(s, i + 1, n);
+    i = hdr_skip(text, i + 1);
     if (i >= n || s[i] != '[') return 0;
     for (i++;;) {
         char label[WF_HDR_LABEL_MAX];
         size_t llen = 0;
         int have_text = 0, have_size = 0, text_num = 0;
         int64_t num = 0, size = 0;
-        i = hdr_skip(s, i, n);
+        i = hdr_skip(text, i);
         if (i >= n) return 0;
         if (s[i] == ']') break;
         if (s[i] != '{') return 0;
@@ -2416,7 +4234,7 @@ static int header_list(buf *b, const char *s, size_t n, const char *key)
             /* a member: "name": value */
             size_t k0, k1;
             int is_text, is_size;
-            i = hdr_skip(s, i, n);
+            i = hdr_skip(text, i);
             if (i >= n) return 0;
             if (s[i] == '}') { i++; break; }
             if (s[i] != '"') return 0;
@@ -2426,9 +4244,9 @@ static int header_list(buf *b, const char *s, size_t n, const char *key)
             k1 = i++;
             is_text = k1 - k0 == 4 && s[k0] == 't' && s[k0 + 1] == 'e' && s[k0 + 2] == 'x' && s[k0 + 3] == 't';
             is_size = k1 - k0 == 4 && s[k0] == 's' && s[k0 + 1] == 'i' && s[k0 + 2] == 'z' && s[k0 + 3] == 'e';
-            i = hdr_skip(s, i, n);
+            i = hdr_skip(text, i);
             if (i >= n || s[i] != ':') return 0;
-            i = hdr_skip(s, i + 1, n);
+            i = hdr_skip(text, i + 1);
             if (i >= n) return 0;
             if (s[i] == '"') {
                 /* a string: a label is kept, backslash and all that it
@@ -2475,7 +4293,7 @@ static int header_list(buf *b, const char *s, size_t n, const char *key)
             if (!text_num || num < 0) return 0;
             wf_u32(b, (uint32_t) num);
             wf_i32(b, (int32_t) size);
-            at_n = b->len;
+            at_n = (size_t) b->d.dsc64$q_length;
             wf_u32(b, 0);
             first = 0;
         } else if (count < WF_HDR_MAX) {
@@ -2498,91 +4316,277 @@ static int header_list(buf *b, const char *s, size_t n, const char *key)
     if (first || b->failed) return 0;
     /* the number of entries, now that it is known, where it was left
      * room for (big-endian, as every number of a frame) */
-    b->p[at_n] = (unsigned char) (count >> 24); b->p[at_n + 1] = (unsigned char) (count >> 16);
-    b->p[at_n + 2] = (unsigned char) (count >> 8); b->p[at_n + 3] = (unsigned char) count;
-    return 1;
+    {
+        unsigned char c4[4];
+        struct dsc64$descriptor c4_d;
+        c4[0] = (unsigned char) (count >> 24); c4[1] = (unsigned char) (count >> 16);
+        c4[2] = (unsigned char) (count >> 8);  c4[3] = (unsigned char) count;
+        dsc64_view(&c4_d, c4, sizeof c4);
+        /* dsc64_put checks that the four bytes lie inside the buffer */
+        return dsc64_put(&b->d, at_n, &c4_d);
+    }
 }
 
+/* Exactly the bytes a descriptor covers from the service, and exactly those
+ * to it - or 0. The frames come through pipes (the worker's standard input
+ * and output), and a pipe hands over what is there: a read or a write of
+ * fewer bytes than asked is normal and is continued; 0 bytes or an error is
+ * the other end gone, which ends the worker. The system's read and write
+ * are called directly - a buffered stream of the C library would hold a
+ * frame back.
+ *
+ * Both take the block as its descriptor: the address and the count the
+ * system is given are the two halves of one descriptor, and the loop's
+ * offset is tested against that descriptor's length. */
 #ifdef _WIN32
-static int read_n(void *p, size_t n)
+/*
+* Function: read_dx
+*
+* Description: Fills the block into describes from the standard input (the
+*              frames from the service): all of it, reads of at most 1 GiB at a
+*              time. 1, or 0 when the service is gone.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       into       dsc64$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if into is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int read_dx(struct dsc64$descriptor *into)
 {
+    DSC64_IN(into);
     HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
-    size_t got = 0;
+    uint64_t n = into->dsc64$q_length, got = 0;
     while (got < n) {
         DWORD k = 0;
-        if (!ReadFile(h, (char *) p + got, (DWORD) (n - got), &k, NULL) || k == 0) return 0;
+        /* a pipe read is asked for at most 1 GiB at a time: the count is a
+         * DWORD */
+        DWORD ask = n - got > 0x40000000u ? 0x40000000u : (DWORD) (n - got);
+        if (!ReadFile(h, into->dsc64$pq_pointer + got, ask, &k, NULL) || k == 0) return 0;
         got += k;
     }
     return 1;
 }
-static int write_n(const void *p, size_t n)
+/*
+* Function: write_dx
+*
+* Description: Writes the block data describes to the standard output (the
+*              frames to the service): all of it, writes of at most 1 GiB at a
+*              time. 1, or 0 when the service is gone.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       data       dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if data is not
+*               a valid descriptor.
+*               Writes files, pipes or devices (WriteFile).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int write_dx(const struct dsc64$descriptor *data)
 {
+    DSC64_IN(data);
     HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
-    size_t put = 0;
+    uint64_t n = data->dsc64$q_length, put = 0;
     while (put < n) {
         DWORD k = 0;
-        if (!WriteFile(h, (const char *) p + put, (DWORD) (n - put), &k, NULL) || k == 0) return 0;
+        DWORD ask = n - put > 0x40000000u ? 0x40000000u : (DWORD) (n - put);
+        if (!WriteFile(h, data->dsc64$pq_pointer + put, ask, &k, NULL) || k == 0) return 0;
         put += k;
     }
     return 1;
 }
 #else
-static int read_n(void *p, size_t n)
+/*
+* Function: read_dx
+*
+* Description: Fills the block into describes from the standard input (the
+*              frames from the service): all of it. 1, or 0 when the service is
+*              gone.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       into       dsc64$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if into is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int read_dx(struct dsc64$descriptor *into)
 {
-    size_t got = 0;
+    DSC64_IN(into);
+    uint64_t n = into->dsc64$q_length, got = 0;
     while (got < n) {
-        ssize_t k = read(0, (char *) p + got, n - got);
+        ssize_t k = read(0, into->dsc64$pq_pointer + got, (size_t) (n - got));
         if (k <= 0) return 0;
-        got += (size_t) k;
+        got += (uint64_t) k;
     }
     return 1;
 }
-static int write_n(const void *p, size_t n)
+/*
+* Function: write_dx
+*
+* Description: Writes the block data describes to the standard output (the
+*              frames to the service): all of it. 1, or 0 when the service is
+*              gone.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       data       dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if data is not
+*               a valid descriptor.
+*               Writes files, pipes or devices (write).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int write_dx(const struct dsc64$descriptor *data)
 {
-    size_t put = 0;
+    DSC64_IN(data);
+    uint64_t n = data->dsc64$q_length, put = 0;
     while (put < n) {
-        ssize_t k = write(1, (const char *) p + put, n - put);
+        ssize_t k = write(1, data->dsc64$pq_pointer + put, (size_t) (n - put));
         if (k <= 0) return 0;
-        put += (size_t) k;
+        put += (uint64_t) k;
     }
     return 1;
 }
 #endif
 
-/* one frame: u32 length (type + payload), then the bytes, read in bulk
- * into a zone buffer */
-static int frame_read_bulk(unsigned int zone, unsigned char *type, unsigned char **pp, uint32_t *plen, size_t max)
+/*
+* Function: frame_read_bulk
+*
+* Description: One frame: u32 length (type + payload), then the bytes. The
+*              payload is read into a 64-bit string of exactly its length,
+*              allocated with LIB$GET_VM_64 in the frame's zone (dsc64_get1):
+*              vmsrt's guards stand around it, and the zone's reset before the
+*              next frame gives it back - it is not freed one by one
+*              (edit_loop). A frame without payload leaves payload empty.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       type       unsigned char *     -               IN/OUT
+*       payload    dsc64$descriptor *  -               OUT
+*       max        size_t              -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int frame_read_bulk(unsigned int zone, unsigned char *type, struct dsc64$descriptor *payload, size_t max)
 {
-    /* where an empty payload "is": nothing is read from it, but the
-     * address is handed out and has to outlive this function (it used to
-     * be the address of a local variable) */
-    static unsigned char none[1];
     unsigned char len4[4];
+    struct dsc64$descriptor part;
     uint32_t len;
-    unsigned char *mem;
-    if (!read_n(len4, 4)) return 0;
+    dsc64_init(payload);
+    dsc64_view(&part, len4, sizeof len4);
+    if (!read_dx(&part)) return 0;
     len = ((uint32_t) len4[0] << 24) | ((uint32_t) len4[1] << 16) | ((uint32_t) len4[2] << 8) | len4[3];
     if (len < 1 || len - 1 > max) return 0;
-    if (!read_n(type, 1)) return 0;
+    dsc64_view(&part, type, 1);
+    if (!read_dx(&part)) return 0;
     len--;
-    mem = len ? (unsigned char *) zalloc(zone, len) : none;
-    if (len && !mem) return 0;
-    if (len && !read_n(mem, len)) return 0;
-    *pp = mem;
-    *plen = len;
-    return 1;
+    if (!len) return 1;
+    if (!$VMS_STATUS_SUCCESS(dsc64_get1(payload, len, zone))) return 0;
+    return read_dx(payload);
 }
 
+/*
+* Function: frame_write
+*
+* Description: one frame to the service: the length big-endian and byte by
+*              byte, then the payload as it is - two writes, the payload is not
+*              copied
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       payload    buf *     const           IN
+*
+* Side effects: Through write_dx: writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int frame_write(const buf *payload)
 {
     unsigned char len4[4];
-    uint32_t len = (uint32_t) payload->len;
+    struct dsc64$descriptor head;
+    uint32_t len = (uint32_t) payload->d.dsc64$q_length;
     len4[0] = (unsigned char) (len >> 24); len4[1] = (unsigned char) (len >> 16);
     len4[2] = (unsigned char) (len >> 8);  len4[3] = (unsigned char) len;
-    return write_n(len4, 4) && write_n(payload->p, payload->len);
+    dsc64_view(&head, len4, sizeof len4);
+    return write_dx(&head) && write_dx(&payload->d);
 }
 
-/* a one-byte-type reply with no payload, and an error reply */
+/*
+* Function: reply_simple
+*
+* Description: Sends the service a reply frame that is only the one-byte type.
+*              1 if it was written, else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype       const/volatile  Input/Output/Both
+*       zone       unsigned int   -               IN
+*       type       unsigned char  -               IN
+*
+* Side effects: Through frame_write: writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int reply_simple(unsigned int zone, unsigned char type)
 {
     buf b;
@@ -2594,15 +4598,60 @@ static int reply_simple(unsigned int zone, unsigned char type)
     return ok;
 }
 
-static int reply_err(unsigned int zone, const char *msg)
+/* the reasons a frame is answered with WF_ERR (reply_err) */
+static const $DESCRIPTOR(e_bad_tile, "bad tile");
+static const $DESCRIPTOR(e_client_memory, "client memory");
+static const $DESCRIPTOR(e_client_refused, "client refused");
+static const $DESCRIPTOR(e_command_refused, "command refused");
+static const $DESCRIPTOR(e_key_refused, "key refused");
+static const $DESCRIPTOR(e_mouse_event_refused, "mouse event refused");
+static const $DESCRIPTOR(e_no_headers, "no headers");
+static const $DESCRIPTOR(e_no_such_slide, "no such slide");
+static const $DESCRIPTOR(e_no_view, "no view");
+static const $DESCRIPTOR(e_pages, "pages");
+static const $DESCRIPTOR(e_paste_memory, "paste memory");
+static const $DESCRIPTOR(e_paste_refused, "paste refused");
+static const $DESCRIPTOR(e_selection_refused, "selection refused");
+static const $DESCRIPTOR(e_sheet_name, "sheet name");
+static const $DESCRIPTOR(e_tile_memory, "tile memory");
+static const $DESCRIPTOR(e_too_many_views, "too many views");
+static const $DESCRIPTOR(e_unknown_frame, "unknown frame");
+static const $DESCRIPTOR(e_unknown_view, "unknown view");
+
+/*
+* Function: reply_err
+*
+* Description: WF_ERR and why, in a few words for the service's log. The
+*              reasons are the e_* constants above: strings like every other,
+*              so none is measured at run time and none can be handed over
+*              without its length.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       zone       unsigned int      -               IN
+*       msg        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if msg is not a
+*               valid descriptor.
+*               Through frame_write: writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int reply_err(unsigned int zone, const struct dsc$descriptor *msg)
 {
+    DSC_IN(msg);
     buf b;
-    struct dsc$descriptor m;
     int ok;
     buf_init(&b, zone, 1024);
-    dsc_view(&m, msg, z_len(msg));
     wf_u8(&b, WF_ERR);
-    wf_str(&b, &m);
+    wf_str(&b, msg);
     ok = !b.failed && frame_write(&b);
     buf_free(&b);
     return ok;
@@ -2615,16 +4664,44 @@ static int reply_err(unsigned int zone, const char *msg)
  * "docx" - passing it a filter name makes it fail, which is how the first
  * save bug showed up.) */
 
-/* the JSON arguments of .uno:SaveAs, NUL-terminated. The URL comes from
- * file_url, which percent-encodes everything but [A-Za-z0-9-._~/:], and
- * the filter names are our own constants (wframe.c), so neither can contain a
- * quote or backslash and no JSON escaping is needed. Overwrite: the save
- * file (<jobdir>/out.<ext>, app.c) is the same for every save of the
- * document, and the barrier in WF_SAVE writes it twice. SaveTo: store a copy
- * ("save to"), so the open document stays bound to its original file. */
+/*
+* Function: save_args
+*
+* Description: the JSON arguments of .uno:SaveAs, NUL-terminated. The URL comes
+*              from file_url, which percent-encodes everything but
+*              [A-Za-z0-9-._~/:], and the filter names are our own constants
+*              (wframe.c), so neither can contain a quote or backslash and no
+*              JSON escaping is needed. Overwrite: the save file
+*              (<jobdir>/out.<ext>, app.c) is the same for every save of the
+*              document, and the barrier in WF_SAVE writes it twice. SaveTo:
+*              store a copy ("save to"), so the open document stays bound to
+*              its original file.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       url        dsc$descriptor *  const           IN
+*       filter     dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out, url or
+*               filter are not a valid descriptor.
+*               Changes dsc_nul.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int save_args(struct dsc$descriptor *out, const struct dsc$descriptor *url,
                      const struct dsc$descriptor *filter)
 {
+    DSC_IN(out);
+    DSC_IN(url);
+    DSC_IN(filter);
     static const $DESCRIPTOR(a1, "{\"URL\":{\"type\":\"string\",\"value\":\"");
     static const $DESCRIPTOR(a2, "\"},\"FilterName\":{\"type\":\"string\",\"value\":\"");
     static const $DESCRIPTOR(a3, "\"},\"Overwrite\":{\"type\":\"boolean\",\"value\":true},"
@@ -2646,6 +4723,26 @@ static int save_args(struct dsc$descriptor *out, const struct dsc$descriptor *ur
  * made so: the last editor's save comes before its view is closed) uses
  * the load-time view as before. */
 enum { SAVE_DONE = 0, SAVE_REFUSED = 1, SAVE_SILENT = 2, SAVE_UNASKED = 3 };
+/*
+* Function: save_view
+*
+* Description: The view a save is made in: the first view the service has open,
+*              or the first view of the document when it has none.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int save_view(void)
 {
     int k;
@@ -2654,8 +4751,36 @@ static int save_view(void)
     return g_view0;
 }
 
+/*
+* Function: uno_save
+*
+* Description: Saves the document with .uno:SaveAs and the arguments args
+*              (save_args), asking LibreOffice to tell when it is done, and
+*              waits for that for at most SAVE_NOTIFY_MS. SAVE_DONE,
+*              SAVE_REFUSED when LibreOffice said it failed, SAVE_SILENT when
+*              it said nothing in time.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       doc        lok_doc *         -               IN/OUT
+*       args       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if args is not
+*               a valid descriptor.
+*               Changes g_save_done and g_save_ok.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int uno_save(lok_doc *doc, const struct dsc$descriptor *args)
 {
+    DSC_IN(args);
     static const $DESCRIPTOR(k_saveas, ".uno:SaveAs");
     lo_call c;
     uint64_t start;
@@ -2666,8 +4791,8 @@ static int uno_save(lok_doc *doc, const struct dsc$descriptor *args)
     RECT_UNLOCK();
     lo_init(&c, LO_UNO, NULL, doc);
     c.view = save_view();
-    c.text = k_saveas.dsc$a_pointer;
-    c.more = args->dsc$a_pointer;
+    c.text = dsc_zk(&k_saveas);
+    c.more = dsc_z(args);                         /* save_args ends it in dsc_nul */
     c.n[0] = 1;                                   /* tell when it is done */
     lo(&c);
     /* until the callback says it is done, or SAVE_NOTIFY_MS on the clock
@@ -2683,24 +4808,51 @@ static int uno_save(lok_doc *doc, const struct dsc$descriptor *args)
     return !done ? SAVE_SILENT : ok ? SAVE_DONE : SAVE_REFUSED;
 }
 
-/* The save without the dispatcher: LibreOfficeKit's own saveAs, which
- * stores a copy (storeToURL; the open document stays bound to its file)
- * and answers when it is done - the call the conversions make. It is
- * made where LibreOffice is not heard to tell the end of a dispatched
- * save (SAVE_NOTIFY_MS).
- *
- * The dispatcher was chosen for its order (WF_SAVE): a dispatched save is
- * queued behind the keys posted before it, a direct one runs at once. On
- * Windows a direct save is queued too: every call into LibreOffice is a
- * message to its main thread (lo, "where the calls into LibreOffice are
- * made"), and a posted key is one as well (a user event of LibreOffice's),
- * in the same queue, taken in the order they were posted. The pause
- * before it (SETTLE_MS) is for Writer's flush of typed characters, as in
- * WF_SAVE. The format is the file's extension (docx, docm, odt), which
- * saveAs maps to the filter itself, as wf_save_filter does. */
+/*
+* Function: direct_save
+*
+* Description: The save without the dispatcher: LibreOfficeKit's own saveAs,
+*              which stores a copy (storeToURL; the open document stays bound
+*              to its file) and answers when it is done - the call the
+*              conversions make. It is made where LibreOffice is not heard to
+*              tell the end of a dispatched save (SAVE_NOTIFY_MS).
+*
+*              The dispatcher was chosen for its order (WF_SAVE): a dispatched
+*              save is queued behind the keys posted before it, a direct one
+*              runs at once. On Windows a direct save is queued too: every call
+*              into LibreOffice is a message to its main thread (lo, "where the
+*              calls into LibreOffice are made"), and a posted key is one as
+*              well (a user event of LibreOffice's), in the same queue, taken
+*              in the order they were posted. The pause before it (SETTLE_MS)
+*              is for Writer's flush of typed characters, as in WF_SAVE. The
+*              format is the file's extension (docx, docm, odt), which saveAs
+*              maps to the filter itself, as wf_save_filter does.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       office     lok_office *      -               IN/OUT
+*       doc        lok_doc *         -               IN/OUT
+*       url        dsc$descriptor *  const           IN
+*       fmt        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if url or fmt
+*               are not a valid descriptor.
+*               Through with_nul: changes dsc_nul.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int direct_save(lok_office *office, lok_doc *doc, const struct dsc$descriptor *url,
                        const struct dsc$descriptor *fmt)
 {
+    DSC_IN(url);
+    DSC_IN(fmt);
     $DESCRIPTOR_D(zurl);
     $DESCRIPTOR_D(zfmt);
     lo_call c;
@@ -2708,8 +4860,8 @@ static int direct_save(lok_office *office, lok_doc *doc, const struct dsc$descri
     if (with_nul(&zurl, url) && with_nul(&zfmt, fmt)) {
         if (g_input_pending) sleep_ms(SETTLE_MS);
         lo_init(&c, LO_SAVE, office, doc);
-        c.text = zurl.dsc$a_pointer;
-        c.more = zfmt.dsc$a_pointer;
+        c.text = dsc_z(&zurl);
+        c.more = dsc_z(&zfmt);
         ok = lo(&c);
     }
     str$free1_dx(&zurl);
@@ -2717,6 +4869,41 @@ static int direct_save(lok_office *office, lok_doc *doc, const struct dsc$descri
     return ok;
 }
 
+/*
+* Function: edit_loop
+*
+* Description: The editing worker's loop: opens the document for rendering,
+*              then reads one frame of the service after the other (wframe.h)
+*              and answers each - load, views, tiles, text selection, keys,
+*              mouse, commands, save, sync, lists, pages, selection, paste, the
+*              visible area of a sheet, quit - with the frame memory in the
+*              zone zone, reset before each frame. Returns 0 when the service
+*              is gone, asks it to quit, or an answer cannot be written.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       office     lok_office *  -               IN/OUT
+*       doc        lok_doc *     -               IN/OUT
+*       zone       unsigned int  -               IN
+*
+* Side effects: Changes dsc_nul, g_all, g_doc_h, g_doc_w, g_drawn,
+*               g_input_pending, g_kind, g_nrect, g_nviews, g_part_name_len,
+*               g_parts, g_save_direct, g_test_nosheet, g_view0, g_views and
+*               g_vs.
+*               Through direct_save, frame_write, input_mark, pages_take,
+*               reply_err, reply_simple and 5 more: changes g_cb_mark,
+*               g_cb_marked, g_nprect, g_prect, g_prect_h, g_prect_w,
+*               g_save_done and g_save_ok; writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
 {
     static const $DESCRIPTOR(k_render_args, "{}");
@@ -2727,7 +4914,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
     int k;
     for (k = 0; k < MAX_VIEWS; k++) g_vs[k].id = -1;
     lo_init(&c, LO_EDIT_BEGIN, office, doc);
-    c.text = k_render_args.dsc$a_pointer;
+    c.text = dsc_zk(&k_render_args);
     lo(&c);
     g_view0 = c.view;
 #ifdef WOPI_TEST_DEAF
@@ -2746,12 +4933,16 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
         /* the name, as far as it goes and cut between two characters; the
          * string is LibreOffice's and goes back to it */
         const char *said = c.said;
-        size_t n = z_len(said);
+        struct dsc64$descriptor name;
+        size_t n;
+        dsc64_from_z(&name, said);
+        n = (size_t) name.dsc64$q_length;
         if (n > sizeof g_part_name) {
             n = sizeof g_part_name;
             while (n && ((unsigned char) said[n] & 0xC0) == 0x80) n--;
         }
-        mem_move(g_part_name, said, n);
+        /* n is at most the name's length and at most the array's size */
+        dsc64_get(g_part_name, n, &name, 0);
         g_part_name_len = n;
         lo_init(&c, LO_FREE, office, doc);
         c.text = said;
@@ -2759,8 +4950,8 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
     }
     if (g_kind == WF_KIND_SHEET || g_kind == WF_KIND_SLIDES) g_drawn = sheet_drawn(office, doc, g_view0);
     for (;;) {
-        unsigned char type = 0, *pl = NULL;
-        uint32_t plen = 0;
+        unsigned char type = 0;
+        struct dsc64$descriptor pl;     /* the frame's payload: zone memory */
         wfrd r;
         /* Everything a request allocates - its payload, a tile, the reply -
          * lives in this zone until the reply has been written, and one
@@ -2770,8 +4961,8 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
          * memory limit ended the worker and with it the session of
          * everybody editing the document. Nothing else uses the zone. */
         lib$reset_vm_zone(&zone);
-        if (!frame_read_bulk(zone, &type, &pl, &plen, 64u * 1024u * 1024u)) return 0;
-        wf_read_init(&r, pl, plen);
+        if (!frame_read_bulk(zone, &type, &pl, 64u * 1024u * 1024u)) return 0;
+        wf_read_init(&r, &pl);
         RECT_LOCK();
         dw = g_doc_w;
         dh = g_doc_h;
@@ -2802,14 +4993,14 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             view_state *slot = NULL;
             for (k = 0; k < MAX_VIEWS && !slot; k++)
                 if (g_vs[k].id < 0) slot = &g_vs[k];
-            if (g_nviews == MAX_VIEWS || !slot) { if (!reply_err(zone, "too many views")) return 0; break; }
+            if (g_nviews == MAX_VIEWS || !slot) { if (!reply_err(zone, &e_too_many_views)) return 0; break; }
             lo_init(&c, LO_VIEW_NEW, office, doc);
             /* From 0.30.620 a byte may come with it: WF_VIEW_READ, a view of
              * the reading view, which underlines no word it cannot spell -
              * a reader can correct none (wframe.h) */
-            c.text = plen >= 1 && (pl[0] & WF_VIEW_READ) ? k_read_args.dsc$a_pointer : k_render_args.dsc$a_pointer;
+            c.text = pl.dsc64$q_length >= 1 && (pl.dsc64$pq_pointer[0] & WF_VIEW_READ) ? dsc_zk(&k_read_args) : dsc_zk(&k_render_args);
             c.slot = slot;
-            if (!lo(&c)) { if (!reply_err(zone, "no view")) return 0; break; }
+            if (!lo(&c)) { if (!reply_err(zone, &e_no_view)) return 0; break; }
             id = c.view;
             g_views[g_nviews++] = id;
             buf_init(&b, zone, 16);
@@ -2846,6 +5037,11 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             int tx = wf_get_i32(&r), ty = wf_get_i32(&r), tw = wf_get_i32(&r), th = wf_get_i32(&r);
             uint32_t cw = wf_get_u32(&r), ch = wf_get_u32(&r);
             size_t px = (size_t) cw * ch * 4;
+            /* the tile's pixels: a 64-bit string of px bytes from
+             * LIB$GET_VM_64 in the frame's zone (given back by the zone's
+             * reset), passed on as its descriptor; buf0 is its address for
+             * the pixel loops of this case, which run to px */
+            struct dsc64$descriptor pixels;
             unsigned char *buf0;
             buf b;
             /* the service has checked the request; checked again here,
@@ -2853,18 +5049,19 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
              * values to LibreOffice that no page would send (wframe.h) */
             if (!wf_ok(&r) || tx < 0 || ty < 0 || tw < 0 || th < 0 ||
                 !wf_tile_ok((uint64_t) tx, (uint64_t) ty, (uint64_t) tw, (uint64_t) th, cw, ch)) {
-                reply_err(zone, "bad tile");
+                reply_err(zone, &e_bad_tile);
                 break;
             }
-            if (!view_known(view)) { reply_err(zone, "unknown view"); break; }
+            if (!view_known(view)) { reply_err(zone, &e_unknown_view); break; }
             /* a presentation's slide, one of those there are; in the
              * other documents the part is not used (one view, one part) */
-            if (g_kind == WF_KIND_SLIDES && part >= g_parts) { reply_err(zone, "no such slide"); break; }
-            buf0 = (unsigned char *) zalloc(zone, px);
-            if (!buf0) { reply_err(zone, "tile memory"); break; }
+            if (g_kind == WF_KIND_SLIDES && part >= g_parts) { reply_err(zone, &e_no_such_slide); break; }
+            dsc64_init(&pixels);
+            if (!px || !$VMS_STATUS_SUCCESS(dsc64_get1(&pixels, px, zone))) { reply_err(zone, &e_tile_memory); break; }
+            buf0 = (unsigned char *) pixels.dsc64$pq_pointer;
             lo_init(&c, LO_TILE, office, doc);
             c.view = (int) view;
-            c.pixels = buf0;
+            c.data = &pixels;
             c.n[0] = (int) cw; c.n[1] = (int) ch;
             c.n[2] = tx; c.n[3] = ty; c.n[4] = tw; c.n[5] = th;
             if (g_kind == WF_KIND_SLIDES) c.part = (int) part;
@@ -2879,13 +5076,13 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
 #endif
                 if (g_kind == WF_KIND_TEXT) {
                     pages_take(office, doc, dw, dh);
-                    outside_clear((const int32_t (*)[4]) g_prect, g_nprect, buf0, (int) cw, (int) ch, tx, ty, tw, th);
+                    outside_clear((const int32_t (*)[4]) g_prect, g_nprect, &pixels, (int) cw, (int) ch, tx, ty, tw, th);
                 } else {
                     /* a slide is a page of its own size, at 0,0 */
                     static int32_t slide[1][4];
                     slide[0][0] = 0; slide[0][1] = 0;
                     slide[0][2] = (int32_t) dw; slide[0][3] = (int32_t) dh;
-                    outside_clear((const int32_t (*)[4]) slide, 1, buf0, (int) cw, (int) ch, tx, ty, tw, th);
+                    outside_clear((const int32_t (*)[4]) slide, 1, &pixels, (int) cw, (int) ch, tx, ty, tw, th);
                 }
             }
             /* LibreOffice renders premultiplied BGRA: the page is opaque, the
@@ -2911,7 +5108,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             wf_u8(&b, WF_TILEDATA);
             wf_u32(&b, cw);
             wf_u32(&b, ch);
-            wf_bytes(&b, buf0, px);
+            wf_bytes(&b, &pixels);
             if (b.failed || !frame_write(&b)) { buf_free(&b); return 0; }
             buf_free(&b);
             break;
@@ -2922,9 +5119,9 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             uint32_t view = wf_get_u32(&r);
             unsigned what = wf_get_u8(&r);
             int x = wf_get_i32(&r), y = wf_get_i32(&r);
-            if (!wf_ok(&r) || !view_known(view)) { if (!reply_err(zone, "unknown view")) return 0; break; }
+            if (!wf_ok(&r) || !view_known(view)) { if (!reply_err(zone, &e_unknown_view)) return 0; break; }
             if (x < 0 || y < 0 || !wf_textsel_ok(what, (uint64_t) x, (uint64_t) y)) {
-                if (!reply_err(zone, "selection refused")) return 0;
+                if (!reply_err(zone, &e_selection_refused)) return 0;
                 break;
             }
             input_mark();
@@ -2939,9 +5136,9 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             uint32_t view = wf_get_u32(&r);
             unsigned kt = wf_get_u8(&r);
             int cc = wf_get_i32(&r), kc = wf_get_i32(&r);
-            if (!wf_ok(&r) || !view_known(view)) { if (!reply_err(zone, "unknown view")) return 0; break; }
+            if (!wf_ok(&r) || !view_known(view)) { if (!reply_err(zone, &e_unknown_view)) return 0; break; }
             if (cc < 0 || kc < 0 || !wf_key_ok(g_kind, kt, (uint64_t) cc, (uint64_t) kc)) {
-                if (!reply_err(zone, "key refused")) return 0;
+                if (!reply_err(zone, &e_key_refused)) return 0;
                 break;
             }
             input_mark();
@@ -2957,10 +5154,10 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             uint32_t view = wf_get_u32(&r);
             unsigned mt = wf_get_u8(&r);
             int x = wf_get_i32(&r), y = wf_get_i32(&r), cnt = wf_get_i32(&r), btn = wf_get_i32(&r), mod = wf_get_i32(&r);
-            if (!wf_ok(&r) || !view_known(view)) { if (!reply_err(zone, "unknown view")) return 0; break; }
+            if (!wf_ok(&r) || !view_known(view)) { if (!reply_err(zone, &e_unknown_view)) return 0; break; }
             if (x < 0 || y < 0 || cnt < 0 || btn < 0 || mod < 0 ||
                 !wf_mouse_ok(mt, (uint64_t) x, (uint64_t) y, (uint64_t) cnt, (uint64_t) btn, (uint64_t) mod)) {
-                if (!reply_err(zone, "mouse event refused")) return 0;
+                if (!reply_err(zone, &e_mouse_event_refused)) return 0;
                 break;
             }
             input_mark();
@@ -2978,7 +5175,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             /* the service only forwards allowed commands; checked again
              * here so that no other path to this pipe can dispatch more */
             if (!wf_get_str(&r, &cmd) || !view_known(view) || !wf_uno_allowed(g_kind, &cmd)) {
-                if (!reply_err(zone, "command refused")) return 0;
+                if (!reply_err(zone, &e_command_refused)) return 0;
                 break;
             }
             {
@@ -2987,7 +5184,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                     input_mark();
                     lo_init(&c, LO_UNO, office, doc);
                     c.view = (int) view;
-                    c.text = z.dsc$a_pointer;
+                    c.text = dsc_z(&z);
                     lo(&c);
                     g_input_pending = 1;
                 }
@@ -3072,7 +5269,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             int whole, sheet = g_kind == WF_KIND_SHEET;
             long sw, sh;
             uint64_t sheets = 0;
-            if (!v) { if (!reply_err(zone, "unknown view")) return 0; break; }
+            if (!v) { if (!reply_err(zone, &e_unknown_view)) return 0; break; }
             if (wait) settle(wait > WF_SYNC_WAIT_MAX ? WF_SYNC_WAIT_MAX : wait);
             /* a workbook's sheets, as this view sees them now (wframe.h) */
             if (sheet) sheets = sheets_take(office, doc, view);
@@ -3194,7 +5391,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             $DESCRIPTOR_D(args);
             if (!wf_get_str(&r, &value) || !wf_ok(&r) || !view_known(view) ||
                 !wf_arg_command(g_kind, what, &value, &cmd, &args)) {
-                if (!reply_err(zone, "command refused")) return 0;
+                if (!reply_err(zone, &e_command_refused)) return 0;
                 break;
             }
             /* A sheet named by its place and its name (wframe.h): acted on
@@ -3229,8 +5426,8 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             input_mark();
             lo_init(&c, LO_UNO, office, doc);
             c.view = (int) view;
-            c.text = cmd.dsc$a_pointer;
-            c.more = args.dsc$a_pointer;
+            c.text = dsc_z(&cmd);
+            c.more = dsc_z(&args);
 #ifdef WOPI_TEST_DEAF
             /* Only in the test build "as on Windows" (lokworker-deaf): the
              * first way of adding a sheet does nothing, as "+" did on the
@@ -3250,55 +5447,63 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             str$free1_dx(&cmd);
             str$free1_dx(&args);
             if (what == WF_ARG_SHEET_NEW && !sheets_grew(office, doc, view, had)) {
-                /* no new sheet (sheets_grew): by a name of the worker's,
-                 * at the same place; then at the end */
-                static const char k_ins[] = ".uno:Insert", k_add[] = ".uno:Add";
-                static const char k_name[] = "{\"Name\":{\"type\":\"string\",\"value\":\"";
-                static const char k_index[] = "\"},\"Index\":{\"type\":\"long\",\"value\":";
-                static const char k_end_num[] = "}}", k_end_str[] = "\"}}";
-                static char nm[32], json[160];
+                /* the first command added nothing: try again with a
+                 * concrete name, then with .uno:Add (see the note on
+                 * sheets_grew above) */
+                static const $DESCRIPTOR(k_ins, ".uno:Insert");
+                static const $DESCRIPTOR(k_add, ".uno:Add");
+                static const $DESCRIPTOR(k_name, "{\"Name\":{\"type\":\"string\",\"value\":\"");
+                static const $DESCRIPTOR(k_index, "\"},\"Index\":{\"type\":\"long\",\"value\":");
+                static const $DESCRIPTOR(k_end_num, "}}");
+                static const $DESCRIPTOR(k_end_str, "\"}}");
+                $DESCRIPTOR_D(nm);
+                $DESCRIPTOR_D(json);
                 buf b;
                 int grew;
-                sheet_new_name(had, nm, sizeof nm);
-                buf_init(&b, zone, sizeof json);
-                /* the place counts from 1 and is the one after the
-                 * sheet named, as wf_arg_command makes it */
-                buf_add(&b, k_name, sizeof k_name - 1);
-                buf_add(&b, nm, z_len(nm));
-                buf_add(&b, k_index, sizeof k_index - 1);
-                (void) buf_append_u64(&b, (uint64_t) at + 2u);
-                buf_add(&b, k_end_num, sizeof k_end_num);      /* with the NUL */
-                if (b.failed || b.len > sizeof json) { buf_free(&b); if (!reply_err(zone, "sheet name")) return 0; break; }
-                mem_move(json, b.p, b.len);
-                buf_free(&b);
+                /* The arguments are built as a string and end in dsc_nul:
+                 * postUnoCommand takes C strings. Index is 1-based; `at` is
+                 * the 0-based index of the shown sheet the "+" sat on, so
+                 * at + 2 is the slot right after it. That is the same Index
+                 * wf_arg_command put in the first command (place + 2
+                 * there), so a retry never lands the sheet in a different
+                 * place than the user asked. The name is "Sheet" and
+                 * digits, so it needs no JSON escaping. */
+                if (!sheet_new_name(had, &nm) ||
+                    !$VMS_STATUS_SUCCESS(str$concat(&json, &k_name, &nm, &k_index, DSC_END)) ||
+                    !$VMS_STATUS_SUCCESS(dsc_append_u64(&json, (uint64_t) at + 2u)) ||
+                    !$VMS_STATUS_SUCCESS(str$concat(&json, &json, &k_end_num, &dsc_nul, DSC_END))) {
+                    str$free1_dx(&nm);
+                    str$free1_dx(&json);
+                    if (!reply_err(zone, &e_sheet_name)) return 0;
+                    break;
+                }
                 lo_init(&c, LO_UNO, office, doc);
                 c.view = (int) view;
-                c.text = k_ins;
-                c.more = json;
+                c.text = dsc_zk(&k_ins);
+                c.more = dsc_z(&json);              /* ends in dsc_nul (above) */
 #ifdef WOPI_TEST_DEAF
                 if (!g_test_nosheet)
 #endif
                 lo(&c);
                 grew = sheets_grew(office, doc, view, had);
-                if (!grew) {
-                    buf_init(&b, zone, sizeof json);
-                    buf_add(&b, k_name, sizeof k_name - 1);
-                    buf_add(&b, nm, z_len(nm));
-                    buf_add(&b, k_end_str, sizeof k_end_str);  /* with the NUL */
-                    if (!b.failed && b.len <= sizeof json) {
-                        mem_move(json, b.p, b.len);
-                        lo_init(&c, LO_UNO, office, doc);
-                        c.view = (int) view;
-                        c.text = k_add;
-                        c.more = json;
+                if (!grew &&
+                    /* .uno:Add takes the name alone and appends the sheet */
+                    $VMS_STATUS_SUCCESS(str$concat(&json, &k_name, &nm, &k_end_str, &dsc_nul, DSC_END))) {
+                    lo_init(&c, LO_UNO, office, doc);
+                    c.view = (int) view;
+                    c.text = dsc_zk(&k_add);
+                    c.more = dsc_z(&json);
 #ifdef WOPI_TEST_DEAF
-                        if (!g_test_nosheet)
+                    if (!g_test_nosheet)
 #endif
-                        lo(&c);
-                        grew = sheets_grew(office, doc, view, had);
-                    }
-                    buf_free(&b);
+                    lo(&c);
+                    grew = sheets_grew(office, doc, view, had);
                 }
+                /* freed once lo() has returned, exactly as cmd and args of
+                 * the first command are: postUnoCommand does not keep the
+                 * caller's strings */
+                str$free1_dx(&nm);
+                str$free1_dx(&json);
                 if (!grew) {
                     /* WF_ACK and a byte: 1, nothing was added (wframe.h) */
                     buf_init(&b, zone, 8);
@@ -3322,20 +5527,23 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             $DESCRIPTOR_D(styles);
             buf b;
             const char *said;
+            struct dsc64$descriptor answer;   /* each answer, measured once */
             lo_init(&c, LO_FONTLIST, office, doc);
-            c.text = k_fonts.dsc$a_pointer;
+            c.text = dsc_zk(&k_fonts);
             if (lo(&c)) {
                 said = c.said;
-                fontlist_names(said, &fonts);
+                dsc64_from_z(&answer, said);
+                fontlist_names(&answer, &fonts);
                 lo_init(&c, LO_FREE, office, doc);
                 c.text = said;
                 lo(&c);
             }
             lo_init(&c, LO_FONTLIST, office, doc);
-            c.text = k_styles.dsc$a_pointer;
+            c.text = dsc_zk(&k_styles);
             if (lo(&c)) {
                 said = c.said;
-                style_names(said, &styles);
+                dsc64_from_z(&answer, said);
+                style_names(&answer, &styles);
                 lo_init(&c, LO_FREE, office, doc);
                 c.text = said;
                 lo(&c);
@@ -3355,22 +5563,21 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
              * the reading view's "Page 2 of 7": LibreOffice's string is
              * read twice - the count comes first in the frame */
             const char *said = NULL;
-            size_t n = 0, at;
+            struct dsc64$descriptor list;   /* it, measured once; empty if none */
+            size_t at;
             uint32_t rect[4], pages = 0, i;
             int sent;
             buf b;
             lo_init(&c, LO_PAGES, office, doc);
-            if (lo(&c)) {
-                said = c.said;
-                n = z_len(said);
-            }
+            if (lo(&c)) said = c.said;
+            dsc64_from_z(&list, said);
             at = 0;
-            while (pages < WF_PAGES_MAX && wf_page_next(said, n, &at, rect)) pages++;
+            while (pages < WF_PAGES_MAX && wf_page_next(&list, &at, rect)) pages++;
             buf_init(&b, zone, 16u + (size_t) pages * 16u);
             wf_u8(&b, WF_PAGERECTS);
             wf_u32(&b, pages);
             at = 0;
-            for (i = 0; i < pages && wf_page_next(said, n, &at, rect); i++) {
+            for (i = 0; i < pages && wf_page_next(&list, &at, rect); i++) {
                 wf_u32(&b, rect[0]);
                 wf_u32(&b, rect[1]);
                 wf_u32(&b, rect[2]);
@@ -3386,7 +5593,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
              * would be one the service refuses, and is not sent */
             if (i != pages || b.failed) {
                 buf_free(&b);
-                if (!reply_err(zone, "pages")) return 0;
+                if (!reply_err(zone, &e_pages)) return 0;
                 break;
             }
             sent = frame_write(&b);
@@ -3399,25 +5606,27 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
              * the first WF_TEXT_MAX bytes of it */
             uint32_t view = wf_get_u32(&r);
             const char *said = NULL;
-            size_t n = 0;
+            struct dsc64$descriptor sel, head;   /* the text, and what of it is sent */
+            size_t n;
             int sent;
             buf b;
-            if (!wf_ok(&r) || !view_known(view)) { if (!reply_err(zone, "unknown view")) return 0; break; }
+            if (!wf_ok(&r) || !view_known(view)) { if (!reply_err(zone, &e_unknown_view)) return 0; break; }
             lo_init(&c, LO_SELTEXT, office, doc);
             c.view = (int) view;
-            if (lo(&c)) {
-                said = c.said;
-                n = z_len(said);
-            }
+            if (lo(&c)) said = c.said;
+            dsc64_from_z(&sel, said);
+            n = (size_t) sel.dsc64$q_length;
             if (n > WF_TEXT_MAX) {
                 /* not in the middle of a character */
                 n = WF_TEXT_MAX;
                 while (n && ((unsigned char) said[n] & 0xC0) == 0x80) n--;
             }
+            /* the first n bytes of the selection, as a part of it */
+            dsc64_part(&head, &sel, 0, n);
             buf_init(&b, zone, n + 16);
             wf_u8(&b, WF_TEXT);
             wf_u32(&b, (uint32_t) n);
-            if (n) wf_bytes(&b, said, n);
+            wf_bytes(&b, &head);
             if (said) {
                 lo_init(&c, LO_FREE, office, doc);
                 c.text = said;
@@ -3439,11 +5648,12 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             static const $DESCRIPTOR(k_html, "text/html");
             uint32_t view = wf_get_u32(&r);
             struct dsc$descriptor text;
+            struct dsc64$descriptor plain;
             view_state *v;
             int table = 0;
             buf html;
             if (!wf_get_str(&r, &text) || !wf_ok(&r) || !view_known(view) || !wf_paste_ok(&text)) {
-                if (!reply_err(zone, "paste refused")) return 0;
+                if (!reply_err(zone, &e_paste_refused)) return 0;
                 break;
             }
             if (g_kind == WF_KIND_SHEET && wf_paste_is_table(&text) && (v = view_slot(view)) != NULL) {
@@ -3454,15 +5664,22 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             buf_init(&html, zone, 0);
             if (table && !wf_paste_table(&html, &text)) {
                 buf_free(&html);
-                if (!reply_err(zone, "paste memory")) return 0;
+                if (!reply_err(zone, &e_paste_memory)) return 0;
                 break;
             }
             input_mark();
             lo_init(&c, LO_PASTE, office, doc);
             c.view = (int) view;
-            c.text = table ? (const char *) html.p : text.dsc$a_pointer;
-            c.n[0] = table ? (int) html.len : (int) text.dsc$w_length;
-            c.more = table ? k_html.dsc$a_pointer : NULL;
+            /* the data goes to LO_PASTE as a descriptor - the table's
+             * buffer, or the text widened to the 64-bit form - and lo_do
+             * hands paste() that descriptor's address and length */
+            if (table) {
+                c.data = &html.d;
+            } else {
+                dsc64_of(&plain, &text);
+                c.data = &plain;
+            }
+            c.more = table ? dsc_zk(&k_html) : NULL;
             lo(&c);
             g_input_pending = 1;
             buf_free(&html);
@@ -3478,19 +5695,20 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             static const $DESCRIPTOR(k_y, "&y=");
             static const $DESCRIPTOR(k_w, "&width=");
             static const $DESCRIPTOR(k_h, "&height=");
-            static const char k_rows[] = "\"rows\"", k_cols[] = "\"columns\"";
+            static const $DESCRIPTOR(k_rows, "\"rows\"");
+            static const $DESCRIPTOR(k_cols, "\"columns\"");
             uint32_t view = wf_get_u32(&r), tpx = wf_get_u32(&r), ttw = wf_get_u32(&r);
             int x = wf_get_i32(&r), y = wf_get_i32(&r), w = wf_get_i32(&r), h = wf_get_i32(&r);
             view_state *v = wf_ok(&r) && view_known(view) ? view_slot(view) : NULL;
             $DESCRIPTOR_D(cmd);
             buf b;
             const char *said;
-            size_t n;
+            struct dsc64$descriptor answer;   /* LibreOffice's answer, measured once */
             int ok;
             uint64_t hx, hy, hw, hh;
             if (!v || g_kind != WF_KIND_SHEET || x < 0 || y < 0 || w < 0 || h < 0 ||
                 !wf_client_ok(tpx, ttw, (uint64_t) x, (uint64_t) y, (uint64_t) w, (uint64_t) h)) {
-                if (!reply_err(zone, "client refused")) return 0;
+                if (!reply_err(zone, &e_client_refused)) return 0;
                 break;
             }
             /* The headers of the area and of half a window more on every
@@ -3510,23 +5728,23 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                 !$VMS_STATUS_SUCCESS(str$append(&cmd, &k_h)) || !$VMS_STATUS_SUCCESS(dsc_append_u64(&cmd, hh)) ||
                 !$VMS_STATUS_SUCCESS(str$append(&cmd, &dsc_nul))) {
                 str$free1_dx(&cmd);
-                if (!reply_err(zone, "client memory")) return 0;
+                if (!reply_err(zone, &e_client_memory)) return 0;
                 break;
             }
             lo_init(&c, LO_CLIENT, office, doc);
             c.view = (int) view;
             if (v->zoom_px != tpx || v->zoom_tw != ttw) { c.n[0] = (int) tpx; c.n[1] = (int) ttw; }
             c.n[2] = x; c.n[3] = y; c.n[4] = w; c.n[5] = h;
-            c.text = cmd.dsc$a_pointer;
+            c.text = dsc_z(&cmd);
             ok = lo(&c);
             str$free1_dx(&cmd);
             v->zoom_px = tpx;
             v->zoom_tw = ttw;
             said = ok ? c.said : NULL;
-            n = said ? z_len(said) : 0;
+            dsc64_from_z(&answer, said);
             buf_init(&b, zone, 0);
             wf_u8(&b, WF_HEADERS);
-            ok = said && header_list(&b, said, n, k_cols) && header_list(&b, said, n, k_rows);
+            ok = said && header_list(&b, &answer, &k_cols) && header_list(&b, &answer, &k_rows);
             if (said) {
                 lo_init(&c, LO_FREE, office, doc);
                 c.text = said;
@@ -3534,7 +5752,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             }
             if (!ok) {
                 buf_free(&b);
-                if (!reply_err(zone, "no headers")) return 0;
+                if (!reply_err(zone, &e_no_headers)) return 0;
                 break;
             }
             ok = !b.failed && frame_write(&b);
@@ -3545,18 +5763,48 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
         case WF_QUIT:
             return 0;
         default:
-            if (!reply_err(zone, "unknown frame")) return 0;
+            if (!reply_err(zone, &e_unknown_frame)) return 0;
             break;
         }
     }
 }
 
-/* edit mode: lokworker <lodir> <profile> edit <input> - load the document
- * and serve the edit loop. The input is given as a fourth path so the same
- * fetched job file the viewer uses is edited. */
+/*
+* Function: run_edit
+*
+* Description: edit mode: lokworker <lodir> <profile> edit <input> - load the
+*              document and serve the edit loop. The input is given as a fourth
+*              path so the same fetched job file the viewer uses is edited.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       lodir      dsc$descriptor *  const           IN
+*       profile    dsc$descriptor *  const           IN
+*       in         dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if lodir,
+*               profile or in are not a valid descriptor.
+*               Through diag, diag_lo, diag_load, edit_loop, fonts_take,
+*               load_lo and 2 more: changes dsc_nul, g_all, g_before,
+*               g_cb_mark, g_cb_marked, g_diag, g_doc_h, g_doc_w and 26 more;
+*               writes files, pipes or devices; opens or creates files; loads
+*               libraries into the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int run_edit(const struct dsc$descriptor *lodir, const struct dsc$descriptor *profile,
                     const struct dsc$descriptor *in)
 {
+    DSC_IN(lodir);
+    DSC_IN(profile);
+    DSC_IN(in);
     static const $DESCRIPTOR(k_hook, "libreofficekit_hook_2");
     static const $DESCRIPTOR(k_batch, "Batch=true");
     static const $DESCRIPTOR(k_zone, "EDIT");
@@ -3583,14 +5831,14 @@ static int run_edit(const struct dsc$descriptor *lodir, const struct dsc$descrip
     if (!hook) { diag(&d_hook, NULL); return WX_NO_HOOK; }
     step(&s_start, &s_start_done, 1);
     fonts_take(profile);
-    office = hook(zdir.dsc$a_pointer, zprof.dsc$a_pointer);
+    office = hook(dsc_z(&zdir), dsc_z(&zprof));
     if (!office) { diag(&d_init, NULL); return WX_INIT; }
     loop_attach();
     if (!LOK_HAS(office, lok_office_class, documentLoadWithOptions)) { diag_lo(office, &d_old); return WX_OLD_LO; }
     step(&s_doc, &s_doc_done, 1);
     lo_init(&c, LO_LOAD, office, NULL);
-    c.text = zin.dsc$a_pointer;
-    c.more = k_batch.dsc$a_pointer;
+    c.text = dsc_z(&zin);
+    c.more = dsc_zk(&k_batch);
     if (!lo(&c)) { diag_lo(office, &d_doc); return WX_LOAD_DOC; }
     doc = c.doc;
     /* getView is the last member of the document class the edit loop calls
@@ -3692,7 +5940,29 @@ static DWORD64 g_exe_base;          /* this program: it exports no name     */
 static struct dsc$descriptor g_w_user32;    /* L"user32.dll"                */
 static struct dsc$descriptor g_watch_first; /* the two stacks of the first look */
 
-/* n bytes of this process's memory, without a fault where there is none */
+/*
+* Function: peek
+*
+* Description: n bytes of this process's memory, without a fault where there is
+*              none
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       at         DWORD64   -               IN
+*       to         void *    -               IN/OUT
+*       n          size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int peek(DWORD64 at, void *to, size_t n)
 {
     SIZE_T got = 0;
@@ -3706,8 +5976,28 @@ typedef struct watch_pc {
     DWORD64 pc, begin;
 } watch_pc;
 
-/* is the address in a mapped program file (and not in memory that was
- * allocated and filled at run time)? Asks the kernel, takes no lock. */
+/*
+* Function: in_image
+*
+* Description: is the address in a mapped program file (and not in memory that
+*              was allocated and filled at run time)? Asks the kernel, takes no
+*              lock.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       at         DWORD64   -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int in_image(DWORD64 at)
 {
     MEMORY_BASIC_INFORMATION mbi;
@@ -3715,32 +6005,54 @@ static int in_image(DWORD64 at)
 }
 
 /*
- * The return addresses of a thread, innermost first: at most max of them,
- * the number is returned. See above for what may be called in here.
- *
- * The walk follows the unwind data and nothing else. A function without
- * unwind data is a leaf by the rules of the platform: it has not moved
- * the stack pointer, and its return address is on top of the stack. That
- * is taken at its word in one place only - the innermost frame, inside a
- * program file: a thread that waits is in one of the system call stubs of
- * ntdll or win32u, which are such functions. Code without unwind data
- * anywhere else - further out, or generated at run time (LibreOffice's
- * UNO bridge makes such code) - keeps no rules that could be followed,
- * and a guess would walk on through whatever the stack holds: the walk
- * ends there, and the text shows "?" for the place.
- *
- * Two more precautions, because the unwinder reads the stack at the
- * places the registers point to, and a register that holds nonsense is a
- * fault in this thread - the end of a worker that might have finished its
- * conversion. A caller's frame lies above its callee's: a stack pointer
- * that does not move up, or is not aligned, ends the walk before the next
- * step is taken from it. And the walk runs under an exception handler
- * that does nothing but end it: the thread is resumed, and what was found
- * up to there is kept. (The system finds the handler through the unwind
- * data, as the walk finds its frames, and allocates nothing for it. What
- * can fault in here is called, not inlined: the handlers clang makes
- * cover calls.)
- */
+* Function: stack_of
+*
+* Description: The return addresses of a thread, innermost first: at most max
+*              of them, the number is returned. See above for what may be
+*              called in here.
+*
+*              The walk follows the unwind data and nothing else. A function
+*              without unwind data is a leaf by the rules of the platform: it
+*              has not moved the stack pointer, and its return address is on
+*              top of the stack. That is taken at its word in one place only -
+*              the innermost frame, inside a program file: a thread that waits
+*              is in one of the system call stubs of ntdll or win32u, which are
+*              such functions. Code without unwind data anywhere else - further
+*              out, or generated at run time (LibreOffice's UNO bridge makes
+*              such code) - keeps no rules that could be followed, and a guess
+*              would walk on through whatever the stack holds: the walk ends
+*              there, and the text shows "?" for the place.
+*
+*              Two more precautions, because the unwinder reads the stack at
+*              the places the registers point to, and a register that holds
+*              nonsense is a fault in this thread - the end of a worker that
+*              might have finished its conversion. A caller's frame lies above
+*              its callee's: a stack pointer that does not move up, or is not
+*              aligned, ends the walk before the next step is taken from it.
+*              And the walk runs under an exception handler that does nothing
+*              but end it: the thread is resumed, and what was found up to
+*              there is kept. (The system finds the handler through the unwind
+*              data, as the walk finds its frames, and allocates nothing for
+*              it. What can fault in here is called, not inlined: the handlers
+*              clang makes cover calls.)
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       th         HANDLE      -               IN
+*       at         watch_pc *  -               OUT
+*       max        unsigned    -               IN
+*
+* Side effects: Starts, ends or controls processes and jobs (ResumeThread).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned stack_of(HANDLE th, watch_pc *at, unsigned max)
 {
     CONTEXT ctx;
@@ -3779,10 +6091,31 @@ static unsigned stack_of(HANDLE th, watch_pc *at, unsigned max)
 
 #include "pe_names.h"
 
-/* The module an address lies in (base 0: none). Asked of the memory
- * manager - an address inside a mapped image belongs to the allocation
- * that begins at the image's base - and not of the loader, whose list of
- * modules is behind a lock that the thread being looked at may hold. */
+/*
+* Function: mod_of
+*
+* Description: The module an address lies in (base 0: none). Asked of the
+*              memory manager - an address inside a mapped image belongs to the
+*              allocation that begins at the image's base - and not of the
+*              loader, whose list of modules is behind a lock that the thread
+*              being looked at may hold.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       m          pe_mod *  -               IN/OUT
+*       pc         DWORD64   -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void mod_of(pe_mod *m, DWORD64 pc)
 {
     MEMORY_BASIC_INFORMATION mbi;
@@ -3792,19 +6125,44 @@ static void mod_of(pe_mod *m, DWORD64 pc)
     pe_open(m, base);
 }
 
-/* a stack as text, innermost place first.
- *
- * With names: "module!function+0x12 < module+0x3456 < ..." for the first
- * WATCH_NAMED places - a function's name where the address is known to be
- * in that function (pe_nearest), otherwise the address within the module,
- * which can be looked up in the symbol files of that LibreOffice or
- * Windows - and for the places further out the modules the stack passes
- * through, each run of addresses in one module named once: who called,
- * down to this program.
- *
- * Without names: the modules only, from the first place on. */
+/*
+* Function: stack_text
+*
+* Description: a stack as text, innermost place first.
+*
+*              With names: "module!function+0x12 < module+0x3456 < ..." for the
+*              first WATCH_NAMED places - a function's name where the address
+*              is known to be in that function (pe_nearest), otherwise the
+*              address within the module, which can be looked up in the symbol
+*              files of that LibreOffice or Windows - and for the places
+*              further out the modules the stack passes through, each run of
+*              addresses in one module named once: who called, down to this
+*              program.
+*
+*              Without names: the modules only, from the first place on.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       at         watch_pc *        const           IN
+*       n          unsigned          -               IN
+*       named      int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void stack_text(struct dsc$descriptor *out, const watch_pc *at, unsigned n, int named)
 {
+    DSC_IN(out);
     static const $DESCRIPTOR(k_from, " < ");
     static const $DESCRIPTOR(k_bang, "!");
     static const $DESCRIPTOR(k_plus, "+0x");
@@ -3846,10 +6204,31 @@ static void stack_text(struct dsc$descriptor *out, const watch_pc *at, unsigned 
     }
 }
 
-/* the threads of this process other than the main thread and the caller:
- * their ids, at most max; the number found. *listed: 0 if the system did
- * not give the list. Taken before any thread is suspended - the snapshot
- * allocates. */
+/*
+* Function: other_threads
+*
+* Description: the threads of this process other than the main thread and the
+*              caller: their ids, at most max; the number found. *listed: 0 if
+*              the system did not give the list. Taken before any thread is
+*              suspended - the snapshot allocates.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       tid        DWORD *   -               OUT
+*       max        unsigned  -               IN
+*       listed     int *     -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned other_threads(DWORD *tid, unsigned max, int *listed)
 {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
@@ -3872,19 +6251,44 @@ static unsigned other_threads(DWORD *tid, unsigned max, int *listed)
     return n;
 }
 
-/* Where the threads are, in two pieces.
- *
- * named: "worker's thread in <stack>; LibreOffice's main loop in <stack>"
- * - the two that matter when a call into LibreOffice does not return: the
- * thread that asked for it and waits, and the thread that makes it. The
- * second is known by the window loop_attach() found. If the calls could
- * not be handed over, the first thread makes them, and the text says so
- * and why.
- *
- * others: "9 other threads in <modules>; 2 in <modules>; ...", empty if
- * there are none. */
+/*
+* Function: watch_threads
+*
+* Description: Where the threads are, in two pieces.
+*
+*              named: "worker's thread in <stack>; LibreOffice's main loop in
+*              <stack>"
+*              - the two that matter when a call into LibreOffice does not return: the
+*              thread that asked for it and waits, and the thread that makes
+*              it. The second is known by the window loop_attach() found. If
+*              the calls could not be handed over, the first thread makes them,
+*              and the text says so and why.
+*
+*              others: "9 other threads in <modules>; 2 in <modules>; ...",
+*              empty if there are none.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       named      dsc$descriptor *  -               IN/OUT
+*       others     dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if named or
+*               others are not a valid descriptor.
+*               Through stack_of: starts, ends or controls processes and jobs.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void watch_threads(struct dsc$descriptor *named, struct dsc$descriptor *others)
 {
+    DSC_IN(named);
+    DSC_IN(others);
     static const $DESCRIPTOR(k_main, "worker's thread in ");
     static const $DESCRIPTOR(k_loop, "; LibreOffice's main loop in ");
     static const $DESCRIPTOR(k_noloop, "; LibreOffice's main loop: thread not found");
@@ -3991,10 +6395,30 @@ typedef struct win_list {
     unsigned n, more;
 } win_list;
 
-/* A top-level window: kept if it is this process's, and is shown or has a
- * title. That leaves out the windows nobody ever sees and that say
- * nothing - every thread that uses windows has a few of the system's,
- * and LibreOffice has helpers of its own. */
+/*
+* Function: win_top
+*
+* Description: A top-level window: kept if it is this process's, and is shown
+*              or has a title. That leaves out the windows nobody ever sees and
+*              that say nothing - every thread that uses windows has a few of
+*              the system's, and LibreOffice has helpers of its own.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       h          HWND      -               IN
+*       p          LPARAM    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static BOOL CALLBACK win_top(HWND h, LPARAM p)
 {
     win_list *l = (win_list *) p;
@@ -4008,7 +6432,29 @@ static BOOL CALLBACK win_top(HWND h, LPARAM p)
     return TRUE;
 }
 
-/* a window inside a dialog: all of them, the text decides later */
+/*
+* Function: win_child
+*
+* Description: EnumChildWindows callback: adds the window h to the list p, up
+*              to WATCH_WINDOWS windows; returns FALSE (stop) when the list is
+*              full.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       h          HWND      -               IN
+*       p          LPARAM    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static BOOL CALLBACK win_child(HWND h, LPARAM p)
 {
     win_list *l = (win_list *) p;
@@ -4016,9 +6462,33 @@ static BOOL CALLBACK win_child(HWND h, LPARAM p)
     return l->n < WATCH_WINDOWS;
 }
 
-/* appends UTF-16 text as UTF-8 (what cannot be converted is left out) */
+/*
+* Function: add_w
+*
+* Description: appends UTF-16 text as UTF-8 (what cannot be converted is left
+*              out)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       w          wchar_t *         const           IN
+*       n          int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void add_w(struct dsc$descriptor *out, const wchar_t *w, int n)
 {
+    DSC_IN(out);
     char t[WATCH_TEXT_MAX * 3];
     struct dsc$descriptor v;
     int k;
@@ -4028,21 +6498,40 @@ static void add_w(struct dsc$descriptor *out, const wchar_t *w, int n)
 }
 
 /*
- * Which windows the process has. The ones that are shown: for each its
- * class, its title, and for a dialog the texts inside it - "#32770
- * "Error" ("The file ..." / "OK")". Then the ones that are not shown but
- * have a title, class and title only: the frame of the document, and
- * whatever LibreOffice has built and not yet shown - on the first server
- * a step hung while a window was on its way to the screen, and which one
- * it was could not be told.
- *
- * A window's text is taken with InternalGetWindowText, which reads what
- * the system holds for the window and asks nobody: GetWindowText would
- * send a message to the thread that owns the window, and that thread is
- * the one that hangs.
- */
+* Function: watch_windows
+*
+* Description: Which windows the process has. The ones that are shown: for each
+*              its class, its title, and for a dialog the texts inside it -
+*              "#32770 "Error" ("The file ..." / "OK")". Then the ones that are
+*              not shown but have a title, class and title only: the frame of
+*              the document, and whatever LibreOffice has built and not yet
+*              shown - on the first server a step hung while a window was on
+*              its way to the screen, and which one it was could not be told.
+*
+*              A window's text is taken with InternalGetWindowText, which reads
+*              what the system holds for the window and asks nobody:
+*              GetWindowText would send a message to the thread that owns the
+*              window, and that thread is the one that hangs.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void watch_windows(struct dsc$descriptor *out)
 {
+    DSC_IN(out);
     static const $DESCRIPTOR(k_enum, "EnumWindows");
     static const $DESCRIPTOR(k_enum_child, "EnumChildWindows");
     static const $DESCRIPTOR(k_owner, "GetWindowThreadProcessId");
@@ -4060,7 +6549,7 @@ static void watch_windows(struct dsc$descriptor *out)
     static const $DESCRIPTOR(k_mid, "\" / \"");
     static const $DESCRIPTOR(k_close, "\")");
     static const $DESCRIPTOR(k_more, " and others");
-    HMODULE u = g_w_user32.dsc$w_length ? GetModuleHandleW((const wchar_t *) g_w_user32.dsc$a_pointer) : NULL;
+    HMODULE u = g_w_user32.dsc$w_length ? GetModuleHandleW(WZ(&g_w_user32)) : NULL;
     u_enum_fn enum_top = u ? (u_enum_fn) sym((void *) u, &k_enum) : NULL;
     u_enum_child_fn enum_child = u ? (u_enum_child_fn) sym((void *) u, &k_enum_child) : NULL;
     u_text_fn class_of = u ? (u_text_fn) sym((void *) u, &k_class) : NULL;
@@ -4113,9 +6602,33 @@ static void watch_windows(struct dsc$descriptor *out)
     if (top.more) str$append(out, &k_more);
 }
 
-/* One look: the threads, written to the file at once, then the windows.
- * A second look at a step that finds the two named threads where the
- * first look found them says so in a few words: nothing has moved. */
+/*
+* Function: watch_look
+*
+* Description: One look: the threads, written to the file at once, then the
+*              windows. A second look at a step that finds the two named
+*              threads where the first look found them says so in a few words:
+*              nothing has moved.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       step_no    unsigned  -               IN
+*       secs       uint64_t  -               IN
+*
+* Side effects: Changes g_seen and g_watch_first.
+*               Through prog_write, watch_threads: changes dsc_nul and
+*               g_before; writes files, pipes or devices; opens or creates
+*               files; starts, ends or controls processes and jobs.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void watch_look(unsigned step_no, uint64_t secs)
 {
     static const $DESCRIPTOR(k_after, "after ");
@@ -4154,6 +6667,35 @@ static void watch_look(unsigned step_no, uint64_t secs)
     str$free1_dx(&text);
 }
 
+/*
+* Function: watch_main
+*
+* Description: The watch thread: once a second it looks at how long the current
+*              step has lasted. A step that is watched and has lasted long is
+*              looked at (watch_look) - once after WATCH_FIRST_MS and once more
+*              after WATCH_SECOND_MS, then no more: two looks show whether the
+*              threads moved in between, a third would add nothing. A new step
+*              starts the count again. The step's number and time are read
+*              under the lock the main thread writes them under.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       arg        LPVOID    -               IN
+*
+* Side effects: Changes g_watch_first.
+*               Through watch_look: changes dsc_nul, g_before and g_seen;
+*               writes files, pipes or devices; opens or creates files; starts,
+*               ends or controls processes and jobs.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static DWORD WINAPI watch_main(LPVOID arg)
 {
     unsigned seen = 0, looks = 0;
@@ -4180,9 +6722,29 @@ static DWORD WINAPI watch_main(LPVOID arg)
     }
 }
 
-/* called once, by the worker's thread before it does anything else.
- * Whatever fails here leaves a worker that converts as before and says
- * less. */
+/*
+* Function: watch_start
+*
+* Description: called once, by the worker's thread before it does anything
+*              else. Whatever fails here leaves a worker that converts as
+*              before and says less.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_exe_base, g_main_thread, g_main_tid, g_w_user32 and
+*               g_watch_first.
+*               Starts threads (CreateThread).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void watch_start(void)
 {
     static const $DESCRIPTOR(k_user32, "user32.dll");
@@ -4199,10 +6761,310 @@ static void watch_start(void)
     if (th) CloseHandle(th);
 }
 #else
+/*
+* Function: watch_start
+*
+* Description: Nothing to do: the watch thread reads the main thread's stack,
+*              which is done for x86-64 only; on other machines the worker
+*              converts without it and says less about a step that hangs.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void watch_start(void) {}
 #endif
 #endif
 
+/* the largest section the worker reads. The service refuses a larger
+ * document (MaxFileSizeMB) before it fetches it; this is the worker's own
+ * bound, should it be handed more than that */
+#define ONE_FILE_MAX (1024u * 1024u * 1024u)
+
+/*
+* Function: file_get64
+*
+* Description: Reads the whole file path into the buffer into, a piece at a
+*              time (a section is far larger than a 32-bit descriptor holds,
+*              and its size is not asked for beforehand: what is read is what
+*              counts). 1, or 0 if the file cannot be opened or read, or does
+*              not fit into.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       path       dsc$descriptor *  const           IN
+*       into       buf *             -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path is not
+*               a valid descriptor.
+*               Opens or creates files (CreateFileW, open).
+*               Through with_nul: changes dsc_nul.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int file_get64(const struct dsc$descriptor *path, buf *into)
+{
+    DSC_IN(path);
+    static uint8_t part[65536];       /* one piece; the worker reads one file */
+    struct dsc64$descriptor v;
+#ifdef _WIN32
+    $DESCRIPTOR_D(w);
+    HANDLE h;
+    int ok = 1;
+    if (!to_utf16(&w, path)) return 0;
+    h = CreateFileW(WZ(&w), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    str$free1_dx(&w);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    for (;;) {
+        DWORD k = 0;
+        if (!ReadFile(h, part, (DWORD) sizeof part, &k, NULL)) { ok = 0; break; }
+        if (k == 0) break;
+        if (!$VMS_STATUS_SUCCESS(dsc64_view(&v, part, k)) || !buf_append64(into, &v)) { ok = 0; break; }
+    }
+    CloseHandle(h);
+    return ok && !into->failed;
+#else
+    $DESCRIPTOR_D(z);
+    int fd, ok = 1;
+    if (!with_nul(&z, path)) return 0;
+    fd = open(dsc_z(&z), O_RDONLY | O_CLOEXEC);
+    str$free1_dx(&z);
+    if (fd < 0) return 0;
+    for (;;) {
+        ssize_t k = read(fd, part, sizeof part);
+        if (k < 0) { ok = 0; break; }
+        if (k == 0) break;
+        if (!$VMS_STATUS_SUCCESS(dsc64_view(&v, part, (size_t) k)) || !buf_append64(into, &v)) { ok = 0; break; }
+    }
+    close(fd);
+    return ok && !into->failed;
+#endif
+}
+
+/*
+* Function: file_put64
+*
+* Description: Writes data as the whole content of the file path, made new, in
+*              pieces of at most 1 MiB (one call of the system each). 1 only if
+*              every byte was written; a file written in part is a failure, and
+*              the service then shows no page made of it.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       path       dsc$descriptor *    const           IN
+*       data       dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path or data
+*               are not a valid descriptor.
+*               Writes files, pipes or devices (WriteFile, write).
+*               Opens or creates files (CreateFileW, open).
+*               Through with_nul: changes dsc_nul.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int file_put64(const struct dsc$descriptor *path, const struct dsc64$descriptor *data)
+{
+    DSC_IN(path);
+    DSC64_IN(data);
+    const char *p = data->dsc64$pq_pointer;
+    uint64_t n = p ? data->dsc64$q_length : 0, off = 0;
+#ifdef _WIN32
+    $DESCRIPTOR_D(w);
+    HANDLE h;
+    if (!to_utf16(&w, path)) return 0;
+    h = CreateFileW(WZ(&w), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    str$free1_dx(&w);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    while (off < n) {
+        DWORD k = 0, ask = (DWORD) (n - off > 1048576u ? 1048576u : n - off);
+        if (!WriteFile(h, p + off, ask, &k, NULL) || k == 0) break;
+        off += k;
+    }
+    CloseHandle(h);
+#else
+    $DESCRIPTOR_D(z);
+    int fd;
+    if (!with_nul(&z, path)) return 0;
+    fd = open(dsc_z(&z), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    str$free1_dx(&z);
+    if (fd < 0) return 0;
+    while (off < n) {
+        ssize_t k = write(fd, p + off, (size_t) (n - off > 1048576u ? 1048576u : n - off));
+        if (k <= 0) break;
+        off += (uint64_t) k;
+    }
+    close(fd);
+#endif
+    return off == n;
+}
+
+/*
+* Function: run_onenote
+*
+* Description: The worker's work for a OneNote section (in names a .one file):
+*              its pages as HTML into out (onehtml.c), without LibreOffice -
+*              the section is read by this program's own reader (src/one). The
+*              reading happens here, in the sandboxed worker, and not in the
+*              service, for the reason LibreOffice runs here: a file from
+*              outside is taken apart by the process that can do the least harm
+*              should a damaged one get the better of the reader. Exit codes
+*              are the reader's own (wframe.h): WX_ONE_READ for a file that is
+*              not a section this reader can open, WX_ONE_WRITE for pages that
+*              could not be written - not LibreOffice's 14 and 15, whose log
+*              text names LibreOffice, which took no part.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       in         dsc$descriptor *  const           IN
+*       out        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if in or out
+*               are not a valid descriptor.
+*               Through diag, file_get64, file_put64: changes dsc_nul and
+*               g_diag; writes files, pipes or devices; opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-06  Bruli       Claude       Exit codes of its own (WX_ONE_*)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int run_onenote(const struct dsc$descriptor *in, const struct dsc$descriptor *out)
+{
+    DSC_IN(in);
+    DSC_IN(out);
+    static const $DESCRIPTOR(d_read, "OneNote: the section file could not be read");
+    static const $DESCRIPTOR(d_open, "OneNote: the section could not be opened");
+    static const $DESCRIPTOR(d_html, "OneNote: the pages could not be written");
+    buf file, html;
+    const struct dsc$descriptor *why = NULL;
+    struct dsc64$descriptor detail;
+    one_doc *doc;
+    int rc = WX_OK;
+    /* the default zone: the worker does this one thing and ends, and the
+     * zone goes with the process */
+    buf_init(&file, 0, ONE_FILE_MAX);
+    buf_init(&html, 0, 0);
+    if (!file_get64(in, &file)) {
+        diag(&d_read, NULL);
+        rc = WX_ONE_READ;
+        goto done;
+    }
+    doc = one_doc_open(0, &file.d, &why);
+    if (!doc) {
+        if (why) dsc64_of(&detail, why);
+        diag(&d_open, why ? &detail : NULL);
+        rc = WX_ONE_READ;
+        goto done;
+    }
+    if (!one_html_pages(doc, &html) || !file_put64(out, &html.d)) {
+        diag(&d_html, NULL);
+        rc = WX_ONE_WRITE;
+    }
+done:
+    buf_free(&html);
+    buf_free(&file);
+    return rc;
+}
+
+/*
+* Function: is_section
+*
+* Description: 1 if the name s ends in ".one" (in any case): the service names
+*              the section it hands over in.one (app.c, convert_onenote)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       s          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int is_section(const struct dsc$descriptor *s)
+{
+    DSC_IN(s);
+    static const $DESCRIPTOR(k_one, ".one");
+    struct dsc$descriptor tail;
+    if (s->dsc$w_length < 4) return 0;
+    dsc_part(&tail, s, s->dsc$w_length - 4u, 4u);
+    return str$case_blind_compare(&tail, &k_one) == 0;
+}
+
+/*
+* Function: main_utf8
+*
+* Description: The worker's work, with its arguments as strings: argv[1] the
+*              LibreOffice directory, argv[2] the profile (the diagnostics and
+*              notes go beside it); for a conversion argv[3] the document and
+*              argv[4] the PDF to write (run) - or, for a document whose name
+*              ends in ".one", the HTML of the OneNote section's pages
+*              (run_onenote, without LibreOffice); for an editing session
+*              argv[3] "edit" and argv[4] the document (run_edit). Sets up the
+*              notes' paths and the fault report's output, starts the watch
+*              thread on Windows, and returns the exit code of the conversion
+*              or the editing session (WX_ARGS for a wrong number of
+*              arguments).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       argc       int               -               IN
+*       argv       dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Changes g_alias_path, g_before, g_diag, g_diag_path,
+*               g_fonts_path, g_list_path, g_seen, g_t0 and g_want_path.
+*               Through dsc_set_fatal_output, run, run_edit, run_onenote,
+*               watch_start: changes dsc_nul, g_all, g_cb_mark, g_cb_marked,
+*               g_doc_h, g_doc_w, g_drawn, g_exe_base and 29 more; writes
+*               files, pipes or devices; opens or creates files; starts
+*               threads; loads libraries into the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-06  Bruli       Claude       A .one section goes to run_onenote
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int main_utf8(int argc, struct dsc$descriptor *argv)
 {
     static const $DESCRIPTOR(k_edit, "edit");
@@ -4228,15 +7090,48 @@ static int main_utf8(int argc, struct dsc$descriptor *argv)
     str$concat(&g_want_path, &argv[2], &k_want, DSC_END);
     str$concat(&g_list_path, &argv[2], &k_list, DSC_END);
     str$concat(&g_alias_path, &argv[2], &k_alias, DSC_END);
+    /* a fault report goes to the note, where the service looks */
+    dsc_set_fatal_output(fatal_to_note);
 #ifdef _WIN32
     watch_start();
 #endif
     if (str$compare_eql(&argv[3], &k_edit) == 0)
         return run_edit(&argv[1], &argv[2], &argv[4]);
+    /* a OneNote section is read by this program, not by LibreOffice, which
+     * cannot read one */
+    if (is_section(&argv[3])) return run_onenote(&argv[3], &argv[4]);
     return run(&argv[1], &argv[2], &argv[3], &argv[4]);
 }
 
 #ifdef _WIN32
+/*
+* Function: wmain
+*
+* Description: The worker's entry on Windows: converts its five arguments from
+*              UTF-16 to UTF-8 class D strings and ends the process with the
+*              exit code of main_utf8 (quit). A wrong number of arguments, or
+*              one that is not valid UTF-16, ends it with WX_ARGS.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       argc       int         -               IN
+*       argv       wchar_t **  -               IN/OUT
+*
+* Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
+*               g_before, g_cb_mark, g_cb_marked, g_diag, g_diag_path and 38
+*               more; writes files, pipes or devices; opens or creates files;
+*               starts, ends or controls processes and jobs; starts threads;
+*               loads libraries into the process; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wmain(int argc, wchar_t **argv)
 {
     struct dsc$descriptor a[5];
@@ -4262,6 +7157,33 @@ int wmain(int argc, wchar_t **argv)
     return 0;
 }
 #else
+/*
+* Function: main
+*
+* Description: The arguments are the system's strings (NUL-terminated, measured
+*              with z_len): each is copied into a class D string here, at the
+*              door, and from then on the worker has descriptors only.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       argc       int       -               IN
+*       argv       char **   -               IN/OUT
+*
+* Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
+*               g_before, g_cb_mark, g_cb_marked, g_diag, g_diag_path and 38
+*               more; writes files, pipes or devices; opens or creates files;
+*               starts, ends or controls processes and jobs; starts threads;
+*               loads libraries into the process; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int main(int argc, char **argv)
 {
     struct dsc$descriptor a[5];

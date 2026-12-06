@@ -78,6 +78,11 @@ ALLOWED = {
         "dlopen": "loads LibreOfficeKit (lokworker.c, Linux)",
         "dlsym": "finds its entry point",
         "dlerror": "says why it could not be loaded",
+        # the fault report of an invalid descriptor (coding standard 15):
+        # the loader names the module and the nearest symbol of a return
+        # address from its own tables - nothing is allocated, and the
+        # process ends right after the report (dsc.c, stack_lines)
+        "dladdr": "module and symbol of a return address in the fault report (dsc.c)",
         # compiler support: called by code the compiler adds when a stack
         # canary was overwritten; the process ends
         "__stack_chk_fail": "stack protector (-fstack-protector), compiler-generated",

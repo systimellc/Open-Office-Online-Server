@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Vietnamese (Vietnam) - Tiếng Việt (Việt Nam)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = Yêu cầu không hợp lệ
+page.not_found.title = Không tìm thấy
+page.method.title = Phương thức không được phép
+page.method.text = Phương thức này không được hỗ trợ.
+page.busy.title = Máy chủ đang bận
+page.busy.text = Có quá nhiều tài liệu đang mở. Vui lòng thử lại sau.
+page.nothing.text = Không có gì tại địa chỉ này.
+page.ref.html = Tham chiếu dành cho người quản trị: <code>{1}</code>
+page.wait.title = Vui lòng chờ
+page.wait.text = Máy chủ hiện đang chuẩn bị các tài liệu khác. Trang này sẽ tự thử lại sau vài giây.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = Chỉ đọc: {1}
+bar.edit = Chỉnh sửa trong trình duyệt
+bar.edit.tip = Mở tài liệu này để chỉnh sửa
+bar.close = Đóng
+bar.print = In
+bar.print.tip = Mở tài liệu dưới dạng tệp PDF để in hoặc lưu
+bar.save = Lưu
+bar.save.tip = Lưu (Ctrl+S)
+bar.preparing = Đang chuẩn bị tài liệu…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = tính năng chỉnh sửa chưa được bật trên máy chủ này
+bar.noedit.type = máy chủ này không chỉnh sửa loại tệp này
+bar.noedit.write = thư viện tài liệu không cho phép bạn thay đổi tệp này
+bar.noedit.readonly = thư viện tài liệu cho biết tệp này là chỉ đọc
+bar.noedit.web = thư viện tài liệu không cho phép chỉnh sửa tệp này trong trình duyệt
+bar.noedit.locks = thư viện tài liệu không cung cấp khóa cho tệp này
+bar.noedit.update = thư viện tài liệu không chấp nhận việc lưu tệp này
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = Địa chỉ này được mở bởi máy chủ WOPI bằng POST biểu mẫu có chứa mã thông báo truy nhập.
+wopi.large.title = Yêu cầu quá lớn
+wopi.large.text = Nội dung yêu cầu quá lớn.
+wopi.form.title = Yêu cầu không được hỗ trợ
+wopi.form.text = Yêu cầu phải là POST biểu mẫu HTML.
+wopi.src_bad = WOPISrc có định dạng sai hoặc được chỉ định hai lần.
+wopi.src_missing = Thiếu WOPISrc.
+wopi.token_missing = Thiếu mã thông báo truy nhập.
+wopi.ttl_bad = access_token_ttl có định dạng sai.
+wopi.expired.title = Quyền truy nhập đã hết hạn
+wopi.expired.text = Mã thông báo truy nhập đã hết hạn. Hãy tải lại trang trong thư viện tài liệu của bạn.
+wopi.src_invalid = WOPISrc không phải là địa chỉ hợp lệ.
+wopi.host.title = Máy chủ lưu trữ không được phép
+wopi.host.text = Máy chủ này không cung cấp tài liệu cho máy chủ lưu trữ này.
+wopi.denied.title = Truy nhập bị từ chối
+wopi.denied.text = Thư viện tài liệu đã từ chối truy nhập vào tài liệu này.
+wopi.gone.text = Tài liệu không còn tồn tại.
+wopi.unavailable.title = Thư viện tài liệu không khả dụng
+wopi.unavailable.text = Không thể kết nối với thư viện tài liệu.
+wopi.host_error.title = Lỗi thư viện tài liệu
+wopi.host_status.text = Thư viện tài liệu đã trả về lỗi (HTTP {1}).
+wopi.host_answer.text = Thư viện tài liệu đã gửi phản hồi mà máy chủ này không thể sử dụng.
+wopi.type.title = Loại tệp không được hỗ trợ
+wopi.type.text = Không thể hiển thị loại tệp này.
+wopi.restricted.title = Tài liệu bị hạn chế
+wopi.restricted.text = Thư viện tài liệu không cho phép in, sao chép hoặc tải xuống tài liệu này; trình xem này không thể đảm bảo điều đó.
+wopi.too_big.title = Tài liệu quá lớn
+wopi.too_big.text = Tài liệu lớn hơn mức máy chủ này chấp nhận.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote chưa được bật
+onenote.off.text = Máy chủ này không hiển thị sổ tay OneNote (EnableOneNote là 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Tài liệu Office trong trình duyệt web
+start.off.lead = Máy chủ này hiển thị tài liệu Word, Excel và PowerPoint cho SharePoint Server, Exchange Server và Skype for Business Server.
+start.off.note = Tính năng mở tài liệu theo địa chỉ đã bị tắt trên máy chủ này.
+start.heading = Mở tài liệu trong trình duyệt web
+start.lead = Tạo liên kết hiển thị tài liệu Word, Excel hoặc PowerPoint trong bất kỳ trình duyệt web nào. Không cần cài đặt gì để đọc.
+start.address.label = Địa chỉ của tài liệu (http, https hoặc \\máy_chủ\chia_sẻ\tệp)
+start.create = Tạo liên kết
+start.result.link.heading = Mở tài liệu trong trình duyệt
+start.result.link.label = Liên kết
+start.result.test = Kiểm tra liên kết này
+start.result.code.heading = Nhúng tài liệu vào trang web
+start.result.code.label = Mã nhúng
+start.copy = Sao chép vào bảng tạm
+start.manual.heading = Tự viết liên kết
+start.manual.intro.html = Đặt địa chỉ của tài liệu, đã mã hóa URL, vào tham số <code>src</code>. Đối với tài liệu tại <code>{1}</code>:
+start.types.heading = Loại tệp
+start.note = Tài liệu phải đọc được mà không cần đăng nhập, từ vị trí mà người quản trị máy chủ này đã cho phép.
+start.footer.rendered = tài liệu được hiển thị bằng LibreOffice
+start.footer.discovery = khám phá WOPI
+js.copied = Đã sao chép
+viewer.off = Tính năng mở tài liệu theo địa chỉ đã bị tắt trên máy chủ này.
+viewer.scheme = Máy chủ này chỉ mở tài liệu từ địa chỉ https.
+viewer.host = Máy chủ này không mở tài liệu từ vị trí này.
+viewer.type = Không thể hiển thị loại tệp này. Có thể hiển thị tệp Word, Excel, PowerPoint, OpenDocument và PDF.
+viewer.syntax = Đây không phải là địa chỉ dùng được. Hãy nhập địa chỉ http hoặc https của tài liệu, hoặc đường dẫn chia sẻ tệp như \\máy_chủ\chia_sẻ\thư_mục\báo_cáo.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = Đây là tài liệu được nhúng, hiển thị bởi {1}.
+viewer.unavailable.title = Không khả dụng
+viewer.src_bad = Địa chỉ (src) có định dạng sai hoặc được chỉ định hai lần.
+viewer.src_missing = Thiếu địa chỉ của tài liệu (src).
+viewer.location.title = Vị trí không được phép
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = Không thể tải tài liệu từ thư viện tài liệu.
+doc.fetch.notfound = Không tìm thấy tài liệu tại địa chỉ của nó.
+doc.fetch.denied = Máy chủ này không được phép đọc tài liệu. Tài liệu mở theo địa chỉ phải đọc được mà không cần đăng nhập.
+doc.fetch.toobig = Tài liệu lớn hơn mức máy chủ này chấp nhận.
+doc.fetch.redirect = Địa chỉ chuyển hướng đến vị trí khác. Hãy dùng địa chỉ cuối cùng của tài liệu.
+doc.fetch.failed = Không thể tải tài liệu từ địa chỉ của nó.
+one.prepare = Không thể chuẩn bị sổ tay.
+one.list = Thư viện tài liệu không thể liệt kê các phần của sổ tay.
+one.none = Sổ tay này không có phần nào có thể hiển thị.
+one.failed = Không thể hiển thị phần nào của sổ tay này.
+one.section_bad = Không thể hiển thị phần này.
+one.sections_more = Các phần không được hiển thị: {1} (một sổ tay hiển thị tối đa 64).
+one.untitled = Trang không có tiêu đề
+one.ink = Trang này có nét mực, không được hiển thị ở đây.
+one.empty = Phần này không có trang nào.
+one.more = Các trang không được hiển thị: {1} (một phần hiển thị tối đa 2000).
+doc.prepare = Không thể chuẩn bị tài liệu.
+doc.notpdf = Tệp không phải là tài liệu PDF.
+doc.magic = Nội dung tệp không khớp với loại của nó.
+doc.timeout = Việc chuẩn bị tài liệu mất quá nhiều thời gian.
+doc.failed = Không thể hiển thị tài liệu. Tài liệu có thể bị hỏng hoặc được bảo vệ bằng mật khẩu.
+doc.ended.title = Phiên đã kết thúc
+doc.ended.text = Dạng xem này đã hết hạn. Hãy tải lại trang trong thư viện tài liệu của bạn.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = Thay đổi chưa lưu
+js.saved_all = Đã lưu tất cả thay đổi
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = {1} giây trước
+js.ago_minutes = {1} phút trước
+js.read_expired = Dạng xem này đã hết hạn. Hãy tải lại trang trong thư viện tài liệu của bạn để đọc tài liệu.
+js.session_ended = Phiên chỉnh sửa này đã kết thúc: phiên đã hết hạn hoặc đã bị đóng.
+js.maybe_unsaved = Những thay đổi cuối cùng có thể chưa được lưu.
+js.close_reopen = Hãy đóng cửa sổ này và mở lại tài liệu để tiếp tục.
+js.stopped_host = Việc chỉnh sửa đã dừng: người khác đã thay đổi hoặc khóa tài liệu trong thư viện của nó.
+js.stopped_failed = Việc chỉnh sửa đã dừng vì trình chỉnh sửa tài liệu trên máy chủ bị lỗi.
+js.lost_all = Các thay đổi thực hiện từ khi mở tài liệu chưa được lưu.
+js.lost_since = Các thay đổi thực hiện sau lần lưu cuối cùng ({1}) đã bị mất.
+js.saved = Đã lưu
+js.not_saved = Chưa lưu
+js.not_saved_why = Chưa lưu: {1}
+js.unsaved_write = không thể ghi tài liệu ở định dạng của nó
+js.unsaved_conflict = người khác đã khóa tài liệu trong thư viện của nó
+js.unsaved_size = tài liệu quá lớn đối với thư viện của nó
+js.unsaved_denied = thư viện không còn chấp nhận thay đổi từ bạn - phiên đăng nhập của bạn có thể đã hết hạn
+js.unsaved_host = thư viện tài liệu không phản hồi
+js.saving = Đang lưu…
+js.paste_cut = Văn bản quá dài: đã dán phần đầu
+js.press_cut = Nhấn {1} để cắt
+js.press_cut_again = Nhấn {1} lần nữa để cắt
+js.press_copy = Nhấn {1} để sao chép
+js.press_copy_again = Nhấn {1} lần nữa để sao chép
+js.press_paste = Nhấn {1} để dán
+js.no_highlight = Không tô sáng
+js.no_fill = Không tô màu
+js.automatic = Tự động
+js.color = Màu {1}
+js.fx_too_long = Nội dung quá dài đối với thanh công thức
+js.fx_cell_only = Chỉ có thể thay đổi nội dung này trong ô
+js.name_box = Nhập một ô như B7 hoặc một phạm vi như A1:C4
+js.merge_content = Các ô chỉ được phối khi không có ô nào ngoài ô đầu tiên có nội dung
+js.sheet_not_added = Không thể thêm trang tính - sổ làm việc có được bảo vệ không?
+js.sheet_name = Tên của trang tính
+js.sheet_name_rule = Tên trang tính có từ 1 đến 31 ký tự, không có ký tự nào trong [ ] : * ? / \ và không có dấu nháy đơn ở đầu hoặc cuối
+js.sheet_delete_ask = Xóa trang tính "{1}" và mọi nội dung trên đó? Hoàn tác sẽ khôi phục trang tính.
+js.delete = Xóa
+js.cancel = Hủy
+js.sheet_insert = Chèn trang tính
+js.rename = Đổi tên
+js.page_of = Trang {1} / {2}
+js.open_locked = Người khác đang chỉnh sửa tài liệu trong một ứng dụng khác. Có thể chỉnh sửa tài liệu tại đây khi người đó đã đóng tài liệu.
+js.open_here = Tài liệu đã đang được chỉnh sửa trong trình duyệt, được mở từ nơi khác: qua một địa chỉ khác của thư viện hoặc trên một máy chủ khác. Hãy mở tài liệu theo cùng cách như những người khác để cùng làm việc.
+js.open_refused = Thư viện tài liệu không cho phép khóa tài liệu để chỉnh sửa.
+js.open_full = Hiện có quá nhiều tài liệu đang mở để chỉnh sửa trên máy chủ. Vui lòng thử lại sau.
+js.open_farm = Tài liệu đang được mở để chỉnh sửa trên một máy chủ khác của trang trại.
+js.open_sheets = Sổ làm việc này có nhiều trang tính hơn số có thể chỉnh sửa trong trình duyệt (256). Hãy đóng cửa sổ này để xem hoặc chỉnh sửa trong Excel.
+js.open_kind = Tệp không đúng như tên của nó và không thể chỉnh sửa trong trình duyệt.
+js.open_draw = Máy chủ này hiện không thể hiển thị sổ làm việc trong trình chỉnh sửa của trình duyệt. Hãy đóng cửa sổ này để xem sổ làm việc. Nhật ký của máy chủ cho người quản trị biết lý do.
+js.open_failed = Không thể mở tài liệu để chỉnh sửa.
+js.show_ended = Bản trình bày không còn được hiển thị ở đây: dạng xem này đã hết hạn hoặc đã bị đóng. Hãy mở lại từ cuộc họp.
+js.show_expired = Dạng xem này đã hết hạn. Hãy tải lại trang trong thư viện tài liệu của bạn để xem bản trình bày.
+js.following = Đang theo dõi người thuyết trình
+js.presentation = Bản trình bày
+js.slide_n = Trang chiếu {1}
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = Lệnh
+ed.save_ctrl_s = Lưu (Ctrl+S)
+ed.undo = Hoàn tác
+ed.undo_ctrl_z = Hoàn tác (Ctrl+Z)
+ed.redo_ctrl_y = Làm lại (Ctrl+Y)
+ed.redo = Làm lại
+ed.clipboard = Bảng tạm
+ed.paste_ctrl_v = Dán (Ctrl+V)
+ed.paste = Dán
+ed.cut_ctrl_x = Cắt (Ctrl+X)
+ed.cut = Cắt
+ed.copy_ctrl_c = Sao chép (Ctrl+C)
+ed.copy = Sao chép
+ed.font = Phông chữ
+ed.font_size = Cỡ phông
+ed.bold_ctrl_b = Đậm (Ctrl+B)
+ed.bold = Đậm
+ed.italic_ctrl_i = Nghiêng (Ctrl+I)
+ed.italic = Nghiêng
+ed.underline_ctrl_u = Gạch chân (Ctrl+U)
+ed.underline = Gạch chân
+ed.strikethrough = Gạch ngang chữ
+ed.subscript = Chỉ số dưới
+ed.superscript = Chỉ số trên
+ed.font_color = Màu phông
+ed.more_font_colors = Màu phông khác
+ed.highlight = Tô sáng
+ed.more_highlight_colors = Màu tô sáng khác
+ed.clear_formatting = Xóa định dạng
+ed.paragraph = Đoạn văn
+ed.bullets = Dấu đầu dòng
+ed.numbering = Đánh số
+ed.decrease_indent = Giảm thụt lề
+ed.increase_indent = Tăng thụt lề
+ed.align_left = Căn trái
+ed.center = Căn giữa
+ed.align_right = Căn phải
+ed.justify = Căn đều
+ed.styles = Kiểu
+ed.paragraph_style = Kiểu đoạn văn
+ed.show_all_commands = Hiện tất cả lệnh
+ed.zoom = Thu phóng
+ed.zoom_out = Thu nhỏ
+ed.zoom_in = Phóng to
+ed.zoom_100_doc = Hiển thị tài liệu ở 100%
+ed.page_width_tip = Vừa chiều rộng trang với cửa sổ
+ed.document_text = Văn bản tài liệu
+ed.zoom_toggle_tip = Chuyển đổi giữa chiều rộng cửa sổ và 100%
+ed.file = Tệp
+ed.home = Trang đầu
+ed.view = Xem
+ed.save = Lưu
+ed.page_width = Chiều rộng trang
+ed.opening_the_document = Đang mở tài liệu…
+ed.fill_color = Màu tô
+ed.more_fill_colors = Màu tô khác
+ed.alignment = Căn chỉnh
+ed.top_align = Căn trên
+ed.middle_align = Căn giữa theo chiều dọc
+ed.bottom_align = Căn dưới
+ed.wrap_text = Ngắt dòng văn bản
+ed.merge_and_center = Phối và căn giữa
+ed.number = Số
+ed.general_number_format = Định dạng số Chung
+ed.currency = Tiền tệ
+ed.percentage = Phần trăm
+ed.date = Ngày
+ed.increase_decimals = Tăng thập phân
+ed.decrease_decimals = Giảm thập phân
+ed.cells = Ô
+ed.insert_rows_above = Chèn hàng phía trên
+ed.insert_columns_to_the_left = Chèn cột bên trái
+ed.delete_rows = Xóa hàng
+ed.delete_columns = Xóa cột
+ed.editing = Chỉnh sửa
+ed.autosum = Tự động tính tổng
+ed.sort_a_to_z = Sắp xếp từ A đến Z
+ed.sort_z_to_a = Sắp xếp từ Z đến A
+ed.zoom_100_sheet = Hiển thị trang tính ở 100%
+ed.name_box = Hộp tên: ô hiện tại, hoặc ô cần đi đến
+ed.name_box_tip = Ô - nhập một ô, chẳng hạn B7, rồi nhấn Enter để đi đến đó
+ed.formula_bar = Thanh công thức: nội dung của ô
+ed.formula_bar_tip = Nội dung của ô - thay đổi rồi nhấn Enter
+ed.select_all_cells = Chọn tất cả các ô
+ed.cell_content = Nội dung ô
+ed.sheets = Trang tính
+ed.new_sheet = Trang tính mới
+ed.opening_the_workbook = Đang mở sổ làm việc…
+ed.print_doc_tip = Mở tài liệu dưới dạng tệp PDF để in hoặc lưu (Ctrl+P)
+ed.copy_text_tip = Sao chép văn bản đã chọn (Ctrl+C)
+ed.select_all_text_tip = Chọn tất cả văn bản (Ctrl+A)
+ed.print = In
+ed.document = Tài liệu
+ed.select_all = Chọn tất cả
+ed.print_book_tip = Mở sổ làm việc dưới dạng tệp PDF để in hoặc lưu (Ctrl+P)
+ed.copy_cells_tip = Sao chép các ô đã chọn (Ctrl+C)
+ed.select_all_cells_tip = Chọn tất cả các ô (Ctrl+A)
+ed.cell_content_read = Nội dung của ô
+ed.sheet = Trang tính
+ed.slides = Trang chiếu
+ed.slide = Trang chiếu
+ed.previous_slide_tip = Trang chiếu trước (mũi tên trái, Page Up)
+ed.previous_slide = Trang chiếu trước
+ed.next_slide_tip = Trang chiếu tiếp theo (mũi tên phải, Page Down, Phím cách)
+ed.next_slide = Trang chiếu tiếp theo
+ed.slide_show_tip = Hiển thị các trang chiếu toàn màn hình, bắt đầu từ trang này (Shift+F5). Esc kết thúc trình chiếu.
+ed.opening_the_presentation = Đang mở bản trình bày…
+ed.slide_show = Trình chiếu

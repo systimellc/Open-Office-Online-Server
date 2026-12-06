@@ -716,13 +716,29 @@ everything above, and:
   `winhttp.dll` and `httpapi.dll` as copies from the build machine, which
   Visual Studio's setup project had added on its own as dependencies of
   the programs - cryptography and network code that no Windows update
-  would have reached. The setup project now excludes them, the tests
-  check that it does (`check_projects.py`), the pipeline looks into the
-  built package (`Test-SetupPackage.ps1`), and the flag makes the outcome
-  independent of all three. (LibreOffice is loaded later, by its full
+  would have reached. The package that replaced it names its four files
+  one by one, the tests check that no DLL is among them
+  (`check_projects.py`), the pipeline looks into the built package
+  (`Test-SetupPackage.ps1`), and the flag makes the outcome independent of
+  all three. (LibreOffice is loaded later, by its full
   path. For what *it* imports the worker's search order applies - the
   LibreOffice directory, the program folder, System32 - which is one more
   reason for the program folder to hold no DLL.)
+- The language DLLs (`lang\<tag>\wopiui.dll`, README "Languages") are
+  the package's only DLLs, and none of them is in the program folder:
+  each is in a folder of its own below it, where no search for an
+  imported DLL ever looks, under a name no program imports. They hold a
+  string table and a version, no code, and the service loads them as
+  data (`LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE |
+  LOAD_LIBRARY_AS_IMAGE_RESOURCE`): their entry point is never called and
+  nothing they would import is loaded - a DLL with code put there would
+  not run either. Each is signed like the programs, the pipeline checks
+  the signatures inside the package, and the service takes a DLL's texts
+  only if it carries the fingerprint of the catalog the program was
+  built with. The texts themselves are data: every one is escaped where
+  it goes into a page (HTML, or JSON inside a script element that is not
+  run), and only keys ending in `.html` may carry markup - the tags their
+  English text has, which `mk_lang.py` checks for every catalog.
 - `%ProgramData%\Systime\Open Office Online Server` has a protected ACL: SYSTEM, Administrators,
   the service. Job directories inherit it and add the SID of their worker;
   they are removed when the session ends, at service stop and at service

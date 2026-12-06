@@ -21,10 +21,10 @@
 /*
  * setup.c - install / uninstall, run by the MSI custom actions as SYSTEM
  *
- * Everything the Visual Studio setup project cannot express itself is done
- * here, in code that can check and explain what it does:
+ * Everything beyond copying the files is done here, not in the installer
+ * package (installer/wix), in code that can check and explain what it does:
  *
- *   configuration   HKLM\SOFTWARE\Systime\Open Office Online Server (values from the MSI dialog)
+ *   configuration   HKLM\SOFTWARE\Systime\Open Office Online Server (values from the MSI properties)
  *   service         OpenOfficeOnlineServer, auto start, virtual account
  *                   NT SERVICE\OpenOfficeOnlineServer, only SeChangeNotifyPrivilege,
  *                   restart on failure, depends on HTTP (HTTP.sys)
@@ -66,6 +66,7 @@
 #include <wincrypt.h>
 #include <ncrypt.h>
 #include <shlobj.h>
+#include <winioctl.h>   /* FSCTL_SET_COMPRESSION, for the compressed log folder */
 #define COBJMACROS
 #include <netfw.h>
 
@@ -99,8 +100,34 @@ static const $DESCRIPTOR(k_crlf, "\r\n");
 
 static HANDLE g_ilog = INVALID_HANDLE_VALUE;
 
+/*
+* Function: say
+*
+* Description: A line to the console and to install.log. The log is what
+*              remains of an install Windows Installer ran: there the console
+*              is nobody's, and "why did the install fail" is answered by this
+*              file.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       m          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if m is not a
+*               valid descriptor.
+*               Writes files, pipes or devices (WriteFile).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void say(const struct dsc$descriptor *m)
 {
+    DSC_IN(m);
     DWORD w;
     out_dsc(m);
     out_dsc(&k_crlf);
@@ -110,17 +137,65 @@ static void say(const struct dsc$descriptor *m)
     }
 }
 
-/* message + detail (a log text: status not checked, see dsc.h) */
+/*
+* Function: say2
+*
+* Description: message + detail (a log text: status not checked, see dsc.h)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       m          dsc$descriptor *  const           IN
+*       d          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if m or d are
+*               not a valid descriptor.
+*               Through say: writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void say2(const struct dsc$descriptor *m, const struct dsc$descriptor *d)
 {
+    DSC_IN(m);
+    DSC_IN(d);
     $DESCRIPTOR_D(t);
     str$concat(&t, m, d, DSC_END);
     say(&t);
     str$free1_dx(&t);
 }
 
+/*
+* Function: data_dir
+*
+* Description: The data directory of the server, %ProgramData%\Systime\Open
+*              Office Online Server, into out. 1, or 0 if Windows does not say
+*              where ProgramData is.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int data_dir(struct dsc$descriptor *out)
 {
+    DSC_IN(out);
     static const $DESCRIPTOR(k_sub, "\\Systime\\Open Office Online Server");
     PWSTR pd = NULL;
     int ok = SHGetKnownFolderPath(&FOLDERID_ProgramData, 0, NULL, &pd) == S_OK &&
@@ -132,6 +207,31 @@ static int data_dir(struct dsc$descriptor *out)
     return ok;
 }
 
+/*
+* Function: ilog_open
+*
+* Description: install.log in the data directory, appended to: every run leaves
+*              its lines, the earlier ones stay. Opened first thing in an
+*              install and an uninstall, so that a refusal is in it. Failing to
+*              open it is not an error - setup then only speaks to the console.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_ilog.
+*               Opens or creates files (CreateFileW).
+*               Through plat_mkdir: creates, moves or deletes files and
+*               directories.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void ilog_open(void)
 {
     static const $DESCRIPTOR(k_log, "\\install.log");
@@ -147,6 +247,25 @@ static void ilog_open(void)
     str$free1_dx(&p);
 }
 
+/*
+* Function: ilog_close
+*
+* Description: Closes the install log, if it is open.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_ilog.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void ilog_close(void)
 {
     if (g_ilog != INVALID_HANDLE_VALUE) CloseHandle(g_ilog);
@@ -156,6 +275,28 @@ static void ilog_close(void)
 /* ======================================================================== */
 /* registry                                                                 */
 
+/*
+* Function: open_cfg
+*
+* Description: The server's configuration key in the registry (64-bit view of
+*              HKLM): created if needed and opened for writing when write is
+*              set, opened for reading otherwise. NULL if it cannot be opened.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       write      int       -               IN
+*
+* Side effects: Changes the registry (RegCreateKeyExW).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static HKEY open_cfg(int write)
 {
     HKEY k = NULL;
@@ -167,75 +308,452 @@ static HKEY open_cfg(int write)
     return k;
 }
 
-/* a string value (REG_SZ or REG_EXPAND_SZ) from UTF-8; the size given to
- * the registry is the descriptor's length, i.e. text and NUL */
+/*
+* Function: set_str_t
+*
+* Description: a string value (REG_SZ or REG_EXPAND_SZ) from UTF-8; the size
+*              given to the registry is the descriptor's length, i.e. text and
+*              NUL
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       k          HKEY              -               IN
+*       name       dsc$descriptor *  const           IN
+*       v          dsc$descriptor *  const           IN
+*       type       DWORD             -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name or v
+*               are not a valid descriptor.
+*               Changes the registry (RegSetValueExW).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void set_str_t(HKEY k, const struct dsc$descriptor *name, const struct dsc$descriptor *v, DWORD type)
 {
+    DSC_IN(name);
+    DSC_IN(v);
     $DESCRIPTOR_D(w);
     if ($VMS_STATUS_SUCCESS(dsc_to_w(&w, v)))
         RegSetValueExW(k, W(name), 0, type, (const BYTE *) w.dsc$a_pointer, w.dsc$w_length);
     str$free1_dx(&w);
 }
 
+/*
+* Function: set_str
+*
+* Description: Writes the string v as the REG_SZ value name of the key k
+*              (set_str_t).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       k          HKEY              -               IN
+*       name       dsc$descriptor *  const           IN
+*       v          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name or v
+*               are not a valid descriptor.
+*               Through set_str_t: changes the registry.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void set_str(HKEY k, const struct dsc$descriptor *name, const struct dsc$descriptor *v)
 {
+    DSC_IN(name);
+    DSC_IN(v);
     set_str_t(k, name, v, REG_SZ);
 }
 
+/*
+* Function: set_dw
+*
+* Description: Writes v as the REG_DWORD value name of the key k.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       k          HKEY              -               IN
+*       name       dsc$descriptor *  const           IN
+*       v          DWORD             -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*               Changes the registry (RegSetValueExW).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void set_dw(HKEY k, const struct dsc$descriptor *name, DWORD v)
 {
+    DSC_IN(name);
     RegSetValueExW(k, W(name), 0, REG_DWORD, (const BYTE *) &v, sizeof v);
 }
 
-/* default only if the value does not exist yet: an administrator's
- * change survives a repair or an upgrade */
+/*
+* Function: dflt_dw
+*
+* Description: default only if the value does not exist yet: an administrator's
+*              change survives a repair or an upgrade
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       k          HKEY              -               IN
+*       name       dsc$descriptor *  const           IN
+*       v          DWORD             -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*               Through set_dw: changes the registry.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void dflt_dw(HKEY k, const struct dsc$descriptor *name, DWORD v)
 {
+    DSC_IN(name);
     if (RegQueryValueExW(k, W(name), NULL, NULL, NULL, NULL) != ERROR_SUCCESS) set_dw(k, name, v);
 }
 
+/*
+* Function: get_dw
+*
+* Description: The REG_DWORD value name of the key k, or dflt if it is missing
+*              or of another type.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       k          HKEY              -               IN
+*       name       dsc$descriptor *  const           IN
+*       dflt       unsigned          -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned get_dw(HKEY k, const struct dsc$descriptor *name, unsigned dflt)
 {
+    DSC_IN(name);
     DWORD v, sz = sizeof v;
     return RegGetValueW(k, NULL, W(name), RRF_RT_REG_DWORD, NULL, &v, &sz) == ERROR_SUCCESS ? v : dflt;
 }
 
+/*
+* Function: num_opt
+*
+* Description: An optional numeric setting from the command line (0.30.670).
+*              Empty means the field was left at its default, so nothing is
+*              written and whatever an upgrade found stays - the same "given
+*              values win, the rest stays" rule the string settings follow. A
+*              value that is not digits, or above max, is rejected rather than
+*              written wrong; max only guards against a typo, the service
+*              clamps each setting to its own real range at startup. The bad
+*              value is named in *err for one message at the call site. 1
+*              unless the value was present and invalid.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       k          HKEY              -               IN
+*       name       dsc$descriptor *  const           IN
+*       v          dsc$descriptor *  const           IN
+*       max        uint64_t          -               IN
+*       label      dsc$descriptor *  const           IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name, v,
+*               label or err are not a valid descriptor.
+*               Through set_dw: changes the registry.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int num_opt(HKEY k, const struct dsc$descriptor *name, const struct dsc$descriptor *v, uint64_t max,
+                   const struct dsc$descriptor *label, struct dsc$descriptor *err)
+{
+    DSC_IN(name);
+    DSC_IN(v);
+    DSC_IN(label);
+    DSC_IN(err);
+    static const $DESCRIPTOR(m_num, "invalid number for ");
+    static const $DESCRIPTOR(m_colon, ": ");
+    uint64_t n;
+    if (!v->dsc$w_length) return 1;
+    if (!dsc_to_u64(v, &n) || n > max) {
+        str$concat(err, &m_num, label, &m_colon, v, DSC_END);
+        return 0;
+    }
+    set_dw(k, name, (DWORD) n);
+    return 1;
+}
+
+/*
+* Function: bool_opt
+*
+* Description: An optional 0/1 setting from a checkbox (0.30.670): empty leaves
+*              it, "0" or "1" is written, anything else is a mistake worth
+*              stopping for.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       k          HKEY              -               IN
+*       name       dsc$descriptor *  const           IN
+*       v          dsc$descriptor *  const           IN
+*       label      dsc$descriptor *  const           IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name, v,
+*               label or err are not a valid descriptor.
+*               Through set_dw: changes the registry.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int bool_opt(HKEY k, const struct dsc$descriptor *name, const struct dsc$descriptor *v,
+                    const struct dsc$descriptor *label, struct dsc$descriptor *err)
+{
+    DSC_IN(name);
+    DSC_IN(v);
+    DSC_IN(label);
+    DSC_IN(err);
+    static const $DESCRIPTOR(k_zero, "0");
+    static const $DESCRIPTOR(k_one, "1");
+    static const $DESCRIPTOR(m_bool, "expected 0 or 1 for ");
+    static const $DESCRIPTOR(m_colon, ": ");
+    if (!v->dsc$w_length) return 1;
+    if (str$compare_eql(v, &k_zero) != 0 && str$compare_eql(v, &k_one) != 0) {
+        str$concat(err, &m_bool, label, &m_colon, v, DSC_END);
+        return 0;
+    }
+    set_dw(k, name, str$compare_eql(v, &k_one) == 0);
+    return 1;
+}
+
 /* ======================================================================== */
 /* command line: --name=value; a token without "--" continues the previous
- * value, separated by a blank - the MSI passes the dialog fields
- * unquoted, and a thumbprint copied from the certificate dialog contains
- * blanks ("a9 09 50 ...").
+ * value, separated by a blank.
  *
- * An option may come twice, and the second time without a value: that
- * leaves what the first gave. The MSI relies on it. Its options had the
- * names Visual Studio gives the fields of a dialog (EDITA1 to EDITA4) and
- * have names of their own since 0.30 (EXTERNALURL, ALLOWEDHOSTS,
- * CERTHASH, PORT, EDITING); it passes each option once for the old name
- * and once for the new one, the new one last, so that a command line
- * written for an older package still says what it said - and does not
- * install a server with the defaults instead.                             */
+ * The blank-continuation looks odd next to a parser that could just read
+ * one argv token per option. It is here because the installer package
+ * (installer/wix/Product.wxs) passes the settings UNQUOTED:
+ * --log-dir=[LOGDIR], not --log-dir="[LOGDIR]". Quotes
+ * would be the obvious way to keep a value with blanks in one piece, and
+ * they break on the most ordinary directory there is: the C runtime that
+ * splits this program's command line reads \" as a quote that is part of
+ * the value, so "D:\Logs\" loses its closing quote and takes the options
+ * behind it along. Without quotes there is nothing to lose: a thumbprint
+ * copied from the certificate dialog ("a9 09 50 ...") or a path with a
+ * blank arrives as several argv tokens, and stitching every "--"-less
+ * token onto the previous value puts it back together. The price is that a
+ * run of blanks inside a value becomes one blank - nothing a setting of
+ * this server depends on. A hand-typed command line may quote as usual: a
+ * quoted value arrives as one token, and nothing is stitched.
+ *
+ * An option that comes twice has the value that came last, empty or not.
+ * (Earlier builds let a second, empty one leave the first standing, for a
+ * package that passed each dialog field under two property names. The first
+ * of the two was a placeholder that Visual Studio's dialog template fills
+ * with "1" - which is how every field left empty, and in a quiet install
+ * every field, came to be installed as 1. Both are gone, and so is that
+ * package: the Visual Studio setup project has been retired.)               */
 
 typedef struct opts {
     struct dsc$descriptor external_url, internal_url, allowed_hosts, cert, port, viewer_hosts, viewer_http;
-    struct dsc$descriptor editing, broadcast, fonts, font_aliases, cluster;
+    struct dsc$descriptor editing, broadcast, onenote, fonts, font_aliases, cluster;
+    /* from 0.30.670: the rest of the registry settings, so the installer
+     * (WiX) can set every one of them from its dialogs - each is written
+     * only when it is given, so a field left at its default does not
+     * disturb what an upgrade found (set_str/set_dw below). */
+    struct dsc$descriptor reading, lo_dir, lo_book_dir, start_urls, cert_host;
+    struct dsc$descriptor max_file_mb, max_sessions, edit_mem, edit_timeout;
+    struct dsc$descriptor lowil, mitigations, sids;
+    struct dsc$descriptor log_dir, log_keep;   /* where logs live; days kept */
 } opts;
 
+/*
+* Function: opts_init
+*
+* Description: every option as an empty class D string: "not given" is the
+*              empty string, which the install code tells from a value
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       o          opts *    -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void opts_init(opts *o)
 {
     dsc_init(&o->external_url); dsc_init(&o->internal_url); dsc_init(&o->allowed_hosts); dsc_init(&o->cert);
     dsc_init(&o->port);
     dsc_init(&o->viewer_hosts); dsc_init(&o->viewer_http);
-    dsc_init(&o->editing); dsc_init(&o->broadcast); dsc_init(&o->fonts); dsc_init(&o->font_aliases); dsc_init(&o->cluster);
+    dsc_init(&o->editing); dsc_init(&o->broadcast); dsc_init(&o->onenote);
+    dsc_init(&o->fonts); dsc_init(&o->font_aliases); dsc_init(&o->cluster);
+    dsc_init(&o->reading); dsc_init(&o->lo_dir); dsc_init(&o->lo_book_dir); dsc_init(&o->start_urls);
+    dsc_init(&o->cert_host);
+    dsc_init(&o->max_file_mb); dsc_init(&o->max_sessions); dsc_init(&o->edit_mem); dsc_init(&o->edit_timeout);
+    dsc_init(&o->lowil); dsc_init(&o->mitigations); dsc_init(&o->sids);
+    dsc_init(&o->log_dir); dsc_init(&o->log_keep);
 }
 
+/*
+* Function: opts_free
+*
+* Description: Gives back every string of the options o. The list mirrors
+*              opts_init: an option added there is added here.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       o          opts *    -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void opts_free(opts *o)
 {
     str$free1_dx(&o->external_url); str$free1_dx(&o->internal_url); str$free1_dx(&o->allowed_hosts);
     str$free1_dx(&o->cert);
     str$free1_dx(&o->port); str$free1_dx(&o->viewer_hosts); str$free1_dx(&o->viewer_http);
-    str$free1_dx(&o->editing); str$free1_dx(&o->broadcast); str$free1_dx(&o->fonts); str$free1_dx(&o->font_aliases); str$free1_dx(&o->cluster);
+    str$free1_dx(&o->editing); str$free1_dx(&o->broadcast); str$free1_dx(&o->onenote);
+    str$free1_dx(&o->fonts); str$free1_dx(&o->font_aliases); str$free1_dx(&o->cluster);
+    str$free1_dx(&o->reading); str$free1_dx(&o->lo_dir); str$free1_dx(&o->lo_book_dir); str$free1_dx(&o->start_urls);
+    str$free1_dx(&o->cert_host);
+    str$free1_dx(&o->max_file_mb); str$free1_dx(&o->max_sessions); str$free1_dx(&o->edit_mem); str$free1_dx(&o->edit_timeout);
+    str$free1_dx(&o->lowil); str$free1_dx(&o->mitigations); str$free1_dx(&o->sids);
+    str$free1_dx(&o->log_dir); str$free1_dx(&o->log_keep);
 }
 
+/*
+* Function: unreplaced_property
+*
+* Description: "[NAME]" - capitals, digits, underscores between brackets - is
+*              how a package writes a property into this command line
+*              (--port=[PORT]). Windows Installer puts the property's value in
+*              its place before the program is started, nothing if the property
+*              is not set. So a value that still has this form when it arrives
+*              was not replaced: the package was built in a way that keeps the
+*              text literal. That is no setting anybody chose, and it must not
+*              be written as one - the install stops instead. (An address in
+*              brackets, "[::1]", has other characters and is a value.)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       v          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if v is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int unreplaced_property(const struct dsc$descriptor *v)
+{
+    DSC_IN(v);
+    const char *p = v->dsc$a_pointer;
+    size_t i, n = v->dsc$w_length;
+    if (n < 3 || p[0] != '[' || p[n - 1] != ']') return 0;
+    for (i = 1; i + 1 < n; i++) {
+        if (!((p[i] >= 'A' && p[i] <= 'Z') || (p[i] >= '0' && p[i] <= '9') || p[i] == '_')) return 0;
+    }
+    return 1;
+}
+
+/*
+* Function: parse_opts
+*
+* Description: Reads the options of "wopisvc install" (argc arguments at argv)
+*              into o: each "--key=value" for the known keys (external-url,
+*              internal-url, allowed-hosts, cert, port, the viewer, editing,
+*              broadcast, OneNote, fonts, cluster, reading view, LibreOffice,
+*              start page, limit and log settings); arguments without "--" that
+*              follow are joined to the value with blanks (a value with blanks
+*              that arrived in pieces). An option given twice takes the later
+*              value. 1, or 0 with a message for an argument that is not valid
+*              Unicode, an unknown option, a value that is still an unreplaced
+*              installer property, or an argument before the first option.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       argc       int         -               IN
+*       argv       wchar_t **  -               IN/OUT
+*       o          opts *      -               IN/OUT
+*
+* Side effects: Through say, say2: writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int parse_opts(int argc, wchar_t **argv, opts *o)
 {
     static const $DESCRIPTOR(k_dashes, "--");
@@ -250,11 +768,27 @@ static int parse_opts(int argc, wchar_t **argv, opts *o)
     static const $DESCRIPTOR(o_vhttp, "viewer-http");
     static const $DESCRIPTOR(o_editing, "editing");
     static const $DESCRIPTOR(o_broadcast, "broadcast");
+    static const $DESCRIPTOR(o_onenote, "onenote");
     static const $DESCRIPTOR(o_fonts, "fonts");
     static const $DESCRIPTOR(o_aliases, "font-aliases");
     static const $DESCRIPTOR(o_cluster, "cluster-dir");
+    static const $DESCRIPTOR(o_reading, "reading-view-documents");
+    static const $DESCRIPTOR(o_lodir, "libreoffice-dir");
+    static const $DESCRIPTOR(o_booklodir, "workbook-libreoffice-dir");
+    static const $DESCRIPTOR(o_starturls, "start-page-urls");
+    static const $DESCRIPTOR(o_certhost, "cert-host");
+    static const $DESCRIPTOR(o_maxfile, "max-file-mb");
+    static const $DESCRIPTOR(o_maxsessions, "max-sessions");
+    static const $DESCRIPTOR(o_editmem, "edit-worker-memory-mb");
+    static const $DESCRIPTOR(o_edittimeout, "edit-timeout-sec");
+    static const $DESCRIPTOR(o_lowil, "sandbox-low-integrity");
+    static const $DESCRIPTOR(o_mitig, "sandbox-mitigations");
+    static const $DESCRIPTOR(o_sids, "sandbox-restricted-sids");
+    static const $DESCRIPTOR(o_logdir, "log-dir");
+    static const $DESCRIPTOR(o_logkeep, "log-retention-days");
     static const $DESCRIPTOR(m_novalue, "option without value: ");
     static const $DESCRIPTOR(m_unknown, "unknown option: ");
+    static const $DESCRIPTOR(m_unreplaced, "the package passed the name of a property instead of its value: ");
     static const $DESCRIPTOR(m_unexpected, "unexpected argument: ");
     static const $DESCRIPTOR(m_bad, "argument is not valid Unicode");
     struct dsc$descriptor *cur = NULL;
@@ -282,13 +816,30 @@ static int parse_opts(int argc, wchar_t **argv, opts *o)
             else if (str$compare_eql(&key, &o_vhttp) == 0) cur = &o->viewer_http;
             else if (str$compare_eql(&key, &o_editing) == 0) cur = &o->editing;
             else if (str$compare_eql(&key, &o_broadcast) == 0) cur = &o->broadcast;
+            else if (str$compare_eql(&key, &o_onenote) == 0) cur = &o->onenote;
             else if (str$compare_eql(&key, &o_fonts) == 0) cur = &o->fonts;
             else if (str$compare_eql(&key, &o_aliases) == 0) cur = &o->font_aliases;
             else if (str$compare_eql(&key, &o_cluster) == 0) cur = &o->cluster;
+            else if (str$compare_eql(&key, &o_reading) == 0) cur = &o->reading;
+            else if (str$compare_eql(&key, &o_lodir) == 0) cur = &o->lo_dir;
+            else if (str$compare_eql(&key, &o_booklodir) == 0) cur = &o->lo_book_dir;
+            else if (str$compare_eql(&key, &o_starturls) == 0) cur = &o->start_urls;
+            else if (str$compare_eql(&key, &o_certhost) == 0) cur = &o->cert_host;
+            else if (str$compare_eql(&key, &o_maxfile) == 0) cur = &o->max_file_mb;
+            else if (str$compare_eql(&key, &o_maxsessions) == 0) cur = &o->max_sessions;
+            else if (str$compare_eql(&key, &o_editmem) == 0) cur = &o->edit_mem;
+            else if (str$compare_eql(&key, &o_edittimeout) == 0) cur = &o->edit_timeout;
+            else if (str$compare_eql(&key, &o_lowil) == 0) cur = &o->lowil;
+            else if (str$compare_eql(&key, &o_mitig) == 0) cur = &o->mitigations;
+            else if (str$compare_eql(&key, &o_sids) == 0) cur = &o->sids;
+            else if (str$compare_eql(&key, &o_logdir) == 0) cur = &o->log_dir;
+            else if (str$compare_eql(&key, &o_logkeep) == 0) cur = &o->log_keep;
             else { say2(&m_unknown, &a); ok = 0; goto next; }
             dsc_part(&val, &a, (size_t) eq, DSC_MAX);
-            /* given again and empty: the earlier value stands */
-            if (!(cur->dsc$w_length && !val.dsc$w_length) && !$VMS_STATUS_SUCCESS(str$copy_dx(cur, &val))) ok = 0;
+            if (unreplaced_property(&val)) { say2(&m_unreplaced, &a); ok = 0; goto next; }
+            /* given again: the later value replaces the earlier one, an
+             * empty one included (see above for why not "first stands") */
+            if (!$VMS_STATUS_SUCCESS(str$copy_dx(cur, &val))) ok = 0;
         } else if (cur) {
             if (!$VMS_STATUS_SUCCESS(cur->dsc$w_length ? str$concat(cur, cur, &k_blank, &a, DSC_END)
                                                        : str$copy_dx(cur, &a)))
@@ -303,10 +854,32 @@ static int parse_opts(int argc, wchar_t **argv, opts *o)
     return ok;
 }
 
-/* the 20 bytes of a SHA-1 thumbprint from hex with blanks or the invisible
- * marks Windows' certificate dialog copies along */
+/*
+* Function: thumbprint
+*
+* Description: the 20 bytes of a SHA-1 thumbprint from hex with blanks or the
+*              invisible marks Windows' certificate dialog copies along
+*
+* Parameters:
+*
+*       Parameter  Datatype           const/volatile  Input/Output/Both
+*       s          dsc$descriptor *   const           IN
+*       out        unsigned char[20]  -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int thumbprint(const struct dsc$descriptor *s, unsigned char out[20])
 {
+    DSC_IN(s);
     size_t i, n = 0;
     int hi = -1;
     for (i = 0; i < s->dsc$w_length; i++) {
@@ -324,11 +897,34 @@ static int thumbprint(const struct dsc$descriptor *s, unsigned char out[20])
 /* ======================================================================== */
 /* service SID: "NT SERVICE\OpenOfficeOnlineServer" exists once the service exists      */
 
-/* the SID as a UTF-16 descriptor (class D); the text Windows returns in
- * LocalAlloc memory is copied, the buffer freed at once */
+/*
+* Function: service_sid
+*
+* Description: the SID as a UTF-16 descriptor (class D); the text Windows
+*              returns in LocalAlloc memory is copied, the buffer freed at once
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       sid_w      dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if sid_w is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int service_sid(struct dsc$descriptor *sid_w)
 {
-    unsigned char sid[SECURITY_MAX_SID_SIZE];
+    DSC_IN(sid_w);
+    /* a SID holds 32-bit numbers and Windows reads it as a structure, so
+     * the buffer is an array of DWORDs (as in sandbox.c), not of bytes */
+    DWORD sid[(SECURITY_MAX_SID_SIZE + 3) / 4];
     DWORD sz = sizeof sid, dsz;
     $DESCRIPTOR_D(dom);
     SID_NAME_USE use;
@@ -349,14 +945,39 @@ static int service_sid(struct dsc$descriptor *sid_w)
     return ok;
 }
 
-/* "<head><sid>)" as UTF-16: an SDDL string with the service SID */
+/*
+* Function: sddl_with_sid
+*
+* Description: "<head><sid>)" as UTF-16: an SDDL string with the service SID
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       w          dsc$descriptor *  -               IN/OUT
+*       head       dsc$descriptor *  const           IN
+*       sid_w      dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if w, head or
+*               sid_w are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int sddl_with_sid(struct dsc$descriptor *w, const struct dsc$descriptor *head,
                                   const struct dsc$descriptor *sid_w)
 {
+    DSC_IN(w);
+    DSC_IN(head);
+    DSC_IN_OPT(sid_w);
     static const $DESCRIPTOR(k_close, ")");
     $DESCRIPTOR_D(sid);
     $DESCRIPTOR_D(sddl);
-    unsigned int st = dsc_from_w(&sid, W(sid_w), -1);
+    unsigned int st = dsc_from_wd(&sid, sid_w, -1);
     if ($VMS_STATUS_SUCCESS(st)) st = str$concat(&sddl, head, &sid, &k_close, DSC_END);
     if ($VMS_STATUS_SUCCESS(st)) st = dsc_to_w(w, &sddl);
     str$free1_dx(&sid);
@@ -364,13 +985,50 @@ static unsigned int sddl_with_sid(struct dsc$descriptor *w, const struct dsc$des
     return st;
 }
 
+/*
+* Function: protect_dir
+*
+* Description: Gives a directory of the server's the access control list of its
+*              data: SYSTEM, Administrators and the service account, nobody
+*              else, inherited by everything below. The directory has to exist.
+*              "what" names it in the message when that fails ("cannot set the
+*              ACL of the data directory") - two directories are protected this
+*              way, and the message must not name the wrong one.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       path       dsc$descriptor *  const           IN
+*       sid_w      dsc$descriptor *  const           IN
+*       what       dsc$descriptor *  const           IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path, sid_w,
+*               what or err are not a valid descriptor.
+*               Changes security settings of objects (SetNamedSecurityInfoW).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int protect_dir(const struct dsc$descriptor *path, const struct dsc$descriptor *sid_w,
-                       struct dsc$descriptor *err)
+                       const struct dsc$descriptor *what, struct dsc$descriptor *err)
 {
-    /* P: protected, nothing inherited from ProgramData (where Users may
-     * create files); OICI: inherited by everything below */
+    DSC_IN(path);
+    DSC_IN(sid_w);
+    DSC_IN(what);
+    DSC_IN(err);
+    /* P: protected, nothing inherited from the directory above (ProgramData
+     * for the data directory, often the root of a data drive for the log
+     * directory: as Windows sets them up, users may create files in both);
+     * OICI: inherited by everything below */
     static const $DESCRIPTOR(k_head, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;");
-    static const $DESCRIPTOR(m_acl, "cannot set the ACL of the data directory");
+    static const $DESCRIPTOR(m_acl, "cannot set the ACL of ");
+    $DESCRIPTOR_D(msg);
     $DESCRIPTOR_D(w);
     $DESCRIPTOR_D(wp);
     PSECURITY_DESCRIPTOR sd = NULL;     /* Windows' memory: LocalFree at the end, whatever
@@ -387,28 +1045,55 @@ static int protect_dir(const struct dsc$descriptor *path, const struct dsc$descr
     if (sd) LocalFree(sd);
     str$free1_dx(&w);
     str$free1_dx(&wp);
-    if (rc != ERROR_SUCCESS) win_error(err, &m_acl, rc);
+    if (rc != ERROR_SUCCESS) {
+        /* a log text: status not checked (dsc.h) - should it not come
+         * together, the error number is reported without the name */
+        str$concat(&msg, &m_acl, what, DSC_END);
+        win_error(err, &msg, rc);
+        str$free1_dx(&msg);
+    }
     return rc == ERROR_SUCCESS;
 }
 
 /*
- * <data>\logs: no reading from below.
- *
- * The log names documents, addresses and users' hosts. The DACL of the
- * data directory keeps other accounts out, but the worker runs as the
- * service account; what keeps it out is the restricted token
- * (sandbox.c) - and, as a second lock that does not depend on it, this
- * label: medium integrity with "no read up" and "no write up", inherited
- * by the log files. A process at low integrity, which is what the worker
- * is, can then neither read nor write them, whatever its token says.
- *
- * Only this directory: the worker has no business in it. The directories
- * above the job directories stay as they were, so that
- * SandboxRestrictedSids=0 brings back exactly the previous sandbox when
- * LibreOffice should turn out to need it.
- */
+* Function: label_logs
+*
+* Description: <data>\logs: no reading from below.
+*
+*              The log names documents, addresses and users' hosts. The DACL of
+*              the data directory keeps other accounts out, but the worker runs
+*              as the service account; what keeps it out is the restricted
+*              token (sandbox.c) - and, as a second lock that does not depend
+*              on it, this label: medium integrity with "no read up" and "no
+*              write up", inherited by the log files. A process at low
+*              integrity, which is what the worker is, can then neither read
+*              nor write them, whatever its token says.
+*
+*              Only this directory: the worker has no business in it. The
+*              directories above the job directories stay as they were, so that
+*              SandboxRestrictedSids=0 brings back exactly the previous sandbox
+*              when LibreOffice should turn out to need it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       logs       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if logs is not
+*               a valid descriptor.
+*               Changes security settings of objects (SetNamedSecurityInfoW).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int label_logs(const struct dsc$descriptor *logs)
 {
+    DSC_IN(logs);
     static const DESCRIPTOR_W(sddl, L"S:(ML;OICI;NWNR;;;ME)");
     $DESCRIPTOR_D(w);
     PSECURITY_DESCRIPTOR sd = NULL;     /* Windows' memory: LocalFree at the end, whatever
@@ -425,24 +1110,148 @@ static int label_logs(const struct dsc$descriptor *logs)
     return rc == ERROR_SUCCESS;
 }
 
+/*
+* Function: make_compressed_dir
+*
+* Description: Create dir and, where the volume supports per-file compression,
+*              mark the directory compressed so the rotated logs it will hold
+*              (one file per day, growing without bound otherwise) take far
+*              less room. Logs compress well, and a site that moved them off C:
+*              for space still benefits.
+*
+*              The decision is read from the volume's capability, never guessed
+*              from the filesystem name: GetVolumeInformationByHandle reports
+*              FILE_FILE_COMPRESSION for a volume that can compress - which
+*              modern ReFS can and older ReFS cannot, so the name "ReFS" (or
+*              "NTFS") settles nothing. Where the flag is clear the directory
+*              is left normal. Setting it on the directory is enough: NTFS
+*              gives every file created inside a compressed directory the
+*              compressed attribute, so each daily log is compressed as it is
+*              written, with no per-file step.
+*
+*              Best effort throughout: the folder must exist (checked by the
+*              caller via the label step and by the service at start), but a
+*              volume that cannot compress, or a compression call the volume
+*              refuses, is no reason to fail the install - the logs are simply
+*              stored uncompressed.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       dir        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if dir is not a
+*               valid descriptor.
+*               Creates, moves or deletes files and directories
+*               (DeviceIoControl).
+*               Opens or creates files (CreateFileW).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void make_compressed_dir(const struct dsc$descriptor *dir)
+{
+    DSC_IN(dir);
+    $DESCRIPTOR_D(w);
+    HANDLE h;
+    DWORD vflags = 0, got;
+    USHORT on = COMPRESSION_FORMAT_DEFAULT;
+    if (!$VMS_STATUS_SUCCESS(dsc_to_w(&w, dir))) return;
+    /* create the whole path: a custom LogDirectory may be nested (E:\Logs\OOS)
+     * with the parent absent, which plain CreateDirectory cannot make.
+     * SHCreateDirectoryExW makes every level; an existing path is not an error */
+    { int e = SHCreateDirectoryExW(NULL, W(&w), NULL);
+      /* an existing folder (ERROR_ALREADY_EXISTS or ERROR_FILE_EXISTS, the two
+       * SHCreateDirectoryExW returns for that) is the normal repair/upgrade
+       * case - go on and (re)apply compression; any other error, give up */
+      if (e != ERROR_SUCCESS && e != ERROR_ALREADY_EXISTS && e != ERROR_FILE_EXISTS) { str$free1_dx(&w); return; } }
+    /* FILE_FLAG_BACKUP_SEMANTICS is required to open a directory handle */
+    h = CreateFileW(W(&w), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        if (GetVolumeInformationByHandleW(h, NULL, 0, NULL, NULL, &vflags, NULL, 0) && (vflags & FILE_FILE_COMPRESSION))
+            DeviceIoControl(h, FSCTL_SET_COMPRESSION, &on, sizeof on, NULL, 0, &got, NULL);
+        CloseHandle(h);
+    }
+    str$free1_dx(&w);
+}
+
 /* ======================================================================== */
 /* service                                                                  */
 
-/* the full path of wopisvc.exe as UTF-8, read through a class D buffer of
- * the longest path Windows has; a result that fills it was cut off */
+/*
+* Function: exe_path
+*
+* Description: the full path of wopisvc.exe as UTF-8, read through a class D
+*              buffer of the longest path Windows has; a result that fills it
+*              was cut off
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*               Changes buf.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int exe_path(struct dsc$descriptor *out)
 {
+    DSC_IN(out);
     $DESCRIPTOR_D(buf);
     DWORD n = 0;
     int ok;
     if ($VMS_STATUS_SUCCESS(dsc_get_w(&buf, 32767))) n = GetModuleFileNameW(NULL, WBUF(&buf), WCHARS(&buf));
-    ok = n > 0 && n < WCHARS(&buf) && $VMS_STATUS_SUCCESS(dsc_from_w(out, W(&buf), (int) n));
+    ok = n > 0 && n < WCHARS(&buf) && $VMS_STATUS_SUCCESS(dsc_from_wd(out, &buf, (int) n));
     str$free1_dx(&buf);
     return ok;
 }
 
+/*
+* Function: install_service
+*
+* Description: Creates the service wopisvc, or brings an existing one up to
+*              date: own process, automatic start, the quoted path of the
+*              program, its dependencies and description, an unrestricted
+*              service SID, only the privileges it needs, and restart after a
+*              minute twice after a failure (counters reset after a day). 1, or
+*              0 with the reason in err.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
+*               valid descriptor.
+*               Changes services or the service status (ChangeServiceConfig2W,
+*               ChangeServiceConfigW, CreateServiceW).
+*               Through exe_path: changes buf.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int install_service(struct dsc$descriptor *err)
 {
+    DSC_IN(err);
     static const DESCRIPTOR_W(w_display, L"Open Office Online Server");
     /* REG_MULTI_SZ lists: the literal's own NUL ends the list */
     static const DESCRIPTOR_W(w_deps, L"HTTP\0");
@@ -519,6 +1328,28 @@ out:
     return ok;
 }
 
+/*
+* Function: stop_service
+*
+* Description: Stop and wait until it has stopped, a minute at most: the files
+*              cannot be replaced and the service cannot be deleted while it
+*              runs, and a service that does not stop within a minute is left
+*              to the caller's next step to fail on, with Windows' own message.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes services or the service status (ControlService).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void stop_service(void)
 {
     SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT), svc;
@@ -535,6 +1366,26 @@ static void stop_service(void)
     CloseServiceHandle(scm);
 }
 
+/*
+* Function: delete_service
+*
+* Description: marks the service for deletion; Windows removes it when the last
+*              handle to it is closed. No such service is not an error.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes services or the service status (DeleteService).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void delete_service(void)
 {
     SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT), svc;
@@ -550,6 +1401,29 @@ static void delete_service(void)
 /* ======================================================================== */
 /* Event Log source                                                         */
 
+/*
+* Function: eventlog_source
+*
+* Description: Registers the program as the Event Log source
+*              OpenOfficeOnlineServer (add: the message file and the event
+*              types it writes), or removes the registration (add 0).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       add        int       -               IN
+*
+* Side effects: Changes the registry (RegCreateKeyExW, RegDeleteKeyExW).
+*               Through exe_path, set_dw, set_str_t: changes buf.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void eventlog_source(int add)
 {
     static const DESCRIPTOR_W(w_key, L"SYSTEM\\CurrentControlSet\\Services\\EventLog\\Application\\OpenOfficeOnlineServer");
@@ -574,9 +1448,34 @@ static void eventlog_source(int add)
 /* ======================================================================== */
 /* HTTP.sys: URL ACLs and the SNI certificate binding                       */
 
-/* https://+:<port><path> (http://+: for the test configuration) */
+/*
+* Function: prefix_url
+*
+* Description: https://+:<port><path> (http://+: for the test configuration)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       u          dsc$descriptor *  -               IN/OUT
+*       port       unsigned          -               IN
+*       https      int               -               IN
+*       path       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if u or path
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int prefix_url(struct dsc$descriptor *u, unsigned port, int https, const struct dsc$descriptor *path)
 {
+    DSC_IN(u);
+    DSC_IN(path);
     static const $DESCRIPTOR(k_https, "https://+:");
     static const $DESCRIPTOR(k_http, "http://+:");
     unsigned int st = str$copy_dx(u, https ? &k_https : &k_http);
@@ -585,16 +1484,67 @@ static unsigned int prefix_url(struct dsc$descriptor *u, unsigned port, int http
     return st;
 }
 
-/* "D:(A;;GX;;;<sid>)": GX - listen on the prefix, nothing else */
+/*
+* Function: listen_sddl
+*
+* Description: "D:(A;;GX;;;<sid>)": GX - listen on the prefix, nothing else
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       w          dsc$descriptor *  -               IN/OUT
+*       sid_w      dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if w or sid_w
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int listen_sddl(struct dsc$descriptor *w, const struct dsc$descriptor *sid_w)
 {
+    DSC_IN(w);
+    DSC_IN_OPT(sid_w);
     static const $DESCRIPTOR(k_head, "D:(A;;GX;;;");
     return sddl_with_sid(w, &k_head, sid_w);
 }
 
-/* reserve one URL prefix for wsddl, or (wsddl NULL) release it */
+/*
+* Function: acl_one
+*
+* Description: reserve one URL prefix for wsddl, or (wsddl NULL) release it
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       u          dsc$descriptor *  const           IN
+*       wsddl      dsc$descriptor *  const           IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if u, wsddl or
+*               err are not a valid descriptor.
+*               Changes the HTTP.sys configuration
+*               (HttpDeleteServiceConfiguration, HttpSetServiceConfiguration).
+*               Through say2: writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int acl_one(const struct dsc$descriptor *u, const struct dsc$descriptor *wsddl, struct dsc$descriptor *err)
 {
+    DSC_IN(u);
+    DSC_IN_OPT(wsddl);
+    DSC_IN(err);
     static const $DESCRIPTOR(m_reserve, "cannot reserve the URL prefix");
     static const $DESCRIPTOR(m_reserved, "URL reserved for the service: ");
     HTTP_SERVICE_CONFIG_URLACL_SET set;
@@ -620,8 +1570,42 @@ static int acl_one(const struct dsc$descriptor *u, const struct dsc$descriptor *
     return ok;
 }
 
+/*
+* Function: url_acl
+*
+* Description: The URL reservations of HTTP.sys for the three path prefixes the
+*              server listens on, added for the service's SID or removed.
+*              Reserved for that SID alone, so the service can listen without
+*              being an administrator and no other account can take the
+*              prefixes. All three are tried even after a failure: on removal,
+*              as much as possible should be gone.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       port       unsigned          -               IN
+*       https      int               -               IN
+*       sid_w      dsc$descriptor *  const           IN
+*       add        int               -               IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if sid_w or err
+*               are not a valid descriptor.
+*               Through acl_one: writes files, pipes or devices; changes the
+*               HTTP.sys configuration.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int url_acl(unsigned port, int https, const struct dsc$descriptor *sid_w, int add, struct dsc$descriptor *err)
 {
+    DSC_IN_OPT(sid_w);
+    DSC_IN(err);
     static const $DESCRIPTOR(p_hosting, "/hosting/");
     static const $DESCRIPTOR(p_oo, "/oo/");
     static const $DESCRIPTOR(p_op, "/op/");
@@ -642,10 +1626,33 @@ static int url_acl(unsigned port, int https, const struct dsc$descriptor *sid_w,
     return ok;
 }
 
-/* releases the reservations listed in StartPageUrls (';'-separated);
- * pos and next count from 1, as STR$POSITION does */
+/*
+* Function: release_roots
+*
+* Description: releases the reservations listed in StartPageUrls
+*              (';'-separated); pos and next count from 1, as STR$POSITION does
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       list       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if list is not
+*               a valid descriptor.
+*               Through acl_one: writes files, pipes or devices; changes the
+*               HTTP.sys configuration.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void release_roots(const struct dsc$descriptor *list)
 {
+    DSC_IN(list);
     static const $DESCRIPTOR(k_semi, ";");
     $DESCRIPTOR_D(err);
     int pos = 1, n = list->dsc$w_length;
@@ -661,19 +1668,47 @@ static void release_roots(const struct dsc$descriptor *list)
 }
 
 /*
- * The start page at "/": reserved for this server's own host names
- * (ExternalUrl, InternalUrl) as explicit-host prefixes,
- * https://oos.contoso.com:443/. HTTP.sys prefers those to weak wildcards
- * (an IIS site bound to "All Unassigned" registers the weak wildcard, host
- * "*" on port 443), and a site with another host name is not affected -
- * unlike a reservation of https://+:443/, which would take the whole port
- * from IIS. What was reserved is kept in StartPageUrls, so a later install
- * or the uninstall releases exactly that, even after ExternalUrl has
- * changed.
- */
+* Function: root_acls
+*
+* Description: The start page at "/": reserved for this server's own host names
+*              (ExternalUrl, InternalUrl) as explicit-host prefixes,
+*              https://oos.contoso.com:443/. HTTP.sys prefers those to weak
+*              wildcards (an IIS site bound to "All Unassigned" registers the
+*              weak wildcard, host "*" on port 443), and a site with another
+*              host name is not affected - unlike a reservation of
+*              https://+:443/, which would take the whole port from IIS. What
+*              was reserved is kept in StartPageUrls, so a later install or the
+*              uninstall releases exactly that, even after ExternalUrl has
+*              changed.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       k          HKEY              -               IN
+*       port       unsigned          -               IN
+*       https      int               -               IN
+*       sid_w      dsc$descriptor *  const           IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if sid_w or err
+*               are not a valid descriptor.
+*               Through acl_one, release_roots, set_str: writes files, pipes or
+*               devices; changes the registry; changes the HTTP.sys
+*               configuration.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void root_acls(HKEY k, unsigned port, int https, const struct dsc$descriptor *sid_w,
                       struct dsc$descriptor *err)
 {
+    DSC_IN(sid_w);
+    DSC_IN(err);
     static const $DESCRIPTOR(k_https, "https://");
     static const $DESCRIPTOR(k_http, "http://");
     static const $DESCRIPTOR(k_lbr, "[");
@@ -724,9 +1759,36 @@ static void root_acls(HKEY k, unsigned port, int https, const struct dsc$descrip
     str$free1_dx(&u);
 }
 
+/*
+* Function: sni_key
+*
+* Description: The key of an SNI binding of HTTP.sys for host_w and port: the
+*              host name and the IPv4 wildcard address with the port (the
+*              address in sa, which k points into).
+*
+* Parameters:
+*
+*       Parameter  Datatype                           const/volatile  Input/Output/Both
+*       k          HTTP_SERVICE_CONFIG_SSL_SNI_KEY *  -               OUT
+*       sa         SOCKADDR_IN *                      -               OUT
+*       port       unsigned                           -               IN
+*       host_w     dsc$descriptor *                   const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if host_w is
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void sni_key(HTTP_SERVICE_CONFIG_SSL_SNI_KEY *k, SOCKADDR_IN *sa, unsigned port,
                     const struct dsc$descriptor *host_w)
 {
+    DSC_IN(host_w);
     /* an SNI binding is keyed by host name and port; the address part is
      * the IPv4 wildcard */
     mem_fill(sa, 0, sizeof *sa);
@@ -737,8 +1799,35 @@ static void sni_key(HTTP_SERVICE_CONFIG_SSL_SNI_KEY *k, SOCKADDR_IN *sa, unsigne
     k->Host = WBUF(host_w);
 }
 
+/*
+* Function: cert_present
+*
+* Description: Is the certificate with this thumbprint in LocalMachine\My, with
+*              a private key on this machine? Asked before anything is bound to
+*              it: a server cannot answer a TLS handshake with a certificate
+*              whose key it does not have, and the install should say so
+*              instead of succeeding.
+*
+* Parameters:
+*
+*       Parameter  Datatype           const/volatile  Input/Output/Both
+*       hash       unsigned char[20]  const           IN
+*       err        dsc$descriptor *   -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int cert_present(const unsigned char hash[20], struct dsc$descriptor *err)
 {
+    DSC_IN(err);
     static const $DESCRIPTOR(m_store, "cannot open the LocalMachine\\My certificate store");
     static const $DESCRIPTOR(m_missing, "certificate not found in LocalMachine\\My");
     static const $DESCRIPTOR(m_key, "certificate has no private key on this machine");
@@ -761,18 +1850,52 @@ static int cert_present(const unsigned char hash[20], struct dsc$descriptor *err
     return ok;
 }
 
-/* returns 1 bound, 0 failed, -1 a binding of another application exists */
+/*
+* Function: sni_bind
+*
+* Description: Binds the certificate with the SHA-1 hash hash to host:port in
+*              HTTP.sys (SNI, the LocalMachine\My store, this product's
+*              application id), replacing a binding of its own. 1 bound; 0
+*              failed, the reason in err; -1 another application's binding
+*              exists there (left alone, err says so).
+*
+* Parameters:
+*
+*       Parameter  Datatype           const/volatile  Input/Output/Both
+*       host       dsc$descriptor *   const           IN
+*       port       unsigned           -               IN
+*       hash       unsigned char[20]  const           IN
+*       err        dsc$descriptor *   -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if host or err
+*               are not a valid descriptor.
+*               Changes the HTTP.sys configuration
+*               (HttpDeleteServiceConfiguration, HttpSetServiceConfiguration).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int sni_bind(const struct dsc$descriptor *host, unsigned port, const unsigned char hash[20],
                     struct dsc$descriptor *err)
 {
+    DSC_IN(host);
+    DSC_IN(err);
     static const $DESCRIPTOR(m_other, "an SSL binding of another application exists for this host name and port");
     static const $DESCRIPTOR(m_bind, "cannot bind the certificate");
     $DESCRIPTOR_D(wh);
     HTTP_SERVICE_CONFIG_SSL_SNI_SET set;
     HTTP_SERVICE_CONFIG_SSL_SNI_QUERY q;
     SOCKADDR_IN sa;
-    /* the query result: a structure with its strings behind it, not text */
-    unsigned char out[4096];
+    /* the query result: a structure with its strings behind it, not text.
+     * An array of 64-bit words, so that it is aligned for the structure
+     * HTTP.sys writes into it and this code then reads through a pointer
+     * of that type - a byte array promises no alignment at all */
+    ULONGLONG out[512];
     ULONG got = 0, rc;
     int ret = 0;
     if (!$VMS_STATUS_SUCCESS(dsc_to_w(&wh, host))) return 0;
@@ -806,13 +1929,41 @@ done:
     return ret;
 }
 
+/*
+* Function: sni_unbind
+*
+* Description: Removes the certificate binding for this name - but only one
+*              this program made: the binding carries the application id of
+*              whoever set it, and one with another id (IIS, another product)
+*              is left alone.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       host       dsc$descriptor *  const           IN
+*       port       unsigned          -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if host is not
+*               a valid descriptor.
+*               Changes the HTTP.sys configuration
+*               (HttpDeleteServiceConfiguration).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void sni_unbind(const struct dsc$descriptor *host, unsigned port)
 {
+    DSC_IN(host);
     $DESCRIPTOR_D(wh);
     HTTP_SERVICE_CONFIG_SSL_SNI_SET set;
     HTTP_SERVICE_CONFIG_SSL_SNI_QUERY q;
     SOCKADDR_IN sa;
-    unsigned char out[4096];
+    ULONGLONG out[512];             /* 4096 bytes, aligned for the structure read from it */
     ULONG got = 0;
     if (!$VMS_STATUS_SUCCESS(dsc_to_w(&wh, host))) return;
     mem_fill(&q, 0, sizeof q);
@@ -831,12 +1982,36 @@ static void sni_unbind(const struct dsc$descriptor *host, unsigned port)
 /* ======================================================================== */
 /* Windows Firewall                                                         */
 
-/* The firewall is a COM interface, and COM takes its strings as BSTRs:
- * allocated with SysAllocString, given back with SysFreeString - the only
- * allocator COM accepts for them, so not the runtime's (dsc.h, "Memory").
- * Each one lives in the function that made it. */
+/*
+* Function: fw_remove
+*
+* Description: The firewall is a COM interface, and COM takes its strings as
+*              BSTRs: allocated with SysAllocString, given back with
+*              SysFreeString - the only allocator COM accepts for them, so not
+*              the runtime's (dsc.h, "Memory"). Each one lives in the function
+*              that made it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       rules      INetFwRules *     -               IN/OUT
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*               Changes the firewall (INetFwRules_Remove).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void fw_remove(INetFwRules *rules, const struct dsc$descriptor *name)
 {
+    DSC_IN(name);
     BSTR b = SysAllocString(W(name));
     int i;
     /* Remove deletes one rule of that name per call */
@@ -849,11 +2024,40 @@ static void fw_remove(INetFwRules *rules, const struct dsc$descriptor *name)
     SysFreeString(b);
 }
 
-/* inbound: allow TCP port; otherwise: block all outbound traffic of
- * program (a UTF-16 descriptor) */
+/*
+* Function: fw_add
+*
+* Description: inbound: allow TCP port; otherwise: block all outbound traffic
+*              of program (a UTF-16 descriptor)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       rules      INetFwRules *     -               IN/OUT
+*       name       dsc$descriptor *  const           IN
+*       desc       dsc$descriptor *  const           IN
+*       inbound    int               -               IN
+*       port       unsigned          -               IN
+*       program    dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name, desc
+*               or program are not a valid descriptor.
+*               Changes the firewall (INetFwRules_Add).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int fw_add(INetFwRules *rules, const struct dsc$descriptor *name, const struct dsc$descriptor *desc,
                   int inbound, unsigned port, const struct dsc$descriptor *program)
 {
+    DSC_IN(name);
+    DSC_IN(desc);
+    DSC_IN_OPT(program);
     INetFwRule *r = NULL;
     BSTR bn = SysAllocString(W(name)), bd = SysAllocString(W(desc)), bg = SysAllocString(W(&w_fw_grp));
     BSTR bp = NULL, bport = NULL;
@@ -895,8 +2099,38 @@ done:
     return ok;
 }
 
+/*
+* Function: firewall
+*
+* Description: The Windows Firewall rules of the server: the existing two
+*              removed, and with add the two new ones - HTTPS in, on port, for
+*              HTTP.sys, and the LibreOffice worker (lokworker.exe next to the
+*              program) blocked from connecting anywhere. 1, or 0 with the
+*              reason in err.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       add        int               -               IN
+*       port       unsigned          -               IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
+*               valid descriptor.
+*               Through exe_path, fw_add, fw_remove: changes buf; changes the
+*               firewall.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int firewall(int add, unsigned port, struct dsc$descriptor *err)
 {
+    DSC_IN(err);
     static const DESCRIPTOR_W(w_in_desc, L"HTTPS for the Open Office Online Server (HTTP.sys)");
     static const DESCRIPTOR_W(w_out_desc, L"The LibreOffice worker must never connect anywhere");
     static const $DESCRIPTOR(k_worker, "lokworker.exe");
@@ -944,44 +2178,96 @@ done:
     return ok;
 }
 
-/* "0x" and eight hex digits: how COM errors are written and searched for */
+/*
+* Function: append_hresult
+*
+* Description: "0x" and eight hex digits: how COM errors are written and
+*              searched for
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       hr         HRESULT           -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void append_hresult(struct dsc$descriptor *out, HRESULT hr)
 {
+    DSC_IN(out);
     static const $DESCRIPTOR(k_hex, "0x");
     unsigned char b[4];
+    struct dsc$descriptor four;
     b[0] = (unsigned char) ((unsigned long) hr >> 24);
     b[1] = (unsigned char) ((unsigned long) hr >> 16);
     b[2] = (unsigned char) ((unsigned long) hr >> 8);
     b[3] = (unsigned char) hr;
     str$append(out, &k_hex);
-    dsc_append_hex(out, b, 4);
+    dsc_view(&four, b, sizeof b);
+    dsc_append_hex(out, &four);
 }
 
 /*
- * setup_fw_check() - is the worker cut off from the network right now?
- *
- * The block is a Windows Firewall rule on the worker program (firewall()
- * above), and a rule is only as good as the firewall around it:
- *   - the firewall can be switched off for the network profile in use;
- *   - Group Policy can tell a server to ignore local rules, which is what
- *     ours is;
- *   - the rule can be disabled or deleted, or the product moved.
- * In each case LibreOffice could again be made to fetch what a document
- * points to, and nothing would show it. The service asks at every start.
- *
- * Group Policy is taken into account where it can be: whether the firewall
- * is on is the policy's word if it has one (EnableFirewall below
- * HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall), otherwise the local
- * setting - INetFwPolicy2 reports the local one only. What cannot be seen
- * is a rule with the same effect that comes from Group Policy (the API
- * reads the local rule store). Where policy makes local rules ineffective
- * the answer is therefore "cannot tell" with the request to check the
- * policy, not "no".
- *
- * report: one line for the log. A log text: STR$ statuses are not checked.
- */
+* Function: setup_fw_check
+*
+* Description: setup_fw_check() - is the worker cut off from the network right
+*              now?
+*
+*              The block is a Windows Firewall rule on the worker program
+*              (firewall() above), and a rule is only as good as the firewall
+*              around it:
+*                - the firewall can be switched off for the network profile in use;
+*                - Group Policy can tell a server to ignore local rules, which is what
+*                  ours is;
+*                - the rule can be disabled or deleted, or the product moved.
+*              In each case LibreOffice could again be made to fetch what a
+*              document points to, and nothing would show it. The service asks
+*              at every start.
+*
+*              Group Policy is taken into account where it can be: whether the
+*              firewall is on is the policy's word if it has one
+*              (EnableFirewall below
+*              HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall), otherwise the
+*              local setting - INetFwPolicy2 reports the local one only. What
+*              cannot be seen is a rule with the same effect that comes from
+*              Group Policy (the API reads the local rule store). Where policy
+*              makes local rules ineffective the answer is therefore "cannot
+*              tell" with the request to check the policy, not "no".
+*
+*              report: one line for the log. A log text: STR$ statuses are not
+*              checked.
+*
+* Parameters:
+*
+*       Parameter    Datatype          const/volatile  Input/Output/Both
+*       worker_path  dsc$descriptor *  const           IN
+*       report       dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if worker_path
+*               or report are not a valid descriptor.
+*               Can give the memory of report back (it is empty then).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int setup_fw_check(const struct dsc$descriptor *worker_path, struct dsc$descriptor *report)
 {
+    DSC_IN(worker_path);
+    DSC_IN(report);
     static const $DESCRIPTOR(m_ok, "network block of the worker in effect: Windows Firewall is on for the active "
                                    "network profile and blocks all outbound traffic of ");
     static const $DESCRIPTOR(m_no, "network block of the worker NOT in effect: ");
@@ -1090,14 +2376,52 @@ done:
     return result;
 }
 
-/* HttpSetServiceConfiguration & co. need the HTTP API initialised for
- * configuration (not for serving) */
+/*
+* Function: http_cfg_begin
+*
+* Description: HttpSetServiceConfiguration & co. need the HTTP API initialised
+*              for configuration (not for serving)
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes the HTTP.sys configuration (HttpInitialize).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int http_cfg_begin(void)
 {
     HTTPAPI_VERSION v = HTTPAPI_VERSION_2;
     return HttpInitialize(v, HTTP_INITIALIZE_CONFIG, NULL) == NO_ERROR;
 }
 
+/*
+* Function: http_cfg_end
+*
+* Description: Ends the use of HTTP.sys's configuration interface
+*              (HttpTerminate).
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes the HTTP.sys configuration (HttpTerminate).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void http_cfg_end(void)
 {
     HttpTerminate(HTTP_INITIALIZE_CONFIG, NULL);
@@ -1110,25 +2434,78 @@ static void http_cfg_end(void)
 static const DESCRIPTOR_W(w_fonts_key, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts");
 static const DESCRIPTOR_W(w_subst_key, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes");
 
-/* true if the file begins with an sfnt font signature */
+/*
+* Function: font_file_ok
+*
+* Description: true if the file begins with an sfnt font signature
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       path_w     dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path_w is
+*               not a valid descriptor.
+*               Opens or creates files (CreateFileW).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int font_file_ok(const struct dsc$descriptor *path_w)
 {
+    DSC_IN(path_w);
     HANDLE h = CreateFileW(W(path_w), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
                            FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     unsigned char head[16];
+    struct dsc$descriptor first;
     DWORD got = 0;
     int ok = 0;
     if (h == INVALID_HANDLE_VALUE) return 0;
-    if (ReadFile(h, head, sizeof head, &got, NULL)) ok = font_sfnt_kind(head, got) != FONT_NONE;
+    /* what was read, as a string: the count ReadFile returned, checked
+     * against the block it was given */
+    if (ReadFile(h, head, sizeof head, &got, NULL) && got <= sizeof head &&
+        $VMS_STATUS_SUCCESS(dsc_view(&first, head, got)))
+        ok = font_sfnt_kind(&first) != FONT_NONE;
     CloseHandle(h);
     return ok;
 }
 
-/* copy every real font file from the admin's directory into the system
- * font store, register it so it survives a reboot, and load it now. Best
- * effort: a bad file is skipped, never fatal to the install. */
+/*
+* Function: install_fonts
+*
+* Description: copy every real font file from the admin's directory into the
+*              system font store, register it so it survives a reboot, and load
+*              it now. Best effort: a bad file is skipped, never fatal to the
+*              install.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       dir        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if dir is not a
+*               valid descriptor.
+*               Creates, moves or deletes files and directories (CopyFileW).
+*               Changes the registry (RegSetValueExW).
+*               Through font_file_ok, say, say2: writes files, pipes or
+*               devices; opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void install_fonts(const struct dsc$descriptor *dir)
 {
+    DSC_IN(dir);
     static const $DESCRIPTOR(k_sep, "\\");
     static const $DESCRIPTOR(k_glob, "\\*");
     static const $DESCRIPTOR(m_none, "no FontsDir configured: documents use the fonts already on the server");
@@ -1208,10 +2585,34 @@ static void install_fonts(const struct dsc$descriptor *dir)
     str$free1_dx(&destdir); str$free1_dx(&glob); str$free1_dx(&wglob);
 }
 
-/* GDI FontSubstitutes: map a named font to a substitute (add), or remove
- * the mappings we set (uninstall). aliases is "From=To; From2=To2". */
+/*
+* Function: install_font_aliases
+*
+* Description: GDI FontSubstitutes: map a named font to a substitute (add), or
+*              remove the mappings we set (uninstall). aliases is "From=To;
+*              From2=To2".
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       aliases    dsc$descriptor *  const           IN
+*       add        int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if aliases is
+*               not a valid descriptor.
+*               Changes the registry (RegDeleteValueW, RegSetValueExW).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void install_font_aliases(const struct dsc$descriptor *aliases, int add)
 {
+    DSC_IN(aliases);
     HKEY sk = NULL;
     int pos = 0;
     struct dsc$descriptor from, to;
@@ -1276,8 +2677,35 @@ static void install_font_aliases(const struct dsc$descriptor *aliases, int add)
                                        a server comes near                  */
 #define FONTS_SESSION_NAMED 5u      /* files named in the line if they could
                                        not be loaded                        */
+/*
+* Function: setup_fonts_session
+*
+* Description: Has Windows load the fonts that are installed for all users into
+*              the session of the caller - for the service, whose session has
+*              only those that were installed when Windows started. report
+*              (class D): one line for the log. Callable from the service, any
+*              number of times.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       report     dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if report is
+*               not a valid descriptor.
+*               Can give the memory of report back (it is empty then).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void setup_fonts_session(struct dsc$descriptor *report)
 {
+    DSC_IN(report);
     static const $DESCRIPTOR(k_sep, "\\");
     static const $DESCRIPTOR(k_fontsdir, "\\Fonts");
     static const $DESCRIPTOR(k_pathchars, "\\/:");
@@ -1311,7 +2739,7 @@ void setup_fonts_session(struct dsc$descriptor *report)
      * Remote Desktop Services may be given in its place. */
     if (!$VMS_STATUS_SUCCESS(dsc_get_w(&wdir, 300))) goto out;
     n = GetSystemWindowsDirectoryW(WBUF(&wdir), WCHARS(&wdir));
-    if (!n || n >= WCHARS(&wdir) || !$VMS_STATUS_SUCCESS(dsc_from_w(&dir, W(&wdir), (int) n)) ||
+    if (!n || n >= WCHARS(&wdir) || !$VMS_STATUS_SUCCESS(dsc_from_wd(&dir, &wdir, (int) n)) ||
         !$VMS_STATUS_SUCCESS(str$append(&dir, &k_fontsdir)))
         goto out;
     /* An entry is the name of a font and its file: "Arial (TrueType)" and
@@ -1332,7 +2760,7 @@ void setup_fonts_session(struct dsc$descriptor *report)
         /* a string in the registry need not end in a NUL; there is room
          * for one behind what was read */
         WBUF(&wfile)[nb / sizeof(wchar_t)] = 0;
-        if (!$VMS_STATUS_SUCCESS(dsc_from_w(&file, W(&wfile), -1)) || !file.dsc$w_length) goto next;
+        if (!$VMS_STATUS_SUCCESS(dsc_from_wd(&file, &wfile, -1)) || !file.dsc$w_length) goto next;
         /* a file that is elsewhere is listed with its path */
         own_path = str$find_first_in_set(&file, &k_pathchars) != 0;
         if (own_path ? $VMS_STATUS_SUCCESS(str$copy_dx(&path, &file))
@@ -1375,23 +2803,41 @@ out:
 }
 
 /*
- * The fonts Windows has for the user who runs this command and for nobody
- * else - said by "wopisvc selftest", after what the service found.
- *
- * They are the ones setup_fonts_session() cannot reach, and the service
- * cannot even know of: listed in that user's part of the registry, kept
- * in his profile. This command can. It runs as the administrator who
- * types it - who is, more often than not, the one who installed the
- * fonts a moment ago, sees them in every program he starts, and wonders
- * why the server draws with others. So it looks into its own
- * HKEY_CURRENT_USER and says how many there are, the first few by name,
- * and the two ways out: for all users, or as files in the server's own
- * directory of fonts (app.c, "the fonts the server keeps for its
- * documents").
- *
- * Nothing is printed where there are none - which is every run by
- * another account, the installer's included.
- */
+* Function: fonts_user_note
+*
+* Description: The fonts Windows has for the user who runs this command and for
+*              nobody else - said by "wopisvc selftest", after what the service
+*              found.
+*
+*              They are the ones setup_fonts_session() cannot reach, and the
+*              service cannot even know of: listed in that user's part of the
+*              registry, kept in his profile. This command can. It runs as the
+*              administrator who types it - who is, more often than not, the
+*              one who installed the fonts a moment ago, sees them in every
+*              program he starts, and wonders why the server draws with others.
+*              So it looks into its own HKEY_CURRENT_USER and says how many
+*              there are, the first few by name, and the two ways out: for all
+*              users, or as files in the server's own directory of fonts
+*              (app.c, "the fonts the server keeps for its documents").
+*
+*              Nothing is printed where there are none - which is every run by
+*              another account, the installer's included.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          config *  const           IN
+*
+* Side effects: Through say: writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void fonts_user_note(const config *c)
 {
     static const $DESCRIPTOR(m_lead, "fonts: ");
@@ -1425,7 +2871,7 @@ static void fonts_user_note(const config *c)
         $DESCRIPTOR_D(name);
         $DESCRIPTOR_D(clean);
         if (RegEnumValueW(k, i, WBUF(&wname), &nn, NULL, NULL, NULL, NULL) == ERROR_SUCCESS && nn &&
-            $VMS_STATUS_SUCCESS(dsc_from_w(&name, W(&wname), (int) nn)) &&
+            $VMS_STATUS_SUCCESS(dsc_from_wd(&name, &wname, (int) nn)) &&
             $VMS_STATUS_SUCCESS(log_clean(&clean, &name, 120))) {
             str$concat(&line, &line, named ? &k_next : &k_quote, &clean, DSC_END);
             named++;
@@ -1459,9 +2905,33 @@ static const $DESCRIPTOR(k_tls_keyname, "Open Office Online Server TLS ");
 #define SELFSIGNED_RENEW 30u       /* install makes a new one this many
                                       days before the end                  */
 
-/* "https://<name>", with ":<port>" for another port than 443 */
+/*
+* Function: https_url
+*
+* Description: "https://<name>", with ":<port>" for another port than 443
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       name       dsc$descriptor *  const           IN
+*       port       unsigned          -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out or name
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int https_url(struct dsc$descriptor *out, const struct dsc$descriptor *name, unsigned port)
 {
+    DSC_IN(out);
+    DSC_IN(name);
     static const $DESCRIPTOR(k_https, "https://");
     static const $DESCRIPTOR(k_colon, ":");
     unsigned int st = str$concat(out, &k_https, name, DSC_END);
@@ -1470,13 +2940,34 @@ static unsigned int https_url(struct dsc$descriptor *out, const struct dsc$descr
     return st;
 }
 
-/* Is this a name the server can work with: what the URL parser takes as
- * the host of a URL (ASCII letters, digits, '-', '_' and dots), and not
- * an address? Windows allows more in a computer name than that - other
- * letters, for one - and neither a setting nor a certificate is made
- * from such a name. */
+/*
+* Function: name_usable
+*
+* Description: Is this a name the server can work with: what the URL parser
+*              takes as the host of a URL (ASCII letters, digits, '-', '_' and
+*              dots), and not an address? Windows allows more in a computer
+*              name than that - other letters, for one - and neither a setting
+*              nor a certificate is made from such a name.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int name_usable(const struct dsc$descriptor *name)
 {
+    DSC_IN(name);
     $DESCRIPTOR_D(u);
     $DESCRIPTOR_D(why);
     url_t t;
@@ -1489,20 +2980,44 @@ static int name_usable(const struct dsc$descriptor *name)
     return ok;
 }
 
-/* One of the computer's DNS names, in lower case as the server compares
- * names; "" if Windows has none or the server cannot work with it
- * (name_usable). ComputerNameDnsFullyQualified is host name and domain
- * ("oos1.contoso.com"; the host name alone on a computer without a
- * domain), ComputerNameDnsDomain the domain ("contoso.com" or ""). */
+/*
+* Function: computer_name
+*
+* Description: One of the computer's DNS names, in lower case as the server
+*              compares names; "" if Windows has none or the server cannot work
+*              with it (name_usable). ComputerNameDnsFullyQualified is host
+*              name and domain ("oos1.contoso.com"; the host name alone on a
+*              computer without a domain), ComputerNameDnsDomain the domain
+*              ("contoso.com" or "").
+*
+* Parameters:
+*
+*       Parameter  Datatype              const/volatile  Input/Output/Both
+*       which      COMPUTER_NAME_FORMAT  -               IN
+*       out        dsc$descriptor *      -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*               Can give the memory of out back (it is empty then).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void computer_name(COMPUTER_NAME_FORMAT which, struct dsc$descriptor *out)
 {
+    DSC_IN(out);
     $DESCRIPTOR_D(w);
     DWORD n;
     size_t i;
     str$free1_dx(out);
     if (!$VMS_STATUS_SUCCESS(dsc_get_w(&w, 512))) return;
     n = WCHARS(&w);
-    if (GetComputerNameExW(which, WBUF(&w), &n) && n > 0 && $VMS_STATUS_SUCCESS(dsc_from_w(out, W(&w), -1))) {
+    if (GetComputerNameExW(which, WBUF(&w), &n) && n > 0 && $VMS_STATUS_SUCCESS(dsc_from_wd(out, &w, -1))) {
         for (i = 0; i < out->dsc$w_length; i++) {
             char c = out->dsc$a_pointer[i];
             if (c >= 'A' && c <= 'Z') out->dsc$a_pointer[i] = (char) (c - 'A' + 'a');
@@ -1512,9 +3027,32 @@ static void computer_name(COMPUTER_NAME_FORMAT which, struct dsc$descriptor *out
     str$free1_dx(&w);
 }
 
-/* YYYY-MM-DD */
+/*
+* Function: date_text
+*
+* Description: The date t as YYYY-MM-DD into out.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       t          SYSTEMTIME *      const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*               Can give the memory of out back (it is empty then).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void date_text(struct dsc$descriptor *out, const SYSTEMTIME *t)
 {
+    DSC_IN_OPT(out);
     static const $DESCRIPTOR(k_dash, "-");
     static const $DESCRIPTOR(k_zero, "0");
     str$free1_dx(out);
@@ -1527,12 +3065,36 @@ static void date_text(struct dsc$descriptor *out, const SYSTEMTIME *t)
     dsc_append_u64(out, t->wDay);
 }
 
-/* The certificate with this thumbprint in one of the computer's stores
- * (w_store_my, w_store_root), or NULL. The caller frees the context (or
- * deletes the certificate) and then closes *store. */
+/*
+* Function: cert_find
+*
+* Description: The certificate with this thumbprint in one of the computer's
+*              stores (w_store_my, w_store_root), or NULL. The caller frees the
+*              context (or deletes the certificate) and then closes *store.
+*
+* Parameters:
+*
+*       Parameter   Datatype           const/volatile  Input/Output/Both
+*       store_w     dsc$descriptor *   const           IN
+*       hash        unsigned char[20]  const           IN
+*       for_change  int                -               IN
+*       store       HCERTSTORE *       -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if store_w is
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static PCCERT_CONTEXT cert_find(const struct dsc$descriptor *store_w, const unsigned char hash[20], int for_change,
                                 HCERTSTORE *store)
 {
+    DSC_IN(store_w);
     CRYPT_HASH_BLOB blob;
     *store = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0,
                            CERT_SYSTEM_STORE_LOCAL_MACHINE | CERT_STORE_OPEN_EXISTING_FLAG |
@@ -1545,12 +3107,37 @@ static PCCERT_CONTEXT cert_find(const struct dsc$descriptor *store_w, const unsi
                                       NULL);
 }
 
-/* The last day of the certificate with this thumbprint, as text and as
- * the answer to "does it end within this many days?". Returns 1 if the
- * certificate is gone or ends that soon, 0 if it lasts longer; until
- * (may be NULL) is "" for a certificate that is gone. */
+/*
+* Function: cert_ending
+*
+* Description: The last day of the certificate with this thumbprint, as text
+*              and as the answer to "does it end within this many days?".
+*              Returns 1 if the certificate is gone or ends that soon, 0 if it
+*              lasts longer; until (may be NULL) is "" for a certificate that
+*              is gone.
+*
+* Parameters:
+*
+*       Parameter  Datatype           const/volatile  Input/Output/Both
+*       hash       unsigned char[20]  const           IN
+*       days       unsigned           -               IN
+*       until      dsc$descriptor *   -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if until is not
+*               a valid descriptor.
+*               Can give the memory of until back (it is empty then).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int cert_ending(const unsigned char hash[20], unsigned days, struct dsc$descriptor *until)
 {
+    DSC_IN_OPT(until);
     HCERTSTORE store = NULL;
     PCCERT_CONTEXT c = cert_find(&w_store_my, hash, 0, &store);
     int ending = 1;
@@ -1574,22 +3161,43 @@ static int cert_ending(const unsigned char hash[20], unsigned days, struct dsc$d
 }
 
 /*
- * Is a certificate already bound where the clients of this server arrive:
- * by name (an SNI binding for host:port, whoever made it) or by address
- * (any IP:port binding on that port - an IIS site on "All Unassigned",
- * netsh http add sslcert ipport=...)?
- *
- * Setup makes a certificate of its own only where the answer is no. A
- * binding that exists was made by somebody for a reason. One for this
- * very name is the administrator's certificate for this server, bound by
- * hand. Behind one by address there may be a certificate that serves this
- * name already - for this server and for whatever else runs on the port;
- * HTTP.sys prefers a binding by name to one for all addresses, so a
- * self-signed certificate bound by name would take that certificate's
- * place for every program on the port.
- */
+* Function: tls_bound
+*
+* Description: Is a certificate already bound where the clients of this server
+*              arrive: by name (an SNI binding for host:port, whoever made it)
+*              or by address (any IP:port binding on that port - an IIS site on
+*              "All Unassigned", netsh http add sslcert ipport=...)?
+*
+*              Setup makes a certificate of its own only where the answer is
+*              no. A binding that exists was made by somebody for a reason. One
+*              for this very name is the administrator's certificate for this
+*              server, bound by hand. Behind one by address there may be a
+*              certificate that serves this name already - for this server and
+*              for whatever else runs on the port; HTTP.sys prefers a binding
+*              by name to one for all addresses, so a self-signed certificate
+*              bound by name would take that certificate's place for every
+*              program on the port.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       host       dsc$descriptor *  const           IN
+*       port       unsigned          -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if host is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int tls_bound(const struct dsc$descriptor *host, unsigned port)
 {
+    DSC_IN(host);
     $DESCRIPTOR_D(wh);
     HTTP_SERVICE_CONFIG_SSL_SNI_QUERY sq;
     HTTP_SERVICE_CONFIG_SSL_QUERY q;
@@ -1633,21 +3241,42 @@ static int tls_bound(const struct dsc$descriptor *host, unsigned port)
 }
 
 /*
- * Puts a certificate of setup's making among this computer's trusted roots
- * (Local Computer \ Trusted Root Certification Authorities). A self-signed
- * certificate has no issuer that could vouch for it: a program accepts it
- * only where it has been told to trust this very certificate, and without
- * that every connection to the server ends in a certificate error. Setup
- * tells the computer it runs on - browsers and programs here that ask
- * Windows -; the other computers have to be told by the administrator.
- *
- * Only the certificate goes there, from its encoding: not the link to its
- * key, which belongs to the copy in LocalMachine\My alone. What keeps the
- * entry harmless is what the certificate says about itself
- * (selfsigned_make): it is no certification authority and identifies a
- * server, nothing else - trusted here, its key vouches for the names in
- * it and for nothing more.
- */
+* Function: selfsigned_trust
+*
+* Description: Puts a certificate of setup's making among this computer's
+*              trusted roots (Local Computer \ Trusted Root Certification
+*              Authorities). A self-signed certificate has no issuer that could
+*              vouch for it: a program accepts it only where it has been told
+*              to trust this very certificate, and without that every
+*              connection to the server ends in a certificate error. Setup
+*              tells the computer it runs on - browsers and programs here that
+*              ask Windows -; the other computers have to be told by the
+*              administrator.
+*
+*              Only the certificate goes there, from its encoding: not the link
+*              to its key, which belongs to the copy in LocalMachine\My alone.
+*              What keeps the entry harmless is what the certificate says about
+*              itself (selfsigned_make): it is no certification authority and
+*              identifies a server, nothing else - trusted here, its key
+*              vouches for the names in it and for nothing more.
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       cert       PCCERT_CONTEXT  -               IN
+*
+* Side effects: Changes certificate stores or keys
+*               (CertAddEncodedCertificateToStore,
+*               CertSetCertificateContextProperty).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int selfsigned_trust(PCCERT_CONTEXT cert)
 {
     HCERTSTORE root = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, CERT_SYSTEM_STORE_LOCAL_MACHINE,
@@ -1669,9 +3298,31 @@ static int selfsigned_trust(PCCERT_CONTEXT cert)
     return ok;
 }
 
-/* Takes it out again. marked: only an entry that carries the friendly name
- * setup gives its certificates - for the case that the certificate in
- * LocalMachine\My is gone and can no longer say whose it was. */
+/*
+* Function: selfsigned_untrust
+*
+* Description: Takes it out again. marked: only an entry that carries the
+*              friendly name setup gives its certificates - for the case that
+*              the certificate in LocalMachine\My is gone and can no longer say
+*              whose it was.
+*
+* Parameters:
+*
+*       Parameter  Datatype           const/volatile  Input/Output/Both
+*       hash       unsigned char[20]  const           IN
+*       marked     int                -               IN
+*
+* Side effects: Changes certificate stores or keys
+*               (CertDeleteCertificateFromStore).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void selfsigned_untrust(const unsigned char hash[20], int marked)
 {
     HCERTSTORE root = NULL;
@@ -1679,8 +3330,13 @@ static void selfsigned_untrust(const unsigned char hash[20], int marked)
     if (c) {
         wchar_t name[64];
         DWORD sz = sizeof name;
+        struct dsc$descriptor got;
+        /* the property's bytes as a string, compared with the constant:
+         * STR$COMPARE_EQL is "same length and same bytes" (sz is at most
+         * sizeof name, so the view cannot fail) */
         if (!marked || (CertGetCertificateContextProperty(c, CERT_FRIENDLY_NAME_PROP_ID, name, &sz) &&
-                        sz == w_tls_friendly.dsc$w_length && mem_eq(name, w_tls_friendly.dsc$a_pointer, sz)))
+                        $VMS_STATUS_SUCCESS(dsc_view(&got, name, sz)) &&
+                        str$compare_eql(&got, &w_tls_friendly) == 0))
             CertDeleteCertificateFromStore(c);   /* frees the context, too */
         else
             CertFreeCertificateContext(c);
@@ -1722,19 +3378,42 @@ static void selfsigned_untrust(const unsigned char hash[20], int marked)
  * what failed, and hash is as it was: the caller's old certificate stays
  * the one in charge.
  */
-/* One extension of the certificate in its DER form, into memory of the
- * runtime (zalloc, zone 0; the caller zfree's *out): asked for its length
- * first, then written into a buffer of that length.
- *
- * CryptEncodeObjectEx can also allocate the buffer itself
- * (CRYPT_ENCODE_ALLOC_FLAG), with LocalAlloc, to be given back with
- * LocalFree - which is how this was written first. Memory the program
- * keeps comes from vmsrt's zones (dsc.h, "Memory"), so an encoding that
- * the program holds on to until the certificate is made is one of those
- * buffers too: one allocator, one way to give memory back, and the zone's
- * own checks over it. Two calls instead of one cost nothing here; the
- * setup makes one certificate. 1 on success; on failure GetLastError has
- * the reason, and *out is NULL. */
+/*
+* Function: encode_ext
+*
+* Description: One extension of the certificate in its DER form, into memory of
+*              the runtime (zalloc, zone 0; the caller zfree's *out): asked for
+*              its length first, then written into a buffer of that length.
+*
+*              CryptEncodeObjectEx can also allocate the buffer itself
+*              (CRYPT_ENCODE_ALLOC_FLAG), with LocalAlloc, to be given back
+*              with LocalFree - which is how this was written first. Memory the
+*              program keeps comes from vmsrt's zones (dsc.h, "Memory"), so an
+*              encoding that the program holds on to until the certificate is
+*              made is one of those buffers too: one allocator, one way to give
+*              memory back, and the zone's own checks over it. Two calls
+*              instead of one cost nothing here; the setup makes one
+*              certificate. 1 on success; on failure GetLastError has the
+*              reason, and *out is NULL.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       type       LPCSTR    -               IN
+*       info       void *    const           IN
+*       out        BYTE **   -               OUT
+*       len        DWORD *   -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int encode_ext(LPCSTR type, const void *info, BYTE **out, DWORD *len)
 {
     *out = NULL;
@@ -1755,10 +3434,52 @@ static int encode_ext(LPCSTR type, const void *info, BYTE **out, DWORD *len)
     return 1;
 }
 
+/*
+* Function: selfsigned_make
+*
+* Description: Makes a self-signed certificate for the names (nnames of them,
+*              at most MAXNAMES): a new 4096-bit RSA key of its own in the
+*              machine's key storage, not exportable, readable by the service
+*              (service_sid); the certificate with the names as subject and DNS
+*              names, for server authentication, signed with that key and added
+*              to the computer's store, and trusted where that can be done
+*              (*trusted). Its SHA-1 hash into hash, its expiry into until. 1,
+*              or 0 with the reason in err - the key is deleted again then.
+*
+* Parameters:
+*
+*       Parameter    Datatype                 const/volatile  Input/Output/Both
+*       names        dsc$descriptor *const *  const           IN
+*       nnames       int                      -               IN
+*       service_sid  dsc$descriptor *         const           IN
+*       hash         unsigned char[20]        -               OUT
+*       trusted      int *                    -               OUT
+*       until        dsc$descriptor *         -               IN/OUT
+*       err          dsc$descriptor *         -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if service_sid,
+*               until or err are not a valid descriptor.
+*               Changes certificate stores or keys
+*               (CertAddCertificateContextToStore,
+*               CertDeleteCertificateFromStore,
+*               CertSetCertificateContextProperty, NCryptCreatePersistedKey,
+*               NCryptDeleteKey, NCryptFinalizeKey, NCryptSetProperty).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int selfsigned_make(const struct dsc$descriptor *const *names, int nnames,
                            const struct dsc$descriptor *service_sid, unsigned char hash[20], int *trusted,
                            struct dsc$descriptor *until, struct dsc$descriptor *err)
 {
+    DSC_IN(service_sid);
+    DSC_IN(until);
+    DSC_IN(err);
     static const $DESCRIPTOR(m_prov, "cannot open the key storage provider");
     static const $DESCRIPTOR(m_key, "cannot create the key of the certificate");
     static const $DESCRIPTOR(m_enc, "cannot encode the certificate");
@@ -1793,6 +3514,7 @@ static int selfsigned_make(const struct dsc$descriptor *const *names, int nnames
     CRYPT_DATA_BLOB friendly;
     SYSTEMTIME from, to;
     FILETIME ft;
+    struct dsc$descriptor ft_bytes;   /* its eight bytes, for the key's name */
     ULARGE_INTEGER t;
     PCCERT_CONTEXT cert = NULL, stored = NULL;
     HCERTSTORE store = NULL;
@@ -1813,7 +3535,8 @@ static int selfsigned_make(const struct dsc$descriptor *const *names, int nnames
      * seconds. */
     GetSystemTimeAsFileTime(&ft);
     if (!$VMS_STATUS_SUCCESS(str$copy_dx(&keyname, &k_tls_keyname)) ||
-        !$VMS_STATUS_SUCCESS(dsc_append_hex(&keyname, (const unsigned char *) &ft, sizeof ft)) ||
+        !$VMS_STATUS_SUCCESS(dsc_view(&ft_bytes, &ft, sizeof ft)) ||
+        !$VMS_STATUS_SUCCESS(dsc_append_hex(&keyname, &ft_bytes)) ||
         !$VMS_STATUS_SUCCESS(dsc_to_w(&wkeyname, &keyname))) {
         str$copy_dx(err, &m_key);
         goto done;
@@ -1959,21 +3682,40 @@ done:
 }
 
 /*
- * What is the certificate with this thumbprint to setup: 1 one of its own
- * making, 0 somebody else's, -1 not there.
- *
- * Its own are known by their key - a key of the key storage provider
- * whose name starts the way selfsigned_make names keys. That is a
- * property of the certificate itself: whatever the registry says, and
- * however it came to say it, a certificate of the administrator is never
- * taken for one of setup's.
- *
- * With del, a certificate of setup's own is removed: from LocalMachine\My
- * with its key, and from the trusted roots. If it is gone from
- * LocalMachine\My already, an entry setup marked as its own still leaves
- * the trusted roots - nothing should be trusted here for a server that no
- * longer uses it.
- */
+* Function: selfsigned_own
+*
+* Description: What is the certificate with this thumbprint to setup: 1 one of
+*              its own making, 0 somebody else's, -1 not there.
+*
+*              Its own are known by their key - a key of the key storage
+*              provider whose name starts the way selfsigned_make names keys.
+*              That is a property of the certificate itself: whatever the
+*              registry says, and however it came to say it, a certificate of
+*              the administrator is never taken for one of setup's.
+*
+*              With del, a certificate of setup's own is removed: from
+*              LocalMachine\My with its key, and from the trusted roots. If it
+*              is gone from LocalMachine\My already, an entry setup marked as
+*              its own still leaves the trusted roots - nothing should be
+*              trusted here for a server that no longer uses it.
+*
+* Parameters:
+*
+*       Parameter  Datatype           const/volatile  Input/Output/Both
+*       hash       unsigned char[20]  const           IN
+*       del        int                -               IN
+*
+* Side effects: Changes certificate stores or keys
+*               (CertDeleteCertificateFromStore, NCryptDeleteKey).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int selfsigned_own(const unsigned char hash[20], int del)
 {
     HCERTSTORE store = NULL;
@@ -2014,8 +3756,28 @@ static int selfsigned_own(const unsigned char hash[20], int del)
     return own;
 }
 
-/* A repair: the entry among the trusted roots for a certificate of setup's
- * own that is in use, should it have been removed. */
+/*
+* Function: selfsigned_retrust
+*
+* Description: A repair: the entry among the trusted roots for a certificate of
+*              setup's own that is in use, should it have been removed.
+*
+* Parameters:
+*
+*       Parameter  Datatype           const/volatile  Input/Output/Both
+*       hash       unsigned char[20]  const           IN
+*
+* Side effects: Through selfsigned_own, selfsigned_trust: changes certificate
+*               stores or keys.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void selfsigned_retrust(const unsigned char hash[20])
 {
     HCERTSTORE store = NULL;
@@ -2029,6 +3791,40 @@ static void selfsigned_retrust(const unsigned char hash[20])
     if (store) CertCloseStore(store, 0);
 }
 
+/*
+* Function: setup_install
+*
+* Description: "wopisvc install --key=value ...": stores the options in the
+*              registry configuration, then installs the service, the data
+*              directory (and log directory) with their permissions, the fonts
+*              and font aliases, the Event Log source, the URL reservations,
+*              the firewall rule, the certificate (the configured one, or a
+*              self-signed one it makes) with its SNI bindings, and the proof
+*              keys; each step is written to the install log. 0 on success,
+*              else an exit code for the installer.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       argc       int         -               IN
+*       argv       wchar_t **  -               IN/OUT
+*
+* Side effects: Through bool_opt, dflt_dw, eventlog_source, firewall,
+*               http_cfg_begin, http_cfg_end and 24 more: changes buf and
+*               g_ilog; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; changes
+*               the registry; changes services or the service status; changes
+*               the HTTP.sys configuration; changes certificate stores or keys;
+*               changes security settings of objects; changes the firewall.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int setup_install(int argc, wchar_t **argv)
 {
     /* install.log names the build that did the work. During an upgrade the
@@ -2058,6 +3854,17 @@ int setup_install(int argc, wchar_t **argv)
                                       "stays protected by its access control list and the worker's restricted "
                                       "token)");
     static const $DESCRIPTOR(m_inturl, "invalid --internal-url (https://name[:port]): ");
+    static const $DESCRIPTOR(m_logdir, "invalid --log-dir (a folder for the logs alone, below a drive or a share, "
+                                       "e.g. D:\\Logs\\OOS - not the drive or the share itself, and written in "
+                                       "full): ");
+    static const $DESCRIPTOR(m_logdir_reg, "WARNING: LogDirectory is not a folder below a drive or a share, so "
+                                           "setup changes nothing about it - not its access rights either. Set "
+                                           "it to a folder for the logs alone (wopisvc install --log-dir=...): ");
+    static const $DESCRIPTOR(w_data, "the data directory");
+    static const $DESCRIPTOR(w_logs, "the log directory");
+    static const $DESCRIPTOR(m_logacl, "  WARNING: the log directory keeps the access rights it has - the log "
+                                       "names documents, hosts and addresses: give access to it to SYSTEM, "
+                                       "Administrators and the service account only");
     static const $DESCRIPTOR(m_dflt_url, "ExternalUrl was not given: set to this computer's name, ");
     static const $DESCRIPTOR(m_dflt_hosts, "AllowedHosts was not given: set to ");
     static const $DESCRIPTOR(m_dflt_hosts2, " - WOPI hosts with that name or in that domain may use this server");
@@ -2110,6 +3917,18 @@ int setup_install(int argc, wchar_t **argv)
     url_init(&eu);
     url_init(&iu);
     if (!parse_opts(argc, argv, &o)) goto done;
+    /* The log directory is checked here, before anything is written: setup
+     * is going to replace the access control list of that folder (step 3),
+     * and a drive root or a relative path must not get that far - nor into
+     * the registry, where the next installation would find it
+     * (policy_log_dir says what is refused, and why). It is stored without
+     * the separator at its end that a folder dialog leaves ("D:\Logs\"):
+     * the service removes it when it reads the value (wincfg.c), and setup
+     * reads the value back below. */
+    if (o.log_dir.dsc$w_length) {
+        if (!policy_log_dir(&o.log_dir)) { say2(&m_logdir, &o.log_dir); goto done; }
+        strip_slash(&o.log_dir);
+    }
 
     /* 1. configuration: given values win, otherwise what is there stays */
     k = open_cfg(1);
@@ -2160,6 +3979,39 @@ int setup_install(int argc, wchar_t **argv)
     if (o.fonts.dsc$w_length) set_str(k, &rv_fonts_dir, &o.fonts);
     if (o.font_aliases.dsc$w_length) set_str(k, &rv_font_aliases, &o.font_aliases);
     if (o.cluster.dsc$w_length) set_str(k, &rv_cluster_dir, &o.cluster);
+    /* the rest of the settings the installer can set (0.30.670): dirs and
+     * lists as strings, counts and limits as numbers, sandbox switches as
+     * 0/1 - each written only when given (num_opt/bool_opt), so a default
+     * left in a dialog field does not overwrite what an upgrade found. A
+     * bad number or flag stops the install with a named message rather
+     * than writing a wrong value the service would then clamp silently. */
+    if (o.lo_dir.dsc$w_length) set_str(k, &rv_lo_dir, &o.lo_dir);
+    if (o.lo_book_dir.dsc$w_length) set_str(k, &rv_lo_book_dir, &o.lo_book_dir);
+    if (o.start_urls.dsc$w_length) set_str(k, &rv_start_urls, &o.start_urls);
+    if (o.cert_host.dsc$w_length) set_str(k, &rv_cert_host, &o.cert_host);
+    if (o.log_dir.dsc$w_length) set_str(k, &rv_log_dir, &o.log_dir);
+    {
+        static const $DESCRIPTOR(l_reading, "reading-view-documents");
+        static const $DESCRIPTOR(l_maxfile, "max-file-mb");
+        static const $DESCRIPTOR(l_maxsess, "max-sessions");
+        static const $DESCRIPTOR(l_editmem, "edit-worker-memory-mb");
+        static const $DESCRIPTOR(l_edittmo, "edit-timeout-sec");
+        static const $DESCRIPTOR(l_lowil, "sandbox-low-integrity");
+        static const $DESCRIPTOR(l_mitig, "sandbox-mitigations");
+        static const $DESCRIPTOR(l_sids, "sandbox-restricted-sids");
+        static const $DESCRIPTOR(l_onenote, "onenote");
+        static const $DESCRIPTOR(l_logkeep, "log-retention-days");
+        if (!num_opt(k, &rv_reading, &o.reading, 256, &l_reading, &why) ||
+            !num_opt(k, &rv_max_file_mb, &o.max_file_mb, 1000000, &l_maxfile, &why) ||
+            !num_opt(k, &rv_max_sessions, &o.max_sessions, 1000000, &l_maxsess, &why) ||
+            !num_opt(k, &rv_edit_mem, &o.edit_mem, 1000000, &l_editmem, &why) ||
+            !num_opt(k, &rv_edit_timeout, &o.edit_timeout, 1000000, &l_edittmo, &why) ||
+            !num_opt(k, &rv_log_keep_days, &o.log_keep, 3650, &l_logkeep, &why) ||
+            !bool_opt(k, &rv_lowil, &o.lowil, &l_lowil, &why) ||
+            !bool_opt(k, &rv_mitigations, &o.mitigations, &l_mitig, &why) ||
+            !bool_opt(k, &rv_sids, &o.sids, &l_sids, &why) ||
+            !bool_opt(k, &rv_onenote, &o.onenote, &l_onenote, &why)) { say(&why); goto done; }
+    }
     dflt_dw(k, &rv_port, 443);
     dflt_dw(k, &rv_max_file_mb, 100);
     dflt_dw(k, &rv_conv_timeout, 120);
@@ -2169,6 +4021,8 @@ int setup_install(int argc, wchar_t **argv)
     dflt_dw(k, &rv_idle_min, 30);
     dflt_dw(k, &rv_worker_mem, 2048);
     dflt_dw(k, &rv_edit_mem, 2048);
+    /* a month of rotated logs by default; 0 would mean keep forever */
+    dflt_dw(k, &rv_log_keep_days, 30);
     /* written so that it can be found and changed: the reading view of
      * texts, 0 for the PDF view of earlier versions (README) */
     dflt_dw(k, &rv_reading, 16);
@@ -2176,6 +4030,13 @@ int setup_install(int argc, wchar_t **argv)
     dflt_dw(k, &rv_mitigations, 1);
     dflt_dw(k, &rv_sids, 1);
     dflt_dw(k, &rv_viewer_http, 0);
+    /* OneNote in discovery: off unless asked for (--onenote=1). The server
+     * shows notebooks read-only only (app.c, the OneNote view), and a host
+     * that reads OneNote in discovery sends its notebook links here from
+     * then on - so it is a decision for the administrator, not a default
+     * (discovery.c, onenote_app). Written with its default like the reading
+     * view above, so that the switch can be found in the registry. */
+    dflt_dw(k, &rv_onenote, 0);
     reg_get_str(k, &rv_external_url, &ext);
     reg_get_str(k, &rv_allowed_hosts, &hosts);
     port = get_dw(k, &rv_port, 443);
@@ -2241,11 +4102,47 @@ int setup_install(int argc, wchar_t **argv)
     if (!service_sid(&sid)) { say(&m_sid); goto done; }
 
     /* 3. data directory */
-    if (!data_dir(&dir) || !plat_mkdir(&dir) || !protect_dir(&dir, &sid, &err)) { say(&err); goto done; }
+    if (!data_dir(&dir) || !plat_mkdir(&dir) || !protect_dir(&dir, &sid, &w_data, &err)) { say(&err); goto done; }
     if ($VMS_STATUS_SUCCESS(str$concat(&sub, &dir, &k_jobs, DSC_END))) plat_mkdir(&sub);
-    if ($VMS_STATUS_SUCCESS(str$concat(&sub, &dir, &k_logs, DSC_END))) {
-        plat_mkdir(&sub);
-        if (!label_logs(&sub)) say(&m_label);             /* reported, not fatal */
+    /* logs: a configured LogDirectory (often off the system drive - C: is a
+     * poor place for logs that grow a file a day) or <data>\logs. The folder
+     * is made, compressed where the volume allows it (make_compressed_dir),
+     * and labelled so that the low-integrity worker can neither read nor
+     * write it (label_logs). A custom folder is not under the protected data
+     * directory, so it is given the same restrictive DACL of its own - the
+     * logs name documents, user hosts and addresses.
+     *
+     * The order matters: the folder is made FIRST. protect_dir and
+     * label_logs set the security of a directory that exists; called before
+     * it does, they fail, and a new custom folder would be left with what it
+     * inherits from the drive (on a data drive that usually means: readable
+     * by every user).
+     *
+     * The value is read back from the registry, so that an upgrade without
+     * --log-dir treats the folder of the installation before it the same
+     * way. That value may also have been written by hand, or by a build
+     * that did not check it yet: it is checked again, and a path that is no
+     * folder of its own is left entirely alone - replacing the access
+     * control list of a drive root would lock everybody else out of the
+     * drive. (The service goes on trying to write its log where the value
+     * says; that much was the administrator's decision.) */
+    {
+        $DESCRIPTOR_D(logs);
+        int custom = reg_get_str(k, &rv_log_dir, &logs) && logs.dsc$w_length;
+        /* as the service reads it (wincfg.c): without a separator at the end */
+        if (custom) strip_slash(&logs);
+        if (!custom) { str$free1_dx(&logs); str$concat(&logs, &dir, &k_logs, DSC_END); }
+        if (custom && !policy_log_dir(&logs)) {
+            say2(&m_logdir_reg, &logs);
+        } else if (logs.dsc$w_length) {
+            make_compressed_dir(&logs);
+            /* both reported, not fatal: the server runs, and install.log
+             * says what is left to do by hand */
+            if (custom && !protect_dir(&logs, &sid, &w_logs, &err)) { say(&err); say(&m_logacl); }
+            str$free1_dx(&err);
+            if (!label_logs(&logs)) say(&m_label);
+        }
+        str$free1_dx(&logs);
     }
     say2(&m_data, &dir);
 
@@ -2338,7 +4235,12 @@ int setup_install(int argc, wchar_t **argv)
             if (nn && selfsigned_make(names, nn, &sid, hash, &trusted, &until, &err)) {
                 have_cert = 1;
                 made = 1;
-                dsc_append_hex(&thumb, hash, 20);
+                {
+                    /* the certificate's hash as a string of its 20 bytes */
+                    struct dsc$descriptor hash_d;
+                    dsc_view(&hash_d, hash, sizeof hash);
+                    dsc_append_hex(&thumb, &hash_d);
+                }
                 set_str(k, &rv_cert_thumbprint, &thumb);
                 set_str(k, &rv_cert_self, &thumb);
                 str$copy_dx(&line, head);
@@ -2416,6 +4318,38 @@ done:
     return rc;
 }
 
+/*
+* Function: setup_uninstall
+*
+* Description: "wopisvc uninstall [--purge]": stops the service and removes its
+*              font aliases, URL reservations, SNI bindings, firewall rule,
+*              Event Log source and the service itself. With purge also the
+*              proof keys, its own self-signed certificate, the registry
+*              configuration and the data directory; without, its self-signed
+*              certificate is no longer trusted but kept. Always 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       purge      int       -               IN
+*
+* Side effects: Changes the registry (RegDeleteKeyExW).
+*               Through delete_service, eventlog_source, firewall,
+*               http_cfg_begin, http_cfg_end, ilog_close and 12 more: changes
+*               buf, g_ilog and w_nul; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               changes services or the service status; changes the HTTP.sys
+*               configuration; changes certificate stores or keys; changes the
+*               firewall.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int setup_uninstall(int purge)
 {
     static const $DESCRIPTOR(m_head, "== wopisvc uninstall, " WOPI_PRODUCT_NAME " " WOPI_VERSION_FULL);
@@ -2505,10 +4439,31 @@ int setup_uninstall(int purge)
     return 0;
 }
 
-/* MSI commit action: (re)start the service, so that new binaries and
- * settings take effect. Never fails the installation - the files are in
- * place; if the service cannot start (e.g. no ExternalUrl yet) the Event
- * Log says why. */
+/*
+* Function: setup_start
+*
+* Description: MSI commit action: (re)start the service, so that new binaries
+*              and settings take effect. Never fails the installation - the
+*              files are in place; if the service cannot start (e.g. no
+*              ExternalUrl yet) the Event Log says why.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes services or the service status (StartServiceW).
+*               Through ilog_close, ilog_open, say, stop_service: changes
+*               g_ilog; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int setup_start(void)
 {
     static const $DESCRIPTOR(m_started, "service started");
@@ -2526,6 +4481,30 @@ int setup_start(void)
     return 0;
 }
 
+/*
+* Function: setup_rotate
+*
+* Description: "wopisvc rotate-proof-keys": a new proof key replaces the old
+*              one and becomes the current one (the former current one is the
+*              old one now), and the running service is told to load the keys
+*              again. 0 on success, else 1 with the reason on the console.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes services or the service status (ControlService).
+*               Through out_dsc, proofkeys_rotate: writes files, pipes or
+*               devices; changes certificate stores or keys.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int setup_rotate(void)
 {
     static const $DESCRIPTOR(m_none, "service not installed\r\n");
@@ -2563,22 +4542,64 @@ int setup_rotate(void)
     return rc;
 }
 
-/* the time a file was last written, 0 if it does not exist */
+/*
+* Function: file_written
+*
+* Description: the time a file was last written, 0 if it does not exist
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       path_w     dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path_w is
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static uint64_t file_written(const struct dsc$descriptor *path_w)
 {
+    DSC_IN(path_w);
     WIN32_FILE_ATTRIBUTE_DATA a;
     if (!GetFileAttributesExW(W(path_w), GetFileExInfoStandard, &a)) return 0;
     return ((uint64_t) a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
 }
 
 /*
- * wopisvc selftest - asks the running service to test itself and prints
- * what it found (see service.c for why the service has to do it).
- *
- * The service writes the result to <data>\logs\selftest.txt; this command
- * notes when that file was last written, sends the control code and waits
- * until the file is newer. Exit code 0 only if the result says "passed".
- */
+* Function: setup_selftest
+*
+* Description: wopisvc selftest - asks the running service to test itself and
+*              prints what it found (see service.c for why the service has to
+*              do it).
+*
+*              The service writes the result to <data>\logs\selftest.txt; this
+*              command notes when that file was last written, sends the control
+*              code and waits until the file is newer. Exit code 0 only if the
+*              result says "passed".
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Opens or creates files (CreateFileW).
+*               Changes services or the service status (ControlService).
+*               Through config_finish, fonts_user_note, out_dsc: changes
+*               g_log_keep and g_log_level; writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int setup_selftest(void)
 {
     static const $DESCRIPTOR(m_config, "configuration not valid: ");
@@ -2674,10 +4695,31 @@ done:
     return rc;
 }
 
-/* status: the certificate install bound - which one, until when, and
- * whether it is one of setup's own making. That one is the only part of
- * this server that ends by itself, and its thumbprint is what an
- * administrator needs to hand it to the other computers. */
+/*
+* Function: status_cert
+*
+* Description: status: the certificate install bound - which one, until when,
+*              and whether it is one of setup's own making. That one is the
+*              only part of this server that ends by itself, and its thumbprint
+*              is what an administrator needs to hand it to the other
+*              computers.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Through open_cfg, out_dsc, selfsigned_own: writes files, pipes
+*               or devices; changes the registry; changes certificate stores or
+*               keys.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void status_cert(void)
 {
     static const $DESCRIPTOR(m_cert, "  certificate:   ");
@@ -2692,7 +4734,11 @@ static void status_cert(void)
     unsigned char hash[20];
     out_dsc(&m_cert);
     if (k && reg_get_str(k, &rv_cert_thumbprint, &t) && t.dsc$w_length && thumbprint(&t, hash)) {
-        dsc_append_hex(&hex, hash, 20);
+        {
+            struct dsc$descriptor hash_d;
+            dsc_view(&hash_d, hash, sizeof hash);
+            dsc_append_hex(&hex, &hash_d);
+        }
         out_dsc(&hex);
         cert_ending(hash, 0, &until);
         if (until.dsc$w_length) {
@@ -2710,6 +4756,30 @@ static void status_cert(void)
     str$free1_dx(&t); str$free1_dx(&hex); str$free1_dx(&until);
 }
 
+/*
+* Function: setup_status
+*
+* Description: "wopisvc status": writes to the console whether the service is
+*              installed and running, the configuration (URLs, hosts, viewers,
+*              LibreOffice, data directory) or why it is not valid, and the
+*              certificate. Always 0.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Through config_finish, out_dsc, status_cert: changes g_log_keep
+*               and g_log_level; writes files, pipes or devices; changes the
+*               registry; changes certificate stores or keys.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int setup_status(void)
 {
     static const $DESCRIPTOR(m_program, "program: " WOPI_PRODUCT_NAME " " WOPI_VERSION_FULL "\r\n");

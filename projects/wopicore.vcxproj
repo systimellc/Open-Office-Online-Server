@@ -50,6 +50,7 @@
     <ClCompile Include="..\src\common\text.c" />
     <ClCompile Include="..\src\common\tile.c" />
     <ClCompile Include="..\src\common\url.c" />
+    <ClCompile Include="..\src\common\uitext.c" />
     <ClCompile Include="..\src\common\viewer.c" />
     <ClCompile Include="..\src\common\wopi.c" />
     <ClCompile Include="..\src\common\wframe.c" />
@@ -72,6 +73,8 @@
     <ClInclude Include="..\src\common\text.h" />
     <ClInclude Include="..\src\common\tile.h" />
     <ClInclude Include="..\src\common\url.h" />
+    <ClInclude Include="..\src\common\uitext.h" />
+    <ClInclude Include="..\src\common\uitext_gen.h" />
     <ClInclude Include="..\src\common\viewer.h" />
     <ClInclude Include="..\src\common\web_assets.h" />
     <ClInclude Include="..\src\common\version.h" />

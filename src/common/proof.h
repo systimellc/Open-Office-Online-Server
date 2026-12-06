@@ -49,11 +49,11 @@ int proof_sign(const struct dsc$descriptor *token, const struct dsc$descriptor *
 /* discovery attributes for one key: value (a CSP PUBLICKEYBLOB, the form
  * older hosts read), modulus and exponent (base64 of the big-endian
  * numbers, the form newer hosts read) */
-int proof_key_attrs(int old, unsigned int zone, struct dsc$descriptor *value, struct dsc$descriptor *modulus,
+int proof_key_attrs(int old, struct dsc$descriptor *value, struct dsc$descriptor *modulus,
                     struct dsc$descriptor *exponent);
 
-/* the CSP PUBLICKEYBLOB for a modulus/exponent pair, base64 encoded       */
-int proof_csp_blob(struct dsc$descriptor *out, const unsigned char *mod, size_t modlen,
-                   const unsigned char *exp, size_t explen);
+/* the CSP PUBLICKEYBLOB for a modulus/exponent pair (big-endian bytes, as
+ * plat_proof_public gives them), base64 encoded                           */
+int proof_csp_blob(struct dsc$descriptor *out, const struct dsc$descriptor *mod, const struct dsc$descriptor *exp);
 
 #endif

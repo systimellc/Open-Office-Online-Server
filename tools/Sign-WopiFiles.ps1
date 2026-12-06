@@ -21,11 +21,16 @@
 #
 # Called by the build itself, so that nothing unsigned leaves it:
 #
-#   projects\common.props             target WopiSign: wopisvc.exe and
-#                                     lokworker.exe, each when its project
-#                                     has been built
-#   installer\WopiServerSetup.vdproj  PostBuildEvent: the package - which by
-#                                     then contains the signed programs
+#   projects\common.props             target WopiSign: wopisvc.exe,
+#                                     lokworker.exe and every language DLL
+#                                     (lang\<tag>\wopiui.dll), each when
+#                                     its project has been built
+#   installer\wix\WopiServerSetupWix.wixproj
+#                                     target CopyMsiToWrapper: the package -
+#                                     which by then contains the signed
+#                                     programs - before the wizard embeds it
+#   installer\wrapper\wopisetup.vcxproj
+#                                     target WopiSign: the wizard
 #   azure-pipelines.yml               -Verify on what a run publishes, and
 #                                     on the programs inside the package
 #
@@ -37,8 +42,8 @@
 #                   programs inside it are checked as well
 #
 # What is signed with, and what can be set from outside. The settings are
-# environment variables because those reach the C projects, the setup
-# project and the pipeline alike; a setup project has no build properties.
+# environment variables because those reach the C projects, the WiX
+# project and the pipeline alike.
 #
 #   the certificate   $DefaultThumbprint below: the SHA-1 hash (thumbprint)
 #                     of the code-signing certificate. A renewed certificate
@@ -97,6 +102,17 @@ function Write-Line([string]$Text) {
     Write-Host ('Sign-WopiFiles: ' + $Text)
 }
 
+# The name of a file in the report: its own name, and for a language DLL
+# its folder too - the 42 of them are all wopiui.dll, the folder (de-DE,
+# fr-FR, ...) is what tells them apart (lang\<tag>\wopiui.dll).
+function Get-ShownName([string]$File) {
+    $leaf = Split-Path -Leaf $File
+    if ($leaf -eq 'wopiui.dll') {
+        return ('lang\' + (Split-Path -Leaf (Split-Path -Parent $File)) + '\' + $leaf)
+    }
+    return $leaf
+}
+
 # $Kind is 'error' or 'warning'. The first line has MSBuild's canonical
 # form, so Visual Studio lists it under Errors or Warnings instead of
 # showing only "exited with code 1"; the second puts it into the summary of
@@ -107,8 +123,8 @@ function Write-Problem([string]$Kind, [string]$Text) {
 }
 
 # signtool.exe, or '' if there is none. A C project is built with the
-# Windows SDK on the PATH; the setup project is built by devenv, which is
-# started without it - hence the search.
+# Windows SDK on the PATH; the WiX project and the pipeline's own steps run
+# without it - hence the search.
 function Find-SignTool {
     $given = [string]$env:WOPI_SIGNTOOL
     if ($given -ne '') {
@@ -327,7 +343,9 @@ if ($Verify) {
     foreach ($file in $files) {
         $shown = $file
         if ($unpacked -ne '' -and $file.StartsWith($unpacked)) {
-            $shown = 'inside the package: ' + (Split-Path -Leaf $file)
+            # the folder below the package's root too: the language DLLs
+            # all have one name, their folder says which language it is
+            $shown = 'inside the package: ' + $file.Substring($unpacked.Length).TrimStart('\')
         }
         $state = Get-SignatureState $file $thumbprint
         if ($state.State -eq 'signed') {
@@ -357,7 +375,7 @@ $todo = @()
 foreach ($file in $files) {
     $state = Get-SignatureState $file $thumbprint
     if ($state.State -eq 'signed') {
-        Write-Line ((Split-Path -Leaf $file) + ': already signed and timestamped')
+        Write-Line ((Get-ShownName $file) + ': already signed and timestamped')
     } else {
         $todo += $file
     }
@@ -402,7 +420,7 @@ $failed = 0
 foreach ($file in $todo) {
     $said = Invoke-Signing $tool $file $thumbprint $certificate.Machine $urls $Description
     if ($said -eq '') {
-        Write-Line ((Split-Path -Leaf $file) + ': signed with "' + $certificate.Certificate.Subject + '" (' + $thumbprint +
+        Write-Line ((Get-ShownName $file) + ': signed with "' + $certificate.Certificate.Subject + '" (' + $thumbprint +
                     '), timestamped')
     } else {
         $failed++

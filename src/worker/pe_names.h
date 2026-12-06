@@ -56,6 +56,32 @@ typedef struct pe_mod {
     IMAGE_EXPORT_DIRECTORY ed;
 } pe_mod;
 
+/*
+* Function: pe_open
+*
+* Description: Reads a mapped module's headers far enough to find its export
+*              directory. Every structure is copied out with peek() and checked
+*              before a field of it is used as an offset: the module may be
+*              unloaded while it is read, and a field that is used unchecked
+*              would send the next read anywhere. Whatever does not check out
+*              leaves m->has 0 - an address without a name, not an error.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       m          pe_mod *  -               OUT
+*       base       DWORD64   -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void pe_open(pe_mod *m, DWORD64 base)
 {
     IMAGE_DOS_HEADER dos;
@@ -77,11 +103,34 @@ static void pe_open(pe_mod *m, DWORD64 base)
     m->has = peek(base + m->dir_rva, &m->ed, sizeof m->ed);
 }
 
-/* appends the printable ASCII text at an address, at most max bytes: a
- * name from an export table. Byte by byte - the text may end at the last
- * byte of a page. */
+/*
+* Function: pe_text
+*
+* Description: appends the printable ASCII text at an address, at most max
+*              bytes: a name from an export table. Byte by byte - the text may
+*              end at the last byte of a page.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       at         DWORD64           -               IN
+*       max        size_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void pe_text(struct dsc$descriptor *out, DWORD64 at, size_t max)
 {
+    DSC_IN(out);
     char t[PE_NAME_MAX];
     struct dsc$descriptor v;
     size_t n = 0;
@@ -94,9 +143,31 @@ static void pe_text(struct dsc$descriptor *out, DWORD64 at, size_t max)
     if (n && $VMS_STATUS_SUCCESS(dsc_view(&v, t, n))) str$append(out, &v);
 }
 
-/* appends v in hexadecimal, without leading zeros */
+/*
+* Function: add_hex
+*
+* Description: appends v in hexadecimal, without leading zeros
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       v          DWORD64           -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void add_hex(struct dsc$descriptor *out, DWORD64 v)
 {
+    DSC_IN(out);
     static const $DESCRIPTOR(hx, "0123456789abcdef");
     char t[16];
     struct dsc$descriptor d;
@@ -108,12 +179,36 @@ static void add_hex(struct dsc$descriptor *out, DWORD64 v)
     if ($VMS_STATUS_SUCCESS(dsc_view(&d, t + k, sizeof t - k))) str$append(out, &d);
 }
 
-/* appends the module's name as its export directory has it, without the
- * extension ("KERNELBASE", "mergedlo"); "lokworker" for the module at
- * exe_base - a program exports nothing, so the caller says which one it
- * is -, "?" for an address in no module or a module without exports */
+/*
+* Function: pe_modname
+*
+* Description: appends the module's name as its export directory has it,
+*              without the extension ("KERNELBASE", "mergedlo"); "lokworker"
+*              for the module at exe_base - a program exports nothing, so the
+*              caller says which one it is -, "?" for an address in no module
+*              or a module without exports
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       m          pe_mod *          const           IN
+*       exe_base   DWORD64           -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void pe_modname(struct dsc$descriptor *out, const pe_mod *m, DWORD64 exe_base)
 {
+    DSC_IN(out);
     static const $DESCRIPTOR(k_exe, "lokworker");
     static const $DESCRIPTOR(k_none, "?");
     $DESCRIPTOR_D(name);
@@ -135,43 +230,69 @@ static void pe_modname(struct dsc$descriptor *out, const pe_mod *m, DWORD64 exe_
 }
 
 /*
- * Appends "<name>+0x<offset>" if the address rva of m lies in a function
- * that m exports by name, and returns 1; otherwise appends nothing and
- * returns 0, and the caller shows the address as a number.
- *
- * begin is where the function that holds rva begins according to the
- * unwind data (an RVA; 0: the unwinder knows no function there).
- *
- * Why it is not simply "the nearest export at or before the address":
- * between two exported functions lie the ones that are not exported -
- * most of a library - and that rule names the export in front of them,
- * with an offset that looks plausible. A name in a stack that is read
- * from far away, once, by someone who cannot ask again, must be right or
- * absent. So the nearest export is used only where it is known to be the
- * function:
- *
- *   - it lies at or after begin: the function the unwinder found there
- *     starts no later than the export, and the address is behind both;
- *   - there is no unwind data, and the address is within PE_LEAF_MAX
- *     bytes of the export. A function without unwind data is a leaf, and
- *     the ones a thread is found in are the system call stubs of ntdll
- *     and win32u - 32 bytes each, exported one after the other. That is
- *     where a thread that waits is, and the first place of its stack. A
- *     longer leaf (ntdll's memcpy is one) is named only in its first 32
- *     bytes: beyond them, what follows an export may be another leaf
- *     that is not exported.
- *
- * A function that the compiler has laid out in several pieces has unwind
- * data for each; an address in a later piece gets no name here.
- *
- * The three tables of an export directory: the functions' addresses, by
- * ordinal; the names; and for each name the ordinal it belongs to.
- * Forwarders - entries that point into the directory itself, at the name
- * of a function elsewhere - are not code. The counts are 16-bit in the
- * format; they are capped here because they are read from memory.
- */
+* Function: pe_nearest
+*
+* Description: Appends "<name>+0x<offset>" if the address rva of m lies in a
+*              function that m exports by name, and returns 1; otherwise
+*              appends nothing and returns 0, and the caller shows the address
+*              as a number.
+*
+*              begin is where the function that holds rva begins according to
+*              the unwind data (an RVA; 0: the unwinder knows no function
+*              there).
+*
+*              Why it is not simply "the nearest export at or before the
+*              address": between two exported functions lie the ones that are
+*              not exported - most of a library - and that rule names the
+*              export in front of them, with an offset that looks plausible. A
+*              name in a stack that is read from far away, once, by someone who
+*              cannot ask again, must be right or absent. So the nearest export
+*              is used only where it is known to be the function:
+*
+*                - it lies at or after begin: the function the unwinder found there
+*                  starts no later than the export, and the address is behind both;
+*                - there is no unwind data, and the address is within PE_LEAF_MAX
+*                  bytes of the export. A function without unwind data is a leaf, and
+*                  the ones a thread is found in are the system call stubs of ntdll
+*                  and win32u - 32 bytes each, exported one after the other. That is
+*                  where a thread that waits is, and the first place of its stack. A
+*                  longer leaf (ntdll's memcpy is one) is named only in its first 32
+*                  bytes: beyond them, what follows an export may be another leaf
+*                  that is not exported.
+*
+*              A function that the compiler has laid out in several pieces has
+*              unwind data for each; an address in a later piece gets no name
+*              here.
+*
+*              The three tables of an export directory: the functions'
+*              addresses, by ordinal; the names; and for each name the ordinal
+*              it belongs to. Forwarders - entries that point into the
+*              directory itself, at the name of a function elsewhere - are not
+*              code. The counts are 16-bit in the format; they are capped here
+*              because they are read from memory.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       m          pe_mod *          const           IN
+*       rva        DWORD             -               IN
+*       begin      DWORD             -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int pe_nearest(struct dsc$descriptor *out, const pe_mod *m, DWORD rva, DWORD begin)
 {
+    DSC_IN(out);
     static const $DESCRIPTOR(k_plus, "+0x");
     DWORD funcs[PE_CHUNK];
     WORD ords[PE_CHUNK];

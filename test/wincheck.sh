@@ -60,8 +60,10 @@ sed 's/@MINGW_HAS_DDK@/#define MINGW_HAS_DDK_H 1/' "$M/crt/sdks/_mingw_ddk.h.in"
 # unless asked for.
 CF="--target=x86_64-w64-windows-gnu -std=c11 -fms-extensions -DWIN32_LEAN_AND_MEAN -DNOMINMAX -D_WIN32_WINNT=0x0A00 -DUNICODE -D_UNICODE
     -isystem $T/inc -isystem $M/crt -isystem $M/include
-    -I$ROOT/vmsrt/include -I$ROOT/vmsrt/src -I$ROOT/src/common -I$ROOT/src/worker"
-SRC="$ROOT/src/win/*.c $ROOT/src/worker/lokworker.c $ROOT/src/common/*.c
+    -I$ROOT/vmsrt/include -I$ROOT/vmsrt/src -I$ROOT/src/common -I$ROOT/src/worker -I$ROOT/src/one"
+# src/one: the OneNote library, which the worker links (its OneNote view)
+ONE="$ROOT/src/one/onestore.c $ROOT/src/one/onepkg.c $ROOT/src/one/onemodel.c $ROOT/src/one/onerev.c $ROOT/src/one/onehtml.c"
+SRC="$ROOT/src/win/*.c $ROOT/src/worker/lokworker.c $ROOT/src/common/*.c $ONE
      $ROOT/vmsrt/src/movc.c $ROOT/vmsrt/src/vm_zone.c $ROOT/vmsrt/src/str.c $ROOT/vmsrt/src/descrip.c"
 fail=0
 for f in $SRC; do
@@ -74,7 +76,11 @@ for f in $SRC; do
         clang $CF $extra -c -$o -fno-builtin -o "$T/obj/$o/$(basename "$f" .c).o" "$f"
     done
 done
-[ $fail = 0 ] && echo "wincheck: type check clean ($(ls "$T"/obj/O2 | wc -l) sources)"
+# The wizard (installer/wrapper) is a program of its own: it may use the C
+# runtime and the Win32 UI, and none of the tree links with it - so it is
+# type-checked only, with the warnings of the others.
+if ! clang $CF -fsyntax-only -Wall -Wextra -Wno-unused-parameter "$ROOT/installer/wrapper/wopisetup.c"; then fail=1; fi
+[ $fail = 0 ] && echo "wincheck: type check clean ($(ls "$T"/obj/O2 | wc -l) sources and the wizard)"
 NM=$(command -v llvm-nm || echo nm)
 # The C runtime's functions: every function the headers of mingw-w64's C
 # runtime declare (crt/*.h - stdio.h, stdlib.h, string.h, wchar.h ...),
@@ -95,7 +101,7 @@ print("\n".join(sorted({m.group(1) for m in map(p.search, sys.stdin) if m})))' >
 # the product's objects: vmsrt's four are compiled above for the link
 # check, and are the library itself, with rules of its own
 PRODUCT=""
-for f in $ROOT/src/win/*.c $ROOT/src/worker/lokworker.c $ROOT/src/common/*.c; do PRODUCT="$PRODUCT $(basename "$f" .c).o"; done
+for f in $ROOT/src/win/*.c $ROOT/src/worker/lokworker.c $ROOT/src/common/*.c $ONE; do PRODUCT="$PRODUCT $(basename "$f" .c).o"; done
 badobj=0
 for o in O2 O0; do
     if ! python3 -I "$HERE/check_calls.py" --platform windows --names "$T/crt.names" --nm "$NM" \

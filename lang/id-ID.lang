@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Indonesian (Indonesia) - Indonesia (Indonesia)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = Permintaan tidak valid
+page.not_found.title = Tidak ditemukan
+page.method.title = Metode tidak diizinkan
+page.method.text = Metode ini tidak didukung.
+page.busy.title = Server sibuk
+page.busy.text = Terlalu banyak dokumen yang terbuka. Coba lagi nanti.
+page.nothing.text = Tidak ada apa pun di alamat ini.
+page.ref.html = Referensi untuk administrator: <code>{1}</code>
+page.wait.title = Tunggu sebentar
+page.wait.text = Server sedang menyiapkan dokumen lain saat ini. Halaman ini akan mencoba lagi dengan sendirinya dalam beberapa detik.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = Baca-saja: {1}
+bar.edit = Edit di browser
+bar.edit.tip = Buka dokumen ini untuk diedit
+bar.close = Tutup
+bar.print = Cetak
+bar.print.tip = Buka dokumen sebagai file PDF, untuk mencetak atau menyimpannya
+bar.save = Simpan
+bar.save.tip = Simpan (Ctrl+S)
+bar.preparing = Menyiapkan dokumen…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = pengeditan tidak diaktifkan di server ini
+bar.noedit.type = server ini tidak mengedit jenis file ini
+bar.noedit.write = pustaka dokumen tidak mengizinkan Anda mengubah file ini
+bar.noedit.readonly = pustaka dokumen menyatakan bahwa file ini baca-saja
+bar.noedit.web = pustaka dokumen tidak mengizinkan pengeditan file ini di browser
+bar.noedit.locks = pustaka dokumen tidak menyediakan penguncian untuk file ini
+bar.noedit.update = pustaka dokumen tidak menerima penyimpanan file ini
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = Alamat ini dibuka oleh host WOPI dengan POST formulir yang berisi token akses.
+wopi.large.title = Permintaan terlalu besar
+wopi.large.text = Isi permintaan terlalu besar.
+wopi.form.title = Permintaan tidak didukung
+wopi.form.text = Permintaan harus berupa POST formulir HTML.
+wopi.src_bad = WOPISrc salah format atau diberikan dua kali.
+wopi.src_missing = WOPISrc tidak ada.
+wopi.token_missing = Token akses tidak ada.
+wopi.ttl_bad = access_token_ttl salah format.
+wopi.expired.title = Akses kedaluwarsa
+wopi.expired.text = Token akses telah kedaluwarsa. Muat ulang halaman di pustaka dokumen Anda.
+wopi.src_invalid = WOPISrc bukan alamat yang valid.
+wopi.host.title = Host tidak diizinkan
+wopi.host.text = Server ini tidak menyediakan dokumen untuk host ini.
+wopi.denied.title = Akses ditolak
+wopi.denied.text = Pustaka dokumen menolak akses ke dokumen ini.
+wopi.gone.text = Dokumen tidak ada lagi.
+wopi.unavailable.title = Pustaka dokumen tidak tersedia
+wopi.unavailable.text = Pustaka dokumen tidak dapat dihubungi.
+wopi.host_error.title = Kesalahan pustaka dokumen
+wopi.host_status.text = Pustaka dokumen merespons dengan kesalahan (HTTP {1}).
+wopi.host_answer.text = Pustaka dokumen mengirim respons yang tidak dapat digunakan oleh server ini.
+wopi.type.title = Jenis file tidak didukung
+wopi.type.text = Jenis file ini tidak dapat ditampilkan.
+wopi.restricted.title = Dokumen terbatas
+wopi.restricted.text = Pustaka dokumen tidak mengizinkan pencetakan, penyalinan, atau pengunduhan dokumen ini; penampil ini tidak dapat menerapkannya.
+wopi.too_big.title = Dokumen terlalu besar
+wopi.too_big.text = Dokumen lebih besar dari yang diterima server ini.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote tidak diaktifkan
+onenote.off.text = Server ini tidak menampilkan buku catatan OneNote (EnableOneNote bernilai 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Dokumen Office di browser web
+start.off.lead = Server ini menampilkan dokumen Word, Excel, dan PowerPoint untuk SharePoint Server, Exchange Server, dan Skype for Business Server.
+start.off.note = Membuka dokumen berdasarkan alamatnya dinonaktifkan di server ini.
+start.heading = Membuka dokumen di browser web
+start.lead = Buat tautan yang menampilkan dokumen Word, Excel, atau PowerPoint di browser web apa pun. Tidak ada yang perlu diinstal untuk membacanya.
+start.address.label = Alamat dokumen (http, https, atau \\server\berbagi\file)
+start.create = Buat tautan
+start.result.link.heading = Membuka dokumen di browser
+start.result.link.label = Tautan
+start.result.test = Uji tautan ini
+start.result.code.heading = Menyematkan dokumen di halaman web
+start.result.code.label = Kode sematan
+start.copy = Salin ke clipboard
+start.manual.heading = Menulis tautan sendiri
+start.manual.intro.html = Masukkan alamat dokumen, yang dikodekan URL, ke dalam parameter <code>src</code>. Untuk dokumen di <code>{1}</code>:
+start.types.heading = Jenis file
+start.note = Dokumen harus dapat dibaca tanpa masuk, dari lokasi yang diizinkan oleh administrator server ini.
+start.footer.rendered = dokumen dirender dengan LibreOffice
+start.footer.discovery = penemuan WOPI
+js.copied = Disalin
+viewer.off = Membuka dokumen berdasarkan alamatnya dinonaktifkan di server ini.
+viewer.scheme = Server ini hanya membuka dokumen dari alamat https.
+viewer.host = Server ini tidak membuka dokumen dari lokasi ini.
+viewer.type = Jenis file ini tidak dapat ditampilkan. File Word, Excel, PowerPoint, OpenDocument, dan PDF dapat ditampilkan.
+viewer.syntax = Ini bukan alamat yang dapat digunakan. Masukkan alamat http atau https dokumen, atau jalur berbagi file seperti \\server\berbagi\folder\laporan.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = Ini adalah dokumen sematan, yang ditampilkan oleh {1}.
+viewer.unavailable.title = Tidak tersedia
+viewer.src_bad = Alamat (src) salah format atau diberikan dua kali.
+viewer.src_missing = Alamat dokumen (src) tidak ada.
+viewer.location.title = Lokasi tidak diizinkan
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = Dokumen tidak dapat dimuat dari pustaka dokumen.
+doc.fetch.notfound = Dokumen tidak ditemukan di alamatnya.
+doc.fetch.denied = Server ini tidak diizinkan membaca dokumen. Dokumen yang dibuka berdasarkan alamatnya harus dapat dibaca tanpa masuk.
+doc.fetch.toobig = Dokumen lebih besar dari yang diterima server ini.
+doc.fetch.redirect = Alamat mengalihkan ke lokasi lain. Gunakan alamat akhir dokumen.
+doc.fetch.failed = Dokumen tidak dapat dimuat dari alamatnya.
+one.prepare = Buku catatan tidak dapat disiapkan.
+one.list = Pustaka dokumen tidak dapat mencantumkan bagian buku catatan.
+one.none = Buku catatan ini tidak memiliki bagian yang dapat ditampilkan.
+one.failed = Tidak ada bagian buku catatan ini yang dapat ditampilkan.
+one.section_bad = Bagian ini tidak dapat ditampilkan.
+one.sections_more = Bagian yang tidak ditampilkan: {1} (buku catatan menampilkan maksimal 64).
+one.untitled = Halaman tanpa judul
+one.ink = Halaman ini berisi tinta, yang tidak ditampilkan di sini.
+one.empty = Bagian ini tidak memiliki halaman.
+one.more = Halaman yang tidak ditampilkan: {1} (bagian menampilkan maksimal 2000).
+doc.prepare = Dokumen tidak dapat disiapkan.
+doc.notpdf = File bukan dokumen PDF.
+doc.magic = Konten file tidak cocok dengan jenisnya.
+doc.timeout = Penyiapan dokumen terlalu lama.
+doc.failed = Dokumen tidak dapat ditampilkan. Dokumen mungkin rusak atau dilindungi kata sandi.
+doc.ended.title = Sesi berakhir
+doc.ended.text = Tampilan ini telah kedaluwarsa. Muat ulang halaman di pustaka dokumen Anda.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = Perubahan yang belum disimpan
+js.saved_all = Semua perubahan telah disimpan
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = {1} dtk yang lalu
+js.ago_minutes = {1} mnt yang lalu
+js.read_expired = Tampilan ini telah kedaluwarsa. Muat ulang halaman di pustaka dokumen Anda untuk membaca dokumen.
+js.session_ended = Sesi pengeditan ini telah berakhir: sesi kedaluwarsa atau ditutup.
+js.maybe_unsaved = Perubahan terakhir mungkin belum disimpan.
+js.close_reopen = Tutup jendela ini dan buka dokumen lagi untuk melanjutkan.
+js.stopped_host = Pengeditan berhenti: dokumen diubah atau dikunci oleh orang lain di pustakanya.
+js.stopped_failed = Pengeditan berhenti karena editor dokumen di server gagal.
+js.lost_all = Perubahan yang dibuat sejak dokumen dibuka tidak disimpan.
+js.lost_since = Perubahan yang dibuat setelah penyimpanan terakhir ({1}) hilang.
+js.saved = Disimpan
+js.not_saved = Tidak disimpan
+js.not_saved_why = Tidak disimpan: {1}
+js.unsaved_write = dokumen tidak dapat ditulis dalam formatnya
+js.unsaved_conflict = orang lain telah mengunci dokumen di pustakanya
+js.unsaved_size = dokumen terlalu besar untuk pustakanya
+js.unsaved_denied = pustaka tidak lagi menerima perubahan dari Anda - proses masuk Anda mungkin telah kedaluwarsa
+js.unsaved_host = pustaka dokumen tidak merespons
+js.saving = Menyimpan…
+js.paste_cut = Teks terlalu panjang: awalnya telah ditempelkan
+js.press_cut = Tekan {1} untuk memotong
+js.press_cut_again = Tekan {1} lagi untuk memotong
+js.press_copy = Tekan {1} untuk menyalin
+js.press_copy_again = Tekan {1} lagi untuk menyalin
+js.press_paste = Tekan {1} untuk menempel
+js.no_highlight = Tanpa sorotan
+js.no_fill = Tanpa isian
+js.automatic = Otomatis
+js.color = Warna {1}
+js.fx_too_long = Konten terlalu panjang untuk bilah rumus
+js.fx_cell_only = Konten ini hanya dapat diubah di sel
+js.name_box = Ketik sel seperti B7, atau rentang seperti A1:C4
+js.merge_content = Sel hanya digabungkan jika tidak ada sel selain yang pertama yang memiliki konten
+js.sheet_not_added = Lembar tidak dapat ditambahkan - apakah buku kerja dilindungi?
+js.sheet_name = Nama lembar
+js.sheet_name_rule = Nama lembar memiliki 1 hingga 31 karakter, tidak berisi [ ] : * ? / \, dan tidak ada apostrof di awal atau akhir
+js.sheet_delete_ask = Hapus lembar "{1}" dan semua isinya? Batalkan akan mengembalikannya.
+js.delete = Hapus
+js.cancel = Batal
+js.sheet_insert = Sisipkan lembar
+js.rename = Ganti nama
+js.page_of = Halaman {1} dari {2}
+js.open_locked = Dokumen sedang diedit oleh orang lain, di aplikasi lain. Dokumen dapat diedit di sini setelah orang tersebut menutupnya.
+js.open_here = Dokumen sudah diedit di browser, dibuka dari tempat lain: melalui alamat lain dari pustakanya atau di server lain. Buka dengan cara yang sama seperti yang lain untuk mengerjakannya bersama.
+js.open_refused = Pustaka dokumen tidak mengizinkan dokumen dikunci untuk pengeditan.
+js.open_full = Terlalu banyak dokumen yang terbuka untuk pengeditan di server saat ini. Coba lagi nanti.
+js.open_farm = Dokumen terbuka untuk pengeditan di server lain dalam farm.
+js.open_sheets = Buku kerja ini memiliki lebih banyak lembar daripada yang dapat diedit di browser (256). Tutup jendela ini untuk melihatnya, atau edit di Excel.
+js.open_kind = File tidak sesuai dengan namanya, dan tidak dapat diedit di browser.
+js.open_draw = Server ini saat ini tidak dapat menampilkan buku kerja di editor browser. Tutup jendela ini untuk melihat buku kerja. Log server memberi tahu administrator alasannya.
+js.open_failed = Dokumen tidak dapat dibuka untuk pengeditan.
+js.show_ended = Presentasi tidak lagi ditampilkan di sini: tampilan ini kedaluwarsa atau ditutup. Buka lagi dari rapat.
+js.show_expired = Tampilan ini telah kedaluwarsa. Muat ulang halaman di pustaka dokumen Anda untuk melihat presentasi.
+js.following = Mengikuti penyaji
+js.presentation = Presentasi
+js.slide_n = Slide {1}
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = Perintah
+ed.save_ctrl_s = Simpan (Ctrl+S)
+ed.undo = Batalkan
+ed.undo_ctrl_z = Batalkan (Ctrl+Z)
+ed.redo_ctrl_y = Ulangi (Ctrl+Y)
+ed.redo = Ulangi
+ed.clipboard = Clipboard
+ed.paste_ctrl_v = Tempel (Ctrl+V)
+ed.paste = Tempel
+ed.cut_ctrl_x = Potong (Ctrl+X)
+ed.cut = Potong
+ed.copy_ctrl_c = Salin (Ctrl+C)
+ed.copy = Salin
+ed.font = Font
+ed.font_size = Ukuran font
+ed.bold_ctrl_b = Tebal (Ctrl+B)
+ed.bold = Tebal
+ed.italic_ctrl_i = Miring (Ctrl+I)
+ed.italic = Miring
+ed.underline_ctrl_u = Garis bawah (Ctrl+U)
+ed.underline = Garis bawah
+ed.strikethrough = Coret
+ed.subscript = Subskrip
+ed.superscript = Superskrip
+ed.font_color = Warna font
+ed.more_font_colors = Warna font lainnya
+ed.highlight = Sorotan
+ed.more_highlight_colors = Warna sorotan lainnya
+ed.clear_formatting = Hapus pemformatan
+ed.paragraph = Paragraf
+ed.bullets = Poin
+ed.numbering = Penomoran
+ed.decrease_indent = Kurangi indentasi
+ed.increase_indent = Tambah indentasi
+ed.align_left = Rata kiri
+ed.center = Tengah
+ed.align_right = Rata kanan
+ed.justify = Rata kiri kanan
+ed.styles = Gaya
+ed.paragraph_style = Gaya paragraf
+ed.show_all_commands = Tampilkan semua perintah
+ed.zoom = Zoom
+ed.zoom_out = Perkecil
+ed.zoom_in = Perbesar
+ed.zoom_100_doc = Tampilkan dokumen pada 100%
+ed.page_width_tip = Sesuaikan lebar halaman dengan jendela
+ed.document_text = Teks dokumen
+ed.zoom_toggle_tip = Beralih antara lebar jendela dan 100%
+ed.file = File
+ed.home = Beranda
+ed.view = Tampilan
+ed.save = Simpan
+ed.page_width = Lebar halaman
+ed.opening_the_document = Membuka dokumen…
+ed.fill_color = Warna isian
+ed.more_fill_colors = Warna isian lainnya
+ed.alignment = Perataan
+ed.top_align = Rata atas
+ed.middle_align = Rata tengah
+ed.bottom_align = Rata bawah
+ed.wrap_text = Bungkus teks
+ed.merge_and_center = Gabungkan dan ketengahkan
+ed.number = Angka
+ed.general_number_format = Format angka Umum
+ed.currency = Mata uang
+ed.percentage = Persentase
+ed.date = Tanggal
+ed.increase_decimals = Tambah desimal
+ed.decrease_decimals = Kurangi desimal
+ed.cells = Sel
+ed.insert_rows_above = Sisipkan baris di atas
+ed.insert_columns_to_the_left = Sisipkan kolom di kiri
+ed.delete_rows = Hapus baris
+ed.delete_columns = Hapus kolom
+ed.editing = Pengeditan
+ed.autosum = JumlahOtomatis
+ed.sort_a_to_z = Urutkan A ke Z
+ed.sort_z_to_a = Urutkan Z ke A
+ed.zoom_100_sheet = Tampilkan lembar pada 100%
+ed.name_box = Kotak nama: sel, atau sel yang akan dituju
+ed.name_box_tip = Sel - ketik salah satunya, misalnya B7, lalu tekan Enter untuk ke sana
+ed.formula_bar = Bilah rumus: konten sel
+ed.formula_bar_tip = Konten sel - ubah lalu tekan Enter
+ed.select_all_cells = Pilih semua sel
+ed.cell_content = Konten sel
+ed.sheets = Lembar
+ed.new_sheet = Lembar baru
+ed.opening_the_workbook = Membuka buku kerja…
+ed.print_doc_tip = Buka dokumen sebagai file PDF, untuk mencetak atau menyimpannya (Ctrl+P)
+ed.copy_text_tip = Salin teks yang dipilih (Ctrl+C)
+ed.select_all_text_tip = Pilih semua teks (Ctrl+A)
+ed.print = Cetak
+ed.document = Dokumen
+ed.select_all = Pilih semua
+ed.print_book_tip = Buka buku kerja sebagai file PDF, untuk mencetak atau menyimpannya (Ctrl+P)
+ed.copy_cells_tip = Salin sel yang dipilih (Ctrl+C)
+ed.select_all_cells_tip = Pilih semua sel (Ctrl+A)
+ed.cell_content_read = Konten sel
+ed.sheet = Lembar
+ed.slides = Slide
+ed.slide = Slide
+ed.previous_slide_tip = Slide sebelumnya (panah kiri, Page Up)
+ed.previous_slide = Slide sebelumnya
+ed.next_slide_tip = Slide berikutnya (panah kanan, Page Down, Spasi)
+ed.next_slide = Slide berikutnya
+ed.slide_show_tip = Tampilkan slide di seluruh layar, mulai dari slide ini (Shift+F5). Esc mengakhiri tayangan slide.
+ed.opening_the_presentation = Membuka presentasi…
+ed.slide_show = Tayangan slide

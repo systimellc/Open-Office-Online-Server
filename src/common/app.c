@@ -83,7 +83,25 @@
 #include "discovery.h"
 #include "brand_assets.h"
 #include "web_assets.h"
+#include "uitext.h"
 #include "selftest_docs.h"
+
+/* The pages, scripts and pictures of web_assets.h and brand_assets.h are
+ * arrays of bytes, the largest of them several times what a 32-bit
+ * descriptor counts (the editor's script). Each gets a 64-bit descriptor
+ * here, once, where sizeof still knows the array - and is passed and
+ * appended as that descriptor from then on, never as an array's name with
+ * a "sizeof" typed beside it. */
+static const $DESCRIPTOR64_A(a_editor_html, web_editor_html);
+static const $DESCRIPTOR64_A(a_sheet_html, web_sheet_html);
+static const $DESCRIPTOR64_A(a_reader_html, web_reader_html);
+static const $DESCRIPTOR64_A(a_sheetread_html, web_sheetread_html);
+static const $DESCRIPTOR64_A(a_slides_html, web_slides_html);
+static const $DESCRIPTOR64_A(a_editor_css, web_editor_css);
+static const $DESCRIPTOR64_A(a_editor_js, web_editor_js);
+static const $DESCRIPTOR64_A(a_slides_js, web_slides_js);
+static const $DESCRIPTOR64_A(a_logo_png, systime_logo_png);
+static const $DESCRIPTOR64_A(a_favicon_ico, favicon_ico);
 #include "lo_profile.h"
 #include "font.h"
 #include "viewer.h"
@@ -129,8 +147,29 @@ static unsigned   g_turned_away;               /* since the last app_tick   */
  * and for one document (gate_init). Under g_docs_mtx. */
 static unsigned   g_edit_busy, g_edit_max, g_edit_doc_max;
 
-/* Two threads stay free - one where there are four or fewer; with a single
- * thread there is nothing to keep free */
+/*
+* Function: gate_init
+*
+* Description: Two threads stay free - one where there are four or fewer; with
+*              a single thread there is nothing to keep free
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          config *  const           IN
+*
+* Side effects: Changes g_edit_busy, g_edit_doc_max, g_edit_max, g_gate_mtx,
+*               g_gate_ready, g_slow, g_slow_anon, g_slow_anon_max, g_slow_max
+*               and g_turned_away.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void gate_init(const config *c)
 {
     if (!g_gate_ready) { plat_mutex_init(&g_gate_mtx); g_gate_ready = 1; }
@@ -145,6 +184,31 @@ static void gate_init(const config *c)
     g_edit_busy = 0;
 }
 
+/*
+* Function: gate_enter
+*
+* Description: A place for one slow request, or 0 - never a wait (see above: a
+*              waiting request holds a thread all the same). anon: a request of
+*              an Online Viewer session, which also counts against the smaller
+*              share. One lock around test and count, so two threads cannot
+*              both take the last place; a refusal is counted for the line
+*              app_tick writes.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       anon       int       -               IN
+*
+* Side effects: Changes g_gate_mtx, g_slow, g_slow_anon and g_turned_away.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int gate_enter(int anon)
 {
     int ok;
@@ -160,6 +224,27 @@ static int gate_enter(int anon)
     return ok;
 }
 
+/*
+* Function: gate_leave
+*
+* Description: Gives back the place at the gate that gate_enter took: one fewer
+*              slow request, and one fewer anonymous one if it was (anon).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       anon       int       -               IN
+*
+* Side effects: Changes g_gate_mtx, g_slow and g_slow_anon.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void gate_leave(int anon)
 {
     plat_lock(&g_gate_mtx);
@@ -169,16 +254,34 @@ static void gate_leave(int anon)
 }
 
 /*
- * Has a session's document been prepared - so that a request for it is
- * quick and needs no place at the gate? The question must not be asked
- * with the session's own lock (work): that is held for as long as the
- * preparation takes, and waiting for it is exactly the slow thing the
- * gate counts. Nor can it be read off s->state, which convert() changes
- * while it works. So there is a flag of its own, set once when the work
- * is over; it is read and written under the gate's lock, held for a few
- * instructions. Whoever reads it as set also sees everything the
- * preparing thread wrote before it set it.
- */
+* Function: sess_settled
+*
+* Description: Has a session's document been prepared - so that a request for
+*              it is quick and needs no place at the gate? The question must
+*              not be asked with the session's own lock (work): that is held
+*              for as long as the preparation takes, and waiting for it is
+*              exactly the slow thing the gate counts. Nor can it be read off
+*              s->state, which convert() changes while it works. So there is a
+*              flag of its own, set once when the work is over; it is read and
+*              written under the gate's lock, held for a few instructions.
+*              Whoever reads it as set also sees everything the preparing
+*              thread wrote before it set it.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       s          session *  -               IN/OUT
+*
+* Side effects: Changes g_gate_mtx.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int sess_settled(session *s)
 {
     int v;
@@ -188,6 +291,28 @@ static int sess_settled(session *s)
     return v;
 }
 
+/*
+* Function: sess_settle
+*
+* Description: Marks the session s as settled - its first request has been
+*              answered - under the gate's lock, which also guards the counts
+*              the gate keeps per session.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       s          session *  -               OUT
+*
+* Side effects: Changes g_gate_mtx.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void sess_settle(session *s)
 {
     plat_lock(&g_gate_mtx);
@@ -222,6 +347,9 @@ static void sess_settle(session *s)
 #define BAR_LOGO "<img class=\"logo\" src=\"" ASSET("systime-logo.png") "\" width=\"101\" height=\"96\" " \
                  "alt=\"Systime\" title=\"" WOPI_PRODUCT_NAME "\">"
 
+/* a text of the catalog in the language of r's response (uitext.h) */
+#define T(r, id) ui_text(rq_lang(r), (id))
+
 /* ---- constants used by several handlers -------------------------------- */
 /* response headers */
 static const $DESCRIPTOR(hn_cache, "Cache-Control");
@@ -231,13 +359,6 @@ static const $DESCRIPTOR(hv_no_store, "no-store");
 /* content types */
 static const $DESCRIPTOR(ct_html, "text/html; charset=utf-8");
 static const $DESCRIPTOR(ct_plain, "text/plain; charset=utf-8");
-/* page titles and messages */
-static const $DESCRIPTOR(t_bad_request, "Bad request");
-static const $DESCRIPTOR(t_not_found, "Not found");
-static const $DESCRIPTOR(t_method, "Method not allowed");
-static const $DESCRIPTOR(t_busy, "Server busy");
-static const $DESCRIPTOR(m_busy, "Too many documents are open. Please try again later.");
-static const $DESCRIPTOR(m_nothing, "There is nothing at this address.");
 /* the body class of message pages */
 static const $DESCRIPTOR(cls_msg, "msg");
 /* pieces */
@@ -247,6 +368,32 @@ static const $DESCRIPTOR(k_path_sep, PLAT_SEP);
 /* ======================================================================== */
 /* request object                                                           */
 
+/*
+* Function: rq_begin
+*
+* Description: Makes r a new request in the zone zone: status 500 until a
+*              handler sets another, no content type, no headers, an empty
+*              response body, no file to send, nothing to call when the
+*              response has gone, and the start time for the log line. The
+*              platform fills in the request's own data (method, path, headers,
+*              body) after this call.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       r          rq *          -               OUT
+*       zone       unsigned int  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void rq_begin(rq *r, unsigned int zone)
 {
     int i;
@@ -268,12 +415,38 @@ void rq_begin(rq *r, unsigned int zone)
     r->oom = 0;
     dsc_init(&r->ref);
     r->t0 = plat_mono_ms();
+    r->lang = -1;
     /* the platform fills these in after this call; a structure that comes
      * from a zone holds whatever was there before */
     r->header = NULL;
     r->header_at = NULL;
 }
 
+/*
+* Function: rq_end
+*
+* Description: The end of a request, on every path: the handler's own clean-up
+*              first (done), then everything the request allocated. The scratch
+*              strings of the pool and the header strings are class D strings
+*              and are given back to STR$ one by one; the next request on this
+*              thread starts with none.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: Calls r->done, which the caller passed: what that does is the
+*               caller's.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void rq_end(rq *r)
 {
     int i;
@@ -293,12 +466,97 @@ void rq_end(rq *r)
     buf_free(&r->out);
 }
 
+/*
+* Function: rq_lang
+*
+* Description: The language the texts of r's response are in: the one its
+*              browser asks for first among those there are (Accept-Language,
+*              every line of it; uitext.c, ui_pick), else English. Read once,
+*              then kept in r.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: Calls r->header_at, which the caller passed: what that does is
+*               the caller's.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       Written: language DLLs
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int rq_lang(rq *r)
+{
+    static const $DESCRIPTOR(hn_accept_language, "Accept-Language");
+    if (r->lang < 0) {
+        ui_choice c;
+        struct dsc$descriptor line;
+        unsigned nth;
+        ui_choice_init(&c);
+        /* a list may be spread over several lines; 16 is more than any
+         * browser sends */
+        for (nth = 0; nth < 16 && r->header_at && r->header_at(r, &hn_accept_language, nth, &line); nth++)
+            ui_pick(&c, &line);
+        r->lang = ui_choice_lang(&c);
+    }
+    return r->lang;
+}
+
+/*
+* Function: rq_ref
+*
+* Description: the request's reference, created on first use; empty only if the
+*              system has no randomness to give
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 const struct dsc$descriptor *rq_ref(rq *r)
 {
     if (!r->ref.dsc$w_length) wopi_corr_new(&r->ref);
     return &r->ref;
 }
 
+/*
+* Function: rq_dsc
+*
+* Description: A new empty class D string from the request's pool, given back
+*              when the request ends. When the pool is used up, the request is
+*              marked out of memory (it ends with 500) and a spare string is
+*              returned, so that callers need not test for NULL.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 struct dsc$descriptor *rq_dsc(rq *r)
 {
     if (r->nds == RQ_NDS) {
@@ -312,8 +570,37 @@ struct dsc$descriptor *rq_dsc(rq *r)
     return &r->pool[r->nds++];
 }
 
+/*
+* Function: rq_hdr
+*
+* Description: One response header, copied: the caller's strings may be scratch
+*              that is gone before the response is sent. No room or no memory
+*              sets r->oom, and the request then ends in a 500 - a response
+*              that silently lacks a header (a Content-Security-Policy, a cache
+*              rule) is worse than none.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       name       dsc$descriptor *  const           IN
+*       value      dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name or
+*               value are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void rq_hdr(rq *r, const struct dsc$descriptor *name, const struct dsc$descriptor *value)
 {
+    DSC_IN(name);
+    DSC_IN(value);
     if (r->nh == RQ_NHDR) { r->oom = 1; return; }
     if (!$VMS_STATUS_SUCCESS(str$copy_dx(&r->hname[r->nh], name)) ||
         !$VMS_STATUS_SUCCESS(str$copy_dx(&r->hval[r->nh], value)))
@@ -321,14 +608,63 @@ void rq_hdr(rq *r, const struct dsc$descriptor *name, const struct dsc$descripto
     r->nh++;
 }
 
-/* the Content-Type of the response; a failure ends the request with 500 */
+/*
+* Function: set_ctype
+*
+* Description: Sets the Content-Type of the response to ct. A failure marks the
+*              request out of memory, which ends it with 500.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       ct         dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if ct is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void set_ctype(rq *r, const struct dsc$descriptor *ct)
 {
+    DSC_IN(ct);
     if (!$VMS_STATUS_SUCCESS(str$copy_dx(&r->ctype, ct))) r->oom = 1;
 }
 
+/*
+* Function: app_new_zone
+*
+* Description: A vmsrt zone with a name (the name is what a zone report shows),
+*              0 if none could be made. Every request thread and every
+*              long-lived owner of memory gets its own, so what one forgets is
+*              given back with its zone and a damaged block is found in the
+*              zone it belongs to (dsc.h, "Memory").
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int app_new_zone(const struct dsc$descriptor *name)
 {
+    DSC_IN(name);
     unsigned int z = 0;
     if (!$VMS_STATUS_SUCCESS(lib$create_vm_zone(&z, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
                                                 name, NULL, NULL)))
@@ -339,7 +675,30 @@ unsigned int app_new_zone(const struct dsc$descriptor *name)
 /* ======================================================================== */
 /* responses                                                                */
 
-/* headers on every response */
+/*
+* Function: common_headers
+*
+* Description: Adds the headers every response carries: X-Content-Type-Options
+*              nosniff, Referrer-Policy no-referrer and, behind https,
+*              Strict-Transport-Security. A response whose texts were chosen by
+*              the browser's languages (rq_lang was asked) says so with Vary:
+*              Accept-Language.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void common_headers(rq *r)
 {
     static const $DESCRIPTOR(hn_nosniff, "X-Content-Type-Options");
@@ -348,20 +707,48 @@ static void common_headers(rq *r)
     static const $DESCRIPTOR(hv_referrer, "no-referrer");
     static const $DESCRIPTOR(hn_hsts, "Strict-Transport-Security");
     static const $DESCRIPTOR(hv_hsts, "max-age=31536000");
+    static const $DESCRIPTOR(hn_vary, "Vary");
+    static const $DESCRIPTOR(hv_vary_lang, "Accept-Language");
     rq_hdr(r, &hn_nosniff, &hv_nosniff);
     rq_hdr(r, &hn_referrer, &hv_referrer);
     if (g_cfg->ext.https) rq_hdr(r, &hn_hsts, &hv_hsts);
+    /* The same address gives another page to a browser that asks for
+     * another language. Most pages are not kept by anyone (no-store), but
+     * a proxy that keeps what it may - a start page, an error page - must
+     * not hand the German one to the next who asks in French. */
+    if (r->lang >= 0) rq_hdr(r, &hn_vary, &hv_vary_lang);
 }
 
 /*
- * HTML pages: no script at all, styles only from our own file, frames only
- * from our own origin (the PDF). frame-ancestors is checked against every
- * ancestor: the frame page sits in the host's page, pages inside our iframe
- * sit in our frame page within the host's page - hence 'self' plus anc:
- * the allowed hosts (WOPI), or those plus the Online Viewer hosts.
- */
+* Function: html_headers_anc
+*
+* Description: HTML pages: no script at all, styles only from our own file,
+*              frames only from our own origin (the PDF). frame-ancestors is
+*              checked against every ancestor: the frame page sits in the
+*              host's page, pages inside our iframe sit in our frame page
+*              within the host's page - hence 'self' plus anc: the allowed
+*              hosts (WOPI), or those plus the Online Viewer hosts.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       anc        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if anc is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void html_headers_anc(rq *r, const struct dsc$descriptor *anc)
 {
+    DSC_IN(anc);
     static const $DESCRIPTOR(csp_head, "default-src 'none'; style-src 'self'; img-src 'self'; "
                                        "frame-src 'self'; base-uri 'none'; form-action 'none'; "
                                        "frame-ancestors 'self' ");
@@ -372,18 +759,61 @@ static void html_headers_anc(rq *r, const struct dsc$descriptor *anc)
     set_ctype(r, &ct_html);
 }
 
-/* who may embed a session's frame and document */
+/*
+* Function: ancestors_for
+*
+* Description: The frame-ancestors list for the session s: the WOPI hosts' for
+*              a WOPI session, the viewer hosts' for a viewer session.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       s          session *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static const struct dsc$descriptor *ancestors_for(const session *s)
 {
     return s->kind == SK_WOPI ? &g_cfg->frame_ancestors : &g_cfg->viewer_ancestors;
 }
 
-/* the editor frame: like html_headers_anc, but it has a script (editor.js)
- * and that script fetches tiles and posts input to our own origin, so
- * script-src and connect-src 'self' are added. No inline script, as on the
- * start page, so any markup that slipped through escaping still cannot run. */
+/*
+* Function: edit_headers_anc
+*
+* Description: the editor frame: like html_headers_anc, but it has a script
+*              (editor.js) and that script fetches tiles and posts input to our
+*              own origin, so script-src and connect-src 'self' are added. No
+*              inline script, as on the start page, so any markup that slipped
+*              through escaping still cannot run.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       anc        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if anc is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void edit_headers_anc(rq *r, const struct dsc$descriptor *anc)
 {
+    DSC_IN(anc);
     static const $DESCRIPTOR(csp_head, "default-src 'none'; style-src 'self'; script-src 'self'; "
                                        "connect-src 'self'; img-src 'self' blob:; base-uri 'none'; "
                                        "form-action 'none'; frame-ancestors 'self' ");
@@ -395,14 +825,35 @@ static void edit_headers_anc(rq *r, const struct dsc$descriptor *anc)
 }
 
 /*
- * The broadcast frame differs from the editor frame in one way: it shows the
- * converted PDF in a same-origin <iframe>, so it needs frame-src 'self'. The
- * editor paints tiles onto a canvas and never frames anything, which is why
- * edit_headers_anc keeps frame-src at the default-src 'none' default. Giving
- * the broadcast frame its own policy avoids loosening the editor's.
- */
+* Function: bcast_headers_anc
+*
+* Description: The broadcast frame differs from the editor frame in one way: it
+*              shows the converted PDF in a same-origin <iframe>, so it needs
+*              frame-src 'self'. The editor paints tiles onto a canvas and
+*              never frames anything, which is why edit_headers_anc keeps
+*              frame-src at the default-src 'none' default. Giving the
+*              broadcast frame its own policy avoids loosening the editor's.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       anc        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if anc is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void bcast_headers_anc(rq *r, const struct dsc$descriptor *anc)
 {
+    DSC_IN(anc);
     static const $DESCRIPTOR(csp_head, "default-src 'none'; style-src 'self'; script-src 'self'; "
                                        "connect-src 'self'; frame-src 'self'; img-src 'self' blob:; "
                                        "base-uri 'none'; form-action 'none'; frame-ancestors 'self' ");
@@ -414,11 +865,29 @@ static void bcast_headers_anc(rq *r, const struct dsc$descriptor *anc)
 }
 
 /*
- * The start page: the one page with a script (the copy buttons), from our
- * own origin only - no inline script, so markup that slipped through
- * escaping still could not run any. Its form submits only to itself, and
- * no other site may frame it (a framed form invites clickjacking).
- */
+* Function: start_headers
+*
+* Description: The start page: the one page with a script (the copy buttons),
+*              from our own origin only - no inline script, so markup that
+*              slipped through escaping still could not run any. Its form
+*              submits only to itself, and no other site may frame it (a framed
+*              form invites clickjacking).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void start_headers(rq *r)
 {
     static const $DESCRIPTOR(csp, "default-src 'none'; style-src 'self'; script-src 'self'; "
@@ -429,9 +898,44 @@ static void start_headers(rq *r)
     set_ctype(r, &ct_html);
 }
 
-static void page_head(buf *b, const struct dsc$descriptor *title, const struct dsc$descriptor *cls, int script)
+/*
+* Function: page_head
+*
+* Description: The start of every HTML page the server writes itself. The title
+*              is the only text in it that can come from outside (a file name),
+*              so it is the one piece that goes through buf_append_esc; cls is
+*              always one of the server's own class constants. Only the start
+*              page asks for the script (and only where its form is on); every
+*              other page is sent without one.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       b          buf *             -               IN/OUT
+*       lang       int               -               IN
+*       title      dsc$descriptor *  const           IN
+*       cls        dsc$descriptor *  const           IN
+*       script     int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if title or cls
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void page_head(buf *b, int lang, const struct dsc$descriptor *title, const struct dsc$descriptor *cls,
+                      int script)
 {
-    static const $DESCRIPTOR(h_open, "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+    DSC_IN(title);
+    DSC_IN(cls);
+    static const $DESCRIPTOR(h_open, "<!DOCTYPE html>\n<html lang=\"");
+    static const $DESCRIPTOR(h_rtl, "\" dir=\"rtl");
+    static const $DESCRIPTOR(h_head, "\"><head><meta charset=\"utf-8\">"
                                      "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
                                      "<title>");
     static const $DESCRIPTOR(h_css, "</title><link rel=\"icon\" href=\"" ASSET("favicon.ico") "\" "
@@ -440,7 +944,11 @@ static void page_head(buf *b, const struct dsc$descriptor *title, const struct d
     static const $DESCRIPTOR(h_script, "<script src=\"" ASSET("start.js") "\" defer></script>");
     static const $DESCRIPTOR(h_body, "</head>\n<body class=\"");
     static const $DESCRIPTOR(h_body_end, "\">\n");
+    /* the language of the texts, and the direction it is written in */
     buf_append(b, &h_open);
+    buf_append(b, ui_tag(lang));
+    if (ui_rtl(lang)) buf_append(b, &h_rtl);
+    buf_append(b, &h_head);
     buf_append_esc(b, title);
     buf_append(b, &h_css);
     if (script) buf_append(b, &h_script);
@@ -451,82 +959,236 @@ static void page_head(buf *b, const struct dsc$descriptor *title, const struct d
 
 /* a page with a message: errors, and the result of a failed conversion;
  * anc: who may embed it (see html_headers_anc) */
-/* The line under a message that lets an administrator find its cause: the
- * request's reference, if the request has one. The page itself stays as
- * general as before - what exactly went wrong is in the log line with the
- * same reference, and nowhere a visitor can read it. */
-static void page_ref(buf *b, const struct dsc$descriptor *ref)
+/*
+* Function: page_ref
+*
+* Description: The line under a message that lets an administrator find its
+*              cause: the request's reference, if the request has one. The page
+*              itself stays as general as before - what exactly went wrong is
+*              in the log line with the same reference, and nowhere a visitor
+*              can read it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       b          buf *             -               IN/OUT
+*       lang       int               -               IN
+*       ref        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if ref is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void page_ref(buf *b, int lang, const struct dsc$descriptor *ref)
 {
-    static const $DESCRIPTOR(p_a, "<p class=\"ref\">Reference for the administrator: <code>");
-    static const $DESCRIPTOR(p_b, "</code></p>");
+    DSC_IN(ref);
+    static const $DESCRIPTOR(p_a, "<p class=\"ref\">");
+    static const $DESCRIPTOR(p_b, "</p>");
     if (!ref->dsc$w_length) return;
     buf_append(b, &p_a);
-    buf_append_esc(b, ref);
+    ui_put(b, lang, UI_PAGE_REF_HTML, ref, NULL, NULL);
     buf_append(b, &p_b);
 }
 
+/*
+* Function: page_anc
+*
+* Description: A page of a title and one message, with the frame-ancestors the
+*              caller names (a page shown inside a host's frame must allow that
+*              host, an error before the host is known must not). Both texts
+*              are escaped: a message may quote what was requested.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               OUT
+*       status     int               -               IN
+*       title      dsc$descriptor *  const           IN
+*       msg        dsc$descriptor *  const           IN
+*       anc        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if title, msg
+*               or anc are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void page_anc(rq *r, int status, const struct dsc$descriptor *title, const struct dsc$descriptor *msg,
                      const struct dsc$descriptor *anc)
 {
+    DSC_IN(title);
+    DSC_IN(msg);
+    DSC_IN(anc);
     static const $DESCRIPTOR(p_h1, "<main><h1>");
     static const $DESCRIPTOR(p_p, "</h1><p>");
     static const $DESCRIPTOR(p_p_end, "</p>");
     static const $DESCRIPTOR(p_end, "</main>\n</body></html>\n");
     r->status = status;
     html_headers_anc(r, anc);
-    page_head(&r->out, title, &cls_msg, 0);
+    page_head(&r->out, rq_lang(r), title, &cls_msg, 0);
     buf_append(&r->out, &p_h1);
     buf_append_esc(&r->out, title);
     buf_append(&r->out, &p_p);
     buf_append_esc(&r->out, msg);
     buf_append(&r->out, &p_p_end);
-    page_ref(&r->out, &r->ref);
+    page_ref(&r->out, rq_lang(r), &r->ref);
     buf_append(&r->out, &p_end);
 }
 
+/*
+* Function: page
+*
+* Description: An HTML message page (title and msg) with the status status,
+*              framed by the configured frame-ancestors (see page_anc).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               OUT
+*       status     int               -               IN
+*       title      dsc$descriptor *  const           IN
+*       msg        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if title or msg
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void page(rq *r, int status, const struct dsc$descriptor *title, const struct dsc$descriptor *msg)
 {
+    DSC_IN(title);
+    DSC_IN(msg);
     page_anc(r, status, title, msg, &g_cfg->frame_ancestors);
 }
 
 /*
- * What a request gets that found no place at the gate: a page that says
- * so, and the request to the browser to come back - the "Refresh" header
- * (the HTML standard defines it beside <meta http-equiv="refresh">, and
- * browsers honoured it long before that), not a script: these pages run
- * none. Status 200 like the other
- * pages shown inside the frame: a 503 for one document must not make a
- * load balancer in front take the whole server for down.
- */
+* Function: gate_busy_page
+*
+* Description: What a request gets that found no place at the gate: a page that
+*              says so, and the request to the browser to come back - the
+*              "Refresh" header (the HTML standard defines it beside <meta
+*              http-equiv="refresh">, and browsers honoured it long before
+*              that), not a script: these pages run none. Status 200 like the
+*              other pages shown inside the frame: a 503 for one document must
+*              not make a load balancer in front take the whole server for
+*              down.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               OUT
+*       anc        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if anc is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void gate_busy_page(rq *r, const struct dsc$descriptor *anc)
 {
+    DSC_IN(anc);
     static const $DESCRIPTOR(hn_refresh, "Refresh");
     static const $DESCRIPTOR(hv_refresh, "5");
-    static const $DESCRIPTOR(t_preparing, "One moment");
-    static const $DESCRIPTOR(m_preparing, "The server is preparing other documents at the moment. This page "
-                                          "tries again by itself in a few seconds.");
     static const $DESCRIPTOR(p_main, "<main><p>");
     static const $DESCRIPTOR(p_end, "</p></main>\n</body></html>\n");
     r->status = 200;
     html_headers_anc(r, anc);
     rq_hdr(r, &hn_refresh, &hv_refresh);
-    page_head(&r->out, &t_preparing, &cls_msg, 0);
+    page_head(&r->out, rq_lang(r), T(r, UI_PAGE_WAIT_TITLE), &cls_msg, 0);
     buf_append(&r->out, &p_main);
-    buf_append_esc(&r->out, &m_preparing);
+    ui_put(&r->out, rq_lang(r), UI_PAGE_WAIT_TEXT, NULL, NULL, NULL);
     buf_append(&r->out, &p_end);
 }
 
+/*
+* Function: plain
+*
+* Description: A response of the content type ctype with body as it is, not to
+*              be cached (Cache-Control: no-store).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               OUT
+*       status     int               -               IN
+*       ctype      dsc$descriptor *  const           IN
+*       body       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if ctype or
+*               body are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void plain(rq *r, int status, const struct dsc$descriptor *ctype, const struct dsc$descriptor *body)
 {
+    DSC_IN(ctype);
+    DSC_IN(body);
     r->status = status;
     set_ctype(r, ctype);
     rq_hdr(r, &hn_cache, &hv_no_store);
     buf_append(&r->out, body);
 }
 
-/* log a problem; the detail goes to the log, never to the browser */
+/*
+* Function: log_detail
+*
+* Description: log a problem; the detail goes to the log, never to the browser
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       level      int               -               IN
+*       what       dsc$descriptor *  const           IN
+*       detail     dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if what or
+*               detail are not a valid descriptor.
+*               Through plat_log: changes g_evsrc, g_logdate and g_logfile;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void log_detail(int level, const struct dsc$descriptor *what, const struct dsc$descriptor *detail)
 {
+    DSC_IN(what);
+    DSC_IN_OPT(detail);
     $DESCRIPTOR_D(line);
     /* a log line: its STR$ status is not checked (see dsc.h) */
     if (detail && detail->dsc$w_length)
@@ -537,19 +1199,71 @@ static void log_detail(int level, const struct dsc$descriptor *what, const struc
     str$free1_dx(&line);
 }
 
-/* " [ref <id>]" at the end of a log line, if there is an id */
+/*
+* Function: line_ref
+*
+* Description: " [ref <id>]" at the end of a log line, if there is an id
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       line       dsc$descriptor *  -               IN/OUT
+*       ref        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if line or ref
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void line_ref(struct dsc$descriptor *line, const struct dsc$descriptor *ref)
 {
+    DSC_IN(line);
+    DSC_IN_OPT(ref);
     static const $DESCRIPTOR(k_a, " [ref ");
     static const $DESCRIPTOR(k_b, "]");
     if (ref && ref->dsc$w_length) str$concat(line, line, &k_a, ref, &k_b, DSC_END);
 }
 
-/* a line with the given reference, which may be NULL or empty (a save
- * on the way out of a session belongs to no request) */
+/*
+* Function: log_ref_corr
+*
+* Description: a line with the given reference, which may be NULL or empty (a
+*              save on the way out of a session belongs to no request)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       level      int               -               IN
+*       what       dsc$descriptor *  const           IN
+*       detail     dsc$descriptor *  const           IN
+*       corr       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if what, detail
+*               or corr are not a valid descriptor.
+*               Through plat_log: changes g_evsrc, g_logdate and g_logfile;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void log_ref_corr(int level, const struct dsc$descriptor *what, const struct dsc$descriptor *detail,
                          const struct dsc$descriptor *corr)
 {
+    DSC_IN(what);
+    DSC_IN(detail);
+    DSC_IN_OPT(corr);
     $DESCRIPTOR_D(line);
     str$concat(&line, what, detail, DSC_END);
     line_ref(&line, corr);
@@ -557,12 +1271,41 @@ static void log_ref_corr(int level, const struct dsc$descriptor *what, const str
     str$free1_dx(&line);
 }
 
-/* The same for a problem a request ran into: the line ends with the
- * request's reference, which the error page shows (page_ref). A message
- * "the document could not be displayed" on a user's screen and the reason
- * in this log are otherwise only linked by the time of day. */
+/*
+* Function: log_ref
+*
+* Description: The same for a problem a request ran into: the line ends with
+*              the request's reference, which the error page shows (page_ref).
+*              A message "the document could not be displayed" on a user's
+*              screen and the reason in this log are otherwise only linked by
+*              the time of day.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       level      int               -               IN
+*       what       dsc$descriptor *  const           IN
+*       detail     dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if what or
+*               detail are not a valid descriptor.
+*               Through plat_log: changes g_evsrc, g_logdate and g_logfile;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void log_ref(rq *r, int level, const struct dsc$descriptor *what, const struct dsc$descriptor *detail)
 {
+    DSC_IN(what);
+    DSC_IN_OPT(detail);
     $DESCRIPTOR_D(line);
     if (detail && detail->dsc$w_length)
         str$concat(&line, what, &k_sep, detail, DSC_END);
@@ -574,18 +1317,47 @@ static void log_ref(rq *r, int level, const struct dsc$descriptor *what, const s
 }
 
 /*
- * A WOPI call that failed, in one line:
- *   <what>: <reason> (HTTP <status> from <origin>); host says: ...;
- *   answered by <machine> [ref <id>]
- * origin is the host that was asked - several can be allowed, and the name
- * says which farm to look at. The id is the X-WOPI-CorrelationId that was
- * sent (t->corr): the host's log has the request under it. Whatever the
- * host put into its headers is in the line as text; plat_log() sees to it
- * that it stays one line.
- */
+* Function: log_wopi
+*
+* Description: A WOPI call that failed, in one line:
+*                <what>: <reason> (HTTP <status> from <origin>); host says: ...;
+*                answered by <machine> [ref <id>]
+*              origin is the host that was asked - several can be allowed, and
+*              the name says which farm to look at. The id is the
+*              X-WOPI-CorrelationId that was sent (t->corr): the host's log has
+*              the request under it. Whatever the host put into its headers is
+*              in the line as text; plat_log() sees to it that it stays one
+*              line.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       level      int               -               IN
+*       what       dsc$descriptor *  const           IN
+*       reason     dsc$descriptor *  const           IN
+*       status     int               -               IN
+*       src        url_t *           const           IN
+*       t          wopi_trace *      const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if what or
+*               reason are not a valid descriptor.
+*               Through plat_log: changes g_evsrc, g_logdate and g_logfile;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void log_wopi(int level, const struct dsc$descriptor *what, const struct dsc$descriptor *reason,
                      int status, const url_t *src, const wopi_trace *t)
 {
+    DSC_IN(what);
+    DSC_IN_OPT(reason);
     static const $DESCRIPTOR(k_http, " (HTTP ");
     static const $DESCRIPTOR(k_none, " (no answer");
     static const $DESCRIPTOR(k_from, " from ");
@@ -610,44 +1382,85 @@ static void log_wopi(int level, const struct dsc$descriptor *what, const struct 
 }
 
 /*
- * Why a document a host asked to have edited is not edited here: each
- * condition of the edit launch (launch, can_edit) that does not hold, in
- * words a user can read - "; " between them - into out. A host that asks
- * for editing and gets a view is otherwise a riddle on both sides: the
- * user sees a document they cannot change, and the log said only "POST
- * /oo/edit 200". The words go into the bar of the view and, with the
- * values of CheckFileInfo they come from, into the log (launch).
- */
-static void edit_refusal(const cfi *f, const struct dsc$descriptor *ext, struct dsc$descriptor *out)
+* Function: edit_refusal
+*
+* Description: Why a document a host asked to have edited is not edited here:
+*              each condition of the edit launch (launch, can_edit) that does
+*              not hold, in words a user can read - "; " between them - into
+*              out. A host that asks for editing and gets a view is otherwise a
+*              riddle on both sides: the user sees a document they cannot
+*              change, and the log said only "POST /oo/edit 200". The words go
+*              into the bar of the view and, with the values of CheckFileInfo
+*              they come from, into the log (launch).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       f          cfi *             const           IN
+*       ext        dsc$descriptor *  const           IN
+*       lang       int               -               IN
+*       out        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if ext or out
+*               are not a valid descriptor.
+*               Can give the memory of out back (it is empty then).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void edit_refusal(const cfi *f, const struct dsc$descriptor *ext, int lang, struct dsc$descriptor *out)
 {
+    DSC_IN(ext);
+    DSC_IN(out);
     static const $DESCRIPTOR(k_sep2, "; ");
-    static const $DESCRIPTOR(r_off, "editing is not enabled on this server");
-    static const $DESCRIPTOR(r_fmt, "this server does not edit this file type");
-    static const $DESCRIPTOR(r_write, "the document library does not let you change this file");
-    static const $DESCRIPTOR(r_ro, "the document library says the file is read-only");
-    static const $DESCRIPTOR(r_web, "the document library does not allow editing it in the browser");
-    static const $DESCRIPTOR(r_locks, "the document library does not offer locks for it");
-    static const $DESCRIPTOR(r_update, "the document library does not accept saving it");
-    const struct dsc$descriptor *why[7];
+    unsigned why[7];
     unsigned n = 0, i;
-    if (!g_cfg->editing) why[n++] = &r_off;
-    if (!wf_editable(ext)) why[n++] = &r_fmt;
-    if (!f->user_can_write) why[n++] = &r_write;
-    if (f->read_only) why[n++] = &r_ro;
-    if (f->web_editing_disabled) why[n++] = &r_web;
-    if (!f->supports_locks) why[n++] = &r_locks;
-    if (!f->supports_update) why[n++] = &r_update;
+    if (!g_cfg->editing) why[n++] = UI_BAR_NOEDIT_OFF;
+    if (!wf_editable(ext)) why[n++] = UI_BAR_NOEDIT_TYPE;
+    if (!f->user_can_write) why[n++] = UI_BAR_NOEDIT_WRITE;
+    if (f->read_only) why[n++] = UI_BAR_NOEDIT_READONLY;
+    if (f->web_editing_disabled) why[n++] = UI_BAR_NOEDIT_WEB;
+    if (!f->supports_locks) why[n++] = UI_BAR_NOEDIT_LOCKS;
+    if (!f->supports_update) why[n++] = UI_BAR_NOEDIT_UPDATE;
     str$free1_dx(out);
     for (i = 0; i < n; i++) {
         if (i) str$append(out, &k_sep2);
-        str$append(out, why[i]);
+        str$append(out, ui_text(lang, why[i]));
     }
 }
 
-/* the members of CheckFileInfo the edit launch looks at, as the host gave
- * them, appended to a log line: " (UserCanWrite=1 ReadOnly=0 ...)" */
+/*
+* Function: edit_caps
+*
+* Description: the members of CheckFileInfo the edit launch looks at, as the
+*              host gave them, appended to a log line: " (UserCanWrite=1
+*              ReadOnly=0 ...)"
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       f          cfi *             const           IN
+*       line       dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if line is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void edit_caps(const cfi *f, struct dsc$descriptor *line)
 {
+    DSC_IN(line);
     static const $DESCRIPTOR(k_w, " (UserCanWrite=");
     static const $DESCRIPTOR(k_ro, " ReadOnly=");
     static const $DESCRIPTOR(k_web, " WebEditingDisabled=");
@@ -670,6 +1483,27 @@ static void edit_caps(const cfi *f, struct dsc$descriptor *line)
 /* ======================================================================== */
 /* GET /hosting/discovery                                                   */
 
+/*
+* Function: build_discovery
+*
+* Description: Builds the discovery document (discovery_build) and puts it in
+*              place of the one served so far, under the discovery's lock. 1,
+*              or 0 if it could not be built - the old one then stays.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_disc and g_disc_mtx.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int build_discovery(void)
 {
     buf b;
@@ -694,11 +1528,53 @@ static int build_discovery(void)
     return 1;
 }
 
+/*
+* Function: app_reload_keys
+*
+* Description: proof keys were rotated: rebuild the discovery document
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Through build_discovery: changes g_disc and g_disc_mtx.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int app_reload_keys(void)
 {
     return build_discovery();
 }
 
+/*
+* Function: h_discovery
+*
+* Description: GET /hosting/discovery: the discovery document, as XML, with
+*              Cache-Control no-cache (hosts keep their own copy, and the proof
+*              keys can be rotated at any time). The document is copied out
+*              under its lock.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               OUT
+*
+* Side effects: Changes g_disc_mtx.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_discovery(rq *r)
 {
     static const $DESCRIPTOR(ct_xml, "text/xml; charset=utf-8");
@@ -708,13 +1584,36 @@ static void h_discovery(rq *r)
     /* hosts cache it themselves; keys can be rotated at any time */
     rq_hdr(r, &hn_cache, &hv_no_cache);
     plat_lock(&g_disc_mtx);
-    buf_add(&r->out, g_disc.p, g_disc.len);
+    buf_append64(&r->out, &g_disc.d);
     plat_unlock(&g_disc_mtx);
 }
 
 /* ======================================================================== */
 /* POST /oo/view                                                            */
 
+/*
+* Function: form_content_type
+*
+* Description: 1 if the request's Content-Type is
+*              application/x-www-form-urlencoded, in any case of letters and
+*              with or without parameters after it; else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: Calls r->header, which the caller passed: what that does is the
+*               caller's.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int form_content_type(rq *r)
 {
     static const $DESCRIPTOR(hn_ctype, "Content-Type");
@@ -730,6 +1629,32 @@ static int form_content_type(rq *r)
     return ct.dsc$w_length == n || ct.dsc$a_pointer[n] == ';' || ct.dsc$a_pointer[n] == ' ';
 }
 
+/*
+* Function: frame_page
+*
+* Description: The frame of the plain view of the session s: the page with the
+*              product's bar (document name, Close, and Edit in Browser where
+*              the host offers it) and the PDF of the document in an iframe
+*              below it, with a message behind the iframe that shows until the
+*              PDF has painted over it.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-06  Bruli       Claude       OneNote: the frame shows view.html
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void frame_page(rq *r, const session *s)
 {
     static const $DESCRIPTOR(cls_frame, "frame");
@@ -739,26 +1664,29 @@ static void frame_page(rq *r, const session *s)
     static const $DESCRIPTOR(f_brand, "<span class=\"brand\">");
     static const $DESCRIPTOR(f_close, "<a class=\"close\" href=\"");
     /* target _top: the host's page is replaced, as its Close does */
-    static const $DESCRIPTOR(f_close_end, "\" target=\"_top\" rel=\"noopener noreferrer\">Close</a>");
+    static const $DESCRIPTOR(f_close_end, "\" target=\"_top\" rel=\"noopener noreferrer\">");
+    static const $DESCRIPTOR(f_a_end, "</a>");
     /* the same for the host's edit page: the library opens the document
      * again, for editing, as Office Online's "Edit in Browser" does */
-    static const $DESCRIPTOR(f_note, "<span class=\"note\">Read-only: ");
+    static const $DESCRIPTOR(f_note, "<span class=\"note\">");
     static const $DESCRIPTOR(f_edit, "<a class=\"edit\" href=\"");
-    static const $DESCRIPTOR(f_edit_end, "\" target=\"_top\" rel=\"noopener noreferrer\" "
-                                         "title=\"Open this document for editing\">Edit in browser</a>");
+    static const $DESCRIPTOR(f_edit_title, "\" target=\"_top\" rel=\"noopener noreferrer\" title=\"");
+    static const $DESCRIPTOR(f_title_end, "\">");
     static const $DESCRIPTOR(f_header_end, "</header>\n");
     /* the message lies behind the iframe and is visible until the PDF
      * has arrived and painted over it - no script needed */
-    static const $DESCRIPTOR(f_main, "<main><p class=\"wait\">Preparing the document&#8230;</p>"
-                                     "<iframe src=\"/oo/s/");
+    static const $DESCRIPTOR(f_main, "<main><p class=\"wait\">");
+    static const $DESCRIPTOR(f_iframe, "</p><iframe src=\"/oo/s/");
     static const $DESCRIPTOR(f_pdf, "/view.pdf\" title=\"");
+    static const $DESCRIPTOR(f_html, "/view.html\" title=\"");
     static const $DESCRIPTOR(f_end, "\"></iframe></main>\n</body></html>\n");
     buf *b = &r->out;
     struct dsc$descriptor sid;
     dsc_view(&sid, s->id, SID_LEN);
     r->status = 200;
     html_headers_anc(r, ancestors_for(s));
-    page_head(b, &s->filename, s->embed ? &cls_embed : &cls_frame, 0);
+    int lang = rq_lang(r);
+    page_head(b, lang, &s->filename, s->embed ? &cls_embed : &cls_frame, 0);
     if (!s->embed) {
         buf_append(b, &f_header);
         buf_append_esc(b, &s->filename);
@@ -770,69 +1698,97 @@ static void frame_page(rq *r, const session *s)
         }
         if (s->note.dsc$w_length) {
             buf_append(b, &f_note);
-            buf_append_esc(b, &s->note);
+            ui_put(b, lang, UI_BAR_READONLY, &s->note, NULL, NULL);
             buf_append(b, &f_span_end);
         }
         if (s->edit_url.dsc$w_length) {
             buf_append(b, &f_edit);
             buf_append_esc(b, &s->edit_url);
-            buf_append(b, &f_edit_end);
+            buf_append(b, &f_edit_title);
+            ui_put(b, lang, UI_BAR_EDIT_TIP, NULL, NULL, NULL);
+            buf_append(b, &f_title_end);
+            ui_put(b, lang, UI_BAR_EDIT, NULL, NULL, NULL);
+            buf_append(b, &f_a_end);
         }
         if (s->close_url.dsc$w_length) {
             buf_append(b, &f_close);
             buf_append_esc(b, &s->close_url);
             buf_append(b, &f_close_end);
+            ui_put(b, lang, UI_BAR_CLOSE, NULL, NULL, NULL);
+            buf_append(b, &f_a_end);
         }
         buf_append(b, &f_header_end);
     }
     buf_append(b, &f_main);
+    ui_put(b, lang, UI_BAR_PREPARING, NULL, NULL, NULL);
+    buf_append(b, &f_iframe);
     buf_append(b, &sid);
-    buf_append(b, &f_pdf);
+    buf_append(b, s->onenote ? &f_html : &f_pdf);
     buf_append_esc(b, &s->filename);
     buf_append(b, &f_end);
 }
 
 /*
- * The editor frame. Its bar is written here, because it has what belongs
- * to the session: the name of the document, the address to go to on
- * "Close". What is below the bar - the ribbon, the place of the document,
- * the status bar - is the same for every document and is a file of its
- * own (web/editor.html), as are the page's style sheet and its script
- * (web/editor.css, web/editor.js; web_assets.h is how they get into the
- * program).
- *
- * The session id travels in a body data attribute (it is [A-Za-z0-9_-],
- * so safe unescaped) rather than in inline script, because the CSP
- * forbids inline script. The script talks only to /oo/s/<id>/... on this
- * origin. data-product is what the page's "File" tab says the program is.
- *
- * A workbook gets the part of a spreadsheet instead (web/sheet.html: its
- * ribbon, the formula bar, the headers of the grid, the sheet's tab), the
- * same style sheet and script, and data-kind="sheet", by which the script
- * knows which part it has. Which one is decided by the extension, as the
- * editing of the format is (wframe.h); LibreOffice's view of the file is
- * checked against it when the document is opened (doc_start).
- *
- * A reading view (s->reading) is this page too, with what is below its
- * bar from web/reader.html - a ribbon with Print and the zoom, the
- * document, the status bar - and data-mode="read". Its bar is the PDF
- * view's (frame_page): the name, the library, why it is read-only where
- * it was to be edited, "Edit in browser" where it can be; and Print - a
- * link to the PDF of the document, which opens in a tab of its own and
- * works without the script.
- *
- * A workbook's reading view (s->book, from 0.30.650) is the spreadsheet's
- * page with data-mode="read" and its own part (web/sheetread.html: a
- * ribbon with Copy, the zoom and Print, the formula bar to look at, the
- * grid, the sheets' tabs without "+").
- *
- * A presentation's reading view (s->slides, from 0.30.640) has the same
- * bar, and below it the presentation's part (web/slides.html: the slides,
- * the slide, the arrows) with its own script (web/slides.js) - the one
- * of a meeting (broadcast_frame_page), which is written for the browser
- * of Skype for Business and asks for that browser's newest mode
- * (X-UA-Compatible) here too.
- */
+* Function: edit_frame_page
+*
+* Description: The editor frame. Its bar is written here, because it has what
+*              belongs to the session: the name of the document, the address to
+*              go to on "Close". What is below the bar - the ribbon, the place
+*              of the document, the status bar - is the same for every document
+*              and is a file of its own (web/editor.html), as are the page's
+*              style sheet and its script (web/editor.css, web/editor.js;
+*              web_assets.h is how they get into the program).
+*
+*              The session id travels in a body data attribute (it is
+*              [A-Za-z0-9_-], so safe unescaped) rather than in inline script,
+*              because the CSP forbids inline script. The script talks only to
+*              /oo/s/<id>/... on this origin. data-product is what the page's
+*              "File" tab says the program is.
+*
+*              A workbook gets the part of a spreadsheet instead
+*              (web/sheet.html: its ribbon, the formula bar, the headers of the
+*              grid, the sheet's tab), the same style sheet and script, and
+*              data-kind="sheet", by which the script knows which part it has.
+*              Which one is decided by the extension, as the editing of the
+*              format is (wframe.h); LibreOffice's view of the file is checked
+*              against it when the document is opened (doc_start).
+*
+*              A reading view (s->reading) is this page too, with what is below
+*              its bar from web/reader.html - a ribbon with Print and the zoom,
+*              the document, the status bar - and data-mode="read". Its bar is
+*              the PDF view's (frame_page): the name, the library, why it is
+*              read-only where it was to be edited, "Edit in browser" where it
+*              can be; and Print - a link to the PDF of the document, which
+*              opens in a tab of its own and works without the script.
+*
+*              A workbook's reading view (s->book, from 0.30.650) is the
+*              spreadsheet's page with data-mode="read" and its own part
+*              (web/sheetread.html: a ribbon with Copy, the zoom and Print, the
+*              formula bar to look at, the grid, the sheets' tabs without "+").
+*
+*              A presentation's reading view (s->slides, from 0.30.640) has the
+*              same bar, and below it the presentation's part (web/slides.html:
+*              the slides, the slide, the arrows) with its own script
+*              (web/slides.js) - the one of a meeting (broadcast_frame_page),
+*              which is written for the browser of Skype for Business and asks
+*              for that browser's newest mode (X-UA-Compatible) here too.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void edit_frame_page(rq *r, const session *s)
 {
     static const $DESCRIPTOR(e_body, "<header>" BAR_LOGO "<span class=\"doc\">");
@@ -840,10 +1796,20 @@ static void edit_frame_page(rq *r, const session *s)
     /* what is saved, and Save: in the bar, where they are seen whichever
      * tab of the ribbon is open */
     static const $DESCRIPTOR(e_tools, "<span class=\"tools\"><span id=\"status\" role=\"status\"></span>"
-        "<button id=\"b-save\" type=\"button\" title=\"Save (Ctrl+S)\">Save</button></span>");
+        "<button id=\"b-save\" type=\"button\" title=\"");
+    static const $DESCRIPTOR(e_tools_mid, "\">");
+    static const $DESCRIPTOR(e_tools_end, "</button></span>");
     static const $DESCRIPTOR(e_close, "<a class=\"close\" href=\"");
-    static const $DESCRIPTOR(e_close_end, "\" target=\"_top\" rel=\"noopener noreferrer\">Close</a>");
+    static const $DESCRIPTOR(e_close_end, "\" target=\"_top\" rel=\"noopener noreferrer\">");
+    static const $DESCRIPTOR(e_a_end, "</a>");
     static const $DESCRIPTOR(e_header_end, "</header>\n");
+    /* the texts the script shows (messages, the status, the labels it
+     * makes), as data the script reads: a script element of a type that
+     * is not run, so the page's policy, which runs no inline script, is
+     * kept (edit_headers_anc) */
+    static const $DESCRIPTOR(e_texts, "<script type=\"application/json\" id=\"ui-texts\">");
+    static const $DESCRIPTOR(e_texts_end, "</script>\n");
+    static const $DESCRIPTOR(e_js_prefix, "js.");
     static const $DESCRIPTOR(e_script, "<script src=\"" ASSET("editor.js") "\" defer></script>\n</body></html>\n");
     static const $DESCRIPTOR(e_slides_script, "<script src=\"" ASSET("slides.js") "\" defer></script>\n"
                                               "</body></html>\n");
@@ -853,10 +1819,12 @@ static void edit_frame_page(rq *r, const session *s)
      * carries the session id in a data-sid attribute, which is where
      * editor.js reads it. No inline script hands it over - the page has
      * none (edit_headers_anc). */
-    static const $DESCRIPTOR(h_open, "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+    static const $DESCRIPTOR(h_open, "<!DOCTYPE html>\n<html lang=\"");
+    static const $DESCRIPTOR(h_rtl, "\" dir=\"rtl");
+    static const $DESCRIPTOR(h_head, "\"><head><meta charset=\"utf-8\">"
                                      "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
                                      "<title>");
-    static const $DESCRIPTOR(h_open_slides, "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+    static const $DESCRIPTOR(h_head_slides, "\"><head><meta charset=\"utf-8\">"
                                             "<meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">"
                                             "<meta name=\"viewport\" content=\"width=device-width, "
                                             "initial-scale=1\"><title>");
@@ -872,25 +1840,27 @@ static void edit_frame_page(rq *r, const session *s)
     static const $DESCRIPTOR(h_body_end, "\">\n");
     /* the reading view's bar */
     static const $DESCRIPTOR(r_brand, "<span class=\"brand\">");
-    static const $DESCRIPTOR(r_note, "<span class=\"note\">Read-only: ");
+    static const $DESCRIPTOR(r_note, "<span class=\"note\">");
     /* the status: what the page has to say for a moment (Copied, or which
      * keys copy where the browser would not let the button do it) */
     static const $DESCRIPTOR(r_print, "<span class=\"tools\"><span id=\"status\" role=\"status\"></span>"
                                       "<a class=\"print\" href=\"/oo/s/");
-    static const $DESCRIPTOR(r_print_end, "/view.pdf\" target=\"_blank\" rel=\"noopener noreferrer\" "
-                                          "title=\"Open the document as a PDF file, to print it or to save it\">"
-                                          "Print</a>");
+    static const $DESCRIPTOR(r_print_end, "/view.pdf\" target=\"_blank\" rel=\"noopener noreferrer\" title=\"");
+    static const $DESCRIPTOR(r_title_end, "\">");
     static const $DESCRIPTOR(r_edit, "<a class=\"edit\" href=\"");
-    static const $DESCRIPTOR(r_edit_end, "\" target=\"_top\" rel=\"noopener noreferrer\" "
-                                         "title=\"Open this document for editing\">Edit in browser</a>");
+    static const $DESCRIPTOR(r_edit_end, "\" target=\"_top\" rel=\"noopener noreferrer\" title=\"");
     buf *b = &r->out;
+    int lang = rq_lang(r);
     struct dsc$descriptor sid;
     int sheet = s->book || (!s->reading && wf_ext_kind(&s->ext) == WF_KIND_SHEET);
     dsc_view(&sid, s->id, SID_LEN);
     r->status = 200;
     edit_headers_anc(r, ancestors_for(s));
     if (s->slides) rq_hdr(r, &hn_xua, &hv_edge);
-    buf_append(b, s->slides ? &h_open_slides : &h_open);
+    buf_append(b, &h_open);
+    buf_append(b, ui_tag(lang));
+    if (ui_rtl(lang)) buf_append(b, &h_rtl);
+    buf_append(b, s->slides ? &h_head_slides : &h_head);
     buf_append_esc(b, &s->filename);
     buf_append(b, &h_css);
     if (s->reading) buf_append(b, &h_read_class);
@@ -912,51 +1882,157 @@ static void edit_frame_page(rq *r, const session *s)
         }
         if (s->note.dsc$w_length) {
             buf_append(b, &r_note);
-            buf_append_esc(b, &s->note);
+            ui_put(b, lang, UI_BAR_READONLY, &s->note, NULL, NULL);
             buf_append(b, &e_span);
         }
         buf_append(b, &r_print);
         buf_append(b, &sid);
         buf_append(b, &r_print_end);
+        ui_put(b, lang, UI_BAR_PRINT_TIP, NULL, NULL, NULL);
+        buf_append(b, &r_title_end);
+        ui_put(b, lang, UI_BAR_PRINT, NULL, NULL, NULL);
+        buf_append(b, &e_a_end);
         if (s->edit_url.dsc$w_length) {
             buf_append(b, &r_edit);
             buf_append_esc(b, &s->edit_url);
             buf_append(b, &r_edit_end);
+            ui_put(b, lang, UI_BAR_EDIT_TIP, NULL, NULL, NULL);
+            buf_append(b, &r_title_end);
+            ui_put(b, lang, UI_BAR_EDIT, NULL, NULL, NULL);
+            buf_append(b, &e_a_end);
         }
         buf_append(b, &e_span);          /* the end of the tools */
     } else {
         buf_append(b, &e_tools);
+        ui_put(b, lang, UI_BAR_SAVE_TIP, NULL, NULL, NULL);
+        buf_append(b, &e_tools_mid);
+        ui_put(b, lang, UI_BAR_SAVE, NULL, NULL, NULL);
+        buf_append(b, &e_tools_end);
     }
     if (s->close_url.dsc$w_length) {
         buf_append(b, &e_close);
         buf_append_esc(b, &s->close_url);
         buf_append(b, &e_close_end);
+        ui_put(b, lang, UI_BAR_CLOSE, NULL, NULL, NULL);
+        buf_append(b, &e_a_end);
     }
     buf_append(b, &e_header_end);
-    if (s->slides) {
-        buf_add(b, web_slides_html, sizeof web_slides_html);
-        buf_append(b, &e_slides_script);
-        return;
-    }
-    if (s->book) buf_add(b, web_sheetread_html, sizeof web_sheetread_html);
-    else if (s->reading) buf_add(b, web_reader_html, sizeof web_reader_html);
-    else if (sheet) buf_add(b, web_sheet_html, sizeof web_sheet_html);
-    else buf_add(b, web_editor_html, sizeof web_editor_html);
-    buf_append(b, &e_script);
+    /* the part of the page below the bar (web/): its texts are {{key}} of
+     * the catalog, filled in here in the page's language */
+    if (s->slides) ui_expand(b, lang, &a_slides_html);
+    else if (s->book) ui_expand(b, lang, &a_sheetread_html);
+    else if (s->reading) ui_expand(b, lang, &a_reader_html);
+    else if (sheet) ui_expand(b, lang, &a_sheet_html);
+    else ui_expand(b, lang, &a_editor_html);
+    buf_append(b, &e_texts);
+    ui_json(b, lang, &e_js_prefix);
+    buf_append(b, &e_texts_end);
+    buf_append(b, s->slides ? &e_slides_script : &e_script);
 }
 
 static void edit_frame_page(rq *r, const session *s);
 static void broadcast_frame_page(rq *r, const session *s);
 static int show_join(rq *r, session *s);
 
-/* the four ways a host opens the frame (the WOPI actions) */
-enum { LM_VIEW, LM_EDIT, LM_PRESENT, LM_ATTEND };
+/* the ways a host opens the frame (the WOPI actions), and OneNote's */
+enum { LM_VIEW, LM_EDIT, LM_PRESENT, LM_ATTEND, LM_ONENOTE };
 
-/* a host opens the frame with the access token. The modes share everything
- * up to the point where the document is served: a read-only PDF viewer
- * (view), the editor (edit, when writable and enabled), or the broadcast
- * frame (present/attend, for a PowerPoint shown in a Skype for Business
- * meeting). Anything not available falls back to the plain view. */
+/*
+* Function: is_section_name
+*
+* Description: 1 if the file name ends in ".one" (in any case): a OneNote
+*              section. policy_app_for does not know the extension - it is no
+*              format of the file apps, which discovery lists from that table
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int is_section_name(const struct dsc$descriptor *name)
+{
+    DSC_IN_OPT(name);
+    static const $DESCRIPTOR(k_dot_one, ".one");
+    struct dsc$descriptor tail;
+    if (name->dsc$w_length <= 4) return 0;
+    dsc_part(&tail, name, name->dsc$w_length - 4u, 4u);
+    return str$case_blind_compare(&tail, &k_dot_one) == 0;
+}
+
+/*
+* Function: onenote_asked_edit
+*
+* Description: 1 if the OneNote action that opened this view writes: discovery
+*              gives the view and embedview actions "edit=0" in their urlsrc
+*              (discovery.c, onenote_app), the edit and open actions nothing
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int onenote_asked_edit(rq *r)
+{
+    static const $DESCRIPTOR(p_edit, "edit");
+    static const $DESCRIPTOR(k_zero, "0");
+    struct dsc$descriptor *v = rq_dsc(r);
+    return param_get(&r->query, &p_edit, 0, v) != 1 || str$compare_eql(v, &k_zero) != 0;
+}
+
+/*
+* Function: launch
+*
+* Description: A host opens the frame with the access token. The modes share
+*              everything up to the point where the document is served: a
+*              read-only PDF viewer (view), the editor (edit, when writable and
+*              enabled), the broadcast frame (present/attend, for a PowerPoint
+*              shown in a Skype for Business meeting), or the read-only OneNote
+*              view (a notebook, which is a folder to the host, or one of its
+*              sections). Anything not available falls back to the plain view.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*       mode       int       -               IN
+*
+* Side effects: Through log_ref, log_wopi, sess_new, sess_put, show_join,
+*               wopi_check_file_info and 1 more: changes g_evicted, g_evsrc,
+*               g_logdate, g_logfile, g_shows_mtx, g_shows_ready, g_slot and
+*               w_nul; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-06  Bruli       Claude       OneNote: notebooks (folders) and sections
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void launch(rq *r, int mode)
 {
     static const $DESCRIPTOR(p_wopisrc, "WOPISrc");
@@ -965,41 +2041,10 @@ static void launch(rq *r, int mode)
     static const $DESCRIPTOR(p_embed, "embed");
     static const $DESCRIPTOR(hv_post, "POST");
     static const $DESCRIPTOR(k_one, "1");
-    static const $DESCRIPTOR(m_post, "This address is opened by a WOPI host with a form POST that carries the "
-                                     "access token.");
-    static const $DESCRIPTOR(t_large, "Request too large");
-    static const $DESCRIPTOR(m_large, "The request body is too large.");
-    static const $DESCRIPTOR(t_unsupported, "Unsupported request");
-    static const $DESCRIPTOR(m_form, "The request must be an HTML form post.");
-    static const $DESCRIPTOR(m_src_bad, "WOPISrc is malformed or given twice.");
-    static const $DESCRIPTOR(m_src_missing, "WOPISrc is missing.");
-    static const $DESCRIPTOR(m_token_missing, "The access token is missing.");
-    static const $DESCRIPTOR(m_ttl_bad, "access_token_ttl is malformed.");
-    static const $DESCRIPTOR(t_expired, "Access expired");
-    static const $DESCRIPTOR(m_expired, "The access token has expired. Reload the page in your document library.");
     static const $DESCRIPTOR(l_rejected, "rejected WOPISrc");
-    static const $DESCRIPTOR(m_src_invalid, "WOPISrc is not a valid address.");
     static const $DESCRIPTOR(l_shape, "WOPISrc is not the address of a WOPI file (.../wopi*/files/<id>)");
     static const $DESCRIPTOR(l_host, "WOPI host not in AllowedHosts");
-    static const $DESCRIPTOR(t_host, "Host not allowed");
-    static const $DESCRIPTOR(m_host, "This server does not serve documents for this host.");
     static const $DESCRIPTOR(l_cfi, "CheckFileInfo failed");
-    static const $DESCRIPTOR(t_denied, "Access denied");
-    static const $DESCRIPTOR(m_denied, "The document library refused access to this document.");
-    static const $DESCRIPTOR(m_gone, "The document no longer exists.");
-    static const $DESCRIPTOR(t_unavailable, "Document library unavailable");
-    static const $DESCRIPTOR(m_unavailable, "The document library could not be reached.");
-    static const $DESCRIPTOR(t_host_error, "Document library error");
-    static const $DESCRIPTOR(m_host_status, "The document library answered with an error (HTTP ");
-    static const $DESCRIPTOR(m_host_status_end, ").");
-    static const $DESCRIPTOR(m_host_answer, "The document library sent an answer that this server cannot use.");
-    static const $DESCRIPTOR(t_type, "Unsupported file type");
-    static const $DESCRIPTOR(m_type, "This file type cannot be displayed.");
-    static const $DESCRIPTOR(t_restricted, "Restricted document");
-    static const $DESCRIPTOR(m_restricted, "The document library does not allow printing, copying or downloading "
-                                           "this document; this viewer cannot enforce that.");
-    static const $DESCRIPTOR(t_too_big, "Document too large");
-    static const $DESCRIPTOR(m_too_big, "The document is larger than this server accepts.");
     struct dsc$descriptor *src_s = rq_dsc(r), *token = rq_dsc(r), *ttl_s = rq_dsc(r), *embed = rq_dsc(r);
     struct dsc$descriptor *why = rq_dsc(r), *err = rq_dsc(r), *ext = rq_dsc(r), *note = rq_dsc(r);
     struct dsc$descriptor form;
@@ -1007,7 +2052,7 @@ static void launch(rq *r, int mode)
     cfi f;
     wopi_trace tr;
     session *s = NULL;
-    int st, app, rc, editing = 0, can_edit = 0, bcast = 0;
+    int st, app, rc, editing = 0, can_edit = 0, bcast = 0, kind;
     uint64_t ttl = 0, now = plat_now_ms(), max = (uint64_t) g_cfg->max_file_mb * MB;
 
     url_init(&src);
@@ -1015,61 +2060,79 @@ static void launch(rq *r, int mode)
     wopi_trace_init(&tr);
     if (r->method != M_POST) {
         rq_hdr(r, &hn_allow, &hv_post);
-        page(r, 405, &t_method, &m_post);
+        page(r, 405, T(r, UI_PAGE_METHOD_TITLE), T(r, UI_WOPI_POST_TEXT));
         goto done;
     }
-    if (r->body_too_big || !$VMS_STATUS_SUCCESS(dsc_view(&form, r->body, r->body_len))) {
-        page(r, 413, &t_large, &m_large);
+    if (r->body_too_big || !$VMS_STATUS_SUCCESS(dsc64_text(&form, &r->body, 0, r->body.dsc64$q_length))) {
+        page(r, 413, T(r, UI_WOPI_LARGE_TITLE), T(r, UI_WOPI_LARGE_TEXT));
         goto done;
     }
     if (!form_content_type(r)) {
-        page(r, 415, &t_unsupported, &m_form);
+        page(r, 415, T(r, UI_WOPI_FORM_TITLE), T(r, UI_WOPI_FORM_TEXT));
         goto done;
     }
     rc = param_get(&r->query, &p_wopisrc, 0, src_s);
     if (rc != 1) {
-        page(r, 400, &t_bad_request, rc < 0 ? &m_src_bad : &m_src_missing);
+        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), rc < 0 ? T(r, UI_WOPI_SRC_BAD) : T(r, UI_WOPI_SRC_MISSING));
         goto done;
     }
     rc = param_get(&form, &p_token, 1, token);
     if (rc != 1 || token->dsc$w_length == 0) {
-        page(r, 400, &t_bad_request, &m_token_missing);
+        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_WOPI_TOKEN_MISSING));
         goto done;
     }
     rc = param_get(&form, &p_ttl, 1, ttl_s);
     if (rc < 0 || (rc == 1 && ttl_s->dsc$w_length && !dsc_to_u64(ttl_s, &ttl))) {
-        page(r, 400, &t_bad_request, &m_ttl_bad);
+        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_WOPI_TTL_BAD));
         goto done;
     }
     /* access_token_ttl: when the token expires, ms since 1970; 0 = unknown */
     if (ttl && ttl <= now) {
-        page(r, 401, &t_expired, &m_expired);
+        page(r, 401, T(r, UI_WOPI_EXPIRED_TITLE), T(r, UI_WOPI_EXPIRED_TEXT));
         goto done;
     }
     if (param_get(&r->query, &p_embed, 0, embed) < 0) str$free1_dx(embed);
 
     if (!url_parse(&src, src_s, why)) {
         log_ref(r, LOG_WARN, &l_rejected, why);
-        page(r, 400, &t_bad_request, &m_src_invalid);
+        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_WOPI_SRC_INVALID));
         goto done;
     }
     if (!policy_host_allowed(g_cfg, &src)) {
         log_ref(r, LOG_WARN, &l_host, &src.origin);
-        page(r, 403, &t_host, &m_host);
+        page(r, 403, T(r, UI_WOPI_HOST_TITLE), T(r, UI_WOPI_HOST_TEXT));
         goto done;
     }
     /* the host may be asked - but only for a WOPI file, not for any path
-     * a visitor likes (config.h) */
-    if (!policy_wopisrc_path(&src.path)) {
+     * a visitor likes (config.h); a folder only for OneNote, whose notebook
+     * is one on SharePoint */
+    kind = policy_wopisrc_kind(&src.path);
+    if (kind != WOPISRC_FILE && !(kind == WOPISRC_FOLDER && mode == LM_ONENOTE)) {
         log_ref(r, LOG_WARN, &l_rejected, &l_shape);
-        page(r, 400, &t_bad_request, &m_src_invalid);
+        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_WOPI_SRC_INVALID));
         goto done;
     }
 
     /* the request's reference is the correlation id of its calls: the
      * host logs it, the log line below ends with it, the page shows it */
     str$copy_dx(&tr.corr, rq_ref(r));
-    if (!wopi_check_file_info(g_cfg, &src, token, r->zone, &f, &tr, &st, err)) {
+    /* A OneNote notebook is a folder: its name comes from CheckFolderInfo,
+     * and what is in it is asked for when the view is made (convert_onenote).
+     * The folder stands in for the file from here on - its name is the
+     * view's title, and there is no size to check: each section is checked
+     * against MaxFileSizeMB when it is fetched. */
+    if (kind == WOPISRC_FOLDER) {
+        static const $DESCRIPTOR(l_cfo, "CheckFolderInfo failed");
+        if (!wopi_check_folder_info(g_cfg, &src, token, r->zone, &f.base_file_name, &tr, &st, err)) {
+            log_wopi(LOG_WARN, &l_cfo, err, st, &src, &tr);
+            page(r, st == 401 || st == 403 ? 403 : st == 404 ? 404 : 502,
+                 st == 401 || st == 403 ? T(r, UI_WOPI_DENIED_TITLE) : st == 404 ? T(r, UI_PAGE_NOT_FOUND_TITLE) : T(r, UI_WOPI_UNAVAILABLE_TITLE),
+                 st == 401 || st == 403 ? T(r, UI_WOPI_DENIED_TEXT) : st == 404 ? T(r, UI_WOPI_GONE_TEXT) : T(r, UI_WOPI_UNAVAILABLE_TEXT));
+            goto done;
+        }
+        f.have_size = 1;
+        f.size = 0;
+    } else if (!wopi_check_file_info(g_cfg, &src, token, r->zone, &f, &tr, &st, err)) {
         log_wopi(LOG_WARN, &l_cfi, err, st, &src, &tr);
         /* Four different things used to end on the one page "Document
          * library unavailable": no connection (or no trusted certificate),
@@ -1079,26 +2142,42 @@ static void launch(rq *r, int mode)
          * rest. The status is the host's own answer to this user's
          * request; naming it gives nothing away. */
         if (st == 401 || st == 403) {
-            page(r, 403, &t_denied, &m_denied);
+            page(r, 403, T(r, UI_WOPI_DENIED_TITLE), T(r, UI_WOPI_DENIED_TEXT));
         } else if (st == 404) {
-            page(r, 404, &t_not_found, &m_gone);
+            page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_WOPI_GONE_TEXT));
         } else if (st == 0) {
-            page(r, 502, &t_unavailable, &m_unavailable);
+            page(r, 502, T(r, UI_WOPI_UNAVAILABLE_TITLE), T(r, UI_WOPI_UNAVAILABLE_TEXT));
         } else if (st != 200) {
             struct dsc$descriptor *m = rq_dsc(r);
-            if (!$VMS_STATUS_SUCCESS(str$copy_dx(m, &m_host_status)) ||
-                !$VMS_STATUS_SUCCESS(dsc_append_u64(m, (uint64_t) st)) ||
-                !$VMS_STATUS_SUCCESS(str$append(m, &m_host_status_end)))
+            $DESCRIPTOR_D(code);
+            if (!$VMS_STATUS_SUCCESS(dsc_append_u64(&code, (uint64_t) st)) ||
+                !$VMS_STATUS_SUCCESS(ui_fmt(m, rq_lang(r), UI_WOPI_HOST_STATUS_TEXT, &code, NULL, NULL)))
                 r->oom = 1;
-            page(r, 502, &t_host_error, m);
+            str$free1_dx(&code);
+            page(r, 502, T(r, UI_WOPI_HOST_ERROR_TITLE), m);
         } else {
-            page(r, 502, &t_host_error, &m_host_answer);
+            page(r, 502, T(r, UI_WOPI_HOST_ERROR_TITLE), T(r, UI_WOPI_HOST_ANSWER_TEXT));
         }
         goto done;
     }
-    app = policy_app_for(&f.base_file_name, ext);
+    if (mode == LM_ONENOTE) {
+        /* a notebook (a folder), or one of its sections (a .one); the
+         * .onetoc2 index is never asked for as a file: discovery binds it
+         * with useParent, so the host sends its folder */
+        static const $DESCRIPTOR(k_one, "one");
+        app = APP_NONE;
+        if (kind == WOPISRC_FOLDER) {
+            app = APP_ONENOTE;
+            str$copy_dx(ext, &k_one);
+        } else if (is_section_name(&f.base_file_name)) {
+            app = APP_ONENOTE;
+            str$copy_dx(ext, &k_one);
+        }
+    } else {
+        app = policy_app_for(&f.base_file_name, ext);
+    }
     if (app == APP_NONE) {
-        page(r, 415, &t_type, &m_type);
+        page(r, 415, T(r, UI_WOPI_TYPE_TITLE), T(r, UI_WOPI_TYPE_TEXT));
         goto done;
     }
     /* edit only when it was asked for, is enabled, the host grants writes
@@ -1106,16 +2185,17 @@ static void launch(rq *r, int mode)
      * (wf_editable - what discovery lists; a host may still ask for more,
      * from a discovery it read when the list was longer). Otherwise the
      * document is served read-only, as a view. */
-    can_edit = g_cfg->editing && wf_editable(ext) && f.user_can_write && !f.read_only && !f.web_editing_disabled &&
-               f.supports_locks && f.supports_update;
+    can_edit = app != APP_ONENOTE && g_cfg->editing && wf_editable(ext) && f.user_can_write && !f.read_only &&
+               !f.web_editing_disabled && f.supports_locks && f.supports_update;
     editing = mode == LM_EDIT && can_edit;
     if (mode == LM_EDIT && !can_edit) {
         /* asked to edit, and served a view: why, in the log - with the
          * host's own words for it - and in the bar of the view */
         static const $DESCRIPTOR(l_noedit, "edit asked for, view served");
         $DESCRIPTOR_D(detail);
-        edit_refusal(&f, ext, note);
-        str$copy_dx(&detail, note);
+        /* the bar's in the language of the page, the log's in English */
+        edit_refusal(&f, ext, rq_lang(r), note);
+        edit_refusal(&f, ext, 0, &detail);
         edit_caps(&f, &detail);
         log_ref(r, LOG_WARN, &l_noedit, &detail);
         str$free1_dx(&detail);
@@ -1129,17 +2209,17 @@ static void launch(rq *r, int mode)
      * the host's policy. The editor shows no PDF, so the restriction does
      * not apply to it. */
     if (!editing && (f.disable_print || f.disable_export || f.restricted)) {
-        page(r, 403, &t_restricted, &m_restricted);
+        page(r, 403, T(r, UI_WOPI_RESTRICTED_TITLE), T(r, UI_WOPI_RESTRICTED_TEXT));
         goto done;
     }
     if ((uint64_t) f.size > max) {
-        page(r, 413, &t_too_big, &m_too_big);
+        page(r, 413, T(r, UI_WOPI_TOO_BIG_TITLE), T(r, UI_WOPI_TOO_BIG_TEXT));
         goto done;
     }
 
     s = sess_new(0);
     if (!s) {
-        page(r, 503, &t_busy, &m_busy);
+        page(r, 503, T(r, UI_PAGE_BUSY_TITLE), T(r, UI_PAGE_BUSY_TEXT));
         goto done;
     }
     if (!$VMS_STATUS_SUCCESS(str$copy_dx(&s->src, src_s)) || !$VMS_STATUS_SUCCESS(str$copy_dx(&s->token, token)) ||
@@ -1150,12 +2230,19 @@ static void launch(rq *r, int mode)
         goto done;
     }
     s->app = app;
+    s->onenote = app == APP_ONENOTE ? (kind == WOPISRC_FOLDER ? 2 : 1) : 0;
     s->editing = editing;
     s->broadcast = bcast == LM_PRESENT ? 1 : bcast == LM_ATTEND ? 2 : 0;
     s->size = (uint64_t) f.size;
     s->embed = str$compare_eql(embed, &k_one) == 0;
     /* (after embed is known: an embedded view has no bar to show it in) */
     if (mode == LM_EDIT && !can_edit && !s->embed) str$copy_dx(&s->note, note);
+    /* OneNote is read here, not edited yet: a host that asked for its edit
+     * action (the notebook's default) is told so in the bar */
+    if (s->onenote && !s->embed && onenote_asked_edit(r)) {
+        static const $DESCRIPTOR(m_one_ro, "notebooks are shown, not yet edited, by this server");
+        str$copy_dx(&s->note, &m_one_ro);
+    }
     if (ttl) s->expires_ms = ttl < now + 24u * 3600u * 1000u ? ttl : now + 24u * 3600u * 1000u;
     if (f.close_url.dsc$w_length) {
         /* only a link back into an allowed host: CloseUrl comes from the
@@ -1196,7 +2283,7 @@ static void launch(rq *r, int mode)
         static const $DESCRIPTOR(r_badurl, "the document library's edit page is no address of an allowed host");
         $DESCRIPTOR_D(detail);
         if (!can_edit)
-            edit_refusal(&f, ext, &detail);
+            edit_refusal(&f, ext, 0, &detail);
         else
             str$copy_dx(&detail, f.host_edit_url.dsc$w_length ? &r_badurl : &r_nourl);
         edit_caps(&f, &detail);
@@ -1223,6 +2310,8 @@ static void launch(rq *r, int mode)
      * cannot be opened that way, the meeting's page shows the PDF, as up
      * to 0.30.630 (slides.js). */
     if (!editing && !s->broadcast && !s->embed && app == APP_WORD && g_cfg->reading_docs) s->reading = 1;
+    /* (a OneNote view is its own page, made by the worker: never one of the
+     * LibreOffice views below) */
     /* From 0.30.650 workbooks too, of every format of Excel's: the grid,
      * the sheets' tabs, the formula bar, as the editor shows them - the
      * cells selected and copied, nothing changed (input_event). */
@@ -1244,23 +2333,182 @@ static void launch(rq *r, int mode)
     }
 done:
     /* the token was copied into the session; the request's copy is wiped */
-    if (token->dsc$a_pointer) mem_fill(token->dsc$a_pointer, 0, token->dsc$w_length);
+    dsc_wipe(token);
     if (s) sess_put(s);
     cfi_free(&f);
     wopi_trace_free(&tr);
     url_free(&src);
 }
 
+/*
+* Function: h_view
+*
+* Description: The WOPI action view: opens the frame read-only (launch,
+*              LM_VIEW).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: Through launch: changes g_evicted, g_evsrc, g_logdate,
+*               g_logfile, g_shows_mtx, g_shows_ready, g_slot and w_nul; writes
+*               files, pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; sends on the network;
+*               writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_view(rq *r) { launch(r, LM_VIEW); }
+/*
+* Function: h_edit
+*
+* Description: The WOPI action edit: opens the frame for editing (launch,
+*              LM_EDIT); launch falls back to the plain view where editing is
+*              not available.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: Through launch: changes g_evicted, g_evsrc, g_logdate,
+*               g_logfile, g_shows_mtx, g_shows_ready, g_slot and w_nul; writes
+*               files, pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; sends on the network;
+*               writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_edit(rq *r) { launch(r, LM_EDIT); }
+/*
+* Function: h_present
+*
+* Description: The WOPI action present: the presenter's frame of a broadcast
+*              (launch, LM_PRESENT).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: Through launch: changes g_evicted, g_evsrc, g_logdate,
+*               g_logfile, g_shows_mtx, g_shows_ready, g_slot and w_nul; writes
+*               files, pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; sends on the network;
+*               writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_present(rq *r) { launch(r, LM_PRESENT); }
+/*
+* Function: h_attend
+*
+* Description: The WOPI action attend: an attendee's frame of a broadcast
+*              (launch, LM_ATTEND).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: Through launch: changes g_evicted, g_evsrc, g_logdate,
+*               g_logfile, g_shows_mtx, g_shows_ready, g_slot and w_nul; writes
+*               files, pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; sends on the network;
+*               writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_attend(rq *r) { launch(r, LM_ATTEND); }
+
+
+
+/*
+* Function: h_onenote
+*
+* Description: The WOPI actions of the OneNote app (discovery.c, onenote_app):
+*              a notebook or a section of one, shown read-only. Not served
+*              unless EnableOneNote is set: discovery does not offer them then,
+*              and an address that is not offered is not answered either.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: Through launch: changes g_evicted, g_evsrc, g_logdate,
+*               g_logfile, g_shows_mtx, g_shows_ready, g_slot and w_nul; writes
+*               files, pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; sends on the network;
+*               writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void h_onenote(rq *r)
+{
+    if (!g_cfg->onenote) {
+        page(r, 404, T(r, UI_ONENOTE_OFF_TITLE), T(r, UI_ONENOTE_OFF_TEXT));
+        return;
+    }
+    launch(r, LM_ONENOTE);
+}
 
 /* ======================================================================== */
 /* GET /  - the start page                                                  */
 
-/* the formats, grouped by application, from the same table that decides
- * what is accepted - the page cannot promise a format the server refuses */
+/*
+* Function: add_formats
+*
+* Description: the formats, grouped by application, from the same table that
+*              decides what is accepted - the page cannot promise a format the
+*              server refuses
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       b          buf *     -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void add_formats(buf *b)
 {
     static const $DESCRIPTOR(word, "Word");
@@ -1294,11 +2542,33 @@ static void add_formats(buf *b)
     buf_append(b, &x_ul_end);
 }
 
-/* an address as pasted: surrounding blanks, and the quotes Explorer's
- * "Copy as path" puts around a path, are not part of it. v becomes a view
- * of the part of raw that remains. */
+/*
+* Function: trim_address
+*
+* Description: an address as pasted: surrounding blanks, and the quotes
+*              Explorer's "Copy as path" puts around a path, are not part of
+*              it. v becomes a view of the part of raw that remains.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       v          dsc$descriptor *  -               OUT
+*       raw        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if raw is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void trim_address(struct dsc$descriptor *v, const struct dsc$descriptor *raw)
 {
+    DSC_IN(raw);
     size_t a = 0, e = raw->dsc$w_length;
     const char *p = raw->dsc$a_pointer;
     while (a < e && (p[a] == ' ' || p[a] == '\t')) a++;
@@ -1307,18 +2577,68 @@ static void trim_address(struct dsc$descriptor *v, const struct dsc$descriptor *
     dsc_part(v, raw, a, e - a);
 }
 
-/* a result field with its copy button; the button is hidden until
- * start.js shows it, so without the script nothing is offered that does
- * not work - the field can still be selected and copied by hand */
-static void copy_button(buf *b, const struct dsc$descriptor *field)
+/*
+* Function: copy_button
+*
+* Description: a result field with its copy button; the button is hidden until
+*              start.js shows it, so without the script nothing is offered that
+*              does not work - the field can still be selected and copied by
+*              hand
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       b          buf *             -               IN/OUT
+*       lang       int               -               IN
+*       field      dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if field is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void copy_button(buf *b, int lang, const struct dsc$descriptor *field)
 {
+    DSC_IN(field);
     static const $DESCRIPTOR(x_open, "<button type=\"button\" class=\"copy\" data-copy=\"");
-    static const $DESCRIPTOR(x_close, "\" hidden>Copy to clipboard</button>");
+    static const $DESCRIPTOR(x_hidden, "\" hidden>");
+    static const $DESCRIPTOR(x_close, "</button>");
     buf_append(b, &x_open);
     buf_append(b, field);
+    buf_append(b, &x_hidden);
+    ui_put(b, lang, UI_START_COPY, NULL, NULL, NULL);
     buf_append(b, &x_close);
 }
 
+/*
+* Function: h_start
+*
+* Description: GET /: the start page - the product's name and version, what the
+*              server is for, and the Online Viewers form with a worked example
+*              of the links it makes (viewer_normalize), filled in from src=
+*              when the page's own form sent an address.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_start(rq *r)
 {
     static const $DESCRIPTOR(p_src, "src");
@@ -1329,49 +2649,49 @@ static void h_start(rq *r)
     static const $DESCRIPTOR(x_header, "<header><img class=\"brand\" src=\"" ASSET("systime-logo.png") "\" "
                                        "width=\"101\" height=\"96\" alt=\"Systime\">"
                                        "<span class=\"product\">" WOPI_PRODUCT_NAME "</span></header>\n<main>\n");
-    static const $DESCRIPTOR(x_off, "<h1>Office documents in the web browser</h1>\n"
-                                    "<p class=\"lead\">This server shows Word, Excel and PowerPoint documents for "
-                                    "SharePoint Server, Exchange Server and Skype for Business Server.</p>\n"
-                                    "<p class=\"note\">Opening documents by their address is turned off on this "
-                                    "server.</p>\n");
-    static const $DESCRIPTOR(x_intro, "<h1>Open documents in a web browser</h1>\n"
-                                      "<p class=\"lead\">Create a link that shows a Word, Excel or PowerPoint "
-                                      "document in any web browser. Nothing needs to be installed to read it.</p>\n"
-                                      "<form method=\"get\" action=\"/\">\n"
-                                      "<label for=\"src\">Address of the document (http, https or "
-                                      "\\\\server\\share\\file)</label>\n"
-                                      "<div class=\"row\"><input id=\"src\" name=\"src\" type=\"text\" required "
-                                      "spellcheck=\"false\" autocomplete=\"off\" "
+    static const $DESCRIPTOR(x_h1, "<h1>");
+    static const $DESCRIPTOR(x_h1_lead, "</h1>\n<p class=\"lead\">");
+    static const $DESCRIPTOR(x_lead_note, "</p>\n<p class=\"note\">");
+    static const $DESCRIPTOR(x_p_end, "</p>\n");
+    static const $DESCRIPTOR(x_form, "</p>\n<form method=\"get\" action=\"/\">\n<label for=\"src\">");
+    static const $DESCRIPTOR(x_input, "</label>\n<div class=\"row\"><input id=\"src\" name=\"src\" type=\"text\" "
+                                      "required spellcheck=\"false\" autocomplete=\"off\" "
                                       "placeholder=\"https://intranet.example.com/docs/report.docx\" value=\"");
-    static const $DESCRIPTOR(x_form_end, "\"><button type=\"submit\">Create link</button></div>\n</form>\n");
+    static const $DESCRIPTOR(x_submit, "\"><button type=\"submit\">");
+    static const $DESCRIPTOR(x_form_end, "</button></div>\n</form>\n");
     static const $DESCRIPTOR(x_error, "<p class=\"error\" role=\"alert\">");
     static const $DESCRIPTOR(x_error_end, "</p>\n");
-    static const $DESCRIPTOR(x_res_link, "<section class=\"result\">\n<h2>Open the document in a browser</h2>\n"
-                                         "<div class=\"row\"><input id=\"link\" type=\"text\" readonly "
-                                         "aria-label=\"Link\" value=\"");
+    static const $DESCRIPTOR(x_res_link, "<section class=\"result\">\n<h2>");
+    static const $DESCRIPTOR(x_res_link_input, "</h2>\n<div class=\"row\"><input id=\"link\" type=\"text\" readonly "
+                                               "aria-label=\"");
+    static const $DESCRIPTOR(x_value, "\" value=\"");
     static const $DESCRIPTOR(x_attr_end, "\">");
     static const $DESCRIPTOR(x_test, "</div>\n<a class=\"test\" href=\"");
-    static const $DESCRIPTOR(x_res_code, "\" target=\"_blank\" rel=\"noopener\">Test this link</a>\n</section>\n"
-                                         "<section class=\"result\">\n<h2>Embed the document in a web page</h2>\n"
-                                         "<textarea id=\"code\" readonly rows=\"6\" aria-label=\"Embedding code\">");
+    static const $DESCRIPTOR(x_test_end, "\" target=\"_blank\" rel=\"noopener\">");
+    static const $DESCRIPTOR(x_res_code, "</a>\n</section>\n<section class=\"result\">\n<h2>");
+    static const $DESCRIPTOR(x_res_code_area, "</h2>\n<textarea id=\"code\" readonly rows=\"6\" aria-label=\"");
     static const $DESCRIPTOR(x_code_end, "</textarea>\n<div class=\"row\">");
     static const $DESCRIPTOR(x_res_end, "</div>\n</section>\n");
-    static const $DESCRIPTOR(x_manual, "<section class=\"manual\">\n<h2>Writing links yourself</h2>\n"
-                                       "<p>Put the address of the document, URL-encoded, into the <code>src</code> "
-                                       "parameter. For a document at <code>");
-    static const $DESCRIPTOR(x_ex_link, "</code>:</p>\n<dl><dt>Link</dt><dd><code>");
-    static const $DESCRIPTOR(x_ex_code, "</code></dd><dt>Embedding code</dt><dd><code>");
-    static const $DESCRIPTOR(x_types, "</code></dd></dl>\n<h2>File types</h2>\n");
-    static const $DESCRIPTOR(x_note, "<p class=\"small\">A document must be readable without signing in, from a "
-                                     "location this server's administrator has allowed.</p>\n</section>\n");
+    static const $DESCRIPTOR(x_manual, "<section class=\"manual\">\n<h2>");
+    static const $DESCRIPTOR(x_h2_p, "</h2>\n<p>");
+    static const $DESCRIPTOR(x_ex_link, "</p>\n<dl><dt>");
+    static const $DESCRIPTOR(x_dt_dd, "</dt><dd><code>");
+    static const $DESCRIPTOR(x_ex_code, "</code></dd><dt>");
+    static const $DESCRIPTOR(x_types, "</code></dd></dl>\n<h2>");
+    static const $DESCRIPTOR(x_h2_end, "</h2>\n");
+    static const $DESCRIPTOR(x_note, "<p class=\"small\">");
+    static const $DESCRIPTOR(x_note_end, "</p>\n</section>\n");
     /* The version, so that "is the new build running?" is answered by
      * looking at the server: a redeployed package that Windows Installer
      * did not accept left the old build in service without any sign of it.
      * The version only, not the commit: this page is public (version.h). */
-    static const $DESCRIPTOR(x_footer, "</main>\n<footer>" WOPI_PRODUCT_NAME " " WOPI_VERSION_STR
-                                       " &#183; documents are rendered "
-                                       "with LibreOffice &#183; <a href=\"/hosting/discovery\">WOPI discovery</a>"
-                                       "</footer>\n</body></html>\n");
+    static const $DESCRIPTOR(x_footer, "</main>\n<footer>" WOPI_PRODUCT_NAME " " WOPI_VERSION_STR " &#183; ");
+    static const $DESCRIPTOR(x_footer_link, " &#183; <a href=\"/hosting/discovery\">");
+    static const $DESCRIPTOR(x_footer_end, "</a></footer>\n");
+    /* the texts of start.js (Copied), as data it reads: see edit_frame_page */
+    static const $DESCRIPTOR(x_texts, "<script type=\"application/json\" id=\"ui-texts\">");
+    static const $DESCRIPTOR(x_texts_end, "</script>\n</body></html>\n");
+    static const $DESCRIPTOR(x_js_prefix, "js.");
     /* the worked example of the recipe, built by the same functions */
     static const $DESCRIPTOR(ex_path, "\\\\servername\\path1\\path2\\file.docx");
     static const $DESCRIPTOR(ex_name, "file.docx");
@@ -1382,6 +2702,7 @@ static void h_start(rq *r)
     const struct dsc$descriptor *src = norm;
     vsrc v;
     int on = g_cfg->nviewer > 0, have = 0, rc = V_OK;
+    int lang = rq_lang(r);
 
     vsrc_init(&v);
     dsc_view(&typed, NULL, 0);
@@ -1405,56 +2726,97 @@ static void h_start(rq *r)
 
     r->status = 200;
     start_headers(r);
-    page_head(b, &title, &cls_start, on);
+    page_head(b, lang, &title, &cls_start, on);
     buf_append(b, &x_header);
     if (!on) {
-        buf_append(b, &x_off);
+        buf_append(b, &x_h1);
+        ui_put(b, lang, UI_START_OFF_HEADING, NULL, NULL, NULL);
+        buf_append(b, &x_h1_lead);
+        ui_put(b, lang, UI_START_OFF_LEAD, NULL, NULL, NULL);
+        buf_append(b, &x_lead_note);
+        ui_put(b, lang, UI_START_OFF_NOTE, NULL, NULL, NULL);
+        buf_append(b, &x_p_end);
         goto foot;
     }
 
-    buf_append(b, &x_intro);
+    buf_append(b, &x_h1);
+    ui_put(b, lang, UI_START_HEADING, NULL, NULL, NULL);
+    buf_append(b, &x_h1_lead);
+    ui_put(b, lang, UI_START_LEAD, NULL, NULL, NULL);
+    buf_append(b, &x_form);
+    ui_put(b, lang, UI_START_ADDRESS_LABEL, NULL, NULL, NULL);
+    buf_append(b, &x_input);
     buf_append_esc(b, &typed);
+    buf_append(b, &x_submit);
+    ui_put(b, lang, UI_START_CREATE, NULL, NULL, NULL);
     buf_append(b, &x_form_end);
 
     if (have && rc != V_OK) {
         buf_append(b, &x_error);
-        buf_append(b, viewer_reason(rc));
+        ui_put(b, lang, viewer_reason(rc), NULL, NULL, NULL);
         buf_append(b, &x_error_end);
     } else if (have) {
         if (!$VMS_STATUS_SUCCESS(viewer_link(link, g_cfg, src, 0)) ||
-            !$VMS_STATUS_SUCCESS(viewer_embed_code(code, g_cfg, src, &v.filename))) {
+            !$VMS_STATUS_SUCCESS(viewer_embed_code(code, g_cfg, lang, src, &v.filename))) {
             r->oom = 1;
             goto done;
         }
         buf_append(b, &x_res_link);
+        ui_put(b, lang, UI_START_RESULT_LINK_HEADING, NULL, NULL, NULL);
+        buf_append(b, &x_res_link_input);
+        ui_put(b, lang, UI_START_RESULT_LINK_LABEL, NULL, NULL, NULL);
+        buf_append(b, &x_value);
         buf_append_esc(b, link);
         buf_append(b, &x_attr_end);
-        copy_button(b, &f_link);
+        copy_button(b, lang, &f_link);
         buf_append(b, &x_test);
         buf_append_esc(b, link);
+        buf_append(b, &x_test_end);
+        ui_put(b, lang, UI_START_RESULT_TEST, NULL, NULL, NULL);
         buf_append(b, &x_res_code);
+        ui_put(b, lang, UI_START_RESULT_CODE_HEADING, NULL, NULL, NULL);
+        buf_append(b, &x_res_code_area);
+        ui_put(b, lang, UI_START_RESULT_CODE_LABEL, NULL, NULL, NULL);
+        buf_append(b, &x_attr_end);
         buf_append_esc(b, code);
         buf_append(b, &x_code_end);
-        copy_button(b, &f_code);
+        copy_button(b, lang, &f_code);
         buf_append(b, &x_res_end);
     }
 
     if (!$VMS_STATUS_SUCCESS(viewer_link(link, g_cfg, &ex_path, 0)) ||
-        !$VMS_STATUS_SUCCESS(viewer_embed_code(code, g_cfg, &ex_path, &ex_name))) {
+        !$VMS_STATUS_SUCCESS(viewer_embed_code(code, g_cfg, lang, &ex_path, &ex_name))) {
         r->oom = 1;
         goto done;
     }
     buf_append(b, &x_manual);
-    buf_append_esc(b, &ex_path);
+    ui_put(b, lang, UI_START_MANUAL_HEADING, NULL, NULL, NULL);
+    buf_append(b, &x_h2_p);
+    ui_put(b, lang, UI_START_MANUAL_INTRO_HTML, &ex_path, NULL, NULL);
     buf_append(b, &x_ex_link);
+    ui_put(b, lang, UI_START_RESULT_LINK_LABEL, NULL, NULL, NULL);
+    buf_append(b, &x_dt_dd);
     buf_append_esc(b, link);
     buf_append(b, &x_ex_code);
+    ui_put(b, lang, UI_START_RESULT_CODE_LABEL, NULL, NULL, NULL);
+    buf_append(b, &x_dt_dd);
     buf_append_esc(b, code);
     buf_append(b, &x_types);
+    ui_put(b, lang, UI_START_TYPES_HEADING, NULL, NULL, NULL);
+    buf_append(b, &x_h2_end);
     add_formats(b);
     buf_append(b, &x_note);
+    ui_put(b, lang, UI_START_NOTE, NULL, NULL, NULL);
+    buf_append(b, &x_note_end);
 foot:
     buf_append(b, &x_footer);
+    ui_put(b, lang, UI_START_FOOTER_RENDERED, NULL, NULL, NULL);
+    buf_append(b, &x_footer_link);
+    ui_put(b, lang, UI_START_FOOTER_DISCOVERY, NULL, NULL, NULL);
+    buf_append(b, &x_footer_end);
+    buf_append(b, &x_texts);
+    ui_json(b, lang, &x_js_prefix);
+    buf_append(b, &x_texts_end);
 done:
     vsrc_free(&v);
 }
@@ -1462,15 +2824,39 @@ done:
 /* ======================================================================== */
 /* GET /op/view.aspx?src=...  and  /op/embed.aspx?src=...                   */
 
+/*
+* Function: h_viewer
+*
+* Description: The Online Viewers (/op/view.aspx and /op/embed.aspx, embed):
+*              checks the document's address src= against the viewer policy
+*              (viewer_check), opens an Online Viewer session for it and serves
+*              the frame; an error page, with the viewer's frame-ancestors, for
+*              an address that is missing, malformed, not allowed or of a file
+*              type that is not shown.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*       embed      int       -               IN
+*
+* Side effects: Through log_ref, sess_new, sess_put: changes g_evicted,
+*               g_evsrc, g_logdate, g_logfile, g_slot and w_nul; writes files,
+*               pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_viewer(rq *r, int embed)
 {
     static const $DESCRIPTOR(p_src, "src");
-    static const $DESCRIPTOR(t_unavailable, "Not available");
-    static const $DESCRIPTOR(m_src_bad, "The address (src) is malformed or given twice.");
-    static const $DESCRIPTOR(m_src_missing, "The address of the document (src) is missing.");
     static const $DESCRIPTOR(l_refused, "Online Viewer: address refused");
-    static const $DESCRIPTOR(t_location, "Location not allowed");
-    static const $DESCRIPTOR(t_type, "Unsupported file type");
     struct dsc$descriptor *raw = rq_dsc(r), *src = rq_dsc(r), *why = rq_dsc(r);
     const struct dsc$descriptor *anc = &g_cfg->viewer_ancestors;
     vsrc v;
@@ -1482,7 +2868,7 @@ static void h_viewer(rq *r, int embed)
      * that embeds the document, the message is visible instead of a
      * frame the browser blocked */
     if (g_cfg->nviewer == 0) {
-        page_anc(r, 404, &t_unavailable, viewer_reason(V_OFF), anc);
+        page_anc(r, 404, T(r, UI_VIEWER_UNAVAILABLE_TITLE), T(r, viewer_reason(V_OFF)), anc);
         goto done;
     }
     /* form = 0: in a link, '+' is a plus sign. The links built here
@@ -1494,21 +2880,22 @@ static void h_viewer(rq *r, int embed)
         goto done;
     }
     if (p != 1 || src->dsc$w_length == 0) {
-        page_anc(r, 400, &t_bad_request, p < 0 ? &m_src_bad : &m_src_missing, anc);
+        page_anc(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), p < 0 ? T(r, UI_VIEWER_SRC_BAD) : T(r, UI_VIEWER_SRC_MISSING), anc);
         goto done;
     }
     rc = viewer_check(g_cfg, src, &v, why);
     if (rc != V_OK) {
         log_ref(r, LOG_WARN, &l_refused, why);
         page_anc(r, rc == V_HOST ? 403 : rc == V_TYPE ? 415 : 400,
-                 rc == V_HOST ? &t_location : rc == V_TYPE ? &t_type : &t_bad_request, viewer_reason(rc), anc);
+                 rc == V_HOST ? T(r, UI_VIEWER_LOCATION_TITLE) : rc == V_TYPE ? T(r, UI_WOPI_TYPE_TITLE) :
+                 T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, viewer_reason(rc)), anc);
         goto done;
     }
     /* an Online Viewer session: anyone can ask for one, so it has a share
      * of the table of its own and may be replaced (session.h) */
     s = sess_new(1);
     if (!s) {
-        page_anc(r, 503, &t_busy, &m_busy, anc);
+        page_anc(r, 503, T(r, UI_PAGE_BUSY_TITLE), T(r, UI_PAGE_BUSY_TEXT), anc);
         goto done;
     }
     if (!$VMS_STATUS_SUCCESS(str$copy_dx(&s->src, src)) || !$VMS_STATUS_SUCCESS(str$copy_dx(&s->filename, &v.filename)) ||
@@ -1528,28 +2915,84 @@ done:
 /* ======================================================================== */
 /* GET /oo/s/<id>/view.pdf                                                  */
 
+/*
+* Function: is_pdf
+*
+* Description: 1 if the file at path begins with "%PDF-", the signature of a
+*              PDF; 0 if it does not or cannot be read.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       path       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path is not
+*               a valid descriptor.
+*               Through plat_read_head: opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int is_pdf(const struct dsc$descriptor *path)
 {
+    DSC_IN(path);
     static const $DESCRIPTOR(magic, "%PDF-");
     unsigned char h[5];
-    return plat_read_head(path, h, 5) && mem_eq(h, magic.dsc$a_pointer, 5);
+    struct dsc$descriptor head;
+    /* the block the file's first bytes are read into, described before the
+     * read: the platform fills exactly what the descriptor covers. Zeroed
+     * first, so a read that fails leaves no leftovers of the stack in it. */
+    mem_fill(h, 0, sizeof h);
+    dsc_view(&head, h, sizeof h);
+    if (!plat_read_head(path, &head)) return 0;
+    return str$compare_eql(&head, &magic) == 0;
 }
 
 /*
- * Does the content match the extension? LibreOffice does not trust the
- * extension: it sniffs the content and, failing a match, falls back to
- * other import filters - an HTML page named report.docx would go through
- * the HTML import, which can fetch linked resources. Every supported
- * format has a fixed signature, so anything else is refused before
- * LibreOffice sees it:
- *   OOXML and OpenDocument  ZIP          50 4B 03 04
- *   doc, xls, ppt, dot ...  OLE2         D0 CF 11 E0 A1 B1 1A E1
- *   rtf                     "{\rtf"
- */
+* Function: magic_ok
+*
+* Description: Does the content match the extension? LibreOffice does not trust
+*              the extension: it sniffs the content and, failing a match, falls
+*              back to other import filters - an HTML page named report.docx
+*              would go through the HTML import, which can fetch linked
+*              resources. Every supported format has a fixed signature, so
+*              anything else is refused before LibreOffice sees it:
+*                OOXML and OpenDocument  ZIP          50 4B 03 04
+*                doc, xls, ppt, dot ...  OLE2         D0 CF 11 E0 A1 B1 1A E1
+*                rtf                     "{\rtf"
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       ext        dsc$descriptor *  const           IN
+*       path       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if ext or path
+*               are not a valid descriptor.
+*               Through plat_read_head: opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int magic_ok(const struct dsc$descriptor *ext, const struct dsc$descriptor *path)
 {
-    static const unsigned char zip[4] = { 0x50, 0x4B, 0x03, 0x04 };
-    static const unsigned char ole[8] = { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1 };
+    DSC_IN(ext);
+    DSC_IN(path);
+    /* the signatures as string constants; a file's first bytes are
+     * compared with them as strings (STR$COMPARE_EQL), not as two arrays
+     * with a length typed beside them */
+    static const $DESCRIPTOR(zip, "\x50\x4B\x03\x04");
+    static const $DESCRIPTOR(ole, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1");
     static const $DESCRIPTOR(rtf_magic, "{\\rtf");
     static const $DESCRIPTOR(e_rtf, "rtf");
     /* the extensions in OLE2 files; ext is a lower-case table constant */
@@ -1560,24 +3003,57 @@ static int magic_ok(const struct dsc$descriptor *ext, const struct dsc$descripto
     static const $DESCRIPTOR(e_pot, "pot");
     static const $DESCRIPTOR(e_pps, "pps");
     unsigned char h[8];
-    if (!plat_read_head(path, h, 8)) return 0;
-    if (str$compare_eql(ext, &e_rtf) == 0) return mem_eq(h, rtf_magic.dsc$a_pointer, rtf_magic.dsc$w_length);
+    struct dsc$descriptor all, head;
+    mem_fill(h, 0, sizeof h);       /* as in is_pdf */
+    dsc_view(&all, h, sizeof h);
+    if (!plat_read_head(path, &all)) return 0;
+    if (str$compare_eql(ext, &e_rtf) == 0) {
+        dsc_part(&head, &all, 0, rtf_magic.dsc$w_length);
+        return str$compare_eql(&head, &rtf_magic) == 0;
+    }
     if (str$compare_eql(ext, &e_doc) == 0 || str$compare_eql(ext, &e_dot) == 0 ||
         str$compare_eql(ext, &e_xls) == 0 || str$compare_eql(ext, &e_ppt) == 0 ||
         str$compare_eql(ext, &e_pot) == 0 || str$compare_eql(ext, &e_pps) == 0)
-        return mem_eq(h, ole, 8);
-    return mem_eq(h, zip, 4);       /* the x-formats, xlsb, odt/ods/odp */
+        return str$compare_eql(&all, &ole) == 0;
+    dsc_part(&head, &all, 0, zip.dsc$w_length);
+    return str$compare_eql(&head, &zip) == 0;       /* the x-formats, xlsb, odt/ods/odp */
 }
 
 /*
- * Online Viewer, http(s): an anonymous GET - no headers of ours, no
- * credentials (the HTTP client never answers an authentication challenge),
- * no cookies, no redirects followed. The HTTP client checks every address
- * the host resolves to, as for WOPI hosts.
- */
+* Function: fetch_url
+*
+* Description: Online Viewer, http(s): an anonymous GET - no headers of ours,
+*              no credentials (the HTTP client never answers an authentication
+*              challenge), no cookies, no redirects followed. The HTTP client
+*              checks every address the host resolves to, as for WOPI hosts.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       src        dsc$descriptor *  const           IN
+*       max        uint64_t          -               IN
+*       in         dsc$descriptor *  const           IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if src, in or
+*               err are not a valid descriptor.
+*               Through plat_http_get: writes files, pipes or devices; opens or
+*               creates files; sends on the network.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int fetch_url(const struct dsc$descriptor *src, uint64_t max, const struct dsc$descriptor *in,
                      struct dsc$descriptor *err)
 {
+    DSC_IN(src);
+    DSC_IN(in);
+    DSC_IN(err);
     static const $DESCRIPTOR(m_status, "HTTP status ");
     url_t u;
     http_get g;
@@ -1617,24 +3093,47 @@ done:
     return rc;
 }
 
-/* the document into the file in: from the WOPI host, a web server or a
- * share. 0 on failure, with the message for the user in msg - s->error
- * for the PDF view, s->edit_error for an editor or a reading view
- * (session.h). A message is a constant; if even its copy fails, the
- * generic one set before stays. */
-static int fetch(rq *r, session *s, const struct dsc$descriptor *in, struct dsc$descriptor *msg)
+/*
+* Function: fetch
+*
+* Description: the document into the file in: from the WOPI host, a web server
+*              or a share. 0 on failure, with the message for the user in msg -
+*              s->error for the PDF view, s->edit_error for an editor or a
+*              reading view (session.h). A message is a constant; if even its
+*              copy fails, the generic one set before stays.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       s          session *         -               IN/OUT
+*       in         dsc$descriptor *  const           IN
+*       lang       int               -               IN
+*       msg        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if in or msg
+*               are not a valid descriptor.
+*               Through fetch_url, log_ref, log_wopi, plat_unc_read,
+*               wopi_get_file: changes g_evsrc, g_logdate and g_logfile; writes
+*               files, pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; sends on the network;
+*               writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int fetch(rq *r, session *s, const struct dsc$descriptor *in, int lang, struct dsc$descriptor *msg)
 {
+    DSC_IN(in);
+    DSC_IN(msg);
     static const $DESCRIPTOR(l_getfile, "GetFile failed");
     static const $DESCRIPTOR(l_download, "Online Viewer: download failed");
     static const $DESCRIPTOR(l_share, "Online Viewer: share read failed");
-    static const $DESCRIPTOR(m_library, "The document could not be loaded from the document library.");
-    static const $DESCRIPTOR(m_notfound, "The document was not found at its address.");
-    static const $DESCRIPTOR(m_denied, "This server may not read the document. Documents opened by their "
-                                       "address must be readable without signing in.");
-    static const $DESCRIPTOR(m_toobig, "The document is larger than this server accepts.");
-    static const $DESCRIPTOR(m_redirect, "The address forwards to another location. Use the final address "
-                                         "of the document.");
-    static const $DESCRIPTOR(m_failed, "The document could not be loaded from its address.");
     struct dsc$descriptor *err = rq_dsc(r), *why = rq_dsc(r);
     uint64_t max = (uint64_t) g_cfg->max_file_mb * MB;
     int st = 0, rc;
@@ -1651,7 +3150,7 @@ static int fetch(rq *r, session *s, const struct dsc$descriptor *in, struct dsc$
              wopi_get_file(g_cfg, &src, &s->token, max, in, r->zone, &tr, &st, err);
         if (!ok) {
             log_wopi(LOG_WARN, &l_getfile, err, st, &src, &tr);
-            str$copy_dx(msg, &m_library);
+            str$copy_dx(msg, ui_text(lang, UI_DOC_FETCH_LIBRARY));
         }
         wopi_trace_free(&tr);
         url_free(&src);
@@ -1663,19 +3162,44 @@ static int fetch(rq *r, session *s, const struct dsc$descriptor *in, struct dsc$
      * what they can act on */
     log_ref(r, LOG_WARN, s->kind == SK_URL ? &l_download : &l_share, err);
     switch (rc) {
-    case FETCH_NOTFOUND: m = &m_notfound; break;
-    case FETCH_DENIED:   m = &m_denied; break;
-    case FETCH_TOOBIG:   m = &m_toobig; break;
-    case FETCH_REDIRECT: m = &m_redirect; break;
-    default:             m = &m_failed; break;
+    case FETCH_NOTFOUND: m = ui_text(lang, UI_DOC_FETCH_NOTFOUND); break;
+    case FETCH_DENIED:   m = ui_text(lang, UI_DOC_FETCH_DENIED); break;
+    case FETCH_TOOBIG:   m = ui_text(lang, UI_DOC_FETCH_TOOBIG); break;
+    case FETCH_REDIRECT: m = ui_text(lang, UI_DOC_FETCH_REDIRECT); break;
+    default:             m = ui_text(lang, UI_DOC_FETCH_FAILED); break;
     }
     str$copy_dx(msg, m);
     return 0;
 }
 
-/* "<what>: <n> ms" pieces of a log line */
+/*
+* Function: line_ms
+*
+* Description: Appends what, the number ms and " ms" to line (a piece of a
+*              timing log line).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       line       dsc$descriptor *  -               IN/OUT
+*       what       dsc$descriptor *  const           IN
+*       ms         uint64_t          -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if line or what
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void line_ms(struct dsc$descriptor *line, const struct dsc$descriptor *what, uint64_t ms)
 {
+    DSC_IN(line);
+    DSC_IN(what);
     static const $DESCRIPTOR(k_ms, " ms");
     str$append(line, what);
     dsc_append_u64(line, ms);
@@ -1715,9 +3239,47 @@ static const $DESCRIPTOR(k_note_err, ".err");
 static const $DESCRIPTOR(k_note_fonts, ".fonts");
 static const $DESCRIPTOR(k_note_alias, ".alias");
 
+/*
+* Function: worker_note
+*
+* Description: Appends lead and the text of the note prof + suffix that the
+*              worker left to detail, and removes the note. At most `most`
+*              bytes (and NOTE_MAX) are read. A character cut by that limit is
+*              dropped; text that is not UTF-8 anyway is kept with every byte
+*              that is not ASCII shown as '?' (the Windows Event Log takes the
+*              line as UTF-16 and would lose all of it). See the comment at
+*              NOTE_MAX for why the text is treated as untrusted.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       prof       dsc$descriptor *  const           IN
+*       suffix     dsc$descriptor *  const           IN
+*       lead       dsc$descriptor *  const           IN
+*       most       size_t            -               IN
+*       detail     dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if prof,
+*               suffix, lead or detail are not a valid descriptor.
+*               Through plat_file_size, plat_read_head, plat_remove_tree:
+*               changes w_nul; creates, moves or deletes files and directories;
+*               opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void worker_note(const struct dsc$descriptor *prof, const struct dsc$descriptor *suffix,
                         const struct dsc$descriptor *lead, size_t most, struct dsc$descriptor *detail)
 {
+    DSC_IN(prof);
+    DSC_IN(suffix);
+    DSC_IN(lead);
+    DSC_IN(detail);
     unsigned char b[NOTE_MAX];
     $DESCRIPTOR_D(path);
     struct dsc$descriptor text;
@@ -1728,28 +3290,60 @@ static void worker_note(const struct dsc$descriptor *prof, const struct dsc$desc
     if (!$VMS_STATUS_SUCCESS(str$concat(&path, prof, suffix, DSC_END))) return;
     size = plat_file_size(&path);
     n = size <= 0 ? 0 : size > (int64_t) most ? most : (size_t) size;
-    if (n && plat_read_head(&path, b, n)) {
+    /* text: the n bytes of b the note is read into (n <= NOTE_MAX, which a
+     * descriptor holds) - and from here on the note itself */
+    if (n && $VMS_STATUS_SUCCESS(dsc_view(&text, b, n)) && plat_read_head(&path, &text)) {
         /* cut in the middle of a character: drop the piece. If that does
          * not make it UTF-8, the fault is not at the end: all of it
          * stays, with every byte that is not ASCII shown as '?' (the
          * Windows Event Log takes the line as UTF-16, and an invalid byte
          * would lose all of it) */
         size_t all = n;
-        while (n && trimmed < 3 && !utf8_valid(b, n)) { n--; trimmed++; }
-        if (!utf8_valid(b, n)) {
+        while (n && trimmed < 3 && !utf8_valid_dx(&text)) {
+            n--;
+            trimmed++;
+            dsc_view(&text, b, n);
+        }
+        if (!utf8_valid_dx(&text)) {
             n = all;
+            dsc_view(&text, b, n);
             for (i = 0; i < n; i++)
                 if (b[i] >= 0x80) b[i] = '?';
         }
-        if (n && $VMS_STATUS_SUCCESS(dsc_view(&text, b, n))) str$concat(detail, detail, lead, &text, DSC_END);
+        if (n) str$concat(detail, detail, lead, &text, DSC_END);
     }
     plat_remove_tree(&path);
     str$free1_dx(&path);
 }
 
-/* "; the worker says: ..." for a worker that did not deliver */
+/*
+* Function: worker_says
+*
+* Description: "; the worker says: ..." for a worker that did not deliver
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       prof       dsc$descriptor *  const           IN
+*       detail     dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if prof or
+*               detail are not a valid descriptor.
+*               Through worker_note: changes w_nul; creates, moves or deletes
+*               files and directories; opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void worker_says(const struct dsc$descriptor *prof, struct dsc$descriptor *detail)
 {
+    DSC_IN(prof);
+    DSC_IN(detail);
     static const $DESCRIPTOR(k_says, "; the worker says: ");
     worker_note(prof, &k_note_err, &k_says, NOTE_MAX, detail);
 }
@@ -1760,18 +3354,68 @@ static void worker_says(const struct dsc$descriptor *prof, struct dsc$descriptor
  * more); a longer one is a worker that does not keep to that, and is cut
  * here. */
 #define FONTS_NOTE_MAX 1200u
+/*
+* Function: worker_fonts
+*
+* Description: Appends "; fonts LibreOffice did not find: " and the names from
+*              the worker's .fonts note to line, if it left one (worker_note).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       prof       dsc$descriptor *  const           IN
+*       line       dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if prof or line
+*               are not a valid descriptor.
+*               Through worker_note: changes w_nul; creates, moves or deletes
+*               files and directories; opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void worker_fonts(const struct dsc$descriptor *prof, struct dsc$descriptor *line)
 {
+    DSC_IN(prof);
+    DSC_IN(line);
     static const $DESCRIPTOR(k_fonts, "; fonts LibreOffice did not find: ");
     worker_note(prof, &k_note_fonts, &k_fonts, FONTS_NOTE_MAX, line);
 }
 
-/* What the worker wrote goes when it has been read, or when nobody wants
- * to read it - the progress of a worker that delivered, the fonts of a
- * document that could not be shown: it does not lie beside the PDF for
- * as long as the session lasts. */
+/*
+* Function: worker_forget
+*
+* Description: What the worker wrote goes when it has been read, or when nobody
+*              wants to read it - the progress of a worker that delivered, the
+*              fonts of a document that could not be shown: it does not lie
+*              beside the PDF for as long as the session lasts.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       prof       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if prof is not
+*               a valid descriptor.
+*               Through plat_remove_tree: changes w_nul; creates, moves or
+*               deletes files and directories.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void worker_forget(const struct dsc$descriptor *prof)
 {
+    DSC_IN(prof);
     $DESCRIPTOR_D(path);
     if ($VMS_STATUS_SUCCESS(str$concat(&path, prof, &k_note_err, DSC_END))) plat_remove_tree(&path);
     if ($VMS_STATUS_SUCCESS(str$concat(&path, prof, &k_note_fonts, DSC_END))) plat_remove_tree(&path);
@@ -1810,25 +3454,74 @@ static void worker_forget(const struct dsc$descriptor *prof)
 #define FONTS_GIVE_FILES 256u
 #define FONTS_GIVE_BYTES (64u * 1024u * 1024u)
 
+/*
+* Function: app_fonts_dir
+*
+* Description: The directory of the extra fonts into dir: FontsDir if it is
+*              configured, else "fonts" in the data directory. 1, or 0 if it
+*              could not be built.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       dir        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if dir is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int app_fonts_dir(const config *c, struct dsc$descriptor *dir)
 {
+    DSC_IN(dir);
     static const $DESCRIPTOR(k_fonts, "fonts");
     if (c->fonts_dir.dsc$w_length) return $VMS_STATUS_SUCCESS(str$copy_dx(dir, &c->fonts_dir));
     return $VMS_STATUS_SUCCESS(str$concat(dir, &c->data_dir, &k_path_sep, &k_fonts, DSC_END));
 }
 
-/* The fonts for the job whose profile lo_profile_write() has just
- * written. Whatever fails here leaves a job with fewer fonts, and the
- * log line of its document says which it missed.
- *
- * With them goes a note for the worker, <profile>.alias: the text of
- * FontAliases, if there is one. The profile has those pairs as
- * LibreOffice's replacement table (lo_profile.c); the worker needs them
- * to tell a font that was replaced on the administrator's word from one
- * that is missing (lokworker.c, "which of the fonts LibreOffice names
- * are missing"). */
+/*
+* Function: fonts_give
+*
+* Description: The fonts for the job whose profile lo_profile_write() has just
+*              written. Whatever fails here leaves a job with fewer fonts, and
+*              the log line of its document says which it missed.
+*
+*              With them goes a note for the worker, <profile>.alias: the text
+*              of FontAliases, if there is one. The profile has those pairs as
+*              LibreOffice's replacement table (lo_profile.c); the worker needs
+*              them to tell a font that was replaced on the administrator's
+*              word from one that is missing (lokworker.c, "which of the fonts
+*              LibreOffice names are missing").
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       prof       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if prof is not
+*               a valid descriptor.
+*               Through plat_fonts_copy, plat_mkdir: creates, moves or deletes
+*               files and directories; opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void fonts_give(const config *c, const struct dsc$descriptor *prof)
 {
+    DSC_IN(prof);
     static const $DESCRIPTOR(k_user, "user");
     static const $DESCRIPTOR(k_fonts, "fonts");
     $DESCRIPTOR_D(dir);
@@ -1836,7 +3529,7 @@ static void fonts_give(const config *c, const struct dsc$descriptor *prof)
     fonts_found found;
     if (c->font_aliases.dsc$w_length &&
         $VMS_STATUS_SUCCESS(str$concat(&to, prof, &k_note_alias, DSC_END)))
-        plat_write_file(&to, c->font_aliases.dsc$a_pointer, c->font_aliases.dsc$w_length);
+        plat_write_text(&to, &c->font_aliases);
     /* counted first: without fonts there is no directory for them, and
      * most servers have none */
     if (app_fonts_dir(c, &dir) && plat_fonts_copy(&dir, NULL, FONTS_GIVE_FILES, FONTS_GIVE_BYTES, &found) &&
@@ -1848,8 +3541,39 @@ static void fonts_give(const config *c, const struct dsc$descriptor *prof)
     str$free1_dx(&to);
 }
 
+/*
+* Function: app_fonts
+*
+* Description: The font files the server keeps for its documents - in FontsDir,
+*              or in "fonts" below the data directory, which this creates - as
+*              one line for the log: how many go to every worker, how many that
+*              are named like fonts do not, or that there are none. Like
+*              app_selftest it needs nothing app_start() sets up; the service
+*              calls it before each self-test. report: class D.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       report     dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if report is
+*               not a valid descriptor.
+*               Can give the memory of report back (it is empty then).
+*               Through plat_fonts_copy, plat_mkdir: creates, moves or deletes
+*               files and directories; opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void app_fonts(const config *c, struct dsc$descriptor *report)
 {
+    DSC_IN(report);
     static const $DESCRIPTOR(m_lead, "fonts: ");
     static const $DESCRIPTOR(m_none, "fonts: no font files in ");
     static const $DESCRIPTOR(m_none_end, "; a font file put there goes to every worker from the next document on");
@@ -1902,8 +3626,35 @@ void app_fonts(const config *c, struct dsc$descriptor *report)
     str$free1_dx(&dir);
 }
 
+/*
+* Function: app_font_aliases
+*
+* Description: FontAliases as the workers get it, as one line for the log:
+*              which font names are drawn with which other fonts, and how many
+*              entries of the setting are left out because they are not a pair
+*              of names. report (class D) stays empty if the setting is.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       report     dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if report is
+*               not a valid descriptor.
+*               Can give the memory of report back (it is empty then).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void app_font_aliases(const config *c, struct dsc$descriptor *report)
 {
+    DSC_IN(report);
     static const $DESCRIPTOR(m_lead, "fonts: ");
     static const $DESCRIPTOR(m_one, " font name is drawn with another font (FontAliases): \"");
     static const $DESCRIPTOR(m_many, " font names are drawn with other fonts (FontAliases): \"");
@@ -1995,45 +3746,106 @@ typedef struct fontlists {
     unsigned lo_n, os_n;            /* names in each                                  */
 } fontlists;
 
+/*
+* Function: fontlist_want
+*
+* Description: Asks the worker for its font lists: the worker writes them only
+*              when it finds the file <profile>.want, because listing every
+*              font costs time no ordinary conversion should pay. The content
+*              is irrelevant - the file's existence is the request.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       prof       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if prof is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void fontlist_want(const struct dsc$descriptor *prof)
 {
+    DSC_IN(prof);
     static const $DESCRIPTOR(k_yes, "fonts\n");
     $DESCRIPTOR_D(path);
     if ($VMS_STATUS_SUCCESS(str$concat(&path, prof, &k_note_want, DSC_END)))
-        plat_write_file(&path, k_yes.dsc$a_pointer, k_yes.dsc$w_length);
+        plat_write_text(&path, &k_yes);
     str$free1_dx(&path);
 }
 
-/* one list the worker wrote, <prof><suffix>, as lines of fonts.txt in out
- * (class D); the number of names, 0 if there is no such list */
+/*
+* Function: fontlist_read
+*
+* Description: one list the worker wrote, <prof><suffix>, as lines of fonts.txt
+*              in out (class D); the number of names, 0 if there is no such
+*              list
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       prof       dsc$descriptor *  const           IN
+*       suffix     dsc$descriptor *  const           IN
+*       out        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if prof, suffix
+*               or out are not a valid descriptor.
+*               Can give the memory of out back (it is empty then).
+*               Through plat_file_size, plat_read_head, plat_remove_tree:
+*               changes w_nul; creates, moves or deletes files and directories;
+*               opens or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned fontlist_read(const struct dsc$descriptor *prof, const struct dsc$descriptor *suffix,
                               struct dsc$descriptor *out)
 {
+    DSC_IN(prof);
+    DSC_IN(suffix);
+    DSC_IN(out);
     static const $DESCRIPTOR(k_eol, "\r\n");
-    /* 32 KB: from the runtime's zone, not the stack - the buffer was a
-     * local array and made this the largest stack frame of the service
-     * (found with -Wframe-larger-than while checking memory use for
-     * 0.30.550). A thread's stack is not where a buffer of that size
-     * belongs: its end is a guard page, not a status. */
-    unsigned char *b = (unsigned char *) zalloc(0, FONTLIST_MAX);
+    /* Up to 32 KB, in a class D string of exactly the size that is read
+     * (STR$GET1_DX): STR$'s zone memory, with its guard checks - not the
+     * stack. The buffer was a local array once and made this the largest
+     * stack frame of the service (found with -Wframe-larger-than while
+     * checking memory use for 0.30.550); a thread's stack is not where a
+     * buffer of that size belongs: its end is a guard page, not a status. */
+    $DESCRIPTOR_D(list);
     $DESCRIPTOR_D(path);
+    const char *b;
+    unsigned short want;
     int64_t size;
     size_t n, i, from;
     unsigned names = 0;
+    _Static_assert(FONTLIST_MAX <= 65535, "the font list must fit a string");
     str$free1_dx(out);
-    if (!b) return 0;
-    if (!$VMS_STATUS_SUCCESS(str$concat(&path, prof, suffix, DSC_END))) { zfree(0, b); return 0; }
+    if (!$VMS_STATUS_SUCCESS(str$concat(&path, prof, suffix, DSC_END))) return 0;
     size = plat_file_size(&path);
     n = size <= 0 ? 0 : size > (int64_t) FONTLIST_MAX ? FONTLIST_MAX : (size_t) size;
-    if (n && plat_read_head(&path, b, n)) {
+    want = (unsigned short) n;
+    if (n && $VMS_STATUS_SUCCESS(str$get1_dx(&want, &list)) && plat_read_head(&path, &list)) {
+        /* the list's bytes, looked at in this loop only, i within n */
+        b = list.dsc$a_pointer;
         for (i = 0, from = 0; i <= n; i++) {
             struct dsc$descriptor name;
             $DESCRIPTOR_D(clean);
             int full = 0;
             if (i < n && b[i] != '\n') continue;
             /* a name the limit has cut in two is not one */
+            dsc_part(&name, &list, from, i - from);
             if (i > from && !(i == n && size > (int64_t) FONTLIST_MAX) &&
-                $VMS_STATUS_SUCCESS(dsc_view(&name, b + from, i - from)) &&
                 $VMS_STATUS_SUCCESS(log_clean(&clean, &name, FONTLIST_NAME_MAX))) {
                 if ((size_t) out->dsc$w_length + clean.dsc$w_length + k_eol.dsc$w_length > FONTLIST_TEXT_MAX) full = 1;
                 else if ($VMS_STATUS_SUCCESS(str$concat(out, out, &clean, &k_eol, DSC_END))) names++;
@@ -2045,14 +3857,41 @@ static unsigned fontlist_read(const struct dsc$descriptor *prof, const struct ds
     }
     plat_remove_tree(&path);
     str$free1_dx(&path);
-    zfree(0, b);
+    str$free1_dx(&list);
     return names;
 }
 
-/* fonts.txt from what the first worker of a self-test answered, and the
- * line for the log about it (class D; empty if there was no answer) */
+/*
+* Function: fontlist_keep
+*
+* Description: fonts.txt from what the first worker of a self-test answered,
+*              and the line for the log about it (class D; empty if there was
+*              no answer)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       l          fontlists *       const           IN
+*       line       dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if line is not
+*               a valid descriptor.
+*               Can give the memory of line back (it is empty then).
+*               Through plat_mkdir, plat_remove_tree: changes w_nul; creates,
+*               moves or deletes files and directories.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void fontlist_keep(const config *c, const fontlists *l, struct dsc$descriptor *line)
 {
+    DSC_IN(line);
     static const $DESCRIPTOR(k_logs, "logs");
     static const $DESCRIPTOR(k_file, "fonts.txt");
     static const $DESCRIPTOR(k_eol, "\r\n");
@@ -2092,7 +3931,7 @@ static void fontlist_keep(const config *c, const fontlists *l, struct dsc$descri
     if (ok) {
         /* plat_write_file never writes into a file that exists */
         plat_remove_tree(&path);
-        if (plat_write_file(&path, text.dsc$a_pointer, text.dsc$w_length)) {
+        if (plat_write_text(&path, &text)) {
             str$copy_dx(line, &m_lead);
             dsc_append_u64(line, l->lo_n);
             str$append(line, &m_lo_end);
@@ -2180,14 +4019,47 @@ static const selftest_doc selftest_docs[APP_SELFTEST_DOCS] = {
     { &st_show_what, &st_show_name, &st_show },
 };
 
-/* one conversion of a built-in document under configuration c: 1 if a
- * PDF came out; otherwise why holds the reason (as the log would show it
- * for a user's document). *ms: how long the worker ran. lists: NULL, or
- * where the lists of the fonts this worker has are put (see "which fonts
- * a worker has"). */
+/*
+* Function: selftest_run
+*
+* Description: one conversion of a built-in document under configuration c: 1
+*              if a PDF came out; otherwise why holds the reason (as the log
+*              would show it for a user's document). *ms: how long the worker
+*              ran. lists: NULL, or where the lists of the fonts this worker
+*              has are put (see "which fonts a worker has").
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       doc        selftest_doc *    const           IN
+*       why        dsc$descriptor *  -               IN/OUT
+*       ms         uint64_t *        -               OUT
+*       lists      fontlists *       -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if why is not a
+*               valid descriptor.
+*               Can give the memory of why back (it is empty then).
+*               Through fontlist_read, fonts_give, is_pdf, lo_profile_write,
+*               plat_mkdir_job, plat_remove_tree and 2 more: changes dsc_nul,
+*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               changes security settings of objects; writes the Event Log; may
+*               end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int selftest_run(const config *c, const selftest_doc *doc, struct dsc$descriptor *why, uint64_t *ms,
                         fontlists *lists)
 {
+    DSC_IN(why);
     static const $DESCRIPTOR(k_profile, "profile");
     static const $DESCRIPTOR(k_out, "out.pdf");
     static const $DESCRIPTOR(m_jobdir, "cannot create a job directory under DataDir");
@@ -2209,7 +4081,7 @@ static int selftest_run(const config *c, const selftest_doc *doc, struct dsc$des
     if (!$VMS_STATUS_SUCCESS(str$concat(&in, &jobdir, &k_path_sep, doc->name, DSC_END)) ||
         !$VMS_STATUS_SUCCESS(str$concat(&prof, &jobdir, &k_path_sep, &k_profile, DSC_END)) ||
         !$VMS_STATUS_SUCCESS(str$concat(&out, &jobdir, &k_path_sep, &k_out, DSC_END)) ||
-        !plat_write_file(&in, doc->content->dsc$a_pointer, doc->content->dsc$w_length) ||
+        !plat_write_text(&in, doc->content) ||
         !lo_profile_write(&prof, &c->font_aliases)) {
         str$copy_dx(why, &m_write);
         goto done;
@@ -2255,14 +4127,57 @@ done:
 /* of a reason that is quoted once more for a single try                    */
 #define SELFTEST_WHY_MAX 300u
 
+/*
+* Function: sb_count
+*
+* Description: The number of bits set among the three lowest of set.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       set        int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int sb_count(int set)
 {
     return (set & 1) + ((set >> 1) & 1) + ((set >> 2) & 1);
 }
 
-/* appends the registry names of the restrictions in set, joined by " + " */
+/*
+* Function: sb_names
+*
+* Description: appends the registry names of the restrictions in set, joined by
+*              " + "
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       line       dsc$descriptor *  -               IN/OUT
+*       set        int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if line is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void sb_names(struct dsc$descriptor *line, int set)
 {
+    DSC_IN(line);
     static const $DESCRIPTOR(n_sids, "SandboxRestrictedSids");
     static const $DESCRIPTOR(n_mitig, "SandboxMitigations");
     static const $DESCRIPTOR(n_lowil, "SandboxLowIntegrity");
@@ -2277,12 +4192,41 @@ static void sb_names(struct dsc$descriptor *line, int set)
     }
 }
 
-/* The built-in document once more, with exactly the restrictions in set
- * switched on: 1 if a PDF came out, otherwise why says what happened. The
- * copy of the configuration is a shallow one - its strings are the
- * originals, only read here and never freed. */
+/*
+* Function: selftest_try
+*
+* Description: The built-in document once more, with exactly the restrictions
+*              in set switched on: 1 if a PDF came out, otherwise why says what
+*              happened. The copy of the configuration is a shallow one - its
+*              strings are the originals, only read here and never freed.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       doc        selftest_doc *    const           IN
+*       set        int               -               IN
+*       why        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if why is not a
+*               valid descriptor.
+*               Through selftest_run: changes dsc_nul, g_evsrc, g_logdate,
+*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               starts, ends or controls processes and jobs; changes security
+*               settings of objects; writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int selftest_try(const config *c, const selftest_doc *doc, int set, struct dsc$descriptor *why)
 {
+    DSC_IN(why);
     config t;
     uint64_t ms = 0;
     mem_move(&t, c, sizeof t);
@@ -2303,12 +4247,35 @@ static int selftest_try(const config *c, const selftest_doc *doc, int set, struc
  */
 static int g_selftest_failed;
 
-/* "the test document in 5210 ms, the test spreadsheet in 4870 ms, the test
- * Excel workbook in 4630 ms and the test PowerPoint presentation in 4410
- * ms": the first n documents of the test, which converted, with their
- * times */
+/*
+* Function: selftest_passed
+*
+* Description: "the test document in 5210 ms, the test spreadsheet in 4870 ms,
+*              the test Excel workbook in 4630 ms and the test PowerPoint
+*              presentation in 4410 ms": the first n documents of the test,
+*              which converted, with their times
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       line       dsc$descriptor *  -               IN/OUT
+*       ms         uint64_t *        const           IN
+*       n          unsigned          -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if line is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void selftest_passed(struct dsc$descriptor *line, const uint64_t *ms, unsigned n)
 {
+    DSC_IN(line);
     static const $DESCRIPTOR(k_the, "the ");
     static const $DESCRIPTOR(k_in, " in ");
     static const $DESCRIPTOR(k_next, ", ");
@@ -2322,12 +4289,40 @@ static void selftest_passed(struct dsc$descriptor *line, const uint64_t *ms, uns
     }
 }
 
-/* one result of the diagnosis: "<names> - converts", "<names> - fails the
- * same way" (as the test itself did: why0) or "<names> - fails: <why>",
- * after "; " unless it is the first of its list */
+/*
+* Function: sb_result
+*
+* Description: one result of the diagnosis: "<names> - converts", "<names> -
+*              fails the same way" (as the test itself did: why0) or "<names> -
+*              fails: <why>", after "; " unless it is the first of its list
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       line       dsc$descriptor *  -               IN/OUT
+*       set        int               -               IN
+*       ok         int               -               IN
+*       why        dsc$descriptor *  const           IN
+*       why0       dsc$descriptor *  const           IN
+*       first      int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if line, why or
+*               why0 are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void sb_result(struct dsc$descriptor *line, int set, int ok, const struct dsc$descriptor *why,
                       const struct dsc$descriptor *why0, int first)
 {
+    DSC_IN(line);
+    DSC_IN(why);
+    DSC_IN(why0);
     static const $DESCRIPTOR(k_next, "; ");
     static const $DESCRIPTOR(k_ok, " - converts");
     static const $DESCRIPTOR(k_same, " - fails the same way");
@@ -2349,28 +4344,57 @@ static void sb_result(struct dsc$descriptor *line, int set, int ok, const struct
 }
 
 /*
- * app_selftest() - see app.h. The diagnosis after a failed test:
- *
- *   1. All restrictions off. If the document still does not convert, the
- *      sandbox is not the cause, and that is all there is to find out
- *      here.
- *   2. Each restriction that is configured, alone. A restriction only
- *      takes away: what LibreOffice does not run under one, it does not
- *      run under two. So the ones that fail alone are settled, and each
- *      comes with its own reason - they differ, and the reason is what
- *      tells where a restriction bites.
- *   3. Two at a time, where all three are configured and at least two
- *      work alone: those pairs. (With two configured, the pair is the
- *      configuration, which is known to fail.)
- *
- * The report lists every try, and ends with the largest set that worked:
- * what can stay switched on until the cause is removed. An earlier
- * version switched the restrictions off one at a time and stopped at
- * "more than one is in the way" - on the first server where that
- * happened, which ones and why was the whole question.
- */
+* Function: app_selftest
+*
+* Description: app_selftest() - see app.h. The diagnosis after a failed test:
+*
+*                1. All restrictions off. If the document still does not convert, the
+*                   sandbox is not the cause, and that is all there is to find out
+*                   here.
+*                2. Each restriction that is configured, alone. A restriction only
+*                   takes away: what LibreOffice does not run under one, it does not
+*                   run under two. So the ones that fail alone are settled, and each
+*                   comes with its own reason - they differ, and the reason is what
+*                   tells where a restriction bites.
+*                3. Two at a time, where all three are configured and at least two
+*                   work alone: those pairs. (With two configured, the pair is the
+*                   configuration, which is known to fail.)
+*
+*              The report lists every try, and ends with the largest set that
+*              worked: what can stay switched on until the cause is removed. An
+*              earlier version switched the restrictions off one at a time and
+*              stopped at "more than one is in the way" - on the first server
+*              where that happened, which ones and why was the whole question.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       report     dsc$descriptor *  -               IN/OUT
+*       fonts      dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if report or
+*               fonts are not a valid descriptor.
+*               Changes g_selftest_failed.
+*               Through fontlist_keep, selftest_run, selftest_try: changes
+*               dsc_nul, g_evsrc, g_logdate, g_logfile and w_nul; writes files,
+*               pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; starts, ends or controls
+*               processes and jobs; changes security settings of objects;
+*               writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int app_selftest(const config *c, struct dsc$descriptor *report, struct dsc$descriptor *fonts)
 {
+    DSC_IN(report);
+    DSC_IN(fonts);
     static const $DESCRIPTOR(m_ok, "self-test passed: inside the sandbox LibreOffice converted ");
     static const $DESCRIPTOR(m_untested, ". Not tested, because set to 0: ");
     static const $DESCRIPTOR(m_fail, "self-test FAILED: LibreOffice did not convert the ");
@@ -2521,20 +4545,519 @@ out:
     return 0;
 }
 
-/* fetch the document and convert it; called with s->work held */
+/* ---- the OneNote view ---------------------------------------------------- */
+
+/* the sections of one notebook that are shown; a notebook with more says
+ * how many were left out. Each is fetched and read by a worker of its own,
+ * one after the other, while the user waits for the view. */
+#define ONE_SECTIONS_MAX 64u
+/* the page made of them all: the sections' pictures are in it (data: URIs,
+ * a third larger than the pictures), so it is a multiple of what one
+ * section may be */
+#define ONE_VIEW_MAX ((uint64_t) 1024 * MB)
+
+/* the notebook's sections as EnumerateChildren named them */
+typedef struct {
+    struct dsc$descriptor name[ONE_SECTIONS_MAX];
+    struct dsc$descriptor url[ONE_SECTIONS_MAX];
+    unsigned n;                    /* sections kept                        */
+    unsigned more;                 /* sections beyond ONE_SECTIONS_MAX     */
+} one_list;
+
+/*
+* Function: one_child
+*
+* Description: wopi_child_cb: keeps the children that are sections (a .one
+*              file); the notebook's index (.onetoc2) and anything else in the
+*              folder is passed over. 0 (stop) only when there is no memory for
+*              the copy.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       ctx        void *            -               IN/OUT
+*       name       dsc$descriptor *  const           IN
+*       url        dsc$descriptor *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int one_child(void *ctx, const struct dsc$descriptor *name, const struct dsc$descriptor *url)
+{
+    one_list *l = (one_list *) ctx;
+    if (!is_section_name(name)) return 1;
+    if (l->n == ONE_SECTIONS_MAX) {
+        l->more++;
+        return 1;
+    }
+    if (!$VMS_STATUS_SUCCESS(str$copy_dx(&l->name[l->n], name)) ||
+        !$VMS_STATUS_SUCCESS(str$copy_dx(&l->url[l->n], url)))
+        return 0;
+    l->n++;
+    return 1;
+}
+
+/*
+* Function: child_src
+*
+* Description: The address and the token of a section from the Url
+*              EnumerateChildren gave for it, into out (parsed, without its
+*              access_token) and tok. The Url comes from the host, and the next
+*              request of this server goes where it points, with a token in it:
+*              it is used only if it is a WOPI file (policy_wopisrc_kind) of
+*              the same origin as the notebook - a token is never sent to
+*              another host than the one that issued it ("token trading",
+*              MS-WOPI). A Url without a token of its own is given the
+*              notebook's. 1, or 0 with the reason in why.
+*
+* Parameters:
+*
+*       Parameter   Datatype          const/volatile  Input/Output/Both
+*       folder      url_t *           const           IN
+*       url         dsc$descriptor *  const           IN
+*       folder_tok  dsc$descriptor *  const           IN
+*       out         url_t *           -               IN/OUT
+*       tok         dsc$descriptor *  -               IN/OUT
+*       why         dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if url,
+*               folder_tok, tok or why are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int child_src(const url_t *folder, const struct dsc$descriptor *url, const struct dsc$descriptor *folder_tok,
+                     url_t *out, struct dsc$descriptor *tok, struct dsc$descriptor *why)
+{
+    DSC_IN(url);
+    DSC_IN(folder_tok);
+    DSC_IN(tok);
+    DSC_IN(why);
+    static const $DESCRIPTOR(p_token, "access_token");
+    static const $DESCRIPTOR(p_ttl, "access_token_ttl");
+    static const $DESCRIPTOR(m_origin, "a section's address is on another host than the notebook");
+    static const $DESCRIPTOR(m_shape, "a section's address is not that of a WOPI file");
+    static const $DESCRIPTOR(m_token, "a section's address carries its token twice");
+    static const $DESCRIPTOR(k_qm, "?");
+    static const $DESCRIPTOR(k_amp, "&");
+    url_t u;
+    $DESCRIPTOR_D(rebuilt);
+    $DESCRIPTOR_D(query);
+    struct dsc$descriptor piece, pname;
+    size_t n, i, k, from = 0;
+    int rc, ok = 0;
+    url_init(&u);
+    if (!url_parse(&u, url, why)) goto done;
+    if (str$compare_eql(&u.origin, &folder->origin) != 0) { str$copy_dx(why, &m_origin); goto done; }
+    if (policy_wopisrc_kind(&u.path) != WOPISRC_FILE) { str$copy_dx(why, &m_shape); goto done; }
+    rc = param_get(&u.query, &p_token, 0, tok);
+    if (rc < 0) { str$copy_dx(why, &m_token); goto done; }
+    if (rc == 0 && !$VMS_STATUS_SUCCESS(str$copy_dx(tok, folder_tok))) goto done;
+    /* the query without the token: call() adds the token itself, and one
+     * in the query as well would be sent twice. A byte loop over the query
+     * alone, bounded by its length. */
+    n = u.query.dsc$w_length;
+    for (i = 0; i <= n; i++) {
+        if (i < n && u.query.dsc$a_pointer[i] != '&') continue;
+        dsc_part(&piece, &u.query, from, i - from);
+        from = i + 1;
+        if (!piece.dsc$w_length) continue;
+        for (k = 0; k < piece.dsc$w_length && piece.dsc$a_pointer[k] != '='; k++)
+            ;
+        dsc_part(&pname, &piece, 0, k);
+        if ((pname.dsc$w_length == p_token.dsc$w_length && str$case_blind_compare(&pname, &p_token) == 0) ||
+            (pname.dsc$w_length == p_ttl.dsc$w_length && str$case_blind_compare(&pname, &p_ttl) == 0))
+            continue;
+        if ((query.dsc$w_length && !$VMS_STATUS_SUCCESS(str$append(&query, &k_amp))) ||
+            !$VMS_STATUS_SUCCESS(str$append(&query, &piece)))
+            goto done;
+    }
+    if (!$VMS_STATUS_SUCCESS(query.dsc$w_length ? str$concat(&rebuilt, &u.origin, &u.path, &k_qm, &query, DSC_END)
+                                                : str$concat(&rebuilt, &u.origin, &u.path, DSC_END)))
+        goto done;
+    ok = url_parse(out, &rebuilt, why);
+done:
+    url_free(&u);
+    str$free1_dx(&rebuilt);
+    str$free1_dx(&query);
+    return ok;
+}
+
+/*
+* Function: section_heading
+*
+* Description: Appends the name of a section as its heading: the file name
+*              without ".one", escaped.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       b          buf *             -               IN/OUT
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int section_heading(buf *b, const struct dsc$descriptor *name)
+{
+    DSC_IN_OPT(name);
+    struct dsc$descriptor stem;
+    dsc_part(&stem, name, 0, is_section_name(name) ? name->dsc$w_length - 4u : name->dsc$w_length);
+    return buf_append_esc(b, &stem);
+}
+
+/*
+* Function: onenote_section
+*
+* Description: Fetches section i of l into in and has a worker turn it into
+*              HTML in out (lokworker.c, run_onenote), which is then appended
+*              to page. 1 if the section's pages are on the page; 0 if it could
+*              not be shown (the reason is logged) - page is then unchanged,
+*              unless an append to it failed (page->failed).
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       r          rq *          -               IN/OUT
+*       s          session *     -               IN/OUT
+*       src        url_t *       const           IN
+*       l          one_list *    const           IN
+*       i          unsigned      -               IN
+*       page       buf *         -               IN/OUT
+*       tr         wopi_trace *  -               IN/OUT
+*
+* Side effects: Through log_ref, log_wopi, plat_read_file, plat_remove_tree,
+*               plat_run_worker, wopi_get_file and 2 more: changes dsc_nul,
+*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               sends on the network; changes security settings of objects;
+*               writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int onenote_section(rq *r, session *s, const url_t *src, const one_list *l, unsigned i, buf *page,
+                           wopi_trace *tr)
+{
+    static const $DESCRIPTOR(l_child, "OneNote: section skipped");
+    static const $DESCRIPTOR(l_getfile, "GetFile failed");
+    static const $DESCRIPTOR(l_failed, "OneNote: section not shown");
+    static const $DESCRIPTOR(k_sep2, ": ");
+    static const $DESCRIPTOR(k_in, "in");
+    static const $DESCRIPTOR(k_out, "out");
+    static const $DESCRIPTOR(k_dot_one, ".one");
+    static const $DESCRIPTOR(k_dot_html, ".html");
+    static const $DESCRIPTOR(k_profile, "profile");
+    struct dsc$descriptor *in = rq_dsc(r), *out = rq_dsc(r), *tok = rq_dsc(r), *prof = rq_dsc(r);
+    struct dsc$descriptor *err = rq_dsc(r), *why = rq_dsc(r), *detail = rq_dsc(r);
+    uint64_t max = (uint64_t) g_cfg->max_file_mb * MB;
+    url_t csrc;
+    int good = 0, st = 0, rc, got;
+    url_init(&csrc);
+    /* jobdir/in<i>.one and out<i>.html: names of this file's own, never the
+     * host's (a section's name is text from outside) */
+    if (!$VMS_STATUS_SUCCESS(str$concat(prof, &s->jobdir, &k_path_sep, &k_profile, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(in, &s->jobdir, &k_path_sep, &k_in, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(dsc_append_u64(in, i)) || !$VMS_STATUS_SUCCESS(str$append(in, &k_dot_one)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(out, &s->jobdir, &k_path_sep, &k_out, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(dsc_append_u64(out, i)) || !$VMS_STATUS_SUCCESS(str$append(out, &k_dot_html))) {
+        r->oom = 1;
+        goto done;
+    }
+    got = s->onenote == 2 ? child_src(src, &l->url[i], &s->token, &csrc, tok, why)
+                          : url_parse(&csrc, &l->url[i], why) && $VMS_STATUS_SUCCESS(str$copy_dx(tok, &s->token));
+    if (!got) {
+        str$concat(detail, &l->name[i], &k_sep2, why, DSC_END);
+        log_ref(r, LOG_WARN, &l_child, detail);
+        goto done;
+    }
+    if (!wopi_get_file(g_cfg, &csrc, tok, max, in, r->zone, tr, &st, err)) {
+        log_wopi(LOG_WARN, &l_getfile, err, st, &csrc, tr);
+        goto done;
+    }
+    rc = plat_run_worker(g_cfg, prof, in, out, err);
+    if (rc == CONV_FAILED) worker_says(prof, err);
+    if (rc == CONV_OK) {
+        /* the worker's page is read whole before any of it goes onto the
+         * view: a read that fails half-way must not leave half a section
+         * there */
+        buf sec;
+        buf_init(&sec, r->zone, (size_t) ONE_VIEW_MAX);
+        /* its notes are {{key}} of the catalog (onehtml.c), filled in
+         * here in the language of the page; the section's own text cannot
+         * hold such a marker - onehtml.c writes a brace of it as &#123; */
+        good = plat_read_file(out, &sec, ONE_VIEW_MAX) && ui_expand(page, rq_lang(r), &sec.d);
+        buf_free(&sec);
+    }
+    if (!good) {
+        str$concat(detail, &l->name[i], &k_sep2, err, DSC_END);
+        if (rc != CONV_FAILED) worker_says(prof, detail);
+        log_ref(r, LOG_WARN, &l_failed, detail);
+    }
+    worker_forget(prof);
+done:
+    dsc_wipe(tok);
+    plat_remove_tree(in);
+    plat_remove_tree(out);
+    url_free(&csrc);
+    return good;
+}
+
+/*
+* Function: convert_onenote
+*
+* Description: Makes the OneNote view of the session s: the sections - the
+*              notebook's, found by EnumerateChildren, or the one section the
+*              host named - are fetched into the job directory and each is
+*              turned into HTML by a worker (lokworker.c, run_onenote: the file
+*              is taken apart in the sandbox, not here). The page is put
+*              together here from markup of this file's and the workers' pages,
+*              and written to view.html, which h_document serves. A section
+*              that fails is named on the page with a line that says so: the
+*              others are still shown.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               OUT
+*
+* Side effects: Through log_ref, log_wopi, onenote_section, plat_mkdir_job,
+*               plat_write_file, wopi_children: changes dsc_nul, g_evsrc,
+*               g_logdate, g_logfile and w_nul; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; starts, ends or controls processes and jobs;
+*               sends on the network; changes security settings of objects;
+*               writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void convert_onenote(rq *r, session *s)
+{
+    static const $DESCRIPTOR(l_jobdir, "cannot create job directory");
+    static const $DESCRIPTOR(l_children, "EnumerateChildren failed");
+    static const $DESCRIPTOR(l_ready, "OneNote view ready: ");
+    static const $DESCRIPTOR(k_of, " of ");
+    static const $DESCRIPTOR(k_sections, " sections, ");
+    static const $DESCRIPTOR(k_bytes, " bytes");
+    static const $DESCRIPTOR(k_view, "view.html");
+    static const $DESCRIPTOR(h_head, "<!DOCTYPE html>\n<html lang=\"");
+    static const $DESCRIPTOR(h_rtl, "\" dir=\"rtl");
+    static const $DESCRIPTOR(h_title, "\"><head><meta charset=\"utf-8\"><title>");
+    static const $DESCRIPTOR(h_style,
+        "</title><style>"
+        "body{margin:0;font:14px/1.45 \"Segoe UI\",Calibri,Arial,sans-serif;color:#222;background:#f3f3f3}"
+        "nav{position:sticky;top:0;background:#fff;border-bottom:1px solid #ddd;padding:6px 16px;z-index:1}"
+        "nav ul{margin:0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:4px 18px}"
+        "nav a{color:#7719aa;text-decoration:none}"
+        "section{padding:8px 16px 24px}"
+        "h2{font-size:18px;font-weight:600;color:#7719aa;margin:16px 0 10px}"
+        "article.page{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);margin:0 0 20px;padding:24px 32px;"
+        "max-width:1100px;overflow-x:auto}"
+        "article h3{font-size:22px;font-weight:400;margin:0 0 16px;border-bottom:1px solid #e5e5e5;"
+        "padding-bottom:6px}"
+        ".el{margin-bottom:14px;max-width:100%}"
+        ".el p{margin:0 0 4px;white-space:pre-wrap;overflow-wrap:anywhere}"
+        ".el img{max-width:100%;height:auto !important;display:block;margin:4px 0}"
+        ".when{color:#666;font-size:12px;margin:-10px 0 16px}"
+        ".note{color:#666;font-style:italic}"
+        "</style></head><body>\n");
+    static const $DESCRIPTOR(h_nav, "<nav><ul>");
+    static const $DESCRIPTOR(h_li, "<li><a href=\"#s");
+    static const $DESCRIPTOR(h_li_mid, "\">");
+    static const $DESCRIPTOR(h_li_end, "</a></li>");
+    static const $DESCRIPTOR(h_nav_end, "</ul></nav>\n");
+    static const $DESCRIPTOR(h_sec, "<section id=\"s");
+    static const $DESCRIPTOR(h_h2, "\"><h2>");
+    static const $DESCRIPTOR(h_h2_end, "</h2>\n");
+    static const $DESCRIPTOR(h_note, "<p class=\"note\">");
+    static const $DESCRIPTOR(h_note_end, "</p>\n");
+    static const $DESCRIPTOR(h_sec_end, "</section>\n");
+    static const $DESCRIPTOR(h_end, "</body></html>\n");
+    struct dsc$descriptor *err = rq_dsc(r), *why = rq_dsc(r), *line = rq_dsc(r), *view = rq_dsc(r);
+    one_list *l = (one_list *) zalloc(r->zone, sizeof *l);
+    url_t src;
+    wopi_trace tr;
+    buf page;
+    unsigned i, shown = 0;
+    int st = 0, ok;
+
+    s->state = S_FAILED;
+    str$copy_dx(&s->error, T(r, UI_ONE_PREPARE));
+    str$copy_dx(&s->ref, rq_ref(r));
+    url_init(&src);
+    wopi_trace_init(&tr);
+    str$copy_dx(&tr.corr, rq_ref(r));
+    buf_init(&page, r->zone, (size_t) ONE_VIEW_MAX);
+    if (!l) {
+        r->oom = 1;
+        goto done;
+    }
+    mem_fill(l, 0, sizeof *l);
+    for (i = 0; i < ONE_SECTIONS_MAX; i++) {
+        dsc_init(&l->name[i]);
+        dsc_init(&l->url[i]);
+    }
+    if (!url_parse(&src, &s->src, why)) goto done;
+    if (!plat_mkdir_job(g_cfg, &s->jobdir)) {
+        log_ref(r, LOG_ERROR, &l_jobdir, &g_cfg->data_dir);
+        goto done;
+    }
+    if (!$VMS_STATUS_SUCCESS(str$concat(view, &s->jobdir, &k_path_sep, &k_view, DSC_END))) goto done;
+
+    /* the sections: the notebook's children, or the one section */
+    if (s->onenote == 2) {
+        if (!wopi_children(g_cfg, &src, &s->token, r->zone, one_child, l, &tr, &st, err)) {
+            log_wopi(LOG_WARN, &l_children, err, st, &src, &tr);
+            str$copy_dx(&s->error, T(r, UI_ONE_LIST));
+            goto done;
+        }
+        if (l->n == 0) {
+            str$copy_dx(&s->error, T(r, UI_ONE_NONE));
+            goto done;
+        }
+    } else {
+        if (!$VMS_STATUS_SUCCESS(str$copy_dx(&l->name[0], &s->filename)) ||
+            !$VMS_STATUS_SUCCESS(str$copy_dx(&l->url[0], &s->src)))
+            goto done;
+        l->n = 1;
+    }
+
+    ok = buf_append(&page, &h_head) && buf_append(&page, ui_tag(rq_lang(r))) &&
+         (!ui_rtl(rq_lang(r)) || buf_append(&page, &h_rtl)) && buf_append(&page, &h_title) &&
+         buf_append_esc(&page, &s->filename) && buf_append(&page, &h_style);
+    if (ok && l->n > 1) {
+        ok = buf_append(&page, &h_nav);
+        for (i = 0; ok && i < l->n; i++)
+            ok = buf_append(&page, &h_li) && buf_append_u64(&page, i) && buf_append(&page, &h_li_mid) &&
+                 section_heading(&page, &l->name[i]) && buf_append(&page, &h_li_end);
+        ok = ok && buf_append(&page, &h_nav_end);
+    }
+    for (i = 0; ok && i < l->n; i++) {
+        int good;
+        ok = buf_append(&page, &h_sec) && buf_append_u64(&page, i) && buf_append(&page, &h_h2) &&
+             section_heading(&page, &l->name[i]) && buf_append(&page, &h_h2_end);
+        if (!ok) break;
+        good = onenote_section(r, s, &src, l, i, &page, &tr);
+        /* a page that could not take a section is not served */
+        if (page.failed) {
+            ok = 0;
+            break;
+        }
+        if (!good)
+            ok = buf_append(&page, &h_note) && ui_put(&page, rq_lang(r), UI_ONE_SECTION_BAD, NULL, NULL, NULL) &&
+                 buf_append(&page, &h_note_end);
+        shown += good ? 1u : 0u;
+        ok = ok && buf_append(&page, &h_sec_end);
+    }
+    if (ok && l->more) {
+        $DESCRIPTOR_D(n);
+        ok = $VMS_STATUS_SUCCESS(dsc_append_u64(&n, l->more)) && buf_append(&page, &h_note) &&
+             ui_put(&page, rq_lang(r), UI_ONE_SECTIONS_MORE, &n, NULL, NULL) && buf_append(&page, &h_note_end);
+        str$free1_dx(&n);
+    }
+    ok = ok && buf_append(&page, &h_end) && !page.failed;
+    if (!ok) goto done;
+    if (shown == 0) {
+        str$copy_dx(&s->error, T(r, UI_ONE_FAILED));
+        goto done;
+    }
+    if (!plat_write_file(view, &page.d) || !$VMS_STATUS_SUCCESS(str$copy_dx(&s->pdf, view))) goto done;
+    str$copy_dx(line, &l_ready);
+    dsc_append_u64(line, shown);
+    str$append(line, &k_of);
+    dsc_append_u64(line, (uint64_t) l->n + l->more);
+    str$append(line, &k_sections);
+    dsc_append_u64(line, page.d.dsc64$q_length);
+    str$append(line, &k_bytes);
+    log_ref(r, LOG_INFO, line, NULL);
+    str$free1_dx(&s->ref);
+    s->state = S_READY;
+done:
+    if (l) {
+        for (i = 0; i < ONE_SECTIONS_MAX; i++) {
+            /* the addresses carry the host's tokens: cleared before their
+             * memory goes back (STR$ does not clear what it frees) */
+            dsc_wipe(&l->url[i]);
+            str$free1_dx(&l->url[i]);
+            str$free1_dx(&l->name[i]);
+        }
+        zfree(r->zone, l);
+    }
+    buf_free(&page);
+    wopi_trace_free(&tr);
+    url_free(&src);
+}
+
+/*
+* Function: convert
+*
+* Description: Fetches the document and converts it into the PDF the view shows
+*              (a OneNote view is made by convert_onenote instead); called with
+*              s->work held.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*
+* Side effects: Through convert_onenote, fetch, fonts_give, is_pdf,
+*               lo_profile_write, log_ref and 8 more: changes dsc_nul, g_evsrc,
+*               g_logdate, g_logfile and w_nul; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; starts, ends or controls processes and jobs;
+*               sends on the network; changes security settings of objects;
+*               writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-06  Bruli       Claude       OneNote views go to convert_onenote
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void convert(rq *r, session *s)
 {
-    static const $DESCRIPTOR(m_prepare, "The document could not be prepared.");
     static const $DESCRIPTOR(l_jobdir, "cannot create job directory");
-    static const $DESCRIPTOR(m_notpdf, "The file is not a PDF document.");
     static const $DESCRIPTOR(l_magic, "content does not match the file extension");
-    static const $DESCRIPTOR(m_magic, "The file content does not match its type.");
     static const $DESCRIPTOR(l_profile, "cannot write LibreOffice profile");
     static const $DESCRIPTOR(l_timeout, "conversion timed out");
-    static const $DESCRIPTOR(m_timeout, "The document took too long to prepare.");
     static const $DESCRIPTOR(l_failed, "conversion failed");
-    static const $DESCRIPTOR(m_failed, "The document could not be displayed. It may be damaged or protected by "
-                                       "a password.");
     static const $DESCRIPTOR(l_ready, "document ready: ");
     static const $DESCRIPTOR(k_bytes, " bytes, download ");
     static const $DESCRIPTOR(k_conv, ", conversion ");
@@ -2549,8 +5072,13 @@ static void convert(rq *r, session *s)
     int64_t size;
     int rc;
 
+    /* a OneNote view is made of its sections, by a path of its own */
+    if (s->onenote) {
+        convert_onenote(r, s);
+        return;
+    }
     s->state = S_FAILED;
-    str$copy_dx(&s->error, &m_prepare);
+    str$copy_dx(&s->error, T(r, UI_DOC_PREPARE));
     /* Whatever goes wrong below is logged with this request's reference,
      * and the session keeps it: the failure page is shown for as long as
      * the session lives, also to requests that come later. */
@@ -2564,7 +5092,7 @@ static void convert(rq *r, session *s)
         !$VMS_STATUS_SUCCESS(str$concat(prof, &s->jobdir, &k_path_sep, &k_profile, DSC_END)) ||
         !$VMS_STATUS_SUCCESS(str$concat(out, &s->jobdir, &k_path_sep, &k_out, DSC_END)))
         return;
-    if (!fetch(r, s, in, &s->error)) {
+    if (!fetch(r, s, in, rq_lang(r), &s->error)) {
         /* nothing of a failed download stays on disk (removing a file
          * that was never created is harmless) */
         plat_remove_tree(in);
@@ -2582,7 +5110,7 @@ static void convert(rq *r, session *s)
     if (s->app == APP_PDF) {
         /* a PDF is shown as it is - but it has to be one */
         if (!is_pdf(in)) {
-            str$copy_dx(&s->error, &m_notpdf);
+            str$copy_dx(&s->error, T(r, UI_DOC_NOTPDF));
             return;
         }
         if (!$VMS_STATUS_SUCCESS(str$copy_dx(&s->pdf, in))) return;
@@ -2593,7 +5121,7 @@ static void convert(rq *r, session *s)
     }
     if (!magic_ok(&s->ext, in)) {
         log_ref(r, LOG_WARN, &l_magic, &s->filename);
-        str$copy_dx(&s->error, &m_magic);
+        str$copy_dx(&s->error, T(r, UI_DOC_MAGIC));
         plat_remove_tree(in);
         return;
     }
@@ -2621,7 +5149,7 @@ static void convert(rq *r, session *s)
         if (rc != CONV_FAILED) worker_says(prof, detail);
         worker_forget(prof);
         log_ref(r, LOG_WARN, rc == CONV_TIMEOUT ? &l_timeout : &l_failed, detail);
-        str$copy_dx(&s->error, rc == CONV_TIMEOUT ? &m_timeout : &m_failed);
+        str$copy_dx(&s->error, rc == CONV_TIMEOUT ? T(r, UI_DOC_TIMEOUT) : T(r, UI_DOC_FAILED));
         return;
     }
     line_ms(line, &k_conv, plat_mono_ms() - t1);
@@ -2635,14 +5163,57 @@ static void convert(rq *r, session *s)
     s->state = S_READY;
 }
 
+/*
+* Function: release_session
+*
+* Description: Called when the response has been sent: gives the reference of
+*              the session arg back (sess_put) that kept it, and the file being
+*              sent, alive.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       arg        void *    -               IN/OUT
+*
+* Side effects: Through sess_put: changes w_nul; creates, moves or deletes
+*               files and directories.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void release_session(void *arg)
 {
     sess_put((session *) arg);
 }
 
-/* Content-Disposition for "<name>.pdf": an ASCII fallback and the exact
- * UTF-8 name (RFC 6266 / RFC 8187); quotes, backslashes, control and
- * non-ASCII bytes never reach the quoted form */
+/*
+* Function: disposition
+*
+* Description: Content-Disposition for "<name>.pdf": an ASCII fallback and the
+*              exact UTF-8 name (RFC 6266 / RFC 8187); quotes, backslashes,
+*              control and non-ASCII bytes never reach the quoted form
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void disposition(rq *r, const session *s)
 {
     static const $DESCRIPTOR(hn_disp, "Content-Disposition");
@@ -2673,19 +5244,61 @@ static void disposition(rq *r, const session *s)
     rq_hdr(r, &hn_disp, v);
 }
 
+/*
+* Function: h_document
+*
+* Description: GET /oo/s/<id>/view.pdf (view.html for OneNote): the document of
+*              the session id. A session whose document is not prepared yet is
+*              prepared by this request, or this request waits for the one that
+*              prepares it - with a place at the gate, as a slow request. An
+*              expired session or a failed preparation is a message page (the
+*              failure with the reference of the request that failed). The PDF
+*              is sent with only a frame-ancestors policy; the HTML of a
+*              OneNote view with a policy that allows no script, loads nothing
+*              and makes the page a sandbox. The session is kept until the file
+*              has been sent.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       id         dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if id is not a
+*               valid descriptor.
+*               Through convert, gate_enter, gate_leave, plat_file_size,
+*               sess_put, sess_settle and 1 more: changes dsc_nul, g_evsrc,
+*               g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
+*               g_turned_away and 1 more; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; starts, ends or controls processes and jobs;
+*               sends on the network; changes security settings of objects;
+*               writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-06  Bruli       Claude       OneNote: HTML under a no-script policy
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_document(rq *r, const struct dsc$descriptor *id)
 {
-    static const $DESCRIPTOR(t_ended, "Session ended");
-    static const $DESCRIPTOR(m_ended, "This view has expired. Reload the page in your document library.");
+    DSC_IN(id);
     static const $DESCRIPTOR(ct_pdf, "application/pdf");
+    static const $DESCRIPTOR(ct_html, "text/html; charset=utf-8");
     static const $DESCRIPTOR(csp_head, "frame-ancestors 'self' ");
+    static const $DESCRIPTOR(csp_one, "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox; "
+                                      "frame-ancestors 'self' ");
     static const $DESCRIPTOR(p_main, "<main><p>");
     static const $DESCRIPTOR(p_p_end, "</p>");
     static const $DESCRIPTOR(p_end, "</main>\n</body></html>\n");
     session *s = sess_get(id);
     struct dsc$descriptor *csp;
     if (!s) {
-        page(r, 404, &t_ended, &m_ended);
+        page(r, 404, T(r, UI_DOC_ENDED_TITLE), T(r, UI_DOC_ENDED_TEXT));
         return;
     }
     /* Not yet prepared: this request does it, or waits for the one that
@@ -2706,29 +5319,39 @@ static void h_document(rq *r, const struct dsc$descriptor *id)
     if (s->state != S_READY) {
         r->status = 200;           /* shown inside the frame, as content */
         html_headers_anc(r, ancestors_for(s));
-        page_head(&r->out, &s->error, &cls_msg, 0);
+        page_head(&r->out, rq_lang(r), &s->error, &cls_msg, 0);
         buf_append(&r->out, &p_main);
         buf_append_esc(&r->out, &s->error);
         buf_append(&r->out, &p_p_end);
         /* the reference of the request that failed, which may have been an
          * earlier one: its log line says why */
-        page_ref(&r->out, &s->ref);
+        page_ref(&r->out, rq_lang(r), &s->ref);
         buf_append(&r->out, &p_end);
         sess_put(s);
         return;
     }
     r->status = 200;
-    set_ctype(r, &ct_pdf);
+    set_ctype(r, s->onenote ? &ct_html : &ct_pdf);
     if (!$VMS_STATUS_SUCCESS(str$copy_dx(&r->file, &s->pdf))) r->oom = 1;
     {
         int64_t sz = plat_file_size(&s->pdf);
         r->file_size = sz > 0 ? (uint64_t) sz : 0;
     }
-    disposition(r, s);
-    /* only frame-ancestors: a default-src policy on the PDF response can
-     * stop the browser's PDF viewer from working */
     csp = rq_dsc(r);
-    if (!$VMS_STATUS_SUCCESS(str$concat(csp, &csp_head, ancestors_for(s), DSC_END))) r->oom = 1;
+    if (s->onenote) {
+        /* The OneNote page is HTML a worker wrote: whatever a section held,
+         * this page can run no script, load nothing from anywhere - its
+         * pictures are data: URIs - and is a sandbox of its own (no origin,
+         * no forms, no popups). Its markup and styles are the server's own
+         * (onehtml.c, convert_onenote); the policy holds should a worker
+         * ever be made to write something else. */
+        if (!$VMS_STATUS_SUCCESS(str$concat(csp, &csp_one, ancestors_for(s), DSC_END))) r->oom = 1;
+    } else {
+        disposition(r, s);
+        /* only frame-ancestors: a default-src policy on the PDF response
+         * can stop the browser's PDF viewer from working */
+        if (!$VMS_STATUS_SUCCESS(str$concat(csp, &csp_head, ancestors_for(s), DSC_END))) r->oom = 1;
+    }
     rq_hdr(r, &hn_csp, csp);
     rq_hdr(r, &hn_cache, &hv_no_store);
     /* keep the session (and its file) until the platform has sent it */
@@ -2824,6 +5447,26 @@ static editdoc    g_docs[MAX_DOCS];
 static plat_mutex g_docs_mtx;
 static int        g_docs_ready;
 
+/*
+* Function: docs_init
+*
+* Description: Creates the lock of the table of edited documents, once
+*              (app_start calls it while the service is still single-threaded).
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_docs_mtx and g_docs_ready.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void docs_init(void)
 {
     if (g_docs_ready) return;
@@ -2840,6 +5483,29 @@ static void docs_init(void)
  * see lokworker.c WF_SAVE), so the worker reports a failed save itself
  * before the service would give up on it. */
 enum { RPC_INTERACTIVE, RPC_LOAD, RPC_SAVE };
+/*
+* Function: rpc_timeout_ms
+*
+* Description: How long a call into the editing worker may take, in
+*              milliseconds, by kind: five minutes for a save, three times
+*              EditTimeoutSeconds for loading a document, EditTimeoutSeconds
+*              otherwise (default 60 s, at most 3600 s).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       kind       int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned rpc_timeout_ms(int kind)
 {
     unsigned s = g_cfg->edit_timeout_s ? g_cfg->edit_timeout_s : 60;
@@ -2848,20 +5514,56 @@ static unsigned rpc_timeout_ms(int kind)
     return (kind == RPC_LOAD ? 3u : 1u) * s * 1000u;
 }
 
-/* one request/response with a document's worker; doc->mtx is held (or, at
- * the first open, the document is not yet visible to anyone else). body is
- * emptied then filled with the reply payload (no type byte). 0 on failure.
- * When the worker fails - it exited (a crash closes its pipe) or did not
- * answer in time (a hang) - it is killed here at once and the document marked
- * dead, so every later call fails immediately instead of waiting out the same
- * deadline again. The caller then calls doc_fail() after releasing doc->mtx
- * (lock order: g_docs_mtx before doc->mtx), which retires the document. */
-static int worker_call(editdoc *d, unsigned int zone, unsigned char type, const void *pl, size_t n,
+/*
+* Function: worker_call
+*
+* Description: one request/response with a document's worker; doc->mtx is held
+*              (or, at the first open, the document is not yet visible to
+*              anyone else). body is emptied then filled with the reply payload
+*              (no type byte). 0 on failure. When the worker fails - it exited
+*              (a crash closes its pipe) or did not answer in time (a hang) -
+*              it is killed here at once and the document marked dead, so every
+*              later call fails immediately instead of waiting out the same
+*              deadline again. The caller then calls doc_fail() after releasing
+*              doc->mtx (lock order: g_docs_mtx before doc->mtx), which retires
+*              the document.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       d          editdoc *           -               IN/OUT
+*       zone       unsigned int        -               IN
+*       type       unsigned char       -               IN
+*       pl         dsc64$descriptor *  const           IN
+*       rtype      unsigned char *     -               IN/OUT
+*       body       buf *               -               OUT
+*       kind       int                 -               IN
+*       err        dsc$descriptor *    -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if pl or err
+*               are not a valid descriptor.
+*               Through log_detail, plat_edit_send, plat_edit_stop,
+*               worker_says: changes g_evsrc, g_logdate, g_logfile and w_nul;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; starts, ends or
+*               controls processes and jobs; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int worker_call(editdoc *d, unsigned int zone, unsigned char type, const struct dsc64$descriptor *pl,
                        unsigned char *rtype, buf *body, int kind, struct dsc$descriptor *err)
 {
+    DSC64_IN(pl);
+    DSC_IN(err);
     buf_init(body, zone, EDIT_MAX);
     if (!d->worker || d->dead) return 0;
-    if (plat_edit_send(d->worker, type, pl, n, err) &&
+    if (plat_edit_send(d->worker, type, pl, err) &&
         plat_edit_recv(d->worker, rtype, body, EDIT_MAX, rpc_timeout_ms(kind), err))
         return 1;
     plat_edit_stop(d->worker);
@@ -2884,24 +5586,89 @@ static int worker_call(editdoc *d, unsigned int zone, unsigned char type, const 
     return 0;
 }
 
-static int worker_rpc(rq *r, editdoc *d, unsigned char type, const void *pl, size_t n, unsigned char *rtype,
+/* A frame's payload goes to the worker as a 64-bit descriptor - what a buf
+ * holds (&pl.d). k_no_payload is the one for the frames that have none: an
+ * empty string, instead of a null pointer the callee would have to test. */
+static const $DESCRIPTOR64(k_no_payload, "");
+
+/*
+* Function: worker_rpc
+*
+* Description: A call into the editing worker of d for the request r
+*              (worker_call): frame type and payload pl out, the answer's type
+*              and body back; a failure's text goes into the request's spare
+*              string.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       r          rq *                -               IN/OUT
+*       d          editdoc *           -               IN/OUT
+*       type       unsigned char       -               IN
+*       pl         dsc64$descriptor *  const           IN
+*       rtype      unsigned char *     -               IN/OUT
+*       body       buf *               -               OUT
+*       kind       int                 -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if pl is not a
+*               valid descriptor.
+*               Through worker_call: changes g_evsrc, g_logdate, g_logfile and
+*               w_nul; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int worker_rpc(rq *r, editdoc *d, unsigned char type, const struct dsc64$descriptor *pl, unsigned char *rtype,
                       buf *body, int kind)
 {
-    return worker_call(d, r->zone, type, pl, n, rtype, body, kind, rq_dsc(r));
+    DSC64_IN(pl);
+    return worker_call(d, r->zone, type, pl, rtype, body, kind, rq_dsc(r));
 }
 
-/* a new LibreOfficeKit view in the document; returns the view id or -1 */
+/*
+* Function: doc_new_view
+*
+* Description: a new LibreOfficeKit view in the document; returns the view id
+*              or -1
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       d          editdoc *  -               IN/OUT
+*
+* Side effects: Through worker_rpc: changes g_evsrc, g_logdate, g_logfile and
+*               w_nul; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static long doc_new_view(rq *r, editdoc *d)
 {
     /* a reading view's view underlines no misspelt word (WF_VIEW_READ) */
-    static const unsigned char read_flag = WF_VIEW_READ;
+    static const unsigned char read_flag[1] = { WF_VIEW_READ };
+    static const $DESCRIPTOR64_A(k_read_flag, read_flag);
     unsigned char rt = 0;
     buf body;
     wfrd rd;
-    if (!worker_rpc(r, d, WF_VIEW, d->reading ? &read_flag : NULL, d->reading ? 1u : 0u, &rt, &body,
-                    RPC_INTERACTIVE) || rt != WF_VIEWID)
+    if (!worker_rpc(r, d, WF_VIEW, d->reading ? &k_read_flag : &k_no_payload, &rt, &body, RPC_INTERACTIVE) ||
+        rt != WF_VIEWID)
         return -1;
-    wf_read_init(&rd, body.p, body.len);
+    wf_read_init(&rd, &body.d);
     return (long) wf_get_u32(&rd);
 }
 
@@ -2937,9 +5704,37 @@ static long doc_new_view(rq *r, editdoc *d)
  *                          a farm, and why the id is not a plain hash.
  */
 static unsigned char g_lock_key[32];
+/* the key as it is passed around: a descriptor of the block above, so that
+ * reading, creating, writing and using it all take the same 32 bytes and
+ * none of them a size typed at the call */
+static struct dsc$descriptor g_lock_key_d = { sizeof g_lock_key, DSC$K_DTYPE_T, DSC$K_CLASS_S, (char *) g_lock_key };
 static int           g_lock_key_ok;
 
-/* at start, single-threaded: the key from the data directory, or a new one */
+/*
+* Function: lock_key_load
+*
+* Description: at start, single-threaded: the key from the data directory, or a
+*              new one
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          config *  const           IN
+*
+* Side effects: Changes g_lock_key_ok.
+*               Through plat_file_size, plat_log, plat_read_head: changes
+*               g_evsrc, g_logdate and g_logfile; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void lock_key_load(const config *c)
 {
     static const $DESCRIPTOR(k_name, "lock.key");
@@ -2950,27 +5745,56 @@ static void lock_key_load(const config *c)
     $DESCRIPTOR_D(path);
     g_lock_key_ok = 0;
     if (!$VMS_STATUS_SUCCESS(str$concat(&path, &c->data_dir, &k_path_sep, &k_name, DSC_END))) return;
-    if (plat_file_size(&path) == (int64_t) sizeof g_lock_key && plat_read_head(&path, g_lock_key, sizeof g_lock_key)) {
+    if (plat_file_size(&path) == (int64_t) sizeof g_lock_key && plat_read_head(&path, &g_lock_key_d)) {
         g_lock_key_ok = 1;
-    } else if (plat_random(g_lock_key, sizeof g_lock_key)) {
+    } else if (plat_random(&g_lock_key_d)) {
         /* a missing file, or one of another size - not a key this server
          * wrote. Without the file the key lives as long as this process. */
         g_lock_key_ok = 1;
-        if (!plat_write_file(&path, g_lock_key, sizeof g_lock_key)) plat_log(LOG_WARN, &m_new);
+        if (!plat_write_text(&path, &g_lock_key_d)) plat_log(LOG_WARN, &m_new);
     } else {
         plat_log(LOG_ERROR, &m_none);
     }
     str$free1_dx(&path);
 }
 
+/*
+* Function: lock_id
+*
+* Description: The id of this server's lock on a document: "oos-" and the HMAC
+*              of the document's address under this server's key - for the
+*              reasons in the table above: the same after a restart, another
+*              server's is different, and nobody without the key can compute
+*              it. 0 if there is no key or the system's cryptography refuses;
+*              the caller then takes no lock.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       wopisrc    dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out or
+*               wopisrc are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int lock_id(struct dsc$descriptor *out, const struct dsc$descriptor *wopisrc)
 {
+    DSC_IN(out);
+    DSC_IN(wopisrc);
     static const $DESCRIPTOR(k_head, "oos-");
     unsigned char mac[32];
-    if (!g_lock_key_ok ||
-        !plat_hmac_sha256(g_lock_key, sizeof g_lock_key, wopisrc->dsc$a_pointer, wopisrc->dsc$w_length, mac))
-        return 0;
-    return $VMS_STATUS_SUCCESS(str$copy_dx(out, &k_head)) && $VMS_STATUS_SUCCESS(b64_append(out, mac, sizeof mac, 1));
+    struct dsc$descriptor mac_d;
+    if (!g_lock_key_ok || !plat_hmac_sha256(&g_lock_key_d, wopisrc, mac)) return 0;
+    dsc_view(&mac_d, mac, sizeof mac);
+    return $VMS_STATUS_SUCCESS(str$copy_dx(out, &k_head)) && $VMS_STATUS_SUCCESS(b64_append(out, &mac_d, 1));
 }
 
 /* start a document: take the host lock (not for a reading view), fetch and
@@ -2987,6 +5811,42 @@ static int lock_id(struct dsc$descriptor *out, const struct dsc$descriptor *wopi
 enum { OPEN_FAILED, OPEN_AGAIN, OPEN_LOCKED, OPEN_LOCKED_HERE, OPEN_REFUSED, OPEN_FULL, OPEN_FARM, OPEN_SHEETS,
        OPEN_KIND, OPEN_DRAW };
 
+/*
+* Function: doc_start
+*
+* Description: Starts the edited document d for its first editor s: takes the
+*              host lock (not for a reading view), fetches the document, starts
+*              the worker and loads the document, and opens the first view.
+*              Runs with d->mtx held and without the table's lock (doc_attach):
+*              the slot is claimed, and only a second editor of this document
+*              waits. On failure s->edit_error is set and *why says which of
+*              the OPEN_* reasons it was, for the page's sentence. 1 if the
+*              document is open.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       d          editdoc *  -               IN/OUT
+*       s          session *  -               IN/OUT
+*       why        int *      -               OUT
+*
+* Side effects: Through fetch, fonts_give, lo_profile_write, log_ref, log_wopi,
+*               magic_ok and 4 more: changes dsc_nul, g_evsrc, g_logdate,
+*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               starts, ends or controls processes and jobs; sends on the
+*               network; changes security settings of objects; writes the Event
+*               Log; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int doc_start(rq *r, editdoc *d, session *s, int *why)
 {
     static const $DESCRIPTOR(k_in, "in.");
@@ -3059,7 +5919,9 @@ locked:
         !$VMS_STATUS_SUCCESS(str$concat(&d->savefile, &d->jobdir, &k_path_sep, &k_out, &d->ext, DSC_END))) {
         str$copy_dx(&s->edit_error, m_prep); goto out;
     }
-    if (!fetch(r, s, in, &s->edit_error)) goto out;        /* fetch sets s->edit_error */
+    /* an editor's reason goes to the log, in English; the page names its
+     * own (editor.js, WHY_NOT) */
+    if (!fetch(r, s, in, 0, &s->edit_error)) goto out;     /* fetch sets s->edit_error */
     if (!magic_ok(&d->ext, in)) {
         log_ref(r, LOG_WARN, d->reading ? &l_read_open : &l_open, &m_magic);
         str$copy_dx(&s->edit_error, m_prep);
@@ -3082,7 +5944,7 @@ locked:
                                            ? &g_cfg->lo_book_dir : &g_cfg->lo_program_dir,
                                 prof, in, err);
     if (!d->worker) { log_ref(r, LOG_ERROR, &l_worker, err); str$copy_dx(&s->edit_error, m_prep); goto out; }
-    if (!worker_rpc(r, d, WF_LOAD, NULL, 0, &rt, &body, RPC_LOAD) || rt != WF_LOADED) {
+    if (!worker_rpc(r, d, WF_LOAD, &k_no_payload, &rt, &body, RPC_LOAD) || rt != WF_LOADED) {
         str$copy_dx(&s->edit_error, m_prep); goto out;
     }
     {
@@ -3137,7 +5999,7 @@ locked:
         int want = d->reading ? (d->slides ? WF_KIND_SLIDES : d->book ? WF_KIND_SHEET : WF_KIND_TEXT)
                               : wf_ext_kind(&d->ext);
         dsc_view(&name, NULL, 0);
-        wf_read_init(&rd, body.p, body.len);
+        wf_read_init(&rd, &body.d);
         d->doc_w = (int) wf_get_u32(&rd);
         d->doc_h = (int) wf_get_u32(&rd);
         if (wf_ok(&rd) && !wf_done(&rd)) {
@@ -3180,7 +6042,7 @@ locked:
         d->parts = parts;
         d->kind = kind;
         if (kind == WF_KIND_SHEET && name.dsc$w_length <= WF_PART_NAME_MAX &&
-            utf8_valid((const unsigned char *) name.dsc$a_pointer, name.dsc$w_length))
+            utf8_valid_dx(&name))
             str$copy_dx(&d->sheet, &name);
     }
     /* The version the host named when this editor's frame was opened, a
@@ -3220,6 +6082,27 @@ typedef struct doc_res {
     struct dsc$descriptor jobdir;    /* empty if it stays with the slot      */
 } doc_res;
 
+/*
+* Function: res_init
+*
+* Description: Makes x a set of document resources that holds nothing: no
+*              worker, no clock, no lock and no job directory.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       x          doc_res *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void res_init(doc_res *x)
 {
     x->worker = NULL;
@@ -3228,20 +6111,68 @@ static void res_init(doc_res *x)
     dsc_init(&x->jobdir);
 }
 
-/* hand a dynamic string to a new, empty owner: the pointer moves, nothing is
- * copied or freed, and the old descriptor is left empty */
+/*
+* Function: dsc_move
+*
+* Description: hand a dynamic string to a new, empty owner: the pointer moves,
+*              nothing is copied or freed, and the old descriptor is left empty
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       to         dsc$descriptor *  -               OUT
+*       from       dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if from is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void dsc_move(struct dsc$descriptor *to, struct dsc$descriptor *from)
 {
+    DSC_IN(from);
     *to = *from;
     dsc_init(from);
 }
 
-/* WOPI Unlock with the given session's token. Any editor's token will do:
- * the lock is shared by all editors of the document, and each of them was
- * allowed to write it. A failure is not retried - the lock expires on the
- * host after 30 minutes. */
+/*
+* Function: host_unlock
+*
+* Description: WOPI Unlock with the given session's token. Any editor's token
+*              will do: the lock is shared by all editors of the document, and
+*              each of them was allowed to write it. A failure is not retried -
+*              the lock expires on the host after 30 minutes.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       s          session *         -               IN/OUT
+*       lock       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if lock is not
+*               a valid descriptor.
+*               Through log_wopi, wopi_unlock: changes g_evsrc, g_logdate and
+*               g_logfile; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void host_unlock(session *s, const struct dsc$descriptor *lock)
 {
+    DSC_IN(lock);
     static const $DESCRIPTOR(l_unlock, "WOPI unlock failed");
     url_t src;
     wopi_trace tr;
@@ -3264,12 +6195,38 @@ static void host_unlock(session *s, const struct dsc$descriptor *lock)
     str$free1_dx(&err);
 }
 
-/* release what was moved out of a slot, with no lock held. The worker is
- * killed and reaped first: on Windows a dying process may still hold files
- * in the job directory. The host lock goes before the cluster lock, so that
- * another server of the farm, which waits for the cluster lock, never finds
- * the host lock still taken. Without a session (nothing was locked yet) or
- * during shutdown the host unlock is skipped; the lock then expires. */
+/*
+* Function: res_release
+*
+* Description: release what was moved out of a slot, with no lock held. The
+*              worker is killed and reaped first: on Windows a dying process
+*              may still hold files in the job directory. The host lock goes
+*              before the cluster lock, so that another server of the farm,
+*              which waits for the cluster lock, never finds the host lock
+*              still taken. Without a session (nothing was locked yet) or
+*              during shutdown the host unlock is skipped; the lock then
+*              expires.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       x          doc_res *  -               IN/OUT
+*       s          session *  -               IN/OUT
+*
+* Side effects: Through host_unlock, plat_edit_stop, plat_remove_tree: changes
+*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               sends on the network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void res_release(doc_res *x, session *s)
 {
     if (x->worker) { plat_edit_stop(x->worker); x->worker = NULL; }
@@ -3280,11 +6237,39 @@ static void res_release(doc_res *x, session *s)
     str$free1_dx(&x->jobdir);
 }
 
-/* drop holds on d: unref an editor's reference, unpin a request's pin. When
- * neither is left, the document is closed: retired at once (an open of the
- * same document meanwhile is asked to try again), its resources released
- * outside the table lock, then the slot is freed. Called with no lock held; s supplies
- * the token for the host unlock. */
+/*
+* Function: doc_drop
+*
+* Description: drop holds on d: unref an editor's reference, unpin a request's
+*              pin. When neither is left, the document is closed: retired at
+*              once (an open of the same document meanwhile is asked to try
+*              again), its resources released outside the table lock, then the
+*              slot is freed. Called with no lock held; s supplies the token
+*              for the host unlock.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       d          editdoc *  -               OUT
+*       s          session *  -               IN/OUT
+*       unref      int        -               IN
+*       unpin      int        -               IN
+*
+* Side effects: Changes g_docs_mtx.
+*               Through res_release: changes g_evsrc, g_logdate, g_logfile and
+*               w_nul; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; sends on the network;
+*               writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void doc_drop(editdoc *d, session *s, int unref, int unpin)
 {
     doc_res x;
@@ -3319,13 +6304,39 @@ static void doc_drop(editdoc *d, session *s, int unref, int unpin)
     plat_unlock(&g_docs_mtx);
 }
 
-/* The worker of d failed (worker_call or the liveness check marked it dead).
- * Retire the document for every editor: no new editor is attached to it, the
- * host and cluster locks are released now - so the user can open the
- * document again at once, with a fresh worker - and every request of every
- * editor is answered "ended" (edit_ended) until they leave. The job
- * directory stays until the last editor has left (doc_drop). Called with no
- * lock held, by a request that holds a pin or a reference on d; idempotent. */
+/*
+* Function: doc_fail
+*
+* Description: The worker of d failed (worker_call or the liveness check marked
+*              it dead). Retire the document for every editor: no new editor is
+*              attached to it, the host and cluster locks are released now - so
+*              the user can open the document again at once, with a fresh
+*              worker - and every request of every editor is answered "ended"
+*              (edit_ended) until they leave. The job directory stays until the
+*              last editor has left (doc_drop). Called with no lock held, by a
+*              request that holds a pin or a reference on d; idempotent.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       d          editdoc *  -               IN/OUT
+*       s          session *  -               IN/OUT
+*
+* Side effects: Changes g_docs_mtx.
+*               Through res_release: changes g_evsrc, g_logdate, g_logfile and
+*               w_nul; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; sends on the network;
+*               writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void doc_fail(editdoc *d, session *s)
 {
     doc_res x;
@@ -3351,32 +6362,54 @@ static void doc_fail(editdoc *d, session *s)
 }
 
 /*
- * The key of the document a session attaches to (editdoc.key).
- *
- * An editor's is the WOPISrc: everybody who edits a file edits the same
- * document, under the one host lock there is for the file.
- *
- * A reading view's is the WOPISrc and the version of the file: the readers
- * of one version share one LibreOffice - each with a view of his own -
- * while somebody who opens the file after it changed is given a document
- * of the new version. The version is what CheckFileInfo named for this
- * user, and two users who were told the same version of the same file are
- * shown the same bytes. Where the host names no version, nothing says that
- * two readers see the same file: the reader has a document of his own,
- * keyed by his session's id.
- *
- *   "read " <length of the WOPISrc> " " <WOPISrc> <version>
- *   "read " <session id>
- *
- * The length makes the pair the key is made of readable again - a version
- * is text from the host, and could look like the end of an address. "read"
- * begins no WOPISrc (url_parse wants http or https), and a session id has
- * no blank where the other kind of key has one after the length: an
- * editor's document is never found for a reader, and a document of one
- * version never for a reader of none.
- */
+* Function: doc_key
+*
+* Description: The key of the document a session attaches to (editdoc.key).
+*
+*              An editor's is the WOPISrc: everybody who edits a file edits the
+*              same document, under the one host lock there is for the file.
+*
+*              A reading view's is the WOPISrc and the version of the file: the
+*              readers of one version share one LibreOffice - each with a view
+*              of his own - while somebody who opens the file after it changed
+*              is given a document of the new version. The version is what
+*              CheckFileInfo named for this user, and two users who were told
+*              the same version of the same file are shown the same bytes.
+*              Where the host names no version, nothing says that two readers
+*              see the same file: the reader has a document of his own, keyed
+*              by his session's id.
+*
+*                "read " <length of the WOPISrc> " " <WOPISrc> <version>
+*                "read " <session id>
+*
+*              The length makes the pair the key is made of readable again - a
+*              version is text from the host, and could look like the end of an
+*              address. "read" begins no WOPISrc (url_parse wants http or
+*              https), and a session id has no blank where the other kind of
+*              key has one after the length: an editor's document is never
+*              found for a reader, and a document of one version never for a
+*              reader of none.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       s          session *         const           IN
+*       key        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if key is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int doc_key(const session *s, struct dsc$descriptor *key)
 {
+    DSC_IN(key);
     static const $DESCRIPTOR(k_read, "read ");
     static const $DESCRIPTOR(k_blank, " ");
     struct dsc$descriptor sid;
@@ -3393,12 +6426,40 @@ static int doc_key(const session *s, struct dsc$descriptor *key)
     return ok;
 }
 
-/* attach the session to the document for its WOPISrc - a reading view to
- * the one of its version (doc_key) -, creating and starting the document if
- * it is the first editor; gives the session its own view. s->edit_error is
- * set on failure. If the open document turns out to have a dead worker, it
- * is retired and the attach is tried once more, which starts a fresh
- * worker. */
+/*
+* Function: doc_attach
+*
+* Description: attach the session to the document for its WOPISrc - a reading
+*              view to the one of its version (doc_key) -, creating and
+*              starting the document if it is the first editor; gives the
+*              session its own view. s->edit_error is set on failure. If the
+*              open document turns out to have a dead worker, it is retired and
+*              the attach is tried once more, which starts a fresh worker.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*       why        int *      -               IN/OUT
+*
+* Side effects: Changes g_docs_mtx.
+*               Through doc_drop, doc_fail, doc_new_view, doc_start,
+*               log_detail, plat_clock_acquire and 1 more: changes dsc_nul,
+*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               sends on the network; changes security settings of objects;
+*               writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int doc_attach(rq *r, session *s, int *why)
 {
     static const $DESCRIPTOR(m_prepare_edit, "The document could not be opened for editing.");
@@ -3459,7 +6520,7 @@ again:
          * the administrator who wonders why some views look different. */
         if (free_slot < 0 || (s->reading && nread >= g_cfg->reading_docs)) {
             plat_unlock(&g_docs_mtx);
-            str$copy_dx(&s->edit_error, free_slot < 0 ? &m_busy : &m_read_full);
+            str$copy_dx(&s->edit_error, free_slot < 0 ? ui_text(0, UI_PAGE_BUSY_TEXT) : &m_read_full);
             *why = OPEN_FULL;
             if (s->reading) {
                 $DESCRIPTOR_D(line);
@@ -3589,18 +6650,41 @@ again:
     return 1;
 }
 
-/* the session's document, pinned for one request (release with doc_drop(d,
- * s, 0, 1)); NULL if the session is not attached. *ended is set when the
- * document has been retired - the request is then answered edit_ended.
- *
- * full (edit_call passes it): the request is one of an open editor's, and
- * there is a limit to how many of those are in progress - for one
- * document, and in all. Every one of them waits for the document's worker
- * on a request thread of its own. A worker that hangs keeps them waiting
- * until its deadline, and a page asks for all tiles of a repaint at once:
- * twelve tile requests for one hung document used to hold every thread of
- * the server, the health check included. Beyond the limit *full is set
- * and nothing is pinned; the page asks again. */
+/*
+* Function: edit_doc_get
+*
+* Description: the session's document, pinned for one request (release with
+*              doc_drop(d, s, 0, 1)); NULL if the session is not attached.
+*              *ended is set when the document has been retired - the request
+*              is then answered edit_ended.
+*
+*              full (edit_call passes it): the request is one of an open
+*              editor's, and there is a limit to how many of those are in
+*              progress - for one document, and in all. Every one of them waits
+*              for the document's worker on a request thread of its own. A
+*              worker that hangs keeps them waiting until its deadline, and a
+*              page asks for all tiles of a repaint at once: twelve tile
+*              requests for one hung document used to hold every thread of the
+*              server, the health check included. Beyond the limit *full is set
+*              and nothing is pinned; the page asks again.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       s          session *  -               IN/OUT
+*       ended      int *      -               OUT
+*       full       int *      -               OUT
+*
+* Side effects: Changes g_docs_mtx and g_edit_busy.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static editdoc *edit_doc_get(session *s, int *ended, int *full)
 {
     editdoc *d = NULL;
@@ -3640,6 +6724,30 @@ static int doc_save(editdoc *d, session *s, unsigned int zone, const struct dsc$
  * A reading view's line begins "reading ended:" and has no input.
  */
 #define EDIT_LOG_SLOW_MS 1000u
+/*
+* Function: edit_summary
+*
+* Description: The log line written when an editing or reading session s ends:
+*              how long it lasted, and how many polls, tiles (with their
+*              kilobytes), inputs and saves it made.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       s          session *  -               IN/OUT
+*
+* Side effects: Through plat_log: changes g_evsrc, g_logdate and g_logfile;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void edit_summary(session *s)
 {
     static const $DESCRIPTOR(k_ended, "editing ended: ");
@@ -3677,10 +6785,34 @@ static void edit_summary(session *s)
     str$free1_dx(&line);
 }
 
-/* a routine request of an editor that went well: counted (edit_summary),
- * and 1 - its line is left out of the log; 0 otherwise */
+/*
+* Function: edit_routine
+*
+* Description: a routine request of an editor that went well: counted
+*              (edit_summary), and 1 - its line is left out of the log; 0
+*              otherwise
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       s          session *         -               IN/OUT
+*       tail       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if tail is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int edit_routine(rq *r, session *s, const struct dsc$descriptor *tail)
 {
+    DSC_IN(tail);
     static const $DESCRIPTOR(t_events, "/events");
     static const $DESCRIPTOR(t_client, "/client");
     static const $DESCRIPTOR(t_tile, "/tile");
@@ -3701,13 +6833,39 @@ static int edit_routine(rq *r, session *s, const struct dsc$descriptor *tail)
     else if (str$compare_eql(tail, &t_seltext) == 0) n = &s->n_seltext;
     else return 0;
     __atomic_add_fetch(n, 1, __ATOMIC_RELAXED);
-    if (n == &s->n_tiles) __atomic_add_fetch(&s->tile_bytes, (uint64_t) r->out.len, __ATOMIC_RELAXED);
+    if (n == &s->n_tiles) __atomic_add_fetch(&s->tile_bytes, r->out.d.dsc64$q_length, __ATOMIC_RELAXED);
     return 1;
 }
 
-/* detach a session: close its view, and when the last editor leaves, close
- * the document (doc_drop). This is the session free hook, and the close
- * request calls it too; the second call finds the session detached. */
+/*
+* Function: app_edit_free
+*
+* Description: detach a session: close its view, and when the last editor
+*              leaves, close the document (doc_drop). This is the session free
+*              hook, and the close request calls it too; the second call finds
+*              the session detached.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       s          session *  -               IN/OUT
+*
+* Side effects: Changes g_docs_mtx.
+*               Through doc_drop, doc_fail, doc_save, edit_summary,
+*               worker_call: changes g_evsrc, g_logdate, g_logfile and w_nul;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; starts, ends or
+*               controls processes and jobs; sends on the network; writes the
+*               Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void app_edit_free(session *s)
 {
     editdoc *d;
@@ -3746,7 +6904,7 @@ static void app_edit_free(session *s)
         buf_init(&pl, g_zone, 8);
         buf_init(&body, g_zone, 64);
         if (wf_u32(&pl, view) && !pl.failed)
-            (void) worker_call(d, g_zone, WF_VCLOSE, pl.p, pl.len, &rt, &body, RPC_INTERACTIVE, &e);
+            (void) worker_call(d, g_zone, WF_VCLOSE, &pl.d, &rt, &body, RPC_INTERACTIVE, &e);
         buf_free(&body);
         buf_free(&pl);
         str$free1_dx(&e);
@@ -3757,11 +6915,40 @@ static void app_edit_free(session *s)
     doc_drop(d, s, 1, 1);              /* the reference and the pin */
 }
 
-/* the host's current version of the document, with this session's token;
- * "" if the host does not say */
+/*
+* Function: host_version
+*
+* Description: the host's current version of the document, with this session's
+*              token; "" if the host does not say
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       s          session *         -               IN/OUT
+*       src        url_t *           const           IN
+*       zone       unsigned int      -               IN
+*       corr       dsc$descriptor *  const           IN
+*       out        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if corr or out
+*               are not a valid descriptor.
+*               Can give the memory of out back (it is empty then).
+*               Through wopi_check_file_info: writes files, pipes or devices;
+*               opens or creates files; sends on the network.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void host_version(session *s, const url_t *src, unsigned int zone, const struct dsc$descriptor *corr,
                          struct dsc$descriptor *out)
 {
+    DSC_IN_OPT(corr);
+    DSC_IN(out);
     cfi f;
     wopi_trace tr;
     int st = 0;
@@ -3778,20 +6965,50 @@ static void host_version(session *s, const url_t *src, unsigned int zone, const 
 }
 
 /*
- * Saves the document to its host with this session's token: the worker
- * writes the file, the service uploads it (PutFile under the lock). d->mtx
- * is held - every editor's save writes the same file, so a second save
- * must not overwrite it while this one is being read, and the lock id must
- * not be dropped (doc_fail) halfway; every editor's input waits meanwhile.
- * corr: the reference of the request this belongs to, or NULL when there
- * is none (a session that is freed saves on its way out). 1 if the host
- * has the document; d->dirty is cleared then. Otherwise *why (if asked
- * for) says what stood in the way: the editor could not write the file,
- * the host has another lock on it, finds it too large, does not let this
- * user (any more), or did not answer.
- */
+* Function: doc_save
+*
+* Description: Saves the document to its host with this session's token: the
+*              worker writes the file, the service uploads it (PutFile under
+*              the lock). d->mtx is held - every editor's save writes the same
+*              file, so a second save must not overwrite it while this one is
+*              being read, and the lock id must not be dropped (doc_fail)
+*              halfway; every editor's input waits meanwhile. corr: the
+*              reference of the request this belongs to, or NULL when there is
+*              none (a session that is freed saves on its way out). 1 if the
+*              host has the document; d->dirty is cleared then. Otherwise *why
+*              (if asked for) says what stood in the way: the editor could not
+*              write the file, the host has another lock on it, finds it too
+*              large, does not let this user (any more), or did not answer.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       d          editdoc *         -               IN/OUT
+*       s          session *         -               IN/OUT
+*       zone       unsigned int      -               IN
+*       corr       dsc$descriptor *  const           IN
+*       why        int *             -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if corr is not
+*               a valid descriptor.
+*               Through host_version, log_ref_corr, log_wopi, plat_file_size,
+*               wopi_put_file, worker_call: changes g_evsrc, g_logdate,
+*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               starts, ends or controls processes and jobs; sends on the
+*               network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int doc_save(editdoc *d, session *s, unsigned int zone, const struct dsc$descriptor *corr, int *why)
 {
+    DSC_IN_OPT(corr);
     static const $DESCRIPTOR(l_put, "PutFile failed");
     /* a save that went wrong before the host was asked: said in the log,
      * which had nothing to say about it before 0.30.510 - the page showed
@@ -3816,10 +7033,10 @@ static int doc_save(editdoc *d, session *s, unsigned int zone, const struct dsc$
     /* what is typed while the save runs is not in it: the mark is taken
      * down first and put up again by the next change */
     d->dirty = 0;
-    if (!pl.failed && worker_call(d, zone, WF_SAVE, pl.p, pl.len, &rtype, &body, RPC_SAVE, &err) &&
+    if (!pl.failed && worker_call(d, zone, WF_SAVE, &pl.d, &rtype, &body, RPC_SAVE, &err) &&
         rtype == WF_SAVED) {
         answered = 1;
-        wf_read_init(&rd, body.p, body.len);
+        wf_read_init(&rd, &body.d);
         saved = wf_get_u8(&rd) == 1;
         reason = wf_get_u8(&rd);            /* 0 from a worker that does not say */
         if (wf_get_u8(&rd) == 1 && !d->saves_unsaid) {
@@ -3875,13 +7092,37 @@ static int doc_save(editdoc *d, session *s, unsigned int zone, const struct dsc$
 }
 
 /*
- * A changed document is saved without being asked: a minute after its
- * first unsaved change, and then every minute while there are more - by
- * the poll of whoever has it open, with that editor's token; d->mtx is
- * held. Until this existed, everything since the last click on Save went
- * with the tab that was closed, the session that expired, the service
- * that was restarted or the worker that failed, and nothing said so.
- */
+* Function: doc_autosave
+*
+* Description: A changed document is saved without being asked: a minute after
+*              its first unsaved change, and then every minute while there are
+*              more - by the poll of whoever has it open, with that editor's
+*              token; d->mtx is held. Until this existed, everything since the
+*              last click on Save went with the tab that was closed, the
+*              session that expired, the service that was restarted or the
+*              worker that failed, and nothing said so.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       d          editdoc *  -               IN/OUT
+*       s          session *  -               IN/OUT
+*
+* Side effects: Through doc_save: changes g_evsrc, g_logdate, g_logfile and
+*               w_nul; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; sends on the network;
+*               writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void doc_autosave(rq *r, editdoc *d, session *s)
 {
     uint64_t now = plat_mono_ms();
@@ -3892,38 +7133,63 @@ static void doc_autosave(rq *r, editdoc *d, session *s)
 }
 
 /*
- * Keeps the host lock of an open document: called with d->mtx held from
- * the requests an open editor sends by itself - its poll, every 1.5 s -
- * and from input, with that session's token.
- *
- * A WOPI lock lasts half an hour unless it is renewed. It used to be
- * renewed only when somebody typed, and what the host answered was not
- * looked at: a document left open over lunch kept its session - the poll
- * sees to that - while its lock ran out, and from then on every save
- * failed and anybody else could lock or change the file.
- *
- * Every lock_refresh_s (ten minutes) the lock is renewed, and the answer
- * decides:
- *
- *   renewed                 nothing more to do
- *   no answer, or one that  tried again in a minute, by whichever editor
- *   says nothing about the  polls next - with another token, if this
- *   lock (401, 5xx)         one's was the trouble
- *   the file has no lock    it ran out, or was removed on the host. It is
- *                           taken again. If the file still has the
- *                           version this document was loaded from or
- *                           saved as, nothing was missed. If not, somebody
- *                           changed the file meanwhile: a save from here
- *                           would silently replace that change, so the
- *                           lock is given back and the session ends.
- *   another lock            somebody else has the document: the session
- *                           ends, and their lock is left alone.
- *
- * "Ends" is the end every editor of the document sees when the worker
- * fails (d->dead), with the host named as the reason (d->host_lost): no
- * more input, no more saves, and what was typed since the last save is
- * gone - there is nowhere it could be saved to.
- */
+* Function: doc_keepalive
+*
+* Description: Keeps the host lock of an open document: called with d->mtx held
+*              from the requests an open editor sends by itself - its poll,
+*              every 1.5 s - and from input, with that session's token.
+*
+*              A WOPI lock lasts half an hour unless it is renewed. It used to
+*              be renewed only when somebody typed, and what the host answered
+*              was not looked at: a document left open over lunch kept its
+*              session - the poll sees to that - while its lock ran out, and
+*              from then on every save failed and anybody else could lock or
+*              change the file.
+*
+*              Every lock_refresh_s (ten minutes) the lock is renewed, and the
+*              answer decides:
+*
+*                renewed                 nothing more to do
+*                no answer, or one that  tried again in a minute, by whichever editor
+*                says nothing about the  polls next - with another token, if this
+*                lock (401, 5xx)         one's was the trouble
+*                the file has no lock    it ran out, or was removed on the host. It is
+*                                        taken again. If the file still has the
+*                                        version this document was loaded from or
+*                                        saved as, nothing was missed. If not, somebody
+*                                        changed the file meanwhile: a save from here
+*                                        would silently replace that change, so the
+*                                        lock is given back and the session ends.
+*                another lock            somebody else has the document: the session
+*                                        ends, and their lock is left alone.
+*
+*              "Ends" is the end every editor of the document sees when the
+*              worker fails (d->dead), with the host named as the reason
+*              (d->host_lost): no more input, no more saves, and what was typed
+*              since the last save is gone - there is nowhere it could be saved
+*              to.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       d          editdoc *  -               IN/OUT
+*       s          session *  -               IN/OUT
+*
+* Side effects: Through host_version, log_ref, log_wopi, wopi_lock,
+*               wopi_refresh_lock: changes g_evsrc, g_logdate and g_logfile;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; sends on the network;
+*               writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void doc_keepalive(rq *r, editdoc *d, session *s)
 {
     static const $DESCRIPTOR(l_refresh, "WOPI lock refresh failed");
@@ -3992,16 +7258,62 @@ out:
     url_free(&src);
 }
 
+/*
+* Function: edit_json
+*
+* Description: A JSON answer of the editor with the status status (plain, as
+*              application/json, not cached).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               OUT
+*       status     int               -               IN
+*       body       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if body is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void edit_json(rq *r, int status, const struct dsc$descriptor *body)
 {
+    DSC_IN(body);
     plain(r, status, &ct_json, body);
 }
 
-/* 410 Gone: the document's worker failed, and editing has ended for every
- * editor of it (doc_fail). "saved" is how many seconds ago this server last
- * saved the document to the host, or -1 if it has not since it was opened;
- * the editor tells the user from it which changes are lost. Called with no
- * lock held, before anything was written to the response. */
+/*
+* Function: edit_ended
+*
+* Description: 410 Gone: the document's worker failed, and editing has ended
+*              for every editor of it (doc_fail). "saved" is how many seconds
+*              ago this server last saved the document to the host, or -1 if it
+*              has not since it was opened; the editor tells the user from it
+*              which changes are lost. Called with no lock held, before
+*              anything was written to the response.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               OUT
+*       d          editdoc *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void edit_ended(rq *r, editdoc *d)
 {
     static const $DESCRIPTOR(j_a, "{\"ok\":false,\"ended\":true,\"saved\":");
@@ -4025,9 +7337,36 @@ static void edit_ended(rq *r, editdoc *d)
     buf_append(&r->out, &j_b);
 }
 
-/* after a failed worker call, with d->mtx released: if the worker died,
- * retire the document and answer "ended" (1); otherwise the caller answers
- * the failure itself (0) - the worker is alive and refused the request */
+/*
+* Function: edit_check_dead
+*
+* Description: after a failed worker call, with d->mtx released: if the worker
+*              died, retire the document and answer "ended" (1); otherwise the
+*              caller answers the failure itself (0) - the worker is alive and
+*              refused the request
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               OUT
+*       s          session *  -               IN/OUT
+*       d          editdoc *  -               IN/OUT
+*       dead       int        -               IN
+*
+* Side effects: Through doc_fail: changes g_docs_mtx, g_evsrc, g_logdate,
+*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               starts, ends or controls processes and jobs; sends on the
+*               network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int edit_check_dead(rq *r, session *s, editdoc *d, int dead)
 {
     if (!dead) return 0;
@@ -4036,7 +7375,34 @@ static int edit_check_dead(rq *r, session *s, editdoc *d, int dead)
     return 1;
 }
 
-/* POST .../load : attach (start + lock + load if first), reply {ok,w,h,view}*/
+/*
+* Function: h_edit_load
+*
+* Description: POST .../load : attach (start + lock + load if first), reply
+*              {ok,w,h,view}
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*
+* Side effects: Through doc_attach, doc_drop, edit_doc_get: changes dsc_nul,
+*               g_docs_mtx, g_edit_busy, g_evsrc, g_logdate, g_logfile and
+*               w_nul; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; sends on the network;
+*               changes security settings of objects; writes the Event Log; may
+*               end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_edit_load(rq *r, session *s)
 {
     static const $DESCRIPTOR(j_fail, "{\"ok\":false}");
@@ -4105,12 +7471,35 @@ static void h_edit_load(rq *r, session *s)
     doc_drop(d, s, 0, 1);
 }
 
-/* The numbers of a tile's bands as the page names them (tile.h): 16
- * hexadecimal digits for each band, one after the other. Returns how many
- * there are; anything that is not that - "0" is what a page sends that has
- * nothing of the tile - is none, and the page then gets all pixels. */
+/*
+* Function: tile_numbers
+*
+* Description: The numbers of a tile's bands as the page names them (tile.h):
+*              16 hexadecimal digits for each band, one after the other.
+*              Returns how many there are; anything that is not that - "0" is
+*              what a page sends that has nothing of the tile - is none, and
+*              the page then gets all pixels.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       v          dsc$descriptor *  const           IN
+*       has        uint64_t *        -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if v is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned tile_numbers(const struct dsc$descriptor *v, uint64_t *has)
 {
+    DSC_IN(v);
     size_t i, n = v->dsc$w_length;
     if (n == 0 || n % 16u || n / 16u > TILE_BANDS_MAX) return 0;
     for (i = 0; i < n; i++) {
@@ -4122,18 +7511,45 @@ static unsigned tile_numbers(const struct dsc$descriptor *v, uint64_t *has)
     return (unsigned) (n / 16u);
 }
 
-/* GET .../tile?part&x&y&tw&th&cw&ch[&z] : one tile for this view.
- *
- * Without z: its pixels, 4 bytes each (RGBA), as LibreOffice painted them.
- *
- * With z, which is how the editor's page asks: the tile in bands, each
- * with the number of its pixels, and the pixels - packed - of the bands
- * the page does not have (tile.h). z says which it has: the numbers of an
- * earlier answer, or 0. If it has them all, the answer is the numbers and
- * nothing else: 145 bytes for a tile of 512 rows. That is what makes a
- * typed letter cost a few kilobytes: LibreOffice reports the whole
- * document as changed after it, the page asks for every tile it shows,
- * and what comes back is the line the letter is in. */
+/*
+* Function: h_edit_tile
+*
+* Description: GET .../tile?part&x&y&tw&th&cw&ch[&z] : one tile for this view.
+*
+*              Without z: its pixels, 4 bytes each (RGBA), as LibreOffice
+*              painted them.
+*
+*              With z, which is how the editor's page asks: the tile in bands,
+*              each with the number of its pixels, and the pixels - packed - of
+*              the bands the page does not have (tile.h). z says which it has:
+*              the numbers of an earlier answer, or 0. If it has them all, the
+*              answer is the numbers and nothing else: 145 bytes for a tile of
+*              512 rows. That is what makes a typed letter cost a few
+*              kilobytes: LibreOffice reports the whole document as changed
+*              after it, the page asks for every tile it shows, and what comes
+*              back is the line the letter is in.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*       d          editdoc *  -               IN/OUT
+*
+* Side effects: Through edit_check_dead, worker_rpc: changes g_docs_mtx,
+*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               sends on the network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_edit_tile(rq *r, session *s, editdoc *d)
 {
     static const $DESCRIPTOR(p_part, "part");
@@ -4150,7 +7566,7 @@ static void h_edit_tile(rq *r, session *s, editdoc *d)
     buf pl, body;
     wfrd rd;
     uint32_t gw, gh;
-    const unsigned char *px;
+    struct dsc64$descriptor px;      /* the tile's pixels, a view into body */
     int ok, dead;
     if (param_get(&r->query, &p_part, 0, v) == 1) dsc_to_u64(v, &part);
     if (param_get(&r->query, &p_x, 0, v) == 1) dsc_to_u64(v, &x);
@@ -4166,7 +7582,7 @@ static void h_edit_tile(rq *r, session *s, editdoc *d)
     /* what the page asks for, and nothing beyond it (wframe.h): the
      * values go to LibreOffice as they are */
     if (!wf_tile_ok(x, y, tw, th, cw, ch) || part > 0xFFFu || (uint64_t) cw * ch * 4 > EDIT_MAX) {
-        page(r, 400, &t_bad_request, &m_nothing);
+        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
         return;
     }
     buf_init(&pl, r->zone, 64);
@@ -4176,55 +7592,91 @@ static void h_edit_tile(rq *r, session *s, editdoc *d)
     wf_i32(&pl, (int32_t) tw); wf_i32(&pl, (int32_t) th);
     wf_u32(&pl, (uint32_t) cw); wf_u32(&pl, (uint32_t) ch);
     plat_lock(&d->mtx);
-    ok = !pl.failed && worker_rpc(r, d, WF_TILE, pl.p, pl.len, &rtype, &body, RPC_INTERACTIVE) &&
+    ok = !pl.failed && worker_rpc(r, d, WF_TILE, &pl.d, &rtype, &body, RPC_INTERACTIVE) &&
          rtype == WF_TILEDATA;
     dead = d->dead;
     plat_unlock(&d->mtx);
     buf_free(&pl);
     if (!ok) {
-        if (!edit_check_dead(r, s, d, dead)) page(r, 500, &t_busy, &m_busy);
+        if (!edit_check_dead(r, s, d, dead)) page(r, 500, T(r, UI_PAGE_BUSY_TITLE), T(r, UI_PAGE_BUSY_TEXT));
         return;
     }
-    wf_read_init(&rd, body.p, body.len);
+    wf_read_init(&rd, &body.d);
     gw = wf_get_u32(&rd);
     gh = wf_get_u32(&rd);
-    px = wf_get_bytes(&rd, (size_t) gw * gh * 4);
     /* the worker's word for the size is checked against what was asked:
-     * the page lays the pixels out by its own numbers */
-    if (!px || gw != cw || gh != ch) { page(r, 500, &t_busy, &m_busy); return; }
+     * the page lays the pixels out by its own numbers - and the pixels must
+     * all be there, which wf_get_bytes checks against the frame's length */
+    if (!wf_get_bytes(&rd, (size_t) gw * gh * 4, &px) || gw != cw || gh != ch) {
+        page(r, 500, T(r, UI_PAGE_BUSY_TITLE), T(r, UI_PAGE_BUSY_TEXT));
+        return;
+    }
     rq_hdr(r, &hn_cache, &hv_no_store);
     if (!packed) {
         r->status = 200;
         set_ctype(r, &ct_octet);
-        buf_add(&r->out, px, (size_t) gw * gh * 4);
+        buf_append64(&r->out, &px);
         return;
     }
     r->status = 200;
     set_ctype(r, &ct_octet);
-    if (tile_bands(&r->out, px, (unsigned) gw, (unsigned) gh, has, nhas) < 0) r->oom = 1;
+    if (tile_bands(&r->out, &px, (unsigned) gw, (unsigned) gh, has, nhas) < 0) r->oom = 1;
 }
 
-/* one event of an input request -> the frame for the worker (type and
- * payload). 0 if it is not something the editor page sends: only that is
- * forwarded - keys with Shift or Ctrl only where they move the cursor,
- * clicks with Shift and no other modifier, the commands of the ribbon and
- * the values it can give them, all within their bounds (wframe.h).
- * Anything else would only reach LibreOffice's own bindings - shortcuts
- * and Ctrl+click actions nobody has reviewed for a shared server.
- * *edits is set if the event can change the document (wframe.h).
- *
- * A reading view (reading) sends less, and what it sends selects text
- * and does nothing else (wframe.h, "The reading view"): the selection set
- * at a point (t=s&a=<0 start|1 end|2 reset>&b=<x>&c=<y>), the keys that
- * move the cursor with Shift, and the commands that select all, a word, a
- * sentence. No mouse, no value, no other key or command. A workbook's
- * (0.30.650) selects cells: the keys of the cursor with and without Shift
- * and Ctrl, Return and Tab, a cell or a range to go to and a sheet (the
- * two values of wf_read_arg_ok), all, a column, a row - and no selection
- * at a point, which is a text's. */
+/*
+* Function: input_event
+*
+* Description: one event of an input request -> the frame for the worker (type
+*              and payload). 0 if it is not something the editor page sends:
+*              only that is forwarded - keys with Shift or Ctrl only where they
+*              move the cursor, clicks with Shift and no other modifier, the
+*              commands of the ribbon and the values it can give them, all
+*              within their bounds (wframe.h). Anything else would only reach
+*              LibreOffice's own bindings - shortcuts and Ctrl+click actions
+*              nobody has reviewed for a shared server. *edits is set if the
+*              event can change the document (wframe.h).
+*
+*              A reading view (reading) sends less, and what it sends selects
+*              text and does nothing else (wframe.h, "The reading view"): the
+*              selection set at a point (t=s&a=<0 start|1 end|2
+*              reset>&b=<x>&c=<y>), the keys that move the cursor with Shift,
+*              and the commands that select all, a word, a sentence. No mouse,
+*              no value, no other key or command. A workbook's (0.30.650)
+*              selects cells: the keys of the cursor with and without Shift and
+*              Ctrl, Return and Tab, a cell or a range to go to and a sheet
+*              (the two values of wf_read_arg_ok), all, a column, a row - and
+*              no selection at a point, which is a text's.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       form       dsc$descriptor *  const           IN
+*       kind       unsigned          -               IN
+*       reading    int               -               IN
+*       view       unsigned          -               IN
+*       pl         buf *             -               IN/OUT
+*       type       unsigned char *   -               OUT
+*       t          dsc$descriptor *  -               IN/OUT
+*       v          dsc$descriptor *  -               IN/OUT
+*       edits      int *             -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if form, t or v
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int input_event(const struct dsc$descriptor *form, unsigned kind, int reading, unsigned view, buf *pl,
                        unsigned char *type, struct dsc$descriptor *t, struct dsc$descriptor *v, int *edits)
 {
+    DSC_IN(form);
+    DSC_IN(t);
+    DSC_IN(v);
     static const $DESCRIPTOR(p_t, "t");
     static const $DESCRIPTOR(p_a, "a"); static const $DESCRIPTOR(p_b, "b"); static const $DESCRIPTOR(p_c, "c");
     static const $DESCRIPTOR(p_d, "d"); static const $DESCRIPTOR(p_e, "e"); static const $DESCRIPTOR(p_f, "f");
@@ -4320,16 +7772,75 @@ static int input_event(const struct dsc$descriptor *form, unsigned kind, int rea
  * request, not the server's.
  */
 #define EDIT_SYNC_WAIT_MS 150u
-/* a position or a length in twips as a JSON number: none of them is
- * below zero in a document, and one that is said to be is written as 0 -
- * as a number without a sign it would be four thousand million, and the
- * page would scroll there */
+/*
+* Function: sync_twips
+*
+* Description: a position or a length in twips as a JSON number: none of them
+*              is below zero in a document, and one that is said to be is
+*              written as 0 - as a number without a sign it would be four
+*              thousand million, and the page would scroll there
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       out        buf *     -               IN/OUT
+*       rd         wfrd *    -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void sync_twips(buf *out, wfrd *rd)
 {
     int32_t v = wf_get_i32(rd);
     buf_append_u64(out, v > 0 ? (uint64_t) v : 0u);
 }
 
+/*
+* Function: edit_sync
+*
+* Description: What has changed in the document d for the page of session s
+*              since the generation have, appended to out as the JSON members
+*              of an answer: the areas that changed (inval), the document's
+*              size (doc), the visible area, the cursor and the selection, and
+*              the generation. Waits up to wait_ms for a change first. When
+*              LibreOffice applied input and named no changed area, the whole
+*              document counts as changed (see the comment in the body).
+*              *changed is 1 if anything changed. 1, or 0 if the worker could
+*              not be asked.
+*
+* Parameters:
+*
+*       Parameter    Datatype   const/volatile  Input/Output/Both
+*       r            rq *       -               IN/OUT
+*       d            editdoc *  -               IN/OUT
+*       s            session *  -               IN/OUT
+*       wait_ms      unsigned   -               IN
+*       have         uint64_t   -               IN
+*       all_if_none  int        -               IN
+*       out          buf *      -               IN/OUT
+*       changed      int *      -               OUT
+*
+* Side effects: Through log_ref, worker_rpc: changes g_evsrc, g_logdate,
+*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               starts, ends or controls processes and jobs; writes the Event
+*               Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int edit_sync(rq *r, editdoc *d, session *s, unsigned wait_ms, uint64_t have, int all_if_none, buf *out,
                      int *changed)
 {
@@ -4355,12 +7866,12 @@ static int edit_sync(rq *r, editdoc *d, session *s, unsigned wait_ms, uint64_t h
     wf_u32(&pl, s->edit_view);
     wf_u32(&pl, wait_ms);
     wf_u32(&pl, (uint32_t) have);
-    if (pl.failed || !worker_rpc(r, d, WF_SYNC, pl.p, pl.len, &rtype, &body, RPC_INTERACTIVE) || rtype != WF_SYNCED) {
+    if (pl.failed || !worker_rpc(r, d, WF_SYNC, &pl.d, &rtype, &body, RPC_INTERACTIVE) || rtype != WF_SYNCED) {
         buf_free(&pl);
         return 0;
     }
     buf_free(&pl);
-    wf_read_init(&rd, body.p, body.len);
+    wf_read_init(&rd, &body.d);
     n = wf_get_u32(&rd);
     if (n > 4096u) return 0;
     *changed = n > 0;
@@ -4383,8 +7894,9 @@ static int edit_sync(rq *r, editdoc *d, session *s, unsigned wait_ms, uint64_t h
         uint32_t w, h;
         /* the size stands after the count and the areas: read from there
          * with a reader of its own, rd goes on where it is */
-        wf_read_init(&rest, body.p, body.len);
-        (void) wf_get_bytes(&rest, 4u);
+        struct dsc64$descriptor skipped;
+        wf_read_init(&rest, &body.d);
+        (void) wf_get_bytes(&rest, 4u, &skipped);
         w = wf_get_u32(&rest);
         h = wf_get_u32(&rest);
         /* a spreadsheet's page shows more of the sheet than its size says
@@ -4529,7 +8041,27 @@ static int edit_sync(rq *r, editdoc *d, session *s, unsigned wait_ms, uint64_t h
     return wf_ok(&rd) && !out->failed;
 }
 
-/* the number of its view's state a page says it has (?vs=...), 0 if none */
+/*
+* Function: edit_have
+*
+* Description: the number of its view's state a page says it has (?vs=...), 0
+*              if none
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static uint64_t edit_have(rq *r)
 {
     static const $DESCRIPTOR(p_vs, "vs");
@@ -4539,10 +8071,29 @@ static uint64_t edit_have(rq *r)
     return have > 0xFFFFFFFFu ? 0 : have;
 }
 
-/* Input that can change the document was passed on: the document has
- * something its library has not. Not "an area was reported as changed" -
- * LibreOffice reports areas for more than changes (wframe.h,
- * wf_key_edits). Called with the document's lock held. */
+/*
+* Function: edit_dirty
+*
+* Description: Input that can change the document was passed on: the document
+*              has something its library has not. Not "an area was reported as
+*              changed" - LibreOffice reports areas for more than changes
+*              (wframe.h, wf_key_edits). Called with the document's lock held.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       d          editdoc *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void edit_dirty(editdoc *d)
 {
     if (!d->dirty) {
@@ -4573,6 +8124,38 @@ static void edit_dirty(editdoc *d)
  * applied, so a request is either what the page sends or changes nothing.
  */
 #define INPUT_MAX_EVENTS 64
+/*
+* Function: h_edit_input
+*
+* Description: POST input: applies the page's input events (keys, mouse,
+*              commands) to the document through the worker, in one call, and
+*              answers with what changed (edit_sync) and the generation before
+*              and after. A new sheet that LibreOffice did not add is said to
+*              the page and written to the log; a document that was changed by
+*              the input counts as unsaved.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*       d          editdoc *  -               IN/OUT
+*
+* Side effects: Through doc_keepalive, edit_check_dead, edit_sync, log_ref,
+*               worker_rpc: changes g_docs_mtx, g_evsrc, g_logdate, g_logfile
+*               and w_nul; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; sends on the network;
+*               writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_edit_input(rq *r, session *s, editdoc *d)
 {
     static const $DESCRIPTOR(j_head, "{");
@@ -4586,8 +8169,8 @@ static void h_edit_input(rq *r, session *s, editdoc *d)
     buf pls[INPUT_MAX_EVENTS], json;
     size_t a, e;
     int ne = 0, k, bad = 0, dirty = 0;
-    if (r->body_too_big || !$VMS_STATUS_SUCCESS(dsc_view(&form, r->body, r->body_len))) {
-        page(r, 400, &t_bad_request, &m_nothing);
+    if (r->body_too_big || !$VMS_STATUS_SUCCESS(dsc64_text(&form, &r->body, 0, r->body.dsc64$q_length))) {
+        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
         return;
     }
     for (a = 0; a < form.dsc$w_length && !bad; a = e + 1) {
@@ -4607,7 +8190,7 @@ static void h_edit_input(rq *r, session *s, editdoc *d)
     }
     if (bad || ne == 0) {
         for (k = 0; k < ne; k++) buf_free(&pls[k]);
-        page(r, 400, &t_bad_request, &m_nothing);
+        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
         return;
     }
     buf_init(&json, r->zone, 65536);
@@ -4619,13 +8202,13 @@ static void h_edit_input(rq *r, session *s, editdoc *d)
             buf ackbody;
             /* the worker acknowledges an event it applied; anything else (an
              * "unknown view" error) is a refusal, not a change */
-            ok = worker_rpc(r, d, types[k], pls[k].p, pls[k].len, &ack, &ackbody, RPC_INTERACTIVE) && ack == WF_ACK;
+            ok = worker_rpc(r, d, types[k], &pls[k].d, &ack, &ackbody, RPC_INTERACTIVE) && ack == WF_ACK;
             /* a new sheet that LibreOffice did not add (wframe.h,
              * WF_ARG_SHEET_NEW): the page sees the tabs unchanged and
              * says so; the log says it for the administrator, with the
              * file's name - "+" did nothing on the first Windows server,
              * and nothing anywhere said so */
-            if (ok && types[k] == WF_ARG && ackbody.len >= 1 && ackbody.p[0] == 1) {
+            if (ok && types[k] == WF_ARG && ackbody.d.dsc64$q_length >= 1 && ackbody.d.dsc64$pq_pointer[0] == 1) {
                 static const $DESCRIPTOR(l_nosheet, "new sheet not added");
                 static const $DESCRIPTOR(l_nosheet2, ": LibreOffice added none - asked with its own name, with "
                                                      "one of the worker's and at the end. Is the structure of the "
@@ -4664,7 +8247,7 @@ static void h_edit_input(rq *r, session *s, editdoc *d)
         for (k = 0; k < ne; k++) buf_free(&pls[k]);
         if (!ok) {
             buf_free(&json);
-            if (!edit_check_dead(r, s, d, dead)) page(r, 500, &t_busy, &m_busy);
+            if (!edit_check_dead(r, s, d, dead)) page(r, 500, T(r, UI_PAGE_BUSY_TITLE), T(r, UI_PAGE_BUSY_TEXT));
             return;
         }
     }
@@ -4672,7 +8255,7 @@ static void h_edit_input(rq *r, session *s, editdoc *d)
     set_ctype(r, &ct_json);
     rq_hdr(r, &hn_cache, &hv_no_store);
     buf_append(&r->out, &j_head);
-    buf_add(&r->out, json.p, json.len);
+    buf_append64(&r->out, &json.d);
     buf_append(&r->out, &j_was);
     buf_append_u64(&r->out, gen_was);
     buf_append(&r->out, &j_gen);
@@ -4683,11 +8266,38 @@ static void h_edit_input(rq *r, session *s, editdoc *d)
     buf_free(&json);
 }
 
-/* POST .../paste : text from the browser's clipboard into the document at
- * this view's cursor. The body is the text, as plain text; the answer is
- * that of .../input. Text and no more: what a clipboard holds besides
- * (HTML, pictures) would be content of unknown origin handed to
- * LibreOffice's importers in a session that already has a document. */
+/*
+* Function: h_edit_paste
+*
+* Description: POST .../paste : text from the browser's clipboard into the
+*              document at this view's cursor. The body is the text, as plain
+*              text; the answer is that of .../input. Text and no more: what a
+*              clipboard holds besides (HTML, pictures) would be content of
+*              unknown origin handed to LibreOffice's importers in a session
+*              that already has a document.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*       d          editdoc *  -               IN/OUT
+*
+* Side effects: Through doc_keepalive, edit_check_dead, edit_sync, worker_rpc:
+*               changes g_docs_mtx, g_evsrc, g_logdate, g_logfile and w_nul;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; starts, ends or
+*               controls processes and jobs; sends on the network; writes the
+*               Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_edit_paste(rq *r, session *s, editdoc *d)
 {
     static const $DESCRIPTOR(j_head, "{");
@@ -4700,17 +8310,17 @@ static void h_edit_paste(rq *r, session *s, editdoc *d)
     unsigned char ack = 0;
     buf pl, ackbody, json;
     int ok, dead, changed = 0;
-    if (r->body_too_big || r->body_len == 0 || r->body_len > WF_PASTE_MAX ||
-        !$VMS_STATUS_SUCCESS(dsc_view(&text, r->body, r->body_len)) || !wf_paste_ok(&text)) {
-        page(r, 400, &t_bad_request, &m_nothing);
+    if (r->body_too_big || r->body.dsc64$q_length == 0 || r->body.dsc64$q_length > WF_PASTE_MAX ||
+        !$VMS_STATUS_SUCCESS(dsc64_text(&text, &r->body, 0, r->body.dsc64$q_length)) || !wf_paste_ok(&text)) {
+        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
         return;
     }
-    buf_init(&pl, r->zone, r->body_len + 16);
+    buf_init(&pl, r->zone, (size_t) r->body.dsc64$q_length + 16);
     buf_init(&json, r->zone, 65536);
     wf_u32(&pl, s->edit_view);
     wf_str(&pl, &text);
     plat_lock(&d->mtx);
-    ok = !pl.failed && worker_rpc(r, d, WF_PASTE, pl.p, pl.len, &ack, &ackbody, RPC_INTERACTIVE) && ack == WF_ACK;
+    ok = !pl.failed && worker_rpc(r, d, WF_PASTE, &pl.d, &ack, &ackbody, RPC_INTERACTIVE) && ack == WF_ACK;
     if (ok) {
         /* unsaved once the worker has taken the text, whatever becomes
          * of the answer (as for input, h_edit_input) */
@@ -4728,14 +8338,14 @@ static void h_edit_paste(rq *r, session *s, editdoc *d)
     buf_free(&pl);
     if (!ok) {
         buf_free(&json);
-        if (!edit_check_dead(r, s, d, dead)) page(r, 500, &t_busy, &m_busy);
+        if (!edit_check_dead(r, s, d, dead)) page(r, 500, T(r, UI_PAGE_BUSY_TITLE), T(r, UI_PAGE_BUSY_TEXT));
         return;
     }
     r->status = 200;
     set_ctype(r, &ct_json);
     rq_hdr(r, &hn_cache, &hv_no_store);
     buf_append(&r->out, &j_head);
-    buf_add(&r->out, json.p, json.len);
+    buf_append64(&r->out, &json.d);
     buf_append(&r->out, &j_was);
     buf_append_u64(&r->out, gen_was);
     buf_append(&r->out, &j_gen);
@@ -4745,13 +8355,38 @@ static void h_edit_paste(rq *r, session *s, editdoc *d)
     buf_free(&json);
 }
 
-/* GET .../seltext : what is selected in this view, as plain text - for the
- * browser's clipboard, which only the page can write to */
+/*
+* Function: h_edit_seltext
+*
+* Description: GET .../seltext : what is selected in this view, as plain text -
+*              for the browser's clipboard, which only the page can write to
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*       d          editdoc *  -               IN/OUT
+*
+* Side effects: Through edit_check_dead, worker_rpc: changes g_docs_mtx,
+*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               sends on the network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_edit_seltext(rq *r, session *s, editdoc *d)
 {
     static const $DESCRIPTOR(ct_text, "text/plain; charset=utf-8");
     unsigned char rtype = 0;
-    const unsigned char *text = NULL;
+    struct dsc64$descriptor text;    /* the selection, a view into body */
     uint32_t n = 0;
     buf pl, body;
     wfrd rd;
@@ -4759,7 +8394,7 @@ static void h_edit_seltext(rq *r, session *s, editdoc *d)
     buf_init(&pl, r->zone, 16);
     wf_u32(&pl, s->edit_view);
     plat_lock(&d->mtx);
-    ok = !pl.failed && worker_rpc(r, d, WF_SEL, pl.p, pl.len, &rtype, &body, RPC_INTERACTIVE) && rtype == WF_TEXT;
+    ok = !pl.failed && worker_rpc(r, d, WF_SEL, &pl.d, &rtype, &body, RPC_INTERACTIVE) && rtype == WF_TEXT;
     dead = d->dead;
     plat_unlock(&d->mtx);
     buf_free(&pl);
@@ -4767,18 +8402,18 @@ static void h_edit_seltext(rq *r, session *s, editdoc *d)
         /* text from the worker is served as text only if it is text:
          * well-formed UTF-8, as long as the worker says and no longer
          * than a worker may say */
-        wf_read_init(&rd, body.p, body.len);
+        wf_read_init(&rd, &body.d);
         n = wf_get_u32(&rd);
-        ok = n <= WF_TEXT_MAX && (text = wf_get_bytes(&rd, n)) != NULL && wf_ok(&rd) && utf8_valid(text, n);
+        ok = n <= WF_TEXT_MAX && wf_get_bytes(&rd, n, &text) && wf_ok(&rd) && utf8_valid_dx64(&text);
     }
     if (!ok) {
-        if (!edit_check_dead(r, s, d, dead)) page(r, 500, &t_busy, &m_busy);
+        if (!edit_check_dead(r, s, d, dead)) page(r, 500, T(r, UI_PAGE_BUSY_TITLE), T(r, UI_PAGE_BUSY_TEXT));
         return;
     }
     r->status = 200;
     set_ctype(r, &ct_text);
     rq_hdr(r, &hn_cache, &hv_no_store);
-    buf_add(&r->out, text, n);
+    buf_append64(&r->out, &text);
 }
 
 /* GET .../lists : what the ribbon's lists offer - the fonts LibreOffice
@@ -4786,8 +8421,33 @@ static void h_edit_seltext(rq *r, session *s, editdoc *d)
  * Names are text from the worker and go through json_text_append; a list
  * ends at EDIT_LIST_NAMES names. */
 #define EDIT_LIST_NAMES 600u
+/*
+* Function: edit_names
+*
+* Description: Appends the names of list - one per line - to the response as
+*              JSON strings, separated by commas, at most EDIT_LIST_NAMES of
+*              them and each escaped and cut to 100 bytes (json_text_append).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       list       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if list is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void edit_names(rq *r, const struct dsc$descriptor *list)
 {
+    DSC_IN(list);
     static const $DESCRIPTOR(j_quote, "\"");
     static const $DESCRIPTOR(j_next, "\",\"");
     size_t from = 0, i;
@@ -4811,23 +8471,43 @@ static void edit_names(rq *r, const struct dsc$descriptor *list)
 }
 
 /*
- * POST .../client?tpx&ttw&x&y&w&h : what a spreadsheet's page shows - the
- * zoom of its tiles (a tile of tpx pixels is ttw twips) and the area in its
- * window, in twips - and the answer is the headers of that area
- * (wframe.h, WF_CLIENT): which columns and rows are in it, their labels and
- * where each ends, in pixels of the tiles -
- *
- *   {"c":[first,start,"A",end,"B",end,...],"r":[first,start,"1",end,...]}
- *
- * first: the index of the first column or row (0 is A and 1), start:
- * where it begins. POST: it changes what LibreOffice takes for the view's
- * zoom. Only for a spreadsheet; a text has no headers (404).
- *
- * The labels are the worker's - LibreOffice's - and are checked to be
- * what a column's or a row's label is, letters and digits; the numbers
- * are written as numbers. An answer that is not what it should be ends
- * this request, not the session.
- */
+* Function: hdr_json
+*
+* Description: POST .../client?tpx&ttw&x&y&w&h : what a spreadsheet's page
+*              shows - the zoom of its tiles (a tile of tpx pixels is ttw
+*              twips) and the area in its window, in twips - and the answer is
+*              the headers of that area (wframe.h, WF_CLIENT): which columns
+*              and rows are in it, their labels and where each ends, in pixels
+*              of the tiles -
+*
+*                {"c":[first,start,"A",end,"B",end,...],"r":[first,start,"1",end,...]}
+*
+*              first: the index of the first column or row (0 is A and 1),
+*              start: where it begins. POST: it changes what LibreOffice takes
+*              for the view's zoom. Only for a spreadsheet; a text has no
+*              headers (404).
+*
+*              The labels are the worker's - LibreOffice's - and are checked to
+*              be what a column's or a row's label is, letters and digits; the
+*              numbers are written as numbers. An answer that is not what it
+*              should be ends this request, not the session.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       out        buf *     -               IN/OUT
+*       rd         wfrd *    -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int hdr_json(buf *out, wfrd *rd)
 {
     static const $DESCRIPTOR(j_comma, ",");
@@ -4859,6 +8539,36 @@ static int hdr_json(buf *out, wfrd *rd)
     return !rd->bad;
 }
 
+/*
+* Function: h_edit_client
+*
+* Description: POST client: for a workbook, tells LibreOffice which area of the
+*              sheet the page shows (tpx, ttw: pixels per twip; x, y, w, h: the
+*              area in twips) and answers with the column and row headers of
+*              that area as JSON (c and r). 404 for a document that is not a
+*              workbook, 400 for values wf_client_ok refuses.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*       d          editdoc *  -               IN/OUT
+*
+* Side effects: Through edit_check_dead, worker_rpc: changes g_docs_mtx,
+*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               sends on the network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_edit_client(rq *r, session *s, editdoc *d)
 {
     static const $DESCRIPTOR(p_tpx, "tpx"); static const $DESCRIPTOR(p_ttw, "ttw");
@@ -4873,7 +8583,7 @@ static void h_edit_client(rq *r, session *s, editdoc *d)
     buf pl, body, json;
     wfrd rd;
     int ok, dead;
-    if (d->kind != WF_KIND_SHEET) { page(r, 404, &t_not_found, &m_nothing); return; }
+    if (d->kind != WF_KIND_SHEET) { page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT)); return; }
     if (param_get(&r->query, &p_tpx, 0, v) == 1) dsc_to_u64(v, &tpx);
     if (param_get(&r->query, &p_ttw, 0, v) == 1) dsc_to_u64(v, &ttw);
     if (param_get(&r->query, &p_x, 0, v) == 1) dsc_to_u64(v, &x);
@@ -4881,22 +8591,22 @@ static void h_edit_client(rq *r, session *s, editdoc *d)
     if (param_get(&r->query, &p_w, 0, v) == 1) dsc_to_u64(v, &w);
     if (param_get(&r->query, &p_h, 0, v) == 1) dsc_to_u64(v, &h);
     /* what the page may ask for (wframe.h): it goes to LibreOffice as it is */
-    if (!wf_client_ok(tpx, ttw, x, y, w, h)) { page(r, 400, &t_bad_request, &m_nothing); return; }
+    if (!wf_client_ok(tpx, ttw, x, y, w, h)) { page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT)); return; }
     buf_init(&pl, r->zone, 64);
     wf_u32(&pl, s->edit_view);
     wf_u32(&pl, (uint32_t) tpx); wf_u32(&pl, (uint32_t) ttw);
     wf_i32(&pl, (int32_t) x); wf_i32(&pl, (int32_t) y); wf_i32(&pl, (int32_t) w); wf_i32(&pl, (int32_t) h);
     plat_lock(&d->mtx);
-    ok = !pl.failed && worker_rpc(r, d, WF_CLIENT, pl.p, pl.len, &rtype, &body, RPC_INTERACTIVE) && rtype == WF_HEADERS;
+    ok = !pl.failed && worker_rpc(r, d, WF_CLIENT, &pl.d, &rtype, &body, RPC_INTERACTIVE) && rtype == WF_HEADERS;
     dead = d->dead;
     plat_unlock(&d->mtx);
     buf_free(&pl);
     if (!ok) {
-        if (!edit_check_dead(r, s, d, dead)) page(r, 500, &t_busy, &m_busy);
+        if (!edit_check_dead(r, s, d, dead)) page(r, 500, T(r, UI_PAGE_BUSY_TITLE), T(r, UI_PAGE_BUSY_TEXT));
         return;
     }
     /* written aside first: nothing of a half-written answer goes out */
-    wf_read_init(&rd, body.p, body.len);
+    wf_read_init(&rd, &body.d);
     buf_init(&json, r->zone, 0);
     buf_append(&json, &j_c);
     ok = hdr_json(&json, &rd);
@@ -4905,16 +8615,47 @@ static void h_edit_client(rq *r, session *s, editdoc *d)
     buf_append(&json, &j_end);
     if (!ok || json.failed) {
         buf_free(&json);
-        page(r, 500, &t_busy, &m_busy);
+        page(r, 500, T(r, UI_PAGE_BUSY_TITLE), T(r, UI_PAGE_BUSY_TEXT));
         return;
     }
     r->status = 200;
     set_ctype(r, &ct_json);
     rq_hdr(r, &hn_cache, &hv_no_store);
-    buf_add(&r->out, json.p, json.len);
+    buf_append64(&r->out, &json.d);
     buf_free(&json);
 }
 
+/*
+* Function: h_edit_lists
+*
+* Description: GET .../lists: the fonts and paragraph styles the ribbon offers,
+*              as JSON. The worker is asked under the document's lock (one RPC
+*              at a time), the lock is released before the answer is written:
+*              writing can take as long as the client reads. The names are the
+*              worker's text about a document from outside and are escaped one
+*              by one (edit_names).
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*       d          editdoc *  -               IN/OUT
+*
+* Side effects: Through edit_check_dead, worker_rpc: changes g_docs_mtx,
+*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               sends on the network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_edit_lists(rq *r, session *s, editdoc *d)
 {
     static const $DESCRIPTOR(j_fonts, "{\"fonts\":[");
@@ -4927,15 +8668,15 @@ static void h_edit_lists(rq *r, session *s, editdoc *d)
     int ok, dead;
     (void) s;
     plat_lock(&d->mtx);
-    ok = worker_rpc(r, d, WF_LISTS, NULL, 0, &rtype, &body, RPC_INTERACTIVE) && rtype == WF_NAMES;
+    ok = worker_rpc(r, d, WF_LISTS, &k_no_payload, &rtype, &body, RPC_INTERACTIVE) && rtype == WF_NAMES;
     dead = d->dead;
     plat_unlock(&d->mtx);
     if (ok) {
-        wf_read_init(&rd, body.p, body.len);
+        wf_read_init(&rd, &body.d);
         ok = wf_get_str(&rd, &fonts) && wf_get_str(&rd, &styles) && wf_ok(&rd);
     }
     if (!ok) {
-        if (!edit_check_dead(r, s, d, dead)) page(r, 500, &t_busy, &m_busy);
+        if (!edit_check_dead(r, s, d, dead)) page(r, 500, T(r, UI_PAGE_BUSY_TITLE), T(r, UI_PAGE_BUSY_TEXT));
         return;
     }
     r->status = 200;
@@ -4948,11 +8689,36 @@ static void h_edit_lists(rq *r, session *s, editdoc *d)
     buf_append(&r->out, &j_end);
 }
 
-/* GET .../pages : where the pages of a reading view's text are, in twips,
- * as {"p":[x,y,w,h, x,y,w,h, ...]} - the page shows from them which page
- * is in the window. The numbers are the worker's and are checked as any
- * of its answers: at most WF_PAGES_MAX pages, each value at most
- * WF_COORD_MAX, and nothing behind them. */
+/*
+* Function: h_read_pages
+*
+* Description: GET .../pages : where the pages of a reading view's text are, in
+*              twips, as {"p":[x,y,w,h, x,y,w,h, ...]} - the page shows from
+*              them which page is in the window. The numbers are the worker's
+*              and are checked as any of its answers: at most WF_PAGES_MAX
+*              pages, each value at most WF_COORD_MAX, and nothing behind them.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*       d          editdoc *  -               IN/OUT
+*
+* Side effects: Through edit_check_dead, worker_rpc: changes g_docs_mtx,
+*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               sends on the network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_read_pages(rq *r, session *s, editdoc *d)
 {
     static const $DESCRIPTOR(j_a, "{\"p\":[");
@@ -4964,17 +8730,17 @@ static void h_read_pages(rq *r, session *s, editdoc *d)
     uint32_t n = 0, i, v;
     int ok, dead;
     plat_lock(&d->mtx);
-    ok = worker_rpc(r, d, WF_PAGES, NULL, 0, &rtype, &body, RPC_INTERACTIVE) && rtype == WF_PAGERECTS;
+    ok = worker_rpc(r, d, WF_PAGES, &k_no_payload, &rtype, &body, RPC_INTERACTIVE) && rtype == WF_PAGERECTS;
     dead = d->dead;
     plat_unlock(&d->mtx);
     if (ok) {
-        wf_read_init(&rd, body.p, body.len);
+        wf_read_init(&rd, &body.d);
         n = wf_get_u32(&rd);
         /* the count against the length first: n x 16 bytes must be there */
-        ok = wf_ok(&rd) && n <= WF_PAGES_MAX && body.len == 4u + (size_t) n * 16u;
+        ok = wf_ok(&rd) && n <= WF_PAGES_MAX && body.d.dsc64$q_length == 4u + (uint64_t) n * 16u;
     }
     if (!ok) {
-        if (!edit_check_dead(r, s, d, dead)) page(r, 500, &t_busy, &m_busy);
+        if (!edit_check_dead(r, s, d, dead)) page(r, 500, T(r, UI_PAGE_BUSY_TITLE), T(r, UI_PAGE_BUSY_TEXT));
         return;
     }
     r->status = 200;
@@ -4990,16 +8756,43 @@ static void h_read_pages(rq *r, session *s, editdoc *d)
     buf_append(&r->out, &j_end);
 }
 
-/* GET .../events : the document's change generation (editors poll it and
- * repaint when it advances, so one user sees another's edits), and with
- * it the state of the asking page's view - LibreOffice reports some of it
- * late (whether a change can be undone, which page the cursor is on), and
- * a poll is how the page comes by that. An area LibreOffice has reported
- * since the last request moves the generation on like one that came with
- * input: whatever it is, the pages have to paint it.
- *
- * It is also where a worker that died while nobody was typing is
- * noticed: the poll comes every 1.5 s from every open editor. */
+/*
+* Function: h_edit_events
+*
+* Description: GET .../events : the document's change generation (editors poll
+*              it and repaint when it advances, so one user sees another's
+*              edits), and with it the state of the asking page's view -
+*              LibreOffice reports some of it late (whether a change can be
+*              undone, which page the cursor is on), and a poll is how the page
+*              comes by that. An area LibreOffice has reported since the last
+*              request moves the generation on like one that came with input:
+*              whatever it is, the pages have to paint it.
+*
+*              It is also where a worker that died while nobody was typing is
+*              noticed: the poll comes every 1.5 s from every open editor.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*       d          editdoc *  -               IN/OUT
+*
+* Side effects: Through doc_autosave, doc_keepalive, edit_check_dead,
+*               edit_sync, log_detail, plat_edit_stop: changes g_docs_mtx,
+*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               sends on the network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_edit_events(rq *r, session *s, editdoc *d)
 {
     static const $DESCRIPTOR(j_a, "{\"gen\":");
@@ -5050,14 +8843,40 @@ static void h_edit_events(rq *r, session *s, editdoc *d)
         buf_append(&r->out, &j_was);
         buf_append_u64(&r->out, gen_was);
         buf_append(&r->out, &j_comma);
-        buf_add(&r->out, json.p, json.len);
+        buf_append64(&r->out, &json.d);
     }
     buf_append(&r->out, &j_b);
     buf_free(&json);
 }
 
-/* POST .../save : the worker writes the document, then it is PutFile'd back
- * to the host under the shared lock with this user's token */
+/*
+* Function: h_edit_save
+*
+* Description: POST .../save : the worker writes the document, then it is
+*              PutFile'd back to the host under the shared lock with this
+*              user's token
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*       d          editdoc *  -               IN/OUT
+*
+* Side effects: Through doc_save, edit_check_dead: changes g_docs_mtx, g_evsrc,
+*               g_logdate, g_logfile and w_nul; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; starts, ends or controls processes and jobs;
+*               sends on the network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_edit_save(rq *r, session *s, editdoc *d)
 {
     static const $DESCRIPTOR(j_ok, "{\"ok\":true}");
@@ -5078,6 +8897,33 @@ static void h_edit_save(rq *r, session *s, editdoc *d)
 
 /* POST .../close : detach this session (releasing the lock if it is last) */
 static void show_detach(session *s);
+/*
+* Function: h_edit_close
+*
+* Description: POST close: the page of session s is being left. Frees the
+*              session's part of the edited document (app_edit_free), leaves a
+*              broadcast it had joined (show_detach) and answers {"ok":true}.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               OUT
+*       s          session *  -               IN/OUT
+*
+* Side effects: Through app_edit_free, show_detach: changes g_docs_mtx,
+*               g_evsrc, g_logdate, g_logfile, g_shows_mtx and w_nul; writes
+*               files, pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; starts, ends or controls
+*               processes and jobs; sends on the network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_edit_close(rq *r, session *s)
 {
     static const $DESCRIPTOR(j_ok, "{\"ok\":true}");
@@ -5090,8 +8936,36 @@ static void h_edit_close(rq *r, session *s)
     edit_json(r, 200, &j_ok);
 }
 
-/* run one edit request (tile, input, events, save) with the session's
- * document pinned for its whole duration */
+/*
+* Function: edit_call
+*
+* Description: run one edit request (tile, input, events, save) with the
+*              session's document pinned for its whole duration
+*
+* Parameters:
+*
+*       Parameter  Datatype                              const/volatile  Input/Output/Both
+*       r          rq *                                  -               IN/OUT
+*       s          session *                             -               IN/OUT
+*       fn         void (*)(rq *, session *, editdoc *)  -               IN
+*
+* Side effects: Changes g_docs_mtx and g_edit_busy.
+*               Calls fn, which the caller passed: what that does is the
+*               caller's.
+*               Through doc_drop, edit_doc_get: changes g_evsrc, g_logdate,
+*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               starts, ends or controls processes and jobs; sends on the
+*               network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void edit_call(rq *r, session *s, void (*fn)(rq *, session *, editdoc *))
 {
     static const $DESCRIPTOR(j_busy, "{\"ok\":false,\"busy\":true}");
@@ -5106,7 +8980,7 @@ static void edit_call(rq *r, session *s, void (*fn)(rq *, session *, editdoc *))
             edit_json(r, 503, &j_busy);
             rq_hdr(r, &hn_retry, &hv_retry);
         } else {
-            page(r, 404, &t_not_found, &m_nothing);
+            page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
         }
         return;
     }
@@ -5141,6 +9015,32 @@ static bshow      g_shows[MAX_DOCS];
 static plat_mutex g_shows_mtx;
 static int        g_shows_ready;
 
+/*
+* Function: show_join
+*
+* Description: Joins the session s to the broadcast of its document (one show
+*              per WOPISrc, created on first join, at most MAX_DOCS at once). A
+*              session that the host launched as presenter becomes the one that
+*              drives the show: the presenter who arrives last drives it (see
+*              the comment in the body). 1, or 0 if there is no room for
+*              another show or no memory.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*
+* Side effects: Changes g_shows_mtx and g_shows_ready.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int show_join(rq *r, session *s)
 {
     int i, free_slot = -1;
@@ -5179,6 +9079,28 @@ static int show_join(rq *r, session *s)
     return 1;
 }
 
+/*
+* Function: show_detach
+*
+* Description: Takes the session s out of the broadcast it joined: the show
+*              loses its driver if s was the presenter, and is freed when
+*              nobody is left in it.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       s          session *  -               IN/OUT
+*
+* Side effects: Changes g_shows_mtx.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void show_detach(session *s)
 {
     bshow *sh = (bshow *) s->show;
@@ -5200,14 +9122,57 @@ static void show_detach(session *s)
     s->show = NULL;
 }
 
-/* the session free hook: detach from an edit document and/or a show */
+/*
+* Function: app_session_free
+*
+* Description: the session free hook: detach from an edit document and/or a
+*              show
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       s          session *  -               IN/OUT
+*
+* Side effects: Through app_edit_free, show_detach: changes g_docs_mtx,
+*               g_evsrc, g_logdate, g_logfile, g_shows_mtx and w_nul; writes
+*               files, pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; starts, ends or controls
+*               processes and jobs; sends on the network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void app_session_free(session *s)
 {
     app_edit_free(s);
     show_detach(s);
 }
 
-/* the session's show, only while it is still the one it joined */
+/*
+* Function: show_of
+*
+* Description: the session's show, only while it is still the one it joined
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       s          session *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static bshow *show_of(session *s)
 {
     bshow *sh = (bshow *) s->show;
@@ -5216,7 +9181,27 @@ static bshow *show_of(session *s)
     return sh;
 }
 
-/* POST .../slide?n=K : the presenter sets the current slide */
+/*
+* Function: h_bcast_slide
+*
+* Description: POST .../slide?n=K : the presenter sets the current slide
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_bcast_slide(rq *r, session *s)
 {
     static const $DESCRIPTOR(p_n, "n");
@@ -5226,7 +9211,7 @@ static void h_bcast_slide(rq *r, session *s)
     uint64_t n = 0;
     bshow *sh = show_of(s);
     int ok = 0;
-    if (!sh) { page(r, 404, &t_not_found, &m_nothing); return; }
+    if (!sh) { page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT)); return; }
     if (param_get(&r->query, &p_n, 0, v) == 1) dsc_to_u64(v, &n);
     if (n < 1 || n > 100000) { edit_json(r, 200, &j_no); return; }
     plat_lock(&sh->mtx);
@@ -5240,8 +9225,28 @@ static void h_bcast_slide(rq *r, session *s)
     edit_json(r, 200, ok ? &j_ok : &j_no);
 }
 
-/* GET .../state : the current slide and generation, and whether this
- * session is the presenter */
+/*
+* Function: h_bcast_state
+*
+* Description: GET .../state : the current slide and generation, and whether
+*              this session is the presenter
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               OUT
+*       s          session *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_bcast_state(rq *r, session *s)
 {
     static const $DESCRIPTOR(j_a, "{\"slide\":");
@@ -5251,7 +9256,7 @@ static void h_bcast_state(rq *r, session *s)
     bshow *sh = show_of(s);
     int slide, pres;
     uint64_t gen;
-    if (!sh) { page(r, 404, &t_not_found, &m_nothing); return; }
+    if (!sh) { page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT)); return; }
     plat_lock(&sh->mtx);
     slide = sh->slide;
     gen = sh->gen;
@@ -5267,24 +9272,47 @@ static void h_bcast_state(rq *r, session *s)
     buf_append(&r->out, pres ? &j_pres_t : &j_pres_f);
 }
 
-/* The page of a presentation in a meeting of Skype for Business (from
- * 0.30.640): the presentation's part of the page (web/slides.html) and
- * slides.js, for the presenter and the attendees alike - the role and the
- * session id travel in body data attributes (no inline script, as
- * elsewhere). The slides are painted on a canvas: the Subscription
- * Edition of Skype for Business shows a presentation as HTML5 or not at
- * all, in the browser built into its client, which is Internet
- * Explorer's engine - hence X-UA-Compatible, in the answer's header and
- * in the page: without it that browser shows a page as Internet Explorer
- * 7 did, which had no canvas. Where the session is no reading view's
- * (ReadingViewDocuments is 0: no LibreOffice of the service shows
- * presentations), data-pdf says so, and the page shows the PDF in a
- * frame, as every meeting did up to 0.30.630. */
+/*
+* Function: broadcast_frame_page
+*
+* Description: The page of a presentation in a meeting of Skype for Business
+*              (from 0.30.640): the presentation's part of the page
+*              (web/slides.html) and slides.js, for the presenter and the
+*              attendees alike - the role and the session id travel in body
+*              data attributes (no inline script, as elsewhere). The slides are
+*              painted on a canvas: the Subscription Edition of Skype for
+*              Business shows a presentation as HTML5 or not at all, in the
+*              browser built into its client, which is Internet Explorer's
+*              engine - hence X-UA-Compatible, in the answer's header and in
+*              the page: without it that browser shows a page as Internet
+*              Explorer 7 did, which had no canvas. Where the session is no
+*              reading view's (ReadingViewDocuments is 0: no LibreOffice of the
+*              service shows presentations), data-pdf says so, and the page
+*              shows the PDF in a frame, as every meeting did up to 0.30.630.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void broadcast_frame_page(rq *r, const session *s)
 {
     static const $DESCRIPTOR(hn_xua, "X-UA-Compatible");
     static const $DESCRIPTOR(hv_edge, "IE=edge");
-    static const $DESCRIPTOR(h_open, "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+    static const $DESCRIPTOR(h_open, "<!DOCTYPE html>\n<html lang=\"");
+    static const $DESCRIPTOR(h_rtl, "\" dir=\"rtl");
+    static const $DESCRIPTOR(h_head, "\"><head><meta charset=\"utf-8\">"
                                      "<meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">"
                                      "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
                                      "<title>");
@@ -5296,16 +9324,26 @@ static void broadcast_frame_page(rq *r, const session *s)
     static const $DESCRIPTOR(h_mid, "\">\n<header>" BAR_LOGO "<span class=\"doc\">");
     static const $DESCRIPTOR(e_tools, "</span><span class=\"tools\"><span id=\"status\" role=\"status\"></span>"
                                       "</span></header>\n");
+    /* the texts slides.js shows, as data of the page (edit_frame_page) */
+    static const $DESCRIPTOR(e_texts, "<script type=\"application/json\" id=\"ui-texts\">");
+    static const $DESCRIPTOR(e_texts_end, "</script>\n");
+    static const $DESCRIPTOR(e_js_prefix, "js.");
     static const $DESCRIPTOR(e_script, "<script src=\"" ASSET("slides.js") "\" defer></script>\n</body></html>\n");
     static const $DESCRIPTOR(r_pres, "presenter");
     static const $DESCRIPTOR(r_att, "attendee");
     buf *b = &r->out;
+    /* each one in the meeting in the language of their own client: the
+     * presenter's and the attendees' pages are asked for one by one */
+    int lang = rq_lang(r);
     struct dsc$descriptor sid;
     dsc_view(&sid, s->id, SID_LEN);
     r->status = 200;
     bcast_headers_anc(r, ancestors_for(s));   /* script + connect + frame-src 'self' (the PDF) */
     rq_hdr(r, &hn_xua, &hv_edge);
     buf_append(b, &h_open);
+    buf_append(b, ui_tag(lang));
+    if (ui_rtl(lang)) buf_append(b, &h_rtl);
+    buf_append(b, &h_head);
     buf_append_esc(b, &s->filename);
     buf_append(b, &h_css);
     buf_append(b, &sid);
@@ -5315,7 +9353,10 @@ static void broadcast_frame_page(rq *r, const session *s)
     buf_append(b, &h_mid);
     buf_append_esc(b, &s->filename);
     buf_append(b, &e_tools);
-    buf_add(b, web_slides_html, sizeof web_slides_html);
+    ui_expand(b, lang, &a_slides_html);
+    buf_append(b, &e_texts);
+    ui_json(b, lang, &e_js_prefix);
+    buf_append(b, &e_texts_end);
     buf_append(b, &e_script);
 }
 
@@ -5412,8 +9453,11 @@ static const $DESCRIPTOR(viewer_css,
 static const $DESCRIPTOR(start_js,
     "(function () {\n"
     "  'use strict';\n"
+    "  /* the texts of the page's language: data of the page (h_start) */\n"
+    "  var texts = {};\n"
+    "  try { texts = JSON.parse(document.getElementById('ui-texts').textContent); } catch (e) { /* English */ }\n"
     "  function done(btn, label) {\n"
-    "    btn.textContent = 'Copied';\n"
+    "    btn.textContent = texts['js.copied'] || 'Copied';\n"
     "    setTimeout(function () { btn.textContent = label; }, 1500);\n"
     "  }\n"
     "  function select_copy(field, btn, label) {\n"
@@ -5449,15 +9493,34 @@ static const $DESCRIPTOR(start_js,
  */
 
 /*
- * How long a browser may keep a static file. Asked for under the address
- * of this build (ASSET), its content can never change: a year, and
- * "immutable" spares even the question whether it has. Under any other
- * address - without a version, as older pages and bookmarks have it, or
- * with the version of another build - it is the current file that is
- * sent, and it must not be kept as if it belonged to that address.
- * A developer build has no version of its own (they are all 0.2.0 "dev"):
- * its files are asked for again every time.
- */
+* Function: asset_cache
+*
+* Description: How long a browser may keep a static file. Asked for under the
+*              address of this build (ASSET), its content can never change: a
+*              year, and "immutable" spares even the question whether it has.
+*              Under any other address - without a version, as older pages and
+*              bookmarks have it, or with the version of another build - it is
+*              the current file that is sent, and it must not be kept as if it
+*              belonged to that address. A developer build has no version of
+*              its own (they are all 0.2.0 "dev"): its files are asked for
+*              again every time.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*       current    int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void asset_cache(rq *r, int current)
 {
     static const $DESCRIPTOR(hv_forever, "public, max-age=31536000, immutable");
@@ -5470,9 +9533,30 @@ static void asset_cache(rq *r, int current)
 static const $DESCRIPTOR(ct_css, "text/css; charset=utf-8");
 static const $DESCRIPTOR(ct_js, "text/javascript; charset=utf-8");
 
-/* which: 0 viewer.css, 1 start.js - the ones that are string constants of
- * this file (bcast.js, the meeting's script up to 0.30.630, was one too;
- * slides.js has taken its place) */
+/*
+* Function: h_static
+*
+* Description: which: 0 viewer.css, 1 start.js - the ones that are string
+*              constants of this file (bcast.js, the meeting's script up to
+*              0.30.630, was one too; slides.js has taken its place)
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               OUT
+*       which      int       -               IN
+*       current    int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void h_static(rq *r, int which, int current)
 {
     r->status = 200;
@@ -5481,41 +9565,91 @@ static void h_static(rq *r, int which, int current)
     buf_append(&r->out, which == 0 ? &viewer_css : &start_js);
 }
 
-/* the ones that are arrays of bytes: the pictures (brand_assets.h) and the
- * files of the editor's page (web_assets.h). Their bytes are added to the
- * answer as they are; a view of them as a string of the runtime, which is
- * how this used to be done, ends at 65535 bytes, and the script of the
- * editor's page is close to that. */
-static void h_asset(rq *r, const unsigned char *bytes, size_t len, const struct dsc$descriptor *ctype, int current)
+/*
+* Function: h_asset
+*
+* Description: the ones that are arrays of bytes: the pictures (brand_assets.h)
+*              and the files of the editor's page (web_assets.h). Their bytes
+*              are added to the answer as they are; a view of them as a string
+*              of the runtime, which is how this used to be done, ends at 65535
+*              bytes, and the script of the editor's page is close to that.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       r          rq *                -               OUT
+*       bytes      dsc64$descriptor *  const           IN
+*       ctype      dsc$descriptor *    const           IN
+*       current    int                 -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if bytes or
+*               ctype are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void h_asset(rq *r, const struct dsc64$descriptor *bytes, const struct dsc$descriptor *ctype, int current)
 {
+    DSC64_IN(bytes);
+    DSC_IN(ctype);
     r->status = 200;
     asset_cache(r, current);
     set_ctype(r, ctype);
-    buf_add(&r->out, bytes, len);
+    buf_append64(&r->out, bytes);
 }
 
 #define LOG_FWD_LINES 8     /* X-Forwarded-For lines that are put together */
 
 /*
- * Who a request came from, for its line in the log.
- *
- * Without a reverse proxy: the address the connection came from. Behind
- * one, that is the proxy's address for every request, and the proxy says
- * in X-Forwarded-For whom it is working for. The line then begins with
- * the header's addresses, as if they were the source, followed by "via"
- * and the address the connection came from:
- *
- *   203.0.113.7 via 192.0.2.10 GET / 200 0 ms
- *   ? via 192.0.2.10 GET / 200 0 ms          the header is there, and is
- *                                            not a list of addresses
- *
- * Only what stands after "via" is known to the server. What stands before
- * it is what the request says (fwd_clients, text.h): true if the proxy is
- * the only way to the server and writes or completes the header itself,
- * and anybody's guess otherwise. It is shown here and decides nothing.
- */
+* Function: log_who
+*
+* Description: Who a request came from, for its line in the log.
+*
+*              Without a reverse proxy: the address the connection came from.
+*              Behind one, that is the proxy's address for every request, and
+*              the proxy says in X-Forwarded-For whom it is working for. The
+*              line then begins with the header's addresses, as if they were
+*              the source, followed by "via" and the address the connection
+*              came from:
+*
+*                203.0.113.7 via 192.0.2.10 GET / 200 0 ms
+*                ? via 192.0.2.10 GET / 200 0 ms          the header is there, and is
+*                                                         not a list of addresses
+*
+*              Only what stands after "via" is known to the server. What stands
+*              before it is what the request says (fwd_clients, text.h): true
+*              if the proxy is the only way to the server and writes or
+*              completes the header itself, and anybody's guess otherwise. It
+*              is shown here and decides nothing.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       who        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if who is not a
+*               valid descriptor.
+*               Can give the memory of who back (it is empty then).
+*               Calls r->header_at, which the caller passed: what that does is
+*               the caller's.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void log_who(rq *r, struct dsc$descriptor *who)
 {
+    DSC_IN(who);
     static const $DESCRIPTOR(k_fwd, "X-Forwarded-For");
     static const $DESCRIPTOR(k_via, " via ");
     static const $DESCRIPTOR(k_unreadable, "?");
@@ -5555,6 +9689,31 @@ static void log_who(rq *r, struct dsc$descriptor *who)
  * the session (up to LOG_TAIL_MAX characters of it), which the first
  * version left out, so that a poll and a tile looked the same */
 #define LOG_TAIL_MAX 24u
+/*
+* Function: log_request
+*
+* Description: The log line of a request: method, path (without the query,
+*              which can contain an access token, and with unprintable bytes
+*              replaced), status, the size of the response, how long the
+*              handler took and the request's reference.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: Through plat_log: changes g_evsrc, g_logdate and g_logfile;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void log_request(rq *r)
 {
     static const $DESCRIPTOR(m_get, "GET");
@@ -5607,18 +9766,100 @@ static void log_request(rq *r)
     str$free1_dx(&line);
 }
 
-/* exact path comparison, and the case-blind one for the /op/ paths
- * (length first: STR$CASE_BLIND_COMPARE pads the shorter string) */
+/*
+* Function: path_is
+*
+* Description: exact path comparison, and the case-blind one for the /op/ paths
+*              (length first: STR$CASE_BLIND_COMPARE pads the shorter string)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       p          dsc$descriptor *  const           IN
+*       k          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if p or k are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int path_is(const struct dsc$descriptor *p, const struct dsc$descriptor *k)
 {
+    DSC_IN(p);
+    DSC_IN(k);
     return str$compare_eql(p, k) == 0;
 }
 
+/*
+* Function: path_is_ci
+*
+* Description: 1 if the path p is the constant k in any case of letters (same
+*              length, then STR$CASE_BLIND_COMPARE); else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       p          dsc$descriptor *  const           IN
+*       k          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if p or k are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int path_is_ci(const struct dsc$descriptor *p, const struct dsc$descriptor *k)
 {
+    DSC_IN(p);
+    DSC_IN(k);
     return p->dsc$w_length == k->dsc$w_length && str$case_blind_compare(p, k) == 0;
 }
 
+/*
+* Function: app_handle
+*
+* Description: The entry of every HTTP request: routes it by method and path to
+*              its handler
+*              - discovery, health and heartbeat, the WOPI actions, the Online Viewers, the
+*              sessions' documents and editor calls, the page's assets -
+*              answers 404 or 405 otherwise, and writes the request's log line.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*
+* Side effects: Calls r->done, which the caller passed: what that does is the
+*               caller's.
+*               Through edit_call, h_attend, h_discovery, h_document, h_edit,
+*               h_edit_close and 7 more: changes dsc_nul, g_disc_mtx,
+*               g_docs_mtx, g_edit_busy, g_evicted, g_evsrc, g_gate_mtx,
+*               g_logdate and 8 more; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               starts, ends or controls processes and jobs; sends on the
+*               network; changes security settings of objects; writes the Event
+*               Log; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-06  Bruli       Claude       Route /oo/onenote and view.html
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void app_handle(rq *r)
 {
     static const $DESCRIPTOR(r_discovery, "/hosting/discovery");
@@ -5628,6 +9869,7 @@ void app_handle(rq *r)
     static const $DESCRIPTOR(r_edit, "/oo/edit");
     static const $DESCRIPTOR(r_present, "/oo/present");
     static const $DESCRIPTOR(r_attend, "/oo/attend");
+    static const $DESCRIPTOR(r_onenote, "/oo/onenote");
     static const $DESCRIPTOR(r_root, "/");
     static const $DESCRIPTOR(r_generate, "/op/generate.aspx");
     static const $DESCRIPTOR(r_op_view, "/op/view.aspx");
@@ -5646,6 +9888,7 @@ void app_handle(rq *r)
     static const $DESCRIPTOR(ct_ico, "image/x-icon");
     static const $DESCRIPTOR(r_sessions, "/oo/s/");
     static const $DESCRIPTOR(r_pdf, "/view.pdf");
+    static const $DESCRIPTOR(r_html, "/view.html");
     static const $DESCRIPTOR(r_e_load, "/load");
     static const $DESCRIPTOR(r_e_tile, "/tile");
     static const $DESCRIPTOR(r_e_input, "/input");
@@ -5669,7 +9912,6 @@ void app_handle(rq *r)
     static const $DESCRIPTOR(b_stopping, "UNHEALTHY: the service is stopping\n");
     static const $DESCRIPTOR(b_internal, "Internal error\n");
     static const $DESCRIPTOR(hv_methods, "GET, HEAD, POST");
-    static const $DESCRIPTOR(m_method, "This method is not supported.");
     const struct dsc$descriptor *p = &r->path;
     int get = r->method == M_GET || r->method == M_HEAD;
     int probe_ok = 0;                   /* a probe that was told "OK" */
@@ -5707,6 +9949,8 @@ void app_handle(rq *r)
         h_present(r);
     } else if (path_is(p, &r_attend)) {
         h_attend(r);
+    } else if (path_is(p, &r_onenote)) {
+        h_onenote(r);
     } else if ((path_is(p, &r_root) || path_is_ci(p, &r_generate)) && get) {
         h_start(r);
     } else if (path_is_ci(p, &r_op_view) && get) {
@@ -5724,15 +9968,15 @@ void app_handle(rq *r)
         current = str$compare_eql(&mid, &r_this_build) == 0;
         if (path_is(&name, &n_css)) h_static(r, 0, current);
         else if (path_is(&name, &n_js)) h_static(r, 1, current);
-        else if (path_is(&name, &n_editor_js)) h_asset(r, web_editor_js, sizeof web_editor_js, &ct_js, current);
-        else if (path_is(&name, &n_editor_css)) h_asset(r, web_editor_css, sizeof web_editor_css, &ct_css, current);
-        else if (path_is(&name, &n_slides_js)) h_asset(r, web_slides_js, sizeof web_slides_js, &ct_js, current);
-        else if (path_is(&name, &n_logo)) h_asset(r, systime_logo_png, sizeof systime_logo_png, &ct_png, current);
-        else if (path_is(&name, &n_favicon)) h_asset(r, favicon_ico, sizeof favicon_ico, &ct_ico, current);
-        else page(r, 404, &t_not_found, &m_nothing);
+        else if (path_is(&name, &n_editor_js)) h_asset(r, &a_editor_js, &ct_js, current);
+        else if (path_is(&name, &n_editor_css)) h_asset(r, &a_editor_css, &ct_css, current);
+        else if (path_is(&name, &n_slides_js)) h_asset(r, &a_slides_js, &ct_js, current);
+        else if (path_is(&name, &n_logo)) h_asset(r, &a_logo_png, &ct_png, current);
+        else if (path_is(&name, &n_favicon)) h_asset(r, &a_favicon_ico, &ct_ico, current);
+        else page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
     } else if (path_is(p, &r_favicon) && get) {
         /* where browsers look for an icon without being told */
-        h_asset(r, favicon_ico, sizeof favicon_ico, &ct_ico, 0);
+        h_asset(r, &a_favicon_ico, &ct_ico, 0);
     } else if (str$position(p, &r_sessions, NULL) == 1 && p->dsc$w_length > 6 + SID_LEN &&
                p->dsc$a_pointer[6 + SID_LEN] == '/') {
         /* /oo/s/<43-character id>/<verb> : the viewer PDF, the editor's
@@ -5740,12 +9984,12 @@ void app_handle(rq *r)
         struct dsc$descriptor id, tail;
         dsc_part(&id, p, 6, SID_LEN);
         dsc_part(&tail, p, 6 + SID_LEN, DSC_MAX);
-        if (path_is(&tail, &r_pdf) && get) {
+        if ((path_is(&tail, &r_pdf) || path_is(&tail, &r_html)) && get) {
             h_document(r, &id);
         } else {
             session *es = sess_get(&id);
             if (!es) {
-                page(r, 404, &t_not_found, &m_nothing);
+                page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
             } else if (es->reading) {
                 /* A reading view: the document is shown, its text can be
                  * selected and copied (from 0.30.620), and nothing else of
@@ -5775,7 +10019,7 @@ void app_handle(rq *r)
                  * shows (h_bcast_slide, h_bcast_state) */
                 else if (es->broadcast && path_is(&tail, &r_b_state) && get) h_bcast_state(r, es);
                 else if (es->broadcast && path_is(&tail, &r_b_slide) && r->method == M_POST) h_bcast_slide(r, es);
-                else page(r, 404, &t_not_found, &m_nothing);
+                else page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
                 routine = edit_routine(r, es, &tail);
                 sess_put(es);
             } else if (es->editing) {
@@ -5790,7 +10034,7 @@ void app_handle(rq *r)
                 else if (path_is(&tail, &r_r_pages) && get) edit_call(r, es, h_read_pages);
                 else if (path_is(&tail, &r_e_save) && r->method == M_POST) edit_call(r, es, h_edit_save);
                 else if (path_is(&tail, &r_e_close) && r->method == M_POST) h_edit_close(r, es);
-                else page(r, 404, &t_not_found, &m_nothing);
+                else page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
                 routine = edit_routine(r, es, &tail);
                 sess_put(es);
             } else if (es->broadcast) {
@@ -5800,18 +10044,18 @@ void app_handle(rq *r)
                 if (path_is(&tail, &r_b_state) && get) h_bcast_state(r, es);
                 else if (path_is(&tail, &r_b_slide) && r->method == M_POST) h_bcast_slide(r, es);
                 else if (path_is(&tail, &r_e_close) && r->method == M_POST) h_edit_close(r, es);
-                else page(r, 404, &t_not_found, &m_nothing);
+                else page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
                 sess_put(es);
             } else {
                 sess_put(es);
-                page(r, 404, &t_not_found, &m_nothing);
+                page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
             }
         }
     } else if (!get && r->method != M_POST) {
         rq_hdr(r, &hn_allow, &hv_methods);
-        page(r, 405, &t_method, &m_method);
+        page(r, 405, T(r, UI_PAGE_METHOD_TITLE), T(r, UI_PAGE_METHOD_TEXT));
     } else {
-        page(r, 404, &t_not_found, &m_nothing);
+        page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
     }
 
     if (r->oom || r->out.failed) {
@@ -5837,16 +10081,38 @@ void app_handle(rq *r)
 
 /* ======================================================================== */
 
-/* Five switches take away something the server otherwise guarantees. Two
- * exist for the test suite, which has no TLS and runs its WOPI host on the
- * same machine; three for the case that LibreOffice does not run inside part
- * of the sandbox. Each is a single registry value, and each used to be read
- * without a word: a value left behind after a test, or set by someone who
- * should not have, made a start look like any other. Now every start says
- * so, for as long as the value is there - as warnings, which on Windows
- * also reach the Event Log (plat_log), where monitoring looks. The texts
- * use the names of the registry values, because that is what has to be
- * removed. */
+/*
+* Function: warn_weakened
+*
+* Description: Five switches take away something the server otherwise
+*              guarantees. Two exist for the test suite, which has no TLS and
+*              runs its WOPI host on the same machine; three for the case that
+*              LibreOffice does not run inside part of the sandbox. Each is a
+*              single registry value, and each used to be read without a word:
+*              a value left behind after a test, or set by someone who should
+*              not have, made a start look like any other. Now every start says
+*              so, for as long as the value is there - as warnings, which on
+*              Windows also reach the Event Log (plat_log), where monitoring
+*              looks. The texts use the names of the registry values, because
+*              that is what has to be removed.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          config *  const           IN
+*
+* Side effects: Through plat_log: changes g_evsrc, g_logdate and g_logfile;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void warn_weakened(const config *c)
 {
     static const $DESCRIPTOR(m_http, "AllowHttp is set: ExternalUrl and WOPI hosts may use plain http, so access "
@@ -5871,8 +10137,44 @@ static void warn_weakened(const config *c)
     if (!c->sandbox_sids) plat_log(LOG_WARN, &m_sids);
 }
 
+/*
+* Function: app_start
+*
+* Description: Starts the server's core with the configuration c: writes the
+*              warnings about weakened settings, creates the global zone, the
+*              session table, the locks of the edit and broadcast tables and
+*              the proof keys' discovery document. 1, or 0 with the reason in
+*              err.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          -               IN/OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
+*               valid descriptor.
+*               Changes g_cfg, g_disc, g_disc_mtx, g_shows_mtx, g_shows_ready
+*               and g_zone.
+*               Through build_discovery, docs_init, gate_init, lock_key_load,
+*               plat_log, sess_set_free_hook and 3 more: changes g_anon_max,
+*               g_data, g_docs_mtx, g_docs_ready, g_edit_busy, g_edit_doc_max,
+*               g_edit_max, g_evicted and 19 more; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; writes the Event Log; loads libraries into
+*               the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int app_start(config *c, struct dsc$descriptor *err)
 {
+    DSC_IN(err);
     static const $DESCRIPTOR(zone_name, "WOPI$GLOBAL");
     static const $DESCRIPTOR(m_zone, "cannot create the global memory zone");
     static const $DESCRIPTOR(m_sessions, "cannot allocate the session table");
@@ -5885,6 +10187,14 @@ int app_start(config *c, struct dsc$descriptor *err)
     if (!g_zone) {
         str$copy_dx(err, &m_zone);
         return 0;
+    }
+    /* the texts of the pages: English, and every language DLL there is
+     * (uitext.c); read once, before the first request */
+    {
+        $DESCRIPTOR_D(report);
+        ui_init(g_zone, &report);
+        plat_log(LOG_INFO, &report);
+        str$free1_dx(&report);
     }
     plat_mutex_init(&g_disc_mtx);
     buf_init(&g_disc, g_zone, 4 * MB);
@@ -5907,6 +10217,31 @@ int app_start(config *c, struct dsc$descriptor *err)
     return 1;
 }
 
+/*
+* Function: app_tick
+*
+* Description: periodic housekeeping (once a minute): expired sessions and
+*              their job directories go, also when no new session would trigger
+*              the sweep
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_gate_mtx and g_turned_away.
+*               Through plat_log, sess_sweep, sess_take_evicted: changes
+*               g_evicted, g_evsrc, g_logdate, g_logfile, g_slot and w_nul;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void app_tick(void)
 {
     static const $DESCRIPTOR(m_evicted, "Online Viewer sessions replaced by newer ones in the last minute: ");
@@ -5946,6 +10281,31 @@ void app_tick(void)
     }
 }
 
+/*
+* Function: app_stop
+*
+* Description: Stops the server's core: no host unlock any more (the process is
+*              ending, the locks expire on the host), every session and its
+*              worker stopped (sess_stop), the discovery document and the texts
+*              of the language DLLs freed (ui_done).
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_disc and g_shutting_down.
+*               Through sess_stop, ui_done: changes g_data, g_have, g_slot,
+*               g_started, g_text and w_nul; creates, moves or deletes files
+*               and directories.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void app_stop(void)
 {
     /* edit sessions stop their workers on the way out, but skip the host
@@ -5953,4 +10313,6 @@ void app_stop(void)
     g_shutting_down = 1;
     sess_stop();
     buf_free(&g_disc);
+    /* the texts of the other languages: no request reads them any more */
+    ui_done();
 }

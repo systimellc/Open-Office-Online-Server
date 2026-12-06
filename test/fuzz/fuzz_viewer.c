@@ -37,6 +37,7 @@
 #include "fuzz.h"
 #include "viewer.h"
 #include "text.h"
+#include "uitext.h"
 
 static config g_https, g_http;
 
@@ -141,8 +142,8 @@ static void check_accepted(const config *c, const struct dsc$descriptor *a, cons
     }
     /* the embed code is HTML that people paste into pages: whatever the
      * title is, it must stay text inside its attribute */
-    FZ_REQUIRE($VMS_STATUS_SUCCESS(viewer_embed_code(&plain, c, a, &k_none)), "viewer_embed_code succeeds");
-    FZ_REQUIRE($VMS_STATUS_SUCCESS(viewer_embed_code(&code, c, a, &v->filename)), "also with a title");
+    FZ_REQUIRE($VMS_STATUS_SUCCESS(viewer_embed_code(&plain, c, 0, a, &k_none)), "viewer_embed_code succeeds");
+    FZ_REQUIRE($VMS_STATUS_SUCCESS(viewer_embed_code(&code, c, 0, a, &v->filename)), "also with a title");
     FZ_REQUIRE(count(&code, '"') == count(&plain, '"') && count(&code, '<') == count(&plain, '<') &&
                count(&code, '>') == count(&plain, '>'), "a title adds no quote and no tag to the embed code");
 
@@ -176,7 +177,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             vsrc_init(&v);
             rc = viewer_check(cfg[i], &a, &v, &why);
             FZ_REQUIRE(rc >= V_OK && rc <= V_TYPE, "viewer_check answers with one of its results");
-            FZ_REQUIRE(viewer_reason(rc)->dsc$w_length > 0, "every result has a message for the user");
+            /* the number of a text of the catalog (uitext.c), in English
+             * here - the language does not change whether there is one */
+            FZ_REQUIRE(ui_text(0, viewer_reason(rc))->dsc$w_length > 0, "every result has a message for the user");
             if (rc == V_OK) check_accepted(cfg[i], &a, &v);
             vsrc_free(&v);
         }

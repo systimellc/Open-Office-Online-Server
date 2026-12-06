@@ -93,6 +93,20 @@
   var colhdr = $('colhdr'), rowhdr = $('rowhdr'), grid = $('grid'), nameEl = $('namebox'), fxEl = $('fx');
 
   /* ---- what the user is told ------------------------------------------ */
+  /* The texts this script shows, in the page's language: the server puts
+   * them into the page as data (app.c, edit_frame_page: a script element
+   * of type application/json, which the page's policy lets stand because
+   * it is not run). T('js.key', a, b) is the text with {1}, {2} replaced;
+   * the key itself where the page has no such text. */
+  var TEXTS = {};
+  try {
+    TEXTS = JSON.parse(document.getElementById('ui-texts').textContent) || {};
+  } catch (e) { TEXTS = {}; }
+  function T(key) {
+    var t = typeof TEXTS[key] === 'string' ? TEXTS[key] : key, i;
+    for (i = 1; i < arguments.length; i++) t = t.split('{' + i + '}').join(String(arguments[i]));
+    return t;
+  }
   function say(t) { if (statusEl) statusEl.textContent = t; }
   /* 410 from any request: the server's document editor failed and editing
    * has ended for everyone on this document. Tell the user which changes
@@ -106,7 +120,7 @@
   function setUnsaved(u) {
     if (u === unsaved || ended) return;
     unsaved = u;
-    say(u ? 'Unsaved changes' : 'All changes saved');
+    say(u ? T('js.unsaved') : T('js.saved_all'));
   }
   /* something the user should know for a moment: a way around what the
    * browser refused. The line about saving comes back after it. */
@@ -117,10 +131,10 @@
     clearTimeout(hintTimer);
     hintTimer = setTimeout(function () {
       /* (a reading view saves nothing, and says nothing about it) */
-      if (!ended && statusEl && statusEl.textContent === t) say(READ ? '' : unsaved ? 'Unsaved changes' : 'All changes saved');
+      if (!ended && statusEl && statusEl.textContent === t) say(READ ? '' : unsaved ? T('js.unsaved') : T('js.saved_all'));
     }, 5000);
   }
-  function ago(n) { return n < 90 ? n + ' seconds ago' : Math.round(n / 60) + ' minutes ago'; }
+  function ago(n) { return n < 90 ? T('js.ago_seconds', n) : T('js.ago_minutes', Math.round(n / 60)); }
   function end(j) {
     if (ended) return;
     ended = true;
@@ -132,18 +146,13 @@
      * gone can only be opened again */
     if (READ && !(j && j.why === 'session')) { toPdf(); return; }
     if (!el) return;
-    if (READ) el.textContent = 'This view has expired. Reload the page in your document library to read the document.';
+    if (READ) el.textContent = T('js.read_expired');
     else if (j && j.why === 'session')
-      el.textContent = 'This editing session has ended: it expired or was closed. ' +
-        (unsaved ? 'The last changes may not have been saved. ' : '') +
-        'Close this window and open the document again to continue.';
+      el.textContent = T('js.session_ended') + ' ' +
+        (unsaved ? T('js.maybe_unsaved') + ' ' : '') + T('js.close_reopen');
     else
-      el.textContent = (j && j.why === 'host'
-        ? 'Editing has stopped: the document was changed or locked by someone else in its library. '
-        : 'Editing has stopped because the document editor on the server failed. ') +
-      (n < 0 ? 'Changes made since the document was opened were not saved.'
-             : 'Changes made after the last save (' + ago(n) + ') were lost.') +
-      ' Close this window and open the document again to continue.';
+      el.textContent = (j && j.why === 'host' ? T('js.stopped_host') : T('js.stopped_failed')) + ' ' +
+        (n < 0 ? T('js.lost_all') : T('js.lost_since', ago(n))) + ' ' + T('js.close_reopen');
     el.hidden = false;
     say('');
   }
@@ -701,11 +710,11 @@
    * to be pasted. */
   var queue = [], sending = false, SAVE = {};
   var WHY_UNSAVED = {
-    write: ': the document could not be written in its format',
-    conflict: ': someone else has locked the document in its library',
-    size: ': the document is too large for its library',
-    denied: ': the library no longer accepts changes from you - your sign-in may have expired',
-    host: ': the document library did not answer'
+    write: 'js.unsaved_write',
+    conflict: 'js.unsaved_conflict',
+    size: 'js.unsaved_size',
+    denied: 'js.unsaved_denied',
+    host: 'js.unsaved_host'
   };
   function pump() {
     var batch = [], again = false, item;
@@ -733,7 +742,8 @@
         .then(function (j) {
           if (ended || j === 'again') return;
           if (j && j.ok) unsaved = false;
-          say(j && j.ok ? 'Saved' : 'Not saved' + ((j && WHY_UNSAVED[j.why]) || ''));
+          say(j && j.ok ? T('js.saved') : j && WHY_UNSAVED[j.why] ? T('js.not_saved_why', T(WHY_UNSAVED[j.why]))
+                                                                 : T('js.not_saved'));
         })
         .catch(function () {})
         .then(next);
@@ -786,7 +796,7 @@
   function arg(what, value) { sendInput('t=a&a=' + what + '&b=' + encodeURIComponent(value)); }
   function save() {
     if (ended) return;
-    say('Saving\u2026');
+    say(T('js.saving'));
     queue.push(SAVE);
     pump();
   }
@@ -805,7 +815,7 @@
       c = text.codePointAt(i);
       len = c > 0xFFFF ? 2 : 1;
       n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
-      if (n > PASTE_MAX) { text = text.substring(0, i); hint('The text was too long: its beginning was pasted'); break; }
+      if (n > PASTE_MAX) { text = text.substring(0, i); hint(T('js.paste_cut')); break; }
     }
     if (!text) return;
     queue.push({paste: text});
@@ -980,7 +990,10 @@
       if (t === null || !navigator.clipboard || !navigator.clipboard.writeText) throw new Error('no clipboard');
       return navigator.clipboard.writeText(t);
     }).then(function () { if (cut) key(KEY.Delete); },
-            function () { hint('Press ' + MODKEY + (cut ? '+X' : '+C') + (again ? ' again' : '') + (cut ? ' to cut' : ' to copy')); });
+            function () {
+              var keys = MODKEY + (cut ? '+X' : '+C');
+              hint(T(cut ? (again ? 'js.press_cut_again' : 'js.press_cut') : (again ? 'js.press_copy_again' : 'js.press_copy'), keys));
+            });
   }
   function copyEvent(e, cut) {
     if (ended) return;
@@ -994,8 +1007,8 @@
     }
   }
   function pasteButton() {
-    if (!navigator.clipboard || !navigator.clipboard.readText) { hint('Press ' + MODKEY + '+V to paste'); return; }
-    navigator.clipboard.readText().then(pasteText, function () { hint('Press ' + MODKEY + '+V to paste'); });
+    if (!navigator.clipboard || !navigator.clipboard.readText) { hint(T('js.press_paste', MODKEY + '+V')); return; }
+    navigator.clipboard.readText().then(pasteText, function () { hint(T('js.press_paste', MODKEY + '+V')); });
   }
   if (keys) {
     keys.addEventListener('copy', function (e) { copyEvent(e, false); });
@@ -1295,14 +1308,14 @@
     none = document.createElement('button');
     none.type = 'button';
     none.className = 'none';
-    none.textContent = which === 'mark' ? 'No highlight' : which === 'fill' ? 'No fill' : 'Automatic';
+    none.textContent = which === 'mark' ? T('js.no_highlight') : which === 'fill' ? T('js.no_fill') : T('js.automatic');
     none.setAttribute('data-rgb', '-1');
     pal.appendChild(none);
     for (i = 0; i < list.length; i++) {
       b = document.createElement('button');
       b.type = 'button';
       b.title = '#' + list[i];
-      b.setAttribute('aria-label', 'Colour #' + list[i]);
+      b.setAttribute('aria-label', T('js.color', '#' + list[i]));
       b.setAttribute('data-rgb', list[i]);
       b.style.backgroundColor = '#' + list[i];
       pal.appendChild(b);
@@ -1640,7 +1653,7 @@
     t = fxEl.value.replace(/[\u0000-\u001f\u007f]/g, ' ');
     if (!fxRO && !ended && (t !== fxOrig || fxWasInCell)) {
       if (new TextEncoder().encode(t).length > FX_MAX) {
-        hint('The content is too long for the formula bar');
+        hint(T('js.fx_too_long'));
       } else {
         if (fxWasInCell) key(KEY.Escape);
         if (t) arg(7, t); else key(KEY.Delete);
@@ -1666,7 +1679,7 @@
       fxEditing = true;
       fxOrig = fxEl.value;
       fxWasInCell = inCell();
-      if (fxRO) hint('This content can only be changed in the cell');
+      if (fxRO) hint(T('js.fx_cell_only'));
     });
     fxEl.addEventListener('keydown', function (e) {
       if (e.key === 'Enter' || e.key === 'Tab') {
@@ -1690,7 +1703,7 @@
         e.preventDefault();
         /* (a reading view's window goes there too: readFollow) */
         if (ADDR.test(a)) { flushFx(); readFollow = READ; arg(8, a.toUpperCase()); back(); }
-        else hint('Type a cell such as B7, or a range such as A1:C4');
+        else hint(T('js.name_box'));
       } else if (e.key === 'Escape') {
         e.preventDefault();
         nameEl.value = addr;
@@ -1709,7 +1722,7 @@
     if (st.ToggleMergeCells === 'true') { mergeAsked = 0; return; }
     if (Date.now() - mergeAsked > 1500) {
       mergeAsked = 0;
-      hint('Cells are merged only when no cell but the first has content');
+      hint(T('js.merge_content'));
     }
   }
   if (SHEET) setInterval(checkMerge, 500);
@@ -1807,7 +1820,7 @@
     arg(10, sheetRef(after));
     clearTimeout(addWatch);
     addWatch = setTimeout(function () {
-      if (!ended && sheets.length <= had) hint('No sheet could be added - is the workbook protected?');
+      if (!ended && sheets.length <= had) hint(T('js.sheet_not_added'));
     }, 7000);
   }
   /* Excel's rules for a sheet's name, which the server checks again */
@@ -1827,7 +1840,7 @@
     f.type = 'text';
     f.value = was;
     f.maxLength = 31;
-    f.setAttribute('aria-label', 'Name of the sheet');
+    f.setAttribute('aria-label', T('js.sheet_name'));
     tabsEl.replaceChild(f, b);
     f.focus();
     f.select();
@@ -1838,7 +1851,7 @@
       renaming = -1;
       if (keep && n !== was) {
         if (nameOk(n)) arg(11, n);
-        else hint('A sheet\'s name has 1 to 31 characters, none of [ ] : * ? / \\, and no apostrophe at its ends');
+        else hint(T('js.sheet_name_rule'));
       }
       sheetsKey = '';
       drawTabs();
@@ -1872,14 +1885,14 @@
     while (pal.firstChild) pal.removeChild(pal.firstChild);
     if (ask) {
       p = document.createElement('p');
-      p.textContent = 'Delete the sheet "' + sheets[i][0] + '" and all that is on it? Undo brings it back.';
+      p.textContent = T('js.sheet_delete_ask', sheets[i][0]);
       pal.appendChild(p);
-      menuItem('del', 'Delete', false, 'danger');
-      menuItem('no', 'Cancel', false);
+      menuItem('del', T('js.delete'), false, 'danger');
+      menuItem('no', T('js.cancel'), false);
     } else {
-      menuItem('new', 'Insert a sheet', false);
-      menuItem('ren', 'Rename', false);
-      menuItem('ask', 'Delete', shownSheets() < 2, 'danger');
+      menuItem('new', T('js.sheet_insert'), false);
+      menuItem('ren', T('js.rename'), false);
+      menuItem('ask', T('js.delete'), shownSheets() < 2, 'danger');
     }
     pal.hidden = false;
     r = anchor.getBoundingClientRect();
@@ -1945,7 +1958,7 @@
       y = (paper.scrollTop + paper.clientHeight / 2 - sheet.offsetTop) * S / ppt;
       for (i = 1; i < n && pages[4 * i + 1] <= y; i++) k = i;
     }
-    el.textContent = 'Page ' + (k + 1) + ' of ' + n;
+    el.textContent = T('js.page_of', k + 1, n);
   }
   /* Print: the document as a PDF the server makes from the file in the
    * library (view.pdf), in a tab of its own, where the browser's viewer
@@ -2089,18 +2102,16 @@
    * the page asks again instead of showing a failure. */
   var opens = 0;
   var WHY_NOT = {
-    locked: 'The document is being edited by someone else, in another application. It can be edited here when they have closed it.',
-    here: 'The document is already being edited in the browser, opened from another place: through another address of its library, or on another server. Open it the way the others did to work on it together.',
-    refused: 'The document library did not allow the document to be locked for editing.',
-    full: 'Too many documents are open for editing on the server at the moment. Please try again later.',
-    farm: 'The document is open for editing on another server of the farm.',
-    sheets: 'This workbook has more sheets than can be edited in the browser (256). ' +
-            'Close this window to view it, or edit it in Excel.',
-    kind: 'The file is not what its name says, and cannot be edited in the browser.',
+    locked: 'js.open_locked',
+    here: 'js.open_here',
+    refused: 'js.open_refused',
+    full: 'js.open_full',
+    farm: 'js.open_farm',
+    sheets: 'js.open_sheets',
+    kind: 'js.open_kind',
     /* the LibreOffice of the server draws no workbook (LibreOffice 25.8
      * and later on Windows): the log says what the administrator can do */
-    draw: 'This server cannot show workbooks in the browser editor at the moment. ' +
-          'Close this window to view the workbook. The server\'s log tells the administrator why.'
+    draw: 'js.open_draw'
   };
   function openDoc() {
     post('load').then(function (r) { return r && r.ok ? r.json() : null; }).then(function (j) {
@@ -2111,7 +2122,7 @@
          * itself - too many are open in reading views, the file is not
          * what its name says; the log of the server says which */
         if (READ) { toPdf(); return; }
-        if (wait) wait.textContent = (j && WHY_NOT[j.why]) || 'The document could not be opened for editing.';
+        if (wait) wait.textContent = T((j && WHY_NOT[j.why]) || 'js.open_failed');
         return;
       }
       docW = j.w;

@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Catalan (Spain) - català (Espanya)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = Sol·licitud incorrecta
+page.not_found.title = No s'ha trobat
+page.method.title = Mètode no permès
+page.method.text = Aquest mètode no és compatible.
+page.busy.title = Servidor ocupat
+page.busy.text = Hi ha massa documents oberts. Torneu-ho a provar més tard.
+page.nothing.text = No hi ha res en aquesta adreça.
+page.ref.html = Referència per a l'administrador: <code>{1}</code>
+page.wait.title = Un moment
+page.wait.text = El servidor està preparant altres documents en aquest moment. Aquesta pàgina ho tornarà a provar sola d'aquí a uns segons.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = Només de lectura: {1}
+bar.edit = Edita al navegador
+bar.edit.tip = Obre aquest document per editar-lo
+bar.close = Tanca
+bar.print = Imprimeix
+bar.print.tip = Obre el document com a fitxer PDF, per imprimir-lo o desar-lo
+bar.save = Desa
+bar.save.tip = Desa (Ctrl+S)
+bar.preparing = S'està preparant el document…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = l'edició no està habilitada en aquest servidor
+bar.noedit.type = aquest servidor no edita aquest tipus de fitxer
+bar.noedit.write = la biblioteca de documents no us permet canviar aquest fitxer
+bar.noedit.readonly = la biblioteca de documents indica que el fitxer és només de lectura
+bar.noedit.web = la biblioteca de documents no permet editar-lo al navegador
+bar.noedit.locks = la biblioteca de documents no ofereix bloquejos per a aquest fitxer
+bar.noedit.update = la biblioteca de documents no accepta que es desi
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = Aquesta adreça l'obre un amfitrió WOPI amb un POST de formulari que conté el testimoni d'accés.
+wopi.large.title = Sol·licitud massa gran
+wopi.large.text = El cos de la sol·licitud és massa gran.
+wopi.form.title = Sol·licitud no compatible
+wopi.form.text = La sol·licitud ha de ser un POST de formulari HTML.
+wopi.src_bad = WOPISrc té un format incorrecte o s'ha indicat dues vegades.
+wopi.src_missing = Falta WOPISrc.
+wopi.token_missing = Falta el testimoni d'accés.
+wopi.ttl_bad = access_token_ttl té un format incorrecte.
+wopi.expired.title = Accés caducat
+wopi.expired.text = El testimoni d'accés ha caducat. Torneu a carregar la pàgina a la biblioteca de documents.
+wopi.src_invalid = WOPISrc no és una adreça vàlida.
+wopi.host.title = Amfitrió no permès
+wopi.host.text = Aquest servidor no proporciona documents per a aquest amfitrió.
+wopi.denied.title = Accés denegat
+wopi.denied.text = La biblioteca de documents ha denegat l'accés a aquest document.
+wopi.gone.text = El document ja no existeix.
+wopi.unavailable.title = Biblioteca de documents no disponible
+wopi.unavailable.text = No s'ha pogut accedir a la biblioteca de documents.
+wopi.host_error.title = Error de la biblioteca de documents
+wopi.host_status.text = La biblioteca de documents ha respost amb un error (HTTP {1}).
+wopi.host_answer.text = La biblioteca de documents ha enviat una resposta que aquest servidor no pot utilitzar.
+wopi.type.title = Tipus de fitxer no compatible
+wopi.type.text = Aquest tipus de fitxer no es pot mostrar.
+wopi.restricted.title = Document restringit
+wopi.restricted.text = La biblioteca de documents no permet imprimir, copiar ni baixar aquest document; aquest visualitzador no ho pot garantir.
+wopi.too_big.title = Document massa gran
+wopi.too_big.text = El document és més gran del que accepta aquest servidor.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote no està habilitat
+onenote.off.text = Aquest servidor no mostra blocs de notes del OneNote (EnableOneNote és 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Documents de l'Office al navegador web
+start.off.lead = Aquest servidor mostra documents del Word, l'Excel i el PowerPoint per al SharePoint Server, l'Exchange Server i l'Skype Empresarial Server.
+start.off.note = L'obertura de documents per la seva adreça està desactivada en aquest servidor.
+start.heading = Obrir documents en un navegador web
+start.lead = Creeu un enllaç que mostri un document del Word, l'Excel o el PowerPoint en qualsevol navegador web. No cal instal·lar res per llegir-lo.
+start.address.label = Adreça del document (http, https o \\servidor\recurs\fitxer)
+start.create = Crea l'enllaç
+start.result.link.heading = Obrir el document en un navegador
+start.result.link.label = Enllaç
+start.result.test = Prova aquest enllaç
+start.result.code.heading = Incrustar el document en una pàgina web
+start.result.code.label = Codi per incrustar
+start.copy = Copia al porta-retalls
+start.manual.heading = Escriure els enllaços vosaltres mateixos
+start.manual.intro.html = Poseu l'adreça del document, codificada per a URL, al paràmetre <code>src</code>. Per a un document a <code>{1}</code>:
+start.types.heading = Tipus de fitxer
+start.note = Un document s'ha de poder llegir sense iniciar la sessió, des d'una ubicació que l'administrador d'aquest servidor hagi permès.
+start.footer.rendered = els documents es representen amb el LibreOffice
+start.footer.discovery = detecció de WOPI
+js.copied = S'ha copiat
+viewer.off = L'obertura de documents per la seva adreça està desactivada en aquest servidor.
+viewer.scheme = Aquest servidor només obre documents des d'adreces https.
+viewer.host = Aquest servidor no obre documents des d'aquesta ubicació.
+viewer.type = Aquest tipus de fitxer no es pot mostrar. Els fitxers del Word, l'Excel, el PowerPoint, OpenDocument i PDF sí que es poden mostrar.
+viewer.syntax = Aquesta no és una adreça utilitzable. Introduïu una adreça http o https d'un document, o un camí de recurs compartit com ara \\servidor\recurs\carpeta\informe.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = Aquest és un document incrustat, mostrat per {1}.
+viewer.unavailable.title = No disponible
+viewer.src_bad = L'adreça (src) té un format incorrecte o s'ha indicat dues vegades.
+viewer.src_missing = Falta l'adreça del document (src).
+viewer.location.title = Ubicació no permesa
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = No s'ha pogut carregar el document des de la biblioteca de documents.
+doc.fetch.notfound = No s'ha trobat el document a la seva adreça.
+doc.fetch.denied = Aquest servidor no pot llegir el document. Els documents oberts per la seva adreça s'han de poder llegir sense iniciar la sessió.
+doc.fetch.toobig = El document és més gran del que accepta aquest servidor.
+doc.fetch.redirect = L'adreça redirigeix a una altra ubicació. Utilitzeu l'adreça final del document.
+doc.fetch.failed = No s'ha pogut carregar el document des de la seva adreça.
+one.prepare = No s'ha pogut preparar el bloc de notes.
+one.list = La biblioteca de documents no ha pogut enumerar les seccions del bloc de notes.
+one.none = Aquest bloc de notes no té seccions que es puguin mostrar.
+one.failed = No s'ha pogut mostrar cap secció d'aquest bloc de notes.
+one.section_bad = No s'ha pogut mostrar aquesta secció.
+one.sections_more = Seccions no mostrades: {1} (un bloc de notes en mostra com a màxim 64).
+one.untitled = Pàgina sense títol
+one.ink = Aquesta pàgina conté tinta, que no es mostra aquí.
+one.empty = Aquesta secció no té pàgines.
+one.more = Pàgines no mostrades: {1} (una secció en mostra com a màxim 2000).
+doc.prepare = No s'ha pogut preparar el document.
+doc.notpdf = El fitxer no és un document PDF.
+doc.magic = El contingut del fitxer no coincideix amb el seu tipus.
+doc.timeout = La preparació del document ha trigat massa.
+doc.failed = No s'ha pogut mostrar el document. Pot ser que estigui malmès o protegit amb contrasenya.
+doc.ended.title = Sessió finalitzada
+doc.ended.text = Aquesta visualització ha caducat. Torneu a carregar la pàgina a la biblioteca de documents.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = Canvis sense desar
+js.saved_all = S'han desat tots els canvis
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = fa {1} s
+js.ago_minutes = fa {1} min
+js.read_expired = Aquesta visualització ha caducat. Torneu a carregar la pàgina a la biblioteca de documents per llegir el document.
+js.session_ended = Aquesta sessió d'edició ha finalitzat: ha caducat o s'ha tancat.
+js.maybe_unsaved = Pot ser que els darrers canvis no s'hagin desat.
+js.close_reopen = Tanqueu aquesta finestra i torneu a obrir el document per continuar.
+js.stopped_host = L'edició s'ha aturat: algú altre ha canviat o bloquejat el document a la seva biblioteca.
+js.stopped_failed = L'edició s'ha aturat perquè l'editor de documents del servidor ha fallat.
+js.lost_all = Els canvis fets des que es va obrir el document no s'han desat.
+js.lost_since = Els canvis fets després del darrer desament ({1}) s'han perdut.
+js.saved = Desat
+js.not_saved = No desat
+js.not_saved_why = No desat: {1}
+js.unsaved_write = no s'ha pogut escriure el document en el seu format
+js.unsaved_conflict = algú altre ha bloquejat el document a la seva biblioteca
+js.unsaved_size = el document és massa gran per a la seva biblioteca
+js.unsaved_denied = la biblioteca ja no accepta els vostres canvis - pot ser que la vostra sessió hagi caducat
+js.unsaved_host = la biblioteca de documents no ha respost
+js.saving = S'està desant…
+js.paste_cut = El text era massa llarg: se n'ha enganxat el començament
+js.press_cut = Premeu {1} per retallar
+js.press_cut_again = Premeu {1} una altra vegada per retallar
+js.press_copy = Premeu {1} per copiar
+js.press_copy_again = Premeu {1} una altra vegada per copiar
+js.press_paste = Premeu {1} per enganxar
+js.no_highlight = Sense ressaltat
+js.no_fill = Sense emplenament
+js.automatic = Automàtic
+js.color = Color {1}
+js.fx_too_long = El contingut és massa llarg per a la barra de fórmules
+js.fx_cell_only = Aquest contingut només es pot canviar a la cel·la
+js.name_box = Escriviu una cel·la com ara B7 o un interval com ara A1:C4
+js.merge_content = Les cel·les només es combinen quan cap cel·la llevat de la primera té contingut
+js.sheet_not_added = No s'ha pogut afegir cap full: el llibre està protegit?
+js.sheet_name = Nom del full
+js.sheet_name_rule = El nom d'un full té d'1 a 31 caràcters, cap de [ ] : * ? / \, i cap apòstrof al principi ni al final
+js.sheet_delete_ask = Voleu suprimir el full «{1}» i tot el que conté? Desfés el recupera.
+js.delete = Suprimeix
+js.cancel = Cancel·la
+js.sheet_insert = Insereix un full
+js.rename = Canvia el nom
+js.page_of = Pàgina {1} de {2}
+js.open_locked = Algú altre està editant el document en una altra aplicació. Es podrà editar aquí quan l'hagi tancat.
+js.open_here = El document ja s'està editant al navegador, obert des d'un altre lloc: per una altra adreça de la seva biblioteca o en un altre servidor. Obriu-lo de la mateixa manera que els altres per treballar-hi junts.
+js.open_refused = La biblioteca de documents no ha permès bloquejar el document per editar-lo.
+js.open_full = Ara mateix hi ha massa documents oberts per editar al servidor. Torneu-ho a provar més tard.
+js.open_farm = El document està obert per editar en un altre servidor de la granja.
+js.open_sheets = Aquest llibre té més fulls dels que es poden editar al navegador (256). Tanqueu aquesta finestra per visualitzar-lo o editeu-lo a l'Excel.
+js.open_kind = El fitxer no és el que indica el seu nom i no es pot editar al navegador.
+js.open_draw = Ara mateix aquest servidor no pot mostrar llibres a l'editor del navegador. Tanqueu aquesta finestra per visualitzar el llibre. El registre del servidor indica el motiu a l'administrador.
+js.open_failed = No s'ha pogut obrir el document per editar-lo.
+js.show_ended = La presentació ja no es mostra aquí: aquesta visualització ha caducat o s'ha tancat. Torneu-la a obrir des de la reunió.
+js.show_expired = Aquesta visualització ha caducat. Torneu a carregar la pàgina a la biblioteca de documents per veure la presentació.
+js.following = Seguint el presentador
+js.presentation = Presentació
+js.slide_n = Diapositiva {1}
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = Ordres
+ed.save_ctrl_s = Desa (Ctrl+S)
+ed.undo = Desfés
+ed.undo_ctrl_z = Desfés (Ctrl+Z)
+ed.redo_ctrl_y = Refés (Ctrl+Y)
+ed.redo = Refés
+ed.clipboard = Porta-retalls
+ed.paste_ctrl_v = Enganxa (Ctrl+V)
+ed.paste = Enganxa
+ed.cut_ctrl_x = Retalla (Ctrl+X)
+ed.cut = Retalla
+ed.copy_ctrl_c = Copia (Ctrl+C)
+ed.copy = Copia
+ed.font = Tipus de lletra
+ed.font_size = Mida del tipus de lletra
+ed.bold_ctrl_b = Negreta (Ctrl+B)
+ed.bold = Negreta
+ed.italic_ctrl_i = Cursiva (Ctrl+I)
+ed.italic = Cursiva
+ed.underline_ctrl_u = Subratllat (Ctrl+U)
+ed.underline = Subratllat
+ed.strikethrough = Ratllat
+ed.subscript = Subíndex
+ed.superscript = Superíndex
+ed.font_color = Color del tipus de lletra
+ed.more_font_colors = Més colors del tipus de lletra
+ed.highlight = Ressaltat
+ed.more_highlight_colors = Més colors de ressaltat
+ed.clear_formatting = Esborra la formatació
+ed.paragraph = Paràgraf
+ed.bullets = Pics
+ed.numbering = Numeració
+ed.decrease_indent = Redueix el sagnat
+ed.increase_indent = Augmenta el sagnat
+ed.align_left = Alinea a l'esquerra
+ed.center = Centra
+ed.align_right = Alinea a la dreta
+ed.justify = Justifica
+ed.styles = Estils
+ed.paragraph_style = Estil de paràgraf
+ed.show_all_commands = Mostra totes les ordres
+ed.zoom = Zoom
+ed.zoom_out = Allunya
+ed.zoom_in = Apropa
+ed.zoom_100_doc = Mostra el document al 100%
+ed.page_width_tip = Ajusta l'amplada de la pàgina a la finestra
+ed.document_text = Text del document
+ed.zoom_toggle_tip = Canvia entre l'amplada de la finestra i el 100%
+ed.file = Fitxer
+ed.home = Inici
+ed.view = Visualització
+ed.save = Desa
+ed.page_width = Amplada de la pàgina
+ed.opening_the_document = S'està obrint el document…
+ed.fill_color = Color d'emplenament
+ed.more_fill_colors = Més colors d'emplenament
+ed.alignment = Alineació
+ed.top_align = Alinea a dalt
+ed.middle_align = Alinea al mig
+ed.bottom_align = Alinea a baix
+ed.wrap_text = Ajusta el text
+ed.merge_and_center = Combina i centra
+ed.number = Número
+ed.general_number_format = Format de número General
+ed.currency = Moneda
+ed.percentage = Percentatge
+ed.date = Data
+ed.increase_decimals = Augmenta els decimals
+ed.decrease_decimals = Redueix els decimals
+ed.cells = Cel·les
+ed.insert_rows_above = Insereix files a sobre
+ed.insert_columns_to_the_left = Insereix columnes a l'esquerra
+ed.delete_rows = Suprimeix files
+ed.delete_columns = Suprimeix columnes
+ed.editing = Edició
+ed.autosum = Suma automàtica
+ed.sort_a_to_z = Ordena de la A a la Z
+ed.sort_z_to_a = Ordena de la Z a la A
+ed.zoom_100_sheet = Mostra el full al 100%
+ed.name_box = Quadre de noms: la cel·la, o una cel·la on anar
+ed.name_box_tip = La cel·la: escriviu-ne una, com ara B7, i premeu Retorn per anar-hi
+ed.formula_bar = Barra de fórmules: el contingut de la cel·la
+ed.formula_bar_tip = El contingut de la cel·la: canvieu-lo i premeu Retorn
+ed.select_all_cells = Selecciona totes les cel·les
+ed.cell_content = Contingut de la cel·la
+ed.sheets = Fulls
+ed.new_sheet = Full nou
+ed.opening_the_workbook = S'està obrint el llibre…
+ed.print_doc_tip = Obre el document com a fitxer PDF, per imprimir-lo o desar-lo (Ctrl+P)
+ed.copy_text_tip = Copia el text seleccionat (Ctrl+C)
+ed.select_all_text_tip = Selecciona tot el text (Ctrl+A)
+ed.print = Imprimeix
+ed.document = Document
+ed.select_all = Selecciona-ho tot
+ed.print_book_tip = Obre el llibre com a fitxer PDF, per imprimir-lo o desar-lo (Ctrl+P)
+ed.copy_cells_tip = Copia les cel·les seleccionades (Ctrl+C)
+ed.select_all_cells_tip = Selecciona totes les cel·les (Ctrl+A)
+ed.cell_content_read = El contingut de la cel·la
+ed.sheet = Full
+ed.slides = Diapositives
+ed.slide = Diapositiva
+ed.previous_slide_tip = Diapositiva anterior (fletxa esquerra, Re Pàg)
+ed.previous_slide = Diapositiva anterior
+ed.next_slide_tip = Diapositiva següent (fletxa dreta, Av Pàg, Espai)
+ed.next_slide = Diapositiva següent
+ed.slide_show_tip = Mostra les diapositives a pantalla completa, a partir d'aquesta (Maj+F5). Esc acaba la presentació de diapositives.
+ed.opening_the_presentation = S'està obrint la presentació…
+ed.slide_show = Presentació de diapositives

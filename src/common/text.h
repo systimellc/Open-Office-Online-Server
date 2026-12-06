@@ -33,7 +33,7 @@
 
 /* base64 (RFC 4648). url_safe: '-' and '_' instead of '+' and '/', no
  * padding - for session ids that appear in URL paths. */
-unsigned int b64_append(struct dsc$descriptor *out, const unsigned char *p, size_t n, int url_safe);
+unsigned int b64_append(struct dsc$descriptor *out, const struct dsc$descriptor *bytes, int url_safe);
 
 /* Escapes & < > " ' for text and attribute values alike. Control
  * characters that XML 1.0 forbids (all below 0x20 except tab, LF, CR) are
@@ -94,10 +94,12 @@ unsigned int log_clean(struct dsc$descriptor *out, const struct dsc$descriptor *
  * quotation marks stays between them. */
 unsigned int json_text_append(struct dsc$descriptor *out, const struct dsc$descriptor *in, size_t max);
 
-/* 1 if the n bytes at p are well-formed UTF-8 (no overlongs, no
- * surrogates, <= U+10FFFF). Bytes, not a descriptor: it also checks byte
- * buffers longer than a string can be (JSON bodies). */
-int utf8_valid(const unsigned char *p, size_t n);
+/* 1 if the string is well-formed UTF-8 (no overlongs, no surrogates,
+ * <= U+10FFFF). Two forms, one per descriptor width: utf8_valid_dx for a
+ * string, utf8_valid_dx64 for data that can be longer than one (a JSON
+ * body, pasted text). */
+int utf8_valid_dx(const struct dsc$descriptor *s);
+int utf8_valid_dx64(const struct dsc64$descriptor *s);
 
 /*
  * The clients an X-Forwarded-For header names, for the log.

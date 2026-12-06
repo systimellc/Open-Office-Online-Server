@@ -27,16 +27,27 @@
 #                    ThreadSanitizer (into build-tsan)
 #   make fuzz        the fuzz targets of fuzz/, each for FUZZ_SECONDS
 #   make check-all   all three
+#   make check-one ONE_SAMPLE=<file.one>
+#                    the OneNote reader and revision-writer tests, on a
+#                    section file written by OneNote (not in the repository)
 
 CC      ?= gcc
 WARN     = -Wall -Wextra -Wno-unused-parameter
 CFLAGS  ?= -std=gnu11 -O1 -g $(WARN)
 SAN     ?= -fsanitize=address,undefined -fno-omit-frame-pointer
-INC      = -I../src/common -I../src/worker -I../vmsrt/include -I../vmsrt/src
+INC      = -I../src/common -I../src/worker -I../src/one -I../vmsrt/include -I../vmsrt/src
 B        = build
 
 VMSRT    = ../vmsrt/src/movc.c ../vmsrt/src/vm_zone.c ../vmsrt/src/descrip.c ../vmsrt/src/str.c
 COMMON   = $(wildcard ../src/common/*.c)
+# OneNote reader + object model (pass one/two). Product code: pure vmsrt, no
+# libc - checked by check-syms alongside src/common and src/worker. onemodel
+# depends on onestore and onepkg (the server packaging); onestore depends
+# only on dsc (mem_move/mem_eq), onepkg on onestore and dsc.
+ONE      = ../src/one/onestore.c ../src/one/onepkg.c ../src/one/onemodel.c ../src/one/onerev.c ../src/one/onetoc.c
+# the HTML of a section (the worker's OneNote view) needs buf.c and text.c,
+# which the OneNote harnesses do not link: it goes into the worker only
+ONEHTML  = ../src/one/onehtml.c
 # All product code is compiled with -fno-builtin: without it, GCC turns
 # byte loops into calls to the very functions the code avoids (at -O2 the
 # loop of z_len() becomes a strlen() call). The Visual Studio projects do
@@ -54,7 +65,7 @@ NOBUILTIN = -fno-builtin $(shell $(CC) -Werror -fno-tree-loop-distribute-pattern
 POISON   = $(shell $(CC) -Werror -ftrivial-auto-var-init=pattern -E -x c - </dev/null >/dev/null 2>&1 && echo -ftrivial-auto-var-init=pattern)
 PROD     = $(CFLAGS) $(NOBUILTIN) $(POISON)
 
-all: $(B)/testsrv $(B)/lokworker $(B)/lokworker-deaf $(B)/lokworker-blank $(B)/unit $(B)/twrite $(B)/mockworker
+all: $(B)/testsrv $(B)/lokworker $(B)/lokworker-deaf $(B)/lokworker-blank $(B)/unit $(B)/twrite $(B)/mockworker one-tools
 
 $(B):
 	mkdir -p $(B)
@@ -83,7 +94,7 @@ $(B)/mockworker: mockworker.c | $(B)
 	$(CC) -std=gnu11 -O1 -g $(WARN) -o $@ mockworker.c
 
 # the worker loads LibreOffice into its process: no sanitizers there
-LOKDEP = ../src/common/dsc.c ../src/common/buf.c ../src/common/text.c ../src/common/wframe.c ../src/common/font.c
+LOKDEP = ../src/common/dsc.c ../src/common/buf.c ../src/common/text.c ../src/common/wframe.c ../src/common/font.c $(ONE) $(ONEHTML)
 $(B)/lokworker: ../src/worker/lokworker.c ../src/worker/*.h $(LOKDEP) $(VMSRT_REST) $(B)/movc.o | $(B)
 	$(CC) $(PROD) $(INC) -pthread -o $@ ../src/worker/lokworker.c $(LOKDEP) $(VMSRT_REST) $(B)/movc.o -ldl
 
@@ -142,6 +153,67 @@ check-loop: $(B)/loop_call_test
 	    echo "check-loop: the run with ThreadSanitizer SKIPPED - $(CC) cannot build with it here ($(B)/loop_call_tsan.log)"; \
 	fi
 
+# OneNote harnesses. src/one (onestore, onepkg, onemodel, onerev, onetoc) is product
+# code (pure vmsrt, checked by check-syms); the one_*.c files are developer
+# tools and tests that use libc to read a file and print. Built sanitized like
+# the rest, with movc as the separately-built -fno-builtin object. A model-
+# based tool links the model, dsc (mem_*/zalloc/dsc_view) and the vmsrt core.
+ONE_LINK = $(ONE) ../src/common/dsc.c $(VMSRT_REST) $(B)/movc_san.o
+ONE_HDR  = ../src/one/onestore.h ../src/one/onepkg.h ../src/one/onemodel.h ../src/one/onerev.h ../src/one/onetoc.h ../src/common/dsc.h
+
+$(B)/one_dump: one_dump.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_dump.c $(ONE_LINK)
+$(B)/one_html: one_html.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_html.c $(ONE_LINK)
+$(B)/one_model_test: one_model_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_model_test.c $(ONE_LINK)
+$(B)/one_edit_test: one_edit_test.c one_verify.h $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_edit_test.c $(ONE_LINK) -lm
+$(B)/one_crc_test: one_crc_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_crc_test.c $(ONE_LINK)
+$(B)/one_rev_test: one_rev_test.c one_verify.h $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_rev_test.c $(ONE_LINK)
+$(B)/one_mutate_test: one_mutate_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_mutate_test.c $(ONE_LINK)
+$(B)/one_toc_test: one_toc_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_toc_test.c $(ONE_LINK)
+
+# The OneNote tests. They need a section file that OneNote itself wrote: the
+# format's checksums and counts are verified against what OneNote produced,
+# and the edit test saves on top of a real page. Such a file is somebody's
+# notebook and is not in the repository, so these are not part of "make
+# check"; point ONE_SAMPLE at one. one_edit_test looks for the page title
+# "Death Valley" (the sample "Unknown Register.one"); the other three run on
+# any section.
+#   one_crc_test     every transaction CRC in the file is reproduced
+#   one_rev_test     the structure rules the writer must keep hold in the file
+#   one_edit_test    edit, save as an appended revision, reopen, re-verify;
+#                    then 100 more saves, until lists and log grow fragments
+#   one_mutate_test  open/edit/save a damaged copy, ONE_MUTATE_ROUNDS times:
+#                    no crash, no sanitizer report
+# and the server packaging (onepkg.c): the sample re-written in it by
+# one_pack.py - shuffled, with what a reader must pass over, every space a
+# revision chain - must render to the very HTML of the desktop file, and a
+# damaged copy of it must not crash the reader either. Both files are named
+# section.one, because one_html heads a section with its file's name.
+ONE_MUTATE_ROUNDS ?= 1000
+check-one: one-tools
+	@[ -n "$(ONE_SAMPLE)" ] || { echo "check-one: set ONE_SAMPLE=<a .one section file written by OneNote>"; exit 1; }
+	./$(B)/one_crc_test "$(ONE_SAMPLE)"
+	./$(B)/one_rev_test "$(ONE_SAMPLE)"
+	./$(B)/one_edit_test "$(ONE_SAMPLE)"
+	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/one_mutate_test "$(ONE_SAMPLE)" $(ONE_MUTATE_ROUNDS)
+	@mkdir -p $(B)/one-native $(B)/one-pkg
+	cp "$(ONE_SAMPLE)" $(B)/one-native/section.one
+	python3 -I one_pack.py --shuffle --extras --split $(B)/one-native/section.one $(B)/one-pkg/section.one
+	./$(B)/one_html $(B)/one-native/section.one > $(B)/one-native/section.html
+	./$(B)/one_html $(B)/one-pkg/section.one > $(B)/one-pkg/section.html
+	cmp $(B)/one-native/section.html $(B)/one-pkg/section.html
+	@echo "check-one: the packaged section renders as the desktop one"
+	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/one_mutate_test $(B)/one-pkg/section.one $(ONE_MUTATE_ROUNDS)
+
+one-tools: $(B)/one_dump $(B)/one_html $(B)/one_model_test $(B)/one_edit_test $(B)/one_crc_test $(B)/one_rev_test $(B)/one_mutate_test $(B)/one_toc_test
+
 # Product code (src/common, src/worker) calls nothing of the C library but
 # the few system calls check_calls.py lists with their reasons - no memory
 # or string function, nothing that allocates (dsc.h, "Memory"): every name
@@ -160,19 +232,19 @@ check-syms: | $(B)
 	@for cc in $(CC) $$(command -v clang >/dev/null && echo clang); do for o in -O2 -O0; do \
 	    d=$(B)/syms/$$(basename $$cc)$$o; mkdir -p $$d; \
 	    nb="-fno-builtin"; [ $$cc = $(CC) ] && nb="$(NOBUILTIN)"; \
-	    for f in $(COMMON) ../src/worker/lokworker.c; do \
+	    for f in $(COMMON) ../src/worker/lokworker.c $(ONE) $(ONEHTML); do \
 	        $$cc -std=gnu11 $$o $$nb $(INC) -c -o $$d/$$(basename $$f .c).o $$f || exit 1; done; \
 	    python3 -I check_calls.py --platform linux --names $(B)/syms/libc.names $$d/*.o > $$d/calls.txt \
 	        || { cat $$d/calls.txt; touch $(B)/syms/FAIL; }; \
 	done; done; [ ! -e $(B)/syms/FAIL ] || exit 1
 	@sed 's/^check_calls: /check-syms: /' $(B)/syms/$$(basename $(CC))-O2/calls.txt
-	@echo "check-syms: src/common and src/worker use no C library memory/string functions (-O2, -O0)"
+	@echo "check-syms: src/common, src/worker and src/one use no C library memory/string functions (-O2, -O0)"
 
 # check_stamp.py: version numbers for every build - the stamping script
-# (tools/Set-BuildVersion.ps1) applied to copies of version.h and the setup
-# project, the guard of the setup project (tools/Test-BuildStamp.ps1), the
-# source archive (tools/mkarchive.py, run on the last commit), and what an
-# upgrade relies on in the setup project - see the file's header.
+# (tools/Set-BuildVersion.ps1) applied to a copy of version.h, the guard of
+# the package (tools/Test-BuildStamp.ps1), the source archive
+# (tools/mkarchive.py, run on the last commit), and what an upgrade relies
+# on in the package (installer/wix) - see the file's header.
 #
 # What watches memory in these runs (tdsc.h has the long version): the
 # sanitizers see the stack, globals and malloc memory - the last is the test
@@ -182,6 +254,13 @@ check-syms: | $(B)
 # zones still hold when they end. UndefinedBehaviorSanitizer only prints by
 # default; halt_on_error makes the unit run fail, and e2e.py reads the logs
 # of the servers.
+# check_dsc.py: how strings are passed - by descriptor, by reference. It
+# reads the sources of src/ and fails where the pointer and the length of
+# one descriptor are passed side by side to anything but the system or the
+# string routines, where a string constant is a C array, and where a
+# function of ours takes a C string without being listed there with the
+# reason (dsc.h, "a string's bytes, without handing out its pointer").
+#
 # check_projects.py: the Visual Studio projects against the sources - a
 # source file the Makefile compiles and no project names is found here
 # instead of by the linker on Windows.
@@ -197,13 +276,28 @@ check-syms: | $(B)
 # changed in web/ and not written into the header again would be served by
 # no build, and would be tested by none: e2e.py compares what the server
 # sends with the files.
+# mk_lang.py --check: the texts of the pages (lang/*.lang) - every
+# catalog keeps the rules (placeholders, markup), every text the program
+# names is in the catalog and every text of the catalog is named, and the
+# header, the string tables of the language DLLs, the list of languages the
+# projects build and the package's components are what the catalogs make.
+# (e2e.py runs it again with --blobs: what a language DLL would give, for
+# its servers to read - posix_plat.c, plat_ui_load.)
+# fnheader.py --check: every function carries its header (coding standard
+# 3) and every descriptor it reads is checked at its head (standard 15), and
+# the parts of the header the script derives - parameters, directions, side
+# effects - still say what the function does. A function changed without
+# "python3 -I tools/fnheader.py --write" afterwards fails here.
 check: all check-syms check-pe check-loop
 	python3 -I ../tools/mk_selftest_docs.py --check
 	python3 -I ../tools/mk_web_assets.py --check
+	python3 -I ../tools/mk_lang.py --check
 	python3 -I check_es5.py
 	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/unit
 	CC="$(CC)" python3 -I check_stamp.py
 	python3 -I check_projects.py
+	python3 -I check_dsc.py
+	python3 -I ../tools/fnheader.py --check
 	python3 -I e2e.py
 
 # The same tests under ThreadSanitizer, which cannot be combined with
@@ -235,12 +329,14 @@ check-tsan:
 # input is in $(B)/fuzz/ and the command to run it again is printed.
 # libFuzzer is clang's and often not installed; GCC has no counterpart.
 # Hence the driver of our own - less clever, but there.
-FUZZ_TARGETS ?= url json text viewer policy wframe
+FUZZ_TARGETS ?= url json text viewer policy wframe lang onepkg
 FUZZ_SECONDS ?= 20
 # the longest input: 1024 bytes reach everything but the checks of a length;
-# the viewer has one at 2048 bytes (VSRC_MAX)
+# the viewer has one at 2048 bytes (VSRC_MAX); a packaged OneNote section
+# is a few kilobytes at the least (its seed: 4 KiB)
 FUZZ_LEN     ?= 1024
 FUZZ_LEN_viewer = 2304
+FUZZ_LEN_onepkg = 8192
 FUZZER       ?= driver
 FB            = $(B)/fuzz
 ifeq ($(FUZZER),libfuzzer)
@@ -257,7 +353,7 @@ endif
 FUZZ_BASE  = -std=gnu11 -O1 -g $(WARN) -fno-builtin -fsanitize=address,undefined -fno-sanitize-recover=undefined \
              -fno-omit-frame-pointer $(INC) -I. -Ifuzz
 FUZZ_FLAGS = $(FUZZ_BASE) $(FUZZ_COV)
-FUZZ_SRC   = $(COMMON) posix_plat.c $(VMSRT)
+FUZZ_SRC   = $(COMMON) posix_plat.c $(VMSRT) $(ONE)
 # Coverage is recorded where it tells the search something: in the product
 # code and the STR$ routines. Not in the byte loops of movc.c and in the
 # allocator, which run the same way whatever the input says, and not in
@@ -275,7 +371,7 @@ $(FB)/driver.o: fuzz/driver.c | $(FB)
 	$(CC) -std=gnu11 -O2 -g $(WARN) -fsanitize=address,undefined -c -o $@ $<
 
 # the product code once, for all targets
-$(FB)/product.a: $(FUZZ_SRC) ../src/common/*.h | $(FB)
+$(FB)/product.a: $(FUZZ_SRC) ../src/common/*.h ../src/one/*.h | $(FB)
 	@rm -rf $(FB)/obj && mkdir -p $(FB)/obj
 	@for f in $(FUZZ_SRC); do b=$$(basename $$f .c); flags="$(FUZZ_FLAGS)"; \
 	    case " $(FUZZ_NOCOV) " in *" $$b "*) flags="$(FUZZ_BASE)";; esac; \
@@ -290,7 +386,7 @@ fuzz: $(foreach t,$(FUZZ_TARGETS),$(FB)/fuzz_$(t))
 	    echo "== fuzz $$t ($(FUZZ_SECONDS) s)"; mkdir -p $(FB)/corpus/$$t; \
 	    dict=; [ -f fuzz/dict/$$t.dict ] && dict="-dict=fuzz/dict/$$t.dict"; \
 	    seeds=; [ -d fuzz/corpus/$$t ] && seeds=fuzz/corpus/$$t; \
-	    len=$(FUZZ_LEN); [ $$t = viewer ] && len=$(FUZZ_LEN_viewer); \
+	    len=$(FUZZ_LEN); [ $$t = viewer ] && len=$(FUZZ_LEN_viewer); [ $$t = onepkg ] && len=$(FUZZ_LEN_onepkg); \
 	    $(FB)/fuzz_$$t -max_total_time=$(FUZZ_SECONDS) -max_len=$$len -artifact_prefix=$(FB)/$$t- $$dict \
 	        $(FB)/corpus/$$t $$seeds 2>$(FB)/$$t.log; rc=$$?; \
 	    grep -E '^(#[0-9]+.*done|nothing found|FUZZ:|Done )' $(FB)/$$t.log; \
@@ -302,4 +398,4 @@ check-all: check check-tsan fuzz
 clean:
 	rm -rf $(B) $(TSAN_B)
 
-.PHONY: all check check-syms check-pe check-loop check-tsan check-all fuzz clean
+.PHONY: all one-tools check check-one check-syms check-pe check-loop check-tsan check-all fuzz clean

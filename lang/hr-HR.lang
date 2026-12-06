@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Croatian (Croatia) - hrvatski (Hrvatska)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = Neispravan zahtjev
+page.not_found.title = Nije pronađeno
+page.method.title = Metoda nije dopuštena
+page.method.text = Ova metoda nije podržana.
+page.busy.title = Poslužitelj je zauzet
+page.busy.text = Otvoreno je previše dokumenata. Pokušajte ponovno kasnije.
+page.nothing.text = Na ovoj adresi nema ničega.
+page.ref.html = Referenca za administratora: <code>{1}</code>
+page.wait.title = Trenutak
+page.wait.text = Poslužitelj trenutačno priprema druge dokumente. Ova stranica sama će pokušati ponovno za nekoliko sekundi.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = Samo za čitanje: {1}
+bar.edit = Uredi u pregledniku
+bar.edit.tip = Otvori ovaj dokument za uređivanje
+bar.close = Zatvori
+bar.print = Ispis
+bar.print.tip = Otvori dokument kao PDF datoteku radi ispisa ili spremanja
+bar.save = Spremi
+bar.save.tip = Spremi (Ctrl+S)
+bar.preparing = Priprema dokumenta…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = uređivanje nije omogućeno na ovom poslužitelju
+bar.noedit.type = ovaj poslužitelj ne uređuje ovu vrstu datoteke
+bar.noedit.write = biblioteka dokumenata ne dopušta vam promjenu ove datoteke
+bar.noedit.readonly = biblioteka dokumenata navodi da je datoteka samo za čitanje
+bar.noedit.web = biblioteka dokumenata ne dopušta njezino uređivanje u pregledniku
+bar.noedit.locks = biblioteka dokumenata ne nudi zaključavanja za nju
+bar.noedit.update = biblioteka dokumenata ne prihvaća njezino spremanje
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = Ovu adresu otvara WOPI glavno računalo pomoću POST obrasca koji sadrži token za pristup.
+wopi.large.title = Zahtjev je prevelik
+wopi.large.text = Tijelo zahtjeva je preveliko.
+wopi.form.title = Nepodržani zahtjev
+wopi.form.text = Zahtjev mora biti POST HTML obrasca.
+wopi.src_bad = WOPISrc je pogrešno oblikovan ili je naveden dvaput.
+wopi.src_missing = Nedostaje WOPISrc.
+wopi.token_missing = Nedostaje token za pristup.
+wopi.ttl_bad = access_token_ttl je pogrešno oblikovan.
+wopi.expired.title = Pristup je istekao
+wopi.expired.text = Token za pristup je istekao. Ponovno učitajte stranicu u biblioteci dokumenata.
+wopi.src_invalid = WOPISrc nije valjana adresa.
+wopi.host.title = Glavno računalo nije dopušteno
+wopi.host.text = Ovaj poslužitelj ne pruža dokumente za ovo glavno računalo.
+wopi.denied.title = Pristup je odbijen
+wopi.denied.text = Biblioteka dokumenata odbila je pristup ovom dokumentu.
+wopi.gone.text = Dokument više ne postoji.
+wopi.unavailable.title = Biblioteka dokumenata nije dostupna
+wopi.unavailable.text = Nije moguće pristupiti biblioteci dokumenata.
+wopi.host_error.title = Pogreška biblioteke dokumenata
+wopi.host_status.text = Biblioteka dokumenata odgovorila je pogreškom (HTTP {1}).
+wopi.host_answer.text = Biblioteka dokumenata poslala je odgovor koji ovaj poslužitelj ne može upotrijebiti.
+wopi.type.title = Nepodržana vrsta datoteke
+wopi.type.text = Ova se vrsta datoteke ne može prikazati.
+wopi.restricted.title = Ograničeni dokument
+wopi.restricted.text = Biblioteka dokumenata ne dopušta ispis, kopiranje ni preuzimanje ovog dokumenta; ovaj preglednik to ne može osigurati.
+wopi.too_big.title = Dokument je prevelik
+wopi.too_big.text = Dokument je veći nego što ovaj poslužitelj prihvaća.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote nije omogućen
+onenote.off.text = Ovaj poslužitelj ne prikazuje bilježnice programa OneNote (EnableOneNote je 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Dokumenti sustava Office u web-pregledniku
+start.off.lead = Ovaj poslužitelj prikazuje dokumente programa Word, Excel i PowerPoint za SharePoint Server, Exchange Server i Skype za tvrtke Server.
+start.off.note = Otvaranje dokumenata prema adresi isključeno je na ovom poslužitelju.
+start.heading = Otvaranje dokumenata u web-pregledniku
+start.lead = Stvorite vezu koja prikazuje dokument programa Word, Excel ili PowerPoint u bilo kojem web-pregledniku. Za čitanje nije potrebno ništa instalirati.
+start.address.label = Adresa dokumenta (http, https ili \\poslužitelj\zajednički_resurs\datoteka)
+start.create = Stvori vezu
+start.result.link.heading = Otvaranje dokumenta u pregledniku
+start.result.link.label = Veza
+start.result.test = Testiraj ovu vezu
+start.result.code.heading = Ugrađivanje dokumenta u web-stranicu
+start.result.code.label = Kôd za ugrađivanje
+start.copy = Kopiraj u međuspremnik
+start.manual.heading = Samostalno pisanje veza
+start.manual.intro.html = Stavite adresu dokumenta, kodiranu za URL, u parametar <code>src</code>. Za dokument na adresi <code>{1}</code>:
+start.types.heading = Vrste datoteka
+start.note = Dokument mora biti čitljiv bez prijave, s mjesta koje je dopustio administrator ovog poslužitelja.
+start.footer.rendered = dokumenti se iscrtavaju pomoću sustava LibreOffice
+start.footer.discovery = WOPI otkrivanje
+js.copied = Kopirano
+viewer.off = Otvaranje dokumenata prema adresi isključeno je na ovom poslužitelju.
+viewer.scheme = Ovaj poslužitelj otvara dokumente samo s https adresa.
+viewer.host = Ovaj poslužitelj ne otvara dokumente s ovog mjesta.
+viewer.type = Ova se vrsta datoteke ne može prikazati. Datoteke programa Word, Excel, PowerPoint te OpenDocument i PDF datoteke mogu.
+viewer.syntax = Ovo nije upotrebljiva adresa. Unesite http ili https adresu dokumenta ili put do zajedničkog resursa, primjerice \\poslužitelj\zajednički_resurs\mapa\izvješće.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = Ovo je ugrađeni dokument koji prikazuje {1}.
+viewer.unavailable.title = Nije dostupno
+viewer.src_bad = Adresa (src) je pogrešno oblikovana ili je navedena dvaput.
+viewer.src_missing = Nedostaje adresa dokumenta (src).
+viewer.location.title = Mjesto nije dopušteno
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = Dokument nije moguće učitati iz biblioteke dokumenata.
+doc.fetch.notfound = Dokument nije pronađen na svojoj adresi.
+doc.fetch.denied = Ovaj poslužitelj ne smije čitati dokument. Dokumenti otvoreni prema adresi moraju biti čitljivi bez prijave.
+doc.fetch.toobig = Dokument je veći nego što ovaj poslužitelj prihvaća.
+doc.fetch.redirect = Adresa preusmjerava na drugo mjesto. Upotrijebite konačnu adresu dokumenta.
+doc.fetch.failed = Dokument nije moguće učitati s njegove adrese.
+one.prepare = Bilježnicu nije moguće pripremiti.
+one.list = Biblioteka dokumenata nije mogla navesti sekcije bilježnice.
+one.none = Ova bilježnica nema sekcija koje se mogu prikazati.
+one.failed = Nijednu sekciju ove bilježnice nije moguće prikazati.
+one.section_bad = Ovu sekciju nije moguće prikazati.
+one.sections_more = Neprikazane sekcije: {1} (bilježnica prikazuje najviše 64).
+one.untitled = Stranica bez naslova
+one.ink = Ova stranica sadrži rukopis, koji se ovdje ne prikazuje.
+one.empty = Ova sekcija nema stranica.
+one.more = Neprikazane stranice: {1} (sekcija prikazuje najviše 2000).
+doc.prepare = Dokument nije moguće pripremiti.
+doc.notpdf = Datoteka nije PDF dokument.
+doc.magic = Sadržaj datoteke ne odgovara njezinoj vrsti.
+doc.timeout = Priprema dokumenta trajala je predugo.
+doc.failed = Dokument nije moguće prikazati. Možda je oštećen ili zaštićen lozinkom.
+doc.ended.title = Sesija je završila
+doc.ended.text = Ovaj je prikaz istekao. Ponovno učitajte stranicu u biblioteci dokumenata.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = Nespremljene promjene
+js.saved_all = Sve su promjene spremljene
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = prije {1} s
+js.ago_minutes = prije {1} min
+js.read_expired = Ovaj je prikaz istekao. Ponovno učitajte stranicu u biblioteci dokumenata da biste pročitali dokument.
+js.session_ended = Ova je sesija uređivanja završila: istekla je ili je zatvorena.
+js.maybe_unsaved = Posljednje promjene možda nisu spremljene.
+js.close_reopen = Zatvorite ovaj prozor i ponovno otvorite dokument da biste nastavili.
+js.stopped_host = Uređivanje je zaustavljeno: netko drugi promijenio je ili zaključao dokument u njegovoj biblioteci.
+js.stopped_failed = Uređivanje je zaustavljeno jer uređivač dokumenata na poslužitelju nije uspio.
+js.lost_all = Promjene napravljene od otvaranja dokumenta nisu spremljene.
+js.lost_since = Promjene napravljene nakon posljednjeg spremanja ({1}) izgubljene su.
+js.saved = Spremljeno
+js.not_saved = Nije spremljeno
+js.not_saved_why = Nije spremljeno: {1}
+js.unsaved_write = dokument nije moguće zapisati u njegovu formatu
+js.unsaved_conflict = netko drugi zaključao je dokument u njegovoj biblioteci
+js.unsaved_size = dokument je prevelik za svoju biblioteku
+js.unsaved_denied = biblioteka više ne prihvaća vaše promjene - vaša je prijava možda istekla
+js.unsaved_host = biblioteka dokumenata nije odgovorila
+js.saving = Spremanje…
+js.paste_cut = Tekst je bio predug: zalijepljen je njegov početak
+js.press_cut = Pritisnite {1} za izrezivanje
+js.press_cut_again = Ponovno pritisnite {1} za izrezivanje
+js.press_copy = Pritisnite {1} za kopiranje
+js.press_copy_again = Ponovno pritisnite {1} za kopiranje
+js.press_paste = Pritisnite {1} za lijepljenje
+js.no_highlight = Bez isticanja
+js.no_fill = Bez ispune
+js.automatic = Automatski
+js.color = Boja {1}
+js.fx_too_long = Sadržaj je predug za traku formule
+js.fx_cell_only = Ovaj se sadržaj može promijeniti samo u ćeliji
+js.name_box = Unesite ćeliju, primjerice B7, ili raspon, primjerice A1:C4
+js.merge_content = Ćelije se spajaju samo kada nijedna ćelija osim prve nema sadržaj
+js.sheet_not_added = List nije moguće dodati - je li radna knjiga zaštićena?
+js.sheet_name = Naziv lista
+js.sheet_name_rule = Naziv lista ima od 1 do 31 znaka, nijedan od [ ] : * ? / \, i nema apostrofa na početku ni na kraju
+js.sheet_delete_ask = Izbrisati list „{1}” i sve što je na njemu? Poništi ga vraća.
+js.delete = Izbriši
+js.cancel = Odustani
+js.sheet_insert = Umetni list
+js.rename = Preimenuj
+js.page_of = Stranica {1} od {2}
+js.open_locked = Dokument uređuje netko drugi u drugoj aplikaciji. Ovdje će se moći uređivati kada ga ta osoba zatvori.
+js.open_here = Dokument se već uređuje u pregledniku, otvoren s drugog mjesta: putem druge adrese njegove biblioteke ili na drugom poslužitelju. Otvorite ga na isti način kao i ostali da biste zajedno radili na njemu.
+js.open_refused = Biblioteka dokumenata nije dopustila zaključavanje dokumenta radi uređivanja.
+js.open_full = Na poslužitelju je trenutačno otvoreno previše dokumenata za uređivanje. Pokušajte ponovno kasnije.
+js.open_farm = Dokument je otvoren za uređivanje na drugom poslužitelju farme.
+js.open_sheets = Ova radna knjiga ima više listova nego što se može uređivati u pregledniku (256). Zatvorite ovaj prozor da biste je pogledali ili je uredite u programu Excel.
+js.open_kind = Datoteka nije ono što njezin naziv kaže i ne može se uređivati u pregledniku.
+js.open_draw = Ovaj poslužitelj trenutačno ne može prikazivati radne knjige u uređivaču preglednika. Zatvorite ovaj prozor da biste pogledali radnu knjigu. Zapisnik poslužitelja administratoru navodi razlog.
+js.open_failed = Dokument nije moguće otvoriti za uređivanje.
+js.show_ended = Prezentacija se ovdje više ne prikazuje: ovaj je prikaz istekao ili je zatvoren. Ponovno je otvorite iz sastanka.
+js.show_expired = Ovaj je prikaz istekao. Ponovno učitajte stranicu u biblioteci dokumenata da biste vidjeli prezentaciju.
+js.following = Praćenje izlagača
+js.presentation = Prezentacija
+js.slide_n = Slajd {1}
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = Naredbe
+ed.save_ctrl_s = Spremi (Ctrl+S)
+ed.undo = Poništi
+ed.undo_ctrl_z = Poništi (Ctrl+Z)
+ed.redo_ctrl_y = Ponovi (Ctrl+Y)
+ed.redo = Ponovi
+ed.clipboard = Međuspremnik
+ed.paste_ctrl_v = Zalijepi (Ctrl+V)
+ed.paste = Zalijepi
+ed.cut_ctrl_x = Izreži (Ctrl+X)
+ed.cut = Izreži
+ed.copy_ctrl_c = Kopiraj (Ctrl+C)
+ed.copy = Kopiraj
+ed.font = Font
+ed.font_size = Veličina fonta
+ed.bold_ctrl_b = Podebljano (Ctrl+B)
+ed.bold = Podebljano
+ed.italic_ctrl_i = Kurziv (Ctrl+I)
+ed.italic = Kurziv
+ed.underline_ctrl_u = Podcrtano (Ctrl+U)
+ed.underline = Podcrtano
+ed.strikethrough = Precrtano
+ed.subscript = Indeks
+ed.superscript = Eksponent
+ed.font_color = Boja fonta
+ed.more_font_colors = Više boja fonta
+ed.highlight = Isticanje
+ed.more_highlight_colors = Više boja isticanja
+ed.clear_formatting = Očisti oblikovanje
+ed.paragraph = Odlomak
+ed.bullets = Grafičke oznake
+ed.numbering = Numeriranje
+ed.decrease_indent = Smanji uvlaku
+ed.increase_indent = Povećaj uvlaku
+ed.align_left = Poravnaj lijevo
+ed.center = Centriraj
+ed.align_right = Poravnaj desno
+ed.justify = Obostrano poravnaj
+ed.styles = Stilovi
+ed.paragraph_style = Stil odlomka
+ed.show_all_commands = Prikaži sve naredbe
+ed.zoom = Zumiranje
+ed.zoom_out = Smanji
+ed.zoom_in = Povećaj
+ed.zoom_100_doc = Prikaži dokument na 100 %
+ed.page_width_tip = Prilagodi širinu stranice prozoru
+ed.document_text = Tekst dokumenta
+ed.zoom_toggle_tip = Prebaci između širine prozora i 100 %
+ed.file = Datoteka
+ed.home = Polazno
+ed.view = Prikaz
+ed.save = Spremi
+ed.page_width = Širina stranice
+ed.opening_the_document = Otvaranje dokumenta…
+ed.fill_color = Boja ispune
+ed.more_fill_colors = Više boja ispune
+ed.alignment = Poravnanje
+ed.top_align = Poravnaj vrh
+ed.middle_align = Poravnaj sredinu
+ed.bottom_align = Poravnaj dno
+ed.wrap_text = Prelamanje teksta
+ed.merge_and_center = Spoji i centriraj
+ed.number = Broj
+ed.general_number_format = Oblik broja Općenito
+ed.currency = Valuta
+ed.percentage = Postotak
+ed.date = Datum
+ed.increase_decimals = Povećaj decimalna mjesta
+ed.decrease_decimals = Smanji decimalna mjesta
+ed.cells = Ćelije
+ed.insert_rows_above = Umetni retke iznad
+ed.insert_columns_to_the_left = Umetni stupce lijevo
+ed.delete_rows = Izbriši retke
+ed.delete_columns = Izbriši stupce
+ed.editing = Uređivanje
+ed.autosum = Automatski zbroj
+ed.sort_a_to_z = Sortiraj od A do Ž
+ed.sort_z_to_a = Sortiraj od Ž do A
+ed.zoom_100_sheet = Prikaži list na 100 %
+ed.name_box = Okvir naziva: ćelija ili ćelija na koju se prelazi
+ed.name_box_tip = Ćelija - unesite jednu, primjerice B7, i pritisnite Enter da biste prešli onamo
+ed.formula_bar = Traka formule: sadržaj ćelije
+ed.formula_bar_tip = Sadržaj ćelije - promijenite ga i pritisnite Enter
+ed.select_all_cells = Odaberi sve ćelije
+ed.cell_content = Sadržaj ćelije
+ed.sheets = Listovi
+ed.new_sheet = Novi list
+ed.opening_the_workbook = Otvaranje radne knjige…
+ed.print_doc_tip = Otvori dokument kao PDF datoteku radi ispisa ili spremanja (Ctrl+P)
+ed.copy_text_tip = Kopiraj odabrani tekst (Ctrl+C)
+ed.select_all_text_tip = Odaberi sav tekst (Ctrl+A)
+ed.print = Ispis
+ed.document = Dokument
+ed.select_all = Odaberi sve
+ed.print_book_tip = Otvori radnu knjigu kao PDF datoteku radi ispisa ili spremanja (Ctrl+P)
+ed.copy_cells_tip = Kopiraj odabrane ćelije (Ctrl+C)
+ed.select_all_cells_tip = Odaberi sve ćelije (Ctrl+A)
+ed.cell_content_read = Sadržaj ćelije
+ed.sheet = List
+ed.slides = Slajdovi
+ed.slide = Slajd
+ed.previous_slide_tip = Prethodni slajd (strelica lijevo, Page Up)
+ed.previous_slide = Prethodni slajd
+ed.next_slide_tip = Sljedeći slajd (strelica desno, Page Down, razmaknica)
+ed.next_slide = Sljedeći slajd
+ed.slide_show_tip = Prikaži slajdove preko cijelog zaslona, od ovog (Shift+F5). Esc završava dijaprojekciju.
+ed.opening_the_presentation = Otvaranje prezentacije…
+ed.slide_show = Dijaprojekcija

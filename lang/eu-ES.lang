@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Basque (Spain) - euskara (Espainia)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = Eskaera okerra
+page.not_found.title = Ez da aurkitu
+page.method.title = Metodoa ez dago baimenduta
+page.method.text = Metodo hau ez da onartzen.
+page.busy.title = Zerbitzaria lanpetuta dago
+page.busy.text = Dokumentu gehiegi daude irekita. Saiatu berriro geroago.
+page.nothing.text = Ez dago ezer helbide honetan.
+page.ref.html = Administratzailearentzako erreferentzia: <code>{1}</code>
+page.wait.title = Une bat
+page.wait.text = Zerbitzaria beste dokumentu batzuk prestatzen ari da une honetan. Orri hau bera saiatuko da berriro segundo batzuk barru.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = Irakurtzeko soilik: {1}
+bar.edit = Editatu arakatzailean
+bar.edit.tip = Ireki dokumentu hau editatzeko
+bar.close = Itxi
+bar.print = Inprimatu
+bar.print.tip = Ireki dokumentua PDF fitxategi gisa, inprimatzeko edo gordetzeko
+bar.save = Gorde
+bar.save.tip = Gorde (Ctrl+S)
+bar.preparing = Dokumentua prestatzen…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = editatzea ez dago gaituta zerbitzari honetan
+bar.noedit.type = zerbitzari honek ez du editatzen fitxategi mota hau
+bar.noedit.write = dokumentu-liburutegiak ez dizu uzten fitxategi hau aldatzen
+bar.noedit.readonly = dokumentu-liburutegiaren arabera, fitxategia irakurtzeko soilik da
+bar.noedit.web = dokumentu-liburutegiak ez du uzten arakatzailean editatzen
+bar.noedit.locks = dokumentu-liburutegiak ez du blokeorik eskaintzen harentzat
+bar.noedit.update = dokumentu-liburutegiak ez du onartzen gordetzea
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = Helbide hau WOPI ostalari batek irekitzen du, sarbide-tokena duen inprimaki-POST baten bidez.
+wopi.large.title = Eskaera handiegia
+wopi.large.text = Eskaeraren gorputza handiegia da.
+wopi.form.title = Eskaera ez da onartzen
+wopi.form.text = Eskaerak HTML inprimaki-POST bat izan behar du.
+wopi.src_bad = WOPISrc formatu okerrekoa da edo bitan eman da.
+wopi.src_missing = WOPISrc falta da.
+wopi.token_missing = Sarbide-tokena falta da.
+wopi.ttl_bad = access_token_ttl formatu okerrekoa da.
+wopi.expired.title = Sarbidea iraungi da
+wopi.expired.text = Sarbide-tokena iraungi da. Kargatu berriro orria zure dokumentu-liburutegian.
+wopi.src_invalid = WOPISrc ez da baliozko helbide bat.
+wopi.host.title = Ostalaria ez dago baimenduta
+wopi.host.text = Zerbitzari honek ez du dokumenturik ematen ostalari honentzat.
+wopi.denied.title = Sarbidea ukatu da
+wopi.denied.text = Dokumentu-liburutegiak dokumentu honetarako sarbidea ukatu du.
+wopi.gone.text = Dokumentua ez da existitzen jada.
+wopi.unavailable.title = Dokumentu-liburutegia ez dago erabilgarri
+wopi.unavailable.text = Ezin izan da dokumentu-liburutegira iritsi.
+wopi.host_error.title = Dokumentu-liburutegiaren errorea
+wopi.host_status.text = Dokumentu-liburutegiak errore batekin erantzun du (HTTP {1}).
+wopi.host_answer.text = Dokumentu-liburutegiak zerbitzari honek erabili ezin duen erantzun bat bidali du.
+wopi.type.title = Fitxategi mota ez da onartzen
+wopi.type.text = Fitxategi mota hau ezin da bistaratu.
+wopi.restricted.title = Dokumentu mugatua
+wopi.restricted.text = Dokumentu-liburutegiak ez du uzten dokumentu hau inprimatzen, kopiatzen edo deskargatzen; ikustaile honek ezin du hori bermatu.
+wopi.too_big.title = Dokumentua handiegia da
+wopi.too_big.text = Dokumentua zerbitzari honek onartzen duena baino handiagoa da.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote ez dago gaituta
+onenote.off.text = Zerbitzari honek ez ditu OneNote koadernoak erakusten (EnableOneNote 0 da).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Office dokumentuak web arakatzailean
+start.off.lead = Zerbitzari honek Word, Excel eta PowerPoint dokumentuak erakusten ditu SharePoint Server, Exchange Server eta Skype Enpresentzat Server-entzat.
+start.off.note = Dokumentuak beren helbidearen bidez irekitzea desaktibatuta dago zerbitzari honetan.
+start.heading = Ireki dokumentuak web arakatzaile batean
+start.lead = Sortu Word, Excel edo PowerPoint dokumentu bat edozein web arakatzailetan erakusten duen esteka bat. Ez da ezer instalatu behar irakurtzeko.
+start.address.label = Dokumentuaren helbidea (http, https edo \\zerbitzaria\partekatzea\fitxategia)
+start.create = Sortu esteka
+start.result.link.heading = Ireki dokumentua arakatzaile batean
+start.result.link.label = Esteka
+start.result.test = Probatu esteka hau
+start.result.code.heading = Txertatu dokumentua web orri batean
+start.result.code.label = Txertatzeko kodea
+start.copy = Kopiatu arbelean
+start.manual.heading = Estekak zuk zeuk idaztea
+start.manual.intro.html = Jarri dokumentuaren helbidea, URL gisa kodetuta, <code>src</code> parametroan. <code>{1}</code> helbideko dokumentu baterako:
+start.types.heading = Fitxategi motak
+start.note = Dokumentuak saioa hasi gabe irakurtzeko modukoa izan behar du, zerbitzari honen administratzaileak baimendutako kokaleku batetik.
+start.footer.rendered = dokumentuak LibreOffice-rekin errendatzen dira
+start.footer.discovery = WOPI aurkikuntza
+js.copied = Kopiatu da
+viewer.off = Dokumentuak beren helbidearen bidez irekitzea desaktibatuta dago zerbitzari honetan.
+viewer.scheme = Zerbitzari honek https helbideetatik soilik irekitzen ditu dokumentuak.
+viewer.host = Zerbitzari honek ez ditu dokumentuak irekitzen kokaleku honetatik.
+viewer.type = Fitxategi mota hau ezin da bistaratu. Word, Excel, PowerPoint, OpenDocument eta PDF fitxategiak bai.
+viewer.syntax = Hau ez da helbide erabilgarria. Idatzi dokumentu baten http edo https helbidea, edo fitxategi-partekatze baten bidea, adibidez \\zerbitzaria\partekatzea\karpeta\txostena.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = Hau txertatutako dokumentu bat da, {1} zerbitzariak erakutsia.
+viewer.unavailable.title = Ez dago erabilgarri
+viewer.src_bad = Helbidea (src) formatu okerrekoa da edo bitan eman da.
+viewer.src_missing = Dokumentuaren helbidea (src) falta da.
+viewer.location.title = Kokalekua ez dago baimenduta
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = Ezin izan da dokumentua kargatu dokumentu-liburutegitik.
+doc.fetch.notfound = Ez da aurkitu dokumentua bere helbidean.
+doc.fetch.denied = Zerbitzari honek ez du baimenik dokumentua irakurtzeko. Helbidearen bidez irekitako dokumentuek saioa hasi gabe irakurtzeko modukoak izan behar dute.
+doc.fetch.toobig = Dokumentua zerbitzari honek onartzen duena baino handiagoa da.
+doc.fetch.redirect = Helbideak beste kokaleku batera birbideratzen du. Erabili dokumentuaren azken helbidea.
+doc.fetch.failed = Ezin izan da dokumentua kargatu bere helbidetik.
+one.prepare = Ezin izan da koadernoa prestatu.
+one.list = Dokumentu-liburutegiak ezin izan ditu koadernoaren atalak zerrendatu.
+one.none = Koaderno honek ez du erakuts daitekeen atalik.
+one.failed = Ezin izan da koaderno honen atalik erakutsi.
+one.section_bad = Ezin izan da atal hau erakutsi.
+one.sections_more = Erakutsi gabeko atalak: {1} (koaderno batek gehienez 64 erakusten ditu).
+one.untitled = Izenik gabeko orria
+one.ink = Orri honek tinta du, eta ez da hemen erakusten.
+one.empty = Atal honek ez du orririk.
+one.more = Erakutsi gabeko orriak: {1} (atal batek gehienez 2000 erakusten ditu).
+doc.prepare = Ezin izan da dokumentua prestatu.
+doc.notpdf = Fitxategia ez da PDF dokumentu bat.
+doc.magic = Fitxategiaren edukia ez dator bat bere motarekin.
+doc.timeout = Dokumentua prestatzeak gehiegi iraun du.
+doc.failed = Ezin izan da dokumentua bistaratu. Hondatuta edo pasahitz bidez babestuta egon daiteke.
+doc.ended.title = Saioa amaitu da
+doc.ended.text = Ikuspegi hau iraungi da. Kargatu berriro orria zure dokumentu-liburutegian.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = Gorde gabeko aldaketak
+js.saved_all = Aldaketa guztiak gorde dira
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = duela {1} s
+js.ago_minutes = duela {1} min
+js.read_expired = Ikuspegi hau iraungi da. Kargatu berriro orria zure dokumentu-liburutegian dokumentua irakurtzeko.
+js.session_ended = Edizio-saio hau amaitu da: iraungi egin da edo itxi egin dute.
+js.maybe_unsaved = Baliteke azken aldaketak gorde ez izana.
+js.close_reopen = Itxi leiho hau eta ireki berriro dokumentua jarraitzeko.
+js.stopped_host = Editatzea gelditu da: beste norbaitek aldatu edo blokeatu du dokumentua bere liburutegian.
+js.stopped_failed = Editatzea gelditu da, zerbitzariko dokumentu-editoreak huts egin duelako.
+js.lost_all = Dokumentua ireki zenetik egindako aldaketak ez dira gorde.
+js.lost_since = Azken gordetzearen ({1}) ondoren egindako aldaketak galdu dira.
+js.saved = Gordeta
+js.not_saved = Gorde gabe
+js.not_saved_why = Gorde gabe: {1}
+js.unsaved_write = ezin izan da dokumentua bere formatuan idatzi
+js.unsaved_conflict = beste norbaitek blokeatu du dokumentua bere liburutegian
+js.unsaved_size = dokumentua handiegia da bere liburutegirako
+js.unsaved_denied = liburutegiak ez ditu zure aldaketak onartzen jada - baliteke zure saioa iraungita egotea
+js.unsaved_host = dokumentu-liburutegiak ez du erantzun
+js.saving = Gordetzen…
+js.paste_cut = Testua luzeegia zen: hasiera itsatsi da
+js.press_cut = Sakatu {1} ebakitzeko
+js.press_cut_again = Sakatu berriro {1} ebakitzeko
+js.press_copy = Sakatu {1} kopiatzeko
+js.press_copy_again = Sakatu berriro {1} kopiatzeko
+js.press_paste = Sakatu {1} itsasteko
+js.no_highlight = Nabarmendu gabe
+js.no_fill = Betegarririk gabe
+js.automatic = Automatikoa
+js.color = {1} kolorea
+js.fx_too_long = Edukia luzeegia da formula-barrarako
+js.fx_cell_only = Eduki hau gelaxkan soilik alda daiteke
+js.name_box = Idatzi gelaxka bat (adibidez, B7) edo barruti bat (adibidez, A1:C4)
+js.merge_content = Gelaxkak konbinatzen dira lehena ez beste gelaxkek edukirik ez dutenean soilik
+js.sheet_not_added = Ezin izan da orririk gehitu - babestuta dago liburua?
+js.sheet_name = Orriaren izena
+js.sheet_name_rule = Orri baten izenak 1 eta 31 karaktere artean ditu, [ ] : * ? / \ karaktereetako bat ere ez, eta ez du apostroferik hasieran edo amaieran
+js.sheet_delete_ask = "{1}" orria eta bertan dagoen guztia ezabatu nahi duzu? Desegin aukerak berreskuratzen du.
+js.delete = Ezabatu
+js.cancel = Utzi
+js.sheet_insert = Txertatu orri bat
+js.rename = Aldatu izena
+js.page_of = {1}/{2} orria
+js.open_locked = Beste norbait dokumentua editatzen ari da beste aplikazio batean. Hemen editatu ahal izango da hark ixten duenean.
+js.open_here = Dokumentua arakatzailean editatzen ari dira jada, beste leku batetik irekita: bere liburutegiaren beste helbide baten bidez edo beste zerbitzari batean. Ireki besteek egin duten moduan, elkarrekin lan egiteko.
+js.open_refused = Dokumentu-liburutegiak ez du utzi dokumentua editatzeko blokeatzen.
+js.open_full = Une honetan dokumentu gehiegi daude editatzeko irekita zerbitzarian. Saiatu berriro geroago.
+js.open_farm = Dokumentua editatzeko irekita dago ferma bereko beste zerbitzari batean.
+js.open_sheets = Liburu honek arakatzailean edita daitezkeenak baino orri gehiago ditu (256). Itxi leiho hau ikusteko, edo editatu Excel-en.
+js.open_kind = Fitxategia ez da bere izenak dioena, eta ezin da arakatzailean editatu.
+js.open_draw = Une honetan, zerbitzari honek ezin ditu liburuak erakutsi arakatzaileko editorean. Itxi leiho hau liburua ikusteko. Zerbitzariaren egunkariak administratzaileari arrazoia esaten dio.
+js.open_failed = Ezin izan da dokumentua ireki editatzeko.
+js.show_ended = Aurkezpena ez da hemen erakusten jada: ikuspegi hau iraungi egin da edo itxi egin dute. Ireki berriro bileratik.
+js.show_expired = Ikuspegi hau iraungi da. Kargatu berriro orria zure dokumentu-liburutegian aurkezpena ikusteko.
+js.following = Aurkezleari jarraitzen
+js.presentation = Aurkezpena
+js.slide_n = {1}. diapositiba
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = Komandoak
+ed.save_ctrl_s = Gorde (Ctrl+S)
+ed.undo = Desegin
+ed.undo_ctrl_z = Desegin (Ctrl+Z)
+ed.redo_ctrl_y = Berregin (Ctrl+Y)
+ed.redo = Berregin
+ed.clipboard = Arbela
+ed.paste_ctrl_v = Itsatsi (Ctrl+V)
+ed.paste = Itsatsi
+ed.cut_ctrl_x = Ebaki (Ctrl+X)
+ed.cut = Ebaki
+ed.copy_ctrl_c = Kopiatu (Ctrl+C)
+ed.copy = Kopiatu
+ed.font = Letra-tipoa
+ed.font_size = Letra-tamaina
+ed.bold_ctrl_b = Lodia (Ctrl+B)
+ed.bold = Lodia
+ed.italic_ctrl_i = Etzana (Ctrl+I)
+ed.italic = Etzana
+ed.underline_ctrl_u = Azpimarratua (Ctrl+U)
+ed.underline = Azpimarratua
+ed.strikethrough = Marratua
+ed.subscript = Azpiindizea
+ed.superscript = Goi-indizea
+ed.font_color = Letra-kolorea
+ed.more_font_colors = Letra-kolore gehiago
+ed.highlight = Nabarmendu
+ed.more_highlight_colors = Nabarmentzeko kolore gehiago
+ed.clear_formatting = Garbitu formatua
+ed.paragraph = Paragrafoa
+ed.bullets = Buletak
+ed.numbering = Zenbakitzea
+ed.decrease_indent = Txikitu koska
+ed.increase_indent = Handitu koska
+ed.align_left = Lerrokatu ezkerrean
+ed.center = Erdiratu
+ed.align_right = Lerrokatu eskuinean
+ed.justify = Justifikatu
+ed.styles = Estiloak
+ed.paragraph_style = Paragrafo-estiloa
+ed.show_all_commands = Erakutsi komando guztiak
+ed.zoom = Zooma
+ed.zoom_out = Txikiagotu
+ed.zoom_in = Handiagotu
+ed.zoom_100_doc = Erakutsi dokumentua % 100ean
+ed.page_width_tip = Doitu orriaren zabalera leihora
+ed.document_text = Dokumentuaren testua
+ed.zoom_toggle_tip = Txandakatu leihoaren zabaleraren eta % 100aren artean
+ed.file = Fitxategia
+ed.home = Hasiera
+ed.view = Ikusi
+ed.save = Gorde
+ed.page_width = Orri-zabalera
+ed.opening_the_document = Dokumentua irekitzen…
+ed.fill_color = Betegarri-kolorea
+ed.more_fill_colors = Betegarri-kolore gehiago
+ed.alignment = Lerrokatzea
+ed.top_align = Lerrokatu goian
+ed.middle_align = Lerrokatu erdian
+ed.bottom_align = Lerrokatu behean
+ed.wrap_text = Doitu testua
+ed.merge_and_center = Konbinatu eta zentratu
+ed.number = Zenbakia
+ed.general_number_format = Zenbaki-formatu orokorra
+ed.currency = Moneta
+ed.percentage = Ehunekoa
+ed.date = Data
+ed.increase_decimals = Gehitu hamartarrak
+ed.decrease_decimals = Kendu hamartarrak
+ed.cells = Gelaxkak
+ed.insert_rows_above = Txertatu errenkadak gainean
+ed.insert_columns_to_the_left = Txertatu zutabeak ezkerrean
+ed.delete_rows = Ezabatu errenkadak
+ed.delete_columns = Ezabatu zutabeak
+ed.editing = Edizioa
+ed.autosum = Batuketa automatikoa
+ed.sort_a_to_z = Ordenatu A-tik Z-ra
+ed.sort_z_to_a = Ordenatu Z-tik A-ra
+ed.zoom_100_sheet = Erakutsi orria % 100ean
+ed.name_box = Izen-koadroa: gelaxka, edo joan beharreko gelaxka bat
+ed.name_box_tip = Gelaxka - idatzi bat (adibidez, B7) eta sakatu Sartu hara joateko
+ed.formula_bar = Formula-barra: gelaxkaren edukia
+ed.formula_bar_tip = Gelaxkaren edukia - aldatu eta sakatu Sartu
+ed.select_all_cells = Hautatu gelaxka guztiak
+ed.cell_content = Gelaxkaren edukia
+ed.sheets = Orriak
+ed.new_sheet = Orri berria
+ed.opening_the_workbook = Liburua irekitzen…
+ed.print_doc_tip = Ireki dokumentua PDF fitxategi gisa, inprimatzeko edo gordetzeko (Ctrl+P)
+ed.copy_text_tip = Kopiatu hautatutako testua (Ctrl+C)
+ed.select_all_text_tip = Hautatu testu osoa (Ctrl+A)
+ed.print = Inprimatu
+ed.document = Dokumentua
+ed.select_all = Hautatu guztia
+ed.print_book_tip = Ireki liburua PDF fitxategi gisa, inprimatzeko edo gordetzeko (Ctrl+P)
+ed.copy_cells_tip = Kopiatu hautatutako gelaxkak (Ctrl+C)
+ed.select_all_cells_tip = Hautatu gelaxka guztiak (Ctrl+A)
+ed.cell_content_read = Gelaxkaren edukia
+ed.sheet = Orria
+ed.slides = Diapositibak
+ed.slide = Diapositiba
+ed.previous_slide_tip = Aurreko diapositiba (ezkerreko gezia, Page Up)
+ed.previous_slide = Aurreko diapositiba
+ed.next_slide_tip = Hurrengo diapositiba (eskuineko gezia, Page Down, zuriunea)
+ed.next_slide = Hurrengo diapositiba
+ed.slide_show_tip = Erakutsi diapositibak pantaila osoan, honetatik aurrera (Shift+F5). Esc teklak aurkezpena amaitzen du.
+ed.opening_the_presentation = Aurkezpena irekitzen…
+ed.slide_show = Aurkezpena

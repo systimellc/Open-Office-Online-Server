@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Ukrainian (Ukraine) - українська (Україна)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = Неправильний запит
+page.not_found.title = Не знайдено
+page.method.title = Метод не дозволено
+page.method.text = Цей метод не підтримується.
+page.busy.title = Сервер зайнятий
+page.busy.text = Відкрито забагато документів. Повторіть спробу пізніше.
+page.nothing.text = За цією адресою нічого немає.
+page.ref.html = Посилання для адміністратора: <code>{1}</code>
+page.wait.title = Хвилинку
+page.wait.text = Зараз сервер готує інші документи. Ця сторінка сама повторить спробу за кілька секунд.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = Лише для читання: {1}
+bar.edit = Редагувати в браузері
+bar.edit.tip = Відкрити цей документ для редагування
+bar.close = Закрити
+bar.print = Друк
+bar.print.tip = Відкрити документ як PDF-файл, щоб надрукувати або зберегти його
+bar.save = Зберегти
+bar.save.tip = Зберегти (Ctrl+S)
+bar.preparing = Підготовка документа…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = редагування на цьому сервері не ввімкнуто
+bar.noedit.type = цей сервер не редагує файли цього типу
+bar.noedit.write = бібліотека документів не дозволяє вам змінювати цей файл
+bar.noedit.readonly = бібліотека документів повідомляє, що файл доступний лише для читання
+bar.noedit.web = бібліотека документів не дозволяє редагувати його в браузері
+bar.noedit.locks = бібліотека документів не пропонує для нього блокувань
+bar.noedit.update = бібліотека документів не приймає його збереження
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = Цю адресу відкриває вузол WOPI за допомогою POST-запиту форми, що містить маркер доступу.
+wopi.large.title = Завеликий запит
+wopi.large.text = Тіло запиту завелике.
+wopi.form.title = Непідтримуваний запит
+wopi.form.text = Запит має бути POST-запитом HTML-форми.
+wopi.src_bad = WOPISrc має неправильний формат або вказаний двічі.
+wopi.src_missing = Відсутній WOPISrc.
+wopi.token_missing = Відсутній маркер доступу.
+wopi.ttl_bad = access_token_ttl має неправильний формат.
+wopi.expired.title = Термін дії доступу минув
+wopi.expired.text = Термін дії маркера доступу минув. Перезавантажте сторінку в бібліотеці документів.
+wopi.src_invalid = WOPISrc не є припустимою адресою.
+wopi.host.title = Вузол не дозволено
+wopi.host.text = Цей сервер не надає документи для цього вузла.
+wopi.denied.title = Доступ заборонено
+wopi.denied.text = Бібліотека документів відмовила в доступі до цього документа.
+wopi.gone.text = Документ більше не існує.
+wopi.unavailable.title = Бібліотека документів недоступна
+wopi.unavailable.text = Не вдалося зв'язатися з бібліотекою документів.
+wopi.host_error.title = Помилка бібліотеки документів
+wopi.host_status.text = Бібліотека документів відповіла помилкою (HTTP {1}).
+wopi.host_answer.text = Бібліотека документів надіслала відповідь, яку цей сервер не може використати.
+wopi.type.title = Непідтримуваний тип файлу
+wopi.type.text = Не вдається відобразити файл цього типу.
+wopi.restricted.title = Документ з обмеженнями
+wopi.restricted.text = Бібліотека документів не дозволяє друкувати, копіювати або завантажувати цей документ; цей засіб перегляду не може цього забезпечити.
+wopi.too_big.title = Завеликий документ
+wopi.too_big.text = Документ більший, ніж приймає цей сервер.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote не ввімкнуто
+onenote.off.text = Цей сервер не відображає записники OneNote (EnableOneNote дорівнює 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Документи Office у веб-браузері
+start.off.lead = Цей сервер відображає документи Word, Excel і PowerPoint для SharePoint Server, Exchange Server і Skype для бізнесу Server.
+start.off.note = Відкриття документів за їхньою адресою на цьому сервері вимкнуто.
+start.heading = Відкриття документів у веб-браузері
+start.lead = Створіть посилання, яке відображає документ Word, Excel або PowerPoint у будь-якому веб-браузері. Для читання не потрібно нічого інсталювати.
+start.address.label = Адреса документа (http, https або \\сервер\спільна_папка\файл)
+start.create = Створити посилання
+start.result.link.heading = Відкриття документа в браузері
+start.result.link.label = Посилання
+start.result.test = Перевірити це посилання
+start.result.code.heading = Вбудовування документа у веб-сторінку
+start.result.code.label = Код для вбудовування
+start.copy = Копіювати в буфер обміну
+start.manual.heading = Самостійне створення посилань
+start.manual.intro.html = Укажіть адресу документа, закодовану для URL, у параметрі <code>src</code>. Для документа за адресою <code>{1}</code>:
+start.types.heading = Типи файлів
+start.note = Документ має бути доступним для читання без входу з розташування, дозволеного адміністратором цього сервера.
+start.footer.rendered = документи відображаються за допомогою LibreOffice
+start.footer.discovery = виявлення WOPI
+js.copied = Скопійовано
+viewer.off = Відкриття документів за їхньою адресою на цьому сервері вимкнуто.
+viewer.scheme = Цей сервер відкриває документи лише з адрес https.
+viewer.host = Цей сервер не відкриває документи з цього розташування.
+viewer.type = Не вдається відобразити файл цього типу. Файли Word, Excel, PowerPoint, OpenDocument і PDF відображаються.
+viewer.syntax = Це непридатна адреса. Введіть http- або https-адресу документа чи шлях до спільної папки, наприклад \\сервер\спільна_папка\папка\звіт.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = Це вбудований документ, який відображає {1}.
+viewer.unavailable.title = Недоступно
+viewer.src_bad = Адреса (src) має неправильний формат або вказана двічі.
+viewer.src_missing = Відсутня адреса документа (src).
+viewer.location.title = Розташування не дозволено
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = Не вдалося завантажити документ із бібліотеки документів.
+doc.fetch.notfound = Документ не знайдено за його адресою.
+doc.fetch.denied = Цьому серверу не дозволено читати документ. Документи, відкриті за адресою, мають бути доступними для читання без входу.
+doc.fetch.toobig = Документ більший, ніж приймає цей сервер.
+doc.fetch.redirect = Адреса переспрямовує в інше розташування. Використовуйте остаточну адресу документа.
+doc.fetch.failed = Не вдалося завантажити документ за його адресою.
+one.prepare = Не вдалося підготувати записник.
+one.list = Бібліотеці документів не вдалося отримати список розділів записника.
+one.none = У цьому записнику немає розділів, які можна відобразити.
+one.failed = Не вдалося відобразити жоден розділ цього записника.
+one.section_bad = Не вдалося відобразити цей розділ.
+one.sections_more = Не відображені розділи: {1} (записник відображає не більше 64).
+one.untitled = Сторінка без назви
+one.ink = На цій сторінці є рукописний ввід, який тут не відображається.
+one.empty = У цьому розділі немає сторінок.
+one.more = Не відображені сторінки: {1} (розділ відображає не більше 2000).
+doc.prepare = Не вдалося підготувати документ.
+doc.notpdf = Файл не є документом PDF.
+doc.magic = Вміст файлу не відповідає його типу.
+doc.timeout = Підготовка документа тривала надто довго.
+doc.failed = Не вдалося відобразити документ. Можливо, він пошкоджений або захищений паролем.
+doc.ended.title = Сеанс завершено
+doc.ended.text = Термін дії цього подання минув. Перезавантажте сторінку в бібліотеці документів.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = Незбережені зміни
+js.saved_all = Усі зміни збережено
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = {1} с тому
+js.ago_minutes = {1} хв тому
+js.read_expired = Термін дії цього подання минув. Перезавантажте сторінку в бібліотеці документів, щоб прочитати документ.
+js.session_ended = Цей сеанс редагування завершився: його термін дії минув або його закрито.
+js.maybe_unsaved = Останні зміни могли не зберегтися.
+js.close_reopen = Закрийте це вікно й знову відкрийте документ, щоб продовжити.
+js.stopped_host = Редагування зупинено: документ змінив або заблокував хтось інший у його бібліотеці.
+js.stopped_failed = Редагування зупинено, оскільки в редакторі документів на сервері стався збій.
+js.lost_all = Зміни, внесені з моменту відкриття документа, не збережено.
+js.lost_since = Зміни, внесені після останнього збереження ({1}), втрачено.
+js.saved = Збережено
+js.not_saved = Не збережено
+js.not_saved_why = Не збережено: {1}
+js.unsaved_write = не вдалося записати документ у його форматі
+js.unsaved_conflict = хтось інший заблокував документ у його бібліотеці
+js.unsaved_size = документ завеликий для своєї бібліотеки
+js.unsaved_denied = бібліотека більше не приймає ваші зміни - можливо, термін дії вашого входу минув
+js.unsaved_host = бібліотека документів не відповіла
+js.saving = Збереження…
+js.paste_cut = Текст був задовгим: вставлено його початок
+js.press_cut = Натисніть {1}, щоб вирізати
+js.press_cut_again = Натисніть {1} ще раз, щоб вирізати
+js.press_copy = Натисніть {1}, щоб скопіювати
+js.press_copy_again = Натисніть {1} ще раз, щоб скопіювати
+js.press_paste = Натисніть {1}, щоб вставити
+js.no_highlight = Без виділення
+js.no_fill = Без заливки
+js.automatic = Автоматично
+js.color = Колір {1}
+js.fx_too_long = Вміст задовгий для рядка формул
+js.fx_cell_only = Цей вміст можна змінити лише в клітинці
+js.name_box = Введіть клітинку, наприклад B7, або діапазон, наприклад A1:C4
+js.merge_content = Клітинки об'єднуються, лише якщо жодна клітинка, крім першої, не має вмісту
+js.sheet_not_added = Не вдалося додати аркуш - книгу захищено?
+js.sheet_name = Ім'я аркуша
+js.sheet_name_rule = Ім'я аркуша має від 1 до 31 символу, жодного з [ ] : * ? / \, і не має апострофа на початку чи в кінці
+js.sheet_delete_ask = Видалити аркуш «{1}» і все, що на ньому? Команда «Скасувати» поверне його.
+js.delete = Видалити
+js.cancel = Скасувати
+js.sheet_insert = Вставити аркуш
+js.rename = Перейменувати
+js.page_of = Сторінка {1} з {2}
+js.open_locked = Документ редагує інший користувач в іншій програмі. Його можна буде редагувати тут, коли цей користувач закриє його.
+js.open_here = Документ уже редагується в браузері, відкритий з іншого місця: через іншу адресу його бібліотеки або на іншому сервері. Відкрийте його так само, як інші, щоб працювати над ним разом.
+js.open_refused = Бібліотека документів не дозволила заблокувати документ для редагування.
+js.open_full = Зараз на сервері відкрито для редагування забагато документів. Повторіть спробу пізніше.
+js.open_farm = Документ відкрито для редагування на іншому сервері ферми.
+js.open_sheets = У цій книзі більше аркушів, ніж можна редагувати в браузері (256). Закрийте це вікно, щоб переглянути її, або редагуйте її в Excel.
+js.open_kind = Файл не є тим, що вказує його ім'я, і не може редагуватися в браузері.
+js.open_draw = Зараз цей сервер не може відображати книги в редакторі браузера. Закрийте це вікно, щоб переглянути книгу. Журнал сервера повідомляє адміністратору причину.
+js.open_failed = Не вдалося відкрити документ для редагування.
+js.show_ended = Презентація тут більше не відображається: термін дії цього подання минув або його закрито. Відкрийте її знову з наради.
+js.show_expired = Термін дії цього подання минув. Перезавантажте сторінку в бібліотеці документів, щоб побачити презентацію.
+js.following = Стеження за доповідачем
+js.presentation = Презентація
+js.slide_n = Слайд {1}
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = Команди
+ed.save_ctrl_s = Зберегти (Ctrl+S)
+ed.undo = Скасувати
+ed.undo_ctrl_z = Скасувати (Ctrl+Z)
+ed.redo_ctrl_y = Повторити (Ctrl+Y)
+ed.redo = Повторити
+ed.clipboard = Буфер обміну
+ed.paste_ctrl_v = Вставити (Ctrl+V)
+ed.paste = Вставити
+ed.cut_ctrl_x = Вирізати (Ctrl+X)
+ed.cut = Вирізати
+ed.copy_ctrl_c = Копіювати (Ctrl+C)
+ed.copy = Копіювати
+ed.font = Шрифт
+ed.font_size = Розмір шрифту
+ed.bold_ctrl_b = Жирний (Ctrl+B)
+ed.bold = Жирний
+ed.italic_ctrl_i = Курсив (Ctrl+I)
+ed.italic = Курсив
+ed.underline_ctrl_u = Підкреслений (Ctrl+U)
+ed.underline = Підкреслений
+ed.strikethrough = Закреслений
+ed.subscript = Нижній індекс
+ed.superscript = Верхній індекс
+ed.font_color = Колір шрифту
+ed.more_font_colors = Інші кольори шрифту
+ed.highlight = Колір виділення тексту
+ed.more_highlight_colors = Інші кольори виділення
+ed.clear_formatting = Очистити форматування
+ed.paragraph = Абзац
+ed.bullets = Маркери
+ed.numbering = Нумерація
+ed.decrease_indent = Зменшити відступ
+ed.increase_indent = Збільшити відступ
+ed.align_left = Вирівняти за лівим краєм
+ed.center = Вирівняти по центру
+ed.align_right = Вирівняти за правим краєм
+ed.justify = Вирівняти за шириною
+ed.styles = Стилі
+ed.paragraph_style = Стиль абзацу
+ed.show_all_commands = Показати всі команди
+ed.zoom = Масштаб
+ed.zoom_out = Зменшити
+ed.zoom_in = Збільшити
+ed.zoom_100_doc = Показати документ у масштабі 100 %
+ed.page_width_tip = Припасувати ширину сторінки до вікна
+ed.document_text = Текст документа
+ed.zoom_toggle_tip = Перемкнутися між шириною вікна та 100 %
+ed.file = Файл
+ed.home = Основне
+ed.view = Вигляд
+ed.save = Зберегти
+ed.page_width = За шириною сторінки
+ed.opening_the_document = Відкриття документа…
+ed.fill_color = Колір заливки
+ed.more_fill_colors = Інші кольори заливки
+ed.alignment = Вирівнювання
+ed.top_align = Вирівняти за верхнім краєм
+ed.middle_align = Вирівняти посередині
+ed.bottom_align = Вирівняти за нижнім краєм
+ed.wrap_text = Переносити текст
+ed.merge_and_center = Об'єднати та розташувати в центрі
+ed.number = Число
+ed.general_number_format = Числовий формат «Загальний»
+ed.currency = Грошовий
+ed.percentage = Відсотковий
+ed.date = Дата
+ed.increase_decimals = Збільшити розрядність
+ed.decrease_decimals = Зменшити розрядність
+ed.cells = Клітинки
+ed.insert_rows_above = Вставити рядки вище
+ed.insert_columns_to_the_left = Вставити стовпці зліва
+ed.delete_rows = Видалити рядки
+ed.delete_columns = Видалити стовпці
+ed.editing = Редагування
+ed.autosum = Автосума
+ed.sort_a_to_z = Сортувати від А до Я
+ed.sort_z_to_a = Сортувати від Я до А
+ed.zoom_100_sheet = Показати аркуш у масштабі 100 %
+ed.name_box = Поле імені: клітинка або клітинка, до якої потрібно перейти
+ed.name_box_tip = Клітинка - введіть її, наприклад B7, і натисніть Enter, щоб перейти до неї
+ed.formula_bar = Рядок формул: вміст клітинки
+ed.formula_bar_tip = Вміст клітинки - змініть його й натисніть Enter
+ed.select_all_cells = Виділити всі клітинки
+ed.cell_content = Вміст клітинки
+ed.sheets = Аркуші
+ed.new_sheet = Новий аркуш
+ed.opening_the_workbook = Відкриття книги…
+ed.print_doc_tip = Відкрити документ як PDF-файл, щоб надрукувати або зберегти його (Ctrl+P)
+ed.copy_text_tip = Копіювати виділений текст (Ctrl+C)
+ed.select_all_text_tip = Виділити весь текст (Ctrl+A)
+ed.print = Друк
+ed.document = Документ
+ed.select_all = Виділити все
+ed.print_book_tip = Відкрити книгу як PDF-файл, щоб надрукувати або зберегти її (Ctrl+P)
+ed.copy_cells_tip = Копіювати виділені клітинки (Ctrl+C)
+ed.select_all_cells_tip = Виділити всі клітинки (Ctrl+A)
+ed.cell_content_read = Вміст клітинки
+ed.sheet = Аркуш
+ed.slides = Слайди
+ed.slide = Слайд
+ed.previous_slide_tip = Попередній слайд (стрілка вліво, Page Up)
+ed.previous_slide = Попередній слайд
+ed.next_slide_tip = Наступний слайд (стрілка вправо, Page Down, пробіл)
+ed.next_slide = Наступний слайд
+ed.slide_show_tip = Показати слайди на весь екран, починаючи з цього (Shift+F5). Esc завершує показ слайдів.
+ed.opening_the_presentation = Відкриття презентації…
+ed.slide_show = Показ слайдів

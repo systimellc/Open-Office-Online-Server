@@ -199,6 +199,16 @@ static int listen(void *ctx, const struct dsc$descriptor *key, const json_val *v
     return 1;
 }
 
+/* json_elem_cb that counts the members it is given and never stops */
+static int count_elem(void *ctx, uint32_t index, const struct dsc$descriptor *key, const json_val *v)
+{
+    (void) index;
+    (void) key;
+    (void) v;
+    (*(unsigned *) ctx)++;
+    return 1;
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     seen all, part;
@@ -208,17 +218,28 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         FZ_BEGIN();
         memset(&all, 0, sizeof all);
         all.stop_at = (unsigned) -1;                         /* never */
-        ok = json_members(data, size, listen, &all);
-        quiet = json_members(data, size, NULL, NULL);
+        ok = json_members(T64(data, size), listen, &all);
+        quiet = json_members(T64(data, size), NULL, NULL);
         second = second_reader(data, size);
         FZ_REQUIRE(ok == 0 || ok == 1, "json_members answers 0 or 1");
         FZ_REQUIRE(ok == quiet, "the same verdict with and without a callback");
         FZ_REQUIRE(ok == second, "the same verdict as the second reader");
+        {
+            /* the reader of EnumerateChildren walks the same documents: it
+             * never takes one json_members refuses, and with a callback
+             * that goes on it gives the same verdict - but for a document
+             * with two lists of children, which it refuses */
+            static const $DESCRIPTOR(k_children, "Children");
+            unsigned n = 0;
+            int el = json_elements(T64(data, size), &k_children, count_elem, &n);
+            FZ_REQUIRE(el == 0 || el == 1, "json_elements answers 0 or 1");
+            FZ_REQUIRE(!el || ok, "json_elements takes no document json_members refuses");
+        }
         if (ok && all.members) {
             /* stop at one of the members, chosen by the document itself */
             memset(&part, 0, sizeof part);
             part.stop_at = (unsigned) (size * 2654435761u) % all.members;
-            FZ_REQUIRE(json_members(data, size, listen, &part) == 0, "a callback that stops makes the answer 0");
+            FZ_REQUIRE(json_members(T64(data, size), listen, &part) == 0, "a callback that stops makes the answer 0");
             FZ_REQUIRE(part.members == part.stop_at + 1 && part.calls_after_stop == 0,
                        "and is not called again");
         }

@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Swedish (Sweden) - svenska (Sverige)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = Felaktig begäran
+page.not_found.title = Hittades inte
+page.method.title = Metoden tillåts inte
+page.method.text = Den här metoden stöds inte.
+page.busy.title = Servern är upptagen
+page.busy.text = För många dokument är öppna. Försök igen senare.
+page.nothing.text = Det finns ingenting på den här adressen.
+page.ref.html = Referens för administratören: <code>{1}</code>
+page.wait.title = Ett ögonblick
+page.wait.text = Servern förbereder andra dokument just nu. Sidan försöker igen av sig själv om några sekunder.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = Skrivskyddat: {1}
+bar.edit = Redigera i webbläsaren
+bar.edit.tip = Öppna dokumentet för redigering
+bar.close = Stäng
+bar.print = Skriv ut
+bar.print.tip = Öppna dokumentet som PDF-fil, för att skriva ut eller spara det
+bar.save = Spara
+bar.save.tip = Spara (Ctrl+S)
+bar.preparing = Dokumentet förbereds…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = redigering är inte aktiverad på den här servern
+bar.noedit.type = den här servern redigerar inte den här filtypen
+bar.noedit.write = dokumentbiblioteket låter dig inte ändra filen
+bar.noedit.readonly = dokumentbiblioteket anger att filen är skrivskyddad
+bar.noedit.web = dokumentbiblioteket tillåter inte att den redigeras i webbläsaren
+bar.noedit.locks = dokumentbiblioteket erbjuder inga lås för den
+bar.noedit.update = dokumentbiblioteket accepterar inte att den sparas
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = Den här adressen öppnas av en WOPI-värd med en formulär-POST som innehåller åtkomsttoken.
+wopi.large.title = Begäran är för stor
+wopi.large.text = Begärans innehåll är för stort.
+wopi.form.title = Begäran stöds inte
+wopi.form.text = Begäran måste vara en HTML-formulär-POST.
+wopi.src_bad = WOPISrc är felformaterad eller angiven två gånger.
+wopi.src_missing = WOPISrc saknas.
+wopi.token_missing = Åtkomsttoken saknas.
+wopi.ttl_bad = access_token_ttl är felformaterad.
+wopi.expired.title = Åtkomsten har upphört
+wopi.expired.text = Åtkomsttoken har upphört att gälla. Läs in sidan igen i dokumentbiblioteket.
+wopi.src_invalid = WOPISrc är ingen giltig adress.
+wopi.host.title = Värden tillåts inte
+wopi.host.text = Den här servern tillhandahåller inga dokument för den här värden.
+wopi.denied.title = Åtkomst nekad
+wopi.denied.text = Dokumentbiblioteket nekade åtkomst till dokumentet.
+wopi.gone.text = Dokumentet finns inte längre.
+wopi.unavailable.title = Dokumentbiblioteket är inte tillgängligt
+wopi.unavailable.text = Det gick inte att nå dokumentbiblioteket.
+wopi.host_error.title = Fel i dokumentbiblioteket
+wopi.host_status.text = Dokumentbiblioteket svarade med ett fel (HTTP {1}).
+wopi.host_answer.text = Dokumentbiblioteket skickade ett svar som den här servern inte kan använda.
+wopi.type.title = Filtypen stöds inte
+wopi.type.text = Den här filtypen kan inte visas.
+wopi.restricted.title = Begränsat dokument
+wopi.restricted.text = Dokumentbiblioteket tillåter inte att dokumentet skrivs ut, kopieras eller laddas ned; den här visaren kan inte garantera det.
+wopi.too_big.title = Dokumentet är för stort
+wopi.too_big.text = Dokumentet är större än den här servern accepterar.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote är inte aktiverat
+onenote.off.text = Den här servern visar inte OneNote-anteckningsböcker (EnableOneNote är 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Office-dokument i webbläsaren
+start.off.lead = Den här servern visar Word-, Excel- och PowerPoint-dokument för SharePoint Server, Exchange Server och Skype för företag Server.
+start.off.note = Att öppna dokument via deras adress är inaktiverat på den här servern.
+start.heading = Öppna dokument i en webbläsare
+start.lead = Skapa en länk som visar ett Word-, Excel- eller PowerPoint-dokument i valfri webbläsare. Ingenting behöver installeras för att läsa det.
+start.address.label = Dokumentets adress (http, https eller \\server\resurs\fil)
+start.create = Skapa länk
+start.result.link.heading = Öppna dokumentet i en webbläsare
+start.result.link.label = Länk
+start.result.test = Testa länken
+start.result.code.heading = Bädda in dokumentet på en webbsida
+start.result.code.label = Inbäddningskod
+start.copy = Kopiera till Urklipp
+start.manual.heading = Skriva länkar själv
+start.manual.intro.html = Placera dokumentets adress, URL-kodad, i parametern <code>src</code>. För ett dokument på <code>{1}</code>:
+start.types.heading = Filtyper
+start.note = Ett dokument måste kunna läsas utan inloggning, från en plats som serverns administratör har tillåtit.
+start.footer.rendered = dokument återges med LibreOffice
+start.footer.discovery = WOPI-identifiering
+js.copied = Kopierat
+viewer.off = Att öppna dokument via deras adress är inaktiverat på den här servern.
+viewer.scheme = Den här servern öppnar endast dokument från https-adresser.
+viewer.host = Den här servern öppnar inte dokument från den här platsen.
+viewer.type = Den här filtypen kan inte visas. Word-, Excel-, PowerPoint-, OpenDocument- och PDF-filer kan visas.
+viewer.syntax = Det här är ingen användbar adress. Ange en http- eller https-adress till ett dokument, eller en sökväg till en filresurs som \\server\resurs\mapp\rapport.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = Det här är ett inbäddat dokument som visas av {1}.
+viewer.unavailable.title = Inte tillgängligt
+viewer.src_bad = Adressen (src) är felformaterad eller angiven två gånger.
+viewer.src_missing = Dokumentets adress (src) saknas.
+viewer.location.title = Platsen tillåts inte
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = Det gick inte att läsa in dokumentet från dokumentbiblioteket.
+doc.fetch.notfound = Dokumentet hittades inte på sin adress.
+doc.fetch.denied = Den här servern får inte läsa dokumentet. Dokument som öppnas via sin adress måste kunna läsas utan inloggning.
+doc.fetch.toobig = Dokumentet är större än den här servern accepterar.
+doc.fetch.redirect = Adressen vidarebefordrar till en annan plats. Använd dokumentets slutliga adress.
+doc.fetch.failed = Det gick inte att läsa in dokumentet från dess adress.
+one.prepare = Det gick inte att förbereda anteckningsboken.
+one.list = Dokumentbiblioteket kunde inte lista anteckningsbokens avsnitt.
+one.none = Den här anteckningsboken har inga avsnitt som kan visas.
+one.failed = Inget avsnitt i den här anteckningsboken kunde visas.
+one.section_bad = Det gick inte att visa det här avsnittet.
+one.sections_more = Avsnitt som inte visas: {1} (en anteckningsbok visar högst 64).
+one.untitled = Namnlös sida
+one.ink = Den här sidan innehåller pennanteckningar som inte visas här.
+one.empty = Det här avsnittet har inga sidor.
+one.more = Sidor som inte visas: {1} (ett avsnitt visar högst 2000).
+doc.prepare = Det gick inte att förbereda dokumentet.
+doc.notpdf = Filen är inte ett PDF-dokument.
+doc.magic = Filens innehåll stämmer inte med dess typ.
+doc.timeout = Det tog för lång tid att förbereda dokumentet.
+doc.failed = Det gick inte att visa dokumentet. Det kan vara skadat eller lösenordsskyddat.
+doc.ended.title = Sessionen har avslutats
+doc.ended.text = Den här vyn har upphört att gälla. Läs in sidan igen i dokumentbiblioteket.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = Osparade ändringar
+js.saved_all = Alla ändringar har sparats
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = för {1} s sedan
+js.ago_minutes = för {1} min sedan
+js.read_expired = Den här vyn har upphört att gälla. Läs in sidan igen i dokumentbiblioteket för att läsa dokumentet.
+js.session_ended = Redigeringssessionen har avslutats: den har upphört att gälla eller stängts.
+js.maybe_unsaved = De senaste ändringarna kanske inte har sparats.
+js.close_reopen = Stäng fönstret och öppna dokumentet igen för att fortsätta.
+js.stopped_host = Redigeringen har stoppats: dokumentet har ändrats eller låsts av någon annan i sitt bibliotek.
+js.stopped_failed = Redigeringen har stoppats eftersom dokumentredigeraren på servern misslyckades.
+js.lost_all = Ändringar som gjorts sedan dokumentet öppnades har inte sparats.
+js.lost_since = Ändringar som gjorts efter den senaste sparningen ({1}) har gått förlorade.
+js.saved = Sparat
+js.not_saved = Inte sparat
+js.not_saved_why = Inte sparat: {1}
+js.unsaved_write = dokumentet kunde inte skrivas i sitt format
+js.unsaved_conflict = någon annan har låst dokumentet i sitt bibliotek
+js.unsaved_size = dokumentet är för stort för sitt bibliotek
+js.unsaved_denied = biblioteket accepterar inte längre ändringar från dig - din inloggning kan ha upphört att gälla
+js.unsaved_host = dokumentbiblioteket svarade inte
+js.saving = Sparar…
+js.paste_cut = Texten var för lång: dess början klistrades in
+js.press_cut = Tryck på {1} för att klippa ut
+js.press_cut_again = Tryck på {1} igen för att klippa ut
+js.press_copy = Tryck på {1} för att kopiera
+js.press_copy_again = Tryck på {1} igen för att kopiera
+js.press_paste = Tryck på {1} för att klistra in
+js.no_highlight = Ingen markering
+js.no_fill = Ingen fyllning
+js.automatic = Automatisk
+js.color = Färg {1}
+js.fx_too_long = Innehållet är för långt för formelfältet
+js.fx_cell_only = Det här innehållet kan bara ändras i cellen
+js.name_box = Skriv en cell som B7, eller ett område som A1:C4
+js.merge_content = Celler kopplas bara när ingen annan cell än den första har innehåll
+js.sheet_not_added = Det gick inte att lägga till något blad - är arbetsboken skyddad?
+js.sheet_name = Bladets namn
+js.sheet_name_rule = Ett bladnamn har 1 till 31 tecken, inget av [ ] : * ? / \, och ingen apostrof i början eller slutet
+js.sheet_delete_ask = Ta bort bladet "{1}" och allt som finns på det? Ångra hämtar tillbaka det.
+js.delete = Ta bort
+js.cancel = Avbryt
+js.sheet_insert = Infoga ett blad
+js.rename = Byt namn
+js.page_of = Sida {1} av {2}
+js.open_locked = Dokumentet redigeras av någon annan i ett annat program. Det kan redigeras här när den personen har stängt det.
+js.open_here = Dokumentet redigeras redan i webbläsaren, öppnat från en annan plats: via en annan adress till sitt bibliotek eller på en annan server. Öppna det på samma sätt som de andra för att arbeta med det tillsammans.
+js.open_refused = Dokumentbiblioteket tillät inte att dokumentet låstes för redigering.
+js.open_full = För många dokument är öppna för redigering på servern just nu. Försök igen senare.
+js.open_farm = Dokumentet är öppet för redigering på en annan server i servergruppen.
+js.open_sheets = Den här arbetsboken har fler blad än vad som kan redigeras i webbläsaren (256). Stäng fönstret för att visa den eller redigera den i Excel.
+js.open_kind = Filen är inte vad dess namn säger och kan inte redigeras i webbläsaren.
+js.open_draw = Den här servern kan för närvarande inte visa arbetsböcker i webbläsarens redigerare. Stäng fönstret för att visa arbetsboken. Serverns logg talar om för administratören varför.
+js.open_failed = Det gick inte att öppna dokumentet för redigering.
+js.show_ended = Presentationen visas inte längre här: vyn har upphört att gälla eller stängts. Öppna den igen från mötet.
+js.show_expired = Den här vyn har upphört att gälla. Läs in sidan igen i dokumentbiblioteket för att se presentationen.
+js.following = Följer presentatören
+js.presentation = Presentation
+js.slide_n = Bild {1}
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = Kommandon
+ed.save_ctrl_s = Spara (Ctrl+S)
+ed.undo = Ångra
+ed.undo_ctrl_z = Ångra (Ctrl+Z)
+ed.redo_ctrl_y = Gör om (Ctrl+Y)
+ed.redo = Gör om
+ed.clipboard = Urklipp
+ed.paste_ctrl_v = Klistra in (Ctrl+V)
+ed.paste = Klistra in
+ed.cut_ctrl_x = Klipp ut (Ctrl+X)
+ed.cut = Klipp ut
+ed.copy_ctrl_c = Kopiera (Ctrl+C)
+ed.copy = Kopiera
+ed.font = Teckensnitt
+ed.font_size = Teckenstorlek
+ed.bold_ctrl_b = Fet (Ctrl+B)
+ed.bold = Fet
+ed.italic_ctrl_i = Kursiv (Ctrl+I)
+ed.italic = Kursiv
+ed.underline_ctrl_u = Understruken (Ctrl+U)
+ed.underline = Understruken
+ed.strikethrough = Genomstruken
+ed.subscript = Nedsänkt
+ed.superscript = Upphöjd
+ed.font_color = Teckenfärg
+ed.more_font_colors = Fler teckenfärger
+ed.highlight = Färgöverstrykning
+ed.more_highlight_colors = Fler färger för överstrykning
+ed.clear_formatting = Rensa formatering
+ed.paragraph = Stycke
+ed.bullets = Punktlista
+ed.numbering = Numrering
+ed.decrease_indent = Minska indrag
+ed.increase_indent = Öka indrag
+ed.align_left = Vänsterjustera
+ed.center = Centrera
+ed.align_right = Högerjustera
+ed.justify = Marginaljustera
+ed.styles = Format
+ed.paragraph_style = Styckeformat
+ed.show_all_commands = Visa alla kommandon
+ed.zoom = Zoom
+ed.zoom_out = Zooma ut
+ed.zoom_in = Zooma in
+ed.zoom_100_doc = Visa dokumentet i 100 %
+ed.page_width_tip = Anpassa sidans bredd efter fönstret
+ed.document_text = Dokumenttext
+ed.zoom_toggle_tip = Växla mellan fönstrets bredd och 100 %
+ed.file = Arkiv
+ed.home = Start
+ed.view = Visa
+ed.save = Spara
+ed.page_width = Sidbredd
+ed.opening_the_document = Dokumentet öppnas…
+ed.fill_color = Fyllnadsfärg
+ed.more_fill_colors = Fler fyllnadsfärger
+ed.alignment = Justering
+ed.top_align = Justera mot överkant
+ed.middle_align = Justera mot mitten
+ed.bottom_align = Justera mot nederkant
+ed.wrap_text = Radbryt text
+ed.merge_and_center = Koppla och centrera
+ed.number = Tal
+ed.general_number_format = Talformat Allmänt
+ed.currency = Valuta
+ed.percentage = Procent
+ed.date = Datum
+ed.increase_decimals = Öka antal decimaler
+ed.decrease_decimals = Minska antal decimaler
+ed.cells = Celler
+ed.insert_rows_above = Infoga rader ovanför
+ed.insert_columns_to_the_left = Infoga kolumner till vänster
+ed.delete_rows = Ta bort rader
+ed.delete_columns = Ta bort kolumner
+ed.editing = Redigering
+ed.autosum = Autosumma
+ed.sort_a_to_z = Sortera från A till Ö
+ed.sort_z_to_a = Sortera från Ö till A
+ed.zoom_100_sheet = Visa bladet i 100 %
+ed.name_box = Namnruta: cellen, eller en cell att gå till
+ed.name_box_tip = Cellen - skriv en, till exempel B7, och tryck på Retur för att gå dit
+ed.formula_bar = Formelfält: cellens innehåll
+ed.formula_bar_tip = Cellens innehåll - ändra det och tryck på Retur
+ed.select_all_cells = Markera alla celler
+ed.cell_content = Cellinnehåll
+ed.sheets = Blad
+ed.new_sheet = Nytt blad
+ed.opening_the_workbook = Arbetsboken öppnas…
+ed.print_doc_tip = Öppna dokumentet som PDF-fil, för att skriva ut eller spara det (Ctrl+P)
+ed.copy_text_tip = Kopiera den markerade texten (Ctrl+C)
+ed.select_all_text_tip = Markera all text (Ctrl+A)
+ed.print = Skriv ut
+ed.document = Dokument
+ed.select_all = Markera allt
+ed.print_book_tip = Öppna arbetsboken som PDF-fil, för att skriva ut eller spara den (Ctrl+P)
+ed.copy_cells_tip = Kopiera de markerade cellerna (Ctrl+C)
+ed.select_all_cells_tip = Markera alla celler (Ctrl+A)
+ed.cell_content_read = Cellens innehåll
+ed.sheet = Blad
+ed.slides = Bilder
+ed.slide = Bild
+ed.previous_slide_tip = Föregående bild (Vänsterpil, Page Up)
+ed.previous_slide = Föregående bild
+ed.next_slide_tip = Nästa bild (Högerpil, Page Down, Blanksteg)
+ed.next_slide = Nästa bild
+ed.slide_show_tip = Visa bilderna på hela skärmen, från den här (Skift+F5). Esc avslutar bildspelet.
+ed.opening_the_presentation = Presentationen öppnas…
+ed.slide_show = Bildspel

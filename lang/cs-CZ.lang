@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Czech (Czechia) - čeština (Česko)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = Chybný požadavek
+page.not_found.title = Nenalezeno
+page.method.title = Metoda není povolena
+page.method.text = Tato metoda není podporovaná.
+page.busy.title = Server je zaneprázdněný
+page.busy.text = Je otevřeno příliš mnoho dokumentů. Zkuste to prosím později.
+page.nothing.text = Na této adrese nic není.
+page.ref.html = Odkaz pro správce: <code>{1}</code>
+page.wait.title = Okamžik
+page.wait.text = Server právě připravuje jiné dokumenty. Tato stránka to za několik sekund zkusí znovu sama.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = Jen pro čtení: {1}
+bar.edit = Upravit v prohlížeči
+bar.edit.tip = Otevřít tento dokument pro úpravy
+bar.close = Zavřít
+bar.print = Tisk
+bar.print.tip = Otevřít dokument jako soubor PDF, abyste ho mohli vytisknout nebo uložit
+bar.save = Uložit
+bar.save.tip = Uložit (Ctrl+S)
+bar.preparing = Připravuje se dokument…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = úpravy nejsou na tomto serveru povolené
+bar.noedit.type = tento server neupravuje tento typ souboru
+bar.noedit.write = knihovna dokumentů vám nedovoluje tento soubor měnit
+bar.noedit.readonly = knihovna dokumentů uvádí, že soubor je jen pro čtení
+bar.noedit.web = knihovna dokumentů nedovoluje jeho úpravy v prohlížeči
+bar.noedit.locks = knihovna dokumentů pro něj nenabízí zámky
+bar.noedit.update = knihovna dokumentů nepřijímá jeho uložení
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = Tuto adresu otevírá hostitel WOPI odesláním formuláře metodou POST, který obsahuje přístupový token.
+wopi.large.title = Požadavek je příliš velký
+wopi.large.text = Tělo požadavku je příliš velké.
+wopi.form.title = Nepodporovaný požadavek
+wopi.form.text = Požadavek musí být odeslání formuláře HTML metodou POST.
+wopi.src_bad = WOPISrc má chybný formát nebo je uveden dvakrát.
+wopi.src_missing = WOPISrc chybí.
+wopi.token_missing = Přístupový token chybí.
+wopi.ttl_bad = access_token_ttl má chybný formát.
+wopi.expired.title = Platnost přístupu vypršela
+wopi.expired.text = Platnost přístupového tokenu vypršela. Znovu načtěte stránku v knihovně dokumentů.
+wopi.src_invalid = WOPISrc není platná adresa.
+wopi.host.title = Hostitel není povolen
+wopi.host.text = Tento server neposkytuje dokumenty pro tohoto hostitele.
+wopi.denied.title = Přístup byl odepřen
+wopi.denied.text = Knihovna dokumentů odepřela přístup k tomuto dokumentu.
+wopi.gone.text = Dokument už neexistuje.
+wopi.unavailable.title = Knihovna dokumentů není k dispozici
+wopi.unavailable.text = Knihovnu dokumentů se nepodařilo kontaktovat.
+wopi.host_error.title = Chyba knihovny dokumentů
+wopi.host_status.text = Knihovna dokumentů odpověděla chybou (HTTP {1}).
+wopi.host_answer.text = Knihovna dokumentů poslala odpověď, kterou tento server nemůže použít.
+wopi.type.title = Nepodporovaný typ souboru
+wopi.type.text = Tento typ souboru nelze zobrazit.
+wopi.restricted.title = Omezený dokument
+wopi.restricted.text = Knihovna dokumentů nedovoluje tento dokument tisknout, kopírovat ani stahovat; tento prohlížeč to nemůže zajistit.
+wopi.too_big.title = Dokument je příliš velký
+wopi.too_big.text = Dokument je větší, než tento server přijímá.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote není povolený
+onenote.off.text = Tento server nezobrazuje poznámkové bloky OneNotu (EnableOneNote je 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Dokumenty Office ve webovém prohlížeči
+start.off.lead = Tento server zobrazuje dokumenty Wordu, Excelu a PowerPointu pro SharePoint Server, Exchange Server a Skype pro firmy Server.
+start.off.note = Otevírání dokumentů podle jejich adresy je na tomto serveru vypnuté.
+start.heading = Otevírání dokumentů ve webovém prohlížeči
+start.lead = Vytvořte odkaz, který zobrazí dokument Wordu, Excelu nebo PowerPointu v libovolném webovém prohlížeči. K jeho čtení není potřeba nic instalovat.
+start.address.label = Adresa dokumentu (http, https nebo \\server\sdílená_složka\soubor)
+start.create = Vytvořit odkaz
+start.result.link.heading = Otevření dokumentu v prohlížeči
+start.result.link.label = Odkaz
+start.result.test = Otestovat tento odkaz
+start.result.code.heading = Vložení dokumentu do webové stránky
+start.result.code.label = Kód pro vložení
+start.copy = Kopírovat do schránky
+start.manual.heading = Vlastní psaní odkazů
+start.manual.intro.html = Vložte adresu dokumentu zakódovanou pro URL do parametru <code>src</code>. Pro dokument na adrese <code>{1}</code>:
+start.types.heading = Typy souborů
+start.note = Dokument musí být čitelný bez přihlášení, z umístění, které povolil správce tohoto serveru.
+start.footer.rendered = dokumenty se vykreslují pomocí LibreOffice
+start.footer.discovery = zjišťování WOPI
+js.copied = Zkopírováno
+viewer.off = Otevírání dokumentů podle jejich adresy je na tomto serveru vypnuté.
+viewer.scheme = Tento server otevírá dokumenty jen z adres https.
+viewer.host = Tento server neotevírá dokumenty z tohoto umístění.
+viewer.type = Tento typ souboru nelze zobrazit. Soubory Wordu, Excelu, PowerPointu, OpenDocument a PDF zobrazit lze.
+viewer.syntax = Tohle není použitelná adresa. Zadejte adresu http nebo https dokumentu nebo cestu ke sdílené složce, například \\server\sdílená_složka\složka\zpráva.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = Toto je vložený dokument zobrazený službou {1}.
+viewer.unavailable.title = Není k dispozici
+viewer.src_bad = Adresa (src) má chybný formát nebo je uvedena dvakrát.
+viewer.src_missing = Adresa dokumentu (src) chybí.
+viewer.location.title = Umístění není povoleno
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = Dokument se nepodařilo načíst z knihovny dokumentů.
+doc.fetch.notfound = Dokument nebyl na své adrese nalezen.
+doc.fetch.denied = Tento server nesmí dokument číst. Dokumenty otevírané podle adresy musí být čitelné bez přihlášení.
+doc.fetch.toobig = Dokument je větší, než tento server přijímá.
+doc.fetch.redirect = Adresa přesměrovává na jiné umístění. Použijte konečnou adresu dokumentu.
+doc.fetch.failed = Dokument se nepodařilo načíst z jeho adresy.
+one.prepare = Poznámkový blok se nepodařilo připravit.
+one.list = Knihovna dokumentů nemohla vypsat oddíly poznámkového bloku.
+one.none = Tento poznámkový blok nemá žádné oddíly, které by šlo zobrazit.
+one.failed = Nepodařilo se zobrazit žádný oddíl tohoto poznámkového bloku.
+one.section_bad = Tento oddíl se nepodařilo zobrazit.
+one.sections_more = Nezobrazené oddíly: {1} (poznámkový blok zobrazí nejvýše 64).
+one.untitled = Stránka bez názvu
+one.ink = Tato stránka obsahuje rukopis, který se tady nezobrazuje.
+one.empty = Tento oddíl nemá žádné stránky.
+one.more = Nezobrazené stránky: {1} (oddíl zobrazí nejvýše 2000).
+doc.prepare = Dokument se nepodařilo připravit.
+doc.notpdf = Soubor není dokument PDF.
+doc.magic = Obsah souboru neodpovídá jeho typu.
+doc.timeout = Příprava dokumentu trvala příliš dlouho.
+doc.failed = Dokument se nepodařilo zobrazit. Může být poškozený nebo chráněný heslem.
+doc.ended.title = Relace skončila
+doc.ended.text = Platnost tohoto zobrazení vypršela. Znovu načtěte stránku v knihovně dokumentů.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = Neuložené změny
+js.saved_all = Všechny změny jsou uložené
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = před {1} s
+js.ago_minutes = před {1} min
+js.read_expired = Platnost tohoto zobrazení vypršela. Znovu načtěte stránku v knihovně dokumentů, abyste si mohli dokument přečíst.
+js.session_ended = Tato relace úprav skončila: vypršela nebo byla zavřena.
+js.maybe_unsaved = Poslední změny možná nebyly uložené.
+js.close_reopen = Zavřete toto okno a dokument znovu otevřete, abyste mohli pokračovat.
+js.stopped_host = Úpravy se zastavily: dokument ve své knihovně změnil nebo zamkl někdo jiný.
+js.stopped_failed = Úpravy se zastavily, protože selhal editor dokumentů na serveru.
+js.lost_all = Změny provedené od otevření dokumentu nebyly uložené.
+js.lost_since = Změny provedené po posledním uložení ({1}) byly ztraceny.
+js.saved = Uloženo
+js.not_saved = Neuloženo
+js.not_saved_why = Neuloženo: {1}
+js.unsaved_write = dokument se nepodařilo zapsat v jeho formátu
+js.unsaved_conflict = dokument ve své knihovně zamkl někdo jiný
+js.unsaved_size = dokument je pro svou knihovnu příliš velký
+js.unsaved_denied = knihovna už od vás nepřijímá změny - vaše přihlášení možná vypršelo
+js.unsaved_host = knihovna dokumentů neodpověděla
+js.saving = Ukládá se…
+js.paste_cut = Text byl příliš dlouhý: vložil se jeho začátek
+js.press_cut = Stisknutím {1} vyjmete
+js.press_cut_again = Dalším stisknutím {1} vyjmete
+js.press_copy = Stisknutím {1} zkopírujete
+js.press_copy_again = Dalším stisknutím {1} zkopírujete
+js.press_paste = Stisknutím {1} vložíte
+js.no_highlight = Bez zvýraznění
+js.no_fill = Bez výplně
+js.automatic = Automaticky
+js.color = Barva {1}
+js.fx_too_long = Obsah je pro řádek vzorců příliš dlouhý
+js.fx_cell_only = Tento obsah lze změnit jen v buňce
+js.name_box = Zadejte buňku, třeba B7, nebo oblast, třeba A1:C4
+js.merge_content = Buňky se sloučí, jen když kromě první nemá obsah žádná buňka
+js.sheet_not_added = Nepodařilo se přidat list - je sešit zamknutý?
+js.sheet_name = Název listu
+js.sheet_name_rule = Název listu má 1 až 31 znaků, žádný z [ ] : * ? / \, a žádný apostrof na začátku ani na konci
+js.sheet_delete_ask = Odstranit list „{1}“ a všechno, co na něm je? Zpět ho vrátí.
+js.delete = Odstranit
+js.cancel = Zrušit
+js.sheet_insert = Vložit list
+js.rename = Přejmenovat
+js.page_of = Stránka {1} z {2}
+js.open_locked = Dokument upravuje někdo jiný v jiné aplikaci. Tady ho bude možné upravit, až ho zavře.
+js.open_here = Dokument se už upravuje v prohlížeči, otevřený z jiného místa: přes jinou adresu své knihovny nebo na jiném serveru. Otevřete ho stejným způsobem jako ostatní, abyste na něm mohli pracovat společně.
+js.open_refused = Knihovna dokumentů nedovolila dokument zamknout pro úpravy.
+js.open_full = Na serveru je teď otevřeno pro úpravy příliš mnoho dokumentů. Zkuste to prosím později.
+js.open_farm = Dokument je otevřený pro úpravy na jiném serveru farmy.
+js.open_sheets = Tento sešit má víc listů, než lze upravovat v prohlížeči (256). Zavřete toto okno, abyste ho zobrazili, nebo ho upravte v Excelu.
+js.open_kind = Soubor není tím, co uvádí jeho název, a nelze ho upravovat v prohlížeči.
+js.open_draw = Tento server teď nemůže zobrazovat sešity v editoru prohlížeče. Zavřete toto okno, abyste sešit zobrazili. Protokol serveru sdělí správci důvod.
+js.open_failed = Dokument se nepodařilo otevřít pro úpravy.
+js.show_ended = Prezentace se tady už nezobrazuje: toto zobrazení vypršelo nebo bylo zavřeno. Otevřete ji znovu ze schůzky.
+js.show_expired = Platnost tohoto zobrazení vypršela. Znovu načtěte stránku v knihovně dokumentů, abyste viděli prezentaci.
+js.following = Sleduje se prezentující
+js.presentation = Prezentace
+js.slide_n = Snímek {1}
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = Příkazy
+ed.save_ctrl_s = Uložit (Ctrl+S)
+ed.undo = Zpět
+ed.undo_ctrl_z = Zpět (Ctrl+Z)
+ed.redo_ctrl_y = Znovu (Ctrl+Y)
+ed.redo = Znovu
+ed.clipboard = Schránka
+ed.paste_ctrl_v = Vložit (Ctrl+V)
+ed.paste = Vložit
+ed.cut_ctrl_x = Vyjmout (Ctrl+X)
+ed.cut = Vyjmout
+ed.copy_ctrl_c = Kopírovat (Ctrl+C)
+ed.copy = Kopírovat
+ed.font = Písmo
+ed.font_size = Velikost písma
+ed.bold_ctrl_b = Tučné (Ctrl+B)
+ed.bold = Tučné
+ed.italic_ctrl_i = Kurzíva (Ctrl+I)
+ed.italic = Kurzíva
+ed.underline_ctrl_u = Podtržení (Ctrl+U)
+ed.underline = Podtržení
+ed.strikethrough = Přeškrtnutí
+ed.subscript = Dolní index
+ed.superscript = Horní index
+ed.font_color = Barva písma
+ed.more_font_colors = Další barvy písma
+ed.highlight = Zvýraznění
+ed.more_highlight_colors = Další barvy zvýraznění
+ed.clear_formatting = Vymazat formátování
+ed.paragraph = Odstavec
+ed.bullets = Odrážky
+ed.numbering = Číslování
+ed.decrease_indent = Zmenšit odsazení
+ed.increase_indent = Zvětšit odsazení
+ed.align_left = Zarovnat doleva
+ed.center = Zarovnat na střed
+ed.align_right = Zarovnat doprava
+ed.justify = Do bloku
+ed.styles = Styly
+ed.paragraph_style = Styl odstavce
+ed.show_all_commands = Zobrazit všechny příkazy
+ed.zoom = Lupa
+ed.zoom_out = Oddálit
+ed.zoom_in = Přiblížit
+ed.zoom_100_doc = Zobrazit dokument na 100 %
+ed.page_width_tip = Přizpůsobit šířku stránky oknu
+ed.document_text = Text dokumentu
+ed.zoom_toggle_tip = Přepnout mezi šířkou okna a 100 %
+ed.file = Soubor
+ed.home = Domů
+ed.view = Zobrazení
+ed.save = Uložit
+ed.page_width = Šířka stránky
+ed.opening_the_document = Otevírá se dokument…
+ed.fill_color = Barva výplně
+ed.more_fill_colors = Další barvy výplně
+ed.alignment = Zarovnání
+ed.top_align = Zarovnat nahoru
+ed.middle_align = Zarovnat doprostřed
+ed.bottom_align = Zarovnat dolů
+ed.wrap_text = Zalamovat text
+ed.merge_and_center = Sloučit a zarovnat na střed
+ed.number = Číslo
+ed.general_number_format = Formát čísla Obecný
+ed.currency = Měna
+ed.percentage = Procenta
+ed.date = Datum
+ed.increase_decimals = Přidat desetinné místo
+ed.decrease_decimals = Odebrat desetinné místo
+ed.cells = Buňky
+ed.insert_rows_above = Vložit řádky nad
+ed.insert_columns_to_the_left = Vložit sloupce vlevo
+ed.delete_rows = Odstranit řádky
+ed.delete_columns = Odstranit sloupce
+ed.editing = Úpravy
+ed.autosum = Automatické shrnutí
+ed.sort_a_to_z = Seřadit od A do Z
+ed.sort_z_to_a = Seřadit od Z do A
+ed.zoom_100_sheet = Zobrazit list na 100 %
+ed.name_box = Pole názvů: buňka nebo buňka, na kterou se má přejít
+ed.name_box_tip = Buňka - zadejte nějakou, třeba B7, a stisknutím Enter na ni přejdete
+ed.formula_bar = Řádek vzorců: obsah buňky
+ed.formula_bar_tip = Obsah buňky - změňte ho a stiskněte Enter
+ed.select_all_cells = Vybrat všechny buňky
+ed.cell_content = Obsah buňky
+ed.sheets = Listy
+ed.new_sheet = Nový list
+ed.opening_the_workbook = Otevírá se sešit…
+ed.print_doc_tip = Otevřít dokument jako soubor PDF, abyste ho mohli vytisknout nebo uložit (Ctrl+P)
+ed.copy_text_tip = Zkopírovat vybraný text (Ctrl+C)
+ed.select_all_text_tip = Vybrat celý text (Ctrl+A)
+ed.print = Tisk
+ed.document = Dokument
+ed.select_all = Vybrat vše
+ed.print_book_tip = Otevřít sešit jako soubor PDF, abyste ho mohli vytisknout nebo uložit (Ctrl+P)
+ed.copy_cells_tip = Zkopírovat vybrané buňky (Ctrl+C)
+ed.select_all_cells_tip = Vybrat všechny buňky (Ctrl+A)
+ed.cell_content_read = Obsah buňky
+ed.sheet = List
+ed.slides = Snímky
+ed.slide = Snímek
+ed.previous_slide_tip = Předchozí snímek (šipka vlevo, Page Up)
+ed.previous_slide = Předchozí snímek
+ed.next_slide_tip = Další snímek (šipka vpravo, Page Down, mezerník)
+ed.next_slide = Další snímek
+ed.slide_show_tip = Zobrazit snímky na celé obrazovce, od tohoto (Shift+F5). Esc ukončí prezentaci.
+ed.opening_the_presentation = Otevírá se prezentace…
+ed.slide_show = Prezentace

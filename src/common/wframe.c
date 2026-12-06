@@ -32,8 +32,39 @@
 #include "wframe.h"
 #include "text.h"
 
+/*
+* Function: wx_text
+*
+* Description: "worker exit code <n>: <what that means>" for the log. A bare
+*              number sends an administrator to the source code; most of these
+*              have one usual cause that can be named. sig: on the test
+*              platform, the signal that ended the worker (0: it exited with
+*              code). Unknown codes come out as the number alone - large ones
+*              in hexadecimal, the form in which Windows documents its status
+*              codes.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       code       unsigned long     -               IN
+*       sig        int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-06  Bruli       Claude       OneNote reader's own codes (17, 18)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void wx_text(struct dsc$descriptor *out, unsigned long code, int sig)
 {
+    DSC_IN(out);
     static const $DESCRIPTOR(k_head, "worker exit code ");
     static const $DESCRIPTOR(k_sig, "worker ended by signal ");
     static const $DESCRIPTOR(k_hex, "0x");
@@ -46,6 +77,9 @@ void wx_text(struct dsc$descriptor *out, unsigned long code, int sig)
     static const $DESCRIPTOR(m_doc, "LibreOffice could not load the document");
     static const $DESCRIPTOR(m_export, "LibreOffice could not write the result");
     static const $DESCRIPTOR(m_old, "this LibreOffice is too old - LibreOfficeKit lacks a function the worker uses");
+    static const $DESCRIPTOR(m_one_read, "the OneNote section could not be read (by the server's own reader, "
+                                         "not LibreOffice)");
+    static const $DESCRIPTOR(m_one_write, "the pages of the OneNote section could not be written");
     static const $DESCRIPTOR(m_exec, "the worker program could not be started");
     static const $DESCRIPTOR(m_one, "ended without a reason of its own (stopped by the service, or by "
                                     "LibreOffice calling exit)");
@@ -67,6 +101,7 @@ void wx_text(struct dsc$descriptor *out, unsigned long code, int sig)
     static const struct { unsigned long code; const struct dsc$descriptor *text; } known[] = {
         { WX_ARGS, &m_args }, { WX_LOAD_LO, &m_load }, { WX_NO_HOOK, &m_hook }, { WX_INIT, &m_init },
         { WX_LOAD_DOC, &m_doc }, { WX_EXPORT, &m_export }, { WX_OLD_LO, &m_old },
+        { WX_ONE_READ, &m_one_read }, { WX_ONE_WRITE, &m_one_write },
         { 127, &m_exec },               /* test platform: exec failed      */
         { 1, &m_one }, { 3, &m_abort },
         { 1816, &m_quota },             /* ERROR_NOT_ENOUGH_QUOTA          */
@@ -86,12 +121,14 @@ void wx_text(struct dsc$descriptor *out, unsigned long code, int sig)
     str$copy_dx(out, &k_head);
     if (code >= 0x80000000ul) {
         unsigned char b[4];
+        struct dsc$descriptor four;
         b[0] = (unsigned char) (code >> 24);
         b[1] = (unsigned char) (code >> 16);
         b[2] = (unsigned char) (code >> 8);
         b[3] = (unsigned char) code;
         str$append(out, &k_hex);
-        dsc_append_hex(out, b, 4);
+        dsc_view(&four, b, sizeof b);
+        dsc_append_hex(out, &four);
     } else {
         dsc_append_u64(out, code);
     }
@@ -103,93 +140,375 @@ void wx_text(struct dsc$descriptor *out, unsigned long code, int sig)
     }
 }
 
+/*
+* Function: wf_u8
+*
+* Description: Appends the byte v to the frame b. 1, or 0 if b has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       b          buf *     -               IN/OUT
+*       v          unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_u8(buf *b, unsigned v)
 {
     unsigned char t = (unsigned char) v;
-    return buf_add(b, &t, 1);
+    struct dsc$descriptor one;
+    dsc_view(&one, &t, 1);
+    return buf_append(b, &one);
 }
 
+/*
+* Function: wf_u32
+*
+* Description: big-endian and byte by byte, like every number of a frame: the
+*              layout is the same whatever machine either side runs on, and no
+*              buffer is written through a pointer to a number
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       b          buf *     -               IN/OUT
+*       v          uint32_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_u32(buf *b, uint32_t v)
 {
     unsigned char t[4];
+    struct dsc$descriptor four;
     t[0] = (unsigned char) (v >> 24);
     t[1] = (unsigned char) (v >> 16);
     t[2] = (unsigned char) (v >> 8);
     t[3] = (unsigned char) v;
-    return buf_add(b, t, 4);
+    dsc_view(&four, t, sizeof t);
+    return buf_append(b, &four);
 }
 
+/*
+* Function: wf_i32
+*
+* Description: Appends the signed number v to the frame b as four bytes,
+*              big-endian, in two's complement. 1, or 0 if b has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       b          buf *     -               IN/OUT
+*       v          int32_t   -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_i32(buf *b, int32_t v)
 {
     /* two's complement on the wire, read back by the reader the same way */
     return wf_u32(b, (uint32_t) v);
 }
 
-int wf_bytes(buf *b, const void *p, size_t n)
+/*
+* Function: wf_bytes
+*
+* Description: bytes without a length in front: pixels, a selection's text. A
+*              64-bit descriptor, because either can be longer than a string
+*              (dsc.h)
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       b          buf *               -               IN/OUT
+*       data       dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if data is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int wf_bytes(buf *b, const struct dsc64$descriptor *data)
 {
-    return buf_add(b, p, n);
+    DSC64_IN(data);
+    return buf_append64(b, data);
 }
 
+/*
+* Function: wf_str
+*
+* Description: Appends the string s to the frame b as a 32-bit little-endian
+*              length followed by its bytes. 1, or 0 if b has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       b          buf *             -               IN/OUT
+*       s          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_str(buf *b, const struct dsc$descriptor *s)
 {
-    return wf_u32(b, (uint32_t) s->dsc$w_length) && buf_add(b, s->dsc$a_pointer, s->dsc$w_length);
+    DSC_IN(s);
+    return wf_u32(b, (uint32_t) s->dsc$w_length) && buf_append(b, s);
 }
 
-void wf_read_init(wfrd *r, const void *payload, size_t n)
+/*
+* Function: wf_read_init
+*
+* Description: The cursor keeps a view of the payload - the payload's
+*              descriptor, not an address with a length beside it - so every
+*              read below is checked against the one length the payload arrived
+*              with.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       r          wfrd *              -               OUT
+*       payload    dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if payload is
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+void wf_read_init(wfrd *r, const struct dsc64$descriptor *payload)
 {
-    r->p = (const unsigned char *) payload;
-    r->n = n;
+    DSC64_IN(payload);
+    dsc64_part(&r->src, payload, 0, payload->dsc64$q_length);
     r->pos = 0;
     r->bad = 0;
 }
 
-/* every getter funnels through this range check, so bad is set once and
- * stays set, and a spent cursor keeps returning zero */
-static const unsigned char *take(wfrd *r, size_t len)
+/*
+* Function: take
+*
+* Description: Every getter funnels through this range check, so bad is set
+*              once and stays set, and a spent cursor keeps returning zero.
+*              What it hands out is a view of the next len bytes - a part of
+*              the payload's descriptor - and a flag, not an address: a read of
+*              no bytes from an empty payload succeeds and has no address at
+*              all, and an address would have to be told apart from "failed" by
+*              being null.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       r          wfrd *              -               IN/OUT
+*       len        size_t              -               IN
+*       piece      dsc64$descriptor *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int take(wfrd *r, size_t len, struct dsc64$descriptor *piece)
 {
-    const unsigned char *at;
-    if (r->bad || len > r->n - r->pos) {
+    if (r->bad || len > r->src.dsc64$q_length - r->pos) {
         r->bad = 1;
-        return NULL;
+        dsc64_init(piece);
+        return 0;
     }
-    at = r->p + r->pos;
+    dsc64_part(piece, &r->src, r->pos, len);
     r->pos += len;
-    return at;
+    return 1;
 }
 
+/*
+* Function: wf_get_u8
+*
+* Description: The next byte of the frame r; 0, and r failed, if there is none.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          wfrd *    -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned wf_get_u8(wfrd *r)
 {
-    const unsigned char *p = take(r, 1);
-    return p ? p[0] : 0;
+    struct dsc64$descriptor v;
+    unsigned char b[1];
+    /* dsc64_get copies the byte out of the view, with its own check */
+    if (!take(r, 1, &v) || !dsc64_get(b, 1, &v, 0)) return 0;
+    return b[0];
 }
 
+/*
+* Function: wf_get_u32
+*
+* Description: The next four bytes of the frame r as a big-endian number; 0,
+*              and r failed, if there are fewer.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          wfrd *    -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 uint32_t wf_get_u32(wfrd *r)
 {
-    const unsigned char *p = take(r, 4);
-    if (!p) return 0;
+    struct dsc64$descriptor v;
+    unsigned char p[4];
+    if (!take(r, 4, &v) || !dsc64_get(p, 4, &v, 0)) return 0;
     return ((uint32_t) p[0] << 24) | ((uint32_t) p[1] << 16) | ((uint32_t) p[2] << 8) | (uint32_t) p[3];
 }
 
+/*
+* Function: wf_get_i32
+*
+* Description: The next four bytes of the frame r as a signed big-endian number
+*              (two's complement); 0, and r failed, if there are fewer.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          wfrd *    -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int32_t wf_get_i32(wfrd *r)
 {
     return (int32_t) wf_get_u32(r);
 }
 
-const unsigned char *wf_get_bytes(wfrd *r, size_t len)
+/*
+* Function: wf_get_bytes
+*
+* Description: a view of the next len bytes (not copied) into out; 0, an empty
+*              view and a failed read if the payload is shorter
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       r          wfrd *              -               IN/OUT
+*       len        size_t              -               IN
+*       out        dsc64$descriptor *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int wf_get_bytes(wfrd *r, size_t len, struct dsc64$descriptor *out)
 {
-    return take(r, len);
+    return take(r, len, out);
 }
 
+/*
+* Function: wf_get_str
+*
+* Description: a view of a u32-prefixed string into d (class S view over the
+*              cursor); 0 and a failed read if it runs past the end or is
+*              longer than a descriptor can hold
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          wfrd *            -               IN/OUT
+*       d          dsc$descriptor *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_get_str(wfrd *r, struct dsc$descriptor *d)
 {
     uint32_t len = wf_get_u32(r);
-    const unsigned char *p = take(r, len);
+    struct dsc64$descriptor v;
     /* A string that is all there, but longer than a descriptor can say
      * (65,535 bytes), is a failed read like one that runs past the end:
-     * dsc_view() would refuse it and leave d empty, and returning 1 with
+     * dsc64_text() refuses it and leaves d empty, and returning 1 with
      * an empty string where the frame held a long one is the kind of
      * answer a caller believes. */
-    if (!p || !$VMS_STATUS_SUCCESS(dsc_view(d, p, len))) {
+    if (!take(r, len, &v) || !$VMS_STATUS_SUCCESS(dsc64_text(d, &v, 0, len))) {
         r->bad = 1;
         dsc_view(d, NULL, 0);
         return 0;
@@ -197,14 +516,56 @@ int wf_get_str(wfrd *r, struct dsc$descriptor *d)
     return 1;
 }
 
+/*
+* Function: wf_ok
+*
+* Description: true only if every read so far stayed in range and the cursor is
+*              spent
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          wfrd *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_ok(const wfrd *r)
 {
     return !r->bad;
 }
 
+/*
+* Function: wf_done
+*
+* Description: 1 if every read of r so far stayed inside the payload and all of
+*              it has been read; else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          wfrd *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_done(const wfrd *r)
 {
-    return !r->bad && r->pos == r->n;
+    return !r->bad && r->pos == r->src.dsc64$q_length;
 }
 
 /* the formats of editing (wframe.h); filter names as LibreOffice's filter
@@ -229,8 +590,32 @@ static const struct {
     FMT("odp", "impress8", WF_KIND_SLIDES, 0),
 };
 
+/*
+* Function: edit_format
+*
+* Description: The index of ext (a file extension without the dot) in the table
+*              of formats that are edited, compared without regard to case; -1
+*              if it is not there.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       ext        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if ext is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int edit_format(const struct dsc$descriptor *ext)
 {
+    DSC_IN(ext);
     unsigned i;
     for (i = 0; i < sizeof edit_formats / sizeof edit_formats[0]; i++) {
         const struct dsc$descriptor *k = &edit_formats[i].ext;
@@ -241,24 +626,155 @@ static int edit_format(const struct dsc$descriptor *ext)
     return -1;
 }
 
+/*
+* Function: wf_save_filter
+*
+* Description: The formats of editing, in one table for the three places that
+*              have to agree: discovery (which extensions get the "edit"
+*              action), the service (for which documents the editor opens) and
+*              the worker (how a document is saved). They once disagreed -
+*              discovery and the service offered editing for 23 extensions, the
+*              worker could save six: an .rtf opened in the editor, took the
+*              user's changes, and every save failed.
+*
+*              wf_save_filter: the name of LibreOffice's export filter for an
+*              extension (lower case, without the dot), or NULL if documents of
+*              that format are not saved - the format a document was opened in
+*              is the format it is saved in, so there is no filter for a format
+*              LibreOffice only reads, and none yet for those whose round trip
+*              nobody has tested (the binary formats, RTF) or that carry what a
+*              save might lose (the template types).
+*
+*              The macro-enabled Word format (.docm) is saved with
+*              LibreOffice's "MS Word 2007 XML VBA" filter. LibreOffice keeps
+*              the document's macro project as it found it and writes it back -
+*              every stream of it, seen with 24.2 (e2e.py, the real worker) -
+*              and runs none of it: a document is loaded without macro
+*              execution. What it does not keep is a signature on the macros
+*              (word/vbaProjectSignature.bin): a document edited here has
+*              unsigned macros, as one edited anywhere does whose editor cannot
+*              sign them. That is the expected outcome (the owner's decision
+*              for 0.30); the README says so.
+*
+*              wf_editable: is editing offered for the extension? Not for
+*              everything the worker can save: the editor shows one part of a
+*              document, so of a presentation only the first slide could be
+*              worked on - offered are the text formats and, from 0.30.580, the
+*              workbooks (.xlsx and .ods), whose editing is refused when they
+*              have more than one sheet (WF_LOADED). Not the macro-enabled
+*              workbook (.xlsm) yet: what LibreOffice keeps of its macros has
+*              not been checked as it was for .docm.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       ext        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if ext is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 const struct dsc$descriptor *wf_save_filter(const struct dsc$descriptor *ext)
 {
+    DSC_IN(ext);
     int i = edit_format(ext);
     return i < 0 ? NULL : &edit_formats[i].filter;
 }
 
+/*
+* Function: wf_editable
+*
+* Description: 1 if editing is offered for files with the extension ext (the
+*              table of formats; wframe.h says which and why), else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       ext        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if ext is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_editable(const struct dsc$descriptor *ext)
 {
+    DSC_IN(ext);
     int i = edit_format(ext);
     return i >= 0 && edit_formats[i].offered;
 }
 
+/*
+* Function: wf_ext_kind
+*
+* Description: The kind of document (WF_KIND_*) of the extension ext if editing
+*              is offered for it, else -1.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       ext        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if ext is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_ext_kind(const struct dsc$descriptor *ext)
 {
+    DSC_IN(ext);
     int i = edit_format(ext);
     return i >= 0 && edit_formats[i].offered ? edit_formats[i].kind : -1;
 }
 
+/*
+* Function: wf_tile_ok
+*
+* Description: A tile: 1..WF_TILE_MAX_PX pixels a side, at a position up to
+*              WF_COORD_MAX, showing its area at a zoom of 1 % to 800 % (15
+*              twips are one pixel at 100 %) in each direction - the page
+*              rounds the two sides of an edge tile separately, so they need
+*              not agree. 1 if within.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       x          uint64_t  -               IN
+*       y          uint64_t  -               IN
+*       tw         uint64_t  -               IN
+*       th         uint64_t  -               IN
+*       cw         uint64_t  -               IN
+*       ch         uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_tile_ok(uint64_t x, uint64_t y, uint64_t tw, uint64_t th, uint64_t cw, uint64_t ch)
 {
     if (cw == 0 || ch == 0 || cw > WF_TILE_MAX_PX || ch > WF_TILE_MAX_PX) return 0;
@@ -272,6 +788,32 @@ int wf_tile_ok(uint64_t x, uint64_t y, uint64_t tw, uint64_t th, uint64_t cw, ui
     return 1;
 }
 
+/*
+* Function: wf_key_ok
+*
+* Description: 1 if a key event of type with the character ch and the key code
+*              code may go to LibreOffice in a document of kind (wframe.h:
+*              which keys, and why the function keys but F2 in a spreadsheet
+*              are refused); else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       kind       unsigned  -               IN
+*       type       uint64_t  -               IN
+*       ch         uint64_t  -               IN
+*       code       uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_key_ok(unsigned kind, uint64_t type, uint64_t ch, uint64_t code)
 {
     uint64_t key = code & 0x0FFFu;
@@ -290,6 +832,33 @@ int wf_key_ok(unsigned kind, uint64_t type, uint64_t ch, uint64_t code)
     return key >= 1024u && key <= 1031u;
 }
 
+/*
+* Function: wf_client_ok
+*
+* Description: 1 if the zoom (tpx pixels per ttw twips) is one a tile of that
+*              size would be painted at and the area x, y, w, h is not empty
+*              and lies within WF_COORD_MAX; else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       tpx        uint64_t  -               IN
+*       ttw        uint64_t  -               IN
+*       x          uint64_t  -               IN
+*       y          uint64_t  -               IN
+*       w          uint64_t  -               IN
+*       h          uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_client_ok(uint64_t tpx, uint64_t ttw, uint64_t x, uint64_t y, uint64_t w, uint64_t h)
 {
     /* the zoom of a tile of tpx pixels a side (wf_tile_ok), and an area
@@ -302,6 +871,36 @@ int wf_client_ok(uint64_t tpx, uint64_t ttw, uint64_t x, uint64_t y, uint64_t w,
     return x + w <= WF_COORD_MAX && y + h <= WF_COORD_MAX;
 }
 
+/*
+* Function: wf_mouse_ok
+*
+* Description: A mouse event: button down (0), up (1) or a move (2), at a
+*              position up to WF_COORD_MAX, a single, double or triple click,
+*              with the left button - or, for a move, none - and without
+*              modifiers other than Shift, which extends the selection to where
+*              the click is (Ctrl+click opens links and macros attached to
+*              objects). 1 if within.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       type       uint64_t  -               IN
+*       x          uint64_t  -               IN
+*       y          uint64_t  -               IN
+*       count      uint64_t  -               IN
+*       buttons    uint64_t  -               IN
+*       mod        uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_mouse_ok(uint64_t type, uint64_t x, uint64_t y, uint64_t count, uint64_t buttons, uint64_t mod)
 {
     if (type > 2 || (mod != 0 && mod != WF_KEY_SHIFT)) return 0;
@@ -311,8 +910,44 @@ int wf_mouse_ok(uint64_t type, uint64_t x, uint64_t y, uint64_t count, uint64_t 
     return buttons == 1 || (type == 2 && buttons == 0);
 }
 
+/*
+* Function: wf_uno_allowed
+*
+* Description: The UNO commands an editor may send (WF_UNO). An exact-match
+*              allowlist, checked by the service before forwarding and again by
+*              the worker before dispatching: postUnoCommand dispatches any URL
+*              it is given, not only argument-free ".uno:" commands - "macro:"
+*              and "vnd.sun.star.script:" URLs run Basic or script code, and a
+*              command URL can carry arguments
+*              (".uno:InsertGraphic?FileName:string=..."), which would let an
+*              editing user pull files the worker can read into the document
+*              and save them to the host. Only argument-free formatting and
+*              editing commands are listed; add a command here when the editor
+*              gains a button for it. The list is one per kind of document
+*              (WF_KIND_*): a text has its paragraphs, a spreadsheet its cells,
+*              rows and number formats, and some commands are both's. 1 if
+*              allowed in a document of that kind.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       kind       unsigned          -               IN
+*       cmd        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if cmd is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_uno_allowed(unsigned kind, const struct dsc$descriptor *cmd)
 {
+    DSC_IN(cmd);
     /* both kinds' */
     static const $DESCRIPTOR(u_bold, ".uno:Bold");
     static const $DESCRIPTOR(u_italic, ".uno:Italic");
@@ -396,11 +1031,91 @@ int wf_uno_allowed(unsigned kind, const struct dsc$descriptor *cmd)
     return 0;
 }
 
+/*
+* Function: wf_textsel_ok
+*
+* Description: The reading view (from 0.30.620): text is selected and copied,
+*              and nothing else reaches LibreOffice. Not by the mouse: a press
+*              on a word that is selected and a move drag it elsewhere, a click
+*              ticks a check box of a form, a press on a picture and a move
+*              shift it - and readers of one version share one document (app.c,
+*              doc_key): what one of them did, the others would see. So the
+*              selection is set where it is wanted by LibreOfficeKit's
+*              setTextSelection, which moves the cursor or one end of the
+*              selection to a point and does nothing else (WF_TEXTSEL): what 0
+*              the selection begins there, 1 it ends there, 2 the cursor goes
+*              there and nothing is selected (LOK_SETTEXTSELECTION_START, _END,
+*              _RESET); wf_textsel_ok: within those and WF_COORD_MAX.
+*
+*              Besides: the keys that move the cursor with Shift, which select
+*              (wf_read_key_ok - not without it: the cursor of a reading view
+*              is not shown, and the keys scroll the window), and three
+*              commands that select
+*              - all of the text, the word at the cursor, the sentence
+*              (wf_read_uno_allowed; LibreOffice 24.2 tried with each, the
+*              document unmodified after).
+*
+*              A workbook's reading view (from 0.30.650) has no
+*              setTextSelection - a spreadsheet selects cells, not text - and
+*              no mouse either: a selection dragged with it is moved, the
+*              corner of the cell cursor fills, a double click edits the cell,
+*              a click opens the list of an AutoFilter. The page finds the cell
+*              at a point by the grid's headers and goes there by name
+*              (WF_ARG_GOTO: ".uno:GoToCell", "B7" or "A1:C4"), to a sheet by
+*              its tab (WF_ARG_SHEET) - wf_read_arg_ok; the keys move the cell
+*              cursor, with and without Shift and Ctrl, and Return and Tab move
+*              it on (wf_read_key_ok with the kind); the commands that select
+*              are all, the column and the row of the cursor
+*              (wf_read_uno_allowed).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       what       uint64_t  -               IN
+*       x          uint64_t  -               IN
+*       y          uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_textsel_ok(uint64_t what, uint64_t x, uint64_t y)
 {
     return what <= 2 && x <= WF_COORD_MAX && y <= WF_COORD_MAX;
 }
 
+/*
+* Function: wf_read_key_ok
+*
+* Description: 1 if a key event may go to LibreOffice in a reading view of a
+*              document of kind: the keys that move the cursor with Shift in a
+*              text, the keys that move the cell cursor in a workbook
+*              (wframe.h); else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       kind       unsigned  -               IN
+*       type       uint64_t  -               IN
+*       ch         uint64_t  -               IN
+*       code       uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_read_key_ok(unsigned kind, uint64_t type, uint64_t ch, uint64_t code)
 {
     uint64_t key = code & 0x0FFFu, mods = code & ~(uint64_t) 0x0FFFu;
@@ -423,11 +1138,34 @@ int wf_read_key_ok(unsigned kind, uint64_t type, uint64_t ch, uint64_t code)
     return key >= 1024u && key <= 1031u && (mods == WF_KEY_SHIFT || mods == (WF_KEY_SHIFT | WF_KEY_CTRL));
 }
 
-/* the commands that select and do nothing else: all, the word or the
- * sentence at the cursor (a text), the column or the row of the cell
- * cursor (a spreadsheet) */
+/*
+* Function: selects
+*
+* Description: the commands that select and do nothing else: all, the word or
+*              the sentence at the cursor (a text), the column or the row of
+*              the cell cursor (a spreadsheet)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       cmd        dsc$descriptor *  const           IN
+*       kind       unsigned          -               IN
+*       any        int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if cmd is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int selects(const struct dsc$descriptor *cmd, unsigned kind, int any)
 {
+    DSC_IN(cmd);
     static const $DESCRIPTOR(u_all, ".uno:SelectAll");
     static const $DESCRIPTOR(u_word, ".uno:SelectWord");
     static const $DESCRIPTOR(u_sentence, ".uno:SelectSentence");
@@ -440,11 +1178,59 @@ static int selects(const struct dsc$descriptor *cmd, unsigned kind, int any)
            (str$compare_eql(cmd, &u_word) == 0 || str$compare_eql(cmd, &u_sentence) == 0);
 }
 
+/*
+* Function: wf_read_uno_allowed
+*
+* Description: 1 if the command cmd may go to LibreOffice in a reading view of
+*              a document of kind - only the commands that select (wframe.h);
+*              else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       kind       unsigned          -               IN
+*       cmd        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if cmd is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_read_uno_allowed(unsigned kind, const struct dsc$descriptor *cmd)
 {
+    DSC_IN(cmd);
     return selects(cmd, kind, 0);
 }
 
+/*
+* Function: wf_read_arg_ok
+*
+* Description: 1 if the argument what (WF_ARG_*) may be sent in a reading view
+*              of a document of kind: going to a cell or to a sheet of a
+*              workbook; else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       kind       unsigned  -               IN
+*       what       uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_read_arg_ok(unsigned kind, uint64_t what)
 {
     /* a workbook's reader goes to a cell or a range (the name box, a
@@ -453,6 +1239,49 @@ int wf_read_arg_ok(unsigned kind, uint64_t what)
     return kind == WF_KIND_SHEET && (what == WF_ARG_GOTO || what == WF_ARG_SHEET);
 }
 
+/*
+* Function: wf_key_edits
+*
+* Description: Can this input change the document? The service asks, for every
+*              event it passes on, to know whether the document has something
+*              to save. It used to take every area LibreOffice reported as
+*              changed for a change of the document - and LibreOffice reports
+*              areas when it has laid out a page or underlined a word it cannot
+*              spell: a document that was only opened was "unsaved" and was
+*              written back to its library. Keys that move the cursor or
+*              select, Escape, the mouse (LibreOffice moves no text by dragging
+*              it when it is driven this way - tried with 24.2) and "select
+*              all" change nothing; everything else may.
+*
+*              A spreadsheet adds keys that change nothing by themselves: F2
+*              starts the editing of a cell, Return and Tab move the cell
+*              cursor - or end the editing of a cell, whose typing has been
+*              counted already. Taken for changes, every walk through a sheet
+*              with Return would have had it saved back to its library, a new
+*              version each time. Selecting a column or a row is what "select
+*              all" is. In a spreadsheet the mouse can change something after
+*              all: a selection dragged with it is moved, and so is what the
+*              corner of the cell cursor is dragged over (filled). The page
+*              does not send those drags (editor.js); a page that did would
+*              have the change shown and saved with the next one.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       kind       unsigned  -               IN
+*       ch         uint64_t  -               IN
+*       code       uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_key_edits(unsigned kind, uint64_t ch, uint64_t code)
 {
     uint64_t key = code & 0x0FFFu;
@@ -467,8 +1296,31 @@ int wf_key_edits(unsigned kind, uint64_t ch, uint64_t code)
     return 1;
 }
 
+/*
+* Function: wf_uno_edits
+*
+* Description: 1 if the command cmd can change the document (anything that does
+*              not only select), else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       cmd        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if cmd is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_uno_edits(const struct dsc$descriptor *cmd)
 {
+    DSC_IN(cmd);
     /* what selects - all, a word, a sentence, a column, a row - changes
      * nothing; every other command does */
     return !selects(cmd, 0, 1);
@@ -525,14 +1377,58 @@ static const struct dsc$descriptor *const wf_states[WF_STATES] = {
     &st_count
 };
 
+/*
+* Function: wf_state_index
+*
+* Description: The index of the command name (without ".uno:") in the table of
+*              the states that travel to the page, or -1 if it is not there.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_state_index(const struct dsc$descriptor *name)
 {
+    DSC_IN(name);
     int i;
     for (i = 0; i < WF_STATES; i++)
         if (str$compare_eql(name, wf_states[i]) == 0) return i;
     return -1;
 }
 
+/*
+* Function: wf_state_name
+*
+* Description: The name of state i of the table (without ".uno:"), or NULL for
+*              an index of WF_STATES or more.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       i          unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 const struct dsc$descriptor *wf_state_name(unsigned i)
 {
     return i < WF_STATES ? wf_states[i] : NULL;
@@ -540,38 +1436,150 @@ const struct dsc$descriptor *wf_state_name(unsigned i)
 
 /* ---- commands with a value (wframe.h) ------------------------------------ */
 
-/* text that can be a name: well-formed UTF-8 without a control character,
- * 1 to max bytes */
+/*
+* Function: name_ok
+*
+* Description: text that can be a name: well-formed UTF-8 without a control
+*              character, 1 to max bytes
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       v          dsc$descriptor *  const           IN
+*       max        size_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if v is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int name_ok(const struct dsc$descriptor *v, size_t max)
 {
+    DSC_IN(v);
     const unsigned char *p = (const unsigned char *) v->dsc$a_pointer;
     size_t n = v->dsc$w_length, i;
-    if (n == 0 || n > max || !utf8_valid(p, n)) return 0;
+    if (n == 0 || n > max || !utf8_valid_dx(v)) return 0;
     for (i = 0; i < n; i++)
         if (p[i] < 0x20 || p[i] == 0x7F) return 0;
     return 1;
 }
 
+/*
+* Function: wf_paste_ok
+*
+* Description: What may be pasted: well-formed UTF-8 of a bounded length, with
+*              tab and line feed as the only control characters. The text is
+*              handed to LibreOffice as it is, so everything it need not see is
+*              refused here.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       text       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if text is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_paste_ok(const struct dsc$descriptor *text)
 {
+    DSC_IN(text);
     const unsigned char *p = (const unsigned char *) text->dsc$a_pointer;
     size_t n = text->dsc$w_length, i;
-    if (n == 0 || n > WF_PASTE_MAX || !utf8_valid(p, n)) return 0;
+    if (n == 0 || n > WF_PASTE_MAX || !utf8_valid_dx(text)) return 0;
     for (i = 0; i < n; i++)
         if ((p[i] < 0x20 && p[i] != '\t' && p[i] != '\n') || p[i] == 0x7F) return 0;
     return 1;
 }
 
+/*
+* Function: wf_paste_is_table
+*
+* Description: Text pasted into a spreadsheet whose cell is not being edited,
+*              and that has more than one cell's worth in it - a tab or a line
+*              feed, as text copied from Excel or from this editor has (cells
+*              separated by tabs, rows by line feeds): LibreOffice opens its
+*              "Text Import" dialog for such text (24.2), which nobody can
+*              answer in a worker and which it closes unanswered - nothing was
+*              pasted. Given an HTML table instead, it takes the rows and cells
+*              as they are and recognises numbers in them.
+*
+*              wf_paste_is_table: does the text have a tab or a line feed?
+*              wf_paste_table: the text as that table, appended to out - a row
+*              for each line (an empty last line, as a copied range ends with,
+*              is none), a cell for each piece between two tabs, and every
+*              character that HTML gives a meaning to written as an entity. The
+*              markup is this function's own and nothing of it comes from the
+*              page: a table of the page's would be a way to have LibreOffice
+*              load what an <img> or a <link> names. 0 if out could not take
+*              it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       text       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if text is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_paste_is_table(const struct dsc$descriptor *text)
 {
+    DSC_IN(text);
     size_t i;
     for (i = 0; i < text->dsc$w_length; i++)
         if (text->dsc$a_pointer[i] == '\t' || text->dsc$a_pointer[i] == '\n') return 1;
     return 0;
 }
 
+/*
+* Function: wf_paste_table
+*
+* Description: Appends text to out as an HTML table: a row for each line (an
+*              empty last line is none), a cell for each piece between two
+*              tabs, and & < > " written as entities. The markup is this
+*              function's own (wframe.h says why). 1, or 0 if out has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        buf *             -               IN/OUT
+*       text       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if text is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_paste_table(buf *out, const struct dsc$descriptor *text)
 {
+    DSC_IN(text);
     /* the character set in the document itself: LibreOffice's import of
      * HTML takes the bytes as Latin-1 otherwise */
     static const $DESCRIPTOR(h_head, "<html><head><meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\">"
@@ -585,6 +1593,7 @@ int wf_paste_table(buf *out, const struct dsc$descriptor *text)
     static const $DESCRIPTOR(e_quot, "&quot;");
     const char *p = text->dsc$a_pointer;
     size_t n = text->dsc$w_length, i, from = 0;
+    struct dsc$descriptor plain;
     /* the line feed that ends the last line begins no row */
     if (n && p[n - 1] == '\n') n--;
     buf_append(out, &h_head);
@@ -602,7 +1611,10 @@ int wf_paste_table(buf *out, const struct dsc$descriptor *text)
             }
         }
         /* what came before as it is, then the markup or the entity */
-        if (i > from) buf_add(out, p + from, i - from);
+        if (i > from) {
+            dsc_part(&plain, text, from, i - from);
+            buf_append(out, &plain);
+        }
         if (put) buf_append(out, put);
         from = i + 1;
     }
@@ -610,8 +1622,40 @@ int wf_paste_table(buf *out, const struct dsc$descriptor *text)
     return !out->failed;
 }
 
-int wf_page_next(const char *s, size_t n, size_t *at, uint32_t r[4])
+/*
+* Function: wf_page_next
+*
+* Description: The next rectangle with an area from LibreOffice's list of page
+*              rectangles ("x, y, w, h; ..."), read from offset *at on, into r;
+*              each number is clamped to 0..WF_COORD_MAX and *at is moved past
+*              the rectangle. 1 if there was one; 0 at the end of the list or
+*              at text that is not a rectangle (*at is then at the end).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       list       dsc64$descriptor *  const           IN
+*       at         size_t *            -               IN/OUT
+*       r          uint32_t[4]         -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if list is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int wf_page_next(const struct dsc64$descriptor *list, size_t *at, uint32_t r[4])
 {
+    DSC64_IN(list);
+    /* one string, read a character at a time inside this function, every
+     * index tested against its length */
+    const char *s = list->dsc64$pq_pointer;
+    size_t n = s ? (size_t) list->dsc64$q_length : 0;
     size_t i = *at;
     for (;;) {
         unsigned k = 0;
@@ -647,9 +1691,31 @@ int wf_page_next(const char *s, size_t n, size_t *at, uint32_t r[4])
     }
 }
 
-/* a font size: one to three digits, and at most one more behind a point */
+/*
+* Function: size_ok
+*
+* Description: a font size: one to three digits, and at most one more behind a
+*              point
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       v          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if v is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int size_ok(const struct dsc$descriptor *v)
 {
+    DSC_IN(v);
     const char *p = v->dsc$a_pointer;
     size_t n = v->dsc$w_length, i = 0;
     while (i < n && p[i] >= '0' && p[i] <= '9') i++;
@@ -658,9 +1724,30 @@ static int size_ok(const struct dsc$descriptor *v)
     return p[i] == '.' && i + 2 == n && p[i + 1] >= '0' && p[i + 1] <= '9';
 }
 
-/* a colour: 0 to 16777215 without leading zeros, or -1 */
+/*
+* Function: color_ok
+*
+* Description: a colour: 0 to 16777215 without leading zeros, or -1
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       v          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if v is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int color_ok(const struct dsc$descriptor *v)
 {
+    DSC_IN(v);
     static const $DESCRIPTOR(k_auto, "-1");
     uint64_t c = 0;
     if (str$compare_eql(v, &k_auto) == 0) return 1;
@@ -669,14 +1756,38 @@ static int color_ok(const struct dsc$descriptor *v)
     return dsc_to_u64(v, &c) && c <= 0xFFFFFFu;
 }
 
-/* A cell or a range to go to, as the name box takes it: one to three
- * letters, a row number of one to seven digits that does not begin with
- * 0, and optionally a colon and a second such. Nothing else - a sheet's
- * name, a named range, "$" - so that what reaches .uno:GoToCell is an
- * address and nothing LibreOffice would look up elsewhere. */
-static int cell_ref(const char *p, size_t n, size_t *used)
+/*
+* Function: cell_ref
+*
+* Description: A cell or a range to go to, as the name box takes it: one to
+*              three letters, a row number of one to seven digits that does not
+*              begin with 0, and optionally a colon and a second such. Nothing
+*              else - a sheet's name, a named range, "$" - so that what reaches
+*              .uno:GoToCell is an address and nothing LibreOffice would look
+*              up elsewhere.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       ref        dsc$descriptor *  const           IN
+*       used       size_t *          -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if ref is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int cell_ref(const struct dsc$descriptor *ref, size_t *used)
 {
-    size_t i = 0, d;
+    DSC_IN(ref);
+    const char *p = ref->dsc$a_pointer;
+    size_t n = ref->dsc$w_length, i = 0, d;
     while (i < n && i < 3 && ((p[i] >= 'A' && p[i] <= 'Z') || (p[i] >= 'a' && p[i] <= 'z'))) i++;
     if (i == 0 || i >= n || p[i] < '1' || p[i] > '9') return 0;
     for (d = i; d < n && d - i < 7 && p[d] >= '0' && p[d] <= '9'; d++) {}
@@ -684,17 +1795,71 @@ static int cell_ref(const char *p, size_t n, size_t *used)
     return 1;
 }
 
+/*
+* Function: goto_ok
+*
+* Description: 1 if v is what the Go To box may send: a cell address, or two of
+*              them joined by ':' (a range), and nothing else. Else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       v          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if v is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int goto_ok(const struct dsc$descriptor *v)
 {
-    const char *p = v->dsc$a_pointer;
+    DSC_IN(v);
     size_t n = v->dsc$w_length, a, b;
-    if (!cell_ref(p, n, &a)) return 0;
+    struct dsc$descriptor second;
+    if (!cell_ref(v, &a)) return 0;
     if (a == n) return 1;
-    return p[a] == ':' && cell_ref(p + a + 1, n - a - 1, &b) && a + 1 + b == n;
+    if (v->dsc$a_pointer[a] != ':') return 0;
+    /* what follows the colon, as a string of its own, must be a second
+     * address and nothing more */
+    dsc_part(&second, v, a + 1, n - a - 1);
+    return cell_ref(&second, &b) && a + 1 + b == n;
 }
 
+/*
+* Function: wf_sheet_ref
+*
+* Description: "<place>:<name>" - the place a number from 0 below WF_PARTS_MAX
+*              without leading zeros, the name 1 to WF_SHEET_NAME_MAX bytes of
+*              text without control characters - into its place and a view of
+*              its name. 1 if it is one.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       value      dsc$descriptor *  const           IN
+*       place      unsigned *        -               OUT
+*       name       dsc$descriptor *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_sheet_ref(const struct dsc$descriptor *value, unsigned *place, struct dsc$descriptor *name)
 {
+    DSC_IN(value);
     const char *p = value->dsc$a_pointer;
     size_t n = value->dsc$w_length, i = 0;
     unsigned v = 0;
@@ -706,8 +1871,33 @@ int wf_sheet_ref(const struct dsc$descriptor *value, unsigned *place, struct dsc
     return 1;
 }
 
+/*
+* Function: wf_sheet_name_ok
+*
+* Description: A sheet's new name, as Excel allows one: 1 to 31 characters of
+*              text, none of [ ] : * ? / \, and no apostrophe at its beginning
+*              or its end - a name LibreOffice would refuse, or that Excel
+*              would not open, is not passed on. 1 if it is one.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_sheet_name_ok(const struct dsc$descriptor *name)
 {
+    DSC_IN(name);
     const unsigned char *p = (const unsigned char *) name->dsc$a_pointer;
     size_t n = name->dsc$w_length, i, chars = 0;
     if (!name_ok(name, 31u * 4u) || p[0] == '\'' || p[n - 1] == '\'') return 0;
@@ -720,9 +1910,30 @@ int wf_sheet_name_ok(const struct dsc$descriptor *name)
     return chars <= 31;
 }
 
-/* which values a document of a kind takes: a text its paragraph styles
- * and the colour behind its letters, a spreadsheet the colour of its
- * cells, the content of one, where to go and its sheets */
+/*
+* Function: arg_kind_ok
+*
+* Description: which values a document of a kind takes: a text its paragraph
+*              styles and the colour behind its letters, a spreadsheet the
+*              colour of its cells, the content of one, where to go and its
+*              sheets
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       kind       unsigned  -               IN
+*       what       uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int arg_kind_ok(unsigned kind, uint64_t what)
 {
     switch (what) {
@@ -738,8 +1949,33 @@ static int arg_kind_ok(unsigned kind, uint64_t what)
     }
 }
 
+/*
+* Function: wf_arg_ok
+*
+* Description: 1 if value is a value the page may send for the argument what
+*              (WF_ARG_*) in a document of kind, else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       kind       unsigned          -               IN
+*       what       uint64_t          -               IN
+*       value      dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_arg_ok(unsigned kind, uint64_t what, const struct dsc$descriptor *value)
 {
+    DSC_IN(value);
     if (!arg_kind_ok(kind, what)) return 0;
     switch (what) {
     case WF_ARG_FONT:      return name_ok(value, 100);
@@ -764,9 +2000,42 @@ int wf_arg_ok(unsigned kind, uint64_t what, const struct dsc$descriptor *value)
     }
 }
 
+/*
+* Function: wf_arg_command
+*
+* Description: The .uno: command (NUL-terminated) and its JSON arguments for
+*              the argument what with value, into cmd and args. 1, or 0 with
+*              both empty when wf_arg_ok refuses the value or there is no
+*              memory.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       kind       unsigned          -               IN
+*       what       unsigned          -               IN
+*       value      dsc$descriptor *  const           IN
+*       cmd        dsc$descriptor *  -               IN/OUT
+*       args       dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value, cmd
+*               or args are not a valid descriptor.
+*               Changes dsc_nul.
+*               Can give the memory of args and cmd back (they are empty then).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int wf_arg_command(unsigned kind, unsigned what, const struct dsc$descriptor *value, struct dsc$descriptor *cmd,
                    struct dsc$descriptor *args)
 {
+    DSC_IN(value);
+    DSC_IN(cmd);
+    DSC_IN(args);
     /* The arguments as LibreOffice's dispatcher takes them from
      * LibreOfficeKit: {"<name>": {"type": "<type>", "value": <value>}}.
      * Each of these was sent to LibreOffice 24.2 and answered with the

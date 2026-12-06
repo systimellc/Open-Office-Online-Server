@@ -35,29 +35,57 @@
 #      does not tell upper from lower case, a checkout on Linux does;
 #   3. no project compiles two sources with the same name (their objects
 #      would be one file);
-#   4. the wiring: references between the projects, the solution, and the
-#      setup project name each other by the right GUIDs, and the setup
-#      project packages the two programs;
-#   5. the setup project packages nothing that belongs to Windows. Visual
-#      Studio looks at what the two programs import and adds every DLL it
-#      finds on the build machine to the package as a "detected
-#      dependency", unless the project says of that DLL: excluded. It says
-#      "should be excluded" in the build log and packages it all the same.
-#      Version 0.2.390 was shipped that way, with the build machine's
-#      bcrypt, ncrypt, crypt32, winhttp and httpapi next to the programs -
-#      where Windows looks first, and where no update reaches them. So
-#      every import library a program is linked with needs its DLL
-#      excluded in the setup project, and this is where a new one is
-#      noticed: here, and not in a build log on another machine. And the
-#      programs are linked so that they would not load such a copy
-#      (common.props: link.exe with /DEPENDENTLOADFLAG) - which nothing
-#      here can build, so the check is that the target is written as its
-#      comment says: one place, one condition, for the linker and the flag;
-#   6. the dialogs of the setup project: in the order Visual Studio wants,
-#      their fields under names that say what they are, and all of them
-#      passed to the installation
-#   6a. (the rest of 6:) the dialogs in the order Visual Studio wants
-#      them, and with texts that are this product's.
+#   4. the wiring: references between the projects and the solution name
+#      each other by the right GUIDs; the package is built after the
+#      programs it packs, the wizard after the package it embeds;
+#   4c. the language DLLs: wopiui.vcxproj makes one from the string table
+#      of one language and from nothing else - no code, no entry point, no
+#      library - into a folder of its own language; languages.vcxproj
+#      builds it for each language of languages.props; the solution builds
+#      that one, after BuildVersion and before the package;
+#   5. what the package installs: the two programs, the licence and the
+#      icon, and nothing else. Visual Studio's setup project added to the
+#      package every DLL it found the programs to import, unless the project
+#      excluded it: 0.2.390 was shipped with the build machine's bcrypt,
+#      ncrypt, crypt32, winhttp and httpapi next to the programs - where
+#      Windows looks first, and where no update reaches them. The WiX
+#      package names its files one by one; this is where a sixth is
+#      noticed. Its only DLLs are the language DLLs (Languages.wxs): one
+#      for each language, in lang\<tag>\, all in the one feature. And the programs are linked so that they would not load
+#      such a copy (common.props: link.exe with /DEPENDENTLOADFLAG) - which
+#      nothing here can build, so the check is that the target is written
+#      as its comment says: one place, one condition, for the linker and the
+#      flag;
+#   6. the settings pages of the package (Options.wxs): a field for every
+#      setting in the wizard's order, a checkbox for each on/off one, under
+#      each the wizard's help text, the rule for lists where there is a
+#      list, Next writing what a box shows into its setting, the pages
+#      linked from the licence to the ready page, and each box starting as
+#      the command line, the registry or the default has it;
+#   6b. the settings of an installation, in every place that names them.
+#      A setting travels: wizard field -> property of the package ->
+#      option of "wopisvc install" -> registry value. Five files spell out
+#      that chain (wopisetup.c, Product.wxs, Options.wxs, setup.c, README),
+#      none of them is compiled against another, and a name that differs in
+#      one of them is not an error anywhere: the setting is dropped, and the
+#      server is installed with a default nobody chose. So: the package's
+#      command line has each option once; its options are exactly those
+#      setup.c reads; its properties are exactly the wizard's fields, and
+#      the package declares each; a checkbox of the wizard starts as the
+#      default setup.c writes; README lists every property. And a property
+#      named after a placeholder of Visual Studio's dialog templates
+#      (EDITA1 ...), whose value was "1", stays out.
+#   6c. every XML file Windows tools read is well-formed, read by a strict
+#      parser: the WiX compiler refuses a file with two hyphens inside a
+#      comment (Product.wxs had them, and was never built), Visual Studio
+#      a project file. And the WiX project names an output directory,
+#      without which its targets build nothing. The wizard is built as
+#      OpenOfficeOnlineServer.exe, and asks for administrator rights itself.
+#   6d. the numbers of a build reach everything that is built from it. The
+#      programs and the package get them from version.h: the WiX project
+#      reads version and ProductCode from it when it builds, and the
+#      wizard's resource script includes it. The two patterns the WiX
+#      project reads with are applied here to the file.
 #
 # With --objects DIR --nm TOOL (wincheck.sh, which has compiled every
 # source for Windows into DIR/<name>.o):
@@ -130,30 +158,14 @@ def c_files(directory):
 def objname(source):
     return os.path.splitext(os.path.basename(source))[0]
 
-def pragma_libs(sources):
-    """The libraries sources ask for themselves: #pragma comment(lib, "x")."""
-    found = set()
-    for src in sources:
-        try:
-            with open(os.path.join(ROOT, src), encoding="utf-8", errors="replace") as f:
-                text = f.read()
-        except OSError:
-            continue
-        for lib in re.findall(r'#\s*pragma\s+comment\s*\(\s*lib\s*,\s*"([^"]+)"\s*\)', text):
-            lib = lib.lower()
-            found.add(lib[:-4] if lib.endswith(".lib") else lib)
-    return found
-
-# Import libraries whose DLLs Visual Studio's setup projects do not pick
-# up as dependencies: both programs are linked with them, and the build of
-# 0.2.390 - the one that packaged five others - neither named nor packaged
-# them. A library that is not in this list needs its DLL excluded in the
-# setup project (check 5); one that is added here needs a build log that
-# shows the same of it.
-LEFT_ALONE = set(["kernel32", "user32", "advapi32", "ole32", "oleaut32", "shell32", "ws2_32"])
-
 def main():
-    names = sorted(os.path.splitext(f)[0] for f in os.listdir(os.path.join(ROOT, "projects")) if f.endswith(".vcxproj"))
+    # BuildVersion.vcxproj is no C project: it compiles nothing and stamps
+    # the build's version numbers (checked under 4b); languages.vcxproj and
+    # wopiui.vcxproj compile nothing either and make the language DLLs
+    # (4c)
+    names = sorted(os.path.splitext(f)[0] for f in os.listdir(os.path.join(ROOT, "projects"))
+                   if f.endswith(".vcxproj") and f not in ("BuildVersion.vcxproj", "languages.vcxproj",
+                                                            "wopiui.vcxproj"))
     if not check(names == ["lokworker", "vmsrt_core", "wopicore", "wopisvc"], "the four C projects are there %s" % names):
         return
     proj = dict((n, Project(n)) for n in names)
@@ -190,88 +202,167 @@ def main():
     listed = dict((m.group(2).replace("\\", "/"), m.group(3).upper())
                   for m in re.finditer(r'(?m)^Project\("\{[0-9A-Fa-f-]+\}"\) = "([^"]+)", "([^"]+)", "(\{[0-9A-Fa-f-]+\})"', sln))
     check(all(listed.get("projects/%s.vcxproj" % n) == proj[n].guid for n in names) and
-          "installer/WopiServerSetup.vdproj" in listed and len(listed) == 5,
-          "the solution lists the four projects with their GUIDs, and the setup project")
-    with open(os.path.join(ROOT, "installer", "WopiServerSetup.vdproj"), encoding="utf-8-sig") as f:
-        vd = f.read()
-    packaged = set(g.upper() for g in re.findall(r'"OutputProjectGuid" = "8:(\{[0-9A-Fa-f-]+\})"', vd))
+          "installer/wix/WopiServerSetupWix.wixproj" in listed and
+          "installer/wrapper/wopisetup.vcxproj" in listed and "projects/BuildVersion.vcxproj" in listed and
+          "projects/languages.vcxproj" in listed and len(listed) == 8,
+          "the solution lists the four C projects, the language DLLs, the package (WiX), the wizard, and "
+          "BuildVersion - and no other package: the Visual Studio setup project is retired")
+    # --- 4b. the version numbers of a build come first. BuildVersion
+    # stamps them in its pre-build step; every other project depends on it,
+    # so nothing is compiled or packaged before - also when projects are
+    # built in parallel. (Visual Studio and MSBuild order by these
+    # dependencies, not by the order of the file.)
+    bv = ET.parse(os.path.join(ROOT, "projects", "BuildVersion.vcxproj")).getroot()
+    bv_guid = (bv.find(".//%sProjectGuid" % NS).text or "").upper()
+    bv_kind = bv.find(".//%sConfigurationType" % NS).text
+    bv_event = [e.text for e in bv.iter(NS + "Command") if e.text]
+    bv_fast = [e.text for e in bv.iter(NS + "DisableFastUpToDateCheck")]
+    check(listed.get("projects/BuildVersion.vcxproj") == bv_guid and bv_kind == "Utility" and
+          not list(bv.iter(NS + "ClCompile")) and bv_fast == ["true"] and
+          bv_event == ['powershell -NoProfile -ExecutionPolicy Bypass -File '
+                       '"$(MSBuildThisFileDirectory)..\\tools\\Set-BuildVersion.ps1" -PreBuild'],
+          "BuildVersion compiles nothing, runs Set-BuildVersion.ps1 -PreBuild before it builds, and is never "
+          "skipped as up to date")
+    deps = {}
+    for m in re.finditer(r'(?ms)^Project\("\{[0-9A-Fa-f-]+\}"\) = "[^"]+", "([^"]+)", "\{[0-9A-Fa-f-]+\}"\n(.*?)^EndProject$',
+                         sln.replace("\r\n", "\n")):
+        deps[m.group(1).replace("\\", "/")] = set(g.upper() for g in re.findall(r"(\{[0-9A-Fa-f-]+\}) = ", m.group(2)))
+    late = sorted(p for p in listed if p != "projects/BuildVersion.vcxproj" and bv_guid not in deps.get(p, set()))
+    check(len(deps) == 8 and not late,
+          "every other project of the solution depends on BuildVersion%s" % (late and " - NOT " + ", ".join(late) or ""))
     programs = set(proj[n].guid for n in names if proj[n].kind == "Application")
-    check(packaged == programs and len(programs) == 2,
-          "the setup project packages the output of the two programs, and of nothing else")
-    # The files it packages besides the programs. Visual Studio resolves
-    # their paths from the project's directory, and a file that is not
-    # there stops the build of the package - on the build machine, which
-    # is the first place that would notice.
-    # A "File" entry is one of two things: a file the project packages,
-    # or a dependency Visual Studio detected and the project excludes (5.).
-    entries = dict((m.group(1), dict(re.findall(r'"(\w+)" = "\d+:([^"]*)"', m.group(2))))
-                   for m in re.finditer(r'"\{1FB2D0AE-D3B9-43D4-B9DD-F88EC61E35DE\}:(_[0-9A-F]+)"\s*\{([^{}]*)\}', vd))
-    files = dict((k, e.get("SourcePath", "").replace("\\\\", "/")) for k, e in entries.items()
-                 if e.get("Exclude") == "FALSE" and e.get("IsDependency") == "FALSE")
-    excluded = dict((e.get("SourcePath", "").lower(), k) for k, e in entries.items()
-                    if e.get("Exclude") == "TRUE" and e.get("IsDependency") == "TRUE")
-    gone = sorted(p for p in files.values()
-                  if not exists_exactly(os.path.normpath(os.path.join("installer", p)).replace(os.sep, "/")))
-    check(len(files) >= 3 and not gone,
-          "the setup project: every file it packages exists, spelt that way%s" % (gone and " - NOT " + ", ".join(gone) or ""))
-    # What points at one of those files by its key: the icon of the product
-    # in "Apps & features" and the banner of every dialog. A key that names
-    # no file is no error to the editor - the build fails, or the dialogs
-    # come out without a picture.
-    listed_keys = set(re.findall(r'"MsmKey" = "8:(_[0-9A-F]+)"', vd))
-    icon = re.findall(r'"ARPPRODUCTICON" = "8:([^"]*)"', vd)
-    banners = re.findall(r'"Name" = "8:BannerBitmap"[^{}]*?"Setting" = "3:([0-9])"(?:\s*"Value" = "8:([^"]*)")?', vd)
-    check(len(icon) == 1 and files.get(icon[0], "").endswith(".ico") and icon[0] in listed_keys,
-          "the setup project: the product's icon is a file it packages (%s)" % files.get(icon[0] if icon else "", "none"))
-    check(len(banners) == 12 and all(s == "2" and files.get(v, "").endswith(".bmp") and v in listed_keys for s, v in banners),
-          "the setup project: each of its %d dialogs shows the banner, a file it packages" % len(banners))
-    # the banner itself: the size the dialogs are made for (another one is
-    # stretched), uncompressed 24 bit as every version of Windows Installer
-    # shows it
-    try:
-        with open(os.path.join(ROOT, "installer", "banner.bmp"), "rb") as f:
-            head = f.read(54)
-        import struct
-        size = struct.unpack("<iiHHI", head[18:34]) if head[:2] == b"BM" and len(head) == 54 else None
-    except OSError:
-        size = None
-    check(size == (500, 70, 1, 24, 0), "the banner is a 500 x 70 bitmap, 24 bit, uncompressed%s" % ("" if size else " - NOT readable"))
+    check(deps.get("installer/wix/WopiServerSetupWix.wixproj", set()) >= programs and len(programs) == 2 and
+          deps.get("installer/wrapper/wopisetup.vcxproj", set()) >= {listed.get("installer/wix/WopiServerSetupWix.wixproj")},
+          "the package is built after the two programs it packs, the wizard after the package it embeds")
+    # Visual Studio names a project after its file, and a solution holds
+    # no two projects of one name. A solution file written by hand can say
+    # otherwise and is then not what Visual Studio would have written.
+    called = [(m.group(1), os.path.splitext(os.path.basename(m.group(2).replace("\\", "/")))[0])
+              for m in re.finditer(r'(?m)^Project\("\{[0-9A-Fa-f-]+\}"\) = "([^"]+)", "([^"]+)", "\{[0-9A-Fa-f-]+\}"', sln)]
+    misnamed = sorted("%s (file %s)" % c for c in called if c[0] != c[1])
+    check(len(called) == 8 and not misnamed and len(set(n.lower() for n, _ in called)) == 8,
+          "each project is listed under the name of its file, and no two have the same%s"
+          % (misnamed and " - NOT " + ", ".join(misnamed) or ""))
 
-    # --- 5. nothing of Windows in the package
-    # An entry that is neither packaged nor an excluded dependency is a
-    # detected dependency somebody saved without excluding it: packaged.
-    odd = sorted(e.get("SourcePath", "?") for k, e in entries.items() if k not in files and k not in excluded.values())
-    programs_in = sorted(set(n for k in files for n in (entries[k].get("SourcePath", ""), entries[k].get("TargetName", ""))
-                             if n.lower().endswith((".dll", ".exe", ".sys", ".ocx"))))
-    check(not odd and not programs_in and len(entries) == len(files) + len(excluded),
-          "the setup project packages no program or DLL besides the two outputs%s"
-          % ((odd or programs_in) and " - but " + ", ".join(odd + programs_in) or ""))
-    # the key of each program's output in the setup project, and who is
-    # recorded as needing which file ("Hierarchy")
-    outputs = dict((g.upper(), k) for k, g in re.findall(
-        r'"\{5259A561-127C-4D43-A0A1-72F10C7B3BF8\}:(_[0-9A-F]+)"\s*\{[^{}]*?"OutputProjectGuid" = "8:(\{[0-9A-Fa-f-]+\})"', vd))
-    owned = set(re.findall(r'"MsmKey" = "8:(_[0-9A-F]+)"\s*"OwnerKey" = "8:(_[0-9A-F]+)"', vd))
-    wanted, missing = set(), []
-    for name in names:
-        p = proj[name]
-        if p.kind != "Application":
-            continue
-        # what the linker is given by name, and what the sources of the
-        # program and of the libraries it references ask for themselves
-        libs = set(p.libs) | pragma_libs(p.sources + [s for r, _ in p.refs if r in proj for s in proj[r].sources])
-        for lib in sorted(libs - LEFT_ALONE):
-            dll = lib + ".dll"
-            wanted.add(dll)
-            key = excluded.get(dll)
-            e = entries.get(key, {})
-            if key is None or e.get("TargetName", "").lower() != dll or (key, outputs.get(p.guid)) not in owned:
-                missing.append("%s of %s" % (dll, name))
-    check(len(outputs) == 2 and wanted and not missing,
-          "the setup project excludes the DLL of every import library the programs are linked with (%s)%s"
-          % (", ".join(sorted(wanted)), missing and " - NOT " + ", ".join(missing) or ""))
-    stale = sorted(set(excluded) - wanted)
-    check(not stale, "and excludes nothing else: every exclusion has a program that imports the DLL%s"
-          % (stale and " - NOT " + ", ".join(stale) or ""))
+    # --- 4c. the language DLLs. A DLL with code in it, or one that imports
+    # a library, would be one more program in the package - loaded as data
+    # it would not run, but nothing would show that it is there. So the
+    # project gives the linker the compiled string table and nothing else:
+    # no source, no entry point, no default library. Each language its own
+    # folder (the names are the same, the folder is the language) and its
+    # own intermediate folder, so that the languages can be built side by
+    # side. languages.vcxproj builds it once for each language of the
+    # generated list, and the solution builds that project, not this one.
+    lp = ET.parse(os.path.join(ROOT, "projects", "languages.vcxproj")).getroot()
+    ui = ET.parse(os.path.join(ROOT, "projects", "wopiui.vcxproj")).getroot()
+    def texts(root, tag):
+        return [(e.text or "") for e in root.iter(NS + tag)]
+    ui_guid = (ui.find(".//%sProjectGuid" % NS).text or "").upper()
+    lp_guid = (lp.find(".//%sProjectGuid" % NS).text or "").upper()
+    check(texts(ui, "ConfigurationType") == ["DynamicLibrary"] and not list(ui.iter(NS + "ClCompile")) and
+          [e.get("Include") for e in ui.iter(NS + "ResourceCompile") if e.get("Include")] ==
+          ["..\\lang\\rc\\$(WopiLang).rc"] and
+          texts(ui, "NoEntryPoint") == ["true"] and texts(ui, "IgnoreAllDefaultLibraries") == ["true"] and
+          texts(ui, "AdditionalDependencies") == [""] and texts(ui, "TargetName") == ["wopiui"] and
+          texts(ui, "TargetMachine") == ["MachineX64"] and texts(ui, "WopiResourceOnly") == ["true"] and
+          texts(ui, "OutDir") == ["$(SolutionDir)bin\\$(Platform)\\$(Configuration)\\lang\\$(WopiLang)\\"] and
+          "$(WopiLang)" in "".join(texts(ui, "IntDir")) and
+          [e.get("Project") for e in ui.iter(NS + "Import") if e.get("Project") == "common.props"] == ["common.props"],
+          "wopiui.vcxproj: a DLL of one language's string table and nothing else (no source, no entry point, no "
+          "library), for x64 (no object names the machine), in lang\\<tag>\\, built with the settings and the "
+          "signature of every program but /DEPENDENTLOADFLAG (WopiResourceOnly)")
+    msb = [e for e in lp.iter(NS + "MSBuild")]
+    props = ET.parse(os.path.join(ROOT, "projects", "languages.props")).getroot()
+    tags = [e.get("Include") for e in props.iter(NS + "WopiLanguage")]
+    rcs = sorted(f[:-3] for f in os.listdir(os.path.join(ROOT, "lang", "rc")) if f.endswith(".rc"))
+    check(texts(lp, "ConfigurationType") == ["Utility"] and texts(lp, "DisableFastUpToDateCheck") == ["true"] and
+          [e.get("Project") for e in lp.iter(NS + "Import") if e.get("Project") == "languages.props"] ==
+          ["languages.props"] and len(msb) == 2 and
+          all(m.get("Projects", "").startswith("@(") and m.get("BuildInParallel") == "true" and
+              "SolutionDir=$(SolutionDir)" in m.get("Properties", "") for m in msb) and
+          sorted(m.get("Targets") for m in msb) == ["Build", "Clean"] and
+          "WopiLang=%(WopiLanguage.Identity)" in "".join(texts(lp, "AdditionalProperties")) and
+          sorted(tags) == rcs and len(tags) == len(set(tags)) and "en-US" not in tags,
+          "languages.vcxproj builds and cleans wopiui.vcxproj for each language of languages.props, which are "
+          "the languages with a string table (%d), English not among them: the program has it" % len(tags))
+    check(ui_guid not in listed.values() and listed.get("projects/languages.vcxproj") == lp_guid and
+          bv_guid in deps.get("projects/languages.vcxproj", set()) and
+          lp_guid in deps.get("installer/wix/WopiServerSetupWix.wixproj", set()),
+          "the solution builds the languages through languages.vcxproj, after BuildVersion (the DLLs carry the "
+          "build's version) and before the package that installs them")
+
+    # --- 5. what the package installs: the product's files, nothing of Windows
+    def read(*parts):
+        with open(os.path.join(ROOT, *parts), encoding="utf-8-sig") as f:
+            return f.read()
+    W = "{http://schemas.microsoft.com/wix/2006/wi}"
+    wxs = read("installer", "wix", "Product.wxs")
+    try:
+        wix = ET.fromstring(wxs.encode("utf-8"))
+    except ET.ParseError as e:
+        wix = ET.fromstring(b'<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"/>')
+        check(False, "Product.wxs is well-formed XML - NOT: %s" % e)
+    files = dict((e.get("Name"), e.get("Source")) for e in wix.iter(W + "File"))
+    want_files = {"wopisvc.exe": "$(var.BinDir)\\wopisvc.exe", "lokworker.exe": "$(var.BinDir)\\lokworker.exe",
+                  "COPYING.LESSER.txt": "$(var.RepoRoot)\\COPYING.LESSER", "systime.ico": "$(var.InstallerDir)\\systime.ico"}
+    check(files == want_files and len(list(wix.iter(W + "File"))) == 4,
+          "the package installs the two programs, the licence and the icon, and nothing else - no DLL of Windows "
+          "as a copy from the build machine (0.2.390 shipped five) %s" % sorted(files))
+    feature = [c.get("Id") for f in wix.iter(W + "Feature") for c in f.iter(W + "ComponentRef")]
+    comps = [c.get("Id") for c in wix.iter(W + "Component")]
+    check(sorted(feature) == sorted(comps) and len(comps) == 4 and
+          all(c.get("Win64") == "yes" and c.get("Guid") == "*" for c in wix.iter(W + "Component")),
+          "each file is a 64-bit component of its own, with a code WiX derives from its path, and all of them are "
+          "in the one feature")
+    # the language DLLs: Languages.wxs, which mk_lang.py makes (its --check
+    # sees that it is what the catalogs make); here, that it installs what
+    # languages.vcxproj builds, where the service looks, in the one feature
+    try:
+        langs = ET.parse(os.path.join(ROOT, "installer", "wix", "Languages.wxs")).getroot()
+    except ET.ParseError as e:
+        langs = ET.fromstring(b'<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"/>')
+        check(False, "Languages.wxs is well-formed XML - NOT: %s" % e)
+    lang_dir = [d for d in langs.iter(W + "Directory") if d.get("Id") == "LangDir"]
+    placed = []
+    for d in (lang_dir[0] if lang_dir else []):
+        fs = [(f.get("Name"), f.get("Source"), f.get("KeyPath")) for f in d.iter(W + "File")]
+        cs = [(c.get("Win64"), c.get("Guid")) for c in d.iter(W + "Component")]
+        placed.append((d.get("Name"), fs, cs))
+    want = [(t, [("wopiui.dll", "$(var.BinDir)\\lang\\%s\\wopiui.dll" % t, "yes")], [("yes", "*")]) for t in tags]
+    group = [c.get("Id") for g in langs.iter(W + "ComponentGroup") if g.get("Id") == "cg_languages"
+             for c in g.iter(W + "ComponentRef")]
+    lang_comps = [c.get("Id") for c in langs.iter(W + "Component")]
+    check(len(lang_dir) == 1 and lang_dir[0].get("Name") == "lang" and placed == want and
+          sorted(group) == sorted(lang_comps) and len(lang_comps) == len(tags) and
+          [d.get("Id") for d in langs.iter(W + "DirectoryRef")] == ["INSTALLFOLDER"] and
+          [g.get("Id") for f in wix.iter(W + "Feature") for g in f.iter(W + "ComponentGroupRef")] == ["cg_languages"],
+          "the package installs each language DLL as lang\\<tag>\\wopiui.dll below the program, a 64-bit "
+          "component of its own, all of them in the one feature (%d)" % len(placed))
+    # what the package and its dialogs take from installer/: they must be
+    # there, spelt that way - the WiX linker stops at a missing one, on the
+    # build machine
+    pictures = dict((v.get("Id"), v.get("Value")) for v in wix.iter(W + "WixVariable"))
+    taken = [s.replace("$(var.InstallerDir)\\", "installer/") for s in list(want_files.values()) + list(pictures.values())
+             if s.startswith("$(var.InstallerDir)\\")]
+    gone = sorted(t for t in taken if not exists_exactly(t.replace("\\", "/")))
+    check(sorted(pictures) == ["WixUIBannerBmp", "WixUIDialogBmp", "WixUILicenseRtf"] and len(taken) == 4 and not gone,
+          "the banner, the picture of the first and last page, and the licence of the dialogs are files of "
+          "installer/ that exist%s" % (gone and " - NOT " + ", ".join(gone) or ""))
+    licence = read("installer", "license.rtf")
+    check("GNU LESSER GENERAL PUBLIC LICENSE" in licence and "Version 2.1" in licence and licence.startswith("{\\rtf1"),
+          "the licence page shows the product's licence, the LGPL 2.1, as RTF")
+    import struct
+    def bmp(name):
+        try:
+            with open(os.path.join(ROOT, "installer", name), "rb") as f:
+                head = f.read(54)
+        except OSError:
+            return None
+        return struct.unpack("<iiHHI", head[18:34]) if head[:2] == b"BM" and len(head) == 54 else None
+    # uncompressed 24 bit, as every version of Windows Installer shows it;
+    # the banner the size it has always had, the dialog picture WiX's size
+    check(bmp("banner.bmp") == (500, 70, 1, 24, 0) and bmp("dialog.bmp") == (493, 312, 1, 24, 0),
+          "the banner is a 500 x 70 bitmap and the dialog picture 493 x 312, 24 bit, uncompressed")
 
     # The linker and its flag (common.props). The flag must reach link.exe
     # and no other linker - an older lld-link fails on it - so it is added
@@ -288,10 +379,20 @@ def main():
     imported = [n for n in names if proj[n].kind == "Application" and
                 any(e.get("Project") == "common.props"
                     for e in ET.parse(os.path.join(ROOT, "projects", n + ".vcxproj")).getroot().iter(NS + "Import"))]
+    # ... and not to a DLL without code (WopiResourceOnly, the language
+    # DLLs): it imports nothing, and link.exe cannot store the flag in an
+    # image without the C runtime's load configuration (LNK4266)
+    groups = [g.get("Condition") for t in hooks for g in t.iter(NS + "ItemGroup")
+              if list(g.iter(NS + "AdditionalOptions"))]
+    resource_only = sorted(f for f in os.listdir(os.path.join(ROOT, "projects")) if f.endswith(".vcxproj") and
+                           [e.text for e in ET.parse(os.path.join(ROOT, "projects", f)).getroot()
+                            .iter(NS + "WopiResourceOnly")] == ["true"])
     check(len(hooks) == 1 and "'$(WopiLinker)' != 'lld'" in (hooks[0].get("Condition") or "") and tool == ["link.exe"] and
-          len(opts) == 1 and opts[0].split() == [flag, "%(Link.AdditionalOptions)"] and said == 1 and len(imported) == 2,
+          len(opts) == 1 and opts[0].split() == [flag, "%(Link.AdditionalOptions)"] and said == 1 and len(imported) == 2 and
+          groups == ["'$(WopiResourceOnly)' != 'true'"] and resource_only == ["wopiui.vcxproj"],
           "common.props: one target sets the linker to link.exe and gives it %s, under one condition that "
-          "WopiLinker=lld switches off; both programs import it" % flag)
+          "WopiLinker=lld switches off; both programs import it; the language DLLs, which import nothing, link "
+          "without it" % flag)
     # The worker's threads - LibreOffice's main thread among them, which
     # is where documents are converted - get the stack LibreOffice links
     # its own program with. The linker's default is a tenth of it.
@@ -299,66 +400,302 @@ def main():
              .iter(NS + "StackReserveSize")]
     check(stack == ["10000000"], "lokworker is linked with the stack of soffice.bin, 10000000 bytes %s" % stack)
 
-    # --- 6. the dialogs
-    # "All custom dialogs must precede the 'Installation Folder' dialog",
-    # says Visual Studio when it builds the package. Each group of dialogs
-    # (installation, administrative installation; start, progress, end)
-    # begins with a key of this kind; within one, a lower sequence number
-    # comes first.
-    late = []
-    for group in vd.split('"{DF760B10-853B-4699-99F2-AFF7185B4A62}:')[1:]:
-        dialogs = re.findall(r'"Sequence" = "3:(\d+)"\s*"DisplayName" = "8:([^"]*)"\s*"UseDynamicProperties" = "11:\w+"\s*'
-                             r'"IsDependency" = "11:\w+"\s*"SourcePath" = "8:[^"]*?(\w+)\.wid"', group)
-        folder = [int(q) for q, _, wid in dialogs if wid in ("VsdFolderDlg", "VsdAdminFolderDlg")]
-        late += [n.strip() for q, n, wid in dialogs if wid.startswith("VsdCustom") and folder and int(q) > min(folder)]
-    check(len(vd.split('.wid"')) == 13 and not late,
-          "the setup project: its 12 dialogs are there, and a dialog of its own comes before the folder dialog%s"
-          % (late and " - NOT " + ", ".join(late) or ""))
-    # The options of the setup. A field of a dialog sets a property of the
-    # package, and that property is what an unattended installation names
-    # on its command line (msiexec /i ... EXTERNALURL=...). Visual Studio
-    # calls them EDITA1, EDITA2, ...; they have names that say what they
-    # are. A field that is shown must not be left with a designer's name,
-    # and the install action has to pass every option - under the old
-    # names as well, and those first: wopisvc takes the last value that is
-    # not empty, so a command line written for an older package still
-    # means what it meant.
-    fields = {}
-    for dlg, body in re.findall(r'"DisplayName" = "8:(Textboxes\s+\(\w\))"(.*?)\n                    \}', vd, re.S):
-        for n in "1234":
-            prop = re.search(r'"Name" = "8:Edit%sProperty".*?"Value" = "8:(\w+)"' % n, body, re.S)
-            shown = re.search(r'"Name" = "8:Edit%sVisible".*?"Value" = "3:(\d)"' % n, body, re.S)
-            if prop and shown and shown.group(1) == "1":
-                fields[prop.group(1)] = " ".join(dlg.split())
-    want = {"EXTERNALURL": "Textboxes (A)", "ALLOWEDHOSTS": "Textboxes (A)", "CERTHASH": "Textboxes (A)",
-            "PORT": "Textboxes (A)", "EDITING": "Textboxes (B)"}
-    check(fields == want,
-          "the setup project: the fields of its dialogs set properties with names of their own - EXTERNALURL, "
-          "ALLOWEDHOSTS, CERTHASH, PORT, and EDITING for editing in the browser - and none that is shown has a "
-          "name Visual Studio gave it %s" % sorted(fields.items()))
-    args = re.findall(r'"Arguments" = "8:(install [^"]*)"', vd)
-    check(args == ["install --external-url=[EDITA1] --allowed-hosts=[EDITA2] --cert=[EDITA3] --port=[EDITA4] "
-                   "--external-url=[EXTERNALURL] --allowed-hosts=[ALLOWEDHOSTS] --cert=[CERTHASH] --port=[PORT] "
-                   "--editing=[EDITING] --viewer-hosts=[ONLINEVIEWERHOSTS] --viewer-http=[ONLINEVIEWERHTTP]"],
-          "the setup project: the installation passes every option to wopisvc, under the names the options had "
-          "before 0.30 and then under their own, which count if they are given - and, from 0.30.570, the "
-          "Online Viewers' hosts and their http setting, which have no field in a dialog %s" % args)
-    # What the Welcome dialogs say. Two texts: the greeting, which is
-    # Visual Studio's own and names the product by its property, and the
-    # box below it - by default a threat of prosecution for copying, which
-    # is the opposite of this product's licence, and once a text left over
-    # from the project this one was started from. Both dialogs (the
-    # installation and the administrative one) state the licence.
-    said = re.findall(r'"Name" = "8:(CopyrightWarning|Welcome)"[^{}]*?"Setting" = "3:(\d)"\s*"Value" = "8:([^"]*)"', vd)
-    wrong = sorted(set(n for n, setting, value in said
-                       if not (n == "Welcome" and setting == "1" and value == "#1203") and
-                       not (n == "CopyrightWarning" and setting == "2" and value.startswith("Open Office Online Server is") and
-                            "GNU Lesser General Public License, version 2.1 or any later version" in value and
-                            "COPYING.LESSER.txt" in value and
-                            files.get("_F84F9984CE99A9CA3125020C208EBB48") == "../COPYING.LESSER")))
-    check(len(said) == 4 and not wrong,
-          "the setup project: both Welcome dialogs greet in Visual Studio's words and state the licence, whose text is packaged%s"
-          % (wrong and " - NOT " + ", ".join(wrong) or ""))
+    # --- 6b. the settings, in every place that names them
+    setup_c, wincfg_c = read("src", "win", "setup.c"), read("src", "win", "wincfg.c")
+    wizard_c, readme = read("installer", "wrapper", "wopisetup.c"), read("README.md")
+    # wopisvc install: the option names parse_opts compares with
+    body = re.search(r"\nstatic int parse_opts\(.*?\n}\n", setup_c, re.S)
+    known = sorted(re.findall(r'static const \$DESCRIPTOR\(o_\w+, "([a-z0-9-]+)"\);', body.group(0))) if body else []
+    # the command line the package builds
+    run = [e.get("Value") for e in wix.iter(W + "CustomAction") if e.get("Id") == "SetRunInstall"]
+    head = '"[#fil_wopisvc]" install '
+    pairs = re.findall(r"--([a-z0-9-]+)=\[([A-Z0-9_]+)\]", run[0]) if len(run) == 1 else []
+    line = head + " ".join("--%s=[%s]" % p for p in pairs)
+    check(len(run) == 1 and run[0] == line and len(pairs) > 20 and
+          len(set(o for o, _ in pairs)) == len(pairs) == len(set(q for _, q in pairs)),
+          "the package runs the quoted wopisvc.exe with \"install\" and %d options, each once, each with a property "
+          "of its own, nothing quoted and nothing else" % len(pairs))
+    placeholders = sorted(q for _, q in pairs if re.match(r"(EDIT|CHECKBOX|BUTTON)[A-Z]\d", q))
+    check(pairs and not placeholders,
+          "no option is passed a property named like a placeholder of Visual Studio's dialog templates - those "
+          "held the value \"1\"%s" % (placeholders and " - NOT " + ", ".join(placeholders) or ""))
+    options = sorted(o for o, _ in pairs)
+    check(known and options == known,
+          "the package passes exactly the options \"wopisvc install\" reads (setup.c, parse_opts)%s"
+          % (options != known and " - only in the package: %s; only in setup.c: %s"
+             % (", ".join(sorted(set(options) - set(known))) or "none", ", ".join(sorted(set(known) - set(options))) or "none") or ""))
+    props = sorted(q for _, q in pairs)
+    declared = sorted(e.get("Id") for e in wix.iter(W + "Property") if e.get("Secure") == "yes")
+    check(declared == props,
+          "Product.wxs declares each of these properties, as a secure one, and no other%s"
+          % (declared != props and " - not declared: %s; declared and not passed: %s"
+             % (", ".join(sorted(set(props) - set(declared))) or "none", ", ".join(sorted(set(declared) - set(props))) or "none") or ""))
+    # the wizard: one row per setting - property, registry value it is
+    # pre-filled from, label, kind, page, the state a checkbox starts in, and
+    # the help text /? shows
+    def c_text(literals):
+        return "".join(re.findall(r'L"((?:[^"\\]|\\.)*)"', literals)).replace('\\"', '"').replace("\\\\", "\\")
+    table = re.search(r"static const field g_fields\[\] = \{\n(.*?)\n\};\n", wizard_c, re.S)
+    rows = [(m.group(1), m.group(2), m.group(4), int(m.group(5)), int(m.group(6)), c_text(m.group(7)))
+            for m in re.finditer(r'\{\s*L"([A-Z0-9_]+)",\s*L"(\w+)",\s*L"((?:[^"\\]|\\.)*)",\s*(F_TEXT|F_LIST|F_NUM|F_BOOL),'
+                                 r'\s*(\d+),\s*(\d+),\s*((?:L"(?:[^"\\]|\\.)*"\s*)+)\}', table.group(1) if table else "")]
+    check(table is not None and len(rows) == table.group(1).count("{ L\""),
+          "every row of the wizard's table is read (%d)" % len(rows))
+    wizard = sorted(r[0] for r in rows)
+    check(wizard == props,
+          "the wizard has a field for each property of the package, and passes no property it does not take%s"
+          % (wizard != props and " - no field: %s; no such property: %s"
+             % (", ".join(sorted(set(props) - set(wizard))) or "none", ", ".join(sorted(set(wizard) - set(props))) or "none") or ""))
+    # the registry values the service reads (wincfg.c), by the name setup.c
+    # uses for them; and the defaults setup.c writes where there is none
+    value = dict((name, rv) for rv, name in re.findall(r'const DESCRIPTOR_W\((rv_\w+), L"(\w+)"\);', wincfg_c))
+    written = dict((rv, int(v)) for rv, v in re.findall(r"dflt_dw\(k, &(rv_\w+), (\d+)\);", setup_c))
+    unread = sorted(r[1] for r in rows if r[1] not in value)
+    check(rows and not unread,
+          "the wizard pre-fills each field from a registry value the service reads%s"
+          % (unread and " - NOT " + ", ".join(unread) or ""))
+    # A checkbox is passed as 1 or 0, never empty: on a first installation
+    # it must start as what "wopisvc install" would have written, or the
+    # wizard installs another server than the package alone does (it once
+    # switched the three sandbox restrictions off that way).
+    off = sorted("%s starts %d, setup.c writes %d" % (r[0], r[4], written.get(value.get(r[1]), 0))
+                 for r in rows if r[2] == "F_BOOL" and r[4] != written.get(value.get(r[1]), 0))
+    stray = sorted(r[0] for r in rows if r[2] != "F_BOOL" and r[4] != 0)
+    check(rows and not off and not stray and written.get("rv_lowil") == written.get("rv_mitigations") == written.get("rv_sids") == 1,
+          "a checkbox of the wizard starts as the default \"wopisvc install\" writes: the sandbox restrictions on, "
+          "the optional features off%s" % ((off or stray) and " - NOT " + "; ".join(off + stray) or ""))
+    undocumented = sorted(q for q in props if "| `%s` |" % q not in readme)
+    check(props and not undocumented,
+          "README lists every property in its table of the installation's settings%s"
+          % (undocumented and " - NOT " + ", ".join(undocumented) or ""))
+
+    # --- 6. the package's own settings pages (Options.wxs)
+    # Started by hand, the package shows a field for every setting, a
+    # checkbox for each on/off one, with the text that says what it stands
+    # for - the same text /? of the wizard gives. Each of these is checked
+    # here, because the WiX compiler checks none of it: a field bound to a
+    # misspelt property, a box whose Next writes nothing, a page that Next
+    # skips - all of it builds, and installs another server than the one on
+    # the screen.
+    try:
+        opt = ET.parse(os.path.join(ROOT, "installer", "wix", "Options.wxs")).getroot()
+    except ET.ParseError as e:
+        opt = ET.fromstring(b'<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"/>')
+        check(False, "Options.wxs is well-formed XML - NOT: %s" % e)
+    wixproj = ET.parse(os.path.join(ROOT, "installer", "wix", "WopiServerSetupWix.wixproj")).getroot()
+    compiled = sorted(e.get("Include") for e in wixproj.iter(NS + "Compile"))
+    uirefs = [e.get("Id") for e in wix.iter(W + "UIRef")]
+    uis = [u for u in opt.iter(W + "UI") if u.get("Id") == "WopiUI"]
+    check(compiled == ["Languages.wxs", "Options.wxs", "Product.wxs"] and uirefs == ["WopiUI"] and len(uis) == 1 and
+          [e.get("Id") for e in opt.iter(W + "UIRef")] == ["WixUI_Common"],
+          "the package is compiled with its settings pages and shows them (UIRef WopiUI), built on WixUI's "
+          "common dialogs %s %s" % (compiled, uirefs))
+    pages = [d for d in (uis[0].iter(W + "Dialog") if uis else []) if (d.get("Id") or "").startswith("Opt")]
+    on_pages, problems = [], []
+    by_kind = dict((r[0], r[2]) for r in rows)
+    helps = dict((r[0], r[5]) for r in rows)
+    for d in pages:
+        controls = dict((c.get("Id"), c) for c in d.iter(W + "Control"))
+        for c in d.iter(W + "Control"):
+            if c.get("Type") == "Edit":
+                on_pages.append((c.get("Property"), "Edit", d.get("Id")))
+                if c.get("Id") != c.get("Property"):
+                    problems.append("%s: field %s sets %s" % (d.get("Id"), c.get("Id"), c.get("Property")))
+            elif c.get("Type") == "CheckBox":
+                on_pages.append(((c.get("Property") or "")[3:], "CheckBox", d.get("Id")))
+                if c.get("Property") != "CB_" + c.get("Id") or c.get("CheckBoxValue") != "1":
+                    problems.append("%s: box %s sets %s" % (d.get("Id"), c.get("Id"), c.get("Property")))
+            elif c.get("Type") not in ("Text", "PushButton", "Bitmap", "Line"):
+                problems.append("%s: a control of the type %s" % (d.get("Id"), c.get("Type")))
+        for prop, kind, _ in [x for x in on_pages if x[2] == d.get("Id")]:
+            help_ = controls.get(prop + "Help")
+            if help_ is None or help_.get("Text") != helps.get(prop):
+                problems.append("%s: the text under %s is not the wizard's help text" % (d.get("Id"), prop))
+            if kind == "Edit" and (controls.get(prop + "Label") is None or not controls[prop + "Label"].get("Text")):
+                problems.append("%s: %s has no label" % (d.get("Id"), prop))
+        # what a page with a list shows, and only such a page
+        lists = [p for p, _, dd in on_pages if dd == d.get("Id") and by_kind.get(p) == "F_LIST"]
+        note = controls.get("ListNote")
+        if bool(lists) != (note is not None):
+            problems.append("%s: %s the note on lists" % (d.get("Id"), "lacks" if lists else "has, without a list,"))
+        elif note is not None and not all(w in note.get("Text", "") for w in ("semicolons (;)", "Not by blanks",
+                                                                                "Not by colons")):
+            problems.append("%s: the note on lists does not say semicolons, not blanks, not colons" % d.get("Id"))
+        # formatted text: [x] would be a property, {x} a style; NoPrefix
+        # keeps an ampersand from becoming an access key
+        for c in d.iter(W + "Control"):
+            t = c.get("Text") or ""
+            if c.get("Type") == "Text" and c.get("Id") != "Title" and (re.search(r"[\[\]{}]", t) or c.get("NoPrefix") != "yes"):
+                problems.append("%s: %s is not plain text" % (d.get("Id"), c.get("Id")))
+        # the content between the banner (44) and the line above the
+        # buttons (234), nothing on top of another
+        content = sorted((int(c.get("Y")), int(c.get("Y")) + int(c.get("Height")), c.get("Id"))
+                         for c in d.iter(W + "Control") if 44 < int(c.get("Y")) < 234)
+        for (y0, y1, a), (z0, _, b) in zip(content, content[1:]):
+            if z0 < y1:
+                problems.append("%s: %s overlaps %s" % (d.get("Id"), a, b))
+        if content and (content[0][0] < 48 or max(y1 for _, y1, _ in content) > 232):
+            problems.append("%s: the fields leave the space between banner and buttons" % d.get("Id"))
+    order = [p for p, _, _ in on_pages]
+    kinds_ok = all((k == "CheckBox") == (by_kind.get(p) == "F_BOOL") for p, k, _ in on_pages)
+    check(order == [r[0] for r in rows] and kinds_ok,
+          "the pages have a field for every setting, in the wizard's order - a checkbox for each on/off "
+          "setting, a text field for every other - and nothing else%s"
+          % ("" if order == [r[0] for r in rows] else " - NOT: %s" % order))
+    check(pages and not problems,
+          "each field has its label and the wizard's help text under it, each page with a list says how lists "
+          "are written, and the texts are plain and fit the page%s" % (problems and " - NOT " + "; ".join(problems[:6]) or ""))
+    # Next writes what a box shows into the setting: 1 or 0, before it
+    # leaves the page. Back and Next lead through all the pages, from the
+    # licence to the ready page and back.
+    chain, wiring = ["LicenseAgreementDlg"] + [d.get("Id") for d in pages] + ["VerifyReadyDlg"], []
+    for i, d in enumerate(pages):
+        events = dict((c.get("Id"), [(p.get("Property"), p.get("Event"), p.get("Value"), p.get("Order"), (p.text or "").strip())
+                                     for p in c.iter(W + "Publish")]) for c in d.iter(W + "Control"))
+        boxes = [p for p, k, dd in on_pages if dd == d.get("Id") and k == "CheckBox"]
+        want = []
+        for n, b in enumerate(boxes):
+            want.append((b, None, "1", str(2 * n + 1), "CB_" + b))
+            want.append((b, None, "0", str(2 * n + 2), "NOT CB_" + b))
+        want.append((None, "NewDialog", chain[i + 2], str(2 * len(boxes) + 1), "1"))
+        if events.get("Next") != want:
+            wiring.append("%s: Next %s" % (d.get("Id"), events.get("Next")))
+        if events.get("Back") != [(None, "NewDialog", chain[i], None, "1")]:
+            wiring.append("%s: Back %s" % (d.get("Id"), events.get("Back")))
+        if events.get("Cancel") != [(None, "SpawnDialog", "CancelDlg", None, "1")]:
+            wiring.append("%s: Cancel" % d.get("Id"))
+    ui_pub = [(p.get("Dialog"), p.get("Control"), p.get("Value"), (p.text or "").strip()) for p in uis[0].findall(W + "Publish")] if uis else []
+    if ("LicenseAgreementDlg", "Next", chain[1], 'LicenseAccepted = "1"') not in ui_pub:
+        wiring.append("the licence does not lead to the first page")
+    if ("VerifyReadyDlg", "Back", chain[-2], "NOT Installed") not in ui_pub:
+        wiring.append("the ready page does not lead back to the last page")
+    check(pages and not wiring,
+          "Next on a page writes each of its boxes into its setting as 1 or 0, then leads to the next page; Back "
+          "and Next lead from the licence through every page to the ready page and back%s"
+          % (wiring and " - NOT " + "; ".join(wiring[:4]) or ""))
+    # A box starts as the command line gave its setting, else as the
+    # registry has it (an update), else as the default "wopisvc install"
+    # writes - so that clicking through keeps the server that is there. The
+    # registry is read into a property of its own (REG_...), never into
+    # the setting: AppSearch would overwrite what the command line gave.
+    regs = dict((p.get("Id"), [(r.get("Root"), r.get("Key"), r.get("Name"), r.get("Type"), r.get("Win64"))
+                               for r in p.iter(W + "RegistrySearch")]) for p in opt.iter(W + "Property"))
+    sets = dict((s.get("Id"), (s.get("Value"), s.get("After"), s.get("Sequence"), (s.text or "").strip()))
+                for s in opt.iter(W + "SetProperty"))
+    starts = []
+    for r in rows:
+        if r[2] != "F_BOOL":
+            continue
+        p, reg, dflt = r[0], r[1], written.get(value.get(r[1]), 0)
+        cond = ('%s="1" OR (%s="" AND REG_%s<>"#0")' if dflt else '%s="1" OR (%s="" AND REG_%s="#1")') % (p, p, p)
+        if regs.get("REG_" + p) != [("HKLM", "SOFTWARE\\Systime\\Open Office Online Server", reg, "raw", "yes")]:
+            starts.append("REG_%s %s" % (p, regs.get("REG_" + p)))
+        if sets.get("CB_" + p) != ("1", "AppSearch", "ui", cond):
+            starts.append("CB_%s %s" % (p, sets.get("CB_" + p)))
+    private = sorted(e.get("Id") for root_ in (wix, opt) for e in root_.iter(W + "Property")
+                     if (e.get("Id") or "").startswith(("CB_", "REG_")) and e.get("Secure") == "yes")
+    check(rows and not starts and not private and len(sets) == sum(1 for r in rows if r[2] == "F_BOOL"),
+          "a box starts as the command line, else the registry (a property of its own, from the service's value), "
+          "else the default of \"wopisvc install\"; set in the dialogs' sequence only%s"
+          % ((starts or private) and " - NOT " + "; ".join(starts + private) or ""))
+    # What candle accepts on a Control depends on its type: the attributes
+    # of a Text control (NoPrefix, NoWrap, FormatSize, UsersLanguage) on any
+    # other is an error (CNDL0004, unexpected attribute), which no schema
+    # check here would see - a check box once carried NoPrefix. So a check
+    # box's label cannot be told to show an ampersand as one: it has none
+    # (a doubled one, &&, shows as one).
+    text_only = ("NoPrefix", "NoWrap", "FormatSize", "UsersLanguage")
+    misplaced = sorted("%s %s (%s)" % (c.get("Id"), a, c.get("Type")) for root_ in (wix, opt)
+                       for c in root_.iter(W + "Control") for a in text_only
+                       if c.get(a) is not None and c.get("Type") != "Text")
+    amp = sorted(c.get("Id") for root_ in (wix, opt) for c in root_.iter(W + "Control")
+                 if c.get("Type") == "CheckBox" and "&" in (c.get("Text") or "").replace("&&", ""))
+    check(not misplaced and not amp,
+          "the attributes of a Text control are on Text controls only (candle refuses them elsewhere), and no "
+          "check box label has an ampersand that would become an access key%s"
+          % ((misplaced or amp) and " - NOT " + "; ".join(misplaced + amp) or ""))
+
+    # --- 6c. the XML files Windows tools read
+    # ElementTree reads with expat, which holds to the XML rules where a
+    # browser would not: "--" inside a comment is an error. To the WiX
+    # compiler too (CNDL0104), and to MSBuild.
+    broken = []
+    for top in ("installer", "projects"):
+        for at, _, names_ in os.walk(os.path.join(ROOT, top)):
+            for f in sorted(names_):
+                if f.endswith((".wxs", ".wxi", ".wxl", ".wixproj", ".vcxproj", ".props", ".targets", ".filters", ".manifest")):
+                    try:
+                        ET.parse(os.path.join(at, f))
+                    except ET.ParseError as e:
+                        broken.append("%s (%s)" % (f, e))
+    check(not broken, "every project, WiX source and manifest is well-formed XML, read strictly%s"
+          % (broken and " - NOT " + ", ".join(broken) or ""))
+    outs = [e.text for e in wixproj.iter(NS + "OutputPath")]
+    guid = [e.text.upper() for e in wixproj.iter(NS + "ProjectGuid")]
+    check(len(outs) == 1 and (outs[0] or "").endswith("\\") and
+          guid == [listed.get("installer/wix/WopiServerSetupWix.wixproj")],
+          "the WiX project names its output directory - without one its targets build nothing - and has the "
+          "GUID the solution lists it with %s" % outs)
+    wrapper = ET.parse(os.path.join(ROOT, "installer", "wrapper", "wopisetup.vcxproj")).getroot()
+    rc = read("installer", "wrapper", "wopisetup.rc")
+    manifests = [e.text for e in wrapper.iter(NS + "AdditionalManifestFiles")]
+    in_rc = re.findall(r"(?m)^\s*\w+\s+(?:24|RT_MANIFEST)\s", rc)
+    check([e.text.upper() for e in wrapper.iter(NS + "ProjectGuid")] == [listed.get("installer/wrapper/wopisetup.vcxproj")] and
+          len(manifests) == 1 and "wopisetup.manifest" in manifests[0] and not in_rc and
+          re.search(r'(?m)^MSIFILE\s+RCDATA\s+"WopiServerSetup\.msi"', rc) is not None,
+          "the wizard has the GUID the solution lists it with, embeds the package, and gets its manifest from "
+          "the project alone - one in the resource script as well is a duplicate the linker refuses")
+    # The wizard is built as OpenOfficeOnlineServer.exe, and says so in its
+    # version resource. Its manifest asks for no administrator rights - /?
+    # and /extract need none, and their output could not be redirected
+    # otherwise - and is the one place that states the level: the linker
+    # writes no entry of its own, which would stop the manifest tool if the
+    # two differed. The wizard elevates itself (wopisetup.c, run_elevated).
+    manifest = ET.parse(os.path.join(ROOT, "installer", "wrapper", "wopisetup.manifest")).getroot()
+    levels = [e.get("level") for e in manifest.iter("{urn:schemas-microsoft-com:asm.v3}requestedExecutionLevel")]
+    check([e.text for e in wrapper.iter(NS + "TargetName")] == ["OpenOfficeOnlineServer"] and
+          [e.text for e in wrapper.iter(NS + "EnableUAC")] == ["false"] and levels == ["asInvoker"] and
+          '"OriginalFilename", "OpenOfficeOnlineServer.exe"' in rc and
+          'sei.lpVerb = L"runas";' in wizard_c and "if (!is_elevated()) {" in wizard_c,
+          "the wizard is OpenOfficeOnlineServer.exe, asks for administrator rights itself, not in its manifest, "
+          "and the manifest alone states the level %s" % levels)
+
+    # --- 6d. the numbers of the build
+    def one_text(tag):
+        found = [e.text or "" for e in wixproj.iter(NS + tag)]
+        return found[0] if len(found) == 1 else ""
+    header = read("src", "common", "version.h")
+    in_header = re.findall(one_text("WopiVersionPattern") or "$^", header)
+    coded_at = re.findall(one_text("WopiProductCodePattern") or "$^", header)
+    stamped = re.findall(r'(?m)^#define[ \t]+WOPI_VERSION_STR[ \t]+"([^"]*)"', header)
+    coded = re.findall(r'(?m)^#define[ \t]+WOPI_PRODUCT_CODE[ \t]+"([^"]*)"', header)
+    target = [t for t in wixproj.iter(NS + "Target") if t.get("Name") == "WopiBuildNumbers"]
+    reads = "".join(e.text or "" for t in target for g in t.iter(NS + "PropertyGroup") for e in g)
+    guard = [e.get("Command") or "" for t in target for e in t.iter(NS + "Exec")]
+    again = one_text("MSBuildAllProjects")
+    fixed = [e.tag[len(NS):] for g in wixproj.findall(NS + "PropertyGroup") for e in g
+             if e.tag in (NS + "WopiVersion", NS + "WopiProductCode", NS + "DefineConstants")]
+    check(len(in_header) == 1 and in_header == stamped and len(coded_at) == 1 and coded_at == coded and
+          len(target) == 1 and target[0].get("BeforeTargets") == "PrepareForBuild" and
+          "$(WopiVersionPattern)" in reads and "$(WopiProductCodePattern)" in reads and
+          "WopiVersion=$(WopiVersion);WopiProductCode=$(WopiProductCode)" in reads and not fixed and
+          len(guard) == 1 and "Test-BuildStamp.ps1" in guard[0] and
+          again == "$(MSBuildAllProjects);$(WopiVersionHeader)",
+          "the WiX package carries the numbers of the build: its project reads version and ProductCode from "
+          "version.h when it builds (%s, %s), has no numbers of its own, builds again when the file changes, "
+          "and runs the guard against a tree without numbers"
+          % (in_header and in_header[0] or "version NOT found", coded_at and coded_at[0] or "ProductCode NOT found"))
+    check(re.search(r'(?m)^#include\s+"version\.h"', rc) is not None and
+          re.search(r"(?m)^FILEVERSION\s+WOPI_VERSION_RC\s*$", rc) is not None and
+          re.search(r"(?m)^PRODUCTVERSION\s+WOPI_VERSION_RC\s*$", rc) is not None and
+          len(re.findall(r'VALUE "(?:File|Product)Version",\s+WOPI_VERSION_STR', rc)) == 2 and
+          "#define WOPI_VERSION" not in rc and
+          any("src\\common" in (e.text or "") for r in wrapper.iter(NS + "ResourceCompile")
+              for e in r.iter(NS + "AdditionalIncludeDirectories")) and
+          any("src\\common" in (e.text or "") for r in wrapper.iter(NS + "ClCompile")
+              for e in r.iter(NS + "AdditionalIncludeDirectories")),
+          "the wizard has the version of the programs: its resource script and /? take it from version.h, which "
+          "the project puts on the include paths")
 
     # --- 7. link closure, on Windows objects
     if "--objects" in sys.argv:

@@ -45,7 +45,7 @@
       -->
       <TreatWarningAsError Condition="'$(WopiWarningsAsErrors)' == 'true'">true</TreatWarningAsError>
       <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_WIN32_WINNT=0x0A00;UNICODE;_UNICODE;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(SolutionDir)vmsrt\include;$(SolutionDir)vmsrt\src;$(SolutionDir)src\common;$(SolutionDir)src\worker;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)vmsrt\include;$(SolutionDir)vmsrt\src;$(SolutionDir)src\common;$(SolutionDir)src\worker;$(SolutionDir)src\one;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <!--
         -fno-builtin for ALL code, not only vmsrt's movc.c: without it the
         compiler turns byte loops back into calls of memset/memcpy/strlen,
@@ -95,11 +95,12 @@
     program's own directory comes first for every DLL that is not on
     Windows' list of known DLLs - and a file of that name lying there runs
     in place of the system's, unpatched for as long as it lies there. That
-    is not a thought experiment: the setup project finds the DLLs the
-    programs import as "dependencies" and once packaged bcrypt, ncrypt,
-    crypt32, winhttp and httpapi from the build machine next to the
-    programs (they are excluded there now, and check_projects.py sees to
-    it that they stay excluded). The flag makes it a property of the
+    is not a thought experiment: the Visual Studio setup project of the
+    first versions found the DLLs the programs import as "dependencies" and
+    once packaged bcrypt, ncrypt, crypt32, winhttp and httpapi from the
+    build machine next to the programs (the WiX package that replaced it
+    names its files one by one, and check_projects.py sees to it that no
+    DLL is among them). The flag makes it a property of the
     programs that such a file - packaged by mistake, or put there by
     somebody - is never the one that is loaded. Everything they import is
     part of Windows; LibreOffice is loaded later and by its full path
@@ -119,19 +120,27 @@
     from - so the build machine needs nothing it does not have. To link
     with lld-link as before: /p:WopiLinker=lld, or an environment variable
     of that name (set before Visual Studio is started).
+
+    A language DLL (wopiui.vcxproj, WopiResourceOnly=true) is linked with
+    link.exe as well, but without the flag. It imports nothing, so there
+    is nothing the flag would steer; and link.exe stores the flag in the
+    image's load configuration, which comes from the C runtime
+    (_load_config_used) - a DLL of resources, linked without any library,
+    has none, and link.exe says so for every language (LNK4266).
   -->
   <Target Name="WopiLinkWithLinkExe" BeforeTargets="Link"
           Condition="'$(WopiLinker)' != 'lld' and ('$(ConfigurationType)' == 'Application' or '$(ConfigurationType)' == 'DynamicLibrary')">
     <PropertyGroup>
       <LinkToolExe>link.exe</LinkToolExe>
     </PropertyGroup>
-    <ItemGroup>
+    <ItemGroup Condition="'$(WopiResourceOnly)' != 'true'">
       <Link>
         <AdditionalOptions>/DEPENDENTLOADFLAG:0x800 %(Link.AdditionalOptions)</AdditionalOptions>
       </Link>
     </ItemGroup>
     <!-- one line in the build log: which linker this was, and how to get the other -->
-    <Message Importance="high" Text="$(ProjectName): linking with link.exe, /DEPENDENTLOADFLAG:0x800 (WopiLinker=lld links with lld-link)" />
+    <Message Importance="high" Condition="'$(WopiResourceOnly)' != 'true'"
+             Text="$(ProjectName): linking with link.exe, /DEPENDENTLOADFLAG:0x800 (WopiLinker=lld links with lld-link)" />
   </Target>
   <!--
     Code signing. Every program - not the two static libraries - is signed
@@ -140,8 +149,8 @@
     does it and holds everything there is to set: the hash of the
     certificate, the timestamp servers, and the rule for when to sign
     (WOPI_SIGN; without it a Release build is signed if the certificate is
-    on the machine, a Debug build is not). The setup project signs the
-    package with the same script, in its PostBuildEvent.
+    on the machine, a Debug build is not). The WiX project signs the
+    package with the same script, and the wizard project the wizard.
 
     AfterTargets="PostBuildEvent": that is the last step of a project's
     build that deals with the program. A signature covers the file as it

@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Danish (Denmark) - dansk (Danmark)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = Ugyldig anmodning
+page.not_found.title = Ikke fundet
+page.method.title = Metoden er ikke tilladt
+page.method.text = Denne metode understøttes ikke.
+page.busy.title = Serveren er optaget
+page.busy.text = Der er for mange åbne dokumenter. Prøv igen senere.
+page.nothing.text = Der er intet på denne adresse.
+page.ref.html = Reference til administratoren: <code>{1}</code>
+page.wait.title = Et øjeblik
+page.wait.text = Serveren forbereder andre dokumenter i øjeblikket. Siden prøver selv igen om et par sekunder.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = Skrivebeskyttet: {1}
+bar.edit = Rediger i browser
+bar.edit.tip = Åbn dokumentet for at redigere det
+bar.close = Luk
+bar.print = Udskriv
+bar.print.tip = Åbn dokumentet som PDF-fil for at udskrive eller gemme det
+bar.save = Gem
+bar.save.tip = Gem (Ctrl+S)
+bar.preparing = Dokumentet forberedes…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = redigering er ikke aktiveret på denne server
+bar.noedit.type = denne server redigerer ikke denne filtype
+bar.noedit.write = dokumentbiblioteket tillader dig ikke at ændre filen
+bar.noedit.readonly = dokumentbiblioteket angiver, at filen er skrivebeskyttet
+bar.noedit.web = dokumentbiblioteket tillader ikke, at den redigeres i browseren
+bar.noedit.locks = dokumentbiblioteket tilbyder ikke låse for den
+bar.noedit.update = dokumentbiblioteket accepterer ikke, at den gemmes
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = Denne adresse åbnes af en WOPI-vært med en formular-POST, der indeholder adgangstokenet.
+wopi.large.title = Anmodningen er for stor
+wopi.large.text = Anmodningens indhold er for stort.
+wopi.form.title = Anmodningen understøttes ikke
+wopi.form.text = Anmodningen skal være en HTML-formular-POST.
+wopi.src_bad = WOPISrc er forkert udformet eller angivet to gange.
+wopi.src_missing = WOPISrc mangler.
+wopi.token_missing = Adgangstokenet mangler.
+wopi.ttl_bad = access_token_ttl er forkert udformet.
+wopi.expired.title = Adgangen er udløbet
+wopi.expired.text = Adgangstokenet er udløbet. Genindlæs siden i dit dokumentbibliotek.
+wopi.src_invalid = WOPISrc er ikke en gyldig adresse.
+wopi.host.title = Værten er ikke tilladt
+wopi.host.text = Denne server leverer ikke dokumenter til denne vært.
+wopi.denied.title = Adgang nægtet
+wopi.denied.text = Dokumentbiblioteket nægtede adgang til dokumentet.
+wopi.gone.text = Dokumentet findes ikke længere.
+wopi.unavailable.title = Dokumentbiblioteket er ikke tilgængeligt
+wopi.unavailable.text = Dokumentbiblioteket kunne ikke nås.
+wopi.host_error.title = Fejl i dokumentbiblioteket
+wopi.host_status.text = Dokumentbiblioteket svarede med en fejl (HTTP {1}).
+wopi.host_answer.text = Dokumentbiblioteket sendte et svar, som denne server ikke kan bruge.
+wopi.type.title = Filtypen understøttes ikke
+wopi.type.text = Denne filtype kan ikke vises.
+wopi.restricted.title = Begrænset dokument
+wopi.restricted.text = Dokumentbiblioteket tillader ikke udskrivning, kopiering eller download af dokumentet; denne fremviser kan ikke håndhæve det.
+wopi.too_big.title = Dokumentet er for stort
+wopi.too_big.text = Dokumentet er større, end denne server accepterer.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote er ikke aktiveret
+onenote.off.text = Denne server viser ikke OneNote-notesbøger (EnableOneNote er 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Office-dokumenter i webbrowseren
+start.off.lead = Denne server viser Word-, Excel- og PowerPoint-dokumenter for SharePoint Server, Exchange Server og Skype for Business Server.
+start.off.note = Åbning af dokumenter via deres adresse er slået fra på denne server.
+start.heading = Åbn dokumenter i en webbrowser
+start.lead = Opret et link, der viser et Word-, Excel- eller PowerPoint-dokument i enhver webbrowser. Der skal ikke installeres noget for at læse det.
+start.address.label = Dokumentets adresse (http, https eller \\server\share\fil)
+start.create = Opret link
+start.result.link.heading = Åbn dokumentet i en browser
+start.result.link.label = Link
+start.result.test = Test dette link
+start.result.code.heading = Integrer dokumentet på en webside
+start.result.code.label = Integreringskode
+start.copy = Kopiér til Udklipsholder
+start.manual.heading = Skriv selv links
+start.manual.intro.html = Angiv dokumentets adresse, URL-kodet, i parameteren <code>src</code>. For et dokument på <code>{1}</code>:
+start.types.heading = Filtyper
+start.note = Et dokument skal kunne læses uden at logge på, fra en placering, som serverens administrator har tilladt.
+start.footer.rendered = dokumenter gengives med LibreOffice
+start.footer.discovery = WOPI-registrering
+js.copied = Kopieret
+viewer.off = Åbning af dokumenter via deres adresse er slået fra på denne server.
+viewer.scheme = Denne server åbner kun dokumenter fra https-adresser.
+viewer.host = Denne server åbner ikke dokumenter fra denne placering.
+viewer.type = Denne filtype kan ikke vises. Word-, Excel-, PowerPoint-, OpenDocument- og PDF-filer kan.
+viewer.syntax = Dette er ikke en brugbar adresse. Angiv en http- eller https-adresse til et dokument eller en sti til en fildeling som \\server\share\mappe\rapport.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = Dette er et integreret dokument, vist af {1}.
+viewer.unavailable.title = Ikke tilgængelig
+viewer.src_bad = Adressen (src) er forkert udformet eller angivet to gange.
+viewer.src_missing = Dokumentets adresse (src) mangler.
+viewer.location.title = Placeringen er ikke tilladt
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = Dokumentet kunne ikke indlæses fra dokumentbiblioteket.
+doc.fetch.notfound = Dokumentet blev ikke fundet på sin adresse.
+doc.fetch.denied = Denne server må ikke læse dokumentet. Dokumenter, der åbnes via deres adresse, skal kunne læses uden at logge på.
+doc.fetch.toobig = Dokumentet er større, end denne server accepterer.
+doc.fetch.redirect = Adressen videresender til en anden placering. Brug dokumentets endelige adresse.
+doc.fetch.failed = Dokumentet kunne ikke indlæses fra sin adresse.
+one.prepare = Notesbogen kunne ikke forberedes.
+one.list = Dokumentbiblioteket kunne ikke vise notesbogens sektioner.
+one.none = Denne notesbog har ingen sektioner, der kan vises.
+one.failed = Ingen sektion i denne notesbog kunne vises.
+one.section_bad = Denne sektion kunne ikke vises.
+one.sections_more = Sektioner, der ikke vises: {1} (en notesbog viser højst 64).
+one.untitled = Side uden titel
+one.ink = Denne side indeholder håndskrift, som ikke vises her.
+one.empty = Denne sektion har ingen sider.
+one.more = Sider, der ikke vises: {1} (en sektion viser højst 2000).
+doc.prepare = Dokumentet kunne ikke forberedes.
+doc.notpdf = Filen er ikke et PDF-dokument.
+doc.magic = Filens indhold passer ikke til dens type.
+doc.timeout = Det tog for lang tid at forberede dokumentet.
+doc.failed = Dokumentet kunne ikke vises. Det kan være beskadiget eller beskyttet med en adgangskode.
+doc.ended.title = Sessionen er afsluttet
+doc.ended.text = Denne visning er udløbet. Genindlæs siden i dit dokumentbibliotek.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = Ikke-gemte ændringer
+js.saved_all = Alle ændringer er gemt
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = for {1} s siden
+js.ago_minutes = for {1} min siden
+js.read_expired = Denne visning er udløbet. Genindlæs siden i dit dokumentbibliotek for at læse dokumentet.
+js.session_ended = Denne redigeringssession er afsluttet: den er udløbet eller blevet lukket.
+js.maybe_unsaved = De seneste ændringer er muligvis ikke gemt.
+js.close_reopen = Luk dette vindue, og åbn dokumentet igen for at fortsætte.
+js.stopped_host = Redigeringen er stoppet: dokumentet er blevet ændret eller låst af en anden i sit bibliotek.
+js.stopped_failed = Redigeringen er stoppet, fordi dokumenteditoren på serveren mislykkedes.
+js.lost_all = Ændringer, der er foretaget, siden dokumentet blev åbnet, er ikke gemt.
+js.lost_since = Ændringer, der er foretaget efter den seneste gemning ({1}), er gået tabt.
+js.saved = Gemt
+js.not_saved = Ikke gemt
+js.not_saved_why = Ikke gemt: {1}
+js.unsaved_write = dokumentet kunne ikke skrives i sit format
+js.unsaved_conflict = en anden har låst dokumentet i sit bibliotek
+js.unsaved_size = dokumentet er for stort til sit bibliotek
+js.unsaved_denied = biblioteket accepterer ikke længere ændringer fra dig - dit logon er muligvis udløbet
+js.unsaved_host = dokumentbiblioteket svarede ikke
+js.saving = Gemmer…
+js.paste_cut = Teksten var for lang: dens begyndelse blev indsat
+js.press_cut = Tryk på {1} for at klippe
+js.press_cut_again = Tryk på {1} igen for at klippe
+js.press_copy = Tryk på {1} for at kopiere
+js.press_copy_again = Tryk på {1} igen for at kopiere
+js.press_paste = Tryk på {1} for at indsætte
+js.no_highlight = Ingen fremhævning
+js.no_fill = Intet fyld
+js.automatic = Automatisk
+js.color = Farve {1}
+js.fx_too_long = Indholdet er for langt til formellinjen
+js.fx_cell_only = Dette indhold kan kun ændres i cellen
+js.name_box = Skriv en celle som B7 eller et område som A1:C4
+js.merge_content = Celler flettes kun, når ingen anden celle end den første har indhold
+js.sheet_not_added = Der kunne ikke tilføjes et ark - er projektmappen beskyttet?
+js.sheet_name = Arkets navn
+js.sheet_name_rule = Et arknavn har 1 til 31 tegn, ingen af [ ] : * ? / \, og ingen apostrof i starten eller slutningen
+js.sheet_delete_ask = Slet arket "{1}" og alt, hvad der er på det? Fortryd bringer det tilbage.
+js.delete = Slet
+js.cancel = Annuller
+js.sheet_insert = Indsæt et ark
+js.rename = Omdøb
+js.page_of = Side {1} af {2}
+js.open_locked = Dokumentet redigeres af en anden i et andet program. Det kan redigeres her, når vedkommende har lukket det.
+js.open_here = Dokumentet redigeres allerede i browseren, åbnet fra et andet sted: via en anden adresse til sit bibliotek eller på en anden server. Åbn det på samme måde som de andre for at arbejde sammen om det.
+js.open_refused = Dokumentbiblioteket tillod ikke, at dokumentet blev låst til redigering.
+js.open_full = Der er for mange dokumenter åbne til redigering på serveren i øjeblikket. Prøv igen senere.
+js.open_farm = Dokumentet er åbent til redigering på en anden server i farmen.
+js.open_sheets = Denne projektmappe har flere ark, end der kan redigeres i browseren (256). Luk dette vindue for at få vist den, eller rediger den i Excel.
+js.open_kind = Filen er ikke det, dens navn siger, og kan ikke redigeres i browseren.
+js.open_draw = Denne server kan i øjeblikket ikke vise projektmapper i browserens editor. Luk dette vindue for at få vist projektmappen. Serverens log fortæller administratoren hvorfor.
+js.open_failed = Dokumentet kunne ikke åbnes til redigering.
+js.show_ended = Præsentationen vises ikke længere her: denne visning er udløbet eller blevet lukket. Åbn den igen fra mødet.
+js.show_expired = Denne visning er udløbet. Genindlæs siden i dit dokumentbibliotek for at se præsentationen.
+js.following = Følger præsentationsværten
+js.presentation = Præsentation
+js.slide_n = Dias {1}
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = Kommandoer
+ed.save_ctrl_s = Gem (Ctrl+S)
+ed.undo = Fortryd
+ed.undo_ctrl_z = Fortryd (Ctrl+Z)
+ed.redo_ctrl_y = Gentag (Ctrl+Y)
+ed.redo = Gentag
+ed.clipboard = Udklipsholder
+ed.paste_ctrl_v = Sæt ind (Ctrl+V)
+ed.paste = Sæt ind
+ed.cut_ctrl_x = Klip (Ctrl+X)
+ed.cut = Klip
+ed.copy_ctrl_c = Kopiér (Ctrl+C)
+ed.copy = Kopiér
+ed.font = Skrifttype
+ed.font_size = Skriftstørrelse
+ed.bold_ctrl_b = Fed (Ctrl+B)
+ed.bold = Fed
+ed.italic_ctrl_i = Kursiv (Ctrl+I)
+ed.italic = Kursiv
+ed.underline_ctrl_u = Understreget (Ctrl+U)
+ed.underline = Understreget
+ed.strikethrough = Gennemstreget
+ed.subscript = Sænket skrift
+ed.superscript = Hævet skrift
+ed.font_color = Skriftfarve
+ed.more_font_colors = Flere skriftfarver
+ed.highlight = Fremhævning
+ed.more_highlight_colors = Flere fremhævningsfarver
+ed.clear_formatting = Ryd formatering
+ed.paragraph = Afsnit
+ed.bullets = Punkttegn
+ed.numbering = Nummerering
+ed.decrease_indent = Formindsk indrykning
+ed.increase_indent = Forøg indrykning
+ed.align_left = Venstrejuster
+ed.center = Centreret
+ed.align_right = Højrejuster
+ed.justify = Lige margener
+ed.styles = Typografier
+ed.paragraph_style = Afsnitstypografi
+ed.show_all_commands = Vis alle kommandoer
+ed.zoom = Zoom
+ed.zoom_out = Zoom ud
+ed.zoom_in = Zoom ind
+ed.zoom_100_doc = Vis dokumentet i 100 %
+ed.page_width_tip = Tilpas sidens bredde til vinduet
+ed.document_text = Dokumenttekst
+ed.zoom_toggle_tip = Skift mellem vinduets bredde og 100 %
+ed.file = Filer
+ed.home = Hjem
+ed.view = Vis
+ed.save = Gem
+ed.page_width = Sidebredde
+ed.opening_the_document = Dokumentet åbnes…
+ed.fill_color = Fyldfarve
+ed.more_fill_colors = Flere fyldfarver
+ed.alignment = Justering
+ed.top_align = Juster øverst
+ed.middle_align = Juster midt
+ed.bottom_align = Juster nederst
+ed.wrap_text = Ombryd tekst
+ed.merge_and_center = Flet og centrer
+ed.number = Tal
+ed.general_number_format = Talformatet Generelt
+ed.currency = Valuta
+ed.percentage = Procent
+ed.date = Dato
+ed.increase_decimals = Forøg antal decimaler
+ed.decrease_decimals = Formindsk antal decimaler
+ed.cells = Celler
+ed.insert_rows_above = Indsæt rækker over
+ed.insert_columns_to_the_left = Indsæt kolonner til venstre
+ed.delete_rows = Slet rækker
+ed.delete_columns = Slet kolonner
+ed.editing = Redigering
+ed.autosum = Autosum
+ed.sort_a_to_z = Sortér fra A til Å
+ed.sort_z_to_a = Sortér fra Å til A
+ed.zoom_100_sheet = Vis arket i 100 %
+ed.name_box = Navneboks: cellen eller en celle at gå til
+ed.name_box_tip = Cellen - skriv en, f.eks. B7, og tryk på Enter for at gå dertil
+ed.formula_bar = Formellinje: cellens indhold
+ed.formula_bar_tip = Cellens indhold - ret det, og tryk på Enter
+ed.select_all_cells = Markér alle celler
+ed.cell_content = Celleindhold
+ed.sheets = Ark
+ed.new_sheet = Nyt ark
+ed.opening_the_workbook = Projektmappen åbnes…
+ed.print_doc_tip = Åbn dokumentet som PDF-fil for at udskrive eller gemme det (Ctrl+P)
+ed.copy_text_tip = Kopiér den markerede tekst (Ctrl+C)
+ed.select_all_text_tip = Markér al tekst (Ctrl+A)
+ed.print = Udskriv
+ed.document = Dokument
+ed.select_all = Markér alt
+ed.print_book_tip = Åbn projektmappen som PDF-fil for at udskrive eller gemme den (Ctrl+P)
+ed.copy_cells_tip = Kopiér de markerede celler (Ctrl+C)
+ed.select_all_cells_tip = Markér alle celler (Ctrl+A)
+ed.cell_content_read = Cellens indhold
+ed.sheet = Ark
+ed.slides = Dias
+ed.slide = Dias
+ed.previous_slide_tip = Forrige dias (venstre pil, Page Up)
+ed.previous_slide = Forrige dias
+ed.next_slide_tip = Næste dias (højre pil, Page Down, mellemrum)
+ed.next_slide = Næste dias
+ed.slide_show_tip = Vis diasene på hele skærmen, fra dette (Skift+F5). Esc afslutter diasshowet.
+ed.opening_the_presentation = Præsentationen åbnes…
+ed.slide_show = Diasshow

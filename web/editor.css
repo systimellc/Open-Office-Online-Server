@@ -19,6 +19,15 @@
    knows it: hidden can still be scrolled by a script */
 body.edit{overflow:hidden;overflow:clip}
 svg.defs{position:absolute}
+/* A page in a language written right to left (html dir="rtl": Arabic,
+   Hebrew) mirrors its bar, ribbon and menus - but not the document. The
+   document is drawn in its own coordinates, left to right, as LibreOffice
+   paints its tiles, and the script reads and sets the scroll position of
+   these areas as a distance from their left edge; in a right-to-left box
+   browsers count that distance otherwise (Chromium from 0 to negative
+   values), and the tiles asked for, the cursor kept in view and the
+   headers of a workbook would all be off. */
+#paper,#grid,#stage{direction:ltr}
 /* the icons are drawn with lines in the colour of the text around them */
 .ic{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;
 stroke-linecap:round;stroke-linejoin:round;pointer-events:none}

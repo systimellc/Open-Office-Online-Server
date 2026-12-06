@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Estonian (Estonia) - eesti (Eesti)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = Vigane päring
+page.not_found.title = Ei leitud
+page.method.title = Meetod pole lubatud
+page.method.text = Seda meetodit ei toetata.
+page.busy.title = Server on hõivatud
+page.busy.text = Avatud on liiga palju dokumente. Proovige hiljem uuesti.
+page.nothing.text = Sellel aadressil pole midagi.
+page.ref.html = Viide administraatorile: <code>{1}</code>
+page.wait.title = Üks hetk
+page.wait.text = Server valmistab praegu ette teisi dokumente. See leht proovib mõne sekundi pärast ise uuesti.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = Kirjutuskaitstud: {1}
+bar.edit = Redigeeri brauseris
+bar.edit.tip = Ava see dokument redigeerimiseks
+bar.close = Sule
+bar.print = Prindi
+bar.print.tip = Ava dokument PDF-failina, et seda printida või salvestada
+bar.save = Salvesta
+bar.save.tip = Salvesta (Ctrl+S)
+bar.preparing = Dokumendi ettevalmistamine…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = redigeerimine pole selles serveris lubatud
+bar.noedit.type = see server ei redigeeri seda failitüüpi
+bar.noedit.write = dokumenditeek ei luba teil seda faili muuta
+bar.noedit.readonly = dokumenditeegi andmetel on fail kirjutuskaitstud
+bar.noedit.web = dokumenditeek ei luba seda brauseris redigeerida
+bar.noedit.locks = dokumenditeek ei paku sellele lukke
+bar.noedit.update = dokumenditeek ei võta selle salvestamist vastu
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = Selle aadressi avab WOPI host vormi POST-päringuga, mis sisaldab juurdepääsuluba.
+wopi.large.title = Päring on liiga suur
+wopi.large.text = Päringu sisu on liiga suur.
+wopi.form.title = Toetamata päring
+wopi.form.text = Päring peab olema HTML-vormi POST-päring.
+wopi.src_bad = WOPISrc on vigane või antud kaks korda.
+wopi.src_missing = WOPISrc puudub.
+wopi.token_missing = Juurdepääsuluba puudub.
+wopi.ttl_bad = access_token_ttl on vigane.
+wopi.expired.title = Juurdepääs on aegunud
+wopi.expired.text = Juurdepääsuluba on aegunud. Laadige leht dokumenditeegis uuesti.
+wopi.src_invalid = WOPISrc pole kehtiv aadress.
+wopi.host.title = Host pole lubatud
+wopi.host.text = See server ei paku sellele hostile dokumente.
+wopi.denied.title = Juurdepääs keelatud
+wopi.denied.text = Dokumenditeek keelas juurdepääsu sellele dokumendile.
+wopi.gone.text = Dokumenti pole enam olemas.
+wopi.unavailable.title = Dokumenditeek pole saadaval
+wopi.unavailable.text = Dokumenditeegiga ei saadud ühendust.
+wopi.host_error.title = Dokumenditeegi tõrge
+wopi.host_status.text = Dokumenditeek vastas tõrkega (HTTP {1}).
+wopi.host_answer.text = Dokumenditeek saatis vastuse, mida see server ei saa kasutada.
+wopi.type.title = Toetamata failitüüp
+wopi.type.text = Seda failitüüpi ei saa kuvada.
+wopi.restricted.title = Piiratud dokument
+wopi.restricted.text = Dokumenditeek ei luba seda dokumenti printida, kopeerida ega alla laadida; see vaatur ei saa seda tagada.
+wopi.too_big.title = Dokument on liiga suur
+wopi.too_big.text = Dokument on suurem, kui see server vastu võtab.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote pole lubatud
+onenote.off.text = See server ei kuva OneNote'i märkmikke (EnableOneNote on 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Office'i dokumendid veebibrauseris
+start.off.lead = See server kuvab Wordi, Exceli ja PowerPointi dokumente SharePoint Serveri, Exchange Serveri ja Skype for Business Serveri jaoks.
+start.off.note = Dokumentide avamine nende aadressi kaudu on selles serveris välja lülitatud.
+start.heading = Dokumentide avamine veebibrauseris
+start.lead = Looge link, mis kuvab Wordi, Exceli või PowerPointi dokumendi mis tahes veebibrauseris. Lugemiseks pole vaja midagi installida.
+start.address.label = Dokumendi aadress (http, https või \\server\ühiskaust\fail)
+start.create = Loo link
+start.result.link.heading = Dokumendi avamine brauseris
+start.result.link.label = Link
+start.result.test = Testi seda linki
+start.result.code.heading = Dokumendi manustamine veebilehele
+start.result.code.label = Manustamiskood
+start.copy = Kopeeri lõikelauale
+start.manual.heading = Linkide ise kirjutamine
+start.manual.intro.html = Pange dokumendi URL-kodeeritud aadress parameetrisse <code>src</code>. Dokumendi jaoks aadressil <code>{1}</code>:
+start.types.heading = Failitüübid
+start.note = Dokument peab olema loetav sisse logimata, asukohast, mille selle serveri administraator on lubanud.
+start.footer.rendered = dokumendid renderdatakse LibreOffice'iga
+start.footer.discovery = WOPI tuvastus
+js.copied = Kopeeritud
+viewer.off = Dokumentide avamine nende aadressi kaudu on selles serveris välja lülitatud.
+viewer.scheme = See server avab dokumente ainult https-aadressidelt.
+viewer.host = See server ei ava dokumente sellest asukohast.
+viewer.type = Seda failitüüpi ei saa kuvada. Wordi, Exceli, PowerPointi, OpenDocumenti ja PDF-faile saab.
+viewer.syntax = See pole kasutatav aadress. Sisestage dokumendi http- või https-aadress või ühiskausta tee, näiteks \\server\ühiskaust\kaust\aruanne.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = See on manustatud dokument, mida kuvab {1}.
+viewer.unavailable.title = Pole saadaval
+viewer.src_bad = Aadress (src) on vigane või antud kaks korda.
+viewer.src_missing = Dokumendi aadress (src) puudub.
+viewer.location.title = Asukoht pole lubatud
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = Dokumenti ei saanud dokumenditeegist laadida.
+doc.fetch.notfound = Dokumenti ei leitud selle aadressilt.
+doc.fetch.denied = See server ei tohi dokumenti lugeda. Aadressi kaudu avatud dokumendid peavad olema loetavad sisse logimata.
+doc.fetch.toobig = Dokument on suurem, kui see server vastu võtab.
+doc.fetch.redirect = Aadress suunab ümber teise asukohta. Kasutage dokumendi lõplikku aadressi.
+doc.fetch.failed = Dokumenti ei saanud selle aadressilt laadida.
+one.prepare = Märkmikku ei saanud ette valmistada.
+one.list = Dokumenditeek ei saanud märkmiku jaotisi loetleda.
+one.none = Selles märkmikus pole jaotisi, mida saaks kuvada.
+one.failed = Selle märkmiku ühtegi jaotist ei saanud kuvada.
+one.section_bad = Seda jaotist ei saanud kuvada.
+one.sections_more = Kuvamata jaotised: {1} (märkmik kuvab kuni 64).
+one.untitled = Pealkirjata leht
+one.ink = Sellel lehel on käsikiri, mida siin ei kuvata.
+one.empty = Selles jaotises pole lehti.
+one.more = Kuvamata lehed: {1} (jaotis kuvab kuni 2000).
+doc.prepare = Dokumenti ei saanud ette valmistada.
+doc.notpdf = Fail pole PDF-dokument.
+doc.magic = Faili sisu ei vasta selle tüübile.
+doc.timeout = Dokumendi ettevalmistamine võttis liiga kaua aega.
+doc.failed = Dokumenti ei saanud kuvada. See võib olla rikutud või parooliga kaitstud.
+doc.ended.title = Seanss on lõppenud
+doc.ended.text = See vaade on aegunud. Laadige leht dokumenditeegis uuesti.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = Salvestamata muudatused
+js.saved_all = Kõik muudatused on salvestatud
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = {1} s tagasi
+js.ago_minutes = {1} min tagasi
+js.read_expired = See vaade on aegunud. Dokumendi lugemiseks laadige leht dokumenditeegis uuesti.
+js.session_ended = See redigeerimisseanss on lõppenud: see aegus või suleti.
+js.maybe_unsaved = Viimased muudatused ei pruugi olla salvestatud.
+js.close_reopen = Jätkamiseks sulgege see aken ja avage dokument uuesti.
+js.stopped_host = Redigeerimine peatus: keegi teine muutis või lukustas dokumendi selle teegis.
+js.stopped_failed = Redigeerimine peatus, sest serveri dokumendiredaktor nurjus.
+js.lost_all = Pärast dokumendi avamist tehtud muudatusi ei salvestatud.
+js.lost_since = Pärast viimast salvestamist ({1}) tehtud muudatused läksid kaotsi.
+js.saved = Salvestatud
+js.not_saved = Pole salvestatud
+js.not_saved_why = Pole salvestatud: {1}
+js.unsaved_write = dokumenti ei saanud selle vormingus kirjutada
+js.unsaved_conflict = keegi teine lukustas dokumendi selle teegis
+js.unsaved_size = dokument on oma teegi jaoks liiga suur
+js.unsaved_denied = teek ei võta enam teie muudatusi vastu - teie sisselogimine võib olla aegunud
+js.unsaved_host = dokumenditeek ei vastanud
+js.saving = Salvestamine…
+js.paste_cut = Tekst oli liiga pikk: kleebiti selle algus
+js.press_cut = Lõikamiseks vajutage {1}
+js.press_cut_again = Lõikamiseks vajutage uuesti {1}
+js.press_copy = Kopeerimiseks vajutage {1}
+js.press_copy_again = Kopeerimiseks vajutage uuesti {1}
+js.press_paste = Kleepimiseks vajutage {1}
+js.no_highlight = Esiletõstu pole
+js.no_fill = Täidet pole
+js.automatic = Automaatne
+js.color = Värv {1}
+js.fx_too_long = Sisu on valemiriba jaoks liiga pikk
+js.fx_cell_only = Seda sisu saab muuta ainult lahtris
+js.name_box = Tippige lahter, näiteks B7, või vahemik, näiteks A1:C4
+js.merge_content = Lahtrid ühendatakse ainult siis, kui ühelgi lahtril peale esimese pole sisu
+js.sheet_not_added = Lehte ei saanud lisada - kas töövihik on kaitstud?
+js.sheet_name = Lehe nimi
+js.sheet_name_rule = Lehe nimes on 1 kuni 31 märki, mitte ühtegi märkidest [ ] : * ? / \, ja alguses või lõpus pole ülakoma
+js.sheet_delete_ask = Kas kustutada leht „{1}“ ja kõik, mis sellel on? Võta tagasi toob selle tagasi.
+js.delete = Kustuta
+js.cancel = Loobu
+js.sheet_insert = Lisa leht
+js.rename = Nimeta ümber
+js.page_of = Lehekülg {1}/{2}
+js.open_locked = Dokumenti redigeerib keegi teine teises rakenduses. Seda saab siin redigeerida, kui see inimene on selle sulgenud.
+js.open_here = Dokumenti redigeeritakse juba brauseris, avatuna teisest kohast: teegi teise aadressi kaudu või teises serveris. Avage see samamoodi nagu teised, et selle kallal koos töötada.
+js.open_refused = Dokumenditeek ei lubanud dokumenti redigeerimiseks lukustada.
+js.open_full = Serveris on praegu redigeerimiseks avatud liiga palju dokumente. Proovige hiljem uuesti.
+js.open_farm = Dokument on redigeerimiseks avatud farmi teises serveris.
+js.open_sheets = Selles töövihikus on rohkem lehti, kui brauseris saab redigeerida (256). Sulgege see aken selle vaatamiseks või redigeerige seda Excelis.
+js.open_kind = Fail pole see, mida selle nimi ütleb, ja seda ei saa brauseris redigeerida.
+js.open_draw = See server ei saa praegu brauseri redaktoris töövihikuid kuvada. Töövihiku vaatamiseks sulgege see aken. Serveri logi ütleb administraatorile põhjuse.
+js.open_failed = Dokumenti ei saanud redigeerimiseks avada.
+js.show_ended = Esitlust siin enam ei kuvata: see vaade aegus või suleti. Avage see koosolekult uuesti.
+js.show_expired = See vaade on aegunud. Esitluse nägemiseks laadige leht dokumenditeegis uuesti.
+js.following = Esitleja jälgimine
+js.presentation = Esitlus
+js.slide_n = Slaid {1}
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = Käsud
+ed.save_ctrl_s = Salvesta (Ctrl+S)
+ed.undo = Võta tagasi
+ed.undo_ctrl_z = Võta tagasi (Ctrl+Z)
+ed.redo_ctrl_y = Tee uuesti (Ctrl+Y)
+ed.redo = Tee uuesti
+ed.clipboard = Lõikelaud
+ed.paste_ctrl_v = Kleebi (Ctrl+V)
+ed.paste = Kleebi
+ed.cut_ctrl_x = Lõika (Ctrl+X)
+ed.cut = Lõika
+ed.copy_ctrl_c = Kopeeri (Ctrl+C)
+ed.copy = Kopeeri
+ed.font = Font
+ed.font_size = Fondi suurus
+ed.bold_ctrl_b = Paks (Ctrl+B)
+ed.bold = Paks
+ed.italic_ctrl_i = Kursiiv (Ctrl+I)
+ed.italic = Kursiiv
+ed.underline_ctrl_u = Allakriipsutus (Ctrl+U)
+ed.underline = Allakriipsutus
+ed.strikethrough = Läbikriipsutus
+ed.subscript = Allindeks
+ed.superscript = Ülaindeks
+ed.font_color = Fondi värv
+ed.more_font_colors = Veel fondivärve
+ed.highlight = Esiletõst
+ed.more_highlight_colors = Veel esiletõstuvärve
+ed.clear_formatting = Tühjenda vorming
+ed.paragraph = Lõik
+ed.bullets = Täpploend
+ed.numbering = Nummerdus
+ed.decrease_indent = Vähenda taanet
+ed.increase_indent = Suurenda taanet
+ed.align_left = Joonda vasakule
+ed.center = Joonda keskele
+ed.align_right = Joonda paremale
+ed.justify = Rööpjoonda
+ed.styles = Laadid
+ed.paragraph_style = Lõigulaad
+ed.show_all_commands = Kuva kõik käsud
+ed.zoom = Suum
+ed.zoom_out = Vähenda
+ed.zoom_in = Suurenda
+ed.zoom_100_doc = Kuva dokument 100% suuruses
+ed.page_width_tip = Sobita lehe laius aknaga
+ed.document_text = Dokumendi tekst
+ed.zoom_toggle_tip = Vaheta akna laiuse ja 100% vahel
+ed.file = Fail
+ed.home = Avaleht
+ed.view = Vaade
+ed.save = Salvesta
+ed.page_width = Lehe laius
+ed.opening_the_document = Dokumendi avamine…
+ed.fill_color = Täitevärv
+ed.more_fill_colors = Veel täitevärve
+ed.alignment = Joondus
+ed.top_align = Joonda üles
+ed.middle_align = Joonda keskele
+ed.bottom_align = Joonda alla
+ed.wrap_text = Mähi tekst
+ed.merge_and_center = Ühenda ja joonda keskele
+ed.number = Arv
+ed.general_number_format = Arvuvorming Üldine
+ed.currency = Valuuta
+ed.percentage = Protsent
+ed.date = Kuupäev
+ed.increase_decimals = Suurenda kümnendkohti
+ed.decrease_decimals = Vähenda kümnendkohti
+ed.cells = Lahtrid
+ed.insert_rows_above = Lisa read ülespoole
+ed.insert_columns_to_the_left = Lisa veerud vasakule
+ed.delete_rows = Kustuta read
+ed.delete_columns = Kustuta veerud
+ed.editing = Redigeerimine
+ed.autosum = Automaatsumma
+ed.sort_a_to_z = Sordi A-Z
+ed.sort_z_to_a = Sordi Z-A
+ed.zoom_100_sheet = Kuva leht 100% suuruses
+ed.name_box = Nimeväli: lahter või lahter, kuhu minna
+ed.name_box_tip = Lahter - tippige üks, näiteks B7, ja vajutage sinna minemiseks sisestusklahvi
+ed.formula_bar = Valemiriba: lahtri sisu
+ed.formula_bar_tip = Lahtri sisu - muutke seda ja vajutage sisestusklahvi
+ed.select_all_cells = Vali kõik lahtrid
+ed.cell_content = Lahtri sisu
+ed.sheets = Lehed
+ed.new_sheet = Uus leht
+ed.opening_the_workbook = Töövihiku avamine…
+ed.print_doc_tip = Ava dokument PDF-failina, et seda printida või salvestada (Ctrl+P)
+ed.copy_text_tip = Kopeeri valitud tekst (Ctrl+C)
+ed.select_all_text_tip = Vali kogu tekst (Ctrl+A)
+ed.print = Prindi
+ed.document = Dokument
+ed.select_all = Vali kõik
+ed.print_book_tip = Ava töövihik PDF-failina, et seda printida või salvestada (Ctrl+P)
+ed.copy_cells_tip = Kopeeri valitud lahtrid (Ctrl+C)
+ed.select_all_cells_tip = Vali kõik lahtrid (Ctrl+A)
+ed.cell_content_read = Lahtri sisu
+ed.sheet = Leht
+ed.slides = Slaidid
+ed.slide = Slaid
+ed.previous_slide_tip = Eelmine slaid (vasaknool, Page Up)
+ed.previous_slide = Eelmine slaid
+ed.next_slide_tip = Järgmine slaid (paremnool, Page Down, tühik)
+ed.next_slide = Järgmine slaid
+ed.slide_show_tip = Kuva slaidid täisekraanil, alates sellest (Shift+F5). Esc lõpetab slaidiseansi.
+ed.opening_the_presentation = Esitluse avamine…
+ed.slide_show = Slaidiseanss

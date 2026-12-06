@@ -46,11 +46,43 @@
 #define WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3 0x00002000
 #endif
 
+/* bytes of the transfer buffer (plat_http_get): what one read or write of a
+ * body moves */
+#define CHUNK 65536u
+
 static HINTERNET g_session;
 static int       g_wsa;
 
+/*
+* Function: httpclient_start
+*
+* Description: Prepares the HTTP client of the calls to WOPI hosts, once at the
+*              start: Winsock (for GetAddrInfoW), a WinHTTP session without
+*              proxy, TLS 1.2 and 1.3 (1.2 alone where the system does not know
+*              1.3), no redirects followed, and timeouts of 10 s to resolve and
+*              connect, 30 s to send and 60 s to receive. 1, or 0 with the
+*              reason in err.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
+*               valid descriptor.
+*               Changes g_session and g_wsa.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int httpclient_start(struct dsc$descriptor *err)
 {
+    DSC_IN(err);
     static const $DESCRIPTOR(m_wsa, "WSAStartup failed");
     static const $DESCRIPTOR(m_open, "WinHttpOpen failed");
     static const DESCRIPTOR_W(w_agent, WOPI_USER_AGENT);
@@ -80,6 +112,26 @@ int httpclient_start(struct dsc$descriptor *err)
     return 1;
 }
 
+/*
+* Function: httpclient_stop
+*
+* Description: Closes the WinHTTP session and gives Winsock back, if they were
+*              set up.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_session and g_wsa.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void httpclient_stop(void)
 {
     if (g_session) WinHttpCloseHandle(g_session);
@@ -88,6 +140,31 @@ void httpclient_stop(void)
     g_wsa = 0;
 }
 
+/*
+* Function: sockaddr_ok
+*
+* Description: Is this address one the server may connect to? Asked for every
+*              address a name resolves to, and again for the address the
+*              connection was really made to: the policy is about where a
+*              request ends up, not about what the host name looks like. Any
+*              family other than IPv4 and IPv6 is refused.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       c          config *    const           IN
+*       sa         sockaddr *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int sockaddr_ok(const config *c, const struct sockaddr *sa)
 {
     if (sa->sa_family == AF_INET)
@@ -97,8 +174,35 @@ static int sockaddr_ok(const config *c, const struct sockaddr *sa)
     return 0;
 }
 
+/*
+* Function: win_resolve_ok
+*
+* Description: every address the host name (UTF-16 descriptor) resolves to
+*              passes policy_ip_allowed(); also used before a file share is
+*              opened
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       host_w     dsc$descriptor *  const           IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if host_w or
+*               err are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int win_resolve_ok(const config *c, const struct dsc$descriptor *host_w, struct dsc$descriptor *err)
 {
+    DSC_IN(host_w);
+    DSC_IN(err);
     static const $DESCRIPTOR(m_resolve, "host name does not resolve");
     static const $DESCRIPTOR(m_address, "host resolves to an address that is not allowed (loopback, link-local ...)");
     /* res: the list GetAddrInfoW allocates, given back with FreeAddrInfoW
@@ -112,6 +216,11 @@ int win_resolve_ok(const config *c, const struct dsc$descriptor *host_w, struct 
         str$copy_dx(err, &m_resolve);
         return 0;
     }
+    /* EVERY address must be allowed, not just one: which of them the
+     * connection is made to is not decided here, and a name that resolves
+     * to a public address and to 127.0.0.1 would otherwise pass on the
+     * first and connect to the second. (The address really connected to is
+     * checked once more after the fact, in plat_http_get.) */
     for (a = res; a; a = a->ai_next) {
         any = 1;
         if (!sockaddr_ok(c, a->ai_addr)) ok = 0;
@@ -122,6 +231,31 @@ int win_resolve_ok(const config *c, const struct dsc$descriptor *host_w, struct 
     return ok;
 }
 
+/*
+* Function: plat_http_get
+*
+* Description: 1 if a response arrived (any status); 0 on transport/policy
+*              failure
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       c          config *    const           IN
+*       g          http_get *  -               IN/OUT
+*
+* Side effects: Writes files, pipes or devices (WriteFile).
+*               Opens or creates files (CreateFileW).
+*               Sends on the network (WinHttpReceiveResponse,
+*               WinHttpSendRequest, WinHttpWriteData).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int plat_http_get(const config *c, http_get *g)
 {
     static const $DESCRIPTOR(m_started, "HTTP client not started");
@@ -155,12 +289,18 @@ int plat_http_get(const config *c, http_get *g)
     HINTERNET conn = NULL, req = NULL;
     HANDLE file = INVALID_HANDLE_VALUE;
     HANDLE rf = INVALID_HANDLE_VALUE;
-    unsigned char *chunk = NULL;
+    /* The transfer buffer: one 64-bit string of CHUNK bytes from
+     * LIB$GET_VM_64 (dsc64_get1), used for the request's body and for the
+     * response's. WinHTTP and the file calls are handed its address with a
+     * count that is its length, or - for writing on what was read - the
+     * count the read returned, after that was checked against its length. */
+    struct dsc64$descriptor chunk;
     DWORD flag, sz;
     int ok = 0, i;
     unsigned int st = SS$_NORMAL;
     uint64_t total = 0;
 
+    dsc64_init(&chunk);     /* empty until it is needed; "done" frees it */
     if (!g_session) { str$copy_dx(&g->err, &m_started); return 0; }
     if (!g->url->https && !g->plain_ok) { str$copy_dx(&g->err, &m_plain); return 0; }
     if (!$VMS_STATUS_SUCCESS(dsc_to_w(&host, &g->url->host))) goto done;
@@ -219,13 +359,16 @@ int plat_http_get(const config *c, http_get *g)
             win_error(&g->err, &m_failed, GetLastError());
             goto done;
         }
-        chunk = (unsigned char *) zalloc(0, 65536);
-        if (!chunk) goto done;
+        if (!$VMS_STATUS_SUCCESS(dsc64_get1(&chunk, CHUNK, 0))) goto done;
         while (sent < g->req_len) {
             DWORD got = 0, wrote = 0;
             if (plat_stopping()) { str$copy_dx(&g->err, &m_stopping); goto done; }
-            if (!ReadFile(rf, chunk, 65536, &got, NULL) || got == 0) { str$copy_dx(&g->err, &m_reqbody); goto done; }
-            if (!WinHttpWriteData(req, chunk, got, &wrote) || wrote != got) {
+            if (!ReadFile(rf, chunk.dsc64$pq_pointer, (DWORD) chunk.dsc64$q_length, &got, NULL) || got == 0 ||
+                got > chunk.dsc64$q_length) {
+                str$copy_dx(&g->err, &m_reqbody);
+                goto done;
+            }
+            if (!WinHttpWriteData(req, chunk.dsc64$pq_pointer, got, &wrote) || wrote != got) {
                 win_error(&g->err, &m_failed, GetLastError());
                 goto done;
             }
@@ -281,7 +424,7 @@ int plat_http_get(const config *c, http_get *g)
                     /* hlen counts the terminating NUL; it fits in the buffer */
                     if (WinHttpQueryHeaders(req, WINHTTP_QUERY_CUSTOM, W(&wwant), WBUF(&hw), &hlen,
                                             WINHTTP_NO_HEADER_INDEX))
-                        dsc_from_w(g->got_hdr[i], W(&hw), -1);
+                        dsc_from_wd(g->got_hdr[i], &hw, -1);
                 }
                 str$free1_dx(&hw);
             }
@@ -295,8 +438,7 @@ int plat_http_get(const config *c, http_get *g)
             file = CreateFileW(W(&fw), GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
         if (file == INVALID_HANDLE_VALUE) { win_error(&g->err, &m_jobfile, GetLastError()); goto done; }
     }
-    if (!chunk) chunk = (unsigned char *) zalloc(0, 65536);
-    if (!chunk) goto done;
+    if (!chunk.dsc64$pq_pointer && !$VMS_STATUS_SUCCESS(dsc64_get1(&chunk, CHUNK, 0))) goto done;
     for (;;) {
         DWORD got = 0;
         /* Each step of a transfer has a time limit (WinHttpSetTimeouts),
@@ -304,20 +446,27 @@ int plat_http_get(const config *c, http_get *g)
          * little every minute keeps it alive for as long as the size limit
          * allows. A stopping service does not wait for that. */
         if (plat_stopping()) { str$copy_dx(&g->err, &m_stopping); goto done; }
-        if (!WinHttpReadData(req, chunk, 65536, &got)) {
+        if (!WinHttpReadData(req, chunk.dsc64$pq_pointer, (DWORD) chunk.dsc64$q_length, &got)) {
             win_error(&g->err, &m_read, GetLastError());
             goto done;
         }
         if (got == 0) break;
+        /* WinHTTP's count is its claim; more than the buffer holds would be
+         * a fault of its own, and nothing is taken from such a read */
+        if (got > chunk.dsc64$q_length) { str$copy_dx(&g->err, &m_memory); goto done; }
         total += got;
         /* the limit is enforced while reading: Content-Length is the
          * host's claim, the bytes are the fact */
         if (total > g->max_body) { str$copy_dx(&g->err, &m_limit); goto done; }
         if (g->body) {
-            if (!buf_add(g->body, chunk, got)) { str$copy_dx(&g->err, &m_memory); goto done; }
+            /* what was read: the first "got" bytes of the chunk, as a part
+             * of it (clamped to it by dsc64_part) */
+            struct dsc64$descriptor piece;
+            dsc64_part(&piece, &chunk, 0, got);
+            if (!buf_append64(g->body, &piece)) { str$copy_dx(&g->err, &m_memory); goto done; }
         } else if (file != INVALID_HANDLE_VALUE) {
             DWORD w = 0;
-            if (!WriteFile(file, chunk, got, &w, NULL) || w != got) {
+            if (!WriteFile(file, chunk.dsc64$pq_pointer, got, &w, NULL) || w != got) {
                 win_error(&g->err, &m_write, GetLastError());
                 goto done;
             }
@@ -326,14 +475,14 @@ int plat_http_get(const config *c, http_get *g)
     g->body_len = total;
     ok = 1;
 done:
-    if (chunk) zfree(0, chunk);
+    dsc64_free1(&chunk, 0);
     if (rf != INVALID_HANDLE_VALUE) CloseHandle(rf);
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
     if (req) WinHttpCloseHandle(req);
     if (conn) WinHttpCloseHandle(conn);
     /* the path holds the access token (WOPI calls): wiped in both forms */
-    if (path.dsc$a_pointer) mem_fill(path.dsc$a_pointer, 0, path.dsc$w_length);
-    if (pq.dsc$a_pointer) mem_fill(pq.dsc$a_pointer, 0, pq.dsc$w_length);
+    dsc_wipe(&path);
+    dsc_wipe(&pq);
     str$free1_dx(&host);
     str$free1_dx(&path);
     str$free1_dx(&hdrs);

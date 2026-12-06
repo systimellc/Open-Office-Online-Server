@@ -88,19 +88,24 @@
 #define TILE_BANDS_MAX 32u   /* a tile has at most 1024 rows (wframe.h) */
 #define TILE_ROWS_MAX  (TILE_BAND_ROWS * TILE_BANDS_MAX)
 
-/* the number of n bytes of pixels; never 0 */
-uint64_t tile_hash(const unsigned char *px, size_t n);
+/* Pixels are passed as a 64-bit descriptor (dsc.h): a tile of 256 by 256
+ * is 262,144 bytes, four times what a 32-bit descriptor counts. */
 
-/* appends the packed form of npx pixels (4 bytes each) to out; 0 if out
+/* the number of the pixels' bytes; never 0 */
+uint64_t tile_hash(const struct dsc64$descriptor *pixels);
+
+/* appends the packed form of the pixels (4 bytes each) to out; 0 if out
  * could not take it */
-int tile_pack(buf *out, const unsigned char *px, size_t npx);
+int tile_pack(buf *out, const struct dsc64$descriptor *pixels);
 
 /* Appends the answer for a tile of cw by ch pixels to out. has: the
  * numbers the asker has for its bands, nhas of them - a band whose number
  * is still that is answered without pixels. Returns how many bands have
  * their pixels in the answer - 0: the asker has all of the tile - or -1
- * if the tile is none (no pixel, or more than TILE_ROWS_MAX rows) or out
- * could not take the answer. */
-int tile_bands(buf *out, const unsigned char *px, unsigned cw, unsigned ch, const uint64_t *has, unsigned nhas);
+ * if the tile is none (no pixel, more than TILE_ROWS_MAX rows, or fewer
+ * bytes in pixels than cw by ch pixels take) or out could not take the
+ * answer. */
+int tile_bands(buf *out, const struct dsc64$descriptor *pixels, unsigned cw, unsigned ch, const uint64_t *has,
+               unsigned nhas);
 
 #endif

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->
+<!--
+  languages.props - the languages that have a catalog in lang\ (not
+  English, which is in the program): projects\languages.vcxproj builds
+  projects\wopiui.vcxproj once for each, into
+  bin\<platform>\<configuration>\lang\<tag>\wopiui.dll.
+  Made by tools/mk_lang.py - do not edit; a new catalog in lang\ and the
+  script run again add a language here and in the package.
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <WopiLanguage Include="ar-SA" />
+    <WopiLanguage Include="bg-BG" />
+    <WopiLanguage Include="ca-ES" />
+    <WopiLanguage Include="cs-CZ" />
+    <WopiLanguage Include="da-DK" />
+    <WopiLanguage Include="de-DE" />
+    <WopiLanguage Include="el-GR" />
+    <WopiLanguage Include="en-GB" />
+    <WopiLanguage Include="es-ES" />
+    <WopiLanguage Include="es-MX" />
+    <WopiLanguage Include="et-EE" />
+    <WopiLanguage Include="eu-ES" />
+    <WopiLanguage Include="fi-FI" />
+    <WopiLanguage Include="fr-CA" />
+    <WopiLanguage Include="fr-FR" />
+    <WopiLanguage Include="gl-ES" />
+    <WopiLanguage Include="he-IL" />
+    <WopiLanguage Include="hr-HR" />
+    <WopiLanguage Include="hu-HU" />
+    <WopiLanguage Include="id-ID" />
+    <WopiLanguage Include="it-IT" />
+    <WopiLanguage Include="ja-JP" />
+    <WopiLanguage Include="ko-KR" />
+    <WopiLanguage Include="lt-LT" />
+    <WopiLanguage Include="lv-LV" />
+    <WopiLanguage Include="nb-NO" />
+    <WopiLanguage Include="nl-NL" />
+    <WopiLanguage Include="pl-PL" />
+    <WopiLanguage Include="pt-BR" />
+    <WopiLanguage Include="pt-PT" />
+    <WopiLanguage Include="ro-RO" />
+    <WopiLanguage Include="ru-RU" />
+    <WopiLanguage Include="sk-SK" />
+    <WopiLanguage Include="sl-SI" />
+    <WopiLanguage Include="sr-Latn-RS" />
+    <WopiLanguage Include="sv-SE" />
+    <WopiLanguage Include="th-TH" />
+    <WopiLanguage Include="tr-TR" />
+    <WopiLanguage Include="uk-UA" />
+    <WopiLanguage Include="vi-VN" />
+    <WopiLanguage Include="zh-CN" />
+    <WopiLanguage Include="zh-TW" />
+  </ItemGroup>
+</Project>

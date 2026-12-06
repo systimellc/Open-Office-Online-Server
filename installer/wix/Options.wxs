@@ -1,0 +1,409 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Options.wxs - the settings pages of the WiX package (installer/wix)
+
+  Started on its own - double-clicked, not run by the wizard
+  (OpenOfficeOnlineServer.exe, installer/wrapper) - the package shows a
+  page for each group of settings, with a field for every property the
+  installation takes (Product.wxs, SetRunInstall) and a short text that
+  says what it stands for. Fields and order are the
+  wizard's (installer/wrapper/wopisetup.c, g_fields); the pages are smaller,
+  so there are more of them.
+
+  Text and number fields are bound to the properties themselves. They start
+  with what the command line gave, usually nothing, and empty means what it
+  means on the command line: keep what is set (an update), or take the
+  default of wopisvc install (a first installation). They are not filled
+  from the registry: the defaults stay in one place, wopisvc.exe, and an
+  empty field is the safe way to keep a value.
+
+  On/off settings are checkboxes. A checkbox cannot be empty, so each box
+  has a property of its own (CB_...), and Next on its page writes 1 or 0
+  into the setting itself: what the box shows is what is installed, and
+  clearing a box turns the feature off. So that clicking through keeps the
+  server that is there, a box starts
+    - as the command line gave the setting (1; 0 or empty leaves it
+      cleared unless the registry says otherwise below), else
+    - as the registry holds it (an update; REG_... from AppSearch, where a
+      DWORD reads as #1 or #0), else
+    - as the default of wopisvc install (setup.c, dflt_dw): the three
+      sandbox restrictions ticked, the optional features cleared.
+  A setting given as 0 on the command line clears its box even where the
+  registry or the default would tick it (the conditions below).
+
+  The CB_... and REG_... properties are private to the dialogs: they are
+  not on the command line of wopisvc install and not Secure. The registry
+  is searched into REG_..., never into a setting: AppSearch would
+  otherwise overwrite a value the command line gave.
+
+  All of this is in the user interface sequence only. A quiet or basic
+  installation (/qn, /qb - the wizard runs /qn) does not run it: no page,
+  no box, and every property reaches wopisvc install as the command line
+  gave it.
+
+  Texts here are formatted text to Windows Installer: square brackets would
+  name a property and braces a text style, so the help texts use neither.
+  On the text controls NoPrefix keeps an ampersand from becoming an access
+  key. A check box cannot have it: WiX takes NoPrefix on Text controls only
+  (candle: CNDL0004, unexpected attribute), so the label of a check box has
+  no ampersand - one written as && would show as a single one.
+
+  Made with the dialogs of WixUI (WixUIExtension): the welcome, the licence,
+  the ready page, progress, the end and the maintenance pages, wired as in
+  WixUI_InstallDir, with these pages in place of the folder page (the
+  folder is fixed). test/check_projects.py checks the fields against the
+  command line, the wizard and setup.c, and the wiring of every page.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <!-- what an update finds: each switch as it is set (#1 or #0; no
+         value: never set). Win64: the configuration is in the 64-bit view. -->
+    <Property Id="REG_VIEWERHTTP">
+      <RegistrySearch Id="rs_VIEWERHTTP" Root="HKLM" Key="SOFTWARE\Systime\Open Office Online Server" Name="OnlineViewersAllowHttp" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="REG_EDITING">
+      <RegistrySearch Id="rs_EDITING" Root="HKLM" Key="SOFTWARE\Systime\Open Office Online Server" Name="EnableEditing" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="REG_BROADCAST">
+      <RegistrySearch Id="rs_BROADCAST" Root="HKLM" Key="SOFTWARE\Systime\Open Office Online Server" Name="EnableBroadcast" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="REG_ONENOTE">
+      <RegistrySearch Id="rs_ONENOTE" Root="HKLM" Key="SOFTWARE\Systime\Open Office Online Server" Name="EnableOneNote" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="REG_LOWIL">
+      <RegistrySearch Id="rs_LOWIL" Root="HKLM" Key="SOFTWARE\Systime\Open Office Online Server" Name="SandboxLowIntegrity" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="REG_MITIGATIONS">
+      <RegistrySearch Id="rs_MITIGATIONS" Root="HKLM" Key="SOFTWARE\Systime\Open Office Online Server" Name="SandboxMitigations" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="REG_SIDS">
+      <RegistrySearch Id="rs_SIDS" Root="HKLM" Key="SOFTWARE\Systime\Open Office Online Server" Name="SandboxRestrictedSids" Type="raw" Win64="yes" />
+    </Property>
+    <!-- each box starts ticked: as the command line, else the registry, else
+         the default of wopisvc install (header) -->
+    <SetProperty Id="CB_VIEWERHTTP" Value="1" After="AppSearch" Sequence="ui">VIEWERHTTP="1" OR (VIEWERHTTP="" AND REG_VIEWERHTTP="#1")</SetProperty>
+    <SetProperty Id="CB_EDITING" Value="1" After="AppSearch" Sequence="ui">EDITING="1" OR (EDITING="" AND REG_EDITING="#1")</SetProperty>
+    <SetProperty Id="CB_BROADCAST" Value="1" After="AppSearch" Sequence="ui">BROADCAST="1" OR (BROADCAST="" AND REG_BROADCAST="#1")</SetProperty>
+    <SetProperty Id="CB_ONENOTE" Value="1" After="AppSearch" Sequence="ui">ONENOTE="1" OR (ONENOTE="" AND REG_ONENOTE="#1")</SetProperty>
+    <SetProperty Id="CB_LOWIL" Value="1" After="AppSearch" Sequence="ui">LOWIL="1" OR (LOWIL="" AND REG_LOWIL&lt;&gt;"#0")</SetProperty>
+    <SetProperty Id="CB_MITIGATIONS" Value="1" After="AppSearch" Sequence="ui">MITIGATIONS="1" OR (MITIGATIONS="" AND REG_MITIGATIONS&lt;&gt;"#0")</SetProperty>
+    <SetProperty Id="CB_SIDS" Value="1" After="AppSearch" Sequence="ui">SIDS="1" OR (SIDS="" AND REG_SIDS&lt;&gt;"#0")</SetProperty>
+
+    <UI Id="WopiUI">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Tahoma" Size="8" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Tahoma" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Tahoma" Size="9" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+
+      <!-- the wiring of WixUI_InstallDir, with the settings pages between the
+           licence and the ready page -->
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999">1</Publish>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="LicenseAgreementDlg">NOT Installed</Publish>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg">Installed AND PATCH</Publish>
+      <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg">1</Publish>
+      <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog" Value="OptAddressesDlg">LicenseAccepted = "1"</Publish>
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="OptClusterDlg" Order="1">NOT Installed</Publish>
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2">Installed AND NOT PATCH</Publish>
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2">Installed AND PATCH</Publish>
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg">1</Publish>
+
+      <!-- The pages. Fields come first, so that a page opens in its first
+           field and Tab goes through the fields to Next, Back and Cancel.
+           A text field is a label, the field and its help below it; a
+           checkbox is the box with its help. Heights follow the length of
+           a help text (8 dialog units a line of Tahoma 8). -->
+      <Dialog Id="OptAddressesDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="EXTERNALURLLabel" Type="Text" X="20" Y="52" Width="330" Height="10" NoPrefix="yes" Text="External URL:" />
+        <Control Id="EXTERNALURL" Type="Edit" X="20" Y="63" Width="330" Height="15" Property="EXTERNALURL" Text="{1024}" />
+        <Control Id="EXTERNALURLHelp" Type="Text" X="20" Y="80" Width="330" Height="25" NoPrefix="yes" Text="The address users and WOPI hosts reach this server at: https:// and the name, no path (https://oos.contoso.com). Empty on a first installation: https:// and this computer's DNS name." />
+        <Control Id="INTERNALURLLabel" Type="Text" X="20" Y="109" Width="330" Height="10" NoPrefix="yes" Text="Internal URL (optional):" />
+        <Control Id="INTERNALURL" Type="Edit" X="20" Y="120" Width="330" Height="15" Property="INTERNALURL" Text="{1024}" />
+        <Control Id="INTERNALURLHelp" Type="Text" X="20" Y="137" Width="330" Height="25" NoPrefix="yes" Text="A second address, for hosts in the internal network (the net zone internal-https); the certificate must carry this name too. none removes it." />
+        <Control Id="PORTLabel" Type="Text" X="20" Y="166" Width="330" Height="10" NoPrefix="yes" Text="HTTPS port:" />
+        <Control Id="PORT" Type="Edit" X="20" Y="177" Width="330" Height="15" Property="PORT" Text="{1024}" />
+        <Control Id="PORTHelp" Type="Text" X="20" Y="194" Width="330" Height="9" NoPrefix="yes" Text="The TCP port the server takes its requests on. Default: 443." />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Empty: keep what is set; on a first installation, the default." />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Addresses" />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Event="NewDialog" Value="OptHostsDlg" Order="1">1</Publish>
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="LicenseAgreementDlg">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="OptHostsDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="ALLOWEDHOSTSLabel" Type="Text" X="20" Y="52" Width="330" Height="10" NoPrefix="yes" Text="Allowed WOPI hosts:" />
+        <Control Id="ALLOWEDHOSTS" Type="Edit" X="20" Y="63" Width="330" Height="15" Property="ALLOWEDHOSTS" Text="{1024}" />
+        <Control Id="ALLOWEDHOSTSHelp" Type="Text" X="20" Y="80" Width="330" Height="33" NoPrefix="yes" Text="The domains of the hosts that may open documents here (SharePoint, Exchange, Skype for Business), each with its subdomains: contoso.com;fabrikam.net. Empty on a first installation: this computer's domain." />
+        <Control Id="ListNote" Type="Text" X="20" Y="117" Width="330" Height="33" NoPrefix="yes" Text="Lists: entries are separated by semicolons (;). Not by blanks: a blank can be part of an entry (the font name Times New Roman). Not by colons: a colon is part of an address (https://, a port as in :8443, an IPv6 address)." />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Empty: keep what is set; on a first installation, the default." />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Hosts" />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Event="NewDialog" Value="OptViewersDlg" Order="1">1</Publish>
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="OptAddressesDlg">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="OptViewersDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="ONLINEVIEWERHOSTSLabel" Type="Text" X="20" Y="52" Width="330" Height="10" NoPrefix="yes" Text="Online Viewer hosts (optional):" />
+        <Control Id="ONLINEVIEWERHOSTS" Type="Edit" X="20" Y="63" Width="330" Height="15" Property="ONLINEVIEWERHOSTS" Text="{1024}" />
+        <Control Id="ONLINEVIEWERHOSTSHelp" Type="Text" X="20" Y="80" Width="330" Height="25" NoPrefix="yes" Text="The web and file servers whose documents may be opened by their address (Online Viewers): contoso.com;fileserver01. Off until set; none turns them off again." />
+        <Control Id="VIEWERHTTP" Type="CheckBox" X="20" Y="109" Width="330" Height="12" Property="CB_VIEWERHTTP" CheckBoxValue="1" Text="Online Viewers may open http:// addresses" />
+        <Control Id="VIEWERHTTPHelp" Type="Text" X="33" Y="122" Width="317" Height="17" NoPrefix="yes" Text="Also documents from plain http:// addresses, unencrypted. Off: no http:// addresses." />
+        <Control Id="ListNote" Type="Text" X="20" Y="143" Width="330" Height="33" NoPrefix="yes" Text="Lists: entries are separated by semicolons (;). Not by blanks: a blank can be part of an entry (the font name Times New Roman). Not by colons: a colon is part of an address (https://, a port as in :8443, an IPv6 address)." />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Empty: keep what is set; on a first installation, the default." />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Online Viewers" />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Property="VIEWERHTTP" Value="1" Order="1">CB_VIEWERHTTP</Publish>
+          <Publish Property="VIEWERHTTP" Value="0" Order="2">NOT CB_VIEWERHTTP</Publish>
+          <Publish Event="NewDialog" Value="OptCertificateDlg" Order="3">1</Publish>
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="OptHostsDlg">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="OptCertificateDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="CERTHASHLabel" Type="Text" X="20" Y="52" Width="330" Height="10" NoPrefix="yes" Text="Certificate thumbprint:" />
+        <Control Id="CERTHASH" Type="Edit" X="20" Y="63" Width="330" Height="15" Property="CERTHASH" Text="{1024}" />
+        <Control Id="CERTHASHHelp" Type="Text" X="20" Y="80" Width="330" Height="25" NoPrefix="yes" Text="The thumbprint (40 hexadecimal digits; blanks may stay) of a certificate with its private key in the computer's store LocalMachine\My. Empty on a first installation: a self-signed certificate." />
+        <Control Id="CERTHOSTLabel" Type="Text" X="20" Y="109" Width="330" Height="10" NoPrefix="yes" Text="Certificate host (recorded by the installation):" />
+        <Control Id="CERTHOST" Type="Edit" X="20" Y="120" Width="330" Height="15" Property="CERTHOST" Text="{1024}" />
+        <Control Id="CERTHOSTHelp" Type="Text" X="20" Y="137" Width="330" Height="17" NoPrefix="yes" Text="The host name the installation bound the certificate for, recorded so that an uninstallation can remove the binding. Leave it empty." />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Empty: keep what is set; on a first installation, the default." />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Certificate" />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Event="NewDialog" Value="OptFeaturesDlg" Order="1">1</Publish>
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="OptViewersDlg">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="OptFeaturesDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="EDITING" Type="CheckBox" X="20" Y="52" Width="330" Height="12" Property="CB_EDITING" CheckBoxValue="1" Text="Editing in the browser" />
+        <Control Id="EDITINGHelp" Type="Text" X="33" Y="65" Width="317" Height="25" NoPrefix="yes" Text="Documents of the formats that can be saved - .docx, .docm, .odt, .xlsx and .ods - can be edited in the browser. Everything else stays view-only." />
+        <Control Id="BROADCAST" Type="CheckBox" X="20" Y="94" Width="330" Height="12" Property="CB_BROADCAST" CheckBoxValue="1" Text="Presentations in Skype for Business meetings" />
+        <Control Id="BROADCASTHelp" Type="Text" X="33" Y="107" Width="317" Height="17" NoPrefix="yes" Text="PowerPoint's present and attend actions: the slides shown to the attendees of a meeting." />
+        <Control Id="ONENOTE" Type="CheckBox" X="20" Y="128" Width="330" Height="12" Property="CB_ONENOTE" CheckBoxValue="1" Text="OneNote notebooks, read-only" />
+        <Control Id="ONENOTEHelp" Type="Text" X="33" Y="141" Width="317" Height="17" NoPrefix="yes" Text="Announces OneNote to the hosts and shows notebooks read-only. On SharePoint, remove the binding and make it again afterwards." />
+        <Control Id="READINGLabel" Type="Text" X="20" Y="162" Width="330" Height="10" NoPrefix="yes" Text="Documents in the reading view:" />
+        <Control Id="READING" Type="Edit" X="20" Y="173" Width="330" Height="15" Property="READING" Text="{1024}" />
+        <Control Id="READINGHelp" Type="Text" X="20" Y="190" Width="330" Height="25" NoPrefix="yes" Text="How many documents may be open in the reading view at once (0 to 256), each with a LibreOffice of its own; beyond that a PDF is shown. 0 turns it off. Default: 16." />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Empty: keep what is set; on a first installation, the default." />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Features" />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Property="EDITING" Value="1" Order="1">CB_EDITING</Publish>
+          <Publish Property="EDITING" Value="0" Order="2">NOT CB_EDITING</Publish>
+          <Publish Property="BROADCAST" Value="1" Order="3">CB_BROADCAST</Publish>
+          <Publish Property="BROADCAST" Value="0" Order="4">NOT CB_BROADCAST</Publish>
+          <Publish Property="ONENOTE" Value="1" Order="5">CB_ONENOTE</Publish>
+          <Publish Property="ONENOTE" Value="0" Order="6">NOT CB_ONENOTE</Publish>
+          <Publish Event="NewDialog" Value="OptLibreOfficeDlg" Order="7">1</Publish>
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="OptCertificateDlg">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="OptLibreOfficeDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="LODIRLabel" Type="Text" X="20" Y="52" Width="330" Height="10" NoPrefix="yes" Text="LibreOffice program folder:" />
+        <Control Id="LODIR" Type="Edit" X="20" Y="63" Width="330" Height="15" Property="LODIR" Text="{1024}" />
+        <Control Id="LODIRHelp" Type="Text" X="20" Y="80" Width="330" Height="17" NoPrefix="yes" Text="The program folder of LibreOffice (C:\Program Files\LibreOffice\program). Empty: found through LibreOffice's own registry entry." />
+        <Control Id="WORKBOOKLODIRLabel" Type="Text" X="20" Y="101" Width="330" Height="10" NoPrefix="yes" Text="LibreOffice for workbooks (optional):" />
+        <Control Id="WORKBOOKLODIR" Type="Edit" X="20" Y="112" Width="330" Height="15" Property="WORKBOOKLODIR" Text="{1024}" />
+        <Control Id="WORKBOOKLODIRHelp" Type="Text" X="20" Y="129" Width="330" Height="25" NoPrefix="yes" Text="The program folder of a second LibreOffice that edits workbooks and shows presentations, where the first draws none (LibreOffice 25.8 and later on Windows)." />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Empty: keep what is set; on a first installation, the default." />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}LibreOffice" />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Event="NewDialog" Value="OptFontsDlg" Order="1">1</Publish>
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="OptFeaturesDlg">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="OptFontsDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="FONTSDIRLabel" Type="Text" X="20" Y="52" Width="330" Height="10" NoPrefix="yes" Text="Fonts folder (optional):" />
+        <Control Id="FONTSDIR" Type="Edit" X="20" Y="63" Width="330" Height="15" Property="FONTSDIR" Text="{1024}" />
+        <Control Id="FONTSDIRHelp" Type="Text" X="20" Y="80" Width="330" Height="25" NoPrefix="yes" Text="Font files every worker gets; the installation also adds them to the fonts of Windows. Only administrators should be able to write to it. Default: fonts in the data folder." />
+        <Control Id="FONTALIASESLabel" Type="Text" X="20" Y="109" Width="330" Height="10" NoPrefix="yes" Text="Font aliases (optional):" />
+        <Control Id="FONTALIASES" Type="Edit" X="20" Y="120" Width="330" Height="15" Property="FONTALIASES" Text="{1024}" />
+        <Control Id="FONTALIASESHelp" Type="Text" X="20" Y="137" Width="330" Height="17" NoPrefix="yes" Text="Fonts that are drawn with other fonts, as From=To: Helvetica=Arial;Calibri=Carlito." />
+        <Control Id="ListNote" Type="Text" X="20" Y="158" Width="330" Height="33" NoPrefix="yes" Text="Lists: entries are separated by semicolons (;). Not by blanks: a blank can be part of an entry (the font name Times New Roman). Not by colons: a colon is part of an address (https://, a port as in :8443, an IPv6 address)." />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Empty: keep what is set; on a first installation, the default." />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Fonts" />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Event="NewDialog" Value="OptLimitsDlg" Order="1">1</Publish>
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="OptLibreOfficeDlg">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="OptLimitsDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="MAXFILEMBLabel" Type="Text" X="20" Y="52" Width="330" Height="10" NoPrefix="yes" Text="Largest document (MB):" />
+        <Control Id="MAXFILEMB" Type="Edit" X="20" Y="63" Width="330" Height="15" Property="MAXFILEMB" Text="{1024}" />
+        <Control Id="MAXFILEMBHelp" Type="Text" X="20" Y="80" Width="330" Height="9" NoPrefix="yes" Text="Larger documents are refused. Default: 100." />
+        <Control Id="MAXSESSIONSLabel" Type="Text" X="20" Y="93" Width="330" Height="10" NoPrefix="yes" Text="Most documents open at once:" />
+        <Control Id="MAXSESSIONS" Type="Edit" X="20" Y="104" Width="330" Height="15" Property="MAXSESSIONS" Text="{1024}" />
+        <Control Id="MAXSESSIONSHelp" Type="Text" X="20" Y="121" Width="330" Height="9" NoPrefix="yes" Text="Online Viewer sessions have a quarter of them. Default: 500." />
+        <Control Id="EDITMEMLabel" Type="Text" X="20" Y="134" Width="330" Height="10" NoPrefix="yes" Text="Memory of an edit worker (MB):" />
+        <Control Id="EDITMEM" Type="Edit" X="20" Y="145" Width="330" Height="15" Property="EDITMEM" Text="{1024}" />
+        <Control Id="EDITMEMHelp" Type="Text" X="20" Y="162" Width="330" Height="17" NoPrefix="yes" Text="The limit of the worker that holds a document for a whole editing session; when it is reached, the session ends. Default: 2048." />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Empty: keep what is set; on a first installation, the default." />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Limits" />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Event="NewDialog" Value="OptLogsDlg" Order="1">1</Publish>
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="OptFontsDlg">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="OptLogsDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="EDITTIMEOUTLabel" Type="Text" X="20" Y="52" Width="330" Height="10" NoPrefix="yes" Text="Reply time of an edit worker (seconds):" />
+        <Control Id="EDITTIMEOUT" Type="Edit" X="20" Y="63" Width="330" Height="15" Property="EDITTIMEOUT" Text="{1024}" />
+        <Control Id="EDITTIMEOUTHelp" Type="Text" X="20" Y="80" Width="330" Height="25" NoPrefix="yes" Text="The longest wait for one reply of an edit worker (three times as long for loading); a worker that misses it is ended, and its session with it. Default: 60." />
+        <Control Id="LOGDIRLabel" Type="Text" X="20" Y="109" Width="330" Height="10" NoPrefix="yes" Text="Log folder (optional):" />
+        <Control Id="LOGDIR" Type="Edit" X="20" Y="120" Width="330" Height="15" Property="LOGDIR" Text="{1024}" />
+        <Control Id="LOGDIRHelp" Type="Text" X="20" Y="137" Width="330" Height="25" NoPrefix="yes" Text="A folder for the logs alone, written in full (D:\Logs\OOS); it gets the access rights of the data folder in place of its own. Default: logs in the data folder." />
+        <Control Id="LOGRETENTIONDAYSLabel" Type="Text" X="20" Y="166" Width="330" Height="10" NoPrefix="yes" Text="Days of logs kept:" />
+        <Control Id="LOGRETENTIONDAYS" Type="Edit" X="20" Y="177" Width="330" Height="15" Property="LOGRETENTIONDAYS" Text="{1024}" />
+        <Control Id="LOGRETENTIONDAYSHelp" Type="Text" X="20" Y="194" Width="330" Height="17" NoPrefix="yes" Text="How many days the log of an earlier day is kept (0 to 3650); 0 keeps them all. Default: 30." />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Empty: keep what is set; on a first installation, the default." />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Edit workers and logs" />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Event="NewDialog" Value="OptSandboxDlg" Order="1">1</Publish>
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="OptLimitsDlg">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="OptSandboxDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="LOWIL" Type="CheckBox" X="20" Y="52" Width="330" Height="12" Property="CB_LOWIL" CheckBoxValue="1" Text="Run the worker at low integrity" />
+        <Control Id="LOWILHelp" Type="Text" X="33" Y="65" Width="317" Height="9" NoPrefix="yes" Text="The worker that reads the documents runs at low integrity. Keep it on." />
+        <Control Id="MITIGATIONS" Type="CheckBox" X="20" Y="78" Width="330" Height="12" Property="CB_MITIGATIONS" CheckBoxValue="1" Text="Process mitigations for the worker" />
+        <Control Id="MITIGATIONSHelp" Type="Text" X="33" Y="91" Width="317" Height="17" NoPrefix="yes" Text="Windows' process mitigation policies are applied to the worker. Keep it on." />
+        <Control Id="SIDS" Type="CheckBox" X="20" Y="112" Width="330" Height="12" Property="CB_SIDS" CheckBoxValue="1" Text="Restricted worker token" />
+        <Control Id="SIDSHelp" Type="Text" X="33" Y="125" Width="317" Height="25" NoPrefix="yes" Text="The worker reaches its own job folder and what every local user may read - not the log, other jobs, the proof keys or other workers. Keep it on." />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="A box is installed as it is shown: ticked is on, cleared is off." />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Sandbox" />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Property="LOWIL" Value="1" Order="1">CB_LOWIL</Publish>
+          <Publish Property="LOWIL" Value="0" Order="2">NOT CB_LOWIL</Publish>
+          <Publish Property="MITIGATIONS" Value="1" Order="3">CB_MITIGATIONS</Publish>
+          <Publish Property="MITIGATIONS" Value="0" Order="4">NOT CB_MITIGATIONS</Publish>
+          <Publish Property="SIDS" Value="1" Order="5">CB_SIDS</Publish>
+          <Publish Property="SIDS" Value="0" Order="6">NOT CB_SIDS</Publish>
+          <Publish Event="NewDialog" Value="OptClusterDlg" Order="7">1</Publish>
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="OptLogsDlg">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="OptClusterDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="CLUSTERDIRLabel" Type="Text" X="20" Y="52" Width="330" Height="10" NoPrefix="yes" Text="Cluster lock folder (optional):" />
+        <Control Id="CLUSTERDIR" Type="Edit" X="20" Y="63" Width="330" Height="15" Property="CLUSTERDIR" Text="{1024}" />
+        <Control Id="CLUSTERDIRHelp" Type="Text" X="20" Y="80" Width="330" Height="17" NoPrefix="yes" Text="A shared folder (a Cluster Shared Volume) for the edit lock of a server farm. Leave it empty on a single server." />
+        <Control Id="STARTURLSLabel" Type="Text" X="20" Y="101" Width="330" Height="10" NoPrefix="yes" Text="Start-page reservations (recorded by the installation):" />
+        <Control Id="STARTURLS" Type="Edit" X="20" Y="112" Width="330" Height="15" Property="STARTURLS" Text="{1024}" />
+        <Control Id="STARTURLSHelp" Type="Text" X="20" Y="129" Width="330" Height="17" NoPrefix="yes" Text="The start-page addresses the installation reserved with HTTP.sys, recorded so that it can release them again. Leave it empty." />
+        <Control Id="ListNote" Type="Text" X="20" Y="150" Width="330" Height="33" NoPrefix="yes" Text="Lists: entries are separated by semicolons (;). Not by blanks: a blank can be part of an entry (the font name Times New Roman). Not by colons: a colon is part of an address (https://, a port as in :8443, an IPv6 address)." />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Empty: keep what is set; on a first installation, the default." />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Cluster and start page" />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="1">1</Publish>
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="OptSandboxDlg">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+      </Dialog>
+
+    </UI>
+    <UIRef Id="WixUI_Common" />
+  </Fragment>
+</Wix>

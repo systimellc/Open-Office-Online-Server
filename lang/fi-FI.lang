@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Finnish (Finland) - suomi (Suomi)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = Virheellinen pyyntö
+page.not_found.title = Ei löytynyt
+page.method.title = Menetelmä ei ole sallittu
+page.method.text = Tätä menetelmää ei tueta.
+page.busy.title = Palvelin on varattu
+page.busy.text = Liian monta tiedostoa on auki. Yritä myöhemmin uudelleen.
+page.nothing.text = Tässä osoitteessa ei ole mitään.
+page.ref.html = Viite järjestelmänvalvojalle: <code>{1}</code>
+page.wait.title = Hetkinen
+page.wait.text = Palvelin valmistelee parhaillaan muita tiedostoja. Tämä sivu yrittää uudelleen itsestään muutaman sekunnin kuluttua.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = Vain luku: {1}
+bar.edit = Muokkaa selaimessa
+bar.edit.tip = Avaa tiedosto muokattavaksi
+bar.close = Sulje
+bar.print = Tulosta
+bar.print.tip = Avaa tiedosto PDF-tiedostona tulostamista tai tallentamista varten
+bar.save = Tallenna
+bar.save.tip = Tallenna (Ctrl+S)
+bar.preparing = Tiedostoa valmistellaan…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = muokkaaminen ei ole käytössä tässä palvelimessa
+bar.noedit.type = tämä palvelin ei muokkaa tätä tiedostotyyppiä
+bar.noedit.write = tiedostokirjasto ei salli sinun muuttaa tätä tiedostoa
+bar.noedit.readonly = tiedostokirjaston mukaan tiedosto on vain luku -muotoinen
+bar.noedit.web = tiedostokirjasto ei salli sen muokkaamista selaimessa
+bar.noedit.locks = tiedostokirjasto ei tarjoa sille lukituksia
+bar.noedit.update = tiedostokirjasto ei hyväksy sen tallentamista
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = Tämän osoitteen avaa WOPI-isäntä lomakkeen POST-pyynnöllä, joka sisältää käyttöoikeustunnuksen.
+wopi.large.title = Pyyntö on liian suuri
+wopi.large.text = Pyynnön sisältö on liian suuri.
+wopi.form.title = Pyyntöä ei tueta
+wopi.form.text = Pyynnön on oltava HTML-lomakkeen POST.
+wopi.src_bad = WOPISrc on virheellinen tai annettu kahdesti.
+wopi.src_missing = WOPISrc puuttuu.
+wopi.token_missing = Käyttöoikeustunnus puuttuu.
+wopi.ttl_bad = access_token_ttl on virheellinen.
+wopi.expired.title = Käyttöoikeus on vanhentunut
+wopi.expired.text = Käyttöoikeustunnus on vanhentunut. Lataa sivu uudelleen tiedostokirjastossa.
+wopi.src_invalid = WOPISrc ei ole kelvollinen osoite.
+wopi.host.title = Isäntää ei sallita
+wopi.host.text = Tämä palvelin ei tarjoa tiedostoja tälle isännälle.
+wopi.denied.title = Käyttö estetty
+wopi.denied.text = Tiedostokirjasto esti tämän tiedoston käytön.
+wopi.gone.text = Tiedostoa ei ole enää olemassa.
+wopi.unavailable.title = Tiedostokirjasto ei ole käytettävissä
+wopi.unavailable.text = Tiedostokirjastoon ei saatu yhteyttä.
+wopi.host_error.title = Tiedostokirjaston virhe
+wopi.host_status.text = Tiedostokirjasto vastasi virheellä (HTTP {1}).
+wopi.host_answer.text = Tiedostokirjasto lähetti vastauksen, jota tämä palvelin ei voi käyttää.
+wopi.type.title = Tiedostotyyppiä ei tueta
+wopi.type.text = Tätä tiedostotyyppiä ei voi näyttää.
+wopi.restricted.title = Rajoitettu tiedosto
+wopi.restricted.text = Tiedostokirjasto ei salli tämän tiedoston tulostamista, kopioimista tai lataamista; tämä katseluohjelma ei voi valvoa sitä.
+wopi.too_big.title = Tiedosto on liian suuri
+wopi.too_big.text = Tiedosto on suurempi kuin tämä palvelin hyväksyy.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote ei ole käytössä
+onenote.off.text = Tämä palvelin ei näytä OneNote-muistikirjoja (EnableOneNote on 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Office-tiedostot selaimessa
+start.off.lead = Tämä palvelin näyttää Word-, Excel- ja PowerPoint-tiedostoja SharePoint Serverille, Exchange Serverille ja Skype for Business Serverille.
+start.off.note = Tiedostojen avaaminen osoitteen perusteella on poistettu käytöstä tässä palvelimessa.
+start.heading = Avaa tiedostoja selaimessa
+start.lead = Luo linkki, joka näyttää Word-, Excel- tai PowerPoint-tiedoston missä tahansa selaimessa. Sen lukemiseen ei tarvitse asentaa mitään.
+start.address.label = Tiedoston osoite (http, https tai \\palvelin\jako\tiedosto)
+start.create = Luo linkki
+start.result.link.heading = Avaa tiedosto selaimessa
+start.result.link.label = Linkki
+start.result.test = Testaa linkki
+start.result.code.heading = Upota tiedosto verkkosivulle
+start.result.code.label = Upotuskoodi
+start.copy = Kopioi leikepöydälle
+start.manual.heading = Linkkien kirjoittaminen itse
+start.manual.intro.html = Lisää tiedoston osoite URL-koodattuna parametriin <code>src</code>. Tiedostolle osoitteessa <code>{1}</code>:
+start.types.heading = Tiedostotyypit
+start.note = Tiedoston on oltava luettavissa ilman kirjautumista sijainnista, jonka tämän palvelimen järjestelmänvalvoja on sallinut.
+start.footer.rendered = tiedostot hahmonnetaan LibreOfficella
+start.footer.discovery = WOPI-haku
+js.copied = Kopioitu
+viewer.off = Tiedostojen avaaminen osoitteen perusteella on poistettu käytöstä tässä palvelimessa.
+viewer.scheme = Tämä palvelin avaa tiedostoja vain https-osoitteista.
+viewer.host = Tämä palvelin ei avaa tiedostoja tästä sijainnista.
+viewer.type = Tätä tiedostotyyppiä ei voi näyttää. Word-, Excel-, PowerPoint-, OpenDocument- ja PDF-tiedostot voi.
+viewer.syntax = Tämä ei ole käyttökelpoinen osoite. Anna tiedoston http- tai https-osoite tai tiedostojaon polku, kuten \\palvelin\jako\kansio\raportti.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = Tämä on upotettu tiedosto, jonka näyttää {1}.
+viewer.unavailable.title = Ei käytettävissä
+viewer.src_bad = Osoite (src) on virheellinen tai annettu kahdesti.
+viewer.src_missing = Tiedoston osoite (src) puuttuu.
+viewer.location.title = Sijaintia ei sallita
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = Tiedostoa ei voitu ladata tiedostokirjastosta.
+doc.fetch.notfound = Tiedostoa ei löytynyt sen osoitteesta.
+doc.fetch.denied = Tällä palvelimella ei ole lupaa lukea tiedostoa. Osoitteen perusteella avattujen tiedostojen on oltava luettavissa ilman kirjautumista.
+doc.fetch.toobig = Tiedosto on suurempi kuin tämä palvelin hyväksyy.
+doc.fetch.redirect = Osoite ohjaa toiseen sijaintiin. Käytä tiedoston lopullista osoitetta.
+doc.fetch.failed = Tiedostoa ei voitu ladata sen osoitteesta.
+one.prepare = Muistikirjaa ei voitu valmistella.
+one.list = Tiedostokirjasto ei voinut luetella muistikirjan osioita.
+one.none = Tässä muistikirjassa ei ole näytettäviä osioita.
+one.failed = Mitään tämän muistikirjan osiota ei voitu näyttää.
+one.section_bad = Tätä osiota ei voitu näyttää.
+one.sections_more = Näyttämättä jääneet osiot: {1} (muistikirja näyttää enintään 64).
+one.untitled = Nimetön sivu
+one.ink = Tällä sivulla on käsinkirjoitusta, jota ei näytetä tässä.
+one.empty = Tässä osiossa ei ole sivuja.
+one.more = Näyttämättä jääneet sivut: {1} (osio näyttää enintään 2000).
+doc.prepare = Tiedostoa ei voitu valmistella.
+doc.notpdf = Tiedosto ei ole PDF-tiedosto.
+doc.magic = Tiedoston sisältö ei vastaa sen tyyppiä.
+doc.timeout = Tiedoston valmistelu kesti liian kauan.
+doc.failed = Tiedostoa ei voitu näyttää. Se voi olla vahingoittunut tai suojattu salasanalla.
+doc.ended.title = Istunto päättyi
+doc.ended.text = Tämä näkymä on vanhentunut. Lataa sivu uudelleen tiedostokirjastossa.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = Tallentamattomia muutoksia
+js.saved_all = Kaikki muutokset tallennettu
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = {1} s sitten
+js.ago_minutes = {1} min sitten
+js.read_expired = Tämä näkymä on vanhentunut. Lataa sivu uudelleen tiedostokirjastossa lukeaksesi tiedoston.
+js.session_ended = Tämä muokkausistunto on päättynyt: se vanheni tai suljettiin.
+js.maybe_unsaved = Viimeisimpiä muutoksia ei ehkä ole tallennettu.
+js.close_reopen = Sulje tämä ikkuna ja avaa tiedosto uudelleen jatkaaksesi.
+js.stopped_host = Muokkaaminen on pysähtynyt: joku muu on muuttanut tai lukinnut tiedoston sen kirjastossa.
+js.stopped_failed = Muokkaaminen on pysähtynyt, koska palvelimen tiedostoeditori epäonnistui.
+js.lost_all = Tiedoston avaamisen jälkeen tehtyjä muutoksia ei tallennettu.
+js.lost_since = Viimeisen tallennuksen ({1}) jälkeen tehdyt muutokset menetettiin.
+js.saved = Tallennettu
+js.not_saved = Ei tallennettu
+js.not_saved_why = Ei tallennettu: {1}
+js.unsaved_write = tiedostoa ei voitu kirjoittaa sen muodossa
+js.unsaved_conflict = joku muu on lukinnut tiedoston sen kirjastossa
+js.unsaved_size = tiedosto on liian suuri kirjastolleen
+js.unsaved_denied = kirjasto ei enää hyväksy muutoksiasi - kirjautumisesi on ehkä vanhentunut
+js.unsaved_host = tiedostokirjasto ei vastannut
+js.saving = Tallennetaan…
+js.paste_cut = Teksti oli liian pitkä: sen alku liitettiin
+js.press_cut = Leikkaa painamalla {1}
+js.press_cut_again = Leikkaa painamalla {1} uudelleen
+js.press_copy = Kopioi painamalla {1}
+js.press_copy_again = Kopioi painamalla {1} uudelleen
+js.press_paste = Liitä painamalla {1}
+js.no_highlight = Ei korostusta
+js.no_fill = Ei täyttöä
+js.automatic = Automaattinen
+js.color = Väri {1}
+js.fx_too_long = Sisältö on liian pitkä kaavariville
+js.fx_cell_only = Tätä sisältöä voi muuttaa vain solussa
+js.name_box = Kirjoita solu, kuten B7, tai alue, kuten A1:C4
+js.merge_content = Solut yhdistetään vain, kun millään solulla ensimmäisen lisäksi ei ole sisältöä
+js.sheet_not_added = Taulukkoa ei voitu lisätä - onko työkirja suojattu?
+js.sheet_name = Taulukon nimi
+js.sheet_name_rule = Taulukon nimessä on 1-31 merkkiä, ei mitään merkeistä [ ] : * ? / \, eikä heittomerkkiä alussa tai lopussa
+js.sheet_delete_ask = Poistetaanko taulukko "{1}" ja kaikki sen sisältö? Kumoa palauttaa sen.
+js.delete = Poista
+js.cancel = Peruuta
+js.sheet_insert = Lisää taulukko
+js.rename = Nimeä uudelleen
+js.page_of = Sivu {1}/{2}
+js.open_locked = Joku muu muokkaa tiedostoa toisessa sovelluksessa. Sitä voi muokata täällä, kun hän on sulkenut sen.
+js.open_here = Tiedostoa muokataan jo selaimessa toisesta paikasta avattuna: kirjaston toisen osoitteen kautta tai toisella palvelimella. Avaa se samalla tavalla kuin muut, jotta voitte työskennellä sen parissa yhdessä.
+js.open_refused = Tiedostokirjasto ei sallinut tiedoston lukitsemista muokkausta varten.
+js.open_full = Palvelimella on tällä hetkellä liian monta tiedostoa auki muokattavana. Yritä myöhemmin uudelleen.
+js.open_farm = Tiedosto on auki muokattavana toisella farmin palvelimella.
+js.open_sheets = Tässä työkirjassa on enemmän taulukoita kuin selaimessa voi muokata (256). Sulje tämä ikkuna nähdäksesi sen tai muokkaa sitä Excelissä.
+js.open_kind = Tiedosto ei ole sitä, mitä sen nimi kertoo, eikä sitä voi muokata selaimessa.
+js.open_draw = Tämä palvelin ei voi tällä hetkellä näyttää työkirjoja selaimen editorissa. Sulje tämä ikkuna nähdäksesi työkirjan. Palvelimen loki kertoo järjestelmänvalvojalle syyn.
+js.open_failed = Tiedostoa ei voitu avata muokattavaksi.
+js.show_ended = Esitystä ei enää näytetä täällä: tämä näkymä vanheni tai suljettiin. Avaa se uudelleen kokouksesta.
+js.show_expired = Tämä näkymä on vanhentunut. Lataa sivu uudelleen tiedostokirjastossa nähdäksesi esityksen.
+js.following = Seurataan esittäjää
+js.presentation = Esitys
+js.slide_n = Dia {1}
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = Komennot
+ed.save_ctrl_s = Tallenna (Ctrl+S)
+ed.undo = Kumoa
+ed.undo_ctrl_z = Kumoa (Ctrl+Z)
+ed.redo_ctrl_y = Tee uudelleen (Ctrl+Y)
+ed.redo = Tee uudelleen
+ed.clipboard = Leikepöytä
+ed.paste_ctrl_v = Liitä (Ctrl+V)
+ed.paste = Liitä
+ed.cut_ctrl_x = Leikkaa (Ctrl+X)
+ed.cut = Leikkaa
+ed.copy_ctrl_c = Kopioi (Ctrl+C)
+ed.copy = Kopioi
+ed.font = Fontti
+ed.font_size = Fonttikoko
+ed.bold_ctrl_b = Lihavointi (Ctrl+B)
+ed.bold = Lihavointi
+ed.italic_ctrl_i = Kursivointi (Ctrl+I)
+ed.italic = Kursivointi
+ed.underline_ctrl_u = Alleviivaus (Ctrl+U)
+ed.underline = Alleviivaus
+ed.strikethrough = Yliviivaus
+ed.subscript = Alaindeksi
+ed.superscript = Yläindeksi
+ed.font_color = Fontin väri
+ed.more_font_colors = Lisää fontin värejä
+ed.highlight = Korostus
+ed.more_highlight_colors = Lisää korostusvärejä
+ed.clear_formatting = Tyhjennä muotoilu
+ed.paragraph = Kappale
+ed.bullets = Luettelomerkit
+ed.numbering = Numerointi
+ed.decrease_indent = Pienennä sisennystä
+ed.increase_indent = Suurenna sisennystä
+ed.align_left = Tasaa vasemmalle
+ed.center = Keskitä
+ed.align_right = Tasaa oikealle
+ed.justify = Tasaa reunat
+ed.styles = Tyylit
+ed.paragraph_style = Kappaletyyli
+ed.show_all_commands = Näytä kaikki komennot
+ed.zoom = Zoomaus
+ed.zoom_out = Loitonna
+ed.zoom_in = Lähennä
+ed.zoom_100_doc = Näytä tiedosto 100 %:n koossa
+ed.page_width_tip = Sovita sivun leveys ikkunaan
+ed.document_text = Tiedoston teksti
+ed.zoom_toggle_tip = Vaihda ikkunan leveyden ja 100 %:n välillä
+ed.file = Tiedosto
+ed.home = Aloitus
+ed.view = Näytä
+ed.save = Tallenna
+ed.page_width = Sivun leveys
+ed.opening_the_document = Tiedostoa avataan…
+ed.fill_color = Täyttöväri
+ed.more_fill_colors = Lisää täyttövärejä
+ed.alignment = Tasaus
+ed.top_align = Tasaa yläreunaan
+ed.middle_align = Tasaa keskelle
+ed.bottom_align = Tasaa alareunaan
+ed.wrap_text = Rivitä teksti
+ed.merge_and_center = Yhdistä ja keskitä
+ed.number = Luku
+ed.general_number_format = Lukumuoto Yleinen
+ed.currency = Valuutta
+ed.percentage = Prosentti
+ed.date = Päivämäärä
+ed.increase_decimals = Lisää desimaaleja
+ed.decrease_decimals = Vähennä desimaaleja
+ed.cells = Solut
+ed.insert_rows_above = Lisää rivejä yläpuolelle
+ed.insert_columns_to_the_left = Lisää sarakkeita vasemmalle
+ed.delete_rows = Poista rivit
+ed.delete_columns = Poista sarakkeet
+ed.editing = Muokkaaminen
+ed.autosum = Automaattinen summa
+ed.sort_a_to_z = Lajittele A-Ö
+ed.sort_z_to_a = Lajittele Ö-A
+ed.zoom_100_sheet = Näytä taulukko 100 %:n koossa
+ed.name_box = Nimiruutu: solu tai solu, johon siirrytään
+ed.name_box_tip = Solu - kirjoita solu, kuten B7, ja siirry siihen painamalla Enter
+ed.formula_bar = Kaavarivi: solun sisältö
+ed.formula_bar_tip = Solun sisältö - muuta sitä ja paina Enter
+ed.select_all_cells = Valitse kaikki solut
+ed.cell_content = Solun sisältö
+ed.sheets = Taulukot
+ed.new_sheet = Uusi taulukko
+ed.opening_the_workbook = Työkirjaa avataan…
+ed.print_doc_tip = Avaa tiedosto PDF-tiedostona tulostamista tai tallentamista varten (Ctrl+P)
+ed.copy_text_tip = Kopioi valittu teksti (Ctrl+C)
+ed.select_all_text_tip = Valitse koko teksti (Ctrl+A)
+ed.print = Tulosta
+ed.document = Tiedosto
+ed.select_all = Valitse kaikki
+ed.print_book_tip = Avaa työkirja PDF-tiedostona tulostamista tai tallentamista varten (Ctrl+P)
+ed.copy_cells_tip = Kopioi valitut solut (Ctrl+C)
+ed.select_all_cells_tip = Valitse kaikki solut (Ctrl+A)
+ed.cell_content_read = Solun sisältö
+ed.sheet = Taulukko
+ed.slides = Diat
+ed.slide = Dia
+ed.previous_slide_tip = Edellinen dia (vasen nuolinäppäin, Page Up)
+ed.previous_slide = Edellinen dia
+ed.next_slide_tip = Seuraava dia (oikea nuolinäppäin, Page Down, välilyönti)
+ed.next_slide = Seuraava dia
+ed.slide_show_tip = Näytä diat koko näytössä tästä alkaen (Vaihto+F5). Esc lopettaa diaesityksen.
+ed.opening_the_presentation = Esitystä avataan…
+ed.slide_show = Diaesitys

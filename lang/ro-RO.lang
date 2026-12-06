@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Romanian (Romania) - română (România)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = Solicitare greșită
+page.not_found.title = Nu a fost găsit
+page.method.title = Metodă nepermisă
+page.method.text = Această metodă nu este acceptată.
+page.busy.title = Server ocupat
+page.busy.text = Sunt deschise prea multe documente. Încercați din nou mai târziu.
+page.nothing.text = La această adresă nu există nimic.
+page.ref.html = Referință pentru administrator: <code>{1}</code>
+page.wait.title = Un moment
+page.wait.text = Serverul pregătește alte documente în acest moment. Această pagină va încerca din nou singură în câteva secunde.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = Doar în citire: {1}
+bar.edit = Editare în browser
+bar.edit.tip = Deschideți acest document pentru editare
+bar.close = Închidere
+bar.print = Imprimare
+bar.print.tip = Deschideți documentul ca fișier PDF, pentru a-l imprima sau salva
+bar.save = Salvare
+bar.save.tip = Salvare (Ctrl+S)
+bar.preparing = Se pregătește documentul…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = editarea nu este activată pe acest server
+bar.noedit.type = acest server nu editează acest tip de fișier
+bar.noedit.write = biblioteca de documente nu vă permite să modificați acest fișier
+bar.noedit.readonly = biblioteca de documente indică faptul că fișierul este doar în citire
+bar.noedit.web = biblioteca de documente nu permite editarea lui în browser
+bar.noedit.locks = biblioteca de documente nu oferă blocări pentru el
+bar.noedit.update = biblioteca de documente nu acceptă salvarea lui
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = Această adresă este deschisă de o gazdă WOPI cu un POST de formular care conține tokenul de acces.
+wopi.large.title = Solicitare prea mare
+wopi.large.text = Corpul solicitării este prea mare.
+wopi.form.title = Solicitare neacceptată
+wopi.form.text = Solicitarea trebuie să fie un POST de formular HTML.
+wopi.src_bad = WOPISrc are un format greșit sau este specificat de două ori.
+wopi.src_missing = WOPISrc lipsește.
+wopi.token_missing = Tokenul de acces lipsește.
+wopi.ttl_bad = access_token_ttl are un format greșit.
+wopi.expired.title = Acces expirat
+wopi.expired.text = Tokenul de acces a expirat. Reîncărcați pagina în biblioteca de documente.
+wopi.src_invalid = WOPISrc nu este o adresă validă.
+wopi.host.title = Gazdă nepermisă
+wopi.host.text = Acest server nu furnizează documente pentru această gazdă.
+wopi.denied.title = Acces refuzat
+wopi.denied.text = Biblioteca de documente a refuzat accesul la acest document.
+wopi.gone.text = Documentul nu mai există.
+wopi.unavailable.title = Biblioteca de documente nu este disponibilă
+wopi.unavailable.text = Biblioteca de documente nu a putut fi contactată.
+wopi.host_error.title = Eroare a bibliotecii de documente
+wopi.host_status.text = Biblioteca de documente a răspuns cu o eroare (HTTP {1}).
+wopi.host_answer.text = Biblioteca de documente a trimis un răspuns pe care acest server nu îl poate utiliza.
+wopi.type.title = Tip de fișier neacceptat
+wopi.type.text = Acest tip de fișier nu poate fi afișat.
+wopi.restricted.title = Document restricționat
+wopi.restricted.text = Biblioteca de documente nu permite imprimarea, copierea sau descărcarea acestui document; acest vizualizator nu poate garanta acest lucru.
+wopi.too_big.title = Document prea mare
+wopi.too_big.text = Documentul este mai mare decât acceptă acest server.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote nu este activat
+onenote.off.text = Acest server nu afișează blocnotesuri OneNote (EnableOneNote este 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Documente Office în browserul web
+start.off.lead = Acest server afișează documente Word, Excel și PowerPoint pentru SharePoint Server, Exchange Server și Skype for Business Server.
+start.off.note = Deschiderea documentelor după adresa lor este dezactivată pe acest server.
+start.heading = Deschiderea documentelor într-un browser web
+start.lead = Creați un link care afișează un document Word, Excel sau PowerPoint în orice browser web. Nu trebuie instalat nimic pentru a-l citi.
+start.address.label = Adresa documentului (http, https sau \\server\partajare\fișier)
+start.create = Creare link
+start.result.link.heading = Deschiderea documentului într-un browser
+start.result.link.label = Link
+start.result.test = Testați acest link
+start.result.code.heading = Încorporarea documentului într-o pagină web
+start.result.code.label = Cod de încorporare
+start.copy = Copiere în Clipboard
+start.manual.heading = Scrierea manuală a linkurilor
+start.manual.intro.html = Puneți adresa documentului, codificată URL, în parametrul <code>src</code>. Pentru un document de la <code>{1}</code>:
+start.types.heading = Tipuri de fișiere
+start.note = Un document trebuie să poată fi citit fără conectare, dintr-o locație permisă de administratorul acestui server.
+start.footer.rendered = documentele sunt redate cu LibreOffice
+start.footer.discovery = descoperire WOPI
+js.copied = Copiat
+viewer.off = Deschiderea documentelor după adresa lor este dezactivată pe acest server.
+viewer.scheme = Acest server deschide documente numai de la adrese https.
+viewer.host = Acest server nu deschide documente din această locație.
+viewer.type = Acest tip de fișier nu poate fi afișat. Fișierele Word, Excel, PowerPoint, OpenDocument și PDF pot fi afișate.
+viewer.syntax = Aceasta nu este o adresă utilizabilă. Introduceți o adresă http sau https a unui document sau o cale de partajare de fișiere, cum ar fi \\server\partajare\folder\raport.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = Acesta este un document încorporat, afișat de {1}.
+viewer.unavailable.title = Indisponibil
+viewer.src_bad = Adresa (src) are un format greșit sau este specificată de două ori.
+viewer.src_missing = Adresa documentului (src) lipsește.
+viewer.location.title = Locație nepermisă
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = Documentul nu a putut fi încărcat din biblioteca de documente.
+doc.fetch.notfound = Documentul nu a fost găsit la adresa sa.
+doc.fetch.denied = Acest server nu are voie să citească documentul. Documentele deschise după adresă trebuie să poată fi citite fără conectare.
+doc.fetch.toobig = Documentul este mai mare decât acceptă acest server.
+doc.fetch.redirect = Adresa redirecționează către altă locație. Utilizați adresa finală a documentului.
+doc.fetch.failed = Documentul nu a putut fi încărcat de la adresa sa.
+one.prepare = Blocnotesul nu a putut fi pregătit.
+one.list = Biblioteca de documente nu a putut lista secțiunile blocnotesului.
+one.none = Acest blocnotes nu are secțiuni care pot fi afișate.
+one.failed = Nicio secțiune a acestui blocnotes nu a putut fi afișată.
+one.section_bad = Această secțiune nu a putut fi afișată.
+one.sections_more = Secțiuni neafișate: {1} (un blocnotes afișează cel mult 64).
+one.untitled = Pagină fără titlu
+one.ink = Această pagină conține cerneală, care nu este afișată aici.
+one.empty = Această secțiune nu are pagini.
+one.more = Pagini neafișate: {1} (o secțiune afișează cel mult 2000).
+doc.prepare = Documentul nu a putut fi pregătit.
+doc.notpdf = Fișierul nu este un document PDF.
+doc.magic = Conținutul fișierului nu corespunde tipului său.
+doc.timeout = Pregătirea documentului a durat prea mult.
+doc.failed = Documentul nu a putut fi afișat. Este posibil să fie deteriorat sau protejat prin parolă.
+doc.ended.title = Sesiune încheiată
+doc.ended.text = Această vizualizare a expirat. Reîncărcați pagina în biblioteca de documente.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = Modificări nesalvate
+js.saved_all = Toate modificările au fost salvate
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = acum {1} s
+js.ago_minutes = acum {1} min
+js.read_expired = Această vizualizare a expirat. Reîncărcați pagina în biblioteca de documente pentru a citi documentul.
+js.session_ended = Această sesiune de editare s-a încheiat: a expirat sau a fost închisă.
+js.maybe_unsaved = Este posibil ca ultimele modificări să nu fi fost salvate.
+js.close_reopen = Închideți această fereastră și deschideți din nou documentul pentru a continua.
+js.stopped_host = Editarea s-a oprit: documentul a fost modificat sau blocat de altcineva în biblioteca sa.
+js.stopped_failed = Editarea s-a oprit deoarece editorul de documente de pe server a eșuat.
+js.lost_all = Modificările făcute de la deschiderea documentului nu au fost salvate.
+js.lost_since = Modificările făcute după ultima salvare ({1}) s-au pierdut.
+js.saved = Salvat
+js.not_saved = Nesalvat
+js.not_saved_why = Nesalvat: {1}
+js.unsaved_write = documentul nu a putut fi scris în formatul său
+js.unsaved_conflict = altcineva a blocat documentul în biblioteca sa
+js.unsaved_size = documentul este prea mare pentru biblioteca sa
+js.unsaved_denied = biblioteca nu mai acceptă modificări de la dvs. - este posibil ca sesiunea de conectare să fi expirat
+js.unsaved_host = biblioteca de documente nu a răspuns
+js.saving = Se salvează…
+js.paste_cut = Textul a fost prea lung: a fost lipit începutul său
+js.press_cut = Apăsați {1} pentru a decupa
+js.press_cut_again = Apăsați din nou {1} pentru a decupa
+js.press_copy = Apăsați {1} pentru a copia
+js.press_copy_again = Apăsați din nou {1} pentru a copia
+js.press_paste = Apăsați {1} pentru a lipi
+js.no_highlight = Fără evidențiere
+js.no_fill = Fără umplere
+js.automatic = Automat
+js.color = Culoarea {1}
+js.fx_too_long = Conținutul este prea lung pentru bara de formule
+js.fx_cell_only = Acest conținut poate fi modificat doar în celulă
+js.name_box = Tastați o celulă, cum ar fi B7, sau o zonă, cum ar fi A1:C4
+js.merge_content = Celulele sunt îmbinate numai când nicio celulă în afară de prima nu are conținut
+js.sheet_not_added = Nu s-a putut adăuga nicio foaie - registrul de lucru este protejat?
+js.sheet_name = Numele foii
+js.sheet_name_rule = Numele unei foi are între 1 și 31 de caractere, niciunul dintre [ ] : * ? / \, și niciun apostrof la început sau la sfârșit
+js.sheet_delete_ask = Ștergeți foaia „{1}” și tot ce conține? Anulare o readuce.
+js.delete = Ștergere
+js.cancel = Revocare
+js.sheet_insert = Inserare foaie
+js.rename = Redenumire
+js.page_of = Pagina {1} din {2}
+js.open_locked = Documentul este editat de altcineva, în altă aplicație. Poate fi editat aici după ce persoana respectivă îl închide.
+js.open_here = Documentul este deja editat în browser, deschis din alt loc: printr-o altă adresă a bibliotecii sale sau pe alt server. Deschideți-l în același mod ca ceilalți pentru a lucra împreună la el.
+js.open_refused = Biblioteca de documente nu a permis blocarea documentului pentru editare.
+js.open_full = Pe server sunt deschise pentru editare prea multe documente în acest moment. Încercați din nou mai târziu.
+js.open_farm = Documentul este deschis pentru editare pe alt server din fermă.
+js.open_sheets = Acest registru de lucru are mai multe foi decât pot fi editate în browser (256). Închideți această fereastră pentru a-l vizualiza sau editați-l în Excel.
+js.open_kind = Fișierul nu este ceea ce indică numele său și nu poate fi editat în browser.
+js.open_draw = Acest server nu poate afișa momentan registre de lucru în editorul din browser. Închideți această fereastră pentru a vizualiza registrul de lucru. Jurnalul serverului îi spune administratorului motivul.
+js.open_failed = Documentul nu a putut fi deschis pentru editare.
+js.show_ended = Prezentarea nu mai este afișată aici: această vizualizare a expirat sau a fost închisă. Deschideți-o din nou din întâlnire.
+js.show_expired = Această vizualizare a expirat. Reîncărcați pagina în biblioteca de documente pentru a vedea prezentarea.
+js.following = Se urmărește prezentatorul
+js.presentation = Prezentare
+js.slide_n = Diapozitivul {1}
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = Comenzi
+ed.save_ctrl_s = Salvare (Ctrl+S)
+ed.undo = Anulare
+ed.undo_ctrl_z = Anulare (Ctrl+Z)
+ed.redo_ctrl_y = Refacere (Ctrl+Y)
+ed.redo = Refacere
+ed.clipboard = Clipboard
+ed.paste_ctrl_v = Lipire (Ctrl+V)
+ed.paste = Lipire
+ed.cut_ctrl_x = Decupare (Ctrl+X)
+ed.cut = Decupare
+ed.copy_ctrl_c = Copiere (Ctrl+C)
+ed.copy = Copiere
+ed.font = Font
+ed.font_size = Dimensiune font
+ed.bold_ctrl_b = Aldin (Ctrl+B)
+ed.bold = Aldin
+ed.italic_ctrl_i = Cursiv (Ctrl+I)
+ed.italic = Cursiv
+ed.underline_ctrl_u = Subliniat (Ctrl+U)
+ed.underline = Subliniat
+ed.strikethrough = Tăiere text
+ed.subscript = Indice
+ed.superscript = Exponent
+ed.font_color = Culoare font
+ed.more_font_colors = Mai multe culori de font
+ed.highlight = Evidențiere
+ed.more_highlight_colors = Mai multe culori de evidențiere
+ed.clear_formatting = Golire formatare
+ed.paragraph = Paragraf
+ed.bullets = Marcatori
+ed.numbering = Numerotare
+ed.decrease_indent = Micșorare indent
+ed.increase_indent = Mărire indent
+ed.align_left = Aliniere la stânga
+ed.center = Centrare
+ed.align_right = Aliniere la dreapta
+ed.justify = Stânga-dreapta
+ed.styles = Stiluri
+ed.paragraph_style = Stil de paragraf
+ed.show_all_commands = Afișare toate comenzile
+ed.zoom = Zoom
+ed.zoom_out = Micșorare
+ed.zoom_in = Mărire
+ed.zoom_100_doc = Afișare document la 100%
+ed.page_width_tip = Potrivire lățime pagină la fereastră
+ed.document_text = Text document
+ed.zoom_toggle_tip = Comutare între lățimea ferestrei și 100%
+ed.file = Fișier
+ed.home = Pornire
+ed.view = Vizualizare
+ed.save = Salvare
+ed.page_width = Lățime pagină
+ed.opening_the_document = Se deschide documentul…
+ed.fill_color = Culoare de umplere
+ed.more_fill_colors = Mai multe culori de umplere
+ed.alignment = Aliniere
+ed.top_align = Aliniere sus
+ed.middle_align = Aliniere la mijloc
+ed.bottom_align = Aliniere jos
+ed.wrap_text = Încadrare text
+ed.merge_and_center = Îmbinare și centrare
+ed.number = Număr
+ed.general_number_format = Format de număr General
+ed.currency = Monedă
+ed.percentage = Procentaj
+ed.date = Dată
+ed.increase_decimals = Mărire zecimale
+ed.decrease_decimals = Micșorare zecimale
+ed.cells = Celule
+ed.insert_rows_above = Inserare rânduri deasupra
+ed.insert_columns_to_the_left = Inserare coloane la stânga
+ed.delete_rows = Ștergere rânduri
+ed.delete_columns = Ștergere coloane
+ed.editing = Editare
+ed.autosum = Însumare automată
+ed.sort_a_to_z = Sortare de la A la Z
+ed.sort_z_to_a = Sortare de la Z la A
+ed.zoom_100_sheet = Afișare foaie la 100%
+ed.name_box = Casetă de nume: celula sau o celulă la care să mergeți
+ed.name_box_tip = Celula - tastați una, cum ar fi B7, și apăsați Enter pentru a merge acolo
+ed.formula_bar = Bara de formule: conținutul celulei
+ed.formula_bar_tip = Conținutul celulei - modificați-l și apăsați Enter
+ed.select_all_cells = Selectare toate celulele
+ed.cell_content = Conținutul celulei
+ed.sheets = Foi
+ed.new_sheet = Foaie nouă
+ed.opening_the_workbook = Se deschide registrul de lucru…
+ed.print_doc_tip = Deschideți documentul ca fișier PDF, pentru a-l imprima sau salva (Ctrl+P)
+ed.copy_text_tip = Copiere text selectat (Ctrl+C)
+ed.select_all_text_tip = Selectare tot textul (Ctrl+A)
+ed.print = Imprimare
+ed.document = Document
+ed.select_all = Selectare totală
+ed.print_book_tip = Deschideți registrul de lucru ca fișier PDF, pentru a-l imprima sau salva (Ctrl+P)
+ed.copy_cells_tip = Copiere celule selectate (Ctrl+C)
+ed.select_all_cells_tip = Selectare toate celulele (Ctrl+A)
+ed.cell_content_read = Conținutul celulei
+ed.sheet = Foaie
+ed.slides = Diapozitive
+ed.slide = Diapozitiv
+ed.previous_slide_tip = Diapozitivul anterior (săgeată stânga, Page Up)
+ed.previous_slide = Diapozitivul anterior
+ed.next_slide_tip = Diapozitivul următor (săgeată dreapta, Page Down, Spațiu)
+ed.next_slide = Diapozitivul următor
+ed.slide_show_tip = Afișare diapozitive pe tot ecranul, începând cu acesta (Shift+F5). Esc încheie expunerea de diapozitive.
+ed.opening_the_presentation = Se deschide prezentarea…
+ed.slide_show = Expunere diapozitive

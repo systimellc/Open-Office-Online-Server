@@ -48,8 +48,20 @@
 #define DESCRIPTOR_W(name, lit) \
     struct dsc$descriptor name = { sizeof(lit), DSC$K_DTYPE_T, DSC$K_CLASS_S, (char *) (lit) }
 
-/* the UTF-16 text of a wide descriptor, for an API parameter            */
-#define W(d)     ((const wchar_t *) (d)->dsc$a_pointer)
+/* The UTF-16 text of a wide descriptor, for an LPCWSTR parameter - that
+ * is, for an API that is given no length and reads up to the NUL. So the
+ * NUL is checked, not assumed: dsc_z16 (dsc.h) hands the pointer out only
+ * if the descriptor's last character is the terminator, and an empty
+ * string otherwise - the API then fails on an empty name instead of
+ * reading past the string. Every wide string here is made to end that way
+ * (dsc_to_w, DESCRIPTOR_W, a join ending in w_nul, a zero-filled buffer of
+ * dsc_get_w that an API wrote a shorter text into); the check is there
+ * for the day one is not.
+ *
+ * NOT for reading a buffer by a count or an index - an empty replacement
+ * string has neither. That is WBUF with a count that was checked against
+ * WCHARS, or dsc_from_wd, which takes the descriptor itself.            */
+#define W(d)     ((const wchar_t *) dsc_z16(d))
 /* the same as a non-const pointer: for buffers an API fills (dsc_get_w)
  * or may change (CreateProcess* writes into its command line), and for
  * parameters and structure fields Windows declares non-const although it
@@ -113,7 +125,13 @@ extern const struct dsc$descriptor rv_external_url, rv_internal_url, rv_allowed_
     rv_max_sessions, rv_idle_min, rv_worker_mem, rv_lowil, rv_mitigations, rv_sids, rv_allow_http,
     rv_allow_loopback, rv_lo_dir, rv_data_dir, rv_cert_thumbprint, rv_cert_host, rv_cert_host_int,
     rv_proof_current, rv_start_urls, rv_editing, rv_edit_timeout, rv_fonts_dir, rv_font_aliases,
-    rv_cluster_dir, rv_broadcast, rv_cert_self, rv_edit_mem, rv_reading, rv_lo_book_dir;
+    rv_cluster_dir, rv_broadcast, rv_cert_self, rv_edit_mem, rv_reading, rv_lo_book_dir,
+    rv_log_keep_days, rv_log_dir, rv_onenote;
+
+/* removes the '\' or '/' at the end of a directory, all of them (class D,
+ * in place): paths are put together with a separator of their own
+ * (wincfg.c; setup.c for the log directory it stores) */
+void strip_slash(struct dsc$descriptor *d);
 
 /* a REG_SZ value as UTF-8 (class D); 0 if absent or unreadable          */
 int reg_get_str(HKEY k, const struct dsc$descriptor *name, struct dsc$descriptor *out);
@@ -124,6 +142,15 @@ int reg_get_str(HKEY k, const struct dsc$descriptor *name, struct dsc$descriptor
 unsigned int dsc_to_w(struct dsc$descriptor *w, const struct dsc$descriptor *utf8);
 /* UTF-16 (len characters; -1: up to the NUL) -> UTF-8 class D string    */
 unsigned int dsc_from_w(struct dsc$descriptor *out, const wchar_t *w, int len);
+/* The same from a wide DESCRIPTOR - a buffer an API filled, or a wide
+ * string of ours: nchars characters of it, or with -1 up to its first NUL.
+ * Either way never more than the descriptor holds, which is the point of
+ * passing the descriptor instead of W(&d) and a count: the bound is the
+ * string's own and cannot be mistyped at the call. dsc_from_w stays for
+ * text that is not ours to describe - a string Windows allocated or keeps
+ * in a structure of its own (argv, WIN32_FIND_DATAW.cFileName, a string
+ * SID) - which Windows terminates.                                      */
+unsigned int dsc_from_wd(struct dsc$descriptor *out, const struct dsc$descriptor *w, int nchars);
 /* a class D buffer of n wide characters, all 0, for API output; the API
  * is given WCHARS(&buf) as its size, so it cannot write past the end    */
 unsigned int dsc_get_w(struct dsc$descriptor *w, size_t n);
@@ -142,9 +169,13 @@ HANDLE   open_plain_file(const struct dsc$descriptor *path);
 
 /* the Event Log (warnings and errors, start and stop)                    */
 void     win_event(int level, const struct dsc$descriptor *msg);
-/* log file <data>\logs\wopiserver.log; set once the data dir is known    */
-void     win_log_open(const struct dsc$descriptor *data_dir);
+/* the live log wopiserver.log, in log_dir if set else <data_dir>\logs; set
+ * once the configuration is known. It rotates daily to a dated archive.      */
+void     win_log_open(const struct dsc$descriptor *data_dir, const struct dsc$descriptor *log_dir);
 void     win_log_close(void);
+/* delete rotated logs older than LogRetentionDays (0 = keep forever); run at
+ * start and after each daily rotation                                        */
+void     win_log_cleanup(void);
 
 /* registry configuration -> config (raw values); 0 + err on failure      */
 int      win_load_config(config *c, struct dsc$descriptor *err);

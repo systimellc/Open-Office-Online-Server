@@ -25,6 +25,13 @@
  * named zone STR$STRING_ZONE), VS (varying), SD, and arrays of DTYPE_T
  * (A/NCA, contiguous) as read-only sources. Positions are 1-based.
  * Unlike OpenVMS, errors are returned as condition values, not signalled.
+ *
+ * Descriptor width: every routine here takes 32-bit descriptors. The
+ * 64-bit (DSC64$) form is read by STR$ANALYZE_SDESC_64 alone, whose
+ * parameter is typed as a 64-bit descriptor. Unlike on OpenVMS the form is
+ * not read out of the descriptor: on this port a 32-bit descriptor has
+ * compiler padding at offset 4, where the OpenVMS test looks (see
+ * $IS_DESC64 in descrip.h and src_of in str.c).
  */
 #ifndef __STR_ROUTINES_LOADED
 #define __STR_ROUTINES_LOADED 1
@@ -38,6 +45,14 @@ extern "C" {
 unsigned int str$analyze_sdesc(const struct dsc$descriptor *input,
                                unsigned short *word_integer_length,
                                char **data_address);
+/* 64-bit analysis: the input is a 64-bit descriptor (class S, Z or SD; its
+ * MBO and MBMO marks are verified). The length is a quadword and the address
+ * is native (64-bit). descriptor_type is optional (NULL allowed) and
+ * receives 1. */
+unsigned int str$analyze_sdesc_64(const struct dsc64$descriptor *input,
+                                  uint64_t *quadword_integer_length,
+                                  void **data_address,
+                                  unsigned short *descriptor_type);
 unsigned int str$get1_dx(const unsigned short *word_integer_length,
                          struct dsc$descriptor *character_string);
 unsigned int str$free1_dx(struct dsc$descriptor *string_descriptor);
@@ -106,6 +121,7 @@ unsigned int str$match_wild(const struct dsc$descriptor *candidate,
 
 #ifndef VRT$BUILD
 #define STR$ANALYZE_SDESC         str$analyze_sdesc
+#define STR$ANALYZE_SDESC_64      str$analyze_sdesc_64
 #define STR$GET1_DX               str$get1_dx
 #define STR$FREE1_DX              str$free1_dx
 #define STR$COPY_DX               str$copy_dx

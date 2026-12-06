@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Arabic (Saudi Arabia) - العربية (المملكة العربية السعودية)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = طلب غير صالح
+page.not_found.title = غير موجود
+page.method.title = الأسلوب غير مسموح به
+page.method.text = هذا الأسلوب غير مدعوم.
+page.busy.title = الخادم مشغول
+page.busy.text = هناك عدد كبير جداً من المستندات المفتوحة. الرجاء المحاولة مرة أخرى لاحقاً.
+page.nothing.text = لا يوجد شيء في هذا العنوان.
+page.ref.html = مرجع للمسؤول: <code>{1}</code>
+page.wait.title = لحظة من فضلك
+page.wait.text = يقوم الخادم بتحضير مستندات أخرى في الوقت الحالي. ستعيد هذه الصفحة المحاولة تلقائياً خلال بضع ثوانٍ.
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = للقراءة فقط: {1}
+bar.edit = التحرير في المستعرض
+bar.edit.tip = فتح هذا المستند لتحريره
+bar.close = إغلاق
+bar.print = طباعة
+bar.print.tip = فتح المستند كملف PDF لطباعته أو حفظه
+bar.save = حفظ
+bar.save.tip = حفظ (Ctrl+S)
+bar.preparing = جارٍ تحضير المستند…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = التحرير غير ممكّن على هذا الخادم
+bar.noedit.type = لا يحرر هذا الخادم هذا النوع من الملفات
+bar.noedit.write = لا تسمح لك مكتبة المستندات بتغيير هذا الملف
+bar.noedit.readonly = تشير مكتبة المستندات إلى أن الملف للقراءة فقط
+bar.noedit.web = لا تسمح مكتبة المستندات بتحريره في المستعرض
+bar.noedit.locks = لا توفر مكتبة المستندات أقفالاً له
+bar.noedit.update = لا تقبل مكتبة المستندات حفظه
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = يفتح مضيف WOPI هذا العنوان بطلب POST لنموذج يحتوي على رمز الوصول المميز.
+wopi.large.title = الطلب كبير جداً
+wopi.large.text = نص الطلب كبير جداً.
+wopi.form.title = طلب غير مدعوم
+wopi.form.text = يجب أن يكون الطلب طلب POST لنموذج HTML.
+wopi.src_bad = WOPISrc بتنسيق غير صحيح أو محدد مرتين.
+wopi.src_missing = WOPISrc مفقود.
+wopi.token_missing = رمز الوصول المميز مفقود.
+wopi.ttl_bad = access_token_ttl بتنسيق غير صحيح.
+wopi.expired.title = انتهت صلاحية الوصول
+wopi.expired.text = انتهت صلاحية رمز الوصول المميز. أعد تحميل الصفحة في مكتبة المستندات.
+wopi.src_invalid = WOPISrc ليس عنواناً صالحاً.
+wopi.host.title = المضيف غير مسموح به
+wopi.host.text = لا يوفر هذا الخادم مستندات لهذا المضيف.
+wopi.denied.title = تم رفض الوصول
+wopi.denied.text = رفضت مكتبة المستندات الوصول إلى هذا المستند.
+wopi.gone.text = لم يعد المستند موجوداً.
+wopi.unavailable.title = مكتبة المستندات غير متوفرة
+wopi.unavailable.text = تعذر الوصول إلى مكتبة المستندات.
+wopi.host_error.title = خطأ في مكتبة المستندات
+wopi.host_status.text = استجابت مكتبة المستندات بخطأ (HTTP {1}).
+wopi.host_answer.text = أرسلت مكتبة المستندات استجابة لا يمكن لهذا الخادم استخدامها.
+wopi.type.title = نوع ملف غير مدعوم
+wopi.type.text = لا يمكن عرض هذا النوع من الملفات.
+wopi.restricted.title = مستند مقيد
+wopi.restricted.text = لا تسمح مكتبة المستندات بطباعة هذا المستند أو نسخه أو تنزيله؛ ولا يمكن لهذا العارض فرض ذلك.
+wopi.too_big.title = المستند كبير جداً
+wopi.too_big.text = المستند أكبر مما يقبله هذا الخادم.
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = OneNote غير ممكّن
+onenote.off.text = لا يعرض هذا الخادم دفاتر ملاحظات OneNote (قيمة EnableOneNote هي 0).
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = مستندات Office في مستعرض الويب
+start.off.lead = يعرض هذا الخادم مستندات Word وExcel وPowerPoint لـ SharePoint Server وExchange Server وSkype for Business Server.
+start.off.note = فتح المستندات بواسطة عنوانها متوقف على هذا الخادم.
+start.heading = فتح المستندات في مستعرض ويب
+start.lead = أنشئ ارتباطاً يعرض مستند Word أو Excel أو PowerPoint في أي مستعرض ويب. لا يلزم تثبيت أي شيء لقراءته.
+start.address.label = عنوان المستند (http أو https أو \\server\share\file)
+start.create = إنشاء ارتباط
+start.result.link.heading = فتح المستند في مستعرض
+start.result.link.label = الارتباط
+start.result.test = اختبار هذا الارتباط
+start.result.code.heading = تضمين المستند في صفحة ويب
+start.result.code.label = رمز التضمين
+start.copy = نسخ إلى الحافظة
+start.manual.heading = كتابة الارتباطات بنفسك
+start.manual.intro.html = ضع عنوان المستند، بترميز URL، في المعلمة <code>src</code>. لمستند في <code>{1}</code>:
+start.types.heading = أنواع الملفات
+start.note = يجب أن تكون قراءة المستند ممكنة دون تسجيل الدخول، من موقع سمح به مسؤول هذا الخادم.
+start.footer.rendered = يتم عرض المستندات باستخدام LibreOffice
+start.footer.discovery = اكتشاف WOPI
+js.copied = تم النسخ
+viewer.off = فتح المستندات بواسطة عنوانها متوقف على هذا الخادم.
+viewer.scheme = يفتح هذا الخادم المستندات من عناوين https فقط.
+viewer.host = لا يفتح هذا الخادم المستندات من هذا الموقع.
+viewer.type = لا يمكن عرض هذا النوع من الملفات. يمكن عرض ملفات Word وExcel وPowerPoint وOpenDocument وPDF.
+viewer.syntax = هذا ليس عنواناً قابلاً للاستخدام. أدخل عنوان http أو https لمستند، أو مسار مشاركة ملفات مثل \\server\share\folder\report.docx.
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = هذا مستند مضمّن يعرضه {1}.
+viewer.unavailable.title = غير متوفر
+viewer.src_bad = العنوان (src) بتنسيق غير صحيح أو محدد مرتين.
+viewer.src_missing = عنوان المستند (src) مفقود.
+viewer.location.title = الموقع غير مسموح به
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = تعذر تحميل المستند من مكتبة المستندات.
+doc.fetch.notfound = لم يتم العثور على المستند في عنوانه.
+doc.fetch.denied = لا يُسمح لهذا الخادم بقراءة المستند. يجب أن تكون قراءة المستندات المفتوحة بواسطة عنوانها ممكنة دون تسجيل الدخول.
+doc.fetch.toobig = المستند أكبر مما يقبله هذا الخادم.
+doc.fetch.redirect = يعيد العنوان التوجيه إلى موقع آخر. استخدم العنوان النهائي للمستند.
+doc.fetch.failed = تعذر تحميل المستند من عنوانه.
+one.prepare = تعذر تحضير دفتر الملاحظات.
+one.list = تعذر على مكتبة المستندات سرد مقاطع دفتر الملاحظات.
+one.none = لا يحتوي دفتر الملاحظات هذا على مقاطع يمكن عرضها.
+one.failed = تعذر عرض أي مقطع من دفتر الملاحظات هذا.
+one.section_bad = تعذر عرض هذا المقطع.
+one.sections_more = المقاطع غير المعروضة: {1} (يعرض دفتر الملاحظات 64 مقطعاً كحد أقصى).
+one.untitled = صفحة بلا عنوان
+one.ink = تحتوي هذه الصفحة على حبر، ولا يتم عرضه هنا.
+one.empty = لا يحتوي هذا المقطع على صفحات.
+one.more = الصفحات غير المعروضة: {1} (يعرض المقطع 2000 صفحة كحد أقصى).
+doc.prepare = تعذر تحضير المستند.
+doc.notpdf = الملف ليس مستند PDF.
+doc.magic = محتوى الملف لا يطابق نوعه.
+doc.timeout = استغرق تحضير المستند وقتاً طويلاً جداً.
+doc.failed = تعذر عرض المستند. قد يكون تالفاً أو محمياً بكلمة مرور.
+doc.ended.title = انتهت جلسة العمل
+doc.ended.text = انتهت صلاحية طريقة العرض هذه. أعد تحميل الصفحة في مكتبة المستندات.
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = تغييرات غير محفوظة
+js.saved_all = تم حفظ كل التغييرات
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = منذ {1} ث
+js.ago_minutes = منذ {1} د
+js.read_expired = انتهت صلاحية طريقة العرض هذه. أعد تحميل الصفحة في مكتبة المستندات لقراءة المستند.
+js.session_ended = انتهت جلسة التحرير هذه: انتهت صلاحيتها أو تم إغلاقها.
+js.maybe_unsaved = قد لا تكون آخر التغييرات محفوظة.
+js.close_reopen = أغلق هذه النافذة وافتح المستند مرة أخرى للمتابعة.
+js.stopped_host = توقف التحرير: قام شخص آخر بتغيير المستند أو تأمينه في مكتبته.
+js.stopped_failed = توقف التحرير بسبب فشل محرر المستندات على الخادم.
+js.lost_all = لم يتم حفظ التغييرات التي تم إجراؤها منذ فتح المستند.
+js.lost_since = فُقدت التغييرات التي تم إجراؤها بعد آخر حفظ ({1}).
+js.saved = تم الحفظ
+js.not_saved = لم يتم الحفظ
+js.not_saved_why = لم يتم الحفظ: {1}
+js.unsaved_write = تعذرت كتابة المستند بتنسيقه
+js.unsaved_conflict = قام شخص آخر بتأمين المستند في مكتبته
+js.unsaved_size = المستند كبير جداً بالنسبة لمكتبته
+js.unsaved_denied = لم تعد المكتبة تقبل تغييراتك - ربما انتهت صلاحية تسجيل دخولك
+js.unsaved_host = لم تستجب مكتبة المستندات
+js.saving = جارٍ الحفظ…
+js.paste_cut = كان النص طويلاً جداً: تم لصق بدايته
+js.press_cut = اضغط على {1} للقص
+js.press_cut_again = اضغط على {1} مرة أخرى للقص
+js.press_copy = اضغط على {1} للنسخ
+js.press_copy_again = اضغط على {1} مرة أخرى للنسخ
+js.press_paste = اضغط على {1} للصق
+js.no_highlight = بلا تمييز
+js.no_fill = بلا تعبئة
+js.automatic = تلقائي
+js.color = اللون {1}
+js.fx_too_long = المحتوى طويل جداً بالنسبة لشريط الصيغة
+js.fx_cell_only = لا يمكن تغيير هذا المحتوى إلا في الخلية
+js.name_box = اكتب خلية مثل B7، أو نطاقاً مثل A1:C4
+js.merge_content = يتم دمج الخلايا فقط إذا لم تكن هناك خلية تحتوي على محتوى غير الأولى
+js.sheet_not_added = تعذرت إضافة ورقة - هل المصنف محمي؟
+js.sheet_name = اسم الورقة
+js.sheet_name_rule = يتكون اسم الورقة من 1 إلى 31 حرفاً، ولا يحتوي على أي من [ ] : * ? / \، ولا تكون في بدايته أو نهايته علامة اقتباس أحادية
+js.sheet_delete_ask = هل تريد حذف الورقة "{1}" وكل ما فيها؟ يعيدها التراجع.
+js.delete = حذف
+js.cancel = إلغاء الأمر
+js.sheet_insert = إدراج ورقة
+js.rename = إعادة تسمية
+js.page_of = الصفحة {1} من {2}
+js.open_locked = يقوم شخص آخر بتحرير المستند في تطبيق آخر. يمكن تحريره هنا عندما يغلقه.
+js.open_here = يتم تحرير المستند بالفعل في المستعرض، بعد فتحه من مكان آخر: عبر عنوان آخر لمكتبته أو على خادم آخر. افتحه بالطريقة نفسها التي فتحه بها الآخرون للعمل عليه معاً.
+js.open_refused = لم تسمح مكتبة المستندات بتأمين المستند للتحرير.
+js.open_full = هناك عدد كبير جداً من المستندات المفتوحة للتحرير على الخادم في الوقت الحالي. الرجاء المحاولة مرة أخرى لاحقاً.
+js.open_farm = المستند مفتوح للتحرير على خادم آخر في المجموعة.
+js.open_sheets = يحتوي هذا المصنف على أوراق أكثر مما يمكن تحريره في المستعرض (256). أغلق هذه النافذة لعرضه، أو حرره في Excel.
+js.open_kind = الملف ليس كما يشير اسمه، ولا يمكن تحريره في المستعرض.
+js.open_draw = لا يمكن لهذا الخادم حالياً عرض المصنفات في محرر المستعرض. أغلق هذه النافذة لعرض المصنف. يخبر سجل الخادم المسؤول بالسبب.
+js.open_failed = تعذر فتح المستند للتحرير.
+js.show_ended = لم يعد العرض التقديمي معروضاً هنا: انتهت صلاحية طريقة العرض هذه أو تم إغلاقها. افتحه مرة أخرى من الاجتماع.
+js.show_expired = انتهت صلاحية طريقة العرض هذه. أعد تحميل الصفحة في مكتبة المستندات لرؤية العرض التقديمي.
+js.following = متابعة مقدم العرض
+js.presentation = عرض تقديمي
+js.slide_n = الشريحة {1}
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = الأوامر
+ed.save_ctrl_s = حفظ (Ctrl+S)
+ed.undo = تراجع
+ed.undo_ctrl_z = تراجع (Ctrl+Z)
+ed.redo_ctrl_y = إعادة (Ctrl+Y)
+ed.redo = إعادة
+ed.clipboard = الحافظة
+ed.paste_ctrl_v = لصق (Ctrl+V)
+ed.paste = لصق
+ed.cut_ctrl_x = قص (Ctrl+X)
+ed.cut = قص
+ed.copy_ctrl_c = نسخ (Ctrl+C)
+ed.copy = نسخ
+ed.font = الخط
+ed.font_size = حجم الخط
+ed.bold_ctrl_b = غامق (Ctrl+B)
+ed.bold = غامق
+ed.italic_ctrl_i = مائل (Ctrl+I)
+ed.italic = مائل
+ed.underline_ctrl_u = تسطير (Ctrl+U)
+ed.underline = تسطير
+ed.strikethrough = يتوسطه خط
+ed.subscript = منخفض
+ed.superscript = مرتفع
+ed.font_color = لون الخط
+ed.more_font_colors = ألوان خطوط إضافية
+ed.highlight = تمييز
+ed.more_highlight_colors = ألوان تمييز إضافية
+ed.clear_formatting = مسح التنسيق
+ed.paragraph = فقرة
+ed.bullets = تعداد نقطي
+ed.numbering = ترقيم
+ed.decrease_indent = إنقاص المسافة البادئة
+ed.increase_indent = زيادة المسافة البادئة
+ed.align_left = محاذاة إلى اليسار
+ed.center = توسيط
+ed.align_right = محاذاة إلى اليمين
+ed.justify = ضبط
+ed.styles = الأنماط
+ed.paragraph_style = نمط الفقرة
+ed.show_all_commands = إظهار كل الأوامر
+ed.zoom = تكبير/تصغير
+ed.zoom_out = تصغير
+ed.zoom_in = تكبير
+ed.zoom_100_doc = إظهار المستند بنسبة 100%
+ed.page_width_tip = احتواء عرض الصفحة في النافذة
+ed.document_text = نص المستند
+ed.zoom_toggle_tip = التبديل بين عرض النافذة و100%
+ed.file = ملف
+ed.home = الصفحة الرئيسية
+ed.view = عرض
+ed.save = حفظ
+ed.page_width = عرض الصفحة
+ed.opening_the_document = جارٍ فتح المستند…
+ed.fill_color = لون التعبئة
+ed.more_fill_colors = ألوان تعبئة إضافية
+ed.alignment = المحاذاة
+ed.top_align = محاذاة إلى الأعلى
+ed.middle_align = محاذاة إلى الوسط
+ed.bottom_align = محاذاة إلى الأسفل
+ed.wrap_text = التفاف النص
+ed.merge_and_center = دمج وتوسيط
+ed.number = رقم
+ed.general_number_format = تنسيق الأرقام العام
+ed.currency = عملة
+ed.percentage = نسبة مئوية
+ed.date = تاريخ
+ed.increase_decimals = زيادة المنازل العشرية
+ed.decrease_decimals = إنقاص المنازل العشرية
+ed.cells = الخلايا
+ed.insert_rows_above = إدراج صفوف أعلاه
+ed.insert_columns_to_the_left = إدراج أعمدة إلى اليسار
+ed.delete_rows = حذف صفوف
+ed.delete_columns = حذف أعمدة
+ed.editing = تحرير
+ed.autosum = جمع تلقائي
+ed.sort_a_to_z = فرز من A إلى Z
+ed.sort_z_to_a = فرز من Z إلى A
+ed.zoom_100_sheet = إظهار الورقة بنسبة 100%
+ed.name_box = مربع الاسم: الخلية، أو خلية للانتقال إليها
+ed.name_box_tip = الخلية - اكتب خلية، مثل B7، واضغط على Enter للانتقال إليها
+ed.formula_bar = شريط الصيغة: محتوى الخلية
+ed.formula_bar_tip = محتوى الخلية - غيّره واضغط على Enter
+ed.select_all_cells = تحديد كل الخلايا
+ed.cell_content = محتوى الخلية
+ed.sheets = الأوراق
+ed.new_sheet = ورقة جديدة
+ed.opening_the_workbook = جارٍ فتح المصنف…
+ed.print_doc_tip = فتح المستند كملف PDF لطباعته أو حفظه (Ctrl+P)
+ed.copy_text_tip = نسخ النص المحدد (Ctrl+C)
+ed.select_all_text_tip = تحديد كل النص (Ctrl+A)
+ed.print = طباعة
+ed.document = مستند
+ed.select_all = تحديد الكل
+ed.print_book_tip = فتح المصنف كملف PDF لطباعته أو حفظه (Ctrl+P)
+ed.copy_cells_tip = نسخ الخلايا المحددة (Ctrl+C)
+ed.select_all_cells_tip = تحديد كل الخلايا (Ctrl+A)
+ed.cell_content_read = محتوى الخلية
+ed.sheet = ورقة
+ed.slides = الشرائح
+ed.slide = شريحة
+ed.previous_slide_tip = الشريحة السابقة (سهم لليسار، Page Up)
+ed.previous_slide = الشريحة السابقة
+ed.next_slide_tip = الشريحة التالية (سهم لليمين، Page Down، مسافة)
+ed.next_slide = الشريحة التالية
+ed.slide_show_tip = إظهار الشرائح على الشاشة بأكملها، بدءاً من هذه الشريحة (Shift+F5). ينهي Esc عرض الشرائح.
+ed.opening_the_presentation = جارٍ فتح العرض التقديمي…
+ed.slide_show = عرض الشرائح

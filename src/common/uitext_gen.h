@@ -1,0 +1,905 @@
+/*
+ * Copyright (C) Bruli, 2026
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ *
+ * uitext_gen.h - the numbers of the texts a browser is shown, the
+ * languages they exist in, and the English texts. Made by
+ * tools/mk_lang.py from the catalogs in lang/ - change those and run the script; do
+ * not edit this file. "make check" compares the two. uitext.c is the
+ * code that uses it.
+ */
+#ifndef WOPI_UITEXT_GEN_H
+#define WOPI_UITEXT_GEN_H
+
+/* the fingerprint of the catalog: string 0 of every language DLL */
+#define UI_CATALOG "2e394b3a"
+
+/* the texts, by their place in lang/en-US.lang */
+enum ui_id {
+    UI_CATALOG_ID = 0,
+    UI_PAGE_BAD_REQUEST_TITLE = 1,
+    UI_PAGE_NOT_FOUND_TITLE = 2,
+    UI_PAGE_METHOD_TITLE = 3,
+    UI_PAGE_METHOD_TEXT = 4,
+    UI_PAGE_BUSY_TITLE = 5,
+    UI_PAGE_BUSY_TEXT = 6,
+    UI_PAGE_NOTHING_TEXT = 7,
+    UI_PAGE_REF_HTML = 8,
+    UI_PAGE_WAIT_TITLE = 9,
+    UI_PAGE_WAIT_TEXT = 10,
+    UI_BAR_READONLY = 11,
+    UI_BAR_EDIT = 12,
+    UI_BAR_EDIT_TIP = 13,
+    UI_BAR_CLOSE = 14,
+    UI_BAR_PRINT = 15,
+    UI_BAR_PRINT_TIP = 16,
+    UI_BAR_SAVE = 17,
+    UI_BAR_SAVE_TIP = 18,
+    UI_BAR_PREPARING = 19,
+    UI_BAR_NOEDIT_OFF = 20,
+    UI_BAR_NOEDIT_TYPE = 21,
+    UI_BAR_NOEDIT_WRITE = 22,
+    UI_BAR_NOEDIT_READONLY = 23,
+    UI_BAR_NOEDIT_WEB = 24,
+    UI_BAR_NOEDIT_LOCKS = 25,
+    UI_BAR_NOEDIT_UPDATE = 26,
+    UI_WOPI_POST_TEXT = 27,
+    UI_WOPI_LARGE_TITLE = 28,
+    UI_WOPI_LARGE_TEXT = 29,
+    UI_WOPI_FORM_TITLE = 30,
+    UI_WOPI_FORM_TEXT = 31,
+    UI_WOPI_SRC_BAD = 32,
+    UI_WOPI_SRC_MISSING = 33,
+    UI_WOPI_TOKEN_MISSING = 34,
+    UI_WOPI_TTL_BAD = 35,
+    UI_WOPI_EXPIRED_TITLE = 36,
+    UI_WOPI_EXPIRED_TEXT = 37,
+    UI_WOPI_SRC_INVALID = 38,
+    UI_WOPI_HOST_TITLE = 39,
+    UI_WOPI_HOST_TEXT = 40,
+    UI_WOPI_DENIED_TITLE = 41,
+    UI_WOPI_DENIED_TEXT = 42,
+    UI_WOPI_GONE_TEXT = 43,
+    UI_WOPI_UNAVAILABLE_TITLE = 44,
+    UI_WOPI_UNAVAILABLE_TEXT = 45,
+    UI_WOPI_HOST_ERROR_TITLE = 46,
+    UI_WOPI_HOST_STATUS_TEXT = 47,
+    UI_WOPI_HOST_ANSWER_TEXT = 48,
+    UI_WOPI_TYPE_TITLE = 49,
+    UI_WOPI_TYPE_TEXT = 50,
+    UI_WOPI_RESTRICTED_TITLE = 51,
+    UI_WOPI_RESTRICTED_TEXT = 52,
+    UI_WOPI_TOO_BIG_TITLE = 53,
+    UI_WOPI_TOO_BIG_TEXT = 54,
+    UI_ONENOTE_OFF_TITLE = 55,
+    UI_ONENOTE_OFF_TEXT = 56,
+    UI_START_OFF_HEADING = 57,
+    UI_START_OFF_LEAD = 58,
+    UI_START_OFF_NOTE = 59,
+    UI_START_HEADING = 60,
+    UI_START_LEAD = 61,
+    UI_START_ADDRESS_LABEL = 62,
+    UI_START_CREATE = 63,
+    UI_START_RESULT_LINK_HEADING = 64,
+    UI_START_RESULT_LINK_LABEL = 65,
+    UI_START_RESULT_TEST = 66,
+    UI_START_RESULT_CODE_HEADING = 67,
+    UI_START_RESULT_CODE_LABEL = 68,
+    UI_START_COPY = 69,
+    UI_START_MANUAL_HEADING = 70,
+    UI_START_MANUAL_INTRO_HTML = 71,
+    UI_START_TYPES_HEADING = 72,
+    UI_START_NOTE = 73,
+    UI_START_FOOTER_RENDERED = 74,
+    UI_START_FOOTER_DISCOVERY = 75,
+    UI_JS_COPIED = 76,
+    UI_VIEWER_OFF = 77,
+    UI_VIEWER_SCHEME = 78,
+    UI_VIEWER_HOST = 79,
+    UI_VIEWER_TYPE = 80,
+    UI_VIEWER_SYNTAX = 81,
+    UI_VIEWER_EMBEDDED = 82,
+    UI_VIEWER_UNAVAILABLE_TITLE = 83,
+    UI_VIEWER_SRC_BAD = 84,
+    UI_VIEWER_SRC_MISSING = 85,
+    UI_VIEWER_LOCATION_TITLE = 86,
+    UI_DOC_FETCH_LIBRARY = 87,
+    UI_DOC_FETCH_NOTFOUND = 88,
+    UI_DOC_FETCH_DENIED = 89,
+    UI_DOC_FETCH_TOOBIG = 90,
+    UI_DOC_FETCH_REDIRECT = 91,
+    UI_DOC_FETCH_FAILED = 92,
+    UI_ONE_PREPARE = 93,
+    UI_ONE_LIST = 94,
+    UI_ONE_NONE = 95,
+    UI_ONE_FAILED = 96,
+    UI_ONE_SECTION_BAD = 97,
+    UI_ONE_SECTIONS_MORE = 98,
+    UI_ONE_UNTITLED = 99,
+    UI_ONE_INK = 100,
+    UI_ONE_EMPTY = 101,
+    UI_ONE_MORE = 102,
+    UI_DOC_PREPARE = 103,
+    UI_DOC_NOTPDF = 104,
+    UI_DOC_MAGIC = 105,
+    UI_DOC_TIMEOUT = 106,
+    UI_DOC_FAILED = 107,
+    UI_DOC_ENDED_TITLE = 108,
+    UI_DOC_ENDED_TEXT = 109,
+    UI_JS_UNSAVED = 110,
+    UI_JS_SAVED_ALL = 111,
+    UI_JS_AGO_SECONDS = 112,
+    UI_JS_AGO_MINUTES = 113,
+    UI_JS_READ_EXPIRED = 114,
+    UI_JS_SESSION_ENDED = 115,
+    UI_JS_MAYBE_UNSAVED = 116,
+    UI_JS_CLOSE_REOPEN = 117,
+    UI_JS_STOPPED_HOST = 118,
+    UI_JS_STOPPED_FAILED = 119,
+    UI_JS_LOST_ALL = 120,
+    UI_JS_LOST_SINCE = 121,
+    UI_JS_SAVED = 122,
+    UI_JS_NOT_SAVED = 123,
+    UI_JS_NOT_SAVED_WHY = 124,
+    UI_JS_UNSAVED_WRITE = 125,
+    UI_JS_UNSAVED_CONFLICT = 126,
+    UI_JS_UNSAVED_SIZE = 127,
+    UI_JS_UNSAVED_DENIED = 128,
+    UI_JS_UNSAVED_HOST = 129,
+    UI_JS_SAVING = 130,
+    UI_JS_PASTE_CUT = 131,
+    UI_JS_PRESS_CUT = 132,
+    UI_JS_PRESS_CUT_AGAIN = 133,
+    UI_JS_PRESS_COPY = 134,
+    UI_JS_PRESS_COPY_AGAIN = 135,
+    UI_JS_PRESS_PASTE = 136,
+    UI_JS_NO_HIGHLIGHT = 137,
+    UI_JS_NO_FILL = 138,
+    UI_JS_AUTOMATIC = 139,
+    UI_JS_COLOR = 140,
+    UI_JS_FX_TOO_LONG = 141,
+    UI_JS_FX_CELL_ONLY = 142,
+    UI_JS_NAME_BOX = 143,
+    UI_JS_MERGE_CONTENT = 144,
+    UI_JS_SHEET_NOT_ADDED = 145,
+    UI_JS_SHEET_NAME = 146,
+    UI_JS_SHEET_NAME_RULE = 147,
+    UI_JS_SHEET_DELETE_ASK = 148,
+    UI_JS_DELETE = 149,
+    UI_JS_CANCEL = 150,
+    UI_JS_SHEET_INSERT = 151,
+    UI_JS_RENAME = 152,
+    UI_JS_PAGE_OF = 153,
+    UI_JS_OPEN_LOCKED = 154,
+    UI_JS_OPEN_HERE = 155,
+    UI_JS_OPEN_REFUSED = 156,
+    UI_JS_OPEN_FULL = 157,
+    UI_JS_OPEN_FARM = 158,
+    UI_JS_OPEN_SHEETS = 159,
+    UI_JS_OPEN_KIND = 160,
+    UI_JS_OPEN_DRAW = 161,
+    UI_JS_OPEN_FAILED = 162,
+    UI_JS_SHOW_ENDED = 163,
+    UI_JS_SHOW_EXPIRED = 164,
+    UI_JS_FOLLOWING = 165,
+    UI_JS_PRESENTATION = 166,
+    UI_JS_SLIDE_N = 167,
+    UI_ED_COMMANDS = 168,
+    UI_ED_SAVE_CTRL_S = 169,
+    UI_ED_UNDO = 170,
+    UI_ED_UNDO_CTRL_Z = 171,
+    UI_ED_REDO_CTRL_Y = 172,
+    UI_ED_REDO = 173,
+    UI_ED_CLIPBOARD = 174,
+    UI_ED_PASTE_CTRL_V = 175,
+    UI_ED_PASTE = 176,
+    UI_ED_CUT_CTRL_X = 177,
+    UI_ED_CUT = 178,
+    UI_ED_COPY_CTRL_C = 179,
+    UI_ED_COPY = 180,
+    UI_ED_FONT = 181,
+    UI_ED_FONT_SIZE = 182,
+    UI_ED_BOLD_CTRL_B = 183,
+    UI_ED_BOLD = 184,
+    UI_ED_ITALIC_CTRL_I = 185,
+    UI_ED_ITALIC = 186,
+    UI_ED_UNDERLINE_CTRL_U = 187,
+    UI_ED_UNDERLINE = 188,
+    UI_ED_STRIKETHROUGH = 189,
+    UI_ED_SUBSCRIPT = 190,
+    UI_ED_SUPERSCRIPT = 191,
+    UI_ED_FONT_COLOR = 192,
+    UI_ED_MORE_FONT_COLORS = 193,
+    UI_ED_HIGHLIGHT = 194,
+    UI_ED_MORE_HIGHLIGHT_COLORS = 195,
+    UI_ED_CLEAR_FORMATTING = 196,
+    UI_ED_PARAGRAPH = 197,
+    UI_ED_BULLETS = 198,
+    UI_ED_NUMBERING = 199,
+    UI_ED_DECREASE_INDENT = 200,
+    UI_ED_INCREASE_INDENT = 201,
+    UI_ED_ALIGN_LEFT = 202,
+    UI_ED_CENTER = 203,
+    UI_ED_ALIGN_RIGHT = 204,
+    UI_ED_JUSTIFY = 205,
+    UI_ED_STYLES = 206,
+    UI_ED_PARAGRAPH_STYLE = 207,
+    UI_ED_SHOW_ALL_COMMANDS = 208,
+    UI_ED_ZOOM = 209,
+    UI_ED_ZOOM_OUT = 210,
+    UI_ED_ZOOM_IN = 211,
+    UI_ED_ZOOM_100_DOC = 212,
+    UI_ED_PAGE_WIDTH_TIP = 213,
+    UI_ED_DOCUMENT_TEXT = 214,
+    UI_ED_ZOOM_TOGGLE_TIP = 215,
+    UI_ED_FILE = 216,
+    UI_ED_HOME = 217,
+    UI_ED_VIEW = 218,
+    UI_ED_SAVE = 219,
+    UI_ED_PAGE_WIDTH = 220,
+    UI_ED_OPENING_THE_DOCUMENT = 221,
+    UI_ED_FILL_COLOR = 222,
+    UI_ED_MORE_FILL_COLORS = 223,
+    UI_ED_ALIGNMENT = 224,
+    UI_ED_TOP_ALIGN = 225,
+    UI_ED_MIDDLE_ALIGN = 226,
+    UI_ED_BOTTOM_ALIGN = 227,
+    UI_ED_WRAP_TEXT = 228,
+    UI_ED_MERGE_AND_CENTER = 229,
+    UI_ED_NUMBER = 230,
+    UI_ED_GENERAL_NUMBER_FORMAT = 231,
+    UI_ED_CURRENCY = 232,
+    UI_ED_PERCENTAGE = 233,
+    UI_ED_DATE = 234,
+    UI_ED_INCREASE_DECIMALS = 235,
+    UI_ED_DECREASE_DECIMALS = 236,
+    UI_ED_CELLS = 237,
+    UI_ED_INSERT_ROWS_ABOVE = 238,
+    UI_ED_INSERT_COLUMNS_TO_THE_LEFT = 239,
+    UI_ED_DELETE_ROWS = 240,
+    UI_ED_DELETE_COLUMNS = 241,
+    UI_ED_EDITING = 242,
+    UI_ED_AUTOSUM = 243,
+    UI_ED_SORT_A_TO_Z = 244,
+    UI_ED_SORT_Z_TO_A = 245,
+    UI_ED_ZOOM_100_SHEET = 246,
+    UI_ED_NAME_BOX = 247,
+    UI_ED_NAME_BOX_TIP = 248,
+    UI_ED_FORMULA_BAR = 249,
+    UI_ED_FORMULA_BAR_TIP = 250,
+    UI_ED_SELECT_ALL_CELLS = 251,
+    UI_ED_CELL_CONTENT = 252,
+    UI_ED_SHEETS = 253,
+    UI_ED_NEW_SHEET = 254,
+    UI_ED_OPENING_THE_WORKBOOK = 255,
+    UI_ED_PRINT_DOC_TIP = 256,
+    UI_ED_COPY_TEXT_TIP = 257,
+    UI_ED_SELECT_ALL_TEXT_TIP = 258,
+    UI_ED_PRINT = 259,
+    UI_ED_DOCUMENT = 260,
+    UI_ED_SELECT_ALL = 261,
+    UI_ED_PRINT_BOOK_TIP = 262,
+    UI_ED_COPY_CELLS_TIP = 263,
+    UI_ED_SELECT_ALL_CELLS_TIP = 264,
+    UI_ED_CELL_CONTENT_READ = 265,
+    UI_ED_SHEET = 266,
+    UI_ED_SLIDES = 267,
+    UI_ED_SLIDE = 268,
+    UI_ED_PREVIOUS_SLIDE_TIP = 269,
+    UI_ED_PREVIOUS_SLIDE = 270,
+    UI_ED_NEXT_SLIDE_TIP = 271,
+    UI_ED_NEXT_SLIDE = 272,
+    UI_ED_SLIDE_SHOW_TIP = 273,
+    UI_ED_OPENING_THE_PRESENTATION = 274,
+    UI_ED_SLIDE_SHOW = 275,
+    UI_COUNT = 276
+};
+
+/* the languages there are catalogs of, English first: X(index, tag,
+ * written right to left) */
+#define UI_NLANG 43
+#define UI_LANGS(X) \
+    X(0, "en-US", 0) \
+    X(1, "ar-SA", 1) \
+    X(2, "bg-BG", 0) \
+    X(3, "ca-ES", 0) \
+    X(4, "cs-CZ", 0) \
+    X(5, "da-DK", 0) \
+    X(6, "de-DE", 0) \
+    X(7, "el-GR", 0) \
+    X(8, "en-GB", 0) \
+    X(9, "es-ES", 0) \
+    X(10, "es-MX", 0) \
+    X(11, "et-EE", 0) \
+    X(12, "eu-ES", 0) \
+    X(13, "fi-FI", 0) \
+    X(14, "fr-CA", 0) \
+    X(15, "fr-FR", 0) \
+    X(16, "gl-ES", 0) \
+    X(17, "he-IL", 1) \
+    X(18, "hr-HR", 0) \
+    X(19, "hu-HU", 0) \
+    X(20, "id-ID", 0) \
+    X(21, "it-IT", 0) \
+    X(22, "ja-JP", 0) \
+    X(23, "ko-KR", 0) \
+    X(24, "lt-LT", 0) \
+    X(25, "lv-LV", 0) \
+    X(26, "nb-NO", 0) \
+    X(27, "nl-NL", 0) \
+    X(28, "pl-PL", 0) \
+    X(29, "pt-BR", 0) \
+    X(30, "pt-PT", 0) \
+    X(31, "ro-RO", 0) \
+    X(32, "ru-RU", 0) \
+    X(33, "sk-SK", 0) \
+    X(34, "sl-SI", 0) \
+    X(35, "sr-Latn-RS", 0) \
+    X(36, "sv-SE", 0) \
+    X(37, "th-TH", 0) \
+    X(38, "tr-TR", 0) \
+    X(39, "uk-UA", 0) \
+    X(40, "vi-VN", 0) \
+    X(41, "zh-CN", 0) \
+    X(42, "zh-TW", 0)
+
+/* the key of every text, in the order of the numbers: what a page of
+ * web/ names a text by ({{key}}) */
+#define UI_KEYS(X) \
+    X(UI_CATALOG_ID, "catalog") \
+    X(UI_PAGE_BAD_REQUEST_TITLE, "page.bad_request.title") \
+    X(UI_PAGE_NOT_FOUND_TITLE, "page.not_found.title") \
+    X(UI_PAGE_METHOD_TITLE, "page.method.title") \
+    X(UI_PAGE_METHOD_TEXT, "page.method.text") \
+    X(UI_PAGE_BUSY_TITLE, "page.busy.title") \
+    X(UI_PAGE_BUSY_TEXT, "page.busy.text") \
+    X(UI_PAGE_NOTHING_TEXT, "page.nothing.text") \
+    X(UI_PAGE_REF_HTML, "page.ref.html") \
+    X(UI_PAGE_WAIT_TITLE, "page.wait.title") \
+    X(UI_PAGE_WAIT_TEXT, "page.wait.text") \
+    X(UI_BAR_READONLY, "bar.readonly") \
+    X(UI_BAR_EDIT, "bar.edit") \
+    X(UI_BAR_EDIT_TIP, "bar.edit.tip") \
+    X(UI_BAR_CLOSE, "bar.close") \
+    X(UI_BAR_PRINT, "bar.print") \
+    X(UI_BAR_PRINT_TIP, "bar.print.tip") \
+    X(UI_BAR_SAVE, "bar.save") \
+    X(UI_BAR_SAVE_TIP, "bar.save.tip") \
+    X(UI_BAR_PREPARING, "bar.preparing") \
+    X(UI_BAR_NOEDIT_OFF, "bar.noedit.off") \
+    X(UI_BAR_NOEDIT_TYPE, "bar.noedit.type") \
+    X(UI_BAR_NOEDIT_WRITE, "bar.noedit.write") \
+    X(UI_BAR_NOEDIT_READONLY, "bar.noedit.readonly") \
+    X(UI_BAR_NOEDIT_WEB, "bar.noedit.web") \
+    X(UI_BAR_NOEDIT_LOCKS, "bar.noedit.locks") \
+    X(UI_BAR_NOEDIT_UPDATE, "bar.noedit.update") \
+    X(UI_WOPI_POST_TEXT, "wopi.post.text") \
+    X(UI_WOPI_LARGE_TITLE, "wopi.large.title") \
+    X(UI_WOPI_LARGE_TEXT, "wopi.large.text") \
+    X(UI_WOPI_FORM_TITLE, "wopi.form.title") \
+    X(UI_WOPI_FORM_TEXT, "wopi.form.text") \
+    X(UI_WOPI_SRC_BAD, "wopi.src_bad") \
+    X(UI_WOPI_SRC_MISSING, "wopi.src_missing") \
+    X(UI_WOPI_TOKEN_MISSING, "wopi.token_missing") \
+    X(UI_WOPI_TTL_BAD, "wopi.ttl_bad") \
+    X(UI_WOPI_EXPIRED_TITLE, "wopi.expired.title") \
+    X(UI_WOPI_EXPIRED_TEXT, "wopi.expired.text") \
+    X(UI_WOPI_SRC_INVALID, "wopi.src_invalid") \
+    X(UI_WOPI_HOST_TITLE, "wopi.host.title") \
+    X(UI_WOPI_HOST_TEXT, "wopi.host.text") \
+    X(UI_WOPI_DENIED_TITLE, "wopi.denied.title") \
+    X(UI_WOPI_DENIED_TEXT, "wopi.denied.text") \
+    X(UI_WOPI_GONE_TEXT, "wopi.gone.text") \
+    X(UI_WOPI_UNAVAILABLE_TITLE, "wopi.unavailable.title") \
+    X(UI_WOPI_UNAVAILABLE_TEXT, "wopi.unavailable.text") \
+    X(UI_WOPI_HOST_ERROR_TITLE, "wopi.host_error.title") \
+    X(UI_WOPI_HOST_STATUS_TEXT, "wopi.host_status.text") \
+    X(UI_WOPI_HOST_ANSWER_TEXT, "wopi.host_answer.text") \
+    X(UI_WOPI_TYPE_TITLE, "wopi.type.title") \
+    X(UI_WOPI_TYPE_TEXT, "wopi.type.text") \
+    X(UI_WOPI_RESTRICTED_TITLE, "wopi.restricted.title") \
+    X(UI_WOPI_RESTRICTED_TEXT, "wopi.restricted.text") \
+    X(UI_WOPI_TOO_BIG_TITLE, "wopi.too_big.title") \
+    X(UI_WOPI_TOO_BIG_TEXT, "wopi.too_big.text") \
+    X(UI_ONENOTE_OFF_TITLE, "onenote.off.title") \
+    X(UI_ONENOTE_OFF_TEXT, "onenote.off.text") \
+    X(UI_START_OFF_HEADING, "start.off.heading") \
+    X(UI_START_OFF_LEAD, "start.off.lead") \
+    X(UI_START_OFF_NOTE, "start.off.note") \
+    X(UI_START_HEADING, "start.heading") \
+    X(UI_START_LEAD, "start.lead") \
+    X(UI_START_ADDRESS_LABEL, "start.address.label") \
+    X(UI_START_CREATE, "start.create") \
+    X(UI_START_RESULT_LINK_HEADING, "start.result.link.heading") \
+    X(UI_START_RESULT_LINK_LABEL, "start.result.link.label") \
+    X(UI_START_RESULT_TEST, "start.result.test") \
+    X(UI_START_RESULT_CODE_HEADING, "start.result.code.heading") \
+    X(UI_START_RESULT_CODE_LABEL, "start.result.code.label") \
+    X(UI_START_COPY, "start.copy") \
+    X(UI_START_MANUAL_HEADING, "start.manual.heading") \
+    X(UI_START_MANUAL_INTRO_HTML, "start.manual.intro.html") \
+    X(UI_START_TYPES_HEADING, "start.types.heading") \
+    X(UI_START_NOTE, "start.note") \
+    X(UI_START_FOOTER_RENDERED, "start.footer.rendered") \
+    X(UI_START_FOOTER_DISCOVERY, "start.footer.discovery") \
+    X(UI_JS_COPIED, "js.copied") \
+    X(UI_VIEWER_OFF, "viewer.off") \
+    X(UI_VIEWER_SCHEME, "viewer.scheme") \
+    X(UI_VIEWER_HOST, "viewer.host") \
+    X(UI_VIEWER_TYPE, "viewer.type") \
+    X(UI_VIEWER_SYNTAX, "viewer.syntax") \
+    X(UI_VIEWER_EMBEDDED, "viewer.embedded") \
+    X(UI_VIEWER_UNAVAILABLE_TITLE, "viewer.unavailable.title") \
+    X(UI_VIEWER_SRC_BAD, "viewer.src_bad") \
+    X(UI_VIEWER_SRC_MISSING, "viewer.src_missing") \
+    X(UI_VIEWER_LOCATION_TITLE, "viewer.location.title") \
+    X(UI_DOC_FETCH_LIBRARY, "doc.fetch.library") \
+    X(UI_DOC_FETCH_NOTFOUND, "doc.fetch.notfound") \
+    X(UI_DOC_FETCH_DENIED, "doc.fetch.denied") \
+    X(UI_DOC_FETCH_TOOBIG, "doc.fetch.toobig") \
+    X(UI_DOC_FETCH_REDIRECT, "doc.fetch.redirect") \
+    X(UI_DOC_FETCH_FAILED, "doc.fetch.failed") \
+    X(UI_ONE_PREPARE, "one.prepare") \
+    X(UI_ONE_LIST, "one.list") \
+    X(UI_ONE_NONE, "one.none") \
+    X(UI_ONE_FAILED, "one.failed") \
+    X(UI_ONE_SECTION_BAD, "one.section_bad") \
+    X(UI_ONE_SECTIONS_MORE, "one.sections_more") \
+    X(UI_ONE_UNTITLED, "one.untitled") \
+    X(UI_ONE_INK, "one.ink") \
+    X(UI_ONE_EMPTY, "one.empty") \
+    X(UI_ONE_MORE, "one.more") \
+    X(UI_DOC_PREPARE, "doc.prepare") \
+    X(UI_DOC_NOTPDF, "doc.notpdf") \
+    X(UI_DOC_MAGIC, "doc.magic") \
+    X(UI_DOC_TIMEOUT, "doc.timeout") \
+    X(UI_DOC_FAILED, "doc.failed") \
+    X(UI_DOC_ENDED_TITLE, "doc.ended.title") \
+    X(UI_DOC_ENDED_TEXT, "doc.ended.text") \
+    X(UI_JS_UNSAVED, "js.unsaved") \
+    X(UI_JS_SAVED_ALL, "js.saved_all") \
+    X(UI_JS_AGO_SECONDS, "js.ago_seconds") \
+    X(UI_JS_AGO_MINUTES, "js.ago_minutes") \
+    X(UI_JS_READ_EXPIRED, "js.read_expired") \
+    X(UI_JS_SESSION_ENDED, "js.session_ended") \
+    X(UI_JS_MAYBE_UNSAVED, "js.maybe_unsaved") \
+    X(UI_JS_CLOSE_REOPEN, "js.close_reopen") \
+    X(UI_JS_STOPPED_HOST, "js.stopped_host") \
+    X(UI_JS_STOPPED_FAILED, "js.stopped_failed") \
+    X(UI_JS_LOST_ALL, "js.lost_all") \
+    X(UI_JS_LOST_SINCE, "js.lost_since") \
+    X(UI_JS_SAVED, "js.saved") \
+    X(UI_JS_NOT_SAVED, "js.not_saved") \
+    X(UI_JS_NOT_SAVED_WHY, "js.not_saved_why") \
+    X(UI_JS_UNSAVED_WRITE, "js.unsaved_write") \
+    X(UI_JS_UNSAVED_CONFLICT, "js.unsaved_conflict") \
+    X(UI_JS_UNSAVED_SIZE, "js.unsaved_size") \
+    X(UI_JS_UNSAVED_DENIED, "js.unsaved_denied") \
+    X(UI_JS_UNSAVED_HOST, "js.unsaved_host") \
+    X(UI_JS_SAVING, "js.saving") \
+    X(UI_JS_PASTE_CUT, "js.paste_cut") \
+    X(UI_JS_PRESS_CUT, "js.press_cut") \
+    X(UI_JS_PRESS_CUT_AGAIN, "js.press_cut_again") \
+    X(UI_JS_PRESS_COPY, "js.press_copy") \
+    X(UI_JS_PRESS_COPY_AGAIN, "js.press_copy_again") \
+    X(UI_JS_PRESS_PASTE, "js.press_paste") \
+    X(UI_JS_NO_HIGHLIGHT, "js.no_highlight") \
+    X(UI_JS_NO_FILL, "js.no_fill") \
+    X(UI_JS_AUTOMATIC, "js.automatic") \
+    X(UI_JS_COLOR, "js.color") \
+    X(UI_JS_FX_TOO_LONG, "js.fx_too_long") \
+    X(UI_JS_FX_CELL_ONLY, "js.fx_cell_only") \
+    X(UI_JS_NAME_BOX, "js.name_box") \
+    X(UI_JS_MERGE_CONTENT, "js.merge_content") \
+    X(UI_JS_SHEET_NOT_ADDED, "js.sheet_not_added") \
+    X(UI_JS_SHEET_NAME, "js.sheet_name") \
+    X(UI_JS_SHEET_NAME_RULE, "js.sheet_name_rule") \
+    X(UI_JS_SHEET_DELETE_ASK, "js.sheet_delete_ask") \
+    X(UI_JS_DELETE, "js.delete") \
+    X(UI_JS_CANCEL, "js.cancel") \
+    X(UI_JS_SHEET_INSERT, "js.sheet_insert") \
+    X(UI_JS_RENAME, "js.rename") \
+    X(UI_JS_PAGE_OF, "js.page_of") \
+    X(UI_JS_OPEN_LOCKED, "js.open_locked") \
+    X(UI_JS_OPEN_HERE, "js.open_here") \
+    X(UI_JS_OPEN_REFUSED, "js.open_refused") \
+    X(UI_JS_OPEN_FULL, "js.open_full") \
+    X(UI_JS_OPEN_FARM, "js.open_farm") \
+    X(UI_JS_OPEN_SHEETS, "js.open_sheets") \
+    X(UI_JS_OPEN_KIND, "js.open_kind") \
+    X(UI_JS_OPEN_DRAW, "js.open_draw") \
+    X(UI_JS_OPEN_FAILED, "js.open_failed") \
+    X(UI_JS_SHOW_ENDED, "js.show_ended") \
+    X(UI_JS_SHOW_EXPIRED, "js.show_expired") \
+    X(UI_JS_FOLLOWING, "js.following") \
+    X(UI_JS_PRESENTATION, "js.presentation") \
+    X(UI_JS_SLIDE_N, "js.slide_n") \
+    X(UI_ED_COMMANDS, "ed.commands") \
+    X(UI_ED_SAVE_CTRL_S, "ed.save_ctrl_s") \
+    X(UI_ED_UNDO, "ed.undo") \
+    X(UI_ED_UNDO_CTRL_Z, "ed.undo_ctrl_z") \
+    X(UI_ED_REDO_CTRL_Y, "ed.redo_ctrl_y") \
+    X(UI_ED_REDO, "ed.redo") \
+    X(UI_ED_CLIPBOARD, "ed.clipboard") \
+    X(UI_ED_PASTE_CTRL_V, "ed.paste_ctrl_v") \
+    X(UI_ED_PASTE, "ed.paste") \
+    X(UI_ED_CUT_CTRL_X, "ed.cut_ctrl_x") \
+    X(UI_ED_CUT, "ed.cut") \
+    X(UI_ED_COPY_CTRL_C, "ed.copy_ctrl_c") \
+    X(UI_ED_COPY, "ed.copy") \
+    X(UI_ED_FONT, "ed.font") \
+    X(UI_ED_FONT_SIZE, "ed.font_size") \
+    X(UI_ED_BOLD_CTRL_B, "ed.bold_ctrl_b") \
+    X(UI_ED_BOLD, "ed.bold") \
+    X(UI_ED_ITALIC_CTRL_I, "ed.italic_ctrl_i") \
+    X(UI_ED_ITALIC, "ed.italic") \
+    X(UI_ED_UNDERLINE_CTRL_U, "ed.underline_ctrl_u") \
+    X(UI_ED_UNDERLINE, "ed.underline") \
+    X(UI_ED_STRIKETHROUGH, "ed.strikethrough") \
+    X(UI_ED_SUBSCRIPT, "ed.subscript") \
+    X(UI_ED_SUPERSCRIPT, "ed.superscript") \
+    X(UI_ED_FONT_COLOR, "ed.font_color") \
+    X(UI_ED_MORE_FONT_COLORS, "ed.more_font_colors") \
+    X(UI_ED_HIGHLIGHT, "ed.highlight") \
+    X(UI_ED_MORE_HIGHLIGHT_COLORS, "ed.more_highlight_colors") \
+    X(UI_ED_CLEAR_FORMATTING, "ed.clear_formatting") \
+    X(UI_ED_PARAGRAPH, "ed.paragraph") \
+    X(UI_ED_BULLETS, "ed.bullets") \
+    X(UI_ED_NUMBERING, "ed.numbering") \
+    X(UI_ED_DECREASE_INDENT, "ed.decrease_indent") \
+    X(UI_ED_INCREASE_INDENT, "ed.increase_indent") \
+    X(UI_ED_ALIGN_LEFT, "ed.align_left") \
+    X(UI_ED_CENTER, "ed.center") \
+    X(UI_ED_ALIGN_RIGHT, "ed.align_right") \
+    X(UI_ED_JUSTIFY, "ed.justify") \
+    X(UI_ED_STYLES, "ed.styles") \
+    X(UI_ED_PARAGRAPH_STYLE, "ed.paragraph_style") \
+    X(UI_ED_SHOW_ALL_COMMANDS, "ed.show_all_commands") \
+    X(UI_ED_ZOOM, "ed.zoom") \
+    X(UI_ED_ZOOM_OUT, "ed.zoom_out") \
+    X(UI_ED_ZOOM_IN, "ed.zoom_in") \
+    X(UI_ED_ZOOM_100_DOC, "ed.zoom_100_doc") \
+    X(UI_ED_PAGE_WIDTH_TIP, "ed.page_width_tip") \
+    X(UI_ED_DOCUMENT_TEXT, "ed.document_text") \
+    X(UI_ED_ZOOM_TOGGLE_TIP, "ed.zoom_toggle_tip") \
+    X(UI_ED_FILE, "ed.file") \
+    X(UI_ED_HOME, "ed.home") \
+    X(UI_ED_VIEW, "ed.view") \
+    X(UI_ED_SAVE, "ed.save") \
+    X(UI_ED_PAGE_WIDTH, "ed.page_width") \
+    X(UI_ED_OPENING_THE_DOCUMENT, "ed.opening_the_document") \
+    X(UI_ED_FILL_COLOR, "ed.fill_color") \
+    X(UI_ED_MORE_FILL_COLORS, "ed.more_fill_colors") \
+    X(UI_ED_ALIGNMENT, "ed.alignment") \
+    X(UI_ED_TOP_ALIGN, "ed.top_align") \
+    X(UI_ED_MIDDLE_ALIGN, "ed.middle_align") \
+    X(UI_ED_BOTTOM_ALIGN, "ed.bottom_align") \
+    X(UI_ED_WRAP_TEXT, "ed.wrap_text") \
+    X(UI_ED_MERGE_AND_CENTER, "ed.merge_and_center") \
+    X(UI_ED_NUMBER, "ed.number") \
+    X(UI_ED_GENERAL_NUMBER_FORMAT, "ed.general_number_format") \
+    X(UI_ED_CURRENCY, "ed.currency") \
+    X(UI_ED_PERCENTAGE, "ed.percentage") \
+    X(UI_ED_DATE, "ed.date") \
+    X(UI_ED_INCREASE_DECIMALS, "ed.increase_decimals") \
+    X(UI_ED_DECREASE_DECIMALS, "ed.decrease_decimals") \
+    X(UI_ED_CELLS, "ed.cells") \
+    X(UI_ED_INSERT_ROWS_ABOVE, "ed.insert_rows_above") \
+    X(UI_ED_INSERT_COLUMNS_TO_THE_LEFT, "ed.insert_columns_to_the_left") \
+    X(UI_ED_DELETE_ROWS, "ed.delete_rows") \
+    X(UI_ED_DELETE_COLUMNS, "ed.delete_columns") \
+    X(UI_ED_EDITING, "ed.editing") \
+    X(UI_ED_AUTOSUM, "ed.autosum") \
+    X(UI_ED_SORT_A_TO_Z, "ed.sort_a_to_z") \
+    X(UI_ED_SORT_Z_TO_A, "ed.sort_z_to_a") \
+    X(UI_ED_ZOOM_100_SHEET, "ed.zoom_100_sheet") \
+    X(UI_ED_NAME_BOX, "ed.name_box") \
+    X(UI_ED_NAME_BOX_TIP, "ed.name_box_tip") \
+    X(UI_ED_FORMULA_BAR, "ed.formula_bar") \
+    X(UI_ED_FORMULA_BAR_TIP, "ed.formula_bar_tip") \
+    X(UI_ED_SELECT_ALL_CELLS, "ed.select_all_cells") \
+    X(UI_ED_CELL_CONTENT, "ed.cell_content") \
+    X(UI_ED_SHEETS, "ed.sheets") \
+    X(UI_ED_NEW_SHEET, "ed.new_sheet") \
+    X(UI_ED_OPENING_THE_WORKBOOK, "ed.opening_the_workbook") \
+    X(UI_ED_PRINT_DOC_TIP, "ed.print_doc_tip") \
+    X(UI_ED_COPY_TEXT_TIP, "ed.copy_text_tip") \
+    X(UI_ED_SELECT_ALL_TEXT_TIP, "ed.select_all_text_tip") \
+    X(UI_ED_PRINT, "ed.print") \
+    X(UI_ED_DOCUMENT, "ed.document") \
+    X(UI_ED_SELECT_ALL, "ed.select_all") \
+    X(UI_ED_PRINT_BOOK_TIP, "ed.print_book_tip") \
+    X(UI_ED_COPY_CELLS_TIP, "ed.copy_cells_tip") \
+    X(UI_ED_SELECT_ALL_CELLS_TIP, "ed.select_all_cells_tip") \
+    X(UI_ED_CELL_CONTENT_READ, "ed.cell_content_read") \
+    X(UI_ED_SHEET, "ed.sheet") \
+    X(UI_ED_SLIDES, "ed.slides") \
+    X(UI_ED_SLIDE, "ed.slide") \
+    X(UI_ED_PREVIOUS_SLIDE_TIP, "ed.previous_slide_tip") \
+    X(UI_ED_PREVIOUS_SLIDE, "ed.previous_slide") \
+    X(UI_ED_NEXT_SLIDE_TIP, "ed.next_slide_tip") \
+    X(UI_ED_NEXT_SLIDE, "ed.next_slide") \
+    X(UI_ED_SLIDE_SHOW_TIP, "ed.slide_show_tip") \
+    X(UI_ED_OPENING_THE_PRESENTATION, "ed.opening_the_presentation") \
+    X(UI_ED_SLIDE_SHOW, "ed.slide_show")
+
+/* the English texts, in the order of the numbers */
+#define UI_ENGLISH(X) \
+    X(UI_CATALOG_ID, UI_CATALOG) \
+    X(UI_PAGE_BAD_REQUEST_TITLE, "Bad request") \
+    X(UI_PAGE_NOT_FOUND_TITLE, "Not found") \
+    X(UI_PAGE_METHOD_TITLE, "Method not allowed") \
+    X(UI_PAGE_METHOD_TEXT, "This method is not supported.") \
+    X(UI_PAGE_BUSY_TITLE, "Server busy") \
+    X(UI_PAGE_BUSY_TEXT, "Too many documents are open. Please try again later.") \
+    X(UI_PAGE_NOTHING_TEXT, "There is nothing at this address.") \
+    X(UI_PAGE_REF_HTML, "Reference for the administrator: <code>{1}</code>") \
+    X(UI_PAGE_WAIT_TITLE, "One moment") \
+    X(UI_PAGE_WAIT_TEXT, "The server is preparing other documents at the moment. This page tries again by itself in a few seconds.") \
+    X(UI_BAR_READONLY, "Read-only: {1}") \
+    X(UI_BAR_EDIT, "Edit in browser") \
+    X(UI_BAR_EDIT_TIP, "Open this document for editing") \
+    X(UI_BAR_CLOSE, "Close") \
+    X(UI_BAR_PRINT, "Print") \
+    X(UI_BAR_PRINT_TIP, "Open the document as a PDF file, to print it or to save it") \
+    X(UI_BAR_SAVE, "Save") \
+    X(UI_BAR_SAVE_TIP, "Save (Ctrl+S)") \
+    X(UI_BAR_PREPARING, "Preparing the document\342\200\246") \
+    X(UI_BAR_NOEDIT_OFF, "editing is not enabled on this server") \
+    X(UI_BAR_NOEDIT_TYPE, "this server does not edit this file type") \
+    X(UI_BAR_NOEDIT_WRITE, "the document library does not let you change this file") \
+    X(UI_BAR_NOEDIT_READONLY, "the document library says the file is read-only") \
+    X(UI_BAR_NOEDIT_WEB, "the document library does not allow editing it in the browser") \
+    X(UI_BAR_NOEDIT_LOCKS, "the document library does not offer locks for it") \
+    X(UI_BAR_NOEDIT_UPDATE, "the document library does not accept saving it") \
+    X(UI_WOPI_POST_TEXT, "This address is opened by a WOPI host with a form POST that carries the access token.") \
+    X(UI_WOPI_LARGE_TITLE, "Request too large") \
+    X(UI_WOPI_LARGE_TEXT, "The request body is too large.") \
+    X(UI_WOPI_FORM_TITLE, "Unsupported request") \
+    X(UI_WOPI_FORM_TEXT, "The request must be an HTML form post.") \
+    X(UI_WOPI_SRC_BAD, "WOPISrc is malformed or given twice.") \
+    X(UI_WOPI_SRC_MISSING, "WOPISrc is missing.") \
+    X(UI_WOPI_TOKEN_MISSING, "The access token is missing.") \
+    X(UI_WOPI_TTL_BAD, "access_token_ttl is malformed.") \
+    X(UI_WOPI_EXPIRED_TITLE, "Access expired") \
+    X(UI_WOPI_EXPIRED_TEXT, "The access token has expired. Reload the page in your document library.") \
+    X(UI_WOPI_SRC_INVALID, "WOPISrc is not a valid address.") \
+    X(UI_WOPI_HOST_TITLE, "Host not allowed") \
+    X(UI_WOPI_HOST_TEXT, "This server does not serve documents for this host.") \
+    X(UI_WOPI_DENIED_TITLE, "Access denied") \
+    X(UI_WOPI_DENIED_TEXT, "The document library refused access to this document.") \
+    X(UI_WOPI_GONE_TEXT, "The document no longer exists.") \
+    X(UI_WOPI_UNAVAILABLE_TITLE, "Document library unavailable") \
+    X(UI_WOPI_UNAVAILABLE_TEXT, "The document library could not be reached.") \
+    X(UI_WOPI_HOST_ERROR_TITLE, "Document library error") \
+    X(UI_WOPI_HOST_STATUS_TEXT, "The document library answered with an error (HTTP {1}).") \
+    X(UI_WOPI_HOST_ANSWER_TEXT, "The document library sent an answer that this server cannot use.") \
+    X(UI_WOPI_TYPE_TITLE, "Unsupported file type") \
+    X(UI_WOPI_TYPE_TEXT, "This file type cannot be displayed.") \
+    X(UI_WOPI_RESTRICTED_TITLE, "Restricted document") \
+    X(UI_WOPI_RESTRICTED_TEXT, "The document library does not allow printing, copying or downloading this document; this viewer cannot enforce that.") \
+    X(UI_WOPI_TOO_BIG_TITLE, "Document too large") \
+    X(UI_WOPI_TOO_BIG_TEXT, "The document is larger than this server accepts.") \
+    X(UI_ONENOTE_OFF_TITLE, "OneNote not enabled") \
+    X(UI_ONENOTE_OFF_TEXT, "This server does not show OneNote notebooks (EnableOneNote is 0).") \
+    X(UI_START_OFF_HEADING, "Office documents in the web browser") \
+    X(UI_START_OFF_LEAD, "This server shows Word, Excel and PowerPoint documents for SharePoint Server, Exchange Server and Skype for Business Server.") \
+    X(UI_START_OFF_NOTE, "Opening documents by their address is turned off on this server.") \
+    X(UI_START_HEADING, "Open documents in a web browser") \
+    X(UI_START_LEAD, "Create a link that shows a Word, Excel or PowerPoint document in any web browser. Nothing needs to be installed to read it.") \
+    X(UI_START_ADDRESS_LABEL, "Address of the document (http, https or \134\134server\134share\134file)") \
+    X(UI_START_CREATE, "Create link") \
+    X(UI_START_RESULT_LINK_HEADING, "Open the document in a browser") \
+    X(UI_START_RESULT_LINK_LABEL, "Link") \
+    X(UI_START_RESULT_TEST, "Test this link") \
+    X(UI_START_RESULT_CODE_HEADING, "Embed the document in a web page") \
+    X(UI_START_RESULT_CODE_LABEL, "Embedding code") \
+    X(UI_START_COPY, "Copy to clipboard") \
+    X(UI_START_MANUAL_HEADING, "Writing links yourself") \
+    X(UI_START_MANUAL_INTRO_HTML, "Put the address of the document, URL-encoded, into the <code>src</code> parameter. For a document at <code>{1}</code>:") \
+    X(UI_START_TYPES_HEADING, "File types") \
+    X(UI_START_NOTE, "A document must be readable without signing in, from a location this server's administrator has allowed.") \
+    X(UI_START_FOOTER_RENDERED, "documents are rendered with LibreOffice") \
+    X(UI_START_FOOTER_DISCOVERY, "WOPI discovery") \
+    X(UI_JS_COPIED, "Copied") \
+    X(UI_VIEWER_OFF, "Opening documents by their address is turned off on this server.") \
+    X(UI_VIEWER_SCHEME, "This server opens documents only from https addresses.") \
+    X(UI_VIEWER_HOST, "This server does not open documents from this location.") \
+    X(UI_VIEWER_TYPE, "This type of file cannot be displayed. Word, Excel, PowerPoint, OpenDocument and PDF files can.") \
+    X(UI_VIEWER_SYNTAX, "This is not a usable address. Enter an http or https address of a document, or a file share path such as \134\134server\134share\134folder\134report.docx.") \
+    X(UI_VIEWER_EMBEDDED, "This is an embedded document, shown by {1}.") \
+    X(UI_VIEWER_UNAVAILABLE_TITLE, "Not available") \
+    X(UI_VIEWER_SRC_BAD, "The address (src) is malformed or given twice.") \
+    X(UI_VIEWER_SRC_MISSING, "The address of the document (src) is missing.") \
+    X(UI_VIEWER_LOCATION_TITLE, "Location not allowed") \
+    X(UI_DOC_FETCH_LIBRARY, "The document could not be loaded from the document library.") \
+    X(UI_DOC_FETCH_NOTFOUND, "The document was not found at its address.") \
+    X(UI_DOC_FETCH_DENIED, "This server may not read the document. Documents opened by their address must be readable without signing in.") \
+    X(UI_DOC_FETCH_TOOBIG, "The document is larger than this server accepts.") \
+    X(UI_DOC_FETCH_REDIRECT, "The address forwards to another location. Use the final address of the document.") \
+    X(UI_DOC_FETCH_FAILED, "The document could not be loaded from its address.") \
+    X(UI_ONE_PREPARE, "The notebook could not be prepared.") \
+    X(UI_ONE_LIST, "The notebook's sections could not be listed by the document library.") \
+    X(UI_ONE_NONE, "This notebook has no sections that can be shown.") \
+    X(UI_ONE_FAILED, "No section of this notebook could be shown.") \
+    X(UI_ONE_SECTION_BAD, "This section could not be shown.") \
+    X(UI_ONE_SECTIONS_MORE, "Sections not shown: {1} (a notebook shows at most 64).") \
+    X(UI_ONE_UNTITLED, "Untitled page") \
+    X(UI_ONE_INK, "This page has ink, which is not shown here.") \
+    X(UI_ONE_EMPTY, "This section has no pages.") \
+    X(UI_ONE_MORE, "Pages not shown: {1} (a section shows at most 2000).") \
+    X(UI_DOC_PREPARE, "The document could not be prepared.") \
+    X(UI_DOC_NOTPDF, "The file is not a PDF document.") \
+    X(UI_DOC_MAGIC, "The file content does not match its type.") \
+    X(UI_DOC_TIMEOUT, "The document took too long to prepare.") \
+    X(UI_DOC_FAILED, "The document could not be displayed. It may be damaged or protected by a password.") \
+    X(UI_DOC_ENDED_TITLE, "Session ended") \
+    X(UI_DOC_ENDED_TEXT, "This view has expired. Reload the page in your document library.") \
+    X(UI_JS_UNSAVED, "Unsaved changes") \
+    X(UI_JS_SAVED_ALL, "All changes saved") \
+    X(UI_JS_AGO_SECONDS, "{1} s ago") \
+    X(UI_JS_AGO_MINUTES, "{1} min ago") \
+    X(UI_JS_READ_EXPIRED, "This view has expired. Reload the page in your document library to read the document.") \
+    X(UI_JS_SESSION_ENDED, "This editing session has ended: it expired or was closed.") \
+    X(UI_JS_MAYBE_UNSAVED, "The last changes may not have been saved.") \
+    X(UI_JS_CLOSE_REOPEN, "Close this window and open the document again to continue.") \
+    X(UI_JS_STOPPED_HOST, "Editing has stopped: the document was changed or locked by someone else in its library.") \
+    X(UI_JS_STOPPED_FAILED, "Editing has stopped because the document editor on the server failed.") \
+    X(UI_JS_LOST_ALL, "Changes made since the document was opened were not saved.") \
+    X(UI_JS_LOST_SINCE, "Changes made after the last save ({1}) were lost.") \
+    X(UI_JS_SAVED, "Saved") \
+    X(UI_JS_NOT_SAVED, "Not saved") \
+    X(UI_JS_NOT_SAVED_WHY, "Not saved: {1}") \
+    X(UI_JS_UNSAVED_WRITE, "the document could not be written in its format") \
+    X(UI_JS_UNSAVED_CONFLICT, "someone else has locked the document in its library") \
+    X(UI_JS_UNSAVED_SIZE, "the document is too large for its library") \
+    X(UI_JS_UNSAVED_DENIED, "the library no longer accepts changes from you - your sign-in may have expired") \
+    X(UI_JS_UNSAVED_HOST, "the document library did not answer") \
+    X(UI_JS_SAVING, "Saving\342\200\246") \
+    X(UI_JS_PASTE_CUT, "The text was too long: its beginning was pasted") \
+    X(UI_JS_PRESS_CUT, "Press {1} to cut") \
+    X(UI_JS_PRESS_CUT_AGAIN, "Press {1} again to cut") \
+    X(UI_JS_PRESS_COPY, "Press {1} to copy") \
+    X(UI_JS_PRESS_COPY_AGAIN, "Press {1} again to copy") \
+    X(UI_JS_PRESS_PASTE, "Press {1} to paste") \
+    X(UI_JS_NO_HIGHLIGHT, "No highlight") \
+    X(UI_JS_NO_FILL, "No fill") \
+    X(UI_JS_AUTOMATIC, "Automatic") \
+    X(UI_JS_COLOR, "Color {1}") \
+    X(UI_JS_FX_TOO_LONG, "The content is too long for the formula bar") \
+    X(UI_JS_FX_CELL_ONLY, "This content can only be changed in the cell") \
+    X(UI_JS_NAME_BOX, "Type a cell such as B7, or a range such as A1:C4") \
+    X(UI_JS_MERGE_CONTENT, "Cells are merged only when no cell but the first has content") \
+    X(UI_JS_SHEET_NOT_ADDED, "No sheet could be added - is the workbook protected\077") \
+    X(UI_JS_SHEET_NAME, "Name of the sheet") \
+    X(UI_JS_SHEET_NAME_RULE, "A sheet's name has 1 to 31 characters, none of [ ] : * \077 / \134, and no apostrophe at its ends") \
+    X(UI_JS_SHEET_DELETE_ASK, "Delete the sheet \042{1}\042 and all that is on it\077 Undo brings it back.") \
+    X(UI_JS_DELETE, "Delete") \
+    X(UI_JS_CANCEL, "Cancel") \
+    X(UI_JS_SHEET_INSERT, "Insert a sheet") \
+    X(UI_JS_RENAME, "Rename") \
+    X(UI_JS_PAGE_OF, "Page {1} of {2}") \
+    X(UI_JS_OPEN_LOCKED, "The document is being edited by someone else, in another application. It can be edited here when they have closed it.") \
+    X(UI_JS_OPEN_HERE, "The document is already being edited in the browser, opened from another place: through another address of its library, or on another server. Open it the way the others did to work on it together.") \
+    X(UI_JS_OPEN_REFUSED, "The document library did not allow the document to be locked for editing.") \
+    X(UI_JS_OPEN_FULL, "Too many documents are open for editing on the server at the moment. Please try again later.") \
+    X(UI_JS_OPEN_FARM, "The document is open for editing on another server of the farm.") \
+    X(UI_JS_OPEN_SHEETS, "This workbook has more sheets than can be edited in the browser (256). Close this window to view it, or edit it in Excel.") \
+    X(UI_JS_OPEN_KIND, "The file is not what its name says, and cannot be edited in the browser.") \
+    X(UI_JS_OPEN_DRAW, "This server cannot show workbooks in the browser editor at the moment. Close this window to view the workbook. The server's log tells the administrator why.") \
+    X(UI_JS_OPEN_FAILED, "The document could not be opened for editing.") \
+    X(UI_JS_SHOW_ENDED, "The presentation is no longer shown here: this view expired or was closed. Open it again from the meeting.") \
+    X(UI_JS_SHOW_EXPIRED, "This view has expired. Reload the page in your document library to see the presentation.") \
+    X(UI_JS_FOLLOWING, "Following the presenter") \
+    X(UI_JS_PRESENTATION, "Presentation") \
+    X(UI_JS_SLIDE_N, "Slide {1}") \
+    X(UI_ED_COMMANDS, "Commands") \
+    X(UI_ED_SAVE_CTRL_S, "Save (Ctrl+S)") \
+    X(UI_ED_UNDO, "Undo") \
+    X(UI_ED_UNDO_CTRL_Z, "Undo (Ctrl+Z)") \
+    X(UI_ED_REDO_CTRL_Y, "Redo (Ctrl+Y)") \
+    X(UI_ED_REDO, "Redo") \
+    X(UI_ED_CLIPBOARD, "Clipboard") \
+    X(UI_ED_PASTE_CTRL_V, "Paste (Ctrl+V)") \
+    X(UI_ED_PASTE, "Paste") \
+    X(UI_ED_CUT_CTRL_X, "Cut (Ctrl+X)") \
+    X(UI_ED_CUT, "Cut") \
+    X(UI_ED_COPY_CTRL_C, "Copy (Ctrl+C)") \
+    X(UI_ED_COPY, "Copy") \
+    X(UI_ED_FONT, "Font") \
+    X(UI_ED_FONT_SIZE, "Font size") \
+    X(UI_ED_BOLD_CTRL_B, "Bold (Ctrl+B)") \
+    X(UI_ED_BOLD, "Bold") \
+    X(UI_ED_ITALIC_CTRL_I, "Italic (Ctrl+I)") \
+    X(UI_ED_ITALIC, "Italic") \
+    X(UI_ED_UNDERLINE_CTRL_U, "Underline (Ctrl+U)") \
+    X(UI_ED_UNDERLINE, "Underline") \
+    X(UI_ED_STRIKETHROUGH, "Strikethrough") \
+    X(UI_ED_SUBSCRIPT, "Subscript") \
+    X(UI_ED_SUPERSCRIPT, "Superscript") \
+    X(UI_ED_FONT_COLOR, "Font color") \
+    X(UI_ED_MORE_FONT_COLORS, "More font colors") \
+    X(UI_ED_HIGHLIGHT, "Highlight") \
+    X(UI_ED_MORE_HIGHLIGHT_COLORS, "More highlight colors") \
+    X(UI_ED_CLEAR_FORMATTING, "Clear formatting") \
+    X(UI_ED_PARAGRAPH, "Paragraph") \
+    X(UI_ED_BULLETS, "Bullets") \
+    X(UI_ED_NUMBERING, "Numbering") \
+    X(UI_ED_DECREASE_INDENT, "Decrease indent") \
+    X(UI_ED_INCREASE_INDENT, "Increase indent") \
+    X(UI_ED_ALIGN_LEFT, "Align left") \
+    X(UI_ED_CENTER, "Center") \
+    X(UI_ED_ALIGN_RIGHT, "Align right") \
+    X(UI_ED_JUSTIFY, "Justify") \
+    X(UI_ED_STYLES, "Styles") \
+    X(UI_ED_PARAGRAPH_STYLE, "Paragraph style") \
+    X(UI_ED_SHOW_ALL_COMMANDS, "Show all commands") \
+    X(UI_ED_ZOOM, "Zoom") \
+    X(UI_ED_ZOOM_OUT, "Zoom out") \
+    X(UI_ED_ZOOM_IN, "Zoom in") \
+    X(UI_ED_ZOOM_100_DOC, "Show the document at 100 %") \
+    X(UI_ED_PAGE_WIDTH_TIP, "Fit the width of the page to the window") \
+    X(UI_ED_DOCUMENT_TEXT, "Document text") \
+    X(UI_ED_ZOOM_TOGGLE_TIP, "Switch between the width of the window and 100 %") \
+    X(UI_ED_FILE, "File") \
+    X(UI_ED_HOME, "Home") \
+    X(UI_ED_VIEW, "View") \
+    X(UI_ED_SAVE, "Save") \
+    X(UI_ED_PAGE_WIDTH, "Page width") \
+    X(UI_ED_OPENING_THE_DOCUMENT, "Opening the document\342\200\246") \
+    X(UI_ED_FILL_COLOR, "Fill color") \
+    X(UI_ED_MORE_FILL_COLORS, "More fill colors") \
+    X(UI_ED_ALIGNMENT, "Alignment") \
+    X(UI_ED_TOP_ALIGN, "Top align") \
+    X(UI_ED_MIDDLE_ALIGN, "Middle align") \
+    X(UI_ED_BOTTOM_ALIGN, "Bottom align") \
+    X(UI_ED_WRAP_TEXT, "Wrap text") \
+    X(UI_ED_MERGE_AND_CENTER, "Merge and center") \
+    X(UI_ED_NUMBER, "Number") \
+    X(UI_ED_GENERAL_NUMBER_FORMAT, "General number format") \
+    X(UI_ED_CURRENCY, "Currency") \
+    X(UI_ED_PERCENTAGE, "Percentage") \
+    X(UI_ED_DATE, "Date") \
+    X(UI_ED_INCREASE_DECIMALS, "Increase decimals") \
+    X(UI_ED_DECREASE_DECIMALS, "Decrease decimals") \
+    X(UI_ED_CELLS, "Cells") \
+    X(UI_ED_INSERT_ROWS_ABOVE, "Insert rows above") \
+    X(UI_ED_INSERT_COLUMNS_TO_THE_LEFT, "Insert columns to the left") \
+    X(UI_ED_DELETE_ROWS, "Delete rows") \
+    X(UI_ED_DELETE_COLUMNS, "Delete columns") \
+    X(UI_ED_EDITING, "Editing") \
+    X(UI_ED_AUTOSUM, "AutoSum") \
+    X(UI_ED_SORT_A_TO_Z, "Sort A to Z") \
+    X(UI_ED_SORT_Z_TO_A, "Sort Z to A") \
+    X(UI_ED_ZOOM_100_SHEET, "Show the sheet at 100 %") \
+    X(UI_ED_NAME_BOX, "Name box: the cell, or a cell to go to") \
+    X(UI_ED_NAME_BOX_TIP, "The cell - type one, such as B7, and press Enter to go there") \
+    X(UI_ED_FORMULA_BAR, "Formula bar: the content of the cell") \
+    X(UI_ED_FORMULA_BAR_TIP, "The content of the cell - change it and press Enter") \
+    X(UI_ED_SELECT_ALL_CELLS, "Select all cells") \
+    X(UI_ED_CELL_CONTENT, "Cell content") \
+    X(UI_ED_SHEETS, "Sheets") \
+    X(UI_ED_NEW_SHEET, "New sheet") \
+    X(UI_ED_OPENING_THE_WORKBOOK, "Opening the workbook\342\200\246") \
+    X(UI_ED_PRINT_DOC_TIP, "Open the document as a PDF file, to print it or to save it (Ctrl+P)") \
+    X(UI_ED_COPY_TEXT_TIP, "Copy the selected text (Ctrl+C)") \
+    X(UI_ED_SELECT_ALL_TEXT_TIP, "Select all of the text (Ctrl+A)") \
+    X(UI_ED_PRINT, "Print") \
+    X(UI_ED_DOCUMENT, "Document") \
+    X(UI_ED_SELECT_ALL, "Select all") \
+    X(UI_ED_PRINT_BOOK_TIP, "Open the workbook as a PDF file, to print it or to save it (Ctrl+P)") \
+    X(UI_ED_COPY_CELLS_TIP, "Copy the selected cells (Ctrl+C)") \
+    X(UI_ED_SELECT_ALL_CELLS_TIP, "Select all cells (Ctrl+A)") \
+    X(UI_ED_CELL_CONTENT_READ, "The content of the cell") \
+    X(UI_ED_SHEET, "Sheet") \
+    X(UI_ED_SLIDES, "Slides") \
+    X(UI_ED_SLIDE, "Slide") \
+    X(UI_ED_PREVIOUS_SLIDE_TIP, "Previous slide (Left arrow, Page Up)") \
+    X(UI_ED_PREVIOUS_SLIDE, "Previous slide") \
+    X(UI_ED_NEXT_SLIDE_TIP, "Next slide (Right arrow, Page Down, Space)") \
+    X(UI_ED_NEXT_SLIDE, "Next slide") \
+    X(UI_ED_SLIDE_SHOW_TIP, "Show the slides on the whole screen, from this one (Shift+F5). Esc ends the slide show.") \
+    X(UI_ED_OPENING_THE_PRESENTATION, "Opening the presentation\342\200\246") \
+    X(UI_ED_SLIDE_SHOW, "Slide show")
+
+#endif

@@ -46,8 +46,19 @@ typedef struct json_val {
 typedef int (*json_cb)(void *ctx, const struct dsc$descriptor *key, const json_val *v);
 
 /* 1: valid object, every member reported. 0: invalid, or stopped. The
- * document is a byte range, not a descriptor: a CheckFileInfo response may
- * be longer than a string can be. */
-int json_members(const unsigned char *p, size_t n, json_cb cb, void *ctx);
+ * document is a 64-bit descriptor (dsc.h): a CheckFileInfo response may be
+ * longer than a 32-bit one holds. */
+int json_members(const struct dsc64$descriptor *doc, json_cb cb, void *ctx);
+
+/* An array of objects in such a document: EnumerateChildren answers
+ * {"Children": [{"Name": ..., "Url": ...}, ...]} (MS-WOPI 3.3.5.4.1). For
+ * the top-level member key, if its value is an array, every member of every
+ * element that is an object is reported to cb with the element's index
+ * (0-based); elements that are not objects are checked and passed over.
+ * Return 0 from cb to stop. 1: a valid object (nothing reported if the
+ * member is absent or no array); 0: invalid, the member given twice, or
+ * stopped. */
+typedef int (*json_elem_cb)(void *ctx, uint32_t index, const struct dsc$descriptor *key, const json_val *v);
+int json_elements(const struct dsc64$descriptor *doc, const struct dsc$descriptor *key, json_elem_cb cb, void *ctx);
 
 #endif

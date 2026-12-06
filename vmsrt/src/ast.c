@@ -121,7 +121,26 @@ static pthread_cond_t  g_efc = PTHREAD_COND_INITIALIZER;
 static uint64_t        g_ef;               /* flags 0..63                  */
 static int             g_wake;             /* $WAKE pending                */
 
-/* g_m held: may an AST of mode m be delivered now? */
+/*
+* Function: deliverable
+*
+* Description: g_m held: may an AST of mode m be delivered now?
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       m          unsigned int  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int deliverable(unsigned int m)
 {
     unsigned int k;
@@ -131,20 +150,92 @@ static int deliverable(unsigned int m)
     return 1;
 }
 
-/* g_m held: return an ACB's charge against ASTLM */
+/*
+* Function: acb_uncharge
+*
+* Description: g_m held: return an ACB's charge against ASTLM
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       a          vrt$$acb *  -               IN/OUT
+*
+* Side effects: Changes g_astcnt.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void acb_uncharge(vrt$$acb *a)
 {
     if (a->charged && g_astcnt) g_astcnt--;
     a->charged = 0;
 }
 
-/* g_m held: give an ACB back to the zone and the quota */
+/*
+* Function: acb_free_locked
+*
+* Description: g_m held: give an ACB back to the zone and the quota
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       a          vrt$$acb *  -               IN/OUT
+*
+* Side effects: Through acb_uncharge, vrt$$zfree: changes g_astcnt,
+*               g_default_once and g_reg; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void acb_free_locked(vrt$$acb *a)
 {
     acb_uncharge(a);
     vrt$$zfree(g_zone, a, sizeof *a);
 }
 
+/*
+* Function: ast_thread
+*
+* Description: The thread that delivers the ASTs of one access mode (arg). It
+*              waits until an AST of its mode may be delivered (deliverable:
+*              one is queued, delivery is enabled for the mode, none of the
+*              mode is running, and no more privileged mode has an AST running
+*              or a thread inside $CMKRNL/$CMEXEC), takes it from the head of
+*              the mode's queue and calls its routine in that mode, with the
+*              queue's lock given up while the routine runs. A one-shot AST
+*              stops counting against ASTLM when it is delivered; an AST that
+*              was not queued again meanwhile is freed after its routine
+*              returns. Never returns.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       arg        void *    -               IN/OUT
+*
+* Side effects: Changes g_active, g_head, g_tail, t_ast_mode and t_in_ast.
+*               Signals events or other threads (pthread_cond_broadcast).
+*               Through acb_free_locked, acb_uncharge, vrt$$set_thread_mode:
+*               changes g_astcnt, g_default_once, g_reg and t_mode; may end the
+*               process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void *ast_thread(void *arg)
 {
     unsigned int m = (unsigned int) (uintptr_t) arg;
@@ -185,6 +276,34 @@ static void *ast_thread(void *arg)
     return NULL;
 }
 
+/*
+* Function: ast_init
+*
+* Description: Starts AST delivery, once per process (pthread_once): reads the
+*              AST limit from VRT_ASTLM (a malformed value is ignored rather
+*              than read as 0, which would mean "no limit"), creates the
+*              fixed-size zone of the AST control blocks and one detached
+*              delivery thread per access mode. The threads are created with
+*              every signal blocked, so that signals stay with the program's
+*              own threads, where its handlers expect them.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_astlm and g_zone.
+*               Starts threads (pthread_create).
+*               Through vrt$$named_zone: changes g_default_once, g_named,
+*               g_reg, g_strzone_once and g_zones; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void ast_init(void)
 {
     pthread_attr_t a;
@@ -217,6 +336,31 @@ static void ast_init(void)
 /* ================================================================== */
 /* AST control blocks                                                 */
 /* ================================================================== */
+/*
+* Function: vrt$$acb_alloc
+*
+* Description: An AST control block from the AST zone into *out, charged
+*              against ASTLM before it is allocated. SS$_NORMAL, SS$_ACCVIO
+*              without out, SS$_EXQUOTA when the limit is reached, SS$_INSFMEM
+*              when there is no memory (the charge is given back).
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       out        vrt$$acb **  -               OUT
+*
+* Side effects: Changes g_astcnt.
+*               Through vrt$$zalloc: changes g_default_once, g_reg and
+*               t_zstatus; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$$acb_alloc(vrt$$acb **out)
 {
     vrt$$acb *a;
@@ -244,11 +388,34 @@ unsigned int vrt$$acb_alloc(vrt$$acb **out)
 }
 
 /*
- * Queue an ACB the caller owns. An ACB that is already queued is not queued
- * twice: a second blocking event before the AST was delivered is the same
- * AST. One whose routine is running is queued again and delivered after
- * that routine returns. oneshot: the ACB is released after delivery.
- */
+* Function: vrt$$acb_queue
+*
+* Description: Queue an ACB the caller owns. An ACB that is already queued is
+*              not queued twice: a second blocking event before the AST was
+*              delivered is the same AST. One whose routine is running is
+*              queued again and delivered after that routine returns. oneshot:
+*              the ACB is released after delivery.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       a          vrt$$acb *    -               IN/OUT
+*       rtn        vrt$ast_rtn   -               IN
+*       prm        vms_arg_t     -               IN
+*       mode       unsigned int  -               IN
+*       oneshot    int           -               IN
+*
+* Side effects: Changes g_tail.
+*               Signals events or other threads (pthread_cond_broadcast).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void vrt$$acb_queue(vrt$$acb *a, vrt$ast_rtn rtn, vms_arg_t prm,
                     unsigned int mode, int oneshot)
 {
@@ -272,11 +439,31 @@ void vrt$$acb_queue(vrt$$acb *a, vrt$ast_rtn rtn, vms_arg_t prm,
 }
 
 /*
- * The owner no longer needs the ACB. If it is queued or its routine is
- * running, it is released when the delivery thread is done with it; cancel:
- * a queued AST is then not called (an AST for a lock that no longer exists).
- * A routine that is already running is not interrupted.
- */
+* Function: vrt$$acb_release
+*
+* Description: The owner no longer needs the ACB. If it is queued or its
+*              routine is running, it is released when the delivery thread is
+*              done with it; cancel: a queued AST is then not called (an AST
+*              for a lock that no longer exists). A routine that is already
+*              running is not interrupted.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       a          vrt$$acb *  -               IN/OUT
+*       cancel     int         -               IN
+*
+* Side effects: Through acb_free_locked: changes g_astcnt, g_default_once and
+*               g_reg; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void vrt$$acb_release(vrt$$acb *a, int cancel)
 {
     if (!a) return;
@@ -289,6 +476,33 @@ void vrt$$acb_release(vrt$$acb *a, int cancel)
     pthread_mutex_unlock(&g_m);
 }
 
+/*
+* Function: vrt$$ast_queue
+*
+* Description: Queues a one-shot AST: the routine rtn with the parameter prm in
+*              the access mode mode, in a new control block charged against
+*              ASTLM. SS$_NORMAL, SS$_ACCVIO without a routine, or SS$_EXQUOTA
+*              / SS$_INSFMEM from vrt$$acb_alloc.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       rtn        vrt$ast_rtn   -               IN
+*       prm        vms_arg_t     -               IN
+*       mode       unsigned int  -               IN
+*
+* Side effects: Through vrt$$acb_alloc, vrt$$acb_queue: changes g_astcnt,
+*               g_default_once, g_reg, g_tail and t_zstatus; signals events or
+*               other threads; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$$ast_queue(vrt$ast_rtn rtn, vms_arg_t prm, unsigned int mode)
 {
     vrt$$acb *a;
@@ -300,10 +514,28 @@ unsigned int vrt$$ast_queue(vrt$ast_rtn rtn, vms_arg_t prm, unsigned int mode)
 }
 
 /*
- * Changes the quota itself, as a new ASTLM in the UAF would. ACBs already
- * charged stay charged: a limit below the current count stops only new
- * ones, until enough ASTs have been delivered.
- */
+* Function: vrt$set_astlm
+*
+* Description: Changes the quota itself, as a new ASTLM in the UAF would. ACBs
+*              already charged stay charged: a limit below the current count
+*              stops only new ones, until enough ASTs have been delivered.
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       limit      unsigned int    -               IN
+*       previous   unsigned int *  -               OUT
+*
+* Side effects: Changes g_astlm.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$set_astlm(unsigned int limit, unsigned int *previous)
 {
     pthread_once(&g_once, ast_init);
@@ -314,6 +546,26 @@ unsigned int vrt$set_astlm(unsigned int limit, unsigned int *previous)
     return SS$_NORMAL;
 }
 
+/*
+* Function: vrt$$in_ast
+*
+* Description: 1 if the calling thread is an AST delivery thread running an AST
+*              routine, else 0.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int vrt$$in_ast(void)
 {
     return t_in_ast;
@@ -323,17 +575,35 @@ int vrt$$in_ast(void)
 /* access modes                                                       */
 /* ================================================================== */
 /*
- * A thread enters mode `mode` ($CMKRNL/$CMEXEC). First every running AST
- * of a less privileged mode must have finished - none may run while code
- * of a more privileged mode does - except the AST that is calling (an AST
- * routine may change mode itself). Afterwards the count holds off the
- * delivery of less privileged ASTs until vrt$$mode_leave(). Nested calls
- * count again; the counts are symmetric.
- * With several threads this waiting is real: an AST routine must not wait
- * for a thread that is about to enter an inner mode - that thread waits for
- * the AST. (On OpenVMS the question does not arise: the AST interrupts the
- * one mainline that would enter the inner mode.)
- */
+* Function: vrt$$mode_enter
+*
+* Description: A thread enters mode `mode` ($CMKRNL/$CMEXEC). First every
+*              running AST of a less privileged mode must have finished - none
+*              may run while code of a more privileged mode does - except the
+*              AST that is calling (an AST routine may change mode itself).
+*              Afterwards the count holds off the delivery of less privileged
+*              ASTs until vrt$$mode_leave(). Nested calls count again; the
+*              counts are symmetric. With several threads this waiting is real:
+*              an AST routine must not wait for a thread that is about to enter
+*              an inner mode - that thread waits for the AST. (On OpenVMS the
+*              question does not arise: the AST interrupts the one mainline
+*              that would enter the inner mode.)
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       mode       unsigned int  -               IN
+*
+* Side effects: Changes g_cnt.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void vrt$$mode_enter(unsigned int mode)
 {
     unsigned int k;
@@ -353,6 +623,29 @@ void vrt$$mode_enter(unsigned int mode)
     pthread_mutex_unlock(&g_m);
 }
 
+/*
+* Function: vrt$$mode_leave
+*
+* Description: A thread leaves the inner mode mode ($CMKRNL/$CMEXEC): the count
+*              of threads inside that mode goes down and the delivery threads
+*              waiting for it are woken. Nothing for a mode beyond user mode.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       mode       unsigned int  -               IN
+*
+* Side effects: Changes g_cnt.
+*               Signals events or other threads (pthread_cond_broadcast).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void vrt$$mode_leave(unsigned int mode)
 {
     if (mode > PSL$C_USER) return;
@@ -366,10 +659,32 @@ void vrt$$mode_leave(unsigned int mode)
 /* $DCLAST, $SETAST                                                   */
 /* ================================================================== */
 /*
- * As on OpenVMS, an AST cannot be more privileged than its caller: the mode
- * is maximized with the current mode (higher number = less privileged).
- * SS$_EXQUOTA: ASTLM reached; SS$_INSFMEM: no memory for the ACB.
- */
+* Function: sys$dclast
+*
+* Description: As on OpenVMS, an AST cannot be more privileged than its caller:
+*              the mode is maximized with the current mode (higher number =
+*              less privileged). SS$_EXQUOTA: ASTLM reached; SS$_INSFMEM: no
+*              memory for the ACB.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       astadr     vrt$ast_rtn   -               IN
+*       astprm     vms_arg_t     -               IN
+*       acmode     unsigned int  -               IN
+*
+* Side effects: Through vrt$$ast_queue: changes g_astcnt, g_default_once,
+*               g_reg, g_tail and t_zstatus; signals events or other threads;
+*               may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int sys$dclast(vrt$ast_rtn astadr, vms_arg_t astprm, unsigned int acmode)
 {
     unsigned int cur = vrt$$cur_mode();
@@ -379,14 +694,32 @@ unsigned int sys$dclast(vrt$ast_rtn astadr, vms_arg_t astprm, unsigned int acmod
 }
 
 /*
- * $SETAST works on the ASTs of the caller's access mode, as on OpenVMS:
- * $SETAST(0) in user mode does not hold off executive-mode ASTs. It returns
- * the previous state (SS$_WASSET / SS$_WASCLR), so callers can restore it.
- * Disabling waits for a running AST of that mode: when $SETAST(0) returns,
- * no AST routine of the mode is active - the guarantee code relies on when
- * it protects shared data. An AST routine disabling its own mode does not
- * wait for itself.
- */
+* Function: sys$setast
+*
+* Description: $SETAST works on the ASTs of the caller's access mode, as on
+*              OpenVMS: $SETAST(0) in user mode does not hold off
+*              executive-mode ASTs. It returns the previous state (SS$_WASSET /
+*              SS$_WASCLR), so callers can restore it. Disabling waits for a
+*              running AST of that mode: when $SETAST(0) returns, no AST
+*              routine of the mode is active - the guarantee code relies on
+*              when it protects shared data. An AST routine disabling its own
+*              mode does not wait for itself.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       enbflg     char      -               IN
+*
+* Side effects: Signals events or other threads (pthread_cond_broadcast).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int sys$setast(char enbflg)
 {
     unsigned int m = vrt$$cur_mode();
@@ -412,10 +745,28 @@ unsigned int sys$setast(char enbflg)
 /* event flags                                                        */
 /* ================================================================== */
 /*
- * 0..63 are the two local clusters. 64..127 would be common event flag
- * clusters, which need $ASCEFC; without one, OpenVMS returns SS$_UNASEFC,
- * and so does this. EFN$C_ENF means "no event flag" and is always valid.
- */
+* Function: vrt$$efn_check
+*
+* Description: 0..63 are the two local clusters. 64..127 would be common event
+*              flag clusters, which need $ASCEFC; without one, OpenVMS returns
+*              SS$_UNASEFC, and so does this. EFN$C_ENF means "no event flag"
+*              and is always valid.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       efn        unsigned int  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int vrt$$efn_check(unsigned int efn)
 {
     if (efn == EFN$C_ENF || efn < 64) return 0;
@@ -423,6 +774,30 @@ int vrt$$efn_check(unsigned int efn)
     return SS$_ILLEFC;
 }
 
+/*
+* Function: sys$setef
+*
+* Description: $SETEF: sets event flag efn and wakes every thread waiting for
+*              event flags. Returns SS$_WASSET or SS$_WASCLR for the flag's
+*              previous state, or the status of the flag number check.
+*              EFN$C_ENF (no event flag) is accepted and reported as clear.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       efn        unsigned int  -               IN
+*
+* Side effects: Changes g_ef.
+*               Signals events or other threads (pthread_cond_broadcast).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int sys$setef(unsigned int efn)
 {
     int s = vrt$$efn_check(efn), was;
@@ -436,6 +811,28 @@ unsigned int sys$setef(unsigned int efn)
     return was ? SS$_WASSET : SS$_WASCLR;
 }
 
+/*
+* Function: sys$clref
+*
+* Description: $CLREF: clears event flag efn. Returns SS$_WASSET or SS$_WASCLR
+*              for the flag's previous state, or the status of the flag number
+*              check; EFN$C_ENF is accepted and reported as clear.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       efn        unsigned int  -               IN
+*
+* Side effects: Changes g_ef.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int sys$clref(unsigned int efn)
 {
     int s = vrt$$efn_check(efn), was;
@@ -448,7 +845,28 @@ unsigned int sys$clref(unsigned int efn)
     return was ? SS$_WASSET : SS$_WASCLR;
 }
 
-/* returns the 32 flags of the cluster that contains efn, as OpenVMS does */
+/*
+* Function: sys$readef
+*
+* Description: returns the 32 flags of the cluster that contains efn, as
+*              OpenVMS does
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       efn        unsigned int    -               IN
+*       state      unsigned int *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int sys$readef(unsigned int efn, unsigned int *state)
 {
     int s = vrt$$efn_check(efn), was;
@@ -463,10 +881,30 @@ unsigned int sys$readef(unsigned int efn, unsigned int *state)
 }
 
 /*
- * The mask applies to the cluster of efn (OpenVMS $WFLOR/$WFLAND). Every
- * $SETEF broadcasts and each waiter re-checks its own condition: simple, no
- * lost wakeups, and the number of waiters is small.
- */
+* Function: wait_mask
+*
+* Description: The mask applies to the cluster of efn (OpenVMS $WFLOR/$WFLAND).
+*              Every $SETEF broadcasts and each waiter re-checks its own
+*              condition: simple, no lost wakeups, and the number of waiters is
+*              small.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       efn        unsigned int  -               IN
+*       mask       uint32_t      -               IN
+*       all        int           -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int wait_mask(unsigned int efn, uint32_t mask, int all)
 {
     int s = vrt$$efn_check(efn);
@@ -482,6 +920,28 @@ static unsigned int wait_mask(unsigned int efn, uint32_t mask, int all)
     return SS$_NORMAL;
 }
 
+/*
+* Function: sys$waitfr
+*
+* Description: $WAITFR: waits until event flag efn is set. EFN$C_ENF returns at
+*              once with SS$_NORMAL; an invalid flag number returns the status
+*              of the check.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       efn        unsigned int  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int sys$waitfr(unsigned int efn)
 {
     if (efn == EFN$C_ENF) return SS$_NORMAL;
@@ -489,19 +949,81 @@ unsigned int sys$waitfr(unsigned int efn)
     return wait_mask(efn, 1u << (efn & 31), 0);
 }
 
+/*
+* Function: sys$wflor
+*
+* Description: $WFLOR: waits until at least one of the flags in mask, of the
+*              event flag cluster that efn names, is set.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       efn        unsigned int  -               IN
+*       mask       unsigned int  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int sys$wflor(unsigned int efn, unsigned int mask)
 {
     return wait_mask(efn, mask, 0);
 }
 
+/*
+* Function: sys$wfland
+*
+* Description: $WFLAND: waits until all of the flags in mask, of the event flag
+*              cluster that efn names, are set.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       efn        unsigned int  -               IN
+*       mask       unsigned int  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int sys$wfland(unsigned int efn, unsigned int mask)
 {
     return wait_mask(efn, mask, 1);
 }
 
-/* a $WAKE issued before $HIBER is remembered (one "wake pending" bit), as
- * on OpenVMS, so the usual "$WAKE from an AST, $HIBER in the mainline"
- * pattern has no race */
+/*
+* Function: sys$hiber
+*
+* Description: a $WAKE issued before $HIBER is remembered (one "wake pending"
+*              bit), as on OpenVMS, so the usual "$WAKE from an AST, $HIBER in
+*              the mainline" pattern has no race
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_wake.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int sys$hiber(void)
 {
     pthread_mutex_lock(&g_efm);
@@ -511,6 +1033,31 @@ unsigned int sys$hiber(void)
     return SS$_NORMAL;
 }
 
+/*
+* Function: sys$wake
+*
+* Description: $WAKE for the calling process: sets the wake-up request that
+*              $HIBER waits for and wakes every thread that waits. Another
+*              process (pidadr or prcnam given) is not supported:
+*              SS$_UNSUPPORTED.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       pidadr     unsigned int *    const           IN
+*       prcnam     dsc$descriptor *  const           IN
+*
+* Side effects: Changes g_wake.
+*               Signals events or other threads (pthread_cond_broadcast).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int sys$wake(const unsigned int *pidadr,
                       const struct dsc$descriptor *prcnam)
 {

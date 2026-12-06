@@ -170,6 +170,27 @@ static unsigned int    g_zone;
 static long            g_sync_usec = 2000;
 
 /* ================================================================== */
+/*
+* Function: tab_find
+*
+* Description: The lock with lock id lkid in the hash table of the process'
+*              locks, or NULL (also for lkid 0, which is never a lock id).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       lkid       uint32_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static vlock *tab_find(uint32_t lkid)
 {
     vlock *v;
@@ -179,12 +200,54 @@ static vlock *tab_find(uint32_t lkid)
     return NULL;
 }
 
+/*
+* Function: tab_add
+*
+* Description: Puts the lock v at the head of its bucket in the hash table of
+*              the process' locks.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       v          vlock *   -               OUT
+*
+* Side effects: Changes g_tab.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void tab_add(vlock *v)
 {
     v->hnext = g_tab[v->lkid % HBUCKETS];
     g_tab[v->lkid % HBUCKETS] = v;
 }
 
+/*
+* Function: tab_del
+*
+* Description: Takes the lock v out of the hash table of the process' locks;
+*              nothing happens if it is not there.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       v          vlock *   -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void tab_del(vlock *v)
 {
     vlock **pp;
@@ -192,8 +255,27 @@ static void tab_del(vlock *v)
         if (*pp == v) { *pp = v->hnext; return; }
 }
 
-/* remove from the table and release the parent's sub-lock count, which
- * is what lets the parent be dequeued again (SS$_SUBLOCKS) */
+/*
+* Function: drop
+*
+* Description: remove from the table and release the parent's sub-lock count,
+*              which is what lets the parent be dequeued again (SS$_SUBLOCKS)
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       v          vlock *   -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void drop(vlock *v)                  /* g_lm held                 */
 {
     vlock *p;
@@ -204,14 +286,53 @@ static void drop(vlock *v)                  /* g_lm held                 */
     if (p && p->nsub > 0) p->nsub--;
 }
 
-/* nobody else still looks at the lock (g_lm held) */
+/*
+* Function: lk_unused
+*
+* Description: nobody else still looks at the lock (g_lm held)
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       v          vlock *   const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int lk_unused(const vlock *v)
 {
     return !v->in_enq && !v->sync_wait && !v->deq_waiting;
 }
 
-/* release a lock's memory and its ACBs; a blocking AST that is still
- * queued is cancelled - its lock no longer exists */
+/*
+* Function: vl_free
+*
+* Description: release a lock's memory and its ACBs; a blocking AST that is
+*              still queued is cancelled - its lock no longer exists
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       v          vlock *   -               IN/OUT
+*
+* Side effects: Through vrt$$acb_release, vrt$$zfree: changes g_astcnt,
+*               g_default_once and g_reg; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void vl_free(vlock *v)
 {
     vrt$$acb_release(v->cacb, 1);
@@ -219,6 +340,31 @@ static void vl_free(vlock *v)
     vrt$$zfree(g_zone, v, sizeof *v);
 }
 
+/*
+* Function: map_errno
+*
+* Description: The OpenVMS condition value for an errno of the lock manager's
+*              system calls: EINVAL is SS$_BADPARAM, ENOMEM SS$_INSFMEM, EAGAIN
+*              SS$_NOTQUEUED, EDEADLK SS$_DEADLOCK, ENOENT SS$_IVLOCKID, EBUSY
+*              SS$_CVTUNGRANT, EFAULT SS$_ACCVIO, EPERM and EACCES SS$_NOPRIV,
+*              ETIMEDOUT SS$_TIMEOUT, ENODEV and ENOTCONN SS$_NOSUCHDEV,
+*              anything else SS$_ABORT.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       e          int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int map_errno(int e)
 {
     switch (e) {
@@ -239,14 +385,33 @@ static unsigned int map_errno(int e)
 }
 
 /*
- * The Linux DLM has no parent locks. A sub-lock's resource name is prefixed
- * with a 64-bit hash of the parent's qualified name: the same name under
- * two different parents gives two resources, as on OpenVMS, and every
- * process's sub-locks of one parent resource meet in the same child
- * resource (sub-resources belong to the resource, not to a lock). 16 hex
- * digits keep the name within the DLM's 64 bytes; two parents would have to
- * collide in 64 bits to share children.
- */
+* Function: fnv64
+*
+* Description: The Linux DLM has no parent locks. A sub-lock's resource name is
+*              prefixed with a 64-bit hash of the parent's qualified name: the
+*              same name under two different parents gives two resources, as on
+*              OpenVMS, and every process's sub-locks of one parent resource
+*              meet in the same child resource (sub-resources belong to the
+*              resource, not to a lock). 16 hex digits keep the name within the
+*              DLM's 64 bytes; two parents would have to collide in 64 bits to
+*              share children.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          char *    const           IN
+*       n          size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static uint64_t fnv64(const char *p, size_t n)
 {
     uint64_t h = 0xcbf29ce484222325ull;
@@ -254,8 +419,28 @@ static uint64_t fnv64(const char *p, size_t n)
     return h;
 }
 
-/* the DLM flags were derived from the OpenVMS ones; the mapping is 1:1 for
- * everything both have */
+/*
+* Function: map_flags
+*
+* Description: The Linux DLM flags for the OpenVMS $ENQ flags f; the mapping is
+*              1:1 for every flag both have, the others are handled by
+*              enq_common or not at all.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       f          unsigned int  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static uint32_t map_flags(unsigned int f)
 {
     uint32_t d = 0;
@@ -271,13 +456,31 @@ static uint32_t map_flags(unsigned int f)
 
 /* ================================================================== */
 /*
- * Once per process. An existing lockspace is opened first; creating one
- * usually needs privileges (the DLM control device), so a process without
- * them can still join a lockspace created by an administrator or daemon.
- * dlm_ls_pthread_init() starts libdlm's dispatch thread, which calls
- * comp_ast()/blk_ast() asynchronously - the reason libvmsrt links the
- * threaded libdlm.
- */
+* Function: ls_init
+*
+* Description: Once per process. An existing lockspace is opened first;
+*              creating one usually needs privileges (the DLM control device),
+*              so a process without them can still join a lockspace created by
+*              an administrator or daemon. dlm_ls_pthread_init() starts
+*              libdlm's dispatch thread, which calls comp_ast()/blk_ast()
+*              asynchronously - the reason libvmsrt links the threaded libdlm.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_ls, g_ls_status, g_sync_usec and g_zone.
+*               Through vrt$$named_zone: changes g_default_once, g_named,
+*               g_reg, g_strzone_once and g_zones; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void ls_init(void)
 {
     const char *name = g_lsname[0] ? g_lsname : getenv("VRT_LOCKSPACE");
@@ -304,8 +507,32 @@ static void ls_init(void)
     g_ls_status = SS$_NORMAL;
 }
 
-/* only before the first $ENQ: switching lockspaces under existing locks
- * would leave lock ids that no longer refer to anything */
+/*
+* Function: vrt$set_lockspace
+*
+* Description: Sets the name of the DLM lockspace the process' locks live in.
+*              Only before the first $ENQ (SS$_BADCONTEXT after): switching
+*              lockspaces under existing locks would leave lock ids that no
+*              longer refer to anything. SS$_BADPARAM for an unreadable name,
+*              SS$_IVBUFLEN for an empty or too long one.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Changes g_lsname.
+*               Through str$analyze_sdesc: changes g_default_once, g_reg and
+*               g_strzone_once; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int vrt$set_lockspace(const struct dsc$descriptor *name)
 {
     unsigned short len;
@@ -322,10 +549,27 @@ unsigned int vrt$set_lockspace(const struct dsc$descriptor *name)
 /* callbacks from the DLM dispatch thread                             */
 /* ================================================================== */
 /*
- * register a new lock under its lock id and write the id into the LKSB;
- * whichever comes first, the requester after dlm_ls_lock() or comp_ast(),
- * does it (g_lm held)
- */
+* Function: lk_register
+*
+* Description: register a new lock under its lock id and write the id into the
+*              LKSB; whichever comes first, the requester after dlm_ls_lock()
+*              or comp_ast(), does it (g_lm held)
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       v          vlock *   -               IN/OUT
+*
+* Side effects: Through tab_add: changes g_tab.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void lk_register(vlock *v)
 {
     /* already registered, or no id yet (only a request refused before the
@@ -336,7 +580,27 @@ static void lk_register(vlock *v)
     tab_add(v);
 }
 
-/* deliver a blocking AST held back during a conversion (g_lm held) */
+/*
+* Function: bast_release
+*
+* Description: deliver a blocking AST held back during a conversion (g_lm held)
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       v          vlock *   -               IN/OUT
+*
+* Side effects: Through vrt$$acb_queue: changes g_tail; signals events or other
+*               threads.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void bast_release(vlock *v)
 {
     if (!v->bast_pending) return;
@@ -346,19 +610,40 @@ static void bast_release(vlock *v)
 }
 
 /*
- * Completion from the DLM dispatch thread. The LKSB status, granted mode
- * and value block are updated under g_lm; event flag and AST are delivered
- * after the unlock, and only if the requester is not evaluating the result
- * itself (sync_wait).
- * The completion can arrive before dlm_ls_lock() has returned to the
- * requester. The lock is then registered here, so that the AST routine
- * finds the lock id in the LKSB and can $DEQ it - on OpenVMS the id is in
- * the LKSB before any AST is delivered.
- * -DLM_EUNLOCK is the completion of an asynchronous unlock. VMSRT never
- * issues one: $DEQ unlocks with dlm_ls_unlock_wait(), and a cancel
- * completes the cancelled request itself with -DLM_ECANCEL. Should one
- * arrive all the same, the lock is gone and is freed like any other.
- */
+* Function: comp_ast
+*
+* Description: Completion from the DLM dispatch thread. The LKSB status,
+*              granted mode and value block are updated under g_lm; event flag
+*              and AST are delivered after the unlock, and only if the
+*              requester is not evaluating the result itself (sync_wait). The
+*              completion can arrive before dlm_ls_lock() has returned to the
+*              requester. The lock is then registered here, so that the AST
+*              routine finds the lock id in the LKSB and can $DEQ it - on
+*              OpenVMS the id is in the LKSB before any AST is delivered.
+*              -DLM_EUNLOCK is the completion of an asynchronous unlock. VMSRT never
+*              issues one: $DEQ unlocks with dlm_ls_unlock_wait(), and a cancel
+*              completes the cancelled request itself with -DLM_ECANCEL. Should
+*              one arrive all the same, the lock is gone and is freed like any
+*              other.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       arg        void *    -               IN/OUT
+*
+* Side effects: Signals events or other threads (pthread_cond_broadcast).
+*               Through bast_release, lk_register, sys$setef, vl_free,
+*               vrt$$acb_queue: changes g_astcnt, g_default_once, g_ef, g_reg,
+*               g_tab and g_tail; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void comp_ast(void *arg)
 {
     vlock *v = (vlock *) arg;
@@ -433,17 +718,36 @@ static void comp_ast(void *arg)
 }
 
 /*
- * A blocking AST for a lock that is being dequeued or already gone is not
- * delivered: the routine would act on a lock id that no longer exists.
- * The manual: "locks that are converting to a new mode, but that are not
- * yet granted in the new mode, do not receive blocking ASTs". The Linux
- * DLM sends them to converting locks as well; VMSRT holds such a one back
- * and delivers it when the conversion completes (comp_ast), granted or
- * not, because the lock then still blocks the other request. Dropping it
- * instead would be unsafe: the DLM does not repeat a blocking AST for the
- * same lock and mode unless the conversion is granted, so after a failed
- * or cancelled conversion the waiter could wait forever.
- */
+* Function: blk_ast
+*
+* Description: A blocking AST for a lock that is being dequeued or already gone
+*              is not delivered: the routine would act on a lock id that no
+*              longer exists. The manual: "locks that are converting to a new
+*              mode, but that are not yet granted in the new mode, do not
+*              receive blocking ASTs". The Linux DLM sends them to converting
+*              locks as well; VMSRT holds such a one back and delivers it when
+*              the conversion completes (comp_ast), granted or not, because the
+*              lock then still blocks the other request. Dropping it instead
+*              would be unsafe: the DLM does not repeat a blocking AST for the
+*              same lock and mode unless the conversion is granted, so after a
+*              failed or cancelled conversion the waiter could wait forever.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       arg        void *    -               IN/OUT
+*
+* Side effects: Through vrt$$acb_queue: changes g_tail; signals events or other
+*               threads.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void blk_ast(void *arg)
 {
     vlock *v = (vlock *) arg;
@@ -463,12 +767,47 @@ static void blk_ast(void *arg)
 /* $ENQ / $ENQW                                                       */
 /* ================================================================== */
 /*
- * cacbp / bacbp: ACBs allocated by enq_common() for the completion and the
- * blocking AST. Whatever this function attaches to the lock it takes over
- * (sets the pointer to NULL); enq_common() releases what is left.
- * rmode: the resource's access mode for a new lock without parent, already
- * computed by enq_common(); cur: the caller's mode.
- */
+* Function: enq_req
+*
+* Description: cacbp / bacbp: ACBs allocated by enq_common() for the completion
+*              and the blocking AST. Whatever this function attaches to the
+*              lock it takes over (sets the pointer to NULL); enq_common()
+*              releases what is left. rmode: the resource's access mode for a
+*              new lock without parent, already computed by enq_common(); cur:
+*              the caller's mode.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       wait       int               -               IN
+*       efn        unsigned int      -               IN
+*       lkmode     unsigned int      -               IN
+*       lksb       _lksb *           -               IN/OUT
+*       flags      unsigned int      -               IN
+*       resnam     dsc$descriptor *  const           IN
+*       parid      unsigned int      -               IN
+*       astadr     vrt$ast_rtn       -               IN
+*       astprm     vms_arg_t         -               IN
+*       blkast     vrt$ast_rtn       -               IN
+*       rmode      unsigned int      -               IN
+*       rsdm_id    unsigned int      -               IN
+*       cacbp      vrt$$acb **       -               IN/OUT
+*       bacbp      vrt$$acb **       -               IN/OUT
+*
+* Side effects: Signals events or other threads (pthread_cond_broadcast).
+*               Through bast_release, lk_register, str$analyze_sdesc,
+*               sys$clref, sys$setef, vl_free and 3 more: changes g_astcnt,
+*               g_default_once, g_ef, g_reg, g_strzone_once, g_tab, g_tail and
+*               t_zstatus; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int enq_req(int wait, unsigned int efn, unsigned int lkmode,
                             struct _lksb *lksb, unsigned int flags,
                             const struct dsc$descriptor *resnam,
@@ -757,11 +1096,42 @@ static unsigned int enq_req(int wait, unsigned int efn, unsigned int lkmode,
 }
 
 /*
- * Argument checks first, then the ACBs (the only point where an AST quota
- * or memory shortage can still be reported to the caller), then the
- * request (enq_req). ACBs that the request did not take over are released
- * here.
- */
+* Function: enq_common
+*
+* Description: Argument checks first, then the ACBs (the only point where an
+*              AST quota or memory shortage can still be reported to the
+*              caller), then the request (enq_req). ACBs that the request did
+*              not take over are released here.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       wait       int               -               IN
+*       efn        unsigned int      -               IN
+*       lkmode     unsigned int      -               IN
+*       lksb       _lksb *           -               IN/OUT
+*       flags      unsigned int      -               IN
+*       resnam     dsc$descriptor *  const           IN
+*       parid      unsigned int      -               IN
+*       astadr     vrt$ast_rtn       -               IN
+*       astprm     vms_arg_t         -               IN
+*       blkast     vrt$ast_rtn       -               IN
+*       acmode     unsigned int      -               IN
+*       rsdm_id    unsigned int      -               IN
+*
+* Side effects: Through enq_req, vrt$$acb_alloc, vrt$$acb_release: changes
+*               g_astcnt, g_default_once, g_ef, g_reg, g_strzone_once, g_tab,
+*               g_tail and t_zstatus; signals events or other threads; may end
+*               the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int enq_common(int wait, unsigned int efn, unsigned int lkmode,
                                struct _lksb *lksb, unsigned int flags,
                                const struct dsc$descriptor *resnam,
@@ -797,6 +1167,41 @@ static unsigned int enq_common(int wait, unsigned int efn, unsigned int lkmode,
     return s;
 }
 
+/*
+* Function: sys$enq
+*
+* Description: $ENQ: queues a request for a lock on the resource resnam, or a
+*              conversion of the lock in lksb, and returns without waiting for
+*              it to be granted; completion is reported by event flag efn, the
+*              status block lksb and the AST astadr (see enq_common).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       efn        unsigned int      -               IN
+*       lkmode     unsigned int      -               IN
+*       lksb       _lksb *           -               IN/OUT
+*       flags      unsigned int      -               IN
+*       resnam     dsc$descriptor *  const           IN
+*       parid      unsigned int      -               IN
+*       astadr     vrt$ast_rtn       -               IN
+*       astprm     vms_arg_t         -               IN
+*       blkast     vrt$ast_rtn       -               IN
+*       acmode     unsigned int      -               IN
+*       rsdm_id    unsigned int      -               IN
+*
+* Side effects: Through enq_common: changes g_astcnt, g_default_once, g_ef,
+*               g_reg, g_strzone_once, g_tab, g_tail and t_zstatus; signals
+*               events or other threads; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int sys$enq(unsigned int efn, unsigned int lkmode, struct _lksb *lksb,
                      unsigned int flags, const struct dsc$descriptor *resnam,
                      unsigned int parid, vrt$ast_rtn astadr, vms_arg_t astprm,
@@ -807,6 +1212,39 @@ unsigned int sys$enq(unsigned int efn, unsigned int lkmode, struct _lksb *lksb,
                       astprm, blkast, acmode, rsdm_id);
 }
 
+/*
+* Function: sys$enqw
+*
+* Description: $ENQW: as $ENQ, but waits until the request is granted or has
+*              failed (see enq_common).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       efn        unsigned int      -               IN
+*       lkmode     unsigned int      -               IN
+*       lksb       _lksb *           -               IN/OUT
+*       flags      unsigned int      -               IN
+*       resnam     dsc$descriptor *  const           IN
+*       parid      unsigned int      -               IN
+*       astadr     vrt$ast_rtn       -               IN
+*       astprm     vms_arg_t         -               IN
+*       blkast     vrt$ast_rtn       -               IN
+*       acmode     unsigned int      -               IN
+*       rsdm_id    unsigned int      -               IN
+*
+* Side effects: Through enq_common: changes g_astcnt, g_default_once, g_ef,
+*               g_reg, g_strzone_once, g_tab, g_tail and t_zstatus; signals
+*               events or other threads; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int sys$enqw(unsigned int efn, unsigned int lkmode, struct _lksb *lksb,
                       unsigned int flags, const struct dsc$descriptor *resnam,
                       unsigned int parid, vrt$ast_rtn astadr, vms_arg_t astprm,
@@ -821,18 +1259,41 @@ unsigned int sys$enqw(unsigned int efn, unsigned int lkmode, struct _lksb *lksb,
 /* $DEQ                                                               */
 /* ================================================================== */
 /*
- * $DEQ is synchronous, as on OpenVMS: when it returns, the lock is gone.
- * A parent with sub-locks is refused (SS$_SUBLOCKS). A request that is
- * still waiting or converting is cancelled first; the requester's AST gets
- * SS$_ABORT. If the DLM grants it just before the cancel arrives (EBUSY),
- * the grant is awaited and the granted lock dequeued: the requester sees
- * its completion, then the lock is gone. The value block is written only
- * from PW or EX (which also clears an invalid mark, in the DLM as on
- * OpenVMS); LCK$M_INVVALBLK marks it invalid, so the next holder sees
- * SS$_VALNOTVALID, and is likewise ignored below PW. A lock of a more
- * privileged mode than `mode` (the caller's) cannot be dequeued from
- * there: SS$_IVLOCKID, as if it did not exist.
- */
+* Function: deq_one
+*
+* Description: $DEQ is synchronous, as on OpenVMS: when it returns, the lock is
+*              gone. A parent with sub-locks is refused (SS$_SUBLOCKS). A
+*              request that is still waiting or converting is cancelled first;
+*              the requester's AST gets SS$_ABORT. If the DLM grants it just
+*              before the cancel arrives (EBUSY), the grant is awaited and the
+*              granted lock dequeued: the requester sees its completion, then
+*              the lock is gone. The value block is written only from PW or EX
+*              (which also clears an invalid mark, in the DLM as on OpenVMS);
+*              LCK$M_INVVALBLK marks it invalid, so the next holder sees
+*              SS$_VALNOTVALID, and is likewise ignored below PW. A lock of a
+*              more privileged mode than `mode` (the caller's) cannot be
+*              dequeued from there: SS$_IVLOCKID, as if it did not exist.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       lkid       uint32_t      -               IN
+*       valblk     void *        const           IN
+*       flags      unsigned int  -               IN
+*       mode       unsigned int  -               IN
+*
+* Side effects: Signals events or other threads (pthread_cond_broadcast).
+*               Through vl_free: changes g_astcnt, g_default_once and g_reg;
+*               may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int deq_one(uint32_t lkid, const void *valblk, unsigned int flags,
                             unsigned int mode)
 {
@@ -905,8 +1366,29 @@ static unsigned int deq_one(uint32_t lkid, const void *valblk, unsigned int flag
     return SS$_NORMAL;
 }
 
-/* the depth limit only guards against a cycle in a damaged table; real
- * sub-lock trees are far shallower */
+/*
+* Function: is_descendant
+*
+* Description: 1 if the lock v is a sub-lock of the lock root at any depth,
+*              else 0. The depth limit of 64 only guards against a cycle in a
+*              damaged table; real sub-lock trees are far shallower.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       v          vlock *   -               IN/OUT
+*       root       uint32_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int is_descendant(vlock *v, uint32_t root)
 {
     int depth = 0;
@@ -918,13 +1400,34 @@ static int is_descendant(vlock *v, uint32_t root)
 }
 
 /*
- * Children before parents (a parent with sub-locks cannot be dequeued): each
- * round dequeues one lock without sub-locks, then scans again because the
- * table changed while g_lm was released. Quadratic, but LCK$M_DEQALL is
- * rare (image rundown). Only locks of access mode `mode` or a less
- * privileged one are dequeued, as on OpenVMS; a parent whose remaining
- * sub-locks belong to a more privileged mode stays.
- */
+* Function: deq_all
+*
+* Description: Children before parents (a parent with sub-locks cannot be
+*              dequeued): each round dequeues one lock without sub-locks, then
+*              scans again because the table changed while g_lm was released.
+*              Quadratic, but LCK$M_DEQALL is rare (image rundown). Only locks
+*              of access mode `mode` or a less privileged one are dequeued, as
+*              on OpenVMS; a parent whose remaining sub-locks belong to a more
+*              privileged mode stays.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       root       uint32_t      -               IN
+*       flags      unsigned int  -               IN
+*       mode       unsigned int  -               IN
+*
+* Side effects: Through deq_one: changes g_astcnt, g_default_once and g_reg;
+*               signals events or other threads; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int deq_all(uint32_t root, unsigned int flags, unsigned int mode)
 {
     for (;;) {
@@ -951,8 +1454,28 @@ static unsigned int deq_all(uint32_t root, unsigned int flags, unsigned int mode
     }
 }
 
-/* LCK$M_CANCEL removes only a pending request; a granted lock stays and
- * the caller gets SS$_CANCELGRANT, as on OpenVMS */
+/*
+* Function: deq_cancel
+*
+* Description: LCK$M_CANCEL removes only a pending request; a granted lock
+*              stays and the caller gets SS$_CANCELGRANT, as on OpenVMS
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       lkid       uint32_t      -               IN
+*       mode       unsigned int  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static unsigned int deq_cancel(uint32_t lkid, unsigned int mode)
 {
     vlock *v;
@@ -973,12 +1496,33 @@ static unsigned int deq_cancel(uint32_t lkid, unsigned int mode)
 }
 
 /*
- * acmode selects the locks of LCK$M_DEQALL; it is maximized with the
- * caller's mode, so no caller reaches locks more privileged than itself.
- * The manual: acmode "is valid only if the LCK$M_DEQALL flag ... is set";
- * a single lock is checked against the caller's mode. With a lock id,
- * LCK$M_DEQALL dequeues its sub-locks but not the lock itself.
- */
+* Function: sys$deq
+*
+* Description: $DEQ: dequeues the lock lkid (deq_one), all locks of the access
+*              mode acmode and below the parent lkid (LCK$M_DEQALL), or cancels
+*              a pending request (LCK$M_CANCEL). acmode is maximized with the
+*              caller's mode, so no caller reaches locks of a more privileged
+*              mode.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       lkid       unsigned int  -               IN
+*       valblk     void *        -               IN/OUT
+*       acmode     unsigned int  -               IN
+*       flags      unsigned int  -               IN
+*
+* Side effects: Through deq_all, deq_one: changes g_astcnt, g_default_once and
+*               g_reg; signals events or other threads; may end the process.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned int sys$deq(unsigned int lkid, void *valblk, unsigned int acmode,
                      unsigned int flags)
 {

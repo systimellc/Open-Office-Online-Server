@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  WiX v3 MSBuild project for the MSI, the one package of the product.
+  Builds WopiServerSetup.msi from Product.wxs (the package), Options.wxs
+  (its settings pages) and Languages.wxs (the language DLLs, made by
+  tools\mk_lang.py from the catalogs in lang\), pulling in the standard UI
+  and util extensions.
+
+  Product.wxs takes five values from the build, passed as candle -d defines
+  via DefineConstants:
+    WopiVersion      the product version (e.g. 0.50.670)
+    WopiProductCode  the ProductCode of this build
+    BinDir           where wopisvc.exe and lokworker.exe were built, and
+                     below it lang\<tag>\wopiui.dll (languages.vcxproj)
+    InstallerDir     the installer/ folder (systime.ico, banner/dialog bmp,
+                     license.rtf live here)
+    RepoRoot         the repository root (COPYING.LESSER lives here)
+  The version and the ProductCode are the numbers of the build, the ones
+  tools\Set-BuildVersion.ps1 stamps into src\common\version.h: this
+  project reads them from that file when it builds (the target
+  WopiBuildNumbers below says why from there, and why when it builds). Both can be given instead, as can BinDir, which defaults
+  to where the C projects of the solution put the programs for this
+  configuration (bin\x64\Release):
+    msbuild installer\wix\WopiServerSetupWix.wixproj /p:Configuration=Release
+            /p:WopiVersion=0.50.670 /p:WopiProductCode={GUID}
+
+  Requires the WiX v3 toolset (its MSBuild targets; in Visual Studio also the
+  "WiX v3 - Visual Studio 2022 Extension", without which the IDE cannot load
+  this project). The MSI is signed after the build and copied next to the
+  wrapper, which embeds it (the target at the end; README, "Building the
+  installer").
+
+  InitialTargets: EnsureWixToolsetInstalled runs before anything else and
+  says in plain words that the WiX build tools are missing, where MSBuild
+  alone would only report that there is no target "Build".
+-->
+<Project ToolsVersion="4.0" DefaultTargets="Build" InitialTargets="EnsureWixToolsetInstalled"
+         xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x64</Platform>
+    <ProductVersion>3.14</ProductVersion>
+    <!-- ProjectGuid: so WopiServer.sln can reference this project. Added for
+         the solution wiring; the value is arbitrary but must match the GUID
+         in the solution's Project(...) line for this project. -->
+    <ProjectGuid>{3E16A311-D0D3-46E3-BC73-656F189D7E89}</ProjectGuid>
+    <SchemaVersion>2.0</SchemaVersion>
+    <OutputName>WopiServerSetup</OutputName>
+    <OutputType>Package</OutputType>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <!-- OutputPath MUST be set: wix.targets takes an empty OutputPath for
+         "this Configuration/Platform does not exist in the project" and
+         stops ("The OutputPath property is not set for this project") - or,
+         where the build is told to skip such configurations, warns and
+         builds nothing. The first version of this project had none, so no
+         MSI ever came out of it (check_projects.py looks for it now). Relative
+         to this project: installer\wix\bin\Release\WopiServerSetup.msi.
+         The intermediate files get a directory of their own next to it. -->
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <IntermediateOutputPath>obj\$(Configuration)\</IntermediateOutputPath>
+    <BinDir Condition=" '$(BinDir)' == '' ">$(MSBuildThisFileDirectory)..\..\bin\$(Platform)\$(Configuration)</BinDir>
+    <!-- the file that carries the numbers of a build, and where in it
+         (the lines tools\Set-BuildVersion.ps1 writes and
+         tools\Test-BuildStamp.ps1 reads; test/check_projects.py applies
+         these two patterns to the file) -->
+    <WopiVersionHeader>$(MSBuildThisFileDirectory)..\..\src\common\version.h</WopiVersionHeader>
+    <WopiVersionPattern>(?m)^#define[ \t]+WOPI_VERSION_STR[ \t]+"([0-9]+\.[0-9]+\.[0-9]+)"</WopiVersionPattern>
+    <WopiProductCodePattern>(?m)^#define[ \t]+WOPI_PRODUCT_CODE[ \t]+"(\{[0-9A-F-]{36}\})"</WopiProductCodePattern>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Product.wxs" />
+    <Compile Include="Options.wxs" />
+    <Compile Include="Languages.wxs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <WixExtension Include="WixUIExtension">
+      <HintPath>$(WixExtDir)\WixUIExtension.dll</HintPath>
+      <Name>WixUIExtension</Name>
+    </WixExtension>
+    <WixExtension Include="WixUtilExtension">
+      <HintPath>$(WixExtDir)\WixUtilExtension.dll</HintPath>
+      <Name>WixUtilExtension</Name>
+    </WixExtension>
+  </ItemGroup>
+
+  <Import Project="$(WixTargetsPath)" Condition=" '$(WixTargetsPath)' != '' " />
+  <Import Project="$(MSBuildExtensionsPath32)\Microsoft\WiX\v3.x\Wix.targets"
+          Condition=" '$(WixTargetsPath)' == '' And Exists('$(MSBuildExtensionsPath32)\Microsoft\WiX\v3.x\Wix.targets') " />
+
+  <!-- After the import, so that it is added to what wix.targets put there:
+       MSBuildAllProjects is the list of files whose change makes every step
+       run again (it is among the inputs of the compile and the link target).
+       The file with the numbers of the build belongs on it - without it, a
+       tree that is stamped again after a build would keep the package of
+       the old numbers, "up to date". -->
+  <PropertyGroup>
+    <MSBuildAllProjects>$(MSBuildAllProjects);$(WopiVersionHeader)</MSBuildAllProjects>
+  </PropertyGroup>
+
+  <!--
+    The numbers of this build, read when it builds.
+
+    Which numbers. Windows Installer decides by ProductCode and version
+    whether a package replaces what is installed (src\common\version.h has
+    the rules). The first version of this project had a fixed version and a
+    fixed ProductCode of its own as defaults: every package Visual Studio
+    built from it was the same product in the same version - refused over
+    itself (error 1638), and refused as older over any stamped build. Now
+    the package is the build it packs: the version of the programs and the
+    ProductCode Set-BuildVersion.ps1 gave this build, both from version.h.
+    The same package built twice from one stamped tree is the same product
+    (refused over itself, 1638); a package of the next build replaces it,
+    by the UpgradeCode every package of the product has had.
+
+    Why in a target. Visual Studio evaluates a project when it loads it. A
+    property computed then would keep the numbers of that moment, while
+    Set-BuildVersion.ps1 is typically run with the solution open. A target
+    is executed with every build.
+
+    How. The text of each file, and a pattern with one group, as in the
+    two scripts named above. Text and pattern are passed to Regex.Match as
+    properties, not written into the call, so that MSBuild has no quotes or
+    parentheses of a pattern to read as its own.
+
+    Then the guard: tools\Test-BuildStamp.ps1 stops the build of a package
+    from a tree without numbers of its own (the developer values), unless
+    WOPI_DEV_PACKAGE is 1.
+  -->
+  <Target Name="WopiBuildNumbers" BeforeTargets="PrepareForBuild">
+    <PropertyGroup Condition=" '$(WopiVersion)' == '' And Exists('$(WopiVersionHeader)') ">
+      <WopiVersionHeaderText>$([System.IO.File]::ReadAllText('$(WopiVersionHeader)'))</WopiVersionHeaderText>
+      <WopiVersion>$([System.Text.RegularExpressions.Regex]::Match($(WopiVersionHeaderText), $(WopiVersionPattern)).Groups[1].Value)</WopiVersion>
+    </PropertyGroup>
+    <PropertyGroup Condition=" '$(WopiProductCode)' == '' And Exists('$(WopiVersionHeader)') ">
+      <WopiVersionHeaderText>$([System.IO.File]::ReadAllText('$(WopiVersionHeader)'))</WopiVersionHeaderText>
+      <WopiProductCode>$([System.Text.RegularExpressions.Regex]::Match($(WopiVersionHeaderText), $(WopiProductCodePattern)).Groups[1].Value)</WopiProductCode>
+    </PropertyGroup>
+    <Error Condition=" '$(WopiVersion)' == '' Or '$(WopiProductCode)' == '' "
+           Text="WopiServerSetupWix: the numbers of this build were not found - the version (WOPI_VERSION_STR) and the ProductCode (WOPI_PRODUCT_CODE) in src\common\version.h. Found: version '$(WopiVersion)', ProductCode '$(WopiProductCode)'. Give them as /p:WopiVersion=... /p:WopiProductCode={...} if the files are not there." />
+    <PropertyGroup>
+      <DefineConstants>WopiVersion=$(WopiVersion);WopiProductCode=$(WopiProductCode);BinDir=$(BinDir);InstallerDir=$(MSBuildThisFileDirectory)..;RepoRoot=$(MSBuildThisFileDirectory)..\..</DefineConstants>
+    </PropertyGroup>
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\Test-BuildStamp.ps1&quot;" />
+    <Message Importance="high" Text="WopiServerSetupWix: packaging version $(WopiVersion), ProductCode $(WopiProductCode)" />
+  </Target>
+
+  <!-- wix.targets sets WixTargetsImported; if neither import above found it,
+       the toolset is not installed (or not the v3 line this project is for) -->
+  <Target Name="EnsureWixToolsetInstalled" Condition=" '$(WixTargetsImported)' != 'true' ">
+    <Error Text="The WiX Toolset v3 build tools are not installed, so WopiServerSetup.msi cannot be built from Product.wxs. Install the WiX Toolset v3.14 build tools (https://github.com/wixtoolset/wix3/releases) - README, 'Building the installer'." />
+  </Target>
+
+  <!--
+    Put the freshly built MSI next to the wrapper's resource script
+    (installer\wrapper), where wopisetup.rc embeds it (RCDATA
+    "WopiServerSetup.msi"). Copying from this project's own $(TargetPath) means
+    nothing has to guess where the MSI landed - whatever OutDir the WiX toolset
+    uses, this is its output. Runs after Build, so $(TargetPath) exists; the
+    path is relative to this project, so it holds whether the build is from the
+    solution or standalone. The wrapper checks that the file is there and not
+    older than the programs (wopisetup.vcxproj, WopiCheckEmbeddedMsi); the
+    copy keeps the time the package was written, which is what that check
+    goes by.
+  -->
+  <Target Name="CopyMsiToWrapper" AfterTargets="Build">
+    <!-- sign the MSI first (same script and certificate as the programs:
+         SHA-256 + RFC 3161 timestamp), so the copy the wrapper embeds
+         is a signed package; the wrapper exe is signed in turn after its own
+         build. Sign-WopiFiles.ps1 skips an already-signed file and, without the
+         certificate on the machine, leaves it unsigned rather than failing. -->
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(TargetPath)&quot;" />
+    <Copy SourceFiles="$(TargetPath)"
+          DestinationFiles="$(MSBuildThisFileDirectory)..\wrapper\WopiServerSetup.msi" />
+  </Target>
+</Project>

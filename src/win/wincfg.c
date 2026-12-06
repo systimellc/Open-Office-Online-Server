@@ -41,6 +41,8 @@
  *   LibreOfficeProgramDir  REG_SZ     default: from LibreOffice's own
  *                                     HKLM\SOFTWARE\LibreOffice\UNO\InstallPath
  *   DataDir                REG_SZ     default: %ProgramData%\Systime\Open Office Online Server
+ *   LogDirectory           REG_SZ     where the logs are kept; empty = DataDir\logs
+ *   LogRetentionDays       REG_DWORD  30   days of rotated logs kept; 0 = keep forever
  *   AllowHttp              REG_DWORD  0   (tests only)
  *   AllowLoopbackHosts     REG_DWORD  0   (tests only)
  *
@@ -59,6 +61,14 @@ const DESCRIPTOR_W(rv_viewer_http, L"OnlineViewersAllowHttp");
 const DESCRIPTOR_W(rv_port, L"Port");
 const DESCRIPTOR_W(rv_max_file_mb, L"MaxFileSizeMB");
 const DESCRIPTOR_W(rv_conv_timeout, L"ConversionTimeoutSec");
+/* developer debug switch (1..5); not written by the installer, so it is
+ * present only when a developer sets it by hand (config_finish defaults an
+ * absent or out-of-range value to 3) */
+const DESCRIPTOR_W(rv_logging_level, L"LoggingLevel");
+/* how many days of rotated logs to keep (0 = keep forever); and where the
+ * logs are kept (empty = <DataDir>\logs). Both are written by the installer. */
+const DESCRIPTOR_W(rv_log_keep_days, L"LogRetentionDays");
+const DESCRIPTOR_W(rv_log_dir, L"LogDirectory");
 const DESCRIPTOR_W(rv_threads, L"Threads");
 const DESCRIPTOR_W(rv_max_sessions, L"MaxSessions");
 const DESCRIPTOR_W(rv_idle_min, L"SessionIdleMinutes");
@@ -85,16 +95,42 @@ const DESCRIPTOR_W(rv_fonts_dir, L"FontsDir");
 const DESCRIPTOR_W(rv_font_aliases, L"FontAliases");
 const DESCRIPTOR_W(rv_cluster_dir, L"ClusterLockDir");
 const DESCRIPTOR_W(rv_broadcast, L"EnableBroadcast");
+/* announce the OneNote app in discovery (discovery.c, onenote_app); 0 unless
+ * the installer is told otherwise (install --onenote=1, setup.c) */
+const DESCRIPTOR_W(rv_onenote, L"EnableOneNote");
 const DESCRIPTOR_W(rv_reading, L"ReadingViewDocuments");
 const DESCRIPTOR_W(rv_lo_book_dir, L"WorkbookLibreOfficeProgramDir");
 
 /*
- * The value is read into a class D buffer of the size the registry
- * reports (RRF_RT_REG_SZ guarantees the terminating NUL), so the API can
- * never write past it. name NULL: the default value of the key.
- */
+* Function: reg_get_str
+*
+* Description: The value is read into a class D buffer of the size the registry
+*              reports (RRF_RT_REG_SZ guarantees the terminating NUL), so the
+*              API can never write past it. name NULL: the default value of the
+*              key.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       k          HKEY              -               IN
+*       name       dsc$descriptor *  const           IN
+*       out        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name or out
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int reg_get_str(HKEY k, const struct dsc$descriptor *name, struct dsc$descriptor *out)
 {
+    DSC_IN_OPT(name);
+    DSC_IN(out);
     $DESCRIPTOR_D(w);
     DWORD sz = 0;
     int ok = 0;
@@ -104,28 +140,100 @@ int reg_get_str(HKEY k, const struct dsc$descriptor *name, struct dsc$descriptor
     if (!$VMS_STATUS_SUCCESS(dsc_get_w(&w, sz / sizeof(wchar_t)))) return 0;
     sz = w.dsc$w_length;
     if (RegGetValueW(k, NULL, wn, RRF_RT_REG_SZ, NULL, WBUF(&w), &sz) == ERROR_SUCCESS)
-        ok = $VMS_STATUS_SUCCESS(dsc_from_w(out, W(&w), -1));
+        ok = $VMS_STATUS_SUCCESS(dsc_from_wd(out, &w, -1));
     str$free1_dx(&w);
     return ok;
 }
 
+/*
+* Function: reg_dw
+*
+* Description: The DWORD value name of the registry key k into *out; *out is
+*              left as it is when the value is missing or of another type.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       k          HKEY              -               IN
+*       name       dsc$descriptor *  const           IN
+*       out        unsigned *        -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void reg_dw(HKEY k, const struct dsc$descriptor *name, unsigned *out)
 {
+    DSC_IN(name);
     DWORD v, sz = sizeof v;
     if (RegGetValueW(k, NULL, W(name), RRF_RT_REG_DWORD, NULL, &v, &sz) == ERROR_SUCCESS) *out = v;
 }
 
+/*
+* Function: reg_flag
+*
+* Description: The DWORD value name of the registry key k as a flag (not 0: 1)
+*              into *out; *out is left as it is when the value is missing.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       k          HKEY              -               IN
+*       name       dsc$descriptor *  const           IN
+*       out        int *             -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void reg_flag(HKEY k, const struct dsc$descriptor *name, int *out)
 {
+    DSC_IN(name);
     unsigned v = (unsigned) *out;
     reg_dw(k, name, &v);
     *out = v != 0;
 }
 
-/* a trailing backslash would escape the closing quote of the worker's
- * command line ("C:\dir\" is read as C:\dir"), so it is removed */
-static void strip_slash(struct dsc$descriptor *d)
+/*
+* Function: strip_slash
+*
+* Description: a trailing backslash would escape the closing quote of the
+*              worker's command line ("C:\dir\" is read as C:\dir"), so it is
+*              removed
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       d          dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if d is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+void strip_slash(struct dsc$descriptor *d)
 {
+    DSC_IN(d);
     int n = d->dsc$w_length;
     while (n > 0 && (d->dsc$a_pointer[n - 1] == '\\' || d->dsc$a_pointer[n - 1] == '/')) n--;
     /* STR$LEFT copies before it stores, so source and destination may be
@@ -133,8 +241,32 @@ static void strip_slash(struct dsc$descriptor *d)
     if (n != d->dsc$w_length) str$left(d, d, &n);
 }
 
+/*
+* Function: win_load_config
+*
+* Description: registry configuration -> config (raw values); 0 + err on
+*              failure
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          -               IN/OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int win_load_config(config *c, struct dsc$descriptor *err)
 {
+    DSC_IN(err);
     static const $DESCRIPTOR(m_key, "configuration key HKLM\\SOFTWARE\\Systime\\Open Office Online Server missing");
     static const DESCRIPTOR_W(w_lo_key, L"SOFTWARE\\LibreOffice\\UNO\\InstallPath");
     static const $DESCRIPTOR(k_data, "\\Systime\\Open Office Online Server");
@@ -153,6 +285,8 @@ int win_load_config(config *c, struct dsc$descriptor *err)
     reg_dw(k, &rv_port, &c->port);
     reg_dw(k, &rv_max_file_mb, &c->max_file_mb);
     reg_dw(k, &rv_conv_timeout, &c->conv_timeout_s);
+    reg_dw(k, &rv_logging_level, &c->logging_level);   /* 0 if absent; config_finish defaults it */
+    reg_dw(k, &rv_log_keep_days, &c->log_keep_days);   /* absent keeps the config_init default (30) */
     reg_dw(k, &rv_threads, &c->threads);
     reg_dw(k, &rv_max_sessions, &c->max_sessions);
     reg_dw(k, &rv_idle_min, &c->session_idle_min);
@@ -166,10 +300,12 @@ int win_load_config(config *c, struct dsc$descriptor *err)
     reg_flag(k, &rv_editing, &c->editing);
     reg_dw(k, &rv_edit_timeout, &c->edit_timeout_s);
     reg_flag(k, &rv_broadcast, &c->broadcast);
+    reg_flag(k, &rv_onenote, &c->onenote);
     reg_dw(k, &rv_reading, &c->reading_docs);
     reg_get_str(k, &rv_lo_dir, &c->lo_program_dir);
     reg_get_str(k, &rv_lo_book_dir, &c->lo_book_dir);
     reg_get_str(k, &rv_data_dir, &c->data_dir);
+    reg_get_str(k, &rv_log_dir, &c->log_dir);   /* empty: win_log_open uses <data_dir>\logs */
     reg_get_str(k, &rv_fonts_dir, &c->fonts_dir);
     reg_get_str(k, &rv_font_aliases, &c->font_aliases);
     reg_get_str(k, &rv_cluster_dir, &c->cluster_dir);
@@ -194,6 +330,7 @@ int win_load_config(config *c, struct dsc$descriptor *err)
         CoTaskMemFree(pd);
     }
     strip_slash(&c->data_dir);
+    strip_slash(&c->log_dir);
 
     {
         /* the worker sits next to the service executable. The path is read
@@ -203,8 +340,10 @@ int win_load_config(config *c, struct dsc$descriptor *err)
         DWORD n = 0;
         if ($VMS_STATUS_SUCCESS(dsc_get_w(&path, 32767))) n = GetModuleFileNameW(NULL, WBUF(&path), WCHARS(&path));
         if (n > 0 && n < WCHARS(&path)) {
-            while (n > 0 && W(&path)[n - 1] != L'\\') n--;
-            if ($VMS_STATUS_SUCCESS(dsc_from_w(&c->worker_path, W(&path), (int) n)))
+            /* by index, so through WBUF: n is below WCHARS(&path) (tested
+             * above), which bounds every read */
+            while (n > 0 && WBUF(&path)[n - 1] != L'\\') n--;
+            if ($VMS_STATUS_SUCCESS(dsc_from_wd(&c->worker_path, &path, (int) n)))
                 str$append(&c->worker_path, &k_worker);
         }
         str$free1_dx(&path);

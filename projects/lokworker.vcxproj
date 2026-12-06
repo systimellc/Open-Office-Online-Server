@@ -56,6 +56,11 @@
     <ClCompile Include="..\src\common\buf.c" />
     <ClCompile Include="..\src\common\text.c" />
     <ClCompile Include="..\src\common\wframe.c" />
+    <ClCompile Include="..\src\one\onestore.c" />
+    <ClCompile Include="..\src\one\onepkg.c" />
+    <ClCompile Include="..\src\one\onemodel.c" />
+    <ClCompile Include="..\src\one\onerev.c" />
+    <ClCompile Include="..\src\one\onehtml.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\worker\lok_abi.h" />
@@ -64,6 +69,11 @@
     <ClInclude Include="..\src\common\wframe.h" />
     <ClInclude Include="..\src\common\buf.h" />
     <ClInclude Include="..\src\common\text.h" />
+    <ClInclude Include="..\src\one\onestore.h" />
+    <ClInclude Include="..\src\one\onepkg.h" />
+    <ClInclude Include="..\src\one\onemodel.h" />
+    <ClInclude Include="..\src\one\onerev.h" />
+    <ClInclude Include="..\src\one\onehtml.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="..\src\worker\lokworker.rc" />

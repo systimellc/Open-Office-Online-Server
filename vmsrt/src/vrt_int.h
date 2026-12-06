@@ -49,6 +49,7 @@
 #include "starlet.h"
 #include "lib$routines.h"
 #include "str$routines.h"
+#include "ots$routines.h"
 #include "vrt$routines.h"
 #include "vrt_plat.h"
 
@@ -102,6 +103,9 @@ void        *vrt$$zalloc(unsigned int zone, size_t n);     /* zeroed  */
 unsigned int vrt$$zstatus(void);    /* status of this thread's last vrt$$zalloc */
 void         vrt$$zfree(unsigned int zone, void *p, size_t n);
 unsigned int vrt$$zcheck(unsigned int zone, const void *p);   /* tags   */
+/* tags, and the block's size is n bytes (LIB$_BADBLOSIZ otherwise): the
+ * length of a class D string checked against the block it describes */
+unsigned int vrt$$zcheck_len(unsigned int zone, const void *p, uint64_t n);
 
 /* ---- ASTs and event flags (ast.c) -------------------------------------- */
 /* AST control block: allocated (and charged against ASTLM) when a service

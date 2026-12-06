@@ -77,17 +77,37 @@ uint64_t plat_ticks(void);           /* .NET ticks: 100 ns since 0001-01-01
  * (system start); only differences mean anything.
  */
 uint64_t plat_mono_ms(void);
-/* cryptographically secure random bytes; 0 if the system cannot supply
- * them - callers then refuse the operation instead of using weaker ones */
-int plat_random(void *p, size_t n);
+/* Cryptographically secure random bytes: fills the block that out
+ * describes (a view of the caller's memory - dsc_view(&v, key, sizeof key)),
+ * all of it. 0 if the system cannot supply them - callers then refuse the
+ * operation instead of using weaker ones. */
+int plat_random(struct dsc$descriptor *out);
 /* HMAC-SHA-256 (RFC 2104) of data under key: 32 bytes into out. 0 if the
  * system's cryptography refuses - callers then do without what they
  * wanted the value for. Used to give a document's host lock an id that
  * only this server can compute (app.c, lock_id). */
-int plat_hmac_sha256(const void *key, size_t klen, const void *data, size_t n, unsigned char out[32]);
+int plat_hmac_sha256(const struct dsc$descriptor *key, const struct dsc$descriptor *data, unsigned char out[32]);
 
-enum { LOG_INFO, LOG_WARN, LOG_ERROR };
+/*
+ * Log levels, in the order the code has always used them (INFO=0, WARN=1,
+ * ERROR=2), with two more added for debugging. They are NOT the 1..5
+ * LoggingLevel; each maps to the lowest LoggingLevel at which it is written
+ * (ERROR at 1, WARN at 2, INFO at 3, DEBUG at 4, TRACE at 5), so raising the
+ * level only ever adds lines. DEBUG and TRACE are for the developer switch and
+ * go to the log file only - never to the Windows Event Log, which must not be
+ * flooded. plat_log filters by the level set with plat_log_set_level.
+ */
+enum { LOG_INFO, LOG_WARN, LOG_ERROR, LOG_DEBUG, LOG_TRACE };
 void plat_log(int level, const struct dsc$descriptor *msg);
+/* Set the active LoggingLevel (1..5): plat_log writes a line only if its
+ * level is enabled at this setting. config_finish calls it once the
+ * configuration is read; until then the default (3, INFO) applies. */
+void plat_log_set_level(int logging_level);
+/* Set how many days of rotated log files are kept (0 = keep forever). On
+ * Windows this arms the daily cleanup that deletes older dated archives; the
+ * Linux test build logs to stderr and keeps no files, so it is a no-op there.
+ * config_finish calls it once the configuration is read. */
+void plat_log_set_keep_days(int days);
 
 /* 1 from the moment the service has been told to stop. Waits of the
  * platform layer end then (a conversion is given up, a download broken
@@ -104,10 +124,61 @@ int plat_stopping(void);
  * with SandboxRestrictedSids off, every worker. */
 int     plat_mkdir_job(const config *c, struct dsc$descriptor *path);
 int     plat_mkdir(const struct dsc$descriptor *path);
-int     plat_write_file(const struct dsc$descriptor *path, const void *p, size_t n);
+/* A new file with data as its whole content; never writes into a file that
+ * exists. data is a 64-bit descriptor: a file can be longer than a string. */
+int     plat_write_file(const struct dsc$descriptor *path, const struct dsc64$descriptor *data);
+/*
+* Function: plat_write_text
+*
+* Description: A string as a file's whole content - the form most callers have.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       path       dsc$descriptor *  const           IN
+*       text       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path or text
+*               are not a valid descriptor.
+*               Through plat_write_file: writes files, pipes or devices; opens
+*               or creates files.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static inline int plat_write_text(const struct dsc$descriptor *path, const struct dsc$descriptor *text)
+{
+    DSC_IN(path);
+    DSC_IN(text);
+    struct dsc64$descriptor data;
+    dsc64_of(&data, text);
+    return plat_write_file(path, &data);
+}
 int64_t plat_file_size(const struct dsc$descriptor *path);   /* -1: missing */
-int     plat_read_head(const struct dsc$descriptor *path, unsigned char *p, size_t n);
+/* The first bytes of a file into the block head describes (a view of the
+ * caller's memory), as many as head is long - all of them or failure (0):
+ * the callers compare them with a file type's signature, and a shorter
+ * file has none. */
+int     plat_read_head(const struct dsc$descriptor *path, struct dsc$descriptor *head);
 void    plat_remove_tree(const struct dsc$descriptor *path);
+/* The whole plain file path, appended to into: a piece at a time, and at
+ * most max bytes - a longer file is a failure, not a file cut short. 1, or
+ * 0 (into then holds what was read; the caller discards it). For files a
+ * worker wrote in a job directory (the OneNote view, app.c), whose size is
+ * the worker's to choose. */
+int     plat_read_file(const struct dsc$descriptor *path, buf *into, uint64_t max);
+/* The texts of the language tag (de-DE), from its language DLL
+ * (lang\<tag>\wopiui.dll next to the program): strings 0 to count - 1 of
+ * its string table, appended to into as records of uitext.c - a 16-bit
+ * number, a 16-bit length (little-endian) and the UTF-8 bytes. The DLL is
+ * read as data; nothing of it runs. 1, or 0 if there is no such DLL or it
+ * cannot be read (the language is then not offered). */
+int     plat_ui_load(const struct dsc$descriptor *tag, unsigned int count, buf *into);
 /*
  * The font files of directory `from`, for a worker: every plain file in
  * it (no directory, no link) that begins like a font file
@@ -169,12 +240,32 @@ typedef struct http_get {
     uint64_t     body_len;
     struct dsc$descriptor err;  /* class D, reason when the call failed    */
 } http_get;
-/* Every caller starts with this and then sets only the fields it uses. The
- * structure grows - the write path was added for editing - and a caller that
- * assigns its fields one by one leaves every later addition undefined without
- * a compiler warning: that is how fetch_url() came to pass stack garbage as
- * method, req_file and got_hdr to the HTTP client. Zeroed, a field a caller
- * does not know about means "not used". */
+/*
+* Function: http_get_init
+*
+* Description: Every caller starts with this and then sets only the fields it
+*              uses. The structure grows - the write path was added for editing
+*              - and a caller that assigns its fields one by one leaves every
+*              later addition undefined without a compiler warning: that is how
+*              fetch_url() came to pass stack garbage as method, req_file and
+*              got_hdr to the HTTP client. Zeroed, a field a caller does not
+*              know about means "not used".
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       g          http_get *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static inline void http_get_init(http_get *g)
 {
     mem_fill(g, 0, sizeof *g);
@@ -194,12 +285,13 @@ int plat_unc_read(const config *c, const struct dsc$descriptor *unc, uint64_t ma
                   const struct dsc$descriptor *dst, struct dsc$descriptor *err);
 
 /* ---- proof keys ------------------------------------------------------- */
-/* PKCS#1 v1.5 / SHA-256 signature with the current (old = 0) or previous
- * (old = 1) proof key */
-int plat_proof_sign(int old, const unsigned char *data, size_t n,
-                    unsigned char *sig, size_t cap, size_t *len);
-/* public key as big-endian modulus and exponent */
-int plat_proof_public(int old, buf *modulus, buf *exponent);
+/* PKCS#1 v1.5 / SHA-256 signature of data with the current (old = 0) or
+ * previous (old = 1) proof key, into sig: a class D string of the
+ * signature's bytes (replaced; emptied on failure) */
+int plat_proof_sign(int old, const struct dsc64$descriptor *data, struct dsc$descriptor *sig);
+/* public key as big-endian modulus and exponent; like sig above, each is
+ * a class D string of bytes (a 4096-bit modulus is 512 of them) */
+int plat_proof_public(int old, struct dsc$descriptor *modulus, struct dsc$descriptor *exponent);
 
 /* ---- LibreOffice worker ------------------------------------------------ */
 enum { CONV_OK = 0, CONV_TIMEOUT, CONV_FAILED, CONV_NOSTART };
@@ -230,8 +322,10 @@ typedef struct edit_worker edit_worker;
  * it. */
 edit_worker *plat_edit_start(const config *c, const struct dsc$descriptor *lodir, const struct dsc$descriptor *profile,
                              const struct dsc$descriptor *in, struct dsc$descriptor *err);
-/* send one frame (a type byte and its payload); 1 on success */
-int plat_edit_send(edit_worker *w, unsigned char type, const void *payload, size_t n, struct dsc$descriptor *err);
+/* send one frame (a type byte and its payload - a 64-bit descriptor, as a
+ * buf holds it: &b.d); 1 on success */
+int plat_edit_send(edit_worker *w, unsigned char type, const struct dsc64$descriptor *payload,
+                   struct dsc$descriptor *err);
 /* receive one frame: the type byte into *type, the payload appended to
  * body (emptied first). 1 on success, 0 on worker exit, error, or when the
  * whole frame has not arrived within timeout_ms (err says which). max caps

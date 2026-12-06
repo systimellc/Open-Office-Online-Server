@@ -144,10 +144,34 @@ static const $DESCRIPTOR(xcu_end, "</oor:items>\n");
  * and that escaped for XML; and if the table cannot be built or made to
  * fit, the profile is written without it.
  */
-/* the lines of the table in out (class D), empty if there is none; 0 if
- * it could not be built */
+/*
+* Function: alias_items
+*
+* Description: the lines of the table in out (class D), empty if there is none;
+*              0 if it could not be built
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       aliases    dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out or
+*               aliases are not a valid descriptor.
+*               Can give the memory of out back (it is empty then).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int alias_items(struct dsc$descriptor *out, const struct dsc$descriptor *aliases)
 {
+    DSC_IN(out);
+    DSC_IN(aliases);
     static const $DESCRIPTOR(x_on, "<item oor:path=\"/org.openoffice.Office.Common/Font/Substitution\">"
                                    "<prop oor:name=\"Replacement\" oor:op=\"fuse\"><value>true</value></prop></item>\n");
     static const $DESCRIPTOR(x_node, "<item oor:path=\"/org.openoffice.Office.Common/Font/Substitution/FontPairs\">"
@@ -173,8 +197,38 @@ static int alias_items(struct dsc$descriptor *out, const struct dsc$descriptor *
     return ok;
 }
 
+/*
+* Function: lo_profile_write
+*
+* Description: creates <profile>/user/registrymodifications.xcu with the
+*              hardened settings; profile is created if needed. aliases: the
+*              text of FontAliases ("From=To; From2=To2", may be empty) - its
+*              pairs, as font_pair_next() gives them (font.h), become
+*              LibreOffice's font replacement table (lo_profile.c says how).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       profile    dsc$descriptor *  const           IN
+*       aliases    dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if profile or
+*               aliases are not a valid descriptor.
+*               Through plat_mkdir: creates, moves or deletes files and
+*               directories.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int lo_profile_write(const struct dsc$descriptor *profile, const struct dsc$descriptor *aliases)
 {
+    DSC_IN(profile);
+    DSC_IN(aliases);
     static const $DESCRIPTOR(k_sep, PLAT_SEP);
     static const $DESCRIPTOR(k_user, "user");
     static const $DESCRIPTOR(k_xcu, "registrymodifications.xcu");
@@ -192,7 +246,7 @@ int lo_profile_write(const struct dsc$descriptor *profile, const struct dsc$desc
          $VMS_STATUS_SUCCESS(str$copy_dx(&p, profile)) && plat_mkdir(&p) &&
          $VMS_STATUS_SUCCESS(str$concat(&p, &p, &k_sep, &k_user, DSC_END)) && plat_mkdir(&p) &&
          $VMS_STATUS_SUCCESS(str$concat(&p, &p, &k_sep, &k_xcu, DSC_END)) &&
-         plat_write_file(&p, text.dsc$a_pointer, text.dsc$w_length);
+         plat_write_text(&p, &text);
     str$free1_dx(&p);
     str$free1_dx(&table);
     str$free1_dx(&text);

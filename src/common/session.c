@@ -34,11 +34,59 @@ static uint64_t       g_idle_ms;
 static int            g_started;
 static sess_free_fn   g_free_hook;
 
+/*
+* Function: sess_set_free_hook
+*
+* Description: Sets the function free_session calls for every session it frees,
+*              before anything else (app.c: release the host lock, stop the
+*              worker, leave the show).
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       fn         sess_free_fn  -               IN
+*
+* Side effects: Changes g_free_hook.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void sess_set_free_hook(sess_free_fn fn)
 {
     g_free_hook = fn;
 }
 
+/*
+* Function: free_session
+*
+* Description: Ends the session s: the hook first (an edit session releases its
+*              host lock and stops its worker, a reading view its view), then
+*              the access token is overwritten, the job directory removed,
+*              every string, the locks and the record itself given back, and
+*              the id cleared.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       s          session *  -               IN/OUT
+*
+* Side effects: Can give the memory of s back (it is empty then).
+*               Through plat_remove_tree: changes w_nul; creates, moves or
+*               deletes files and directories.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void free_session(session *s)
 {
     /* an edit session first releases its host lock and stops its worker
@@ -47,7 +95,7 @@ static void free_session(session *s)
     if ((s->editing || s->reading || s->broadcast) && g_free_hook) g_free_hook(s);
     /* the token is a bearer credential for the user's document: it is
      * overwritten before STR$FREE1_DX hands the memory back */
-    if (s->token.dsc$a_pointer) mem_fill(s->token.dsc$a_pointer, 0, s->token.dsc$w_length);
+    dsc_wipe(&s->token);
     if (s->jobdir.dsc$w_length) plat_remove_tree(&s->jobdir);
     str$free1_dx(&s->src);
     str$free1_dx(&s->token);
@@ -69,6 +117,32 @@ static void free_session(session *s)
     zfree(g_zone, s);
 }
 
+/*
+* Function: sess_start
+*
+* Description: The table is one block for the life of the service, sized by
+*              MaxSessions: a session is looked up by scanning it, which at a
+*              few hundred slots is cheaper than any index and has no state to
+*              corrupt. Anonymous (Online Viewer) sessions get a share of it,
+*              at least one.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       c          config *      const           IN
+*       zone       unsigned int  -               IN
+*
+* Side effects: Changes g_anon_max, g_evicted, g_idle_ms, g_slot, g_started and
+*               g_zone.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int sess_start(const config *c, unsigned int zone)
 {
     size_t bytes;
@@ -86,6 +160,29 @@ int sess_start(const config *c, unsigned int zone)
     return 1;
 }
 
+/*
+* Function: sess_stop
+*
+* Description: at shutdown: every session is freed through free_session, so
+*              host locks are released and job directories removed, not just
+*              memory returned
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_slot and g_started.
+*               Through free_session: changes w_nul; creates, moves or deletes
+*               files and directories.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void sess_stop(void)
 {
     unsigned i;
@@ -103,15 +200,60 @@ void sess_stop(void)
     g_started = 0;
 }
 
-/* wall: the system time, for the host's expiry; mono: for durations */
+/*
+* Function: expired
+*
+* Description: 1 if the session s has expired: the host's expiry of the access
+*              token has passed (wall, the system time), or it has been idle
+*              for longer than the idle limit, or it is anonymous and was not
+*              used within ANON_FIRST_USE_MS of its creation (mono, a monotonic
+*              clock); else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       s          session *  const           IN
+*       wall       uint64_t   -               IN
+*       mono       uint64_t   -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int expired(const session *s, uint64_t wall, uint64_t mono)
 {
     if (wall >= s->expires_ms || mono - s->last >= g_idle_ms) return 1;
     return s->anon && !s->used && mono - s->created >= ANON_FIRST_USE_MS;
 }
 
-/* Expired sessions leave the table at once; one still in use by a request
- * is freed by the sess_put() of that request. */
+/*
+* Function: sess_sweep
+*
+* Description: Expired sessions leave the table at once; one still in use by a
+*              request is freed by the sess_put() of that request.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_slot.
+*               Through free_session: changes w_nul; creates, moves or deletes
+*               files and directories.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void sess_sweep(void)
 {
     session *gone[64];
@@ -132,11 +274,29 @@ void sess_sweep(void)
 }
 
 /*
- * The Online Viewer session to replace, or NULL: one that no request is
- * using, and of those first the oldest whose document was never asked for
- * (what a flood leaves behind), else the one unused for longest. Called
- * with g_mtx held; *slot receives its index.
- */
+* Function: anon_victim
+*
+* Description: The Online Viewer session to replace, or NULL: one that no
+*              request is using, and of those first the oldest whose document
+*              was never asked for (what a flood leaves behind), else the one
+*              unused for longest. Called with g_mtx held; *slot receives its
+*              index.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       slot       unsigned *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static session *anon_victim(unsigned *slot)
 {
     session *never = NULL, *lru = NULL;
@@ -151,17 +311,44 @@ static session *anon_victim(unsigned *slot)
     return never ? never : lru;
 }
 
+/*
+* Function: sess_new
+*
+* Description: a new session with one reference; anon: an Online Viewer session
+*              (see above). NULL when the table is full and nothing may be
+*              replaced, or without randomness.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       anon       int       -               IN
+*
+* Side effects: Changes g_evicted and g_slot.
+*               Through free_session, sess_sweep: changes w_nul; creates, moves
+*               or deletes files and directories.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 session *sess_new(int anon)
 {
     unsigned char rnd[32];
+    struct dsc$descriptor rnd_d;     /* the block above, as it is passed on */
     session *s, *gone = NULL;
     $DESCRIPTOR_D(id);
     unsigned k, free_slot, nanon = 0;
     uint64_t now = plat_now_ms(), mono = plat_mono_ms();
 
     sess_sweep();
-    if (!plat_random(rnd, sizeof rnd)) return NULL;
-    if (!$VMS_STATUS_SUCCESS(b64_append(&id, rnd, sizeof rnd, 1)) || id.dsc$w_length != SID_LEN) {
+    mem_fill(rnd, 0, sizeof rnd);   /* (as in wopi_corr_new) */
+    dsc_view(&rnd_d, rnd, sizeof rnd);
+    if (!plat_random(&rnd_d)) return NULL;
+    if (!$VMS_STATUS_SUCCESS(b64_append(&id, &rnd_d, 1)) || id.dsc$w_length != SID_LEN) {
         str$free1_dx(&id);
         return NULL;
     }
@@ -169,7 +356,9 @@ session *sess_new(int anon)
     s = (session *) zalloc(g_zone, sizeof *s);
     if (!s) { str$free1_dx(&id); return NULL; }
     mem_fill(s, 0, sizeof *s);
-    mem_move(s->id, id.dsc$a_pointer, SID_LEN);
+    /* the id is SID_LEN characters - checked above - and the slot keeps it
+     * as a fixed field, compared in sess_get without an allocation */
+    dsc_copy_out(s->id, SID_LEN, &id);
     str$free1_dx(&id);
     s->refs = 1;
     s->created = s->last = mono;
@@ -220,8 +409,33 @@ session *sess_new(int anon)
     return s;
 }
 
+/*
+* Function: sid_chars
+*
+* Description: An id is SID_LEN characters of the URL-safe base64 alphabet and
+*              nothing else. Checked before the table is locked and compared:
+*              what is not an id by its form costs no lock, and a path segment
+*              with other bytes never reaches the comparison or a log line.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       id         dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if id is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int sid_chars(const struct dsc$descriptor *id)
 {
+    DSC_IN(id);
     size_t i;
     if (id->dsc$w_length != SID_LEN) return 0;
     for (i = 0; i < SID_LEN; i++) {
@@ -233,8 +447,31 @@ static int sid_chars(const struct dsc$descriptor *id)
     return 1;
 }
 
+/*
+* Function: sess_get
+*
+* Description: the session for an id, with a reference added; NULL if
+*              unknown/expired
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       id         dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if id is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 session *sess_get(const struct dsc$descriptor *id)
 {
+    DSC_IN(id);
     session *hit = NULL;
     unsigned k;
     uint64_t wall = plat_now_ms(), mono = plat_mono_ms();
@@ -244,7 +481,10 @@ session *sess_get(const struct dsc$descriptor *id)
      * time taken tells nothing about how close a guess came */
     for (k = 0; k < g_max; k++) {
         session *s = g_slot[k];
-        if (s && mem_eq_ct(s->id, id->dsc$a_pointer, SID_LEN) && !hit) hit = s;
+        struct dsc$descriptor have;
+        if (!s) continue;
+        dsc_view(&have, s->id, SID_LEN);
+        if (dsc_eq_ct(&have, id) && !hit) hit = s;
     }
     if (hit && expired(hit, wall, mono)) hit = NULL;
     if (hit) {
@@ -258,6 +498,31 @@ session *sess_get(const struct dsc$descriptor *id)
     return hit;
 }
 
+/*
+* Function: sess_put
+*
+* Description: Gives back the reference sess_get took. A session that was ended
+*              while a request still used it (dead) is freed by the last
+*              request to let go - outside the lock, because freeing releases a
+*              host lock and stops a worker, which must not hold up every other
+*              request.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       s          session *  -               IN/OUT
+*
+* Side effects: Through free_session: changes w_nul; creates, moves or deletes
+*               files and directories.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void sess_put(session *s)
 {
     int last;
@@ -269,6 +534,27 @@ void sess_put(session *s)
     if (last) free_session(s);
 }
 
+/*
+* Function: sess_take_evicted
+*
+* Description: how many sessions had to make room since the last call, read and
+*              reset in one step so no eviction is counted twice or lost
+*              (app_tick logs it)
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_evicted.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 unsigned sess_take_evicted(void)
 {
     unsigned n;
@@ -279,6 +565,26 @@ unsigned sess_take_evicted(void)
     return n;
 }
 
+/*
+* Function: sess_count
+*
+* Description: counted under the lock, for the tests - not for decisions: the
+*              number is out of date as soon as the lock is released
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int sess_count(void)
 {
     unsigned k;

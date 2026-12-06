@@ -1,0 +1,139 @@
+/*
+ * Copyright (C) Bruli, 2026
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, see
+ * <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+
+/*
+ * fuzz_onepkg.c - OneNote sections in the server packaging (src/one/onepkg.c)
+ * and the page tree built from them (onemodel.c)
+ *
+ * A section kept by SharePoint is read as SharePoint hands it out, and it is
+ * the host's file: input like any other. The reader of the packaging takes
+ * it apart by lengths, counts and identities that are all in the file, so
+ * every one of them is a way to read past the end, loop, or allocate without
+ * bound - which the sanitizers and the zone checks see.
+ *
+ * The input is what follows the packaging's 68-byte header. The target puts
+ * the header in front - a section's guidFileType and the packaging's
+ * guidFileFormat - so that no input is refused at its first bytes and each
+ * one reaches the stream objects. The seed (corpus/onepkg) is one_pack.py's
+ * own sample, its header cut off.
+ *
+ * What must hold, from onepkg.h and onemodel.h:
+ *
+ *   one_pkg_read   an object space is begun before its first object; a
+ *                  property set and a BLOB lie inside the image; no object
+ *                  has more references than the image has bytes, and none
+ *                  of them is null (nulls are left out); a refusal has a
+ *                  reason
+ *   one_doc_open   opens what one_pkg_read read (with no limit on the zone,
+ *                  only a refusal of the reader stops it); the page tree is
+ *                  finite, and a picture is a view of the image
+ *
+ * and the zone, deleted after each input, takes everything with it while the
+ * other zones keep what they had (FZ_END).
+ */
+#include "fuzz.h"
+#include "onepkg.h"
+#include "onemodel.h"
+
+/* what the sink saw, for the statements about it */
+typedef struct { size_t n; unsigned long spaces, objects; } seen_t;
+
+static int t_space(void *user, const one_xguid *osid)
+{
+    (void) osid;
+    ((seen_t *) user)->spaces++;
+    return 1;
+}
+
+static int t_object(void *user, const one_pkg_object *o)
+{
+    static const uint8_t zero[16];
+    seen_t *s = (seen_t *) user;
+    size_t i;
+    FZ_REQUIRE(s->spaces > 0, "an object space is begun before its first object");
+    FZ_REQUIRE(o->pset.stp <= s->n && o->pset.cb <= s->n - o->pset.stp, "a property set lies inside the image");
+    FZ_REQUIRE(o->blob.stp <= s->n && o->blob.cb <= s->n - o->blob.stp, "a BLOB lies inside the image");
+    FZ_REQUIRE(o->nrefs <= s->n, "no object has more references than the image has bytes");
+    for (i = 0; i < o->nrefs; i++)
+        FZ_REQUIRE(o->refs[i].n || memcmp(o->refs[i].guid, zero, 16), "null references are left out");
+    s->objects++;
+    return 1;
+}
+
+static size_t walk(const one_node *n, const uint8_t *img, size_t len, int depth)
+{
+    const one_node *c;
+    size_t k = 1;
+    FZ_REQUIRE(depth < 100, "the page tree is finite (build_node stops at 64)");
+    if (n->image.dsc64$q_length) {
+        const uint8_t *p = (const uint8_t *) n->image.dsc64$pq_pointer;
+        FZ_REQUIRE(p >= img && p <= img + len && n->image.dsc64$q_length <= (uint64_t) (img + len - p),
+                   "a picture is a view of the image");
+    }
+    for (c = n->first_child; c; c = c->next) k += walk(c, img, len, depth + 1);
+    return k;
+}
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
+{
+    /* guidFileType of a section, guidFile, guidLegacyFileVersion, the
+     * packaging's guidFileFormat, rgbReserved ([MS-ONESTORE] 2.8.1) */
+    static const uint8_t head[68] = {
+        0xE4,0x52,0x5C,0x7B, 0x8C,0xD8, 0xA7,0x4D, 0xAE,0xB1, 0x53,0x78,0xD0,0x29,0x96,0xD3,
+        0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0,
+        0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0,
+        0x2F,0xE9,0x8D,0x63, 0xD4,0xA6, 0xC1,0x4B, 0x9A,0x36, 0xB3,0xFC,0x25,0x11,0xA5,0xB7,
+        0,0,0,0 };
+    size_t n = sizeof head + size;
+    uint8_t *img = malloc(n);
+    fz_setup();
+    if (!img) return 0;
+    memcpy(img, head, sizeof head);
+    if (size) memcpy(img + sizeof head, data, size);
+    {
+        FZ_BEGIN();
+        unsigned int zone = 0;
+        struct dsc$descriptor zn;
+        const struct dsc$descriptor *why = NULL;
+        one_pkg_sink sink = { t_space, t_object };
+        seen_t s;
+        one_doc *doc;
+        int ok;
+        dsc_view(&zn, "FUZZONEPKG", 10);
+        lib$create_vm_zone(&zone, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &zn, NULL, NULL);
+        memset(&s, 0, sizeof s);
+        s.n = n;
+        FZ_REQUIRE(one_pkg_is(T64(img, n)), "the image is in the packaging");
+        ok = one_pkg_read(zone, T64(img, n), &sink, &s, &why);
+        FZ_REQUIRE(ok || (why && why->dsc$w_length), "a refusal has a reason");
+        why = NULL;
+        doc = one_doc_open(zone, T64(img, n), &why);
+        FZ_REQUIRE(!ok || doc, "what the reader read, the model opens");
+        if (doc) {
+            size_t i, nodes = 0;
+            for (i = 0; i < one_doc_page_count(doc); i++) nodes += walk(one_doc_page(doc, i), img, n, 0);
+            FZ_REQUIRE(nodes >= one_doc_page_count(doc), "every page is a node");
+        }
+        lib$delete_vm_zone(&zone);
+        FZ_END();
+    }
+    free(img);
+    return 0;
+}

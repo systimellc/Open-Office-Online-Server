@@ -344,14 +344,16 @@ int      wf_paste_table(buf *out, const struct dsc$descriptor *text);
  * first WF_PAGES_MAX listed, and the reading view counts no further.
  *
  * wf_page_next: the next rectangle of such a string, from *at on, into r;
- * 1 if there was one. It is LibreOffice's text and is read as warily as
+ * 1 if there was one. The string is passed as a 64-bit descriptor - a long
+ * text has more rectangles than a 32-bit descriptor holds (a 5000-page text
+ * is about 150,000 characters of them). It is LibreOffice's text and is read as warily as
  * any: a number has at most ten digits and is taken as WF_COORD_MAX where
  * it is larger, a minus sign makes it 0, and a rectangle without four
  * numbers, or without width or height, is none. Anything but digits,
  * blanks, commas, semicolons and a minus sign ends the list.
  */
 #define WF_PAGES_MAX 10000u
-int      wf_page_next(const char *s, size_t n, size_t *at, uint32_t r[4]);
+int      wf_page_next(const struct dsc64$descriptor *list, size_t *at, uint32_t r[4]);
 
 /* ---- exit codes of the worker (both modes) ------------------------------
  * 0 and the numbers from 10 are the worker's own; everything else is what
@@ -365,7 +367,14 @@ enum {
     WX_INIT     = 13,   /* LibreOfficeKit did not initialise              */
     WX_LOAD_DOC = 14,   /* the document could not be loaded               */
     WX_EXPORT   = 15,   /* the result could not be written                */
-    WX_OLD_LO   = 16    /* LibreOfficeKit lacks a function the worker uses */
+    WX_OLD_LO   = 16,   /* LibreOfficeKit lacks a function the worker uses */
+    /* The OneNote view reads sections with this program's own reader
+     * (src/one), not with LibreOffice. It used 14 and 15 at first, and the
+     * log then blamed LibreOffice for a section the reader could not open -
+     * which sent the administrator to the wrong program. Codes of their own
+     * keep the log line true; the worker's own reason follows it anyway. */
+    WX_ONE_READ  = 17,  /* the OneNote section could not be read          */
+    WX_ONE_WRITE = 18   /* its pages could not be written                 */
 };
 /*
  * "worker exit code <n>: <what that means>" for the log. A bare number
@@ -381,22 +390,23 @@ void wx_text(struct dsc$descriptor *out, unsigned long code, int sig);
 int wf_u8(buf *b, unsigned v);
 int wf_u32(buf *b, uint32_t v);
 int wf_i32(buf *b, int32_t v);
-int wf_bytes(buf *b, const void *p, size_t n);
+int wf_bytes(buf *b, const struct dsc64$descriptor *data);   /* bytes only */
 int wf_str(buf *b, const struct dsc$descriptor *s);   /* u32 len + bytes  */
 
 /* ---- reader: a cursor over a payload (the type byte already taken) ---- */
 typedef struct wfrd {
-    const unsigned char *p;
-    size_t n, pos;
+    struct dsc64$descriptor src;   /* the payload being read (a view)     */
+    uint64_t pos;                  /* the next byte, as an offset into it */
     int bad;                 /* set once a read runs past the end         */
 } wfrd;
 
-void     wf_read_init(wfrd *r, const void *payload, size_t n);
+void     wf_read_init(wfrd *r, const struct dsc64$descriptor *payload);
 unsigned wf_get_u8(wfrd *r);
 uint32_t wf_get_u32(wfrd *r);
 int32_t  wf_get_i32(wfrd *r);
-/* a view of len bytes (not copied); NULL/bad if short */
-const unsigned char *wf_get_bytes(wfrd *r, size_t len);
+/* a view of the next len bytes (not copied) into out; 0, an empty view and
+ * a failed read if the payload is shorter */
+int      wf_get_bytes(wfrd *r, size_t len, struct dsc64$descriptor *out);
 /* a view of a u32-prefixed string into d (class S view over the cursor);
  * 0 and a failed read if it runs past the end or is longer than a
  * descriptor can hold */

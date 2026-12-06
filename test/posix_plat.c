@@ -98,9 +98,10 @@ uint64_t plat_mono_ms(void)
     return (uint64_t) ((int64_t) ((uint64_t) t.tv_sec * 1000u + (uint64_t) t.tv_nsec / 1000000u) + g_skew_mono);
 }
 
-int plat_random(void *p, size_t n)
+int plat_random(struct dsc$descriptor *out)
 {
-    return getrandom(p, n, 0) == (ssize_t) n;
+    size_t n = out->dsc$w_length;
+    return getrandom(out->dsc$a_pointer, n, 0) == (ssize_t) n;
 }
 
 /* ---- HMAC-SHA-256 -------------------------------------------------------
@@ -178,8 +179,10 @@ static void sha256_end(sha256_t *s, unsigned char out[32])
     }
 }
 
-int plat_hmac_sha256(const void *key, size_t klen, const void *data, size_t n, unsigned char out[32])
+int plat_hmac_sha256(const struct dsc$descriptor *key_d, const struct dsc$descriptor *data_d, unsigned char out[32])
 {
+    const void *key = key_d->dsc$a_pointer, *data = data_d->dsc$a_pointer;
+    size_t klen = key_d->dsc$w_length, n = data_d->dsc$w_length;
     unsigned char k[64] = { 0 }, pad[64], inner[32];
     sha256_t s;
     int i;
@@ -194,10 +197,28 @@ int plat_hmac_sha256(const void *key, size_t klen, const void *data, size_t n, u
 }
 
 static pthread_mutex_t g_log = PTHREAD_MUTEX_INITIALIZER;
+static int g_log_level = 3;   /* LoggingLevel 1..5; 3 (INFO) until configured */
+
+void plat_log_set_level(int logging_level)
+{
+    if (logging_level >= 1 && logging_level <= 5) g_log_level = logging_level;
+}
+
+void plat_log_set_keep_days(int days)
+{
+    /* the test build logs to stderr and keeps no files to rotate or clean up */
+    (void) days;
+}
+
 void plat_log(int level, const struct dsc$descriptor *msg)
 {
-    static const char *lv[] = { "INFO", "WARN", "ERROR" };
+    static const char *lv[] = { "INFO", "WARN", "ERROR", "DEBUG", "TRACE" };
+    /* lowest LoggingLevel at which each level is written, indexed by the enum
+     * value (INFO=0..TRACE=4): ERROR shows from 1, WARN from 2, INFO from 3,
+     * DEBUG from 4, TRACE from 5 - so a line is written only when enabled. */
+    static const int need[] = { 3, 2, 1, 4, 5 };
     $DESCRIPTOR_D(clean);
+    if (level < 0 || level > 4 || need[level] > g_log_level) return;
     /* one message, one line - as on Windows (text.h, log_clean) */
     if (!$VMS_STATUS_SUCCESS(log_clean(&clean, msg, LOG_LINE_MAX))) return;
     pthread_mutex_lock(&g_log);
@@ -225,20 +246,25 @@ int plat_mkdir(const struct dsc$descriptor *path)
 int plat_mkdir_job(const config *c, struct dsc$descriptor *path)
 {
     unsigned char r[12];
+    struct dsc$descriptor r_d;
     $DESCRIPTOR_D(jobs);
     int ok;
-    if (!plat_random(r, sizeof r)) return 0;
+    memset(r, 0, sizeof r);
+    dsc_view(&r_d, r, sizeof r);
+    if (!plat_random(&r_d)) return 0;
     (void) TSET_DX(&jobs, &c->data_dir);
     tadd(&jobs, "/jobs");
     plat_mkdir(&jobs);
-    ok = TSET_DX(path, &jobs) && tadd_c(path, '/') && $VMS_STATUS_SUCCESS(dsc_append_hex(path, r, sizeof r)) &&
+    ok = TSET_DX(path, &jobs) && tadd_c(path, '/') && $VMS_STATUS_SUCCESS(dsc_append_hex(path, &r_d)) &&
          plat_mkdir(path);
     str$free1_dx(&jobs);
     return ok;
 }
 
-int plat_write_file(const struct dsc$descriptor *path, const void *p, size_t n)
+int plat_write_file(const struct dsc$descriptor *path, const struct dsc64$descriptor *data)
 {
+    const void *p = data->dsc64$pq_pointer;
+    size_t n = p ? (size_t) data->dsc64$q_length : 0;
     char *f = z(path);
     int fd = open(f, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     int ok = fd >= 0 && write(fd, p, n) == (ssize_t) n;
@@ -272,8 +298,49 @@ int64_t plat_file_size(const struct dsc$descriptor *path)
     return (int64_t) st.st_size;
 }
 
-int plat_read_head(const struct dsc$descriptor *path, unsigned char *p, size_t n)
+int plat_read_file(const struct dsc$descriptor *path, buf *into, uint64_t max)
 {
+    unsigned char part[8192];
+    struct dsc64$descriptor v;
+    struct stat st;
+    uint64_t got = 0;
+    int fd = open_plain(path, &st), ok = 1;
+    if (fd < 0) return 0;
+    for (;;) {
+        ssize_t k = read(fd, part, sizeof part);
+        if (k < 0) { ok = 0; break; }
+        if (k == 0) break;
+        if ((uint64_t) k > max - got) { ok = 0; break; }
+        got += (uint64_t) k;
+        if (!$VMS_STATUS_SUCCESS(dsc64_view(&v, part, (size_t) k)) || !buf_append64(into, &v)) { ok = 0; break; }
+    }
+    close(fd);
+    return ok && !into->failed;
+}
+
+/* plat.h. The tests have no DLLs: tools/mk_lang.py --blobs writes the
+ * records a DLL would give into WOPI_UI_DIR/<tag>.ui, and that is what is
+ * read here. Without WOPI_UI_DIR there are no languages but English. */
+int plat_ui_load(const struct dsc$descriptor *tag, unsigned int count, buf *into)
+{
+    const char *dir = getenv("WOPI_UI_DIR");
+    char path[4096];
+    struct dsc$descriptor p;
+    (void) count;
+    if (!dir || snprintf(path, sizeof path, "%s/%.*s.ui", dir, (int) tag->dsc$w_length, tag->dsc$a_pointer) >=
+                    (int) sizeof path)
+        return 0;
+    p.dsc$w_length = (unsigned short) strlen(path);
+    p.dsc$b_dtype = DSC$K_DTYPE_T;
+    p.dsc$b_class = DSC$K_CLASS_S;
+    p.dsc$a_pointer = path;
+    return plat_read_file(&p, into, 4u << 20);
+}
+
+int plat_read_head(const struct dsc$descriptor *path, struct dsc$descriptor *head)
+{
+    char *p = head->dsc$a_pointer;
+    size_t n = head->dsc$w_length;
     struct stat st;
     int fd = open_plain(path, &st);
     int ok = fd >= 0 && read(fd, p, n) == (ssize_t) n;
@@ -293,6 +360,7 @@ int plat_fonts_copy(const struct dsc$descriptor *from, const struct dsc$descript
     while (d && (e = readdir(d)) != NULL) {
         char src[PATH_MAX], dst[PATH_MAX], block[65536];
         unsigned char head[16];
+        struct dsc$descriptor head_d;
         struct dsc$descriptor name;
         struct stat st;
         ssize_t k;
@@ -307,8 +375,9 @@ int plat_fonts_copy(const struct dsc$descriptor *from, const struct dsc$descript
             continue;
         }
         plain = fstat(in, &st) == 0 && S_ISREG(st.st_mode);
+        dsc_view(&head_d, head, sizeof head);
         if (!plain || read(in, head, sizeof head) != (ssize_t) sizeof head ||
-            font_sfnt_kind(head, sizeof head) == FONT_NONE) {
+            font_sfnt_kind(&head_d) == FONT_NONE) {
             /* a directory with such a name is a directory */
             if (named && plain) found->refused++;
             close(in);
@@ -469,7 +538,9 @@ int plat_http_get(const config *c, http_get *g)
         if (blen > g->max_body) { tset(&g->err, "body exceeds limit"); goto done; }
         g->body_len = blen;
         if (g->body) {
-            if (!buf_add(g->body, hend, blen)) { tset(&g->err, "buffer"); goto done; }
+            struct dsc64$descriptor got;
+            dsc64_view(&got, hend, blen);
+            if (!buf_append64(g->body, &got)) { tset(&g->err, "buffer"); goto done; }
         } else if (g->file) {
             char *f = z(g->file);
             out = fopen(f, "wb");
@@ -540,9 +611,13 @@ static const char *keydir(void)
     return k ? k : ".";
 }
 
-int plat_proof_sign(int old, const unsigned char *data, size_t n,
-                    unsigned char *sig, size_t cap, size_t *len)
+int plat_proof_sign(int old, const struct dsc64$descriptor *data_d, struct dsc$descriptor *sig_d)
 {
+    const char *data = data_d->dsc64$pq_pointer;
+    size_t n = data ? (size_t) data_d->dsc64$q_length : 0;
+    unsigned char sig[1024];
+    size_t cap = sizeof sig, got = 0, *len = &got;
+    unsigned short sig_n;
     char din[64], dsig[80], key[512];
     int fd, st;
     pid_t pid;
@@ -566,12 +641,17 @@ int plat_proof_sign(int old, const unsigned char *data, size_t n,
     *len = fread(sig, 1, cap, f);
     fclose(f);
     unlink(dsig);
-    return WIFEXITED(st) && WEXITSTATUS(st) == 0 && *len > 0;
+    str$free1_dx(sig_d);
+    if (!(WIFEXITED(st) && WEXITSTATUS(st) == 0 && *len > 0)) return 0;
+    sig_n = (unsigned short) got;
+    return $VMS_STATUS_SUCCESS(str$copy_r(sig_d, &sig_n, (const char *) sig));
 }
 
-int plat_proof_public(int old, buf *modulus, buf *exponent)
+int plat_proof_public(int old, struct dsc$descriptor *modulus, struct dsc$descriptor *exponent)
 {
     char path[512], hex[2100];
+    unsigned char bytes[1050];
+    unsigned short nbytes = 0, three = 3;
     size_t n, i;
     FILE *f;
     static const unsigned char e[3] = { 1, 0, 1 };
@@ -586,9 +666,10 @@ int plat_proof_public(int old, buf *modulus, buf *exponent)
         unsigned char b;
         if (sscanf(hex + i, "%2x", &v) != 1) return 0;
         b = (unsigned char) v;
-        if (!buf_add(modulus, &b, 1)) return 0;
+        bytes[nbytes++] = b;
     }
-    return buf_add(exponent, e, 3);
+    return $VMS_STATUS_SUCCESS(str$copy_r(modulus, &nbytes, (const char *) bytes)) &&
+           $VMS_STATUS_SUCCESS(str$copy_r(exponent, &three, (const char *) e));
 }
 
 /*
@@ -773,8 +854,10 @@ static int rd_all_dl(int fd, void *p, size_t n, uint64_t deadline)
     return 1;
 }
 
-int plat_edit_send(edit_worker *w, unsigned char type, const void *payload, size_t n, struct dsc$descriptor *err)
+int plat_edit_send(edit_worker *w, unsigned char type, const struct dsc64$descriptor *pl, struct dsc$descriptor *err)
 {
+    const void *payload = pl->dsc64$pq_pointer;
+    size_t n = payload ? (size_t) pl->dsc64$q_length : 0;
     unsigned char len4[4];
     uint32_t len = (uint32_t) (n + 1);
     len4[0] = len >> 24; len4[1] = len >> 16; len4[2] = len >> 8; len4[3] = (unsigned char) len;
@@ -802,7 +885,11 @@ int plat_edit_recv(edit_worker *w, unsigned char *type, buf *body, size_t max, u
         mem = malloc(paylen);
         if (!mem) { tset(err, "out of memory"); return 0; }
         if ((k = rd_all_dl(w->rd, mem, paylen, deadline)) <= 0) { free(mem); goto fail; }
-        buf_add(body, mem, paylen);
+        {
+            struct dsc64$descriptor got;
+            dsc64_view(&got, mem, paylen);
+            buf_append64(body, &got);
+        }
         free(mem);
     }
     return 1;

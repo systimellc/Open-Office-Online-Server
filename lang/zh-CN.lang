@@ -1,0 +1,304 @@
+# Open Office Online Server - the texts a browser is shown, Chinese, Simplified (China) - 中文(中国)
+#
+# Made from lang/en-US.lang, the source of every catalog: the same keys,
+# in the same order, with the same comments. Translated by machine and
+# not yet reviewed by a native speaker - a correction is a change of the
+# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# are filled in by the program; a key that ends in .html keeps the markup
+# of its English text.
+
+# ---- pages with a message ----------------------------------------------
+page.bad_request.title = 错误的请求
+page.not_found.title = 未找到
+page.method.title = 不允许的方法
+page.method.text = 不支持此方法。
+page.busy.title = 服务器忙
+page.busy.text = 打开的文档过多。请稍后重试。
+page.nothing.text = 此地址中没有任何内容。
+page.ref.html = 供管理员参考: <code>{1}</code>
+page.wait.title = 请稍候
+page.wait.text = 服务器当前正在准备其他文档。此页面将在几秒钟后自动重试。
+
+# ---- the bar over a document ---------------------------------------------
+bar.readonly = 只读: {1}
+bar.edit = 在浏览器中编辑
+bar.edit.tip = 打开此文档进行编辑
+bar.close = 关闭
+bar.print = 打印
+bar.print.tip = 将文档作为 PDF 文件打开，以便打印或保存
+bar.save = 保存
+bar.save.tip = 保存 (Ctrl+S)
+bar.preparing = 正在准备文档…
+# why a document is shown read-only although editing was asked for: one or
+# more of these, after "Read-only:", joined by semicolons
+bar.noedit.off = 此服务器上未启用编辑
+bar.noedit.type = 此服务器不编辑此类型的文件
+bar.noedit.write = 文档库不允许你更改此文件
+bar.noedit.readonly = 文档库表明此文件为只读
+bar.noedit.web = 文档库不允许在浏览器中编辑此文件
+bar.noedit.locks = 文档库不为此文件提供锁定
+bar.noedit.update = 文档库不接受保存此文件
+
+# ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
+wopi.post.text = 此地址由 WOPI 主机通过包含访问令牌的表单 POST 打开。
+wopi.large.title = 请求过大
+wopi.large.text = 请求正文过大。
+wopi.form.title = 不支持的请求
+wopi.form.text = 请求必须是 HTML 表单 POST。
+wopi.src_bad = WOPISrc 格式不正确或指定了两次。
+wopi.src_missing = 缺少 WOPISrc。
+wopi.token_missing = 缺少访问令牌。
+wopi.ttl_bad = access_token_ttl 格式不正确。
+wopi.expired.title = 访问已过期
+wopi.expired.text = 访问令牌已过期。请在文档库中重新加载页面。
+wopi.src_invalid = WOPISrc 不是有效的地址。
+wopi.host.title = 不允许的主机
+wopi.host.text = 此服务器不为此主机提供文档。
+wopi.denied.title = 拒绝访问
+wopi.denied.text = 文档库拒绝访问此文档。
+wopi.gone.text = 该文档已不存在。
+wopi.unavailable.title = 文档库不可用
+wopi.unavailable.text = 无法连接到文档库。
+wopi.host_error.title = 文档库错误
+wopi.host_status.text = 文档库返回错误(HTTP {1})。
+wopi.host_answer.text = 文档库发送了此服务器无法使用的响应。
+wopi.type.title = 不支持的文件类型
+wopi.type.text = 无法显示此类型的文件。
+wopi.restricted.title = 受限文档
+wopi.restricted.text = 文档库不允许打印、复制或下载此文档；此查看器无法强制执行该限制。
+wopi.too_big.title = 文档过大
+wopi.too_big.text = 文档大于此服务器接受的大小。
+
+# ---- OneNote --------------------------------------------------------------
+onenote.off.title = 未启用 OneNote
+onenote.off.text = 此服务器不显示 OneNote 笔记本(EnableOneNote 为 0)。
+
+# ---- the start page (/) and the Online Viewers -----------------------------
+start.off.heading = Web 浏览器中的 Office 文档
+start.off.lead = 此服务器为 SharePoint Server、Exchange Server 和 Skype for Business Server 显示 Word、Excel 和 PowerPoint 文档。
+start.off.note = 此服务器上已关闭按地址打开文档的功能。
+start.heading = 在 Web 浏览器中打开文档
+start.lead = 创建一个链接，在任何 Web 浏览器中显示 Word、Excel 或 PowerPoint 文档。阅读时无需安装任何内容。
+start.address.label = 文档地址(http、https 或 \\服务器\共享\文件)
+start.create = 创建链接
+start.result.link.heading = 在浏览器中打开文档
+start.result.link.label = 链接
+start.result.test = 测试此链接
+start.result.code.heading = 将文档嵌入网页
+start.result.code.label = 嵌入代码
+start.copy = 复制到剪贴板
+start.manual.heading = 自行编写链接
+start.manual.intro.html = 将 URL 编码后的文档地址放入 <code>src</code> 参数中。对于位于 <code>{1}</code> 的文档:
+start.types.heading = 文件类型
+start.note = 文档必须无需登录即可读取，并且位于此服务器管理员允许的位置。
+start.footer.rendered = 文档使用 LibreOffice 呈现
+start.footer.discovery = WOPI 发现
+js.copied = 已复制
+viewer.off = 此服务器上已关闭按地址打开文档的功能。
+viewer.scheme = 此服务器仅从 https 地址打开文档。
+viewer.host = 此服务器不从此位置打开文档。
+viewer.type = 无法显示此类型的文件。可以显示 Word、Excel、PowerPoint、OpenDocument 和 PDF 文件。
+viewer.syntax = 这不是可用的地址。请输入文档的 http 或 https 地址，或文件共享路径，例如 \\服务器\共享\文件夹\报告.docx。
+# the text of the embedding code, for a browser without frames; {1} is a link to this server
+viewer.embedded = 这是由 {1} 显示的嵌入文档。
+viewer.unavailable.title = 不可用
+viewer.src_bad = 地址(src)格式不正确或指定了两次。
+viewer.src_missing = 缺少文档地址(src)。
+viewer.location.title = 不允许的位置
+
+# ---- preparing a document to show it -----------------------------------------
+doc.fetch.library = 无法从文档库加载文档。
+doc.fetch.notfound = 在文档的地址中找不到该文档。
+doc.fetch.denied = 此服务器无权读取该文档。按地址打开的文档必须无需登录即可读取。
+doc.fetch.toobig = 文档大于此服务器接受的大小。
+doc.fetch.redirect = 该地址重定向到其他位置。请使用文档的最终地址。
+doc.fetch.failed = 无法从文档的地址加载文档。
+one.prepare = 无法准备笔记本。
+one.list = 文档库无法列出笔记本的分区。
+one.none = 此笔记本没有可显示的分区。
+one.failed = 无法显示此笔记本的任何分区。
+one.section_bad = 无法显示此分区。
+one.sections_more = 未显示的分区: {1} 个(一个笔记本最多显示 64 个)。
+one.untitled = 无标题页
+one.ink = 此页面包含墨迹，此处不显示。
+one.empty = 此分区没有页面。
+one.more = 未显示的页面: {1} 个(一个分区最多显示 2000 个)。
+doc.prepare = 无法准备文档。
+doc.notpdf = 该文件不是 PDF 文档。
+doc.magic = 文件内容与其类型不匹配。
+doc.timeout = 准备文档所用时间过长。
+doc.failed = 无法显示文档。文档可能已损坏或受密码保护。
+doc.ended.title = 会话已结束
+doc.ended.text = 此视图已过期。请在文档库中重新加载页面。
+
+# ---- texts of the page scripts (editor.js, slides.js, start.js: T(key)) ----
+js.unsaved = 未保存的更改
+js.saved_all = 所有更改均已保存
+# {1} is a number: written with the symbol of its unit (s, min), which
+# needs no plural form in any language
+js.ago_seconds = {1} 秒前
+js.ago_minutes = {1} 分钟前
+js.read_expired = 此视图已过期。请在文档库中重新加载页面以阅读文档。
+js.session_ended = 此编辑会话已结束: 会话已过期或已关闭。
+js.maybe_unsaved = 最近的更改可能尚未保存。
+js.close_reopen = 关闭此窗口并重新打开文档以继续。
+js.stopped_host = 编辑已停止: 其他人在文档库中更改或锁定了该文档。
+js.stopped_failed = 由于服务器上的文档编辑器出现故障，编辑已停止。
+js.lost_all = 自打开文档以来所做的更改未保存。
+js.lost_since = 上次保存({1})之后所做的更改已丢失。
+js.saved = 已保存
+js.not_saved = 未保存
+js.not_saved_why = 未保存: {1}
+js.unsaved_write = 无法以文档的格式写入文档
+js.unsaved_conflict = 其他人已在文档库中锁定该文档
+js.unsaved_size = 文档对于其文档库来说过大
+js.unsaved_denied = 文档库不再接受你的更改 - 你的登录可能已过期
+js.unsaved_host = 文档库未响应
+js.saving = 正在保存…
+js.paste_cut = 文本过长: 已粘贴其开头部分
+js.press_cut = 按 {1} 剪切
+js.press_cut_again = 再次按 {1} 剪切
+js.press_copy = 按 {1} 复制
+js.press_copy_again = 再次按 {1} 复制
+js.press_paste = 按 {1} 粘贴
+js.no_highlight = 无突出显示
+js.no_fill = 无填充
+js.automatic = 自动
+js.color = 颜色 {1}
+js.fx_too_long = 内容过长，无法在编辑栏中显示
+js.fx_cell_only = 此内容只能在单元格中更改
+js.name_box = 键入单元格(如 B7)或区域(如 A1:C4)
+js.merge_content = 仅当除第一个单元格外没有其他单元格包含内容时，才会合并单元格
+js.sheet_not_added = 无法添加工作表 - 工作簿是否受保护？
+js.sheet_name = 工作表名称
+js.sheet_name_rule = 工作表名称包含 1 到 31 个字符，不能包含 [ ] : * ? / \ 中的任何字符，并且开头和结尾不能是撇号
+js.sheet_delete_ask = 删除工作表“{1}”及其所有内容吗？撤消可将其恢复。
+js.delete = 删除
+js.cancel = 取消
+js.sheet_insert = 插入工作表
+js.rename = 重命名
+js.page_of = 第 {1} 页，共 {2} 页
+js.open_locked = 其他人正在另一个应用程序中编辑该文档。当其关闭文档后，即可在此处编辑。
+js.open_here = 该文档已从其他位置打开并正在浏览器中编辑: 通过其文档库的其他地址或在其他服务器上。请以与其他人相同的方式打开，以便一起处理该文档。
+js.open_refused = 文档库不允许锁定文档以进行编辑。
+js.open_full = 服务器上当前打开以供编辑的文档过多。请稍后重试。
+js.open_farm = 该文档已在场中的其他服务器上打开以供编辑。
+js.open_sheets = 此工作簿中的工作表数超过浏览器中可编辑的数量(256)。请关闭此窗口以查看，或在 Excel 中编辑。
+js.open_kind = 该文件与其名称所示的类型不符，无法在浏览器中编辑。
+js.open_draw = 此服务器当前无法在浏览器编辑器中显示工作簿。请关闭此窗口以查看工作簿。服务器日志会告知管理员原因。
+js.open_failed = 无法打开文档进行编辑。
+js.show_ended = 此处不再显示演示文稿: 此视图已过期或已关闭。请从会议中重新打开。
+js.show_expired = 此视图已过期。请在文档库中重新加载页面以查看演示文稿。
+js.following = 正在跟随演示者
+js.presentation = 演示文稿
+js.slide_n = 幻灯片 {1}
+
+# ---- the editor and the reading views (web/*.html: {{key}}) ----------------
+ed.commands = 命令
+ed.save_ctrl_s = 保存 (Ctrl+S)
+ed.undo = 撤消
+ed.undo_ctrl_z = 撤消 (Ctrl+Z)
+ed.redo_ctrl_y = 恢复 (Ctrl+Y)
+ed.redo = 恢复
+ed.clipboard = 剪贴板
+ed.paste_ctrl_v = 粘贴 (Ctrl+V)
+ed.paste = 粘贴
+ed.cut_ctrl_x = 剪切 (Ctrl+X)
+ed.cut = 剪切
+ed.copy_ctrl_c = 复制 (Ctrl+C)
+ed.copy = 复制
+ed.font = 字体
+ed.font_size = 字号
+ed.bold_ctrl_b = 加粗 (Ctrl+B)
+ed.bold = 加粗
+ed.italic_ctrl_i = 倾斜 (Ctrl+I)
+ed.italic = 倾斜
+ed.underline_ctrl_u = 下划线 (Ctrl+U)
+ed.underline = 下划线
+ed.strikethrough = 删除线
+ed.subscript = 下标
+ed.superscript = 上标
+ed.font_color = 字体颜色
+ed.more_font_colors = 其他字体颜色
+ed.highlight = 突出显示
+ed.more_highlight_colors = 其他突出显示颜色
+ed.clear_formatting = 清除格式
+ed.paragraph = 段落
+ed.bullets = 项目符号
+ed.numbering = 编号
+ed.decrease_indent = 减少缩进量
+ed.increase_indent = 增加缩进量
+ed.align_left = 左对齐
+ed.center = 居中
+ed.align_right = 右对齐
+ed.justify = 两端对齐
+ed.styles = 样式
+ed.paragraph_style = 段落样式
+ed.show_all_commands = 显示所有命令
+ed.zoom = 缩放
+ed.zoom_out = 缩小
+ed.zoom_in = 放大
+ed.zoom_100_doc = 以 100% 显示文档
+ed.page_width_tip = 使页面宽度适应窗口
+ed.document_text = 文档文本
+ed.zoom_toggle_tip = 在窗口宽度和 100% 之间切换
+ed.file = 文件
+ed.home = 开始
+ed.view = 视图
+ed.save = 保存
+ed.page_width = 页宽
+ed.opening_the_document = 正在打开文档…
+ed.fill_color = 填充颜色
+ed.more_fill_colors = 其他填充颜色
+ed.alignment = 对齐方式
+ed.top_align = 顶端对齐
+ed.middle_align = 垂直居中
+ed.bottom_align = 底端对齐
+ed.wrap_text = 自动换行
+ed.merge_and_center = 合并后居中
+ed.number = 数字
+ed.general_number_format = 常规数字格式
+ed.currency = 货币
+ed.percentage = 百分比
+ed.date = 日期
+ed.increase_decimals = 增加小数位数
+ed.decrease_decimals = 减少小数位数
+ed.cells = 单元格
+ed.insert_rows_above = 在上方插入行
+ed.insert_columns_to_the_left = 在左侧插入列
+ed.delete_rows = 删除行
+ed.delete_columns = 删除列
+ed.editing = 编辑
+ed.autosum = 自动求和
+ed.sort_a_to_z = 升序(A 到 Z)
+ed.sort_z_to_a = 降序(Z 到 A)
+ed.zoom_100_sheet = 以 100% 显示工作表
+ed.name_box = 名称框: 单元格，或要转到的单元格
+ed.name_box_tip = 单元格 - 键入一个单元格(如 B7)，然后按 Enter 转到该单元格
+ed.formula_bar = 编辑栏: 单元格的内容
+ed.formula_bar_tip = 单元格的内容 - 更改后按 Enter
+ed.select_all_cells = 选择所有单元格
+ed.cell_content = 单元格内容
+ed.sheets = 工作表
+ed.new_sheet = 新建工作表
+ed.opening_the_workbook = 正在打开工作簿…
+ed.print_doc_tip = 将文档作为 PDF 文件打开，以便打印或保存 (Ctrl+P)
+ed.copy_text_tip = 复制所选文本 (Ctrl+C)
+ed.select_all_text_tip = 选择所有文本 (Ctrl+A)
+ed.print = 打印
+ed.document = 文档
+ed.select_all = 全选
+ed.print_book_tip = 将工作簿作为 PDF 文件打开，以便打印或保存 (Ctrl+P)
+ed.copy_cells_tip = 复制所选单元格 (Ctrl+C)
+ed.select_all_cells_tip = 选择所有单元格 (Ctrl+A)
+ed.cell_content_read = 单元格的内容
+ed.sheet = 工作表
+ed.slides = 幻灯片
+ed.slide = 幻灯片
+ed.previous_slide_tip = 上一张幻灯片 (向左键、Page Up)
+ed.previous_slide = 上一张幻灯片
+ed.next_slide_tip = 下一张幻灯片 (向右键、Page Down、空格键)
+ed.next_slide = 下一张幻灯片
+ed.slide_show_tip = 从此幻灯片开始全屏显示幻灯片 (Shift+F5)。按 Esc 结束幻灯片放映。
+ed.opening_the_presentation = 正在打开演示文稿…
+ed.slide_show = 幻灯片放映

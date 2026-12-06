@@ -153,6 +153,11 @@ typedef struct session {
      * shown as the editor shows one - the grid, the sheets' tabs - with
      * nothing that changes a cell (app.c, input_event) */
     int        book;
+    /* a OneNote view (app.c, h_onenote): 1 a section, 2 a notebook - the
+     * folder whose sections are fetched when the view is made
+     * (convert_onenote). Its page is HTML that the worker made, served
+     * as view.html under a policy that allows no script (h_document). */
+    int        onenote;
     int        edit_attached;        /* attached to an edit document        */
     int        edit_attaching;       /* a load is adding a view (app.c)     */
     void      *edit_doc;             /* the shared editdoc (app.c), or NULL */

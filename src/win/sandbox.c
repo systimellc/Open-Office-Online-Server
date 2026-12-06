@@ -90,11 +90,35 @@
 #define PROCESS_CREATION_CHILD_PROCESS_RESTRICTED 0x01
 #endif
 
-/* appends "arg" in quotes; our paths contain no quotes (config_finish)
- * and do not end in a backslash (wincfg strip_slash, job paths) - a
- * trailing backslash would escape the closing quote */
+/*
+* Function: add_arg
+*
+* Description: appends "arg" in quotes; our paths contain no quotes
+*              (config_finish) and do not end in a backslash (wincfg
+*              strip_slash, job paths) - a trailing backslash would escape the
+*              closing quote
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       cmd        dsc$descriptor *  -               IN/OUT
+*       a          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if cmd or a are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int add_arg(struct dsc$descriptor *cmd, const struct dsc$descriptor *a)
 {
+    DSC_IN(cmd);
+    DSC_IN(a);
     static const $DESCRIPTOR(k_quote, "\"");
     static const $DESCRIPTOR(k_blank_quote, " \"");
     size_t n = a->dsc$w_length;
@@ -104,16 +128,65 @@ static int add_arg(struct dsc$descriptor *cmd, const struct dsc$descriptor *a)
         str$concat(cmd, cmd, cmd->dsc$w_length ? &k_blank_quote : &k_quote, a, &k_quote, DSC_END));
 }
 
-/* environment block: NAME=value\0 ... \0 - built in UTF-8, converted as a
- * whole (the conversion keeps the embedded NULs: it is given the length) */
+/*
+* Function: env_add
+*
+* Description: environment block: NAME=value\0 ... \0 - built in UTF-8,
+*              converted as a whole (the conversion keeps the embedded NULs: it
+*              is given the length)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       env        dsc$descriptor *  -               IN/OUT
+*       name_eq    dsc$descriptor *  const           IN
+*       value      dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if env, name_eq
+*               or value are not a valid descriptor.
+*               Changes dsc_nul.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int env_add(struct dsc$descriptor *env, const struct dsc$descriptor *name_eq,
                    const struct dsc$descriptor *value)
 {
+    DSC_IN(env);
+    DSC_IN(name_eq);
+    DSC_IN(value);
     return $VMS_STATUS_SUCCESS(str$concat(env, env, name_eq, value, &dsc_nul, DSC_END));
 }
 
-/* shared with editworker.c so the edit worker runs in the identical
- * sandbox (one source of truth for the job object and the token) */
+/*
+* Function: make_job
+*
+* Description: shared with editworker.c so the edit worker runs in the
+*              identical sandbox (one source of truth for the job object and
+*              the token)
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          config *  const           IN
+*       for_edit   int       -               IN
+*
+* Side effects: Starts, ends or controls processes and jobs (CreateJobObjectW,
+*               SetInformationJobObject).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 HANDLE make_job(const config *c, int for_edit)
 {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
@@ -163,48 +236,112 @@ HANDLE make_job(const config *c, int for_edit)
 /* SIDs and ACLs are built in arrays of DWORD: Windows wants both aligned
  * to four bytes, which an array of bytes does not promise */
 
+/*
+* Function: known_sid
+*
+* Description: The well-known SID type, written into sid (SANDBOX_SID_WORDS
+*              words). 1, or 0 if Windows refuses.
+*
+* Parameters:
+*
+*       Parameter  Datatype             const/volatile  Input/Output/Both
+*       type       WELL_KNOWN_SID_TYPE  -               IN
+*       sid        DWORD *              -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int known_sid(WELL_KNOWN_SID_TYPE type, DWORD *sid)
 {
     DWORD sz = SANDBOX_SID_WORDS * sizeof(DWORD);
     return CreateWellKnownSid(type, NULL, (PSID) sid, &sz) != 0;
 }
 
-/* S-1-0-a-b-c-d with 128 random bits: a SID no account, group or other
- * worker has. The null authority has one defined SID, S-1-0-0 (nobody);
- * nothing else of it means anything to Windows, so such a SID matches an
- * ACE only where this code put one. */
+/*
+* Function: new_job_sid
+*
+* Description: S-1-0-a-b-c-d with 128 random bits: a SID no account, group or
+*              other worker has. The null authority has one defined SID,
+*              S-1-0-0 (nobody); nothing else of it means anything to Windows,
+*              so such a SID matches an ACE only where this code put one.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       sid        DWORD *   -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int new_job_sid(DWORD *sid)
 {
     SID_IDENTIFIER_AUTHORITY auth;
     DWORD r[4];
+    struct dsc$descriptor r_d;      /* the four numbers, as the block to fill */
     DWORD i;
     mem_fill(&auth, 0, sizeof auth);               /* SECURITY_NULL_SID_AUTHORITY */
-    if (!plat_random(r, sizeof r) || !InitializeSid((PSID) sid, &auth, 4)) return 0;
+    mem_fill(r, 0, sizeof r);
+    dsc_view(&r_d, r, sizeof r);
+    if (!plat_random(&r_d) || !InitializeSid((PSID) sid, &auth, 4)) return 0;
     for (i = 0; i < 4; i++) *GetSidSubAuthority((PSID) sid, i) = r[i];
     return 1;
 }
 
 /*
- * S-1-0-2718281828-3141592653: "may use the window station and desktop the
- * workers run on". It is one of every worker's restricting SIDs, and the
- * service grants it a few rights on those two objects at start
- * (sandbox_prepare_desktop) - nothing else on the machine names it.
- *
- * A constant, not random like the job SID, and the same for all workers:
- *   - The entry has to be in the two DACLs before the first worker starts
- *     and for as long as workers run. A SID per worker would mean
- *     rewriting the DACL of a shared object at every start and end of a
- *     worker, from several threads at once.
- *   - Granting a fixed SID twice changes nothing, so a service that is
- *     started again on the same window station (in a console, by hand)
- *     does not make its DACL grow.
- *   - Knowing the SID gains nobody anything. Nobody is a member of it;
- *     anyone can put it into the restricting list of a token of their
- *     own, but a restricting SID only takes away: the account behind that
- *     token must pass the DACL as well, and the window station and
- *     desktop of this service let in no other account.
- * Two sub-authorities, where a job SID has four: the two cannot meet.
- */
+* Function: desk_sid
+*
+* Description: S-1-0-2718281828-3141592653: "may use the window station and
+*              desktop the workers run on". It is one of every worker's
+*              restricting SIDs, and the service grants it a few rights on
+*              those two objects at start (sandbox_prepare_desktop) - nothing
+*              else on the machine names it.
+*
+*              A constant, not random like the job SID, and the same for all
+*              workers:
+*                - The entry has to be in the two DACLs before the first worker starts
+*                  and for as long as workers run. A SID per worker would mean
+*                  rewriting the DACL of a shared object at every start and end of a
+*                  worker, from several threads at once.
+*                - Granting a fixed SID twice changes nothing, so a service that is
+*                  started again on the same window station (in a console, by hand)
+*                  does not make its DACL grow.
+*                - Knowing the SID gains nobody anything. Nobody is a member of it;
+*                  anyone can put it into the restricting list of a token of their
+*                  own, but a restricting SID only takes away: the account behind that
+*                  token must pass the DACL as well, and the window station and
+*                  desktop of this service let in no other account.
+*              Two sub-authorities, where a job SID has four: the two cannot
+*              meet.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       sid        DWORD *   -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int desk_sid(DWORD *sid)
 {
     SID_IDENTIFIER_AUTHORITY auth;
@@ -215,8 +352,29 @@ static int desk_sid(DWORD *sid)
     return 1;
 }
 
-/* the logon session SID of a token (the group marked SE_GROUP_LOGON_ID),
- * copied to sid; 0 if the token has none (LocalSystem) */
+/*
+* Function: logon_sid
+*
+* Description: the logon session SID of a token (the group marked
+*              SE_GROUP_LOGON_ID), copied to sid; 0 if the token has none
+*              (LocalSystem)
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       tok        HANDLE    -               IN
+*       sid        DWORD *   -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int logon_sid(HANDLE tok, DWORD *sid)
 {
     TOKEN_GROUPS *g;
@@ -236,7 +394,27 @@ static int logon_sid(HANDLE tok, DWORD *sid)
     return found;
 }
 
-/* the account a token belongs to, copied to sid */
+/*
+* Function: user_sid
+*
+* Description: the account a token belongs to, copied to sid
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       tok        HANDLE    -               IN
+*       sid        DWORD *   -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int user_sid(HANDLE tok, DWORD *sid)
 {
     /* TOKEN_USER holds a pointer: a buffer aligned for one */
@@ -246,13 +424,62 @@ static int user_sid(HANDLE tok, DWORD *sid)
            CopySid(SANDBOX_SID_WORDS * sizeof(DWORD), (PSID) sid, ((TOKEN_USER *) buf)->User.Sid);
 }
 
+/*
+* Function: ace
+*
+* Description: Adds an access-allowed entry for sid with the access mask mask
+*              and the inheritance flags flags to the ACL acl. 1, or 0 if it
+*              does not fit.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       acl        DWORD *   -               IN/OUT
+*       flags      DWORD     -               IN
+*       mask       DWORD     -               IN
+*       sid        DWORD *   const           IN
+*
+* Side effects: Changes security settings of objects (AddAccessAllowedAceEx).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int ace(DWORD *acl, DWORD flags, DWORD mask, const DWORD *sid)
 {
     return AddAccessAllowedAceEx((PACL) acl, ACL_REVISION, flags, mask, (PSID) sid) != 0;
 }
 
-/* acl = SYSTEM, Administrators and the service account with mask_all,
- * plus - if given - one more SID with mask_one */
+/*
+* Function: build_acl
+*
+* Description: acl = SYSTEM, Administrators and the service account with
+*              mask_all, plus - if given - one more SID with mask_one
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       acl        DWORD *   -               IN/OUT
+*       bytes      DWORD     -               IN
+*       account    DWORD *   const           IN
+*       mask_all   DWORD     -               IN
+*       one        DWORD *   const           IN
+*       mask_one   DWORD     -               IN
+*
+* Side effects: Through ace: changes security settings of objects.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int build_acl(DWORD *acl, DWORD bytes, const DWORD *account, DWORD mask_all, const DWORD *one,
                      DWORD mask_one)
 {
@@ -263,22 +490,45 @@ static int build_acl(DWORD *acl, DWORD bytes, const DWORD *account, DWORD mask_a
 }
 
 /*
- * The job directory lets the worker's own SID in.
- *
- * The directory inherits "SYSTEM, Administrators, the service: full" from
- * the data directory; that satisfies the first of the two checks a
- * restricted token goes through (the account), not the second (one of
- * the restricting SIDs). One explicit ACE for the job SID does, inherited
- * by all that is and will be inside (SetNamedSecurityInfo hands it down to
- * what the service has already put there: the document, the profile).
- *
- * "Modify", not full control: without WRITE_DAC and WRITE_OWNER the
- * worker cannot open its directory to anybody else. Replacing the explicit
- * ACEs also takes away the ACE of an earlier worker on this directory (an
- * edit worker started again after a crash gets a new SID).
- */
+* Function: grant_jobdir
+*
+* Description: The job directory lets the worker's own SID in.
+*
+*              The directory inherits "SYSTEM, Administrators, the service:
+*              full" from the data directory; that satisfies the first of the
+*              two checks a restricted token goes through (the account), not
+*              the second (one of the restricting SIDs). One explicit ACE for
+*              the job SID does, inherited by all that is and will be inside
+*              (SetNamedSecurityInfo hands it down to what the service has
+*              already put there: the document, the profile).
+*
+*              "Modify", not full control: without WRITE_DAC and WRITE_OWNER
+*              the worker cannot open its directory to anybody else. Replacing
+*              the explicit ACEs also takes away the ACE of an earlier worker
+*              on this directory (an edit worker started again after a crash
+*              gets a new SID).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       jobdir_w   dsc$descriptor *  const           IN
+*       job_sid    DWORD *           const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if jobdir_w is
+*               not a valid descriptor.
+*               Changes security settings of objects (SetNamedSecurityInfoW).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static DWORD grant_jobdir(const struct dsc$descriptor *jobdir_w, const DWORD *job_sid)
 {
+    DSC_IN(jobdir_w);
     DWORD acl[SANDBOX_ACL_WORDS];
     if (!InitializeAcl((PACL) acl, sizeof acl, ACL_REVISION) ||
         !ace(acl, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE,
@@ -290,62 +540,91 @@ static DWORD grant_jobdir(const struct dsc$descriptor *jobdir_w, const DWORD *jo
 }
 
 /*
- * sandbox_open() - the token a worker runs under, and what goes with it
- *
- * jobdir_w: the worker's job directory (UTF-16). On success sb holds the
- * token and is passed to sandbox_attrs(), sandbox_started() and
- * sandbox_close(); on failure nothing is left open and err says why.
- *
- * Always: a restricted version of the service's own token without
- * privileges (CreateProcessAsUser accepts a restricted version of the
- * caller's token without SeAssignPrimaryTokenPrivilege).
- *
- * With SandboxRestrictedSids (the default) the token also carries
- * restricting SIDs. Every access check then runs twice - once with the
- * account and its groups, as always, and once with the restricting SIDs
- * alone - and both must grant the access. The list:
- *
- *   job SID         made here, for this worker only. Granted on the job
- *                   directory (grant_jobdir), on the worker's process and
- *                   first thread (sandbox_attrs), on what the worker
- *                   creates (the token's default DACL) and on its token
- *                   (sandbox_started) - a process that cannot open itself
- *                   or read its own token does not get far.
- *   desk SID        the same for all workers (desk_sid). Granted on the
- *                   window station and desktop the workers run on, and
- *                   nowhere else: without it user32 does not initialise
- *                   in the worker, and LibreOffice loads user32.
- *   Everyone,       what every user of the machine may read: the Windows
- *   BUILTIN\Users   and LibreOffice program files, fonts, HKLM.
- *   RESTRICTED      Windows grants it read access where restricted code
- *                   is expected: the account's registry hive, the
- *                   directory of named kernel objects.
- *   logon session   what a restricted process needs to create named kernel
- *                   objects; Chromium's sandbox has it in this set for
- *                   that. (The window station and desktop of a signed-on
- *                   user grant it access as well. Those of a service do
- *                   not: Windows creates them for the service account
- *                   alone - hence the desk SID.)
- *
- * This is the set Chromium's sandbox calls USER_LIMITED, plus the job SID
- * (its "unique restricted SID") and the desk SID. None of these SIDs is
- * granted anything on the data directory, the log, the proof keys or
- * another job directory (all: SYSTEM, Administrators, the service account
- * - setup.c), so the worker reaches none of them although it runs as the
- * service account.
- *
- * The logon session SID is shared by the service and all workers. That is
- * why the default DACL of the worker's token is replaced: the one a token
- * normally starts with also grants the logon session read and execute
- * access to every process, thread and kernel object created under it -
- * with it, workers could read each other's memory. The replacement names
- * SYSTEM, Administrators, the service account and the job SID. The
- * service's own process gets the same treatment once, at start
- * (sandbox_protect_self).
- */
+* Function: sandbox_open
+*
+* Description: sandbox_open() - the token a worker runs under, and what goes
+*              with it
+*
+*              jobdir_w: the worker's job directory (UTF-16). On success sb
+*              holds the token and is passed to sandbox_attrs(),
+*              sandbox_started() and sandbox_close(); on failure nothing is
+*              left open and err says why.
+*
+*              Always: a restricted version of the service's own token without
+*              privileges (CreateProcessAsUser accepts a restricted version of
+*              the caller's token without SeAssignPrimaryTokenPrivilege).
+*
+*              With SandboxRestrictedSids (the default) the token also carries
+*              restricting SIDs. Every access check then runs twice - once with
+*              the account and its groups, as always, and once with the
+*              restricting SIDs alone - and both must grant the access. The
+*              list:
+*
+*                job SID         made here, for this worker only. Granted on the job
+*                                directory (grant_jobdir), on the worker's process and
+*                                first thread (sandbox_attrs), on what the worker
+*                                creates (the token's default DACL) and on its token
+*                                (sandbox_started) - a process that cannot open itself
+*                                or read its own token does not get far.
+*                desk SID        the same for all workers (desk_sid). Granted on the
+*                                window station and desktop the workers run on, and
+*                                nowhere else: without it user32 does not initialise
+*                                in the worker, and LibreOffice loads user32.
+*                Everyone,       what every user of the machine may read: the Windows
+*                BUILTIN\Users   and LibreOffice program files, fonts, HKLM.
+*                RESTRICTED      Windows grants it read access where restricted code
+*                                is expected: the account's registry hive, the
+*                                directory of named kernel objects.
+*                logon session   what a restricted process needs to create named kernel
+*                                objects; Chromium's sandbox has it in this set for
+*                                that. (The window station and desktop of a signed-on
+*                                user grant it access as well. Those of a service do
+*                                not: Windows creates them for the service account
+*                                alone - hence the desk SID.)
+*
+*              This is the set Chromium's sandbox calls USER_LIMITED, plus the
+*              job SID (its "unique restricted SID") and the desk SID. None of
+*              these SIDs is granted anything on the data directory, the log,
+*              the proof keys or another job directory (all: SYSTEM,
+*              Administrators, the service account
+*              - setup.c), so the worker reaches none of them although it runs as the
+*              service account.
+*
+*              The logon session SID is shared by the service and all workers.
+*              That is why the default DACL of the worker's token is replaced:
+*              the one a token normally starts with also grants the logon
+*              session read and execute access to every process, thread and
+*              kernel object created under it - with it, workers could read
+*              each other's memory. The replacement names SYSTEM,
+*              Administrators, the service account and the job SID. The
+*              service's own process gets the same treatment once, at start
+*              (sandbox_protect_self).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       jobdir_w   dsc$descriptor *  const           IN
+*       sb         sandbox *         -               OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if jobdir_w or
+*               err are not a valid descriptor.
+*               Changes security settings of objects (SetTokenInformation).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int sandbox_open(const config *c, const struct dsc$descriptor *jobdir_w, sandbox *sb,
                  struct dsc$descriptor *err)
 {
+    DSC_IN(jobdir_w);
+    DSC_IN(err);
     static const $DESCRIPTOR(m_open, "OpenProcessToken");
     static const $DESCRIPTOR(m_restrict, "CreateRestrictedToken");
     static const $DESCRIPTOR(m_sids, "cannot build the worker's restricting SIDs");
@@ -434,32 +713,64 @@ fail:
     return 0;
 }
 
-/* The security attributes of the worker's process and of its first thread
- * for CreateProcessAsUser: with a job SID, the DACL that names it (see
- * sandbox_open) - given explicitly, so it does not depend on which token's
- * default Windows would take. Without: NULL, the defaults, as before. */
+/*
+* Function: sandbox_attrs
+*
+* Description: The security attributes of the worker's process and of its first
+*              thread for CreateProcessAsUser: with a job SID, the DACL that
+*              names it (see sandbox_open) - given explicitly, so it does not
+*              depend on which token's default Windows would take. Without:
+*              NULL, the defaults, as before.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       sb         sandbox *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 LPSECURITY_ATTRIBUTES sandbox_attrs(sandbox *sb)
 {
     return sb->own_sid ? &sb->sa : NULL;
 }
 
 /*
- * After CreateProcessAsUser, before the worker runs (it is created
- * suspended): the worker may read its own token.
- *
- * The process does not run under the token object passed to
- * CreateProcessAsUser but under a copy Windows makes, and what security
- * descriptor that copy gets is not documented. If it does not grant one of
- * the worker's restricting SIDs, the worker cannot even ask who it is
- * (OpenProcessToken with TOKEN_QUERY) - which Windows' own DLLs do while
- * they initialise. So the copy gets a DACL of its own: full access for
- * SYSTEM, Administrators and the service account, and for the job SID
- * what a process is commonly given on its own token (query, duplicate,
- * impersonate - a copy of this token is as restricted as the token).
- *
- * Not fatal: where the copy already grants enough, the worker runs
- * without this. A failure is logged once, not once per document.
- */
+* Function: sandbox_started
+*
+* Description: Sets the DACL of the started worker's token, between
+*              CreateProcessAsUser with CREATE_SUSPENDED and ResumeThread: full
+*              access for the service account, only query, duplicate and
+*              impersonate for the worker's own SID. Only with
+*              SandboxRestrictedSids; a failure is logged once as a warning.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       sb         sandbox *  -               IN/OUT
+*       process    HANDLE     -               IN
+*
+* Side effects: Changes security settings of objects (SetKernelObjectSecurity).
+*               Through build_acl, plat_log: changes g_evsrc, g_logdate and
+*               g_logfile; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; writes
+*               the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void sandbox_started(sandbox *sb, HANDLE process)
 {
     static const $DESCRIPTOR(m_token, "cannot set the DACL of a worker's token; if LibreOffice now fails to "
@@ -485,6 +796,27 @@ void sandbox_started(sandbox *sb, HANDLE process)
     if (pt) CloseHandle(pt);
 }
 
+/*
+* Function: sandbox_close
+*
+* Description: Closes the worker's primary token once the worker is started or
+*              could not be.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       sb         sandbox *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void sandbox_close(sandbox *sb)
 {
     if (sb->tok) CloseHandle(sb->tok);
@@ -492,23 +824,44 @@ void sandbox_close(sandbox *sb)
 }
 
 /*
- * The service process itself, once at start: its process object grants
- * access to SYSTEM, Administrators and the account it runs as, and no
- * longer to the logon session.
- *
- * A worker runs as the same account in the same logon session. With
- * restricting SIDs it passes the account check on the service process and
- * - through the logon session SID, which the DACL a process normally gets
- * grants read and execute - the second check too. Low integrity then
- * removes reading and writing, but leaves what Windows counts as
- * "execute" on a process, and that includes terminating it: a hostile
- * document could stop the service. Without the logon session in the DACL
- * the second check fails and the worker gets nothing. (Without restricting
- * SIDs there is one check, which the account passes: this changes nothing
- * then, and does no harm.)
- */
+* Function: sandbox_protect_self
+*
+* Description: The service process itself, once at start: its process object
+*              grants access to SYSTEM, Administrators and the account it runs
+*              as, and no longer to the logon session.
+*
+*              A worker runs as the same account in the same logon session.
+*              With restricting SIDs it passes the account check on the service
+*              process and
+*              - through the logon session SID, which the DACL a process normally gets
+*              grants read and execute - the second check too. Low integrity
+*              then removes reading and writing, but leaves what Windows counts
+*              as "execute" on a process, and that includes terminating it: a
+*              hostile document could stop the service. Without the logon
+*              session in the DACL the second check fails and the worker gets
+*              nothing. (Without restricting SIDs there is one check, which the
+*              account passes: this changes nothing then, and does no harm.)
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
+*               valid descriptor.
+*               Changes security settings of objects (SetKernelObjectSecurity).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int sandbox_protect_self(struct dsc$descriptor *err)
 {
+    DSC_IN(err);
     static const $DESCRIPTOR(m_self, "cannot restrict access to the service process");
     DWORD account[SANDBOX_SID_WORDS], acl[SANDBOX_ACL_WORDS];
     SECURITY_DESCRIPTOR sd;
@@ -551,34 +904,78 @@ int sandbox_protect_self(struct dsc$descriptor *err)
 #define WORKER_DESKTOP (DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS | DESKTOP_CREATEWINDOW | \
                         DESKTOP_CREATEMENU | DESKTOP_ENUMERATE | READ_CONTROL)
 
-/* the name of a window station or desktop: UTF-16, in a class D string */
+/*
+* Function: ui_name
+*
+* Description: the name of a window station or desktop: UTF-16, in a class D
+*              string
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       obj        HANDLE            -               IN
+*       name       dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int ui_name(HANDLE obj, struct dsc$descriptor *name)
 {
+    DSC_IN(name);
     DWORD need = 0;
     return obj && $VMS_STATUS_SUCCESS(dsc_get_w(name, 256)) &&
            GetUserObjectInformationW(obj, UOI_NAME, WBUF(name), (DWORD) name->dsc$w_length, &need);
 }
 
 /*
- * One more entry in the DACL of a window station or desktop: "sid: mask".
- * obj: a handle with READ_CONTROL and WRITE_DAC. Returns a Windows error
- * code, ERROR_SUCCESS also when there was nothing to do.
- *
- * The DACL is read, copied entry by entry with the new one at the end,
- * and written back - with GetUserObjectSecurity and SetUserObjectSecurity,
- * which hand the descriptor to the object as it is (this is how
- * Microsoft's sample "Starting an Interactive Client Process" adds a
- * logon session to a window station). SetSecurityInfo would do more than
- * asked: it works out inherited entries anew, and for these objects there
- * is nothing to inherit from.
- *
- * Two cases leave the DACL alone:
- *   - the SID has these rights already (the service was started before on
- *     this window station - by hand, in a console);
- *   - the object has no DACL at all, which means access for everybody.
- *     A DACL with one entry in its place would lock everybody else out,
- *     the service itself included.
- */
+* Function: ui_grant
+*
+* Description: One more entry in the DACL of a window station or desktop: "sid:
+*              mask". obj: a handle with READ_CONTROL and WRITE_DAC. Returns a
+*              Windows error code, ERROR_SUCCESS also when there was nothing to
+*              do.
+*
+*              The DACL is read, copied entry by entry with the new one at the
+*              end, and written back - with GetUserObjectSecurity and
+*              SetUserObjectSecurity, which hand the descriptor to the object
+*              as it is (this is how Microsoft's sample "Starting an
+*              Interactive Client Process" adds a logon session to a window
+*              station). SetSecurityInfo would do more than asked: it works out
+*              inherited entries anew, and for these objects there is nothing
+*              to inherit from.
+*
+*              Two cases leave the DACL alone:
+*                - the SID has these rights already (the service was started before on
+*                  this window station - by hand, in a console);
+*                - the object has no DACL at all, which means access for everybody.
+*                  A DACL with one entry in its place would lock everybody else out,
+*                  the service itself included.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       obj        HANDLE    -               IN
+*       sid        DWORD *   const           IN
+*       mask       DWORD     -               IN
+*
+* Side effects: Changes security settings of objects (AddAccessAllowedAceEx).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static DWORD ui_grant(HANDLE obj, const DWORD *sid, DWORD mask)
 {
     SECURITY_INFORMATION what = DACL_SECURITY_INFORMATION;
@@ -669,9 +1066,29 @@ done:
     return rc;
 }
 
-/* the integrity label "low" on a window station or desktop: who passes
- * its DACL may then write to it from a process at low integrity. obj: a
- * handle with WRITE_OWNER (it is the owner's right to set the label). */
+/*
+* Function: ui_label_low
+*
+* Description: the integrity label "low" on a window station or desktop: who
+*              passes its DACL may then write to it from a process at low
+*              integrity. obj: a handle with WRITE_OWNER (it is the owner's
+*              right to set the label).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       obj        HANDLE    -               IN
+*
+* Side effects: Changes security settings of objects (SetSecurityInfo).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static DWORD ui_label_low(HANDLE obj)
 {
     static const DESCRIPTOR_W(sddl, L"S:(ML;;NW;;;LW)");
@@ -693,8 +1110,35 @@ static DWORD ui_label_low(HANDLE obj)
     return rc;
 }
 
+/*
+* Function: ui_warn
+*
+* Description: A warning in the log: what, and the text of the Windows error
+*              rc.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       what       dsc$descriptor *  const           IN
+*       rc         DWORD             -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if what is not
+*               a valid descriptor.
+*               Through plat_log: changes g_evsrc, g_logdate and g_logfile;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static void ui_warn(const struct dsc$descriptor *what, DWORD rc)
 {
+    DSC_IN(what);
     $DESCRIPTOR_D(m);
     win_error(&m, what, rc);
     plat_log(LOG_WARN, &m);
@@ -702,51 +1146,78 @@ static void ui_warn(const struct dsc$descriptor *what, DWORD rc)
 }
 
 /*
- * sandbox_prepare_desktop() - the workers can use the window station and
- * desktop they are started on
- *
- * A worker is given no window station or desktop of its own: Windows
- * connects it to those of its logon session, which is the service's. It
- * does so when user32 initialises in the worker, by opening both objects
- * with the worker's token - and LibreOffice loads user32 and creates
- * windows there, hidden ones for its message loop, even when it only
- * converts. Two of the token's restrictions are in the way of that unless
- * the objects are prepared for them; once, at service start, before the
- * first worker:
- *
- * Restricting SIDs (c->sandbox_sids). Windows creates the window station
- * and desktop of a service's logon session with a DACL for the service
- * account (documented under "Window Station and Desktop Creation"). A
- * token with restricting SIDs needs every access granted twice, to the
- * account and to one of its restricting SIDs, and that DACL names none of
- * the worker's - not the logon session either, which is what the window
- * station of a signed-on user grants. user32 then does not initialise:
- * LibreOffice cannot be loaded, and a program that needs user32 from its
- * first instruction ends with exit code 0xC0000142. So both DACLs get one
- * more entry: the desk SID, with WORKER_WINSTA and WORKER_DESKTOP.
- *
- * Low integrity (c->sandbox_lowil). Creating a window is a write access
- * to the desktop, and a process may not write to an object labelled above
- * its own level. A desktop without a label counts as medium, so a worker
- * at low integrity could look at it and not use it. The desktop therefore
- * gets the label "low". (Chromium's sandbox lowers the label of the
- * desktop it starts its processes on for the same reason; the interactive
- * desktop of a signed-on user carries the low label from the start.) The
- * window station keeps its level: all that WORKER_WINSTA holds counts as
- * reading or executing, which the level does not limit.
- *
- * Neither opens the two objects to anybody else. The label leaves the
- * DACL in charge, and the DACL's new entry is worth something only in a
- * token whose account passes the DACL as well (desk_sid). What a worker
- * may do to the windows of other processes on the desktop is limited by
- * the job's UI restrictions (make_job) and by what the desk SID is not
- * given.
- *
- * A step that fails is logged as a warning and is not the end: the
- * self-test shows whether LibreOffice starts, and under which
- * restrictions. When all went well, one line in the log names the two
- * objects - the question after a failed self-test is whether this ran.
- */
+* Function: sandbox_prepare_desktop
+*
+* Description: sandbox_prepare_desktop() - the workers can use the window
+*              station and desktop they are started on
+*
+*              A worker is given no window station or desktop of its own:
+*              Windows connects it to those of its logon session, which is the
+*              service's. It does so when user32 initialises in the worker, by
+*              opening both objects with the worker's token - and LibreOffice
+*              loads user32 and creates windows there, hidden ones for its
+*              message loop, even when it only converts. Two of the token's
+*              restrictions are in the way of that unless the objects are
+*              prepared for them; once, at service start, before the first
+*              worker:
+*
+*              Restricting SIDs (c->sandbox_sids). Windows creates the window
+*              station and desktop of a service's logon session with a DACL for
+*              the service account (documented under "Window Station and
+*              Desktop Creation"). A token with restricting SIDs needs every
+*              access granted twice, to the account and to one of its
+*              restricting SIDs, and that DACL names none of the worker's - not
+*              the logon session either, which is what the window station of a
+*              signed-on user grants. user32 then does not initialise:
+*              LibreOffice cannot be loaded, and a program that needs user32
+*              from its first instruction ends with exit code 0xC0000142. So
+*              both DACLs get one more entry: the desk SID, with WORKER_WINSTA
+*              and WORKER_DESKTOP.
+*
+*              Low integrity (c->sandbox_lowil). Creating a window is a write
+*              access to the desktop, and a process may not write to an object
+*              labelled above its own level. A desktop without a label counts
+*              as medium, so a worker at low integrity could look at it and not
+*              use it. The desktop therefore gets the label "low". (Chromium's
+*              sandbox lowers the label of the desktop it starts its processes
+*              on for the same reason; the interactive desktop of a signed-on
+*              user carries the low label from the start.) The window station
+*              keeps its level: all that WORKER_WINSTA holds counts as reading
+*              or executing, which the level does not limit.
+*
+*              Neither opens the two objects to anybody else. The label leaves
+*              the DACL in charge, and the DACL's new entry is worth something
+*              only in a token whose account passes the DACL as well
+*              (desk_sid). What a worker may do to the windows of other
+*              processes on the desktop is limited by the job's UI restrictions
+*              (make_job) and by what the desk SID is not given.
+*
+*              A step that fails is logged as a warning and is not the end: the
+*              self-test shows whether LibreOffice starts, and under which
+*              restrictions. When all went well, one line in the log names the
+*              two objects - the question after a failed self-test is whether
+*              this ran.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          config *  const           IN
+*
+* Side effects: Changes the console, the desktop or windows (CloseDesktop).
+*               Through plat_log, ui_grant, ui_label_low, ui_warn: changes
+*               g_evsrc, g_logdate and g_logfile; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; changes security settings of objects; writes
+*               the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 void sandbox_prepare_desktop(const config *c)
 {
     static const $DESCRIPTOR(m_station, "cannot let the workers use the service's window station; with "
@@ -776,6 +1247,10 @@ void sandbox_prepare_desktop(const config *c)
     if (!named && rc == ERROR_SUCCESS) rc = ERROR_INVALID_HANDLE;
 
     if (c->sandbox_sids) {
+        /* base: what stands in the way of both steps alike (no names, no
+         * SID). Each step starts from it and reports its own outcome, so
+         * the log names the object that could not be prepared - and with a
+         * shared cause, both. */
         DWORD base = rc, r;
         if (base == ERROR_SUCCESS && !desk_sid(sid)) base = ERROR_INVALID_SID;
         r = base;
@@ -802,6 +1277,8 @@ void sandbox_prepare_desktop(const config *c)
     if (c->sandbox_lowil) {
         DWORD r = rc;
         if (r == ERROR_SUCCESS) {
+            /* WRITE_OWNER is the right that setting a mandatory label
+             * needs; the DACL is not touched here, so no WRITE_DAC */
             dk = OpenDesktopW(W(&dk_name), 0, FALSE, READ_CONTROL | WRITE_OWNER);
             r = dk ? ui_label_low((HANDLE) dk) : GetLastError();
             if (dk) CloseDesktop(dk);
@@ -815,8 +1292,8 @@ void sandbox_prepare_desktop(const config *c)
         $DESCRIPTOR_D(a);
         $DESCRIPTOR_D(b);
         $DESCRIPTOR_D(m);
-        if ($VMS_STATUS_SUCCESS(dsc_from_w(&a, W(&ws_name), -1)) &&
-            $VMS_STATUS_SUCCESS(dsc_from_w(&b, W(&dk_name), -1)) &&
+        if ($VMS_STATUS_SUCCESS(dsc_from_wd(&a, &ws_name, -1)) &&
+            $VMS_STATUS_SUCCESS(dsc_from_wd(&b, &dk_name, -1)) &&
             $VMS_STATUS_SUCCESS(str$concat(&m, &m_ready, &a, &k_backslash, &b, DSC_END)))
             plat_log(LOG_INFO, &m);
         str$free1_dx(&a);
@@ -827,9 +1304,48 @@ void sandbox_prepare_desktop(const config *c)
     str$free1_dx(&dk_name);
 }
 
+/*
+* Function: plat_run_worker
+*
+* Description: converts in -> out (PDF) in a sandboxed process; profile is the
+*              LibreOffice user profile directory prepared for this job
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       profile    dsc$descriptor *  const           IN
+*       in         dsc$descriptor *  const           IN
+*       out        dsc$descriptor *  const           IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if profile, in,
+*               out or err are not a valid descriptor.
+*               Ends the process.
+*               Starts, ends or controls processes and jobs
+*               (AssignProcessToJobObject, CreateProcessAsUserW, ResumeThread,
+*               TerminateJobObject, TerminateProcess).
+*               Through env_add, make_job, plat_mkdir, sandbox_open,
+*               sandbox_started: changes dsc_nul, g_evsrc, g_logdate and
+*               g_logfile; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; changes
+*               security settings of objects; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int plat_run_worker(const config *c, const struct dsc$descriptor *profile, const struct dsc$descriptor *in,
                     const struct dsc$descriptor *out, struct dsc$descriptor *err)
 {
+    DSC_IN(profile);
+    DSC_IN(in);
+    DSC_IN(out);
+    DSC_IN(err);
     static const $DESCRIPTOR(m_profile, "bad profile path");
     static const $DESCRIPTOR(m_tmp, "cannot create the worker's temp directory");
     static const $DESCRIPTOR(m_args, "worker arguments not representable");
@@ -890,7 +1406,7 @@ int plat_run_worker(const config *c, const struct dsc$descriptor *profile, const
         $DESCRIPTOR_D(sr);
         UINT n = 0;
         if ($VMS_STATUS_SUCCESS(dsc_get_w(&sr, MAX_PATH + 1))) n = GetSystemWindowsDirectoryW(WBUF(&sr), WCHARS(&sr));
-        if (n == 0 || n >= WCHARS(&sr) || !$VMS_STATUS_SUCCESS(dsc_from_w(&sysroot, W(&sr), (int) n))) {
+        if (n == 0 || n >= WCHARS(&sr) || !$VMS_STATUS_SUCCESS(dsc_from_wd(&sysroot, &sr, (int) n))) {
             str$free1_dx(&sr);
             goto done;
         }

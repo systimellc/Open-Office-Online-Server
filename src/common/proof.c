@@ -25,20 +25,77 @@
 #include "text.h"
 #include "plat.h"
 
+/*
+* Function: be32
+*
+* Description: big-endian, byte by byte: the proof's layout is the same on
+*              every machine and no buffer is read or written through a wider
+*              pointer
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       b          buf *     -               IN/OUT
+*       v          uint32_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 static int be32(buf *b, uint32_t v)
 {
     unsigned char t[4];
+    struct dsc$descriptor four;
     t[0] = (unsigned char) (v >> 24);
     t[1] = (unsigned char) (v >> 16);
     t[2] = (unsigned char) (v >> 8);
     t[3] = (unsigned char) v;
-    return buf_add(b, t, 4);
+    dsc_view(&four, t, sizeof t);
+    return buf_append(b, &four);
 }
 
+/*
+* Function: proof_data
+*
+* Description: The signed bytes:
+*                4-byte big-endian length of the access token, the token (UTF-8),
+*                4-byte big-endian length of the URL, the URL in upper case,
+*                4-byte big-endian 8, the timestamp as 8-byte big-endian .NET ticks.
+*              url is the complete request URL, access_token parameter
+*              included.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        buf *             -               IN/OUT
+*       token      dsc$descriptor *  const           IN
+*       url        dsc$descriptor *  const           IN
+*       ticks      uint64_t          -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if token or url
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int proof_data(buf *out, const struct dsc$descriptor *token, const struct dsc$descriptor *url, uint64_t ticks)
 {
+    DSC_IN(token);
+    DSC_IN(url);
     $DESCRIPTOR_D(up);
     unsigned char t[8];
+    struct dsc$descriptor eight;
     size_t i;
     int ok;
     /* The host computes the same bytes from the URL it received, upper-
@@ -51,49 +108,118 @@ int proof_data(buf *out, const struct dsc$descriptor *token, const struct dsc$de
         if ((unsigned char) url->dsc$a_pointer[i] >= 0x80) return 0;
     if (!$VMS_STATUS_SUCCESS(str$upcase(&up, url))) return 0;
     for (i = 0; i < 8; i++) t[i] = (unsigned char) (ticks >> (56 - 8 * i));
+    dsc_view(&eight, t, sizeof t);
     ok = be32(out, (uint32_t) token->dsc$w_length) && buf_append(out, token) &&
          be32(out, (uint32_t) up.dsc$w_length) && buf_append(out, &up) &&
-         be32(out, 8) && buf_add(out, t, 8);
+         be32(out, 8) && buf_append(out, &eight);
     str$free1_dx(&up);
     return ok;
 }
 
+/*
+* Function: proof_sign
+*
+* Description: The values of the X-WOPI-Proof and X-WOPI-ProofOld headers for a
+*              call with the access token token to url at ticks (the time in
+*              .NET ticks): the proof data signed with the current and with the
+*              old proof key, base64, into proof and proof_old. 1, or 0 if a
+*              signature could not be made.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       token      dsc$descriptor *  const           IN
+*       url        dsc$descriptor *  const           IN
+*       ticks      uint64_t          -               IN
+*       zone       unsigned int      -               IN
+*       proof      dsc$descriptor *  -               IN/OUT
+*       proof_old  dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if token, url,
+*               proof or proof_old are not a valid descriptor.
+*               Can give the memory of proof and proof_old back (they are empty
+*               then).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
 int proof_sign(const struct dsc$descriptor *token, const struct dsc$descriptor *url, uint64_t ticks,
                unsigned int zone, struct dsc$descriptor *proof, struct dsc$descriptor *proof_old)
 {
+    DSC_IN(token);
+    DSC_IN(url);
+    DSC_IN(proof);
+    DSC_IN(proof_old);
     buf data;
-    unsigned char sig[512];               /* up to 4096-bit keys */
-    size_t len;
+    /* the signature's bytes: a class D string the platform fills - no
+     * array of a guessed size (512 bytes held keys of up to 4096 bits) */
+    $DESCRIPTOR_D(sig);
     int ok = 0;
     buf_init(&data, zone, 0);
     if (!proof_data(&data, token, url, ticks)) goto done;
-    if (!plat_proof_sign(0, data.p, data.len, sig, sizeof sig, &len)) goto done;
+    if (!plat_proof_sign(0, &data.d, &sig)) goto done;
     /* STR$FREE1_DX empties the class D string the base64 is appended to */
     str$free1_dx(proof);
-    if (!$VMS_STATUS_SUCCESS(b64_append(proof, sig, len, 0))) goto done;
-    if (!plat_proof_sign(1, data.p, data.len, sig, sizeof sig, &len)) goto done;
+    if (!$VMS_STATUS_SUCCESS(b64_append(proof, &sig, 0))) goto done;
+    if (!plat_proof_sign(1, &data.d, &sig)) goto done;
     str$free1_dx(proof_old);
-    if (!$VMS_STATUS_SUCCESS(b64_append(proof_old, sig, len, 0))) goto done;
+    if (!$VMS_STATUS_SUCCESS(b64_append(proof_old, &sig, 0))) goto done;
     ok = 1;
 done:
+    str$free1_dx(&sig);
     buf_free(&data);
     return ok;
 }
 
 /*
- * PUBLICKEYBLOB of the old CryptoAPI, which is what "value"/"oldvalue" in
- * discovery hold (hosts such as SharePoint 2013 import it with
- * RSACryptoServiceProvider.ImportCspBlob):
- *   BLOBHEADER  bType 0x06 (PUBLICKEYBLOB), bVersion 2, reserved 0,
- *               aiKeyAlg 0x0000A400 (CALG_RSA_KEYX), little-endian
- *   RSAPUBKEY   magic "RSA1", bitlen, pubexp (32-bit little-endian)
- *   modulus     little-endian, bitlen/8 bytes
- * Hence every such value starts with "BgIAAACkAABSU0Ex".
- */
-int proof_csp_blob(struct dsc$descriptor *out, const unsigned char *mod, size_t modlen,
-                   const unsigned char *exp, size_t explen)
+* Function: proof_csp_blob
+*
+* Description: PUBLICKEYBLOB of the old CryptoAPI, which is what
+*              "value"/"oldvalue" in discovery hold (hosts such as SharePoint
+*              2013 import it with RSACryptoServiceProvider.ImportCspBlob):
+*                BLOBHEADER  bType 0x06 (PUBLICKEYBLOB), bVersion 2, reserved 0,
+*                            aiKeyAlg 0x0000A400 (CALG_RSA_KEYX), little-endian
+*                RSAPUBKEY   magic "RSA1", bitlen, pubexp (32-bit little-endian)
+*                modulus     little-endian, bitlen/8 bytes
+*              Hence every such value starts with "BgIAAACkAABSU0Ex".
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       modulus    dsc$descriptor *  const           IN
+*       exponent   dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out, modulus
+*               or exponent are not a valid descriptor.
+*               Can give the memory of out back (it is empty then).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int proof_csp_blob(struct dsc$descriptor *out, const struct dsc$descriptor *modulus,
+                   const struct dsc$descriptor *exponent)
 {
+    DSC_IN(out);
+    DSC_IN(modulus);
+    DSC_IN(exponent);
+    /* the two numbers' bytes, each read in the loops below inside its own
+     * length; unsigned, because they are shifted into numbers */
+    const unsigned char *mod = (const unsigned char *) modulus->dsc$a_pointer;
+    const unsigned char *exp = (const unsigned char *) exponent->dsc$a_pointer;
+    size_t modlen = modulus->dsc$w_length, explen = exponent->dsc$w_length;
     unsigned char blob[20 + 512];
+    struct dsc$descriptor whole;
     uint32_t e = 0, bits;
     size_t i;
     /* leading zero bytes of the big-endian modulus are not part of it */
@@ -109,23 +235,56 @@ int proof_csp_blob(struct dsc$descriptor *out, const unsigned char *mod, size_t 
     for (i = 0; i < 4; i++) blob[16 + i] = (unsigned char) (e >> (8 * i));
     for (i = 0; i < modlen; i++) blob[20 + i] = mod[modlen - 1 - i];
     str$free1_dx(out);
-    return $VMS_STATUS_SUCCESS(b64_append(out, blob, 20 + modlen, 0));
+    dsc_view(&whole, blob, 20 + modlen);
+    return $VMS_STATUS_SUCCESS(b64_append(out, &whole, 0));
 }
 
-int proof_key_attrs(int old, unsigned int zone, struct dsc$descriptor *value, struct dsc$descriptor *modulus,
+/*
+* Function: proof_key_attrs
+*
+* Description: The three attributes discovery carries for one proof key: the
+*              key as a CSP blob (what .NET hosts import) and its modulus and
+*              exponent on their own (what the others use), all base64. The
+*              public key comes from the platform; the private one never leaves
+*              it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       old        int               -               IN
+*       value      dsc$descriptor *  -               IN/OUT
+*       modulus    dsc$descriptor *  -               IN/OUT
+*       exponent   dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value,
+*               modulus or exponent are not a valid descriptor.
+*               Can give the memory of exponent and modulus back (they are
+*               empty then).
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int proof_key_attrs(int old, struct dsc$descriptor *value, struct dsc$descriptor *modulus,
                     struct dsc$descriptor *exponent)
 {
-    buf m, e;
+    DSC_IN(value);
+    DSC_IN(modulus);
+    DSC_IN(exponent);
+    $DESCRIPTOR_D(m);
+    $DESCRIPTOR_D(e);
     int ok;
-    buf_init(&m, zone, 4096);
-    buf_init(&e, zone, 64);
     str$free1_dx(modulus);
     str$free1_dx(exponent);
     ok = plat_proof_public(old, &m, &e) &&
-         proof_csp_blob(value, m.p, m.len, e.p, e.len) &&
-         $VMS_STATUS_SUCCESS(b64_append(modulus, m.p, m.len, 0)) &&
-         $VMS_STATUS_SUCCESS(b64_append(exponent, e.p, e.len, 0));
-    buf_free(&m);
-    buf_free(&e);
+         proof_csp_blob(value, &m, &e) &&
+         $VMS_STATUS_SUCCESS(b64_append(modulus, &m, 0)) &&
+         $VMS_STATUS_SUCCESS(b64_append(exponent, &e, 0));
+    str$free1_dx(&m);
+    str$free1_dx(&e);
     return ok;
 }

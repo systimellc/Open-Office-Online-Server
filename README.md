@@ -1,4 +1,4 @@
-# Open Office Online Server 0.30.0 – C on vmsrt, Windows service, LibreOffice back end
+# Open Office Online Server 0.50.0 – C on vmsrt, Windows service, LibreOffice back end
 
 A WOPI server (the protocol of Office Online Server) for SharePoint Server,
 Exchange Server and other WOPI hosts, written in C on the vmsrt runtime and
@@ -18,32 +18,42 @@ behaviour is compile- and mock-verified and still has to be run on Windows
 | Hosts | SharePoint Server (view, embedview), Exchange Server (attachment preview) |
 | Start page | **Open Office Online Server**: links and embed code for documents on web servers and file shares (Online Viewers, off by default) |
 | Formats | doc docm docx dot dotm dotx odt rtf · ods xls xlsb xlsm xlsx · odp pot potm potx pps ppsm ppsx ppt pptm pptx · pdf |
-| Platform | Windows Server 2016 or later / Windows 10 or later, x64 |
-| Build | Visual Studio 2022 or 2026, ClangCL toolset, Visual Studio Installer Projects |
+| Platform | Windows Server 2025, Full Desktop, x64 (Server Core unsupported - LibreOffice's DLLs will not load there) |
+| Build | Visual Studio 2022 or 2026, ClangCL toolset, WiX Toolset v3 |
 | Licence | LGPL-2.1-or-later, Copyright (C) Bruli, 2026 |
 
 ## Contents
 
 ```
-WopiServer.sln                 solution: 4 C projects + the setup project
+WopiServer.sln                 solution: 4 C projects, the language DLLs, the package, the wizard, BuildVersion
 azure-pipelines.yml            build pipeline for Azure DevOps Server (see "Build pipeline")
 projects\                      vmsrt_core, wopicore, wopisvc, lokworker (.vcxproj), common.props
-installer\WopiServerSetup.vdproj   Visual Studio Installer Project -> WopiServerSetup.msi
-installer\systime.ico, banner.bmp  the product icon and the banner of the setup dialogs (Pantone 321 C, #008C95)
-vmsrt\                         vmsrt 0.4.0 (the Windows port), used unchanged
+projects\wopiui.vcxproj        lang\<tag>\wopiui.dll: the texts of one language (see "Languages")
+projects\languages.vcxproj     builds it for every language of projects\languages.props
+installer\wix\Product.wxs           WiX v3 source -> WopiServerSetup.msi, the one package of the product
+installer\wix\Options.wxs           its settings pages: a field or checkbox for every property, each explained
+installer\wix\Languages.wxs         the language DLLs in the package (made by tools\mk_lang.py)
+installer\wix\WopiServerSetupWix.wixproj  the WiX MSBuild project that builds that MSI
+installer\wrapper\wopisetup.c       the branded wizard (OpenOfficeOnlineServer.exe) that runs the MSI it carries; /?, /extract
+installer\wrapper\wopisetup.vcxproj, .rc, .manifest  its project and resources: icon, embedded MSI, manifest
+installer\systime.ico, banner.bmp, dialog.bmp, license.rtf  the product icon, the pictures and the licence of the MSI's pages
+vmsrt\                         vmsrt 0.4.0 (the Windows port), with OTS$MOVE3/MOVE5 and STR$ANALYZE_SDESC_64 added
 src\common\                    portable server core (also built and tested on Linux)
 src\win\                       Windows layer: service, HTTP.sys, WinHTTP, CNG, sandbox, setup
 src\worker\                    lokworker: one LibreOfficeKit conversion per process, or one document that is edited
 web\                           the page of the editor: editor.html, sheet.html, reader.html, editor.css, editor.js
+lang\                          the texts of the pages: en-US.lang, the source, and one catalog per language
 tools\check-syms.ps1           post-build check (see "Strings and memory")
 tools\Set-BuildVersion.ps1     gives a build version numbers of its own (see "Version numbers")
-tools\Test-BuildStamp.ps1      setup project, before it builds: no package from a tree without such numbers
+projects\BuildVersion.vcxproj  runs it before every build of the solution (nothing to compile)
+tools\Test-BuildStamp.ps1      WiX project, before it builds: no package from a tree without such numbers
 tools\mkarchive.py             makes a source archive that has them already
 tools\mk_selftest_docs.py      makes the workbook and the presentation of the self-test, as a header (src\common\selftest_docs.h)
 tools\mk_web_assets.py         writes the files of web\ into the program, as a header (src\common\web_assets.h)
+tools\mk_lang.py               makes from lang\*.lang the text table, the string tables, the list of languages
 tools\Test-SetupPackage.ps1    build pipeline: shows and checks what the built package does on an upgrade
 tools\Sign-WopiFiles.ps1      signs the programs and the package, with a timestamp (see "Code signing")
-tools\Install-WopiBuildPrereqs.ps1   prepares the build agent (Visual Studio, Clang tools, Installer Projects)
+tools\Install-WopiBuildPrereqs.ps1   prepares the build agent (Visual Studio, Clang tools, WiX Toolset)
 test\                          Linux test build, unit and end-to-end tests, fuzz targets, wincheck.sh
 docs\HOSTS.md                  connecting SharePoint, Exchange, Skype for Business
 docs\SECURITY.md               the security model in detail
@@ -73,6 +83,71 @@ STR$ (`dsc_to_w`, `dsc_get_w`), so they get the same guard checks. The
 server works in UTF-8 and converts at the API call; `W(d)` passes such a
 descriptor to a Win32 function. The conventions are written out in
 `src/common/dsc.h` and `src/win/winutil.h`.
+
+A string goes from one function to another as a descriptor, by reference -
+never as its `dsc$a_pointer` with a length beside it. The length then
+travels with the address and a callee cannot read or write past what its
+caller owns; a piece of a string is passed as a view (`dsc_part`), which is
+clamped to the string it is cut from. `dsc$a_pointer` itself is left to
+three kinds of code (`src/common/dsc.h`, "a string's bytes"):
+
+- the routines that implement strings (`dsc.c`, `text.c`, `buf.c`);
+- a byte loop over one string inside one function, bounded by that
+  string's own length - the parsers and validators;
+- a call into something that knows no descriptors: Windows, the few system
+  calls of the worker, LibreOfficeKit. Where the callee takes a length
+  (`WriteFile`, HTTP.sys), it is given the descriptor's. Where it wants a
+  C string, the pointer is handed out by an accessor that **checks** the
+  terminating NUL: `dsc_z` for a string built to end in one, `dsc_zk` for
+  a `$DESCRIPTOR` constant, `W(d)` / `dsc_z16` for UTF-16. A string that
+  fails the check is replaced by an empty one - the callee fails on an
+  empty name; it does not read on through memory.
+
+A descriptor's length is a word: a string holds at most 65535 bytes. Data
+that can be longer - a response body, a file's contents, a tile's pixels, a
+frame of the editing worker, a OneNote section and the text of its runs,
+text LibreOffice returns -
+is **not** passed as an address with a length beside it either. It is
+described by a **64-bit descriptor** (`struct dsc64$descriptor`, DSC64$ in
+the OpenVMS Calling Standard; `src/common/dsc.h`, "data past 65535 bytes")
+and goes by reference like any string:
+
+- views (`dsc64_view`, `dsc64_part`, `dsc64_of`, `dsc64_from_z`) describe
+  memory somebody else owns; a part is clamped to what it is cut from;
+- the type says the form: `struct dsc$descriptor *` is a string, for STR$;
+  `struct dsc64$descriptor *` is data, for the `dsc64_` routines, which do
+  for data what STR$ does for strings (`dsc64_find` for `STR$POSITION`,
+  `dsc64_eq` for `STR$COMPARE_EQL`). A piece that is a string value becomes
+  a 32-bit view (`dsc64_text`), refused if it is longer than a string.
+  vmsrt's STR$ routines do not tell the two forms apart by looking at the
+  descriptor, as OpenVMS does: on this port a 32-bit descriptor has compiler
+  padding where the 64-bit form has its mark, and a one-character string
+  with -1 left in that padding was read as a 64-bit descriptor - found by
+  the fuzz tests (`vmsrt/src/str.c`, `src_of`);
+- reads and writes at an offset are checked against the descriptor
+  (`dsc64_get`, `dsc64_put`);
+- a 64-bit string the program allocates comes from **`LIB$GET_VM_64` in a
+  vmsrt zone** and goes back through `LIB$FREE_VM_64` (`dsc64_get1`,
+  `dsc64_free1`; the growing one is `buf`, `src/common/buf.h`) - never from
+  the C library. vmsrt puts a checked header and trailer around the block
+  and verifies the zone, so a write past the end of a body or a pixel
+  buffer is found by the allocator; `LIB$FREE_VM_64` is given the length
+  the block was allocated with and refuses another.
+
+Text that comes the other way - what LibreOffice hands back, in its own
+memory and of any length - gets a 64-bit view at the place it arrives
+(`dsc64_from_z`: measured there, once) and is passed on as that. Where
+LibreOffice is handed memory of ours without a length - `paintTile` writes
+width x height x 4 bytes to an address - the length is checked against the
+block's descriptor before the call. A reason for a failure is never copied
+into a caller's buffer: it is a constant descriptor that is pointed at
+(`ONE_WHY` in `src/one`), or a class D string.
+
+One program stands outside all of this, on purpose: the setup wizard
+(`installer/wrapper/wopisetup.c`, built as `OpenOfficeOnlineServer.exe`). It is a user interface around
+`msiexec`, holds no install logic and is not part of the service; it uses
+the C runtime and fixed buffers, with every formatted text checked for
+having fitted (`fmt_w`).
 
 Every copy goes through `LIB$MOVC5` (directly, inside STR$, or via
 `mem_move` for data longer than a descriptor). Memory comes from vmsrt
@@ -108,6 +183,224 @@ and `ConvertSidToStringSidW`, `CoTaskMemFree` after `SHGetKnownFolderPath`,
 can write into the caller's memory instead, it does. The list, and why one
 allocator, is in `src/common/dsc.h` ("Memory").
 
+## Coding standards
+
+The rules the code in `src\` is written to. Each says where it is spelled
+out and, where a tool can check it, which one does. The section above
+gives the reasons at length; this is the list.
+
+**Who does what.** This server is a showcase of how a designer can have
+secure code written by an AI. Bruli designs: the architecture, these
+rules, what each change is to do, and the review of what comes back.
+Claude writes the code to that design. The change history of every
+function names both (rule 3): the author designed the change, the
+implementor wrote it. The rules are made so that a tool can hold the
+code to them - the checks named with each rule run in `make check` -
+rather than so that anyone has to take it on trust that they were kept.
+
+**1. Language.** C on vmsrt. Code, comments and documentation are in
+English only.
+
+**2. Comments say why.** A comment explains why the code is the way it
+is - the constraint, the failure it prevents, the measurement behind a
+number - and not what the next line does. A comment is checked against
+the code it stands at when it is written and when that code changes: a
+comment that is wrong is a fault like a wrong line of code.
+
+**3. Function headers.** Every function of the program, of the setup
+wizard and of vmsrt carries a header in this form:
+
+```c
+/*
+* Function: known_header
+*
+* Description: The number HTTP.sys gives the request header name in
+*              KnownHeaders, for the headers the server reads; -1 for any
+*              other name (it is then among the unknown headers).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int known_header(const struct dsc$descriptor *name)
+```
+
+The Description and the Change history are written by hand: what the
+function does and returns, and a line for every change - the date, the
+author (who designed the change), the implementor (who wrote the code) and
+what was changed. `make check` fails on a history line without these four
+columns. The rest is a statement about the code, and a statement
+about code that is written by hand is wrong the first time the code changes
+and the comment does not - so `tools/fnheader.py` derives it, and
+`make check` fails when a header no longer matches its function:
+
+- *Parameters*: the type as declared (`struct` left out), `const` or
+  `volatile` of what a pointer points to (of the value itself for a
+  parameter passed by value), and the direction. **IN**: the function only
+  reads it. **OUT**: the first thing the function does with it (a test for
+  NULL aside) is to write it - it makes the value, the caller's variable
+  need hold nothing yet (`dsc_view`, `mem_fill`, an empty class D string
+  filled by STR$). **IN/OUT**: it reads what the caller gave and changes
+  it.
+- *Side effects*: what the function changes beyond its parameters and its
+  return value - file-scope variables by name, memory of a parameter given
+  back, files, pipes and sockets written, processes started or ended, the
+  registry, services, certificates and the HTTP.sys configuration, the
+  Event Log, LibreOfficeKit called, callbacks called, the process stopped on
+  an invalid descriptor - directly and, marked "Through ...", by the
+  program's functions it calls. Memory taken from and given back to a
+  vmsrt zone is not listed: that is the library's state, the same for every
+  caller. vmsrt's own functions are described within vmsrt; their effects
+  are not repeated in the program's headers.
+
+`python3 -I tools/fnheader.py --write` writes the headers and the checks of
+rule 15 after a change, and adds a header to a new function, with a
+history line naming the day, `--author` and `--implementor` (by default
+Bruli, who designs, and Claude, who codes), taking its description from the
+comment above it or from the comment at its prototype; `--check` is what
+`make check` runs.
+
+**4. Strings are descriptors.** Every string is a `struct dsc$descriptor`
+handled by the vmsrt STR$ routines; constants are
+`static const $DESCRIPTOR(name, "text")`, strings the program builds are
+class D, values taken out of other memory are class S views (`dsc_view`,
+`dsc_part`), which are never a STR$ destination. No string constant is a C
+array. (`src/common/dsc.h`; checked by `test/check_dsc.py`.)
+
+**5. A string is passed as its descriptor, by reference** - never as
+`dsc$a_pointer` with a length beside it. A descriptor's pointer is taken
+out only by the routines that implement strings (`dsc.c`, `text.c`,
+`buf.c`), by a byte loop over one string inside one function that is
+bounded by that string's own length, and at a call into something that
+knows no descriptors (the operating system, LibreOfficeKit). (Checked by
+`test/check_dsc.py`.)
+
+**6. Calls into the system and LibreOfficeKit.** A callee that takes a
+length is given the descriptor's own. A callee that wants a C string is
+given the pointer by an accessor that checks the terminating NUL -
+`dsc_z`, `dsc_zk`, `W()` / `dsc_z16` - and gets an empty string if the
+check fails. A callee that takes an address and no length at all
+(`paintTile`) is called only after the length it will use has been checked
+against the descriptor of the block.
+
+**7. Data longer than 65535 bytes is a 64-bit descriptor**
+(`struct dsc64$descriptor`), passed by reference like a string, and never
+an address with a length: bodies, file contents, pixels, frames, OneNote
+sections, their pictures and the text of their runs, text LibreOffice
+returns. No function of the program takes an
+address followed by a length, except the listed routines that make
+descriptors and the doors where memory arrives from outside. (`dsc.h`,
+"data past 65535 bytes"; checked by `test/check_dsc.py`, which holds the
+list and the reason for each entry.)
+
+**8. The type says the form of a descriptor.** `struct dsc$descriptor *`
+is a 32-bit string and goes to STR$; `struct dsc64$descriptor *` is 64-bit
+data and goes to the `dsc64_` routines and `buf`. No routine decides by
+looking into a descriptor which of the two it was given: on this port a
+32-bit descriptor has compiler padding where the 64-bit form has its mark.
+(`vmsrt/src/str.c`, `src_of`.)
+
+**9. A descriptor is zeroed as a whole before its fields are set**
+(`dsc_view`, `dsc_init`), so the padding between its class and its pointer
+holds no leftovers.
+
+**10. Memory comes from vmsrt zones** - `LIB$GET_VM` / `LIB$FREE_VM` and
+STR$ - and from nothing else. A 64-bit string the program allocates comes
+from `LIB$GET_VM_64` in a zone and goes back through `LIB$FREE_VM_64` with
+the length it was allocated with (`dsc64_get1`, `dsc64_free1`, `buf`). A
+request's memory is in the request's zone, a worker frame's in the
+frame's; memory that belongs to LibreOffice or Windows goes back through
+their own function, in the function that received it.
+
+**11. No C library for memory or strings.** No `memcpy`, `memset`,
+`strlen`, `malloc`, `printf` ... in `src\` or `vmsrt\`; copies and fills go
+through `LIB$MOVC5` (`mem_move`, `mem_fill`, or inside STR$). No aggregate
+is zero-initialised with `= { 0 }` and no structure larger than 32 bytes
+is copied by assignment, because compilers turn both into `memset` /
+`memcpy` calls. The few system calls that remain are listed with their
+reasons. (Checked by `tools\check-syms.ps1`, `make check-syms`,
+`test/check_calls.py` and `test/wincheck.sh`, in optimised and unoptimised
+objects.)
+
+**12. Multi-byte values are read and written a byte at a time** (`ld_` /
+`st_` helpers, `mem_move`), never through a pointer of a wider type cast
+onto a byte buffer: file formats and frames are byte-aligned, an unaligned
+access faults on some machines and costs a split load on the others. A
+buffer that an API fills with a structure is declared with the alignment
+of that structure.
+
+**13. Lengths are checked where they are used.** A read or a write at an
+offset goes through a routine that checks it against the descriptor
+(`dsc_put`, `dsc_part`, `dsc64_get`, `dsc64_put`, `dsc64_part`); sums that
+could wrap are written as comparisons with what is left
+(`n > max - len`, not `len + n > max`).
+
+**14. Every status is checked** where the result decides what the server
+does or sends (`$VMS_STATUS_SUCCESS`). A reason for a failure is a
+constant descriptor that is pointed at or a class D string, never text
+copied into a buffer the caller sized.
+
+**15. Descriptor parameters are validated.** Every function that reads a
+descriptor it is given checks it at its head, before anything else:
+`DSC_IN(d)` / `DSC64_IN(d)`, and `DSC_IN_OPT` / `DSC64_IN_OPT` where NULL
+is an allowed value (`dsc.h`, "checked descriptor parameters"). Valid is:
+for a string, the data type text and class S - a pointer, or no pointer
+and the length 0, and an end that does not wrap the address space - or
+class D - empty, or a block of STR$'s zone that is intact and has exactly
+the descriptor's length (vmsrt `src_of`: a longer length would let a read
+run past the block, where its trailer check does not look); for 64-bit
+data, the MBO and MBMO marks, class S, data type text, and the same rules
+for pointer and length. A descriptor the function makes (OUT) is not
+checked: it has nothing to be valid yet. Arrays of descriptors (the
+`argv` of a program) are checked where an element is used.
+
+An invalid descriptor is a fault of the program, not of its input, and
+the process is stopped at once with a report - continuing would act on
+memory nobody can vouch for. The report names the file, line and
+parameter, the descriptor's fields and the call stack (module + offset,
+and the symbol where there is one):
+
+```
+%DSC-F-BADDSC, invalid descriptor at ../src/common/text.c:714: s
+-DSC-I-FIELDS, expected a 32-bit descriptor: length 3, dtype 14, class 99, pointer 0x000055dfcfe9c180
+-DSC-I-FRAME, #0 unit+0x000000000018477f
+...
+```
+
+The service writes it to its log and the first line to the Event Log; a
+worker into its `.err` note, which the service puts into its log line about
+the failed job; anything else to the standard error stream. Windows then
+ends the process with `RaiseFailFastException` (Windows Error Reporting
+keeps a dump when configured to), Linux with a trap (`SIGILL`, a core file
+where enabled). The fault report's own functions are not checked - a check
+there would report a fault while one is being reported - and vmsrt is not
+either: it is a library shared with other programs, which checks every
+descriptor STR$ is given in its own way and answers with a status
+(`STR$_ILLSTRCLA`, `LIB$_BADBLOADR`, `LIB$_BADBLOSIZ`).
+
+**16. Safe before fast.** Where a check costs time, the check stays.
+
+**Outside the rules, on purpose:** the setup wizard
+(`installer/wrapper/wopisetup.c`), a user interface around `msiexec` that
+uses the C runtime, keeps to rules 1 to 3 only; the tests are plain C
+harnesses.
+
+**Status of these rules.** All of them are what the code is, and the
+checks named with them enforce them in `make check` (and `test/wincheck.sh`
+for the Windows code).
+
 ## Building
 
 Visual Studio 2022 or 2026 with:
@@ -115,25 +408,28 @@ Visual Studio 2022 or 2026 with:
 - workload **Desktop development with C++**,
 - components **C++ Clang Compiler for Windows** and **MSBuild support for
   LLVM (clang-cl) toolset**,
-- extension **Microsoft Visual Studio Installer Projects 2022** (also loads
-  in Visual Studio 2026).
+- for the installer, the **WiX Toolset v3.14** build tools and its Visual
+  Studio extension - see [Building the installer](#building-the-installer).
 
-Open `WopiServer.sln`, choose **Release | x64**, build the solution. (From
-a Git checkout, give the tree its version numbers first - see
-[Version numbers](#version-numbers); a source archive has them.) The
-result:
+Open `WopiServer.sln`, choose **Release | x64**, build the solution. Every
+build gives the tree version numbers of its own before anything is
+compiled: the project `BuildVersion` runs `tools\Set-BuildVersion.ps1
+-PreBuild`, and every other project depends on it ([Version
+numbers](#version-numbers)). The result:
 
 ```
-bin\x64\Release\wopisvc.exe, lokworker.exe
-installer\Release\WopiServerSetup.msi
+bin\x64\Release\wopisvc.exe, lokworker.exe      the programs
+bin\x64\Release\lang\<tag>\wopiui.dll          the texts of each language (42 DLLs, see "Languages")
+bin\x64\Release\OpenOfficeOnlineServer.exe     the wizard, with the package inside - what is handed out
+installer\wix\bin\Release\WopiServerSetup.msi   the package
 ```
 
-On a machine that has the code-signing certificate all three are signed
-and timestamped by the build itself; on any other the build says that it
-did not sign, and goes on (see [Code signing](#code-signing)).
+On a machine that has the code-signing certificate all of them are signed and
+timestamped by the build itself; on any other the build says that it did
+not sign, and goes on (see [Code signing](#code-signing)).
 
-The build log should be free of warnings. Two things keep it that way,
-and the log itself shows that they are in effect:
+The build log should be free of warnings. One thing keeps it that way, and
+the log itself shows that it is in effect:
 
 - **The linker is Microsoft's `link.exe`**, not the `lld-link` the ClangCL
   toolset would take: `lld-link` prints several hundred warnings per
@@ -146,26 +442,135 @@ and the log itself shows that they are in effect:
   `WopiLinker` to `lld` before Visual Studio is started (or
   `/p:WopiLinker=lld`); the flag is then left out, because older versions
   of `lld-link` do not know it. `projects\common.props` has the details.
-- **The package holds five files** - the two programs, the icon, the
-  banner of the dialogs and the licence - and the log names exactly these
-  as `Packaging file ...`. Visual Studio looks at what the programs
-  import and adds the DLLs it finds on the build machine to the package as
-  "detected dependencies"; the setup project excludes them one by one. A
-  line like `WARNING: 'x.dll' should be excluded because its source file
-  ... is under Windows System File Protection` means that a new one has
-  turned up and **is being packaged**: in Solution Explorer open *Detected
-  Dependencies* of the setup project, right-click the DLL, *Exclude*, and
-  save. (`check_projects.py` asks for the same as soon as an import
-  library is added to a project.) A DLL of Windows next to the programs
-  is a copy from the build machine that no Windows update ever replaces.
 
-The setup project is built with the Release configuration only (Debug builds
-stay fast). Setup projects are built by Visual Studio itself, not by
-MSBuild; on the command line use `devenv WopiServer.sln /Build "Release|x64"`.
-If that reports "An error occurred while validating", run
-`DisableOutOfProcBuild.exe` once from
-`Common7\IDE\CommonExtensions\Microsoft\VSI\DisableOutOfProcBuild` of the
-Visual Studio installation.
+### Building the installer
+
+Two projects of the solution make the installer. What is handed out is
+the second, the wizard - or the package it carries, which installs on its
+own as well:
+
+| Project | Makes | Needs |
+|---|---|---|
+| `WopiServerSetupWix` (`installer\wix\WopiServerSetupWix.wixproj`) | `installer\wix\bin\Release\WopiServerSetup.msi`, the package: it installs, and started by hand shows a page for each group of settings | WiX Toolset v3.14 (the build tools) and the *WiX v3 - Visual Studio 2022 Extension*, without which Visual Studio cannot load the project; .NET Framework 3.5, which the WiX setup asks for; a tree that has its version numbers ([Version numbers](#version-numbers)) |
+| `wopisetup` (`installer\wrapper\wopisetup.vcxproj`) | `bin\x64\Release\OpenOfficeOnlineServer.exe`: the wizard, with the package inside | the package next to its resource script, in `installer\wrapper\` |
+
+The package lays down the two programs, the icon and the licence, and runs
+`wopisvc install` / `wopisvc uninstall` as SYSTEM; it takes every setting
+as a public property ([why the settings reach the
+install](#why-the-settings-reach-the-install)). Up to 0.50 there was a
+second package, made by a Visual Studio setup project
+(`installer\WopiServerSetup.vdproj`). Its dialogs came from Visual
+Studio's templates - twelve text fields and no checkbox that can be
+cleared - so it could not offer every setting to someone who starts the
+package by hand. It has been retired; its packages are replaced by this
+one like any older version (same UpgradeCode).
+
+**The settings pages of the package** (`installer\wix\Options.wxs`). Started
+by hand, the package shows, between the licence and the ready page, a page
+for each group of settings: a field for every property, a checkbox for each
+one that is on or off, and under each a line that says what it stands for -
+the same line `OpenOfficeOnlineServer.exe /?` gives. Pages with a list say
+how one is written: entries separated by semicolons, not by blanks (a
+blank can be part of an entry, as in the font name *Times New Roman*) and
+not by colons (a colon is part of an address: `https://`, a port as in
+`:8443`, an IPv6 address). An empty field keeps what is set, or takes the
+default on a first installation, as an empty property does. A checkbox
+cannot be empty: it starts as the command line, the registry (an update)
+or the server's default has the setting, and Next writes 1 or 0 - so
+clicking through keeps the server that is there. In a quiet installation
+(`/qn`, which is what the wizard runs) none of this runs.
+
+**The wizard carries the package of this build.** The WiX project signs the
+package it has built and copies it to `installer\wrapper\` (target
+`CopyMsiToWrapper`), and `wopisetup` depends on it in the solution, so
+"Build the solution" ends with a wizard that carries the package of this
+build. `wopisetup` refuses to build with a package that is missing or that
+is older than `wopisvc.exe`: a package cannot be older than a program it
+contains, so such a file was left there by an earlier build. Without the
+check it would be embedded without a word, and the new wizard would install
+an old build. The build log names the file that is embedded.
+
+The sign order is programs → MSI → wizard, and the projects keep to it
+themselves: `wopisvc.exe` and `lokworker.exe` are signed when they are
+linked (so the package contains signed programs), the package when it is
+built (so the wizard carries a signed package), `OpenOfficeOnlineServer.exe`
+last. `tools\Sign-WopiFiles.ps1` signs each the same way; only what it is
+pointed at changes ([Code signing](#code-signing)).
+
+**The numbers of the package** are those of the build ([Version
+numbers](#version-numbers)): when it builds, the project reads the version
+and the ProductCode from `src\common\version.h`, the file
+`Set-BuildVersion.ps1` stamps, and it runs `tools\Test-BuildStamp.ps1`, so
+that it refuses a tree without numbers of its own. WiX gives every package
+it builds a PackageCode of its own. By hand, with the numbers given instead
+of read:
+
+```
+msbuild installer\wix\WopiServerSetupWix.wixproj /p:Configuration=Release /p:Platform=x64 ^
+    /p:WopiVersion=0.50.670 /p:WopiProductCode={GUID}
+```
+
+`Product.wxs` uses three files of `installer\` for its pages: `license.rtf`
+(the licence, made from `COPYING.LESSER`), `banner.bmp` (500×70, which
+Windows Installer fits to the banner of WiX's pages) and `dialog.bmp`
+(493×312, the background of the first and the last page). To take WiX's
+stock pictures instead, remove the three `WixVariable` lines at the foot of
+`Product.wxs`.
+
+Only the four files named in `Product.wxs` go into the package. WiX
+packages nothing it is not told to - so the DLLs of Windows that the setup
+project once took from the build machine (it "detected" what the programs
+depend on) cannot get in, and there is no list of exclusions to keep up to
+date.
+
+`Product.wxs` and `Options.wxs` cannot be compiled on Linux. What the test
+suite does with them: they are read by a strict XML parser - the WiX
+compiler refuses two hyphens inside a comment, which is how the first
+version of `Product.wxs` came to be one that never built -, the command
+line and properties are compared with the wizard and `wopisvc`, and every
+field, help text, checkbox and page link of the settings pages with the
+wizard's table and `setup.c` (`check_projects.py`, 6 and 6b). Both files
+are also valid against the schema of WiX v3 (`wix.xsd`; checked by hand).
+
+**The wizard's command line.**
+
+```
+OpenOfficeOnlineServer.exe                    the wizard
+OpenOfficeOnlineServer.exe /?                 every property of the package, what it stands for,
+                                              how lists are written, how to get the package out
+OpenOfficeOnlineServer.exe /extract <file>    saves the package as <file>
+```
+
+`/?` writes to a file or a pipe when its output is redirected
+(`OpenOfficeOnlineServer.exe /? > options.txt`, `... /? | more`), and shows
+a window otherwise. `/extract` is what the button *Extract package* on the
+first page does, for a script or a deployment tool: `start /wait
+OpenOfficeOnlineServer.exe /extract C:\Deploy\WopiServerSetup.msi`, exit
+code 0 when the package was saved, otherwise the Windows error (one line
+says which, where there is an output or a console). Neither needs
+administrator rights: the manifest asks for none (`asInvoker`), and the
+wizard asks for them itself before it shows a page - it starts itself
+again elevated, one UAC prompt. A program that Windows elevates on start
+would get no redirected output and no console from a prompt that is not
+elevated.
+
+**The wizard by hand.** After the package is in `installer\wrapper\`:
+compile the resources, then the program, with its manifest embedded by the
+linker (it is not in the resource script - there, and added by the project
+as well, it is a duplicate the linker refuses), and no UAC entry of the
+linker's own (the manifest states the level):
+
+```
+rc /nologo /I src\common installer\wrapper\wopisetup.rc
+cl /nologo /W4 /O2 /MT /DUNICODE /D_UNICODE /I src\common installer\wrapper\wopisetup.c ^
+   installer\wrapper\wopisetup.res /link /SUBSYSTEM:WINDOWS ^
+   /MANIFEST:EMBED /MANIFESTUAC:NO /MANIFESTINPUT:installer\wrapper\wopisetup.manifest ^
+   user32.lib gdi32.lib comctl32.lib comdlg32.lib advapi32.lib shell32.lib ^
+   /OUT:bin\x64\Release\OpenOfficeOnlineServer.exe
+```
+
+`OpenOfficeOnlineServer.exe` needs no files beside it: the package travels
+inside it.
 
 ### Version numbers
 
@@ -180,45 +585,54 @@ installed anywhere therefore needs numbers of its own - a version
 it, and a new ProductCode.
 
 A Git checkout does not have them. It carries the developer values:
-version 0.30.0, commit `dev`, one ProductCode. They come from one of three
+version 0.50.0, commit `dev`, one ProductCode. They come from one of three
 places:
 
 | Built from | Numbers | Build number |
 | --- | --- | --- |
 | a source archive (`tools/mkarchive.py`) | in the archive already | ten times the number of commits, below 20000 |
 | the build pipeline | `tools\Set-BuildVersion.ps1 -Build <counter> -Commit <hash>`, before it compiles | a `counter()` variable that starts at 20000 |
-| a checkout, or a tree that is built again after a change | `tools\Set-BuildVersion.ps1`, by hand | one more than the tree has |
+| a build of the solution (a checkout, an archive, a tree built again) | `tools\Set-BuildVersion.ps1 -PreBuild`, run by the project `BuildVersion` before anything is compiled | one more than the tree has |
 
 - **A source archive** is the tree with its numbers in it: unpack, open
   the solution, build. The same commit always gives the same archive and
-  the same numbers; a later commit gives higher ones.
-- **By hand**, in the directory of the solution:
+  the same numbers; a later commit gives higher ones. Building it counts
+  on from them, one per build: an archive leaves room for nine builds
+  before its numbers reach those of the next commit's archive.
+- **Every build of the solution** counts on by one before anything is
+  compiled: the project `BuildVersion` (`projects\BuildVersion.vcxproj`,
+  nothing to compile) runs `tools\Set-BuildVersion.ps1 -PreBuild` in its
+  pre-build step, and every other project of the solution depends on it.
+  So no two builds share their numbers, and nothing has to be run by hand.
+  The script can still be run by hand, in the directory of the solution:
 
   ```
   powershell -NoProfile -ExecutionPolicy Bypass -File tools\Set-BuildVersion.ps1
   ```
 
-  If Visual Studio has the solution open, it notices that the setup
-  project changed and asks whether to load it again: answer yes, or the
-  package keeps the numbers it had. Do this again whenever a tree that
-  has been built and installed is changed and built once more - the two
-  builds must not share their numbers.
+  The package gets the numbers of the same build: the WiX project reads
+  them from `version.h` when it builds, after the stamp. (The retired
+  Visual Studio setup project was built from what Visual Studio had
+  loaded, and needed a step of its own to put this build's numbers into
+  its package.)
 - **The pipeline's** packages are newer than every package built from an
   archive (its counter starts above their numbers) and replace them; a
   server that has a pipeline build is not taken back to an archive build
-  by accident, because Windows Installer refuses the lower number.
+  by accident, because Windows Installer refuses the lower number. The
+  pipeline stamps in a step of its own, with its counter and its commit,
+  and sets `WOPI_BUILD_STAMPED`; `BuildVersion` then keeps those numbers.
 
-The script writes the version and the commit into `version.h` (the file
-versions of the programs, the User-Agent, what the server reports about
-itself) and gives the setup project the same version, a new ProductCode,
-which it prints, and a new PackageCode. The stamped files are for
-building, not for committing. To raise major or minor, edit `version.h`
-and `ProductVersion` in the setup project.
+The script writes the version, the commit and a new ProductCode, which it
+prints, into `version.h` (the file versions of the programs, the
+User-Agent, what the server reports about itself, and the version and
+ProductCode of the package). WiX gives each package a new PackageCode
+itself. The stamped file is for building, not for committing. To raise
+major or minor, edit `version.h`.
 
-**The setup project does not build from a tree with the developer
-values.** Before it packages, it runs `tools\Test-BuildStamp.ps1`, which
-ends the build with an explanation if the build number is 0, or if
-`version.h` and the setup project name different versions. This is there
+**The package is not built from a tree with the developer values.**
+Before it packages, the WiX project runs `tools\Test-BuildStamp.ps1`,
+which ends the build with an explanation if the build number is 0. This
+is there
 because the mistake makes no noise: such a package builds, "installs"
 and is reported as installed, and the server goes on running the build it
 had - which is how a server came to run a fault for a day after it had
@@ -226,20 +640,22 @@ been repaired. A developer package for a machine on which nothing is
 installed can still be built: set the environment variable
 `WOPI_DEV_PACKAGE` to `1` before Visual Studio is started.
 
-After the setup project has been built,
+After the package has been built,
 `tools\Test-SetupPackage.ps1 -Path <msi> -ExpectVersion <version> -ExpectProductCode <code>`
-reads the package: it fails if the package does not carry the stamped
-numbers or installs a file that is not the product's, and prints the files
-and the values Visual Studio writes on its own - which installed versions
-the package replaces, and at which point of the installation.
+reads it: it fails if the package does not carry the stamped numbers or
+installs a file that is not the product's, and prints the files and the
+values the WiX toolset writes from `MajorUpgrade` - which installed
+versions the package replaces, and at which point of the installation.
 
 ### Code signing
 
 A Release build signs what it produces: `wopisvc.exe` and `lokworker.exe`
 when their projects have been built (target `WopiSign` in
-`projects\common.props`), and `WopiServerSetup.msi` when the setup project
-has been built (its PostBuildEvent) - by then the package contains the
-signed programs. All three go through `tools\Sign-WopiFiles.ps1`, which
+`projects\common.props`), `WopiServerSetup.msi` when the WiX project has
+built it (target `CopyMsiToWrapper`) - by then the package contains the
+signed programs -, and `OpenOfficeOnlineServer.exe`, the wizard, when it
+has been built with the package inside (target `WopiSign` in
+`wopisetup.vcxproj`). All four go through `tools\Sign-WopiFiles.ps1`, which
 runs `signtool` with SHA-256 and a timestamp and then looks at the file
 itself: the step succeeds only if the file carries the signature of the
 certificate and a timestamp.
@@ -285,15 +701,17 @@ the key without a prompt; a service cannot answer one.
 
 `azure-pipelines.yml` is the pipeline for Azure DevOps Server
 (on-premises, 2019 or later, Git repository) with one self-hosted Windows
-agent: stamp the version, build and sign the programs, build and sign the
-package, check the package and the signatures, publish the three files
-with a `build-info.txt` that names the version, the commit and the new
+agent: stamp the version, build the solution with MSBuild - the programs,
+the package and the wizard, each signed by its project -, check the
+package and the signatures, publish the four files with a
+`build-info.txt` that names the version, the commit and the new
 ProductCode. A run in which a file cannot be signed or timestamped fails
 and publishes nothing.
 
 1. Prepare the agent machine with `tools\Install-WopiBuildPrereqs.ps1`
-   (from an offline Visual Studio layout; its description says how to make
-   one, how to register the agent, and what signing needs: the certificate
+   (from an offline Visual Studio layout and the WiX Toolset installer
+   `wix314.exe`; its description says how to make the layout, how to
+   register the agent, and what signing needs: the certificate
    with its key for the build account, and HTTP access to a timestamp
    server). Run the agent service under an ordinary build account.
 2. In Azure DevOps Server: *Pipelines*, *New pipeline*, *Azure Repos Git*,
@@ -304,67 +722,167 @@ and publishes nothing.
 The pipeline uses no `VSBuild` or `MSBuild` task and demands no
 `visualstudio` capability: those know only the Visual Studio versions the
 server knew when it was last patched. Its steps are scripts that find
-Visual Studio with `vswhere`. Before the package is built it runs
-`DisableOutOfProcBuild.exe` as the agent's account - the setting the
-"error occurred while validating" note above is about.
+Visual Studio with `vswhere`. (The retired Visual Studio setup project
+needed `devenv.com` and a setting per build account; the WiX package builds
+with MSBuild like everything else.)
 
 ## Installing
 
 Prerequisites on the server:
 
-1. **LibreOffice** (64-bit, installed for all users, in a directory every
+1. **Windows Server 2025 with the Full (Desktop Experience) installation.**
+   Server Core is not supported: LibreOffice's DLLs will not load without the
+   Desktop components they depend on.
+2. **LibreOffice** (64-bit, installed for all users, in a directory every
    local user may read - the default). The service finds it through
    LibreOffice's own registry entry; `LibreOfficeProgramDir` overrides
    that. No Java runtime: conversions need none, and whether LibreOffice
    starts one is not a setting the server can pin down.
-2. A DNS name under which hosts and browsers reach the server, e.g.
+3. A DNS name under which hosts and browsers reach the server, e.g.
    `oos.contoso.com`. If none is given, setup takes the computer's own.
-3. For production, a **TLS certificate** for that name in *Local Computer \
+4. For production, a **TLS certificate** for that name in *Local Computer \
    Personal* (`LocalMachine\My`), with its private key, from an authority
    the hosts and the browsers trust. If none is given, setup makes a
    self-signed one ([below](#the-self-signed-certificate)).
 
-Run `WopiServerSetup.msi`. Its two configuration dialogs ask for five
-values, and each of them may stay empty. Each is an option of the package
-with a name of its own, for an installation without dialogs:
+Run **`OpenOfficeOnlineServer.exe`**, the wizard. It asks for administrator rights once,
+then takes you through the settings a page at a time - addresses, hosts,
+certificate, features, LibreOffice and fonts, limits and logging, sandbox -
+and installs. On an **update** it reads the current configuration from the
+registry and fills every field with it, so Next, Next, Install keeps the
+installation as it is. Every field may stay empty; an empty field keeps the
+current value on an update, or takes the default on a first installation
+(the defaults are [below](#configuration)).
 
-| Field | Option | Example | Left empty at a first installation |
-|---|---|---|---|
-| External URL - what WOPI hosts and browsers use | `EXTERNALURL` | `https://oos.contoso.com` | `https://` and the computer's full DNS name |
-| Allowed WOPI host domains - each entry allows the domain and its subdomains | `ALLOWEDHOSTS` | `contoso.com;fabrikam.net` | the computer's DNS domain (its own name, if it is in none) |
-| TLS certificate thumbprint - blanks allowed, as copied from the certificate dialog | `CERTHASH` | `a909502dd82ae41433e6f83886b00d4277a32a7b` | a self-signed certificate is made |
-| HTTPS port - shared with IIS if both run on the machine | `PORT` | `443` | 443 |
-| Editing in the browser - `1` switches it on, `0` off ([`EnableEditing`](#configuration)) | `EDITING` | `1` | off |
+The wizard does not install anything itself. It carries the MSI inside it
+and, on Install, runs that package quietly with the fields as properties -
+so the wizard is only a face, and the MSI is the installer. Its first page
+has an **Extract package** button that saves the MSI to a path you choose,
+for Endpoint Configuration Manager or a script; from a command prompt,
+`start /wait OpenOfficeOnlineServer.exe /extract C:\Deploy\WopiServerSetup.msi`
+does the same. The extracted MSI takes the same settings as the properties
+below; started by hand, it shows a page for each group of them, with a
+field or a checkbox for every one. `OpenOfficeOnlineServer.exe /?` lists
+them all with what each stands for ([The wizard's command
+line](#building-the-installer)).
 
-Two more options have no field in a dialog, for an installation that is
-deployed without one (Configuration Manager, a script):
+Every setting the wizard collects is a property of the MSI, so a scripted
+or Configuration-Manager install needs no wizard:
 
-| Setting | Option | Example | Left empty |
-|---|---|---|---|
-| Hosts the [Online Viewers](#start-page-and-online-viewers) may open documents from ([`OnlineViewerHosts`](#configuration)); `none` turns them off | `ONLINEVIEWERHOSTS` | `contoso.com;fileserver01` | what is set stays; at a first installation the Online Viewers are off |
-| Online Viewers may fetch by `http://` too ([`OnlineViewersAllowHttp`](#configuration)) - `1` or `0` | `ONLINEVIEWERHTTP` | `1` | what is set stays; off at a first installation |
+```
+msiexec /i WopiServerSetup.msi /qn ^
+    EXTERNALURL=https://oos.contoso.com ALLOWEDHOSTS=contoso.com ^
+    CERTHASH=<thumbprint> PORT=443 EDITING=1 ONLINEVIEWERHOSTS=contoso.com
+```
 
-The start page says "Opening documents by their address is turned off on
-this server" while `OnlineViewerHosts` is empty: after a first
-installation (also one after `wopisvc uninstall --purge`, which removes
-the configuration) until a host is given. An update, and an uninstall
-without `--purge`, keep it.
-
-Unattended, `msiexec /i WopiServerSetup.msi /qn` is enough: it ends with a
-server that runs, on those defaults, and
+`msiexec /i WopiServerSetup.msi /qn` on its own is enough too: it ends with
+a server that runs on the defaults, and
 `%ProgramData%\Systime\Open Office Online Server\install.log` says which
-values it chose. With values of your own:
+values it chose. The properties, by the wizard page they appear on:
 
-```
-msiexec /i WopiServerSetup.msi EXTERNALURL=https://oos.contoso.com ALLOWEDHOSTS=contoso.com CERTHASH=<thumbprint> PORT=443 EDITING=1 ONLINEVIEWERHOSTS=contoso.com /qn
-```
+| Page | Property | Sets ([Configuration](#configuration)) | Example |
+|---|---|---|---|
+| Addresses | `EXTERNALURL` | `ExternalUrl` | `https://oos.contoso.com` |
+| | `INTERNALURL` | `InternalUrl` | `https://oos.internal` |
+| | `PORT` | `Port` | `443` |
+| Hosts | `ALLOWEDHOSTS` | `AllowedHosts` (domain + subdomains) | `contoso.com;fabrikam.net` |
+| | `ONLINEVIEWERHOSTS` | `OnlineViewerHosts`; `none` turns them off | `contoso.com;fileserver01` |
+| | `VIEWERHTTP` | `OnlineViewersAllowHttp` (`1`/`0`) | `1` |
+| Certificate | `CERTHASH` | `CertThumbprint`; empty makes a self-signed one | `a909502d…a32a7b` |
+| | `CERTHOST` | `CertBindingHost` | `oos.contoso.com` |
+| Features | `EDITING` | `EnableEditing` (`1`/`0`) | `1` |
+| | `BROADCAST` | `EnableBroadcast` (`1`/`0`) | `1` |
+| | `ONENOTE` | `EnableOneNote` (`1`/`0`): notebooks shown read-only; see [Configuration](#configuration) | `0` |
+| | `READING` | `ReadingViewDocuments` (`0` = off) | `8` |
+| LibreOffice/fonts | `LODIR` | `LibreOfficeProgramDir` | `C:\Program Files\LibreOffice 25.2\program` |
+| | `WORKBOOKLODIR` | `WorkbookLibreOfficeProgramDir` | |
+| | `FONTSDIR` | `FontsDir` | `C:\oos-fonts` |
+| | `FONTALIASES` | `FontAliases` | `Calibri=Carlito` |
+| Limits/logging | `MAXFILEMB` | `MaxFileSizeMB` | `300` |
+| | `MAXSESSIONS` | `MaxSessions` | `100` |
+| | `EDITMEM` | `EditWorkerMemoryMB` | `1024` |
+| | `EDITTIMEOUT` | `EditTimeoutSec` | `1800` |
+| | `LOGDIR` | `LogDirectory`: a folder for the logs alone | `D:\Logs\OOS` |
+| | `LOGRETENTIONDAYS` | `LogRetentionDays` (`0` = keep all) | `30` |
+| Sandbox/cluster | `LOWIL` | `SandboxLowIntegrity` (`1`/`0`) | `1` |
+| | `MITIGATIONS` | `SandboxMitigations` (`1`/`0`) | `1` |
+| | `SIDS` | `SandboxRestrictedSids` (`1`/`0`) | `1` |
+| | `CLUSTERDIR` | `ClusterLockDir` | `\\fileserver\oos$\cluster` |
+| | `STARTURLS` | `StartPageUrls` | |
 
 A value that is given always wins; a later installation keeps what is set
-where a field is empty. Up to 0.2 the first four options had the names
-Visual Studio gives the fields of a dialog - `EDITA1` (the URL), `EDITA2`
-(the hosts), `EDITA3` (the thumbprint), `EDITA4` (the port). A command
-line that still uses them is understood; where both names of an option
-are given, the new one counts.
+where a field is empty. A boolean from a checkbox - of the wizard, or of
+the package's own pages - is always written (`1` or `0`), so clearing a
+checkbox on an update turns that feature off. On a first installation the
+boxes start as the defaults of the server: the three sandbox restrictions
+ticked, the optional features not.
+
+**Lists** (`ALLOWEDHOSTS`, `ONLINEVIEWERHOSTS`, `FONTALIASES`,
+`STARTURLS`) separate their entries with semicolons: not with blanks, which
+can be part of an entry (the font name *Times New Roman*), and not with
+colons, which are part of an address (`https://`, a port as in `:8443`, an
+IPv6 address). A value with blanks goes in double quotes on the msiexec
+command line: `FONTALIASES="Helvetica=Arial;Times=Times New Roman"`.
+
+The start page says "Opening documents by their address is turned off on
+this server" while `OnlineViewerHosts` is empty: after a first installation
+(also one after `wopisvc uninstall --purge`, which removes the
+configuration) until a host is given. An update, and an uninstall without
+`--purge`, keep it.
+
+#### Why the settings reach the install
+
+The package builds the command line of `wopisvc install` from its
+properties - `--external-url=[EXTERNALURL] --port=[PORT]` and so on, every
+option, each once. An option whose property is empty arrives without a
+value, and that means: keep what is set. Three things keep a value on its
+way, and each is there because it went wrong without it - the first two in
+the package of the Visual Studio setup project, which has been retired for
+them as well:
+
+- **No placeholder names.** The dialogs of the Visual Studio setup project
+  were made from templates. A template's text boxes set properties named
+  `EDITA1`…`EDITA4`, `EDITB1`…, and the template gives each of those the
+  value `1`. Up to 0.50.1 the package named them on the command line, in
+  front of the properties with names of their own, so that a command line
+  written for an older package would still work. The effect was that every
+  field left empty was installed as `1`; and in a quiet installation -
+  which is what the wizard runs - all of them were (next point). `wopisvc
+  install` then wrote `1` as `ExternalUrl`, as `AllowedHosts` and as
+  `Port`, and stopped at a certificate with the thumbprint `1`. The
+  placeholder names are gone, and so is the rule in `wopisvc` that let the
+  first of two values stand.
+- **A dialog field is its own property.** For every field of a dialog
+  Visual Studio generated an action that assigned the field's start value
+  to the field's property (`CustomTextA_SetProperty_EDIT1` and its
+  siblings). It ran in a quiet installation too, where no dialog is shown
+  and the property holds what the command line gave: an empty start value
+  deleted it there. A field of the WiX package's pages is bound to the
+  property itself, with no start value and no action: it shows what the
+  command line gave, or nothing. What its pages set - a checkbox's 1 or 0
+  - they set when Next is pressed, in the dialogs, and a quiet
+  installation has none.
+- **Values are not quoted.** `--log-dir="D:\Logs\"` loses its closing
+  quote: the C runtime that splits the command line of `wopisvc` reads
+  `\"` as a quote that is part of the value, and the options behind it are
+  swallowed. Without quotes a value with blanks - a path, a thumbprint
+  copied with its blanks - arrives as several words, and `wopisvc install`
+  puts every word that does not begin with `--` back onto the value before
+  it.
+
+In the WiX package the properties are also declared `Secure="yes"`. That
+matters when an installation is started by somebody who is not an
+administrator and approved with another account: Windows Installer hands
+only secure public properties to the elevated half then. An
+administrator's installation passes all of them - and so does the wizard,
+which asks for administrator rights before it starts anything.
+
+`test/check_projects.py` holds all of this in place, together with the
+names along the way: wizard field, property and page field of the
+package, option of `wopisvc install`, registry value. What it cannot do is build a package:
+should one ever pass the name of a property where its value belongs -
+`--port=[PORT]`, as it stands in the package -, `wopisvc install` stops
+before it writes anything and says so.
 
 The installer (custom action `wopisvc install`, running as SYSTEM) sets up
 the service `OpenOfficeOnlineServer` under the virtual account `NT SERVICE\OpenOfficeOnlineServer`,
@@ -474,21 +992,22 @@ itself is replaced when it ends within 30 days, see
 
 - **The package must come from a build with its own version numbers**
   ([Version numbers](#version-numbers)) - a source archive and a pipeline
-  build have them, and the setup project does not build without. Windows
+  build have them, and the package is not built without. Windows
   Installer refuses a rebuilt package that has the numbers of the
   installed one (error 1638), and a deployment tool that detects the
   product by its ProductCode reports it as installed without running it.
   Because every build is a new product to Windows Installer, the detection
   rule in Endpoint Configuration Manager changes with each build: the new
   ProductCode is printed where the numbers are made (`mkarchive.py`,
-  `Set-BuildVersion.ps1`), and it is the `ProductCode` line of the setup
-  project; or detect by the file version of `wopisvc.exe`, which is the
+  `Set-BuildVersion.ps1`), and it is the line `WOPI_PRODUCT_CODE` of
+  `src\common\version.h` in the tree that was built, and in `build-info.txt`
+  of a pipeline run; or detect by the file version of `wopisvc.exe`, which is the
   version with a `.0` at its end.
-- **What happens.** Windows Installer replaces the two programs (their file
-  versions are higher), runs `wopisvc install`, which registers everything
-  again and leaves alone what is already there, removes the entry of the
-  old version - its uninstall action is skipped during an upgrade - and
-  starts the service.
+- **What happens.** Windows Installer removes the old version first - its
+  uninstall action is skipped during an upgrade, so the service, its
+  configuration, the certificate and the proof keys stay -, installs the
+  two programs, and runs `wopisvc install`, which registers everything
+  again, leaves alone what is already there, and starts the service.
 - **Five files disappear** from the program folder with the first upgrade
   to this version: `bcrypt.dll`, `ncrypt.dll`, `crypt32.dll`, `winhttp.dll`
   and `httpapi.dll`. The first packages (0.2.390 was installed that way)
@@ -498,8 +1017,9 @@ itself is replaced when it ends within 30 days, see
   Windows Installer removes them together with the old version's entry,
   and the programs no longer look in their own folder for what they
   import (see [Building](#building)). Afterwards the folder holds
-  `wopisvc.exe`, `lokworker.exe`, `systime.ico`, `banner.bmp` and
-  `COPYING.LESSER.txt`. If one of the five is still there, a program of
+  `wopisvc.exe`, `lokworker.exe`, `systime.ico` and `COPYING.LESSER.txt`
+  (`banner.bmp`, which the packages of the retired setup project installed
+  as well, goes with the old version). If one of the five is still there, a program of
   the old version was running during the upgrade and kept it open:
   msiexec then ended with 3010, and the file goes when the computer is
   restarted.
@@ -584,6 +1104,7 @@ binding is made: to use them, remove the binding and make it again
 | `EnableEditing` | DWORD | 0 | offer in-browser editing (the `edit` action) for the formats that can be saved: the text formats `.docx`, `.docm` and `.odt`, and the workbooks `.xlsx` and `.ods` ([Workbooks](#workbooks)). Everything else stays view-only: presentations because the editor shows one part of a document (it would be the first slide), the other formats because nothing saves them yet |
 | `EditTimeoutSec` | DWORD | 60 | longest wait for one reply of an edit worker (loading: 3x; saving: a fixed 300 s); a worker that misses it is killed and the edit session ends |
 | `EnableBroadcast` | DWORD | 0 | offer PowerPoint `present`/`attend` for Skype for Business: the slides in HTML5 from 0.30.640 ([Presentations](#presentations)) |
+| `EnableOneNote` | DWORD | 0 | announce OneNote in discovery, from 0.50: the application `OneNote`, bound to a notebook (`progid="OneNote.Notebook"`) and to `.one` and `.onetoc2`, with the requirements a host looks for (`cobalt,containers`). A host that reads this - SharePoint, when the binding is made - builds its notebook links for this server (`WopiFrame.aspx?...&IsFolder=1`) instead of opening the notebook's folder. From 0.50 the server answers them with a **read-only** view of the notebook: its sections from the host's folder (CheckFolderInfo, EnumerateChildren), each read by a worker, their pages as one page with a list of the sections ([The OneNote view](#the-onenote-view)). The edit action shows the same view and says in the bar that notebooks are not edited yet; FSSHTTP (cobalt), which OneNote's own clients use, is not answered. Set by `install --onenote=1`; on SharePoint, remove the binding and make it again afterwards ([docs/HOSTS.md](docs/HOSTS.md)) |
 | `ReadingViewDocuments` | DWORD | 16 | the [reading view](#the-reading-view) of texts, from 0.30.640 of presentations - which is also what a meeting of Skype for Business shows - and from 0.30.650 of workbooks: how many documents may be open in it at once (0..256), each with a LibreOffice of its own for as long as somebody reads it. Beyond that, a document is shown as a PDF. 0 turns the reading view off: every view is a PDF, as up to 0.30.590, and a meeting shows the PDF in a frame, as up to 0.30.630. Written by `install` with its default, so that it can be found |
 | `FontsDir` | SZ | `fonts` in DataDir | the directory of font files the service gives every worker ([Fonts](#fonts)). Set by `install --fonts=`, which also adds its files to the fonts of Windows, for all users: `install` runs as SYSTEM and copies every font file it finds there into the Windows font directory, replacing files of the same name. Only administrators may be able to write to this directory |
 | `FontAliases` | SZ | – | font names that are drawn with other fonts, `From=To; From2=To2` (e.g. `Helvetica=Arial`): LibreOffice's font replacement table in every worker ([Fonts](#fonts)), and font substitutes of Windows. Set by `install --font-aliases=` |
@@ -591,6 +1112,8 @@ binding is made: to use them, remove the binding and make it again
 | `LibreOfficeProgramDir` | SZ | from LibreOffice | `...\LibreOffice\program` |
 | `WorkbookLibreOfficeProgramDir` | SZ | – | the `program` directory of a LibreOffice that edits workbooks, where the one above draws none - LibreOffice 25.8 and later on Windows ([Workbooks on Windows](#workbooks-on-windows)); from 0.30.640 it shows presentations too |
 | `DataDir` | SZ | `%ProgramData%\Systime\Open Office Online Server` | jobs, logs |
+| `LogDirectory` | SZ | `logs` in DataDir | where the log files are written, from 0.50 - on a server that keeps its logs off the system drive. A folder for the logs alone, below a drive or a share and written in full (`D:\Logs\OOS`): `install --log-dir=` makes it, compressed where the volume can compress files, and gives it the access rights of the data directory (SYSTEM, Administrators, the service account) **in place of those it had** - which is why it must not be a folder other programs use, and why the root of a drive or of a share, and a relative path, are refused |
+| `LogRetentionDays` | DWORD | 30 | how many days the log of an earlier day is kept (0..3650); 0 keeps them all. Set by `install --log-retention-days=` |
 | `ProofKeyCurrent` | SZ | A | managed by `rotate-proof-keys` |
 | `StartPageUrls` | SZ | – | managed by `install`: the start-page reservations it made |
 | `CertThumbprint` | SZ | – | managed by `install` (`--cert=`): the certificate it binds for the server's names |
@@ -601,6 +1124,13 @@ exist for the test suite, which has no TLS and runs its WOPI host on the
 same machine. While one of them is set, or one of the three `Sandbox...`
 values is 0, every start writes a warning to the log and the event log
 that names the value and what it gives up.
+
+`LoggingLevel` (DWORD, 1 to 5) is not in the table either: a developer's
+switch that `install` does not write. It says how much is logged: 1 errors
+only, 2 warnings as well, 3 information as well - which is what the server
+does without the value -, 4 debug and 5 trace lines too. What the level
+leaves out of the log file is left out of the event log as well: at 1,
+warnings are in neither.
 
 Commands (as administrator):
 
@@ -614,12 +1144,20 @@ wopisvc install [...]        what the MSI runs; again after manual changes
                              --internal-url=URL|none
                              --viewer-hosts=LIST|none  --viewer-http=0|1
                              --fonts=DIRECTORY  --font-aliases="From=To; ..."
+                             --log-dir=FOLDER  --log-retention-days=N
+                             --onenote=0|1
 wopisvc uninstall [--purge]
 ```
 
 Logs: `%ProgramData%\Systime\Open Office Online Server\logs\wopiserver.log` (one line per request,
-never a token or a query string), warnings and errors also in the
-*Application* event log, source `OpenOfficeOnlineServer`. An open editor
+never a token or a query string) - or `wopiserver.log` in `LogDirectory` -,
+warnings and errors also in the *Application* event log, source
+`OpenOfficeOnlineServer`. From 0.50 there is a log per day: with the first
+line that is written after midnight, local time, the log is closed and
+renamed to `YYYYMMDD-wopiserver.log`, after the day it belongs to, and a
+new `wopiserver.log` is begun. Logs of days further back than
+`LogRetentionDays` are deleted then, and at every start of the service.
+The times at the beginning of the lines are UTC, as before. An open editor
 asks every 1.5 seconds what is new, and for tiles as the document
 scrolls: those requests, when they go well, are counted instead of logged,
 and the editor leaves one line when it closes -
@@ -1705,6 +2243,128 @@ carries them in its program: `tools/mk_web_assets.py` writes them into
 change to one of them - `make check` says so if it was not. The page has
 no inline script and no style attributes, and its policy allows neither.
 
+## Languages
+
+Every text a browser is shown - the pages with a message, the bar over a
+document, the start page and the Online Viewers, the ribbon and the
+messages of the editor, the reading views, the page of a presentation in
+a meeting - is in the language the browser asks for first among those
+the server has. The browser says which it wants in every request
+(`Accept-Language`, its order of languages and their weights); the server
+takes the first it has, by the rules of RFC 4647: `de-AT` is German
+(`de-DE`) because there is no Austrian German, `pt` is Brazilian
+Portuguese, `zh-Hant` and `zh-HK` are Traditional Chinese, `es-419` and
+the Spanish of Latin America are `es-MX`. A browser that asks for none of
+them gets English (United States). Each response says that it depends on
+the language (`Vary: Accept-Language`), so that no proxy hands one
+person's language to the next.
+
+The languages are those of the language packs of Windows Server 2025 -
+43, English included:
+
+```
+ar-SA bg-BG ca-ES cs-CZ da-DK de-DE el-GR en-GB en-US es-ES es-MX et-EE eu-ES fi-FI fr-CA
+fr-FR gl-ES he-IL hr-HR hu-HU id-ID it-IT ja-JP ko-KR lt-LT lv-LV nb-NO nl-NL pl-PL pt-BR
+pt-PT ro-RO ru-RU sk-SK sl-SI sr-Latn-RS sv-SE th-TH tr-TR uk-UA vi-VN zh-CN zh-TW
+```
+
+Arabic and Hebrew pages are written right to left (`dir="rtl"`).
+
+**Where the texts are.** English is built into `wopisvc.exe`: it is what
+every other language falls back to, for a text it lacks, and what the
+service shows when no language DLL is there at all. Every other language
+is a DLL of its own, installed next to the program:
+
+```
+C:\Program Files\Systime\Open Office Online Server\lang\de-DE\wopiui.dll
+C:\Program Files\Systime\Open Office Online Server\lang\fr-FR\wopiui.dll
+...
+```
+
+A language DLL has no code - a string table and a version, nothing else
+(`projects\wopiui.vcxproj`). The service reads each one once, when it
+starts, as data: Windows maps the file for its resources and runs
+nothing of it (`LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE`,
+`LOAD_LIBRARY_AS_IMAGE_RESOURCE`). Its log says which languages it has:
+
+```
+[INFO] languages: en-US ar-SA bg-BG ca-ES cs-CZ da-DK de-DE el-GR en-GB es-ES ...
+```
+
+String 0 of every DLL is the fingerprint of the catalog it was made from
+(a hash of the keys in their order). A DLL made from another catalog -
+left from an older version, or copied from another build - has its
+texts under other numbers; the service refuses it, says so in the same
+line (`refused (not of this catalog, or damaged): fr-FR`), and shows
+English for that language rather than the wrong texts. A text with a
+control character or a number beyond the catalog is left out and
+counted (`texts left out: fr-FR:1`). A language whose DLL is removed from
+`lang\` is no longer offered after the next start of the service.
+
+**The catalogs.** The texts are written in `lang\<tag>.lang`, one file per
+language, UTF-8, one text per line:
+
+```
+# the bar over a document
+bar.readonly = Read-only: {1}
+bar.edit = Edit in browser
+```
+
+`lang\en-US.lang` is the source: it has every text, and its comments say
+where each is used. Every other catalog has the same keys, the same
+comments, in the same order. `{1}` ... `{9}` are filled in by the
+program (a number, a name, a link); a key that ends in `.html` holds
+markup of its own (`<code>`, `<b>`, a link), which a translation keeps.
+`tools\mk_lang.py` makes from the catalogs:
+
+```
+src\common\uitext_gen.h        the number of every text (UI_...), the languages, the English texts
+lang\rc\<tag>.rc               the string table of each language DLL
+projects\languages.props       the languages that are built
+installer\wix\Languages.wxs     the language DLLs in the package
+```
+
+and checks on every run what makes a catalog usable: only keys of the
+English one, each once; the placeholders and the markup of the English
+text; no control characters; every text the program names is in the
+catalog, and every text of the catalog is named somewhere (`make check`
+runs it with `--check`). A catalog that lacks a text is allowed - that
+text is English in that language, and the script says how many each
+language lacks.
+
+The texts of the editor's page are in the catalog too. The parts of the
+page in `web\` carry `{{key}}` where a text goes (`title="{{ed.bold}}"`),
+filled in by the server in the page's language; the texts its scripts
+show - the status, the messages, the menus they make - travel in the page
+as data (`<script type="application/json" id="ui-texts">`, which is not
+run and which the page's policy therefore allows) and are read by the
+script (`T('js.saved')`). Status texts that come from LibreOffice itself
+- the page and word counts of the editor's status bar, the sum of the
+selected cells - are in LibreOffice's language, English.
+
+**Translations.** The 42 catalogs besides English were translated by
+machine, with the terms of Microsoft Office in each language where there
+is one (the ribbon's commands, the names of keys), and **have not yet
+been reviewed by native speakers**. A correction is a change of the text
+after the key - nothing else: the key, the placeholders and the markup
+stay. Then:
+
+```
+python3 -I tools\mk_lang.py          the header, the string tables, the lists
+```
+
+and build the solution. A new language is a new catalog in `lang\` - a
+copy of `en-US.lang`, translated - whose tag is one of the table in
+`tools\mk_lang.py`; the script adds it to the build and to the package.
+A new text is a new line in `lang\en-US.lang`; the other catalogs show it
+in English until they have it.
+
+What is **not** translated: the log, the Windows Event Log, the
+messages of `wopisvc.exe` on the command line and the self-test's
+report (those are for the administrator, and searched for); the
+discovery XML (it is for the WOPI hosts); and the setup package and the
+wizard, which are English.
+
 ## Security
 
 The short version (details: [docs/SECURITY.md](docs/SECURITY.md)):
@@ -1752,11 +2412,20 @@ cd test
 make check
 ```
 
-- `unit`: 250 checks – descriptors, the STR$ semantics the code relies on
-  (positions, case-blind comparison, class D results) and MOVC5 copies, encodings, JSON, URL
+- `unit`: 376 checks – descriptors and their validity checks (rule 15: what
+  is valid, a class D string whose length is not its block's, and in a
+  child process the report and the end of a process that is handed an
+  invalid descriptor), the STR$ semantics the code relies on
+  (positions, case-blind comparison, class D results) and MOVC5 copies, the
+  64-bit descriptors (views, parts, search and comparison, their zone
+  memory and what `LIB$FREE_VM_64` refuses, the growing buffer; a 32-bit
+  descriptor with the 64-bit marks in its padding is read as 32-bit),
+  encodings, JSON, URL
   parsing, host and IP policy (also the IPv6 forms that carry an IPv4
   address, and that an address in a host list allows that address and no
-  name that ends in it), the form of a WOPISrc path, proof data, Online Viewer addresses (UNC
+  name that ends in it), the form of a WOPISrc path, which paths setup
+  takes as `LogDirectory` (a folder below a drive or a share: no root, no
+  relative path, no `..`, no device path), proof data, Online Viewer addresses (UNC
   syntax: device paths, `..`, streams, device names, admin shares, WebDAV
   forms) and links, the version header (its two forms of the number agree),
   the initialiser of the HTTP request structure, the session table (the
@@ -1774,57 +2443,104 @@ make check
   answer, and the bands and the packed form of a tile, which a second
   implementation unpacks again. Its last
   check is that no block is left in any zone.
-- `check_stamp.py`: 64 checks – that every build gets version numbers of
+- `check_stamp.py`: 61 checks – that every build gets version numbers of
   its own, without Windows: the edits of `tools/Set-BuildVersion.ps1` are
-  read from the script and applied to copies of `version.h` and the setup
-  project (with LF and with CRLF line endings; each pattern must match once
-  and change its line only), the stamped header is compiled, and the setup
-  project is checked for what an upgrade relies on (the UpgradeCode,
-  removal of previous versions, the uninstall action skipped during an
-  upgrade, no dialog default that an upgrade would write back). The guard
-  of the setup project (`tools/Test-BuildStamp.ps1`) must be called by it,
-  and its three patterns must tell a developer tree from a stamped one and
-  from one whose two files disagree. `tools/mkarchive.py` is run on the
-  last commit: the archive is "git archive" plus the six stamped lines,
-  carries the build number the rule gives and codes of its own, and comes
-  out the same a second time. The PowerShell scripts
+  read from the script and applied to a copy of `version.h` (with LF and
+  with CRLF line endings; each pattern must match once and change its line
+  only: version, resource version, commit, ProductCode), the stamped header
+  is compiled, and the package is checked for what an upgrade relies on
+  (the UpgradeCode, removal of previous versions before the new files are
+  installed, the uninstall action skipped during an upgrade, no setting
+  with a value of the package's own that an upgrade would write back). The
+  guard (`tools/Test-BuildStamp.ps1`) must be called by the WiX project,
+  and its two patterns must tell a developer tree from a stamped one;
+  `-PreBuild` must keep the numbers the pipeline stamped.
+  `tools/mkarchive.py` is run on the last commit: the archive is "git
+  archive" plus the lines the commit's own table stamps, carries the build
+  number the rule gives and a ProductCode of its own, and comes out the
+  same a second time. The PowerShell scripts
   in `tools\` and the inline scripts of `azure-pipelines.yml` cannot be run
   here; they are read as text for two mistakes
   that would otherwise only show on the build machine: brackets or quotes
   that do not balance, and a variable that is read but never assigned. The
   pipeline file is also checked for variables nobody defines and for tasks
   or demands that depend on the Visual Studio versions the server knows.
-  Code signing is checked the same way, as text: the C projects, the setup
-  project and the pipeline each call `Sign-WopiFiles.ps1` (the setup
-  project with Visual Studio's own misspelt macro, which is the one that
-  works), and the script names the certificate by its whole hash and has
-  no path that signs without SHA-256 and a timestamp.
-- `check_projects.py`: 30 checks – the Visual Studio projects against the
+  Code signing is checked the same way, as text: the C projects, the WiX
+  project (before it hands the package to the wizard), the wizard and the
+  pipeline each call `Sign-WopiFiles.ps1`, and the script names the
+  certificate by its whole hash and has no path that signs without SHA-256
+  and a timestamp.
+- `check_dsc.py`: how strings and data are passed. It reads the sources
+  of `src/` and fails where the pointer and the length of one descriptor
+  (32-bit or 64-bit) are passed side by side to anything but the system or
+  the string routines, where a string constant is a C array instead of a
+  `$DESCRIPTOR`, where a function takes a C string, and where a function
+  takes an address with a length after it - unless the function is listed
+  in the script with the reason (the routines that make descriptors, and
+  the doors where memory arrives from LibreOffice or the system). What the compiler
+  cannot check - both forms are valid C - a source check holds in place
+  ([Strings and memory](#strings-and-memory)).
+- `tools/fnheader.py --check`: every function of `src/`, the setup wizard
+  and vmsrt carries its header ([Coding standards](#coding-standards),
+  rule 3), the parameters, directions and side effects in it still match
+  the code, and every descriptor a product function reads is checked at
+  its head (rule 15). After a change, `python3 -I tools/fnheader.py
+  --write` brings them up to date and keeps the hand-written description
+  and history.
+- `check_projects.py`: 51 checks – the Visual Studio projects against the
   sources. The projects name their sources one by one, the Makefile takes
   `src/common/*.c`; a file added here and not added to a project passes
   every test and then fails to link on Windows. Each project must compile
   its part of the tree, every file it names must exist with that spelling,
-  and the references between projects, solution and setup project must
-  name each other by the right GUIDs. The setup project is checked the
-  same way: the files it packages exist, and what points at one of them
-  by its key - the product's icon, the banner of each of its dialogs -
-  points at a file that is there. It packages nothing of Windows: for
-  every import library a program is linked with (named in its project, or
-  asked for by a `#pragma comment(lib, ...)` in a source it gets), the DLL
-  is an excluded dependency of that program - except the few Visual
-  Studio does not pick up, which the script lists - and nothing else is
-  excluded or packaged; and `common.props` sets the linker and its
-  `/DEPENDENTLOADFLAG` in one place, under one condition. And its
-  dialogs: one of the project's own comes before the folder dialog, as
-  Visual Studio wants it, and the Welcome dialogs state the licence
-  instead of Visual Studio's threat of prosecution for copying. And the
-  worker is linked with the stack of LibreOffice's own program.
-- `e2e.py`: 613 checks – discovery (proof keys verified as CSP blob and
-  modulus; the four view actions, the icon, `requires` on `edit` only),
+  and the references between projects and solution must name each other by
+  the right GUIDs. `BuildVersion` must compile nothing, run the stamp
+  before it builds, never be skipped as up to date, and every other
+  project must depend on it; the package must be built after the
+  programs, the wizard after the package. The language DLLs are built by
+  `wopiui.vcxproj` from one string table and nothing else (no source, no
+  entry point, no library), once for each language of `languages.props`,
+  through `languages.vcxproj`, after `BuildVersion` and before the
+  package. The package installs the two programs, the licence and the
+  icon, and a language DLL in `lang\<tag>\` for each language, and nothing
+  else - no DLL of Windows -, and the pictures and the licence of its pages are files that exist;
+  `common.props` sets the linker and its `/DEPENDENTLOADFLAG` in one place,
+  under one condition, and the worker is linked with the stack of
+  LibreOffice's own program. The package's settings pages
+  (`Options.wxs`): a field for every setting in the wizard's order, a
+  checkbox for each on/off one, under each the wizard's help text word for
+  word, the rule for lists on each page with a list, plain texts that fit
+  the page, Next writing each box into its setting as 1 or 0, the pages
+  linked from the licence to the ready page and back, and each box
+  starting as the command line, the registry or `setup.c`'s default has
+  it. The settings of an installation are followed through every file
+  that names them - wizard field, property and page field of the package,
+  option of `wopisvc install`, registry value, README's table: the
+  package's command line has exactly the options `setup.c` reads and
+  exactly the properties the wizard passes; no property may be one of the
+  placeholders of Visual Studio's dialog templates
+  ([why](#why-the-settings-reach-the-install)); a checkbox of the wizard
+  must start as the default `wopisvc install` writes. And every project,
+  WiX source and manifest must be well-formed XML to a strict parser, the
+  WiX project must name its output directory, the wizard is built as
+  `OpenOfficeOnlineServer.exe`, asks for administrator rights itself and
+  its manifest states the level in one place. The numbers of a build must
+  reach the package: the WiX project reads version and ProductCode from
+  `version.h` with two patterns that are applied to the file here, and the
+  wizard's resource script includes `version.h`.
+- `e2e.py`: 638 checks (with `ONE_SAMPLE`; 634 without) – discovery
+  (proof keys verified as CSP blob and modulus; the four view actions, the
+  icon, `requires` on `edit` only; with `EnableOneNote`, the app OneNote
+  bound to the notebook's progid, to `.one` and - through its parent - to
+  `.onetoc2`, and without it no such app), the OneNote view ([The OneNote
+  view](#the-onenote-view)),
   viewing Word/Excel/PDF through LibreOffice, every request to the
   host carrying a valid proof signature (verified independently), hostile
   documents (HTML as `.docx`, random bytes, broken ZIP, linked external
   image – LibreOffice must fetch nothing), 18 refusal cases, concurrency;
+  the languages ([Languages](#languages): the start page in each of the
+  43, right to left where the language is, the choice by the weights of
+  `Accept-Language` and the fallbacks, `Vary`, a message page and the
+  editor in German - its bar, its ribbon and the texts of its script);
   the start page (links, embed code, escaping, viewers off, the version in
   the footer), static files under the address of the build and how they
   may be cached, a warning at every start for each switch that weakens the
@@ -2193,9 +2909,104 @@ libraries what a symbol asks for): a symbol left over that another source
 of the tree defines is a source missing from a project, named with the
 file it is in.
 
+### The OneNote view
+
+With `EnableOneNote` set, discovery offers the app OneNote (see the
+configuration table) and `/oo/onenote` answers its actions. A host opens a
+notebook there with the address of a folder (`.../wopi.ashx/folders/<id>`
+on SharePoint) or one section with the address of a `.one` file. For a
+notebook the server asks the host for the folder's name (CheckFolderInfo)
+and its files (EnumerateChildren); each `.one` among them is a section
+(the `.onetoc2` index is not read), at most 64 of them.
+
+Each section is fetched (GetFile, at most `MaxFileSizeMB`) into the job
+directory and read by a **worker**, as a document is converted by one:
+`lokworker` sees the `.one` and, without loading LibreOffice, reads the
+section with `src/one` and writes its pages as HTML (`src/one/onehtml.c`).
+A file from outside is taken apart in the sandbox, not in the service.
+
+A section comes in one of two forms, and both are read. One that OneNote
+saved into a folder is the revision store ([MS-ONESTORE] 2.1-2.6). One that
+SharePoint keeps - and hands out as it keeps it - is in the **server
+packaging** ([MS-ONESTORE] 2.7, 2.8): the same objects, carried as the data
+elements of the File Synchronization via SOAP over HTTP protocol
+([MS-FSSHTTPB]: storage index, cell and revision manifests, object groups).
+SharePoint gives no way to download a section in that form by hand, so
+`src/one/onepkg.c` was written from those two specifications, without a
+file from SharePoint to try it on; `test/one_pack.py` writes the packaging
+from a desktop section by the same specification, and the two forms of a
+section must render to the same HTML (`make check-one`). The service puts
+the pages together - a list of the sections, a heading for
+each, a line for a section that could not be read - and serves the result
+as `view.html` in the frame:
+
+- every piece of markup is the server's own; text from the section is
+  escaped, pictures are `data:` URIs of PNG or JPEG only;
+- it is served under `default-src 'none'; img-src data:; style-src
+  'unsafe-inline'; sandbox`: no script, nothing loaded from anywhere, no
+  origin. Should a worker ever be made to write something else, the
+  policy still holds;
+- a page's elements are written in the order of their place on the page,
+  each indented and as wide as in OneNote, rather than placed absolutely:
+  a browser cannot know how tall a paragraph is before it lays it out, and
+  positioned text would run into what is below it. Ink is not drawn yet
+  (the page says so).
+
+Each section is fetched with the token EnumerateChildren gave for it, and
+only from the notebook's own host: a section address on another host is
+skipped and logged (`OneNote: section skipped`), because a token is never
+sent to a host that did not issue it.
+
+The log says per view `OneNote view ready: <n> of <m> sections, <bytes>`,
+and per section that failed why (`GetFile failed`, `OneNote: section not
+shown: <name>: worker exit code 17: the OneNote section could not be read
+...; the worker says: ...` with what the reader found - for the server
+packaging the reasons begin with `packaging:`, and a password-protected
+section is named as one).
+
+`e2e.py` checks the view against its mock host: the folder calls, the
+tokens of the sections, the section on another host, the policy of the
+page, a notebook none of whose sections is readable, the edit action's
+note, that a folder is asked for only by the OneNote action, and a
+section in the server packaging (`one_pack.py --sample`, made in the
+test): its pages in the section's order, each as its current revision has
+it, with its picture; and a damaged one, whose reason is in the log. With
+`ONE_SAMPLE` pointing at a section OneNote wrote (as for `make
+check-one`) it also checks the pages of that section: the title as the
+heading, the picture inline, the list of sections.
+
+### The OneNote library
+
+`src/one` is not part of the server yet and its tests are not part of
+`make check`: they need a section file that OneNote wrote, and such a file
+is somebody's notebook, not something the repository can carry.
+
+```
+make -C test check-one ONE_SAMPLE=/path/to/section.one
+```
+
+| test | what it shows |
+|---|---|
+| `one_crc_test` | every transaction CRC in the file is reproduced by `one_crc32` - the running CRC over the log, earlier sentinels included |
+| `one_rev_test` | the rules the writer has to keep hold in the file as OneNote wrote it: every list has the node count its last log entry says (chunk terminators not counted), fragments carry their list's id and consecutive sequence numbers, every `ObjectInfoDependencyOverrides` carries the CRC of its group's reference counts, a revision's dependency is an earlier manifest of the same list |
+| `one_edit_test` | on the sample section (page title "Death Valley"): a longer title and a move are saved; the result passes the same rules, reopens with the edits and an otherwise identical page tree, changed no byte an earlier transaction wrote, and contains no kind of node header the source file does not; then a second revision on top of the first, and 100 more saves, through new fragments of the revision manifest lists and of the transaction log; last a title of 200 000 bytes of UTF-8 (past what a 32-bit descriptor holds - a run's text and the edit API are 64-bit): with a line feed at byte 150 001 it is refused, without it saved and read back byte for byte |
+| `one_mutate_test` | a copy with bytes changed in its structures is opened, edited and saved, a thousand times: no crash, no sanitizer report |
+| server packaging | the sample re-written by `one_pack.py --shuffle --extras --split` (data elements in random order, a hash, object metadata and a fragment to pass over, every object space a revision chain) renders to the same HTML as the sample itself; `one_mutate_test` then damages and cuts the packaged copy a thousand times |
+
+What this establishes is that the writer keeps every rule of the format
+that could be checked against real files, and that its own reader reads
+the result. What it does not establish is that OneNote accepts the result:
+there is no OneNote in the test environment. `one_edit_test section.one
+out.one` writes the first saved image to a file for that purpose - open it
+in OneNote, on a copy of the notebook, before trusting the writer with
+anything. Two paths have no real file to compare with at all, because no
+sample has them: a transaction log of more than one fragment, and a
+revision that depends on another (the format defines it, the samples
+contain none).
+
 ### Fuzzing
 
-`make fuzz` runs six fuzz targets (`test/fuzz/`), 20 seconds each;
+`make fuzz` runs eight fuzz targets (`test/fuzz/`), 20 seconds each;
 `make fuzz FUZZ_SECONDS=600 FUZZ_TARGETS=json` runs one for longer. They
 cover what takes bytes from outside: the URL parser and the host
 allow-list, the JSON reader of CheckFileInfo, the text encodings and the
@@ -2207,7 +3018,16 @@ JSON document; keys and clicks against the rule in other words; pasted
 text), text from the worker inside a JSON answer (a document made around
 it must be one, whatever the text), and the pixels of a tile (packed and
 unpacked by a second implementation they are what they were, band by
-band).
+band). And the texts of the pages: the `Accept-Language` header every
+browser writes (whatever it says, a language of the table is chosen; one
+of weight 1 put first wins; ranges of weight 0 change nothing), a text's
+argument and the texts of a script (nothing in them can end the text, the
+attribute or the script element they are put in), and the parts of a
+page that are filled in. And a OneNote section in the server packaging, as
+SharePoint hands it out (`onepkg`: every property set and picture the
+reader hands on lies inside the file, no reference is null, a refusal has
+a reason, and the page tree built from what it read is finite and its
+pictures are views of the file), from `one_pack.py`'s own sample.
 
 Most of this code cannot crash on bad input; what it can do is say yes
 where it must say no. So each target states what has to hold for every
@@ -2456,6 +3276,22 @@ Not yet:
   per-user cursor and selection overlays for co-authoring, incremental
   (sub-page) tile repaint, and a Windows Failover Cluster / `$ENQ` backend
   behind the existing `plat_clock_*` seam.
+- **OneNote.** The server shows notebooks read-only (`EnableOneNote`,
+  [The OneNote view](#the-onenote-view)); it does not edit them yet, and
+  does not answer FSSHTTP (cobalt). The view is built on the library
+  `src/one`, written from Microsoft's Open
+  Specifications ([MS-ONESTORE], [MS-ONE]) with no third-party code: a
+  reader for the revision store (`onestore`), the page tree on top of it
+  (`onemodel`: pages, outlines, text, pictures), the notebook's table of
+  contents (`onetoc`), and - new - a writer (`onerev`) that saves an edit
+  the way OneNote does, as a revision appended to the section in one
+  transaction. Editable so far: the text of a run, to any length, and the
+  position and size of an object that has them; a title edit also updates
+  the page's two cached titles. Not yet: adding or removing objects,
+  adding a property an object lacks, shortening a paragraph into its
+  formatting runs. See [The OneNote library](#the-onenote-library) for
+  what was checked and what was not - above all, **no OneNote has opened
+  a file this writer produced**.
 
 Verified here: everything in `src/common` and `src/worker` on Linux
 (tests above), the start page in Chromium; the Windows code compiles
@@ -2527,7 +3363,7 @@ Also: the
 self-test's diagnosis one and two restrictions at a time, the worker
 naming a library that did not load, a clean build log (the build of
 0.2.430 worked; its log has not been seen), editing, reading file shares
-as the computer account, the setup project's upgrade as
+as the computer account, an upgrade as
 [Upgrading](#upgrading) describes it, and Exchange. The three
 `Sandbox...` switches exist for the case that LibreOffice does not run
 under one of those restrictions; the self-test at start says which, and
@@ -2545,18 +3381,38 @@ is written so that its failure is reported and does not take the service
 down - except the token: if LibreOffice does not run under it, documents
 fail until the `Sandbox...` values the self-test names are set to 0.
 
+The installer of 0.50, as it stands. The wizard and the package of the
+Visual Studio setup project were built and run on Windows Server 2025 in
+build 0.50.1 - the run in which a quiet installation was given every
+setting as `1` and stopped ([why](#why-the-settings-reach-the-install)).
+That project has been retired since; the WiX package is the one package.
+It has never been built: its source was not well-formed XML and its
+project named no output directory, which the first build attempts did not
+get past. Both are repaired; `Product.wxs` and `Options.wxs` (the settings
+pages) pass `check_projects.py` and validate against the schema of WiX v3
+(`wix.xsd` - by hand, the schema is not part of this tree), and the
+project's steps were read against WiX's own `wix.targets`. Whether the WiX
+compiler and linker accept them, and how the pages look, is for the first
+build to show. Not run either: the wizard's `/?` and `/extract`, its own
+elevation (the manifest asks for none now), its checkboxes starting as the
+server's defaults, its check of the age of the package it embeds, the log
+folder being made before it is secured. The text of `/?` was built and
+read on Linux from the wizard's own code; the wizard is type-checked
+against the Windows headers (`wincheck.sh`).
+
 Also not yet verified, because they need Windows: the pipeline
 (`azure-pipelines.yml` and the scripts it runs - none has run anywhere;
 `check_stamp.py` applies the patterns of
 `Set-BuildVersion.ps1` and of `Test-BuildStamp.ps1` with Python, not the
-scripts with PowerShell - the first build of the setup project is the
+scripts with PowerShell - the first build of the WiX project is the
 first run of the second - and
 nothing here can exercise `Test-SetupPackage.ps1`), and an upgrade over an
 installed build. (Code signing - `Sign-WopiFiles.ps1`, the target in
-`common.props` and the setup project's build event - has run on the first
-installation's build machine; `check_stamp.py` can only see that the
-calls are in place.) The description under [Upgrading](#upgrading) follows the
-Windows Installer documentation and the way Visual Studio setup projects
-sequence an upgrade; `Test-SetupPackage.ps1` prints the two values that
+`common.props` and the setup project's build event of then - has run on the first
+installation's build machine; the calls of the WiX project and the wizard
+have not run; `check_stamp.py` can only see that the calls are in place.)
+The description under [Upgrading](#upgrading) follows the Windows Installer
+documentation and the way WiX's `MajorUpgrade` sequences an upgrade (the
+old version removed first); `Test-SetupPackage.ps1` prints the two values that
 description depends on, and the first upgrade should be done with `/l*v`
 and checked as described there.
