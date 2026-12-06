@@ -356,7 +356,7 @@ int main(int argc, char **argv)
         CHECK(one_doc_page_count(doc2) == one_doc_page_count(doc), "same number of pages");
         CHECK(t2 != NULL, "title now reads \"Death Valley National Park\"");
         CHECK(old == NULL, "old title \"Death Valley\" is no longer shown");
-        CHECK(e2 && fabs(e2->pos.x - 3.0) < 0.001 && fabs(e2->pos.y - 5.0) < 0.001, "element moved to (3.0, 5.0) cm");
+        CHECK(e2 && fabs(e2->pos.x - 3.0) < 0.001 && fabs(e2->pos.y - 5.0) < 0.001, "element moved to (3.0, 5.0) half-inches");
         after = doc_dump(doc2);
         before = subst(before, ":Death Valley\n", ":Death Valley National Park\n");
         CHECK(strcmp(before, after) == 0, "the rest of the page tree is identical");

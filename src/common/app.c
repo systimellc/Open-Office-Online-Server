@@ -4727,6 +4727,51 @@ static int section_heading(buf *b, const struct dsc$descriptor *name)
 }
 
 /*
+* Function: one_place
+*
+* Description: Appends the worker's page of section i (src) to dst with each
+*              {{@}} - the section's place, which the worker does not know -
+*              written as "s<i>": the pages of the section become s<i>-1,
+*              s<i>-2 ..., unique in the notebook, and the section's links and
+*              rules name them so. Text from the section cannot hold the marker
+*              (onehtml.c writes a brace of it as &#123;). 1, or 0 if dst has
+*              failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       dst        buf *               -               IN/OUT
+*       src        dsc64$descriptor *  const           IN
+*       i          unsigned            -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if src is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (the view as OneNote Online's)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int one_place(buf *dst, const struct dsc64$descriptor *src, unsigned i)
+{
+    DSC64_IN(src);
+    static const $DESCRIPTOR(k_mark, "{{@}}");
+    static const $DESCRIPTOR(k_s, "s");
+    struct dsc64$descriptor part;
+    uint64_t from = 0, at;
+    while ((at = dsc64_find(src, from, &k_mark)) != DSC64_NONE) {
+        dsc64_part(&part, src, from, at - from);
+        if (!(buf_append64(dst, &part) && buf_append(dst, &k_s) && buf_append_u64(dst, i))) return 0;
+        from = at + k_mark.dsc$w_length;
+    }
+    dsc64_part(&part, src, from, src->dsc64$q_length - from);
+    return buf_append64(dst, &part);
+}
+
+/*
 * Function: onenote_section
 *
 * Description: Fetches section i of l into in and has a worker turn it into
@@ -4759,6 +4804,7 @@ static int section_heading(buf *b, const struct dsc$descriptor *name)
 *   Date        Author      Implementor  What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       The worker's note logged for a shown section
+*   2026-12-06  Bruli       Claude       The section's pages placed (one_place)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4808,12 +4854,17 @@ static int onenote_section(rq *r, session *s, const url_t *src, const one_list *
         /* the worker's page is read whole before any of it goes onto the
          * view: a read that fails half-way must not leave half a section
          * there */
-        buf sec;
+        buf sec, placed;
         buf_init(&sec, r->zone, (size_t) ONE_VIEW_MAX);
+        buf_init(&placed, r->zone, (size_t) ONE_VIEW_MAX);
         /* its notes are {{key}} of the catalog (onehtml.c), filled in
-         * here in the language of the page; the section's own text cannot
-         * hold such a marker - onehtml.c writes a brace of it as &#123; */
-        good = plat_read_file(out, &sec, ONE_VIEW_MAX) && ui_expand(page, rq_lang(r), &sec.d);
+         * here in the language of the page, after its pages have been given
+         * their places in the notebook (one_place); the section's own text
+         * cannot hold such a marker - onehtml.c writes a brace of it as
+         * &#123; */
+        good = plat_read_file(out, &sec, ONE_VIEW_MAX) && one_place(&placed, &sec.d, i) &&
+               ui_expand(page, rq_lang(r), &placed.d);
+        buf_free(&placed);
         buf_free(&sec);
     }
     if (!good) {
@@ -4872,6 +4923,8 @@ done:
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-06  Bruli       Claude       Laid out as OneNote Online: tabs, page list, one page
+*   2026-12-06  Bruli       Claude       Measured against OneNote Online: colours, sizes, canvas
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4888,35 +4941,100 @@ static void convert_onenote(rq *r, session *s)
     static const $DESCRIPTOR(h_head, "<!DOCTYPE html>\n<html lang=\"");
     static const $DESCRIPTOR(h_rtl, "\" dir=\"rtl");
     static const $DESCRIPTOR(h_title, "\"><head><meta charset=\"utf-8\"><title>");
+    /* The layout of OneNote's reading view as OneNote Online - Office Online
+     * Server - draws a notebook, measured from it: a column of section tabs
+     * (129 px, cream), each with a bar at its start; beside it the page list
+     * of the section chosen (220 px, in the tint of the section's colour,
+     * its chosen page white); and the page, a white canvas on which every
+     * element stands where the file puts it (onehtml.h) - its title in
+     * Calibri Light 20 pt over a grey line at least 250 px long, the date
+     * and time in grey 10 pt below, the text in Calibri 11 pt. Lists in
+     * Segoe UI 14 px, rows 40 px.
+     *
+     * The colours. Both sections of the notebook it was measured with have
+     * no colour of their own (0xFFFFFFFF in the notebook's index), and
+     * OneNote Online drew the one not chosen with a grey bar and the chosen
+     * one with an orange bar, its row and the page list in the orange's
+     * tint. The view does not read the index (the sections come from the
+     * host's EnumerateChildren), so every section is drawn so.
+     *
+     * One page at a time: the view runs no script, so the page shown is the
+     * one the address names (:target), its section's list is the one shown
+     * (:has), and with no page named, the first section's first page is.
+     * The back button goes back a page. The notebook's name is not repeated
+     * here: the frame's bar above the view carries it, where OneNote Online
+     * has it in its own. */
     static const $DESCRIPTOR(h_style,
         "</title><style>"
-        "body{margin:0;font:14px/1.45 \"Segoe UI\",Calibri,Arial,sans-serif;color:#222;background:#f3f3f3}"
-        "nav{position:sticky;top:0;background:#fff;border-bottom:1px solid #ddd;padding:6px 16px;z-index:1}"
-        "nav ul{margin:0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:4px 18px}"
-        "nav a{color:#7719aa;text-decoration:none}"
-        "section{padding:8px 16px 24px}"
-        "h2{font-size:18px;font-weight:600;color:#7719aa;margin:16px 0 10px}"
-        "article.page{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);margin:0 0 20px;padding:24px 32px;"
-        "max-width:1100px;overflow-x:auto}"
-        "article h3{font-size:22px;font-weight:400;margin:0 0 16px;border-bottom:1px solid #e5e5e5;"
-        "padding-bottom:6px}"
-        ".el{margin-bottom:14px;max-width:100%}"
-        ".el p{margin:0 0 4px;white-space:pre-wrap;overflow-wrap:anywhere}"
-        ".el img{max-width:100%;height:auto !important;display:block;margin:4px 0}"
-        ".when{color:#666;font-size:12px;margin:-10px 0 16px}"
-        ".note{color:#666;font-style:italic}"
-        "</style></head><body>\n");
-    static const $DESCRIPTOR(h_nav, "<nav><ul>");
-    static const $DESCRIPTOR(h_li, "<li><a href=\"#s");
-    static const $DESCRIPTOR(h_li_mid, "\">");
-    static const $DESCRIPTOR(h_li_end, "</a></li>");
-    static const $DESCRIPTOR(h_nav_end, "</ul></nav>\n");
-    static const $DESCRIPTOR(h_sec, "<section id=\"s");
-    static const $DESCRIPTOR(h_h2, "\"><h2>");
-    static const $DESCRIPTOR(h_h2_end, "</h2>\n");
+        "html,body{margin:0;height:100%}"
+        "body{font:14px/1.3 \"Segoe UI\",\"Segoe UI Web (West European)\",-apple-system,Carlito,Arial,"
+        "sans-serif;color:#262626;background:#fff}"
+        ".one{display:grid;grid-template-columns:129px 222px minmax(0,1fr);height:100vh}"
+        ".tabs{grid-column:1;grid-row:1;overflow:auto;background:#fffbf1;padding:10px 0}"
+        ".tabs a{display:block;height:40px;line-height:40px;margin:0 0 6px;margin-inline-start:7px;"
+        "padding:0 4px;padding-inline-start:13px;border-inline-start:5px solid #bbb;color:#262626;"
+        "text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"
+        ".tabs a:hover{background:#fff3dc}"
+        ".sec{display:contents}"
+        ".plist{grid-column:2;grid-row:1;display:none;overflow:auto;background:#ffe8bf;"
+        "border-inline-end:2px solid #f5f5f5;padding:10px 0}"
+        ".plist a{display:block;height:40px;line-height:40px;margin-inline-start:8px;padding:0 10px;"
+        "padding-inline-start:13px;color:#262626;text-decoration:none;white-space:nowrap;overflow:hidden;"
+        "text-overflow:ellipsis}"
+        ".plist a:hover{background:#fff4e0}"
+        ".page{grid-column:3;grid-row:1;display:none;overflow:auto;min-width:0;background:#fff;color:#000;"
+        "direction:ltr}"
+        ".page:target{display:block}"
+        ".sec:has(.page:target) .plist{display:block}"
+        ".one:not(:has(.page:target)) .sec:first-of-type .plist,"
+        ".one:not(:has(.page:target)) .sec:first-of-type .page:first-of-type{display:block}"
+        ".one:not(:has(.page:target)) .tabs a:first-child{background:#ffe8bf;border-color:#f2a82f}"
+        ".one:not(:has(.page:target)) .sec:first-of-type .plist a:first-of-type{background:#fff}"
+        /* the canvas: one grid cell that every element stands in, placed by
+         * its margins, and that grows to hold them all (onehtml.h) */
+        ".cv{display:grid;justify-content:start;align-content:start;padding:0 48px 48px 0;"
+        "font:14.67px Calibri,Carlito,\"Segoe UI\",sans-serif}"
+        ".cv>*{grid-area:1/1;justify-self:start;align-self:start}"
+        ".ttl{min-width:250px}"
+        ".ttl h3{margin:0;border-bottom:1px solid #c8cacc;font:300 26.67px/32px \"Calibri Light\",Calibri,"
+        "Carlito,\"Segoe UI Light\",\"Segoe UI\",sans-serif;color:#000;white-space:pre-wrap;"
+        "overflow-wrap:anywhere}"
+        ".when{margin:7px 0 0;font-size:13.33px;line-height:16px;color:#666}"
+        ".when span+span{margin-left:13px}"
+        /* an outline has a frame of a pixel, unseen until OneNote Online
+         * edits it: its content begins a pixel in */
+        ".el{border:1px solid transparent}"
+        ".el p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:plaintext}"
+        ".el img{display:block}"
+        ".ink{overflow:visible}"
+        ".ink polyline{fill:none;stroke-linecap:round;stroke-linejoin:round}"
+        ".ink .sq{stroke-linecap:square}"
+        ".note{color:#767676;font-style:italic;padding:0 14px}"
+        ".page>.note{padding:0 48px 24px}"
+        "</style></head><body>\n<div class=\"one\">\n");
+    static const $DESCRIPTOR(h_tabs, "<nav class=\"tabs\">\n");
+    static const $DESCRIPTOR(h_tab, "<a href=\"#s");
+    static const $DESCRIPTOR(h_tab_mid, "-1\">");
+    static const $DESCRIPTOR(h_tab_end, "</a>\n");
+    static const $DESCRIPTOR(h_tabs_end, "</nav>\n");
+    static const $DESCRIPTOR(h_sec, "<section class=\"sec\" id=\"s");
+    static const $DESCRIPTOR(h_sec_mid, "\">\n");
+    /* a section that could not be read: an empty list and a page that
+     * says so, so that its tab leads somewhere */
+    static const $DESCRIPTOR(h_bad, "<nav class=\"plist\"></nav><article class=\"page\" id=\"s");
+    static const $DESCRIPTOR(h_bad_mid, "-1\"><p class=\"note\">");
+    static const $DESCRIPTOR(h_bad_end, "</p></article>\n");
     static const $DESCRIPTOR(h_note, "<p class=\"note\">");
     static const $DESCRIPTOR(h_note_end, "</p>\n");
     static const $DESCRIPTOR(h_sec_end, "</section>\n");
+    /* the tab of the section shown is marked: one selector a section, the
+     * section that holds the page that is the target */
+    static const $DESCRIPTOR(h_mark, "<style>");
+    static const $DESCRIPTOR(h_mark_has, ".one:has(#s");
+    static const $DESCRIPTOR(h_mark_a, " .page:target) .tabs a[href=\"#s");
+    static const $DESCRIPTOR(h_mark_q, "-1\"]");
+    static const $DESCRIPTOR(h_comma, ",\n");
+    static const $DESCRIPTOR(h_mark_end, "{background:#ffe8bf;border-color:#f2a82f}</style>\n</div>");
     static const $DESCRIPTOR(h_end, "</body></html>\n");
     struct dsc$descriptor *err = rq_dsc(r), *why = rq_dsc(r), *line = rq_dsc(r), *view = rq_dsc(r);
     one_list *l = (one_list *) zalloc(r->zone, sizeof *l);
@@ -4969,18 +5087,23 @@ static void convert_onenote(rq *r, session *s)
 
     ok = buf_append(&page, &h_head) && buf_append(&page, ui_tag(rq_lang(r))) &&
          (!ui_rtl(rq_lang(r)) || buf_append(&page, &h_rtl)) && buf_append(&page, &h_title) &&
-         buf_append_esc(&page, &s->filename) && buf_append(&page, &h_style);
-    if (ok && l->n > 1) {
-        ok = buf_append(&page, &h_nav);
-        for (i = 0; ok && i < l->n; i++)
-            ok = buf_append(&page, &h_li) && buf_append_u64(&page, i) && buf_append(&page, &h_li_mid) &&
-                 section_heading(&page, &l->name[i]) && buf_append(&page, &h_li_end);
-        ok = ok && buf_append(&page, &h_nav_end);
+         buf_append_esc(&page, &s->filename) && buf_append(&page, &h_style) && buf_append(&page, &h_tabs);
+    /* the section tabs: each leads to its section's first page */
+    for (i = 0; ok && i < l->n; i++)
+        ok = buf_append(&page, &h_tab) && buf_append_u64(&page, i) && buf_append(&page, &h_tab_mid) &&
+             section_heading(&page, &l->name[i]) && buf_append(&page, &h_tab_end);
+    if (ok && l->more) {
+        $DESCRIPTOR_D(n);
+        ok = $VMS_STATUS_SUCCESS(dsc_append_u64(&n, l->more)) && buf_append(&page, &h_note) &&
+             ui_put(&page, rq_lang(r), UI_ONE_SECTIONS_MORE, &n, NULL, NULL) && buf_append(&page, &h_note_end);
+        str$free1_dx(&n);
     }
+    ok = ok && buf_append(&page, &h_tabs_end);
+    /* the sections: each its page list and its pages (onehtml.c), placed in
+     * the columns by the style */
     for (i = 0; ok && i < l->n; i++) {
         int good;
-        ok = buf_append(&page, &h_sec) && buf_append_u64(&page, i) && buf_append(&page, &h_h2) &&
-             section_heading(&page, &l->name[i]) && buf_append(&page, &h_h2_end);
+        ok = buf_append(&page, &h_sec) && buf_append_u64(&page, i) && buf_append(&page, &h_sec_mid);
         if (!ok) break;
         good = onenote_section(r, s, &src, l, i, &page, &tr);
         /* a page that could not take a section is not served */
@@ -4989,18 +5112,17 @@ static void convert_onenote(rq *r, session *s)
             break;
         }
         if (!good)
-            ok = buf_append(&page, &h_note) && ui_put(&page, rq_lang(r), UI_ONE_SECTION_BAD, NULL, NULL, NULL) &&
-                 buf_append(&page, &h_note_end);
+            ok = buf_append(&page, &h_bad) && buf_append_u64(&page, i) && buf_append(&page, &h_bad_mid) &&
+                 ui_put(&page, rq_lang(r), UI_ONE_SECTION_BAD, NULL, NULL, NULL) && buf_append(&page, &h_bad_end);
         shown += good ? 1u : 0u;
         ok = ok && buf_append(&page, &h_sec_end);
     }
-    if (ok && l->more) {
-        $DESCRIPTOR_D(n);
-        ok = $VMS_STATUS_SUCCESS(dsc_append_u64(&n, l->more)) && buf_append(&page, &h_note) &&
-             ui_put(&page, rq_lang(r), UI_ONE_SECTIONS_MORE, &n, NULL, NULL) && buf_append(&page, &h_note_end);
-        str$free1_dx(&n);
-    }
-    ok = ok && buf_append(&page, &h_end) && !page.failed;
+    ok = ok && buf_append(&page, &h_mark);
+    for (i = 0; ok && i < l->n; i++)
+        ok = (i == 0 || buf_append(&page, &h_comma)) && buf_append(&page, &h_mark_has) &&
+             buf_append_u64(&page, i) && buf_append(&page, &h_mark_a) && buf_append_u64(&page, i) &&
+             buf_append(&page, &h_mark_q);
+    ok = ok && buf_append(&page, &h_mark_end) && buf_append(&page, &h_end) && !page.failed;
     if (!ok) goto done;
     if (shown == 0) {
         str$copy_dx(&s->error, T(r, UI_ONE_FAILED));

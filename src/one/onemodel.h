@@ -35,10 +35,10 @@
  * reclaimed when the caller resets or frees that zone - no per-node freeing,
  * and nothing a document allocates can outlive its zone.
  *
- * Why text, pictures and ink are all 64-bit descriptors. A picture or an
- * ink stream is megabytes, so those are DSC64$ descriptors (the OpenVMS
- * 64-bit form, dsc64_view) viewing straight into the borrowed file image,
- * copied nowhere. A text run is usually short, but nothing in the format
+ * Why text, pictures and ink are all 64-bit descriptors. A picture is
+ * megabytes, and so can an ink path be, so those are DSC64$ descriptors
+ * (the OpenVMS 64-bit form, dsc64_view) viewing straight into the borrowed
+ * file image, copied nowhere. A text run is usually short, but nothing in the format
  * limits it: OneNote keeps a paragraph as one run however long it is, and
  * a page pasted from a long document has paragraphs of hundreds of
  * kilobytes. Held in a 32-bit descriptor, whose length word ends at 65535
@@ -58,9 +58,10 @@
 #include "dsc.h"
 
 /* The kinds of node in a page tree ([MS-ONE] 2.2). The set is deliberately
- * small - the shapes a reading view and an editor actually act on. TABLE and
- * INK are modelled so the tree is complete and a writer round-trips them, even
- * though INK's geometry (MC-ISF) is carried opaque for now, not interpreted. */
+ * small - the shapes a reading view and an editor actually act on. TABLE is
+ * modelled so the tree is complete and a writer round-trips it. Ink is a
+ * container (ONE_INK) whose strokes (ONE_INK_STROKE) are decoded into points
+ * a renderer can draw (one_stroke). */
 typedef enum {
     ONE_PAGE,              /* a page (jcidPageNode)                         */
     ONE_TITLE,             /* the page title block (jcidTitleNode)          */
@@ -68,19 +69,59 @@ typedef enum {
     ONE_OUTLINE_ELEMENT,   /* one item within an outline                    */
     ONE_RICH_TEXT,         /* a run of text (jcidRichTextOENode)            */
     ONE_IMAGE,             /* an embedded picture (jcidImageNode)           */
-    ONE_INK,               /* an ink container (geometry kept opaque)       */
+    ONE_INK,               /* an ink container (jcidInkContainer)           */
+    ONE_INK_STROKE,        /* one stroke of ink, decoded (one_stroke)       */
     ONE_TABLE,             /* a table (future)                             */
     ONE_UNKNOWN            /* a recognised object with no model mapping yet  */
 } one_kind;
 
-/* Position and size on the page's centimetre canvas ([MS-ONE] 2.3:
- * OffsetFromParentHoriz/Vert and the element dimensions). The has_* flags say
- * which were actually present, so a writer can leave absent ones absent rather
- * than inventing zeros - and so the renderer can tell "at 0" from "unset". */
+/* Position and size on the page ([MS-ONE] 2.3: OffsetFromParentHoriz/Vert,
+ * LayoutMaxWidth/Height), as the file holds them: in half-inch increments,
+ * 48 CSS pixels each. The has_* flags say which were actually present, so a
+ * writer can leave absent ones absent rather than inventing zeros - and so
+ * the renderer can tell "at 0" from "unset". */
 typedef struct {
     float x, y, w, h;
     unsigned char has_x, has_y, has_w, has_h;
 } one_rect;
+
+/* One stroke of ink, as a renderer draws it (a ONE_INK_STROKE node).
+ *
+ * Where it comes from. [MS-ONE] does not describe ink; what is here was
+ * read from real sections (written by OneNote and kept by SharePoint) and
+ * checked against the same page as OneNote Online draws it, where every
+ * stroke lands within a pixel of where this puts it. A stroke object
+ * (JCID 0x00020047) holds the path; it refers to a properties object
+ * (0x00120048) with the pen - colour, tip size, transparency - and the
+ * description of the path's dimensions (X, Y, and sometimes pressure: the
+ * GUID, range, unit and resolution of each, as Ink Serialized Format
+ * describes a packet property). Strokes are listed by an ink data object
+ * (0x0002003B), which an ink container (0x00060014) refers to.
+ *
+ * The path. A run of variable-length numbers (7 bits a byte, low first, the
+ * top bit saying another byte follows), each signed by its lowest bit (set:
+ * negative) with the magnitude in the rest. The first is how many numbers
+ * follow; then come all the values of the first dimension, then all of the
+ * second, and so on, each value the difference from the one before it (the
+ * first from 0). The X and Y found that way, in the dimension's unit, are
+ * kept here converted to HIMETRIC (0.01 mm, 2540 to the inch): the unit of
+ * every real file seen (centimetres at a resolution of 1000), and the one
+ * the pen size is given in too.
+ *
+ * The page. A stroke's points are relative to its container's offset on
+ * the page - not to an outline, and not to the margin the title begins at.
+ * In the real files the container sits at offset 0, and OneNote Online
+ * draws the points at exactly those coordinates from the page's corner. */
+typedef struct {
+    int32_t *xy;            /* the points: x0, y0, x1, y1, ... (HIMETRIC)    */
+    uint32_t n;             /* how many points; 0 = nothing to draw (no path,
+                             * or one this reader could not decode)           */
+    int32_t  min_x, min_y, max_x, max_y;  /* the points' bounding box        */
+    uint32_t colour;        /* the pen's colour, a COLORREF (0x00BBGGRR)      */
+    float    width, height; /* the pen tip's size (HIMETRIC)                  */
+    uint8_t  transparency;  /* 0 opaque ... 255 invisible (a highlighter: 127) */
+    uint8_t  tip;           /* 0 round (a pen), 1 rectangle (a highlighter)   */
+} one_stroke;
 
 /* One node of the document tree. The per-kind fields are only meaningful for
  * the matching kind (text for ONE_RICH_TEXT; image_* for ONE_IMAGE); the rest
@@ -100,7 +141,16 @@ struct one_node {
     struct dsc64$descriptor image;      /* ONE_IMAGE: the picture bytes (64-bit) */
     const struct dsc$descriptor *image_mime; /* a constant: "image/jpeg", "image/png", ... */
 
-    struct dsc64$descriptor ink;        /* ONE_INK: the raw MC-ISF stream, opaque */
+    struct dsc64$descriptor ink;        /* ONE_INK_STROKE: the path as stored
+                                         * (one_stroke says how it reads),
+                                         * kept for a writer               */
+    one_stroke stroke;                  /* ONE_INK_STROKE: the stroke decoded */
+    float ink_sx, ink_sy;               /* ONE_INK: the container's scale in
+                                         * x and y (1 when the file gives
+                                         * none - all real files say 1)     */
+    one_rect margin;                    /* ONE_PAGE: PageMarginOriginX/Y
+                                         * ([MS-ONE] 2.3.59/60) in .x/.y -
+                                         * where the title block begins     */
 
     uint8_t  oid_guid[16];     /* the object's ExtendedGUID (identity)...   */
     uint32_t oid_n;            /*   ...and its n                            */
@@ -189,6 +239,8 @@ typedef struct {
     unsigned long pictures_none;   /*   with no bytes found                  */
     uint8_t       other_head[8];   /* the first bytes of the first "other"   */
     unsigned      other_len;       /*   (how many of them there are)         */
+    unsigned long strokes;         /* ink strokes on the pages               */
+    unsigned long strokes_none;    /*   whose path could not be decoded      */
 } one_doc_info;
 void one_doc_info_get(const one_doc *doc, one_doc_info *out);
 
@@ -236,7 +288,7 @@ void one_doc_info_get(const one_doc *doc, one_doc_info *out);
  * ONE_E_NOMEM. On any failure the node is unchanged. */
 unsigned int one_node_set_text(one_doc *doc, one_node *node, const struct dsc64$descriptor *utf8);
 
-/* Move / resize a node on the page's centimetre canvas. Returns ONE_S_OK, or
+/* Move / resize a node on the page, in half-inch units. Returns ONE_S_OK, or
  * ONE_E_UNSUPPORTED - with the node unchanged - when the object does not
  * carry both values being set (has_x/has_y, has_w/has_h) or is not
  * rewritable: giving an object a property it lacks is not written yet. */

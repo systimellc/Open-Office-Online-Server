@@ -47,7 +47,10 @@
  *                  only a refusal of the reader stops it); the page tree is
  *                  finite, a picture is a view as a BLOB is, and every
  *                  picture is counted once, as shown, of another kind, or
- *                  without bytes
+ *                  without bytes; a stroke of ink has no more points than
+ *                  its path has bytes, each inside the stroke's box and
+ *                  within the bound the model holds them to, and every
+ *                  stroke is counted once
  *
  * and the zone, deleted after each input, takes everything with it while the
  * other zones keep what they had (FZ_END).
@@ -92,13 +95,29 @@ static int t_object(void *user, const one_pkg_object *o)
     return 1;
 }
 
-static size_t walk(const one_node *n, const uint8_t *img, size_t len, int depth)
+static size_t walk(const one_node *n, const uint8_t *img, size_t len, int depth, unsigned long *strokes)
 {
     const one_node *c;
     size_t k = 1;
     FZ_REQUIRE(depth < 100, "the page tree is finite (build_node stops at 64)");
     FZ_REQUIRE(fits(&n->image, img, len), "a picture is a view of the image, or no larger than it");
-    for (c = n->first_child; c; c = c->next) k += walk(c, img, len, depth + 1);
+    if (n->kind == ONE_INK_STROKE) {
+        const one_stroke *st = &n->stroke;
+        uint32_t i;
+        (*strokes)++;
+        FZ_REQUIRE(fits(&n->ink, img, len), "a stroke's path is a view of the image");
+        FZ_REQUIRE(st->n <= n->ink.dsc64$q_length, "a stroke has no more points than its path has bytes");
+        FZ_REQUIRE(!st->n || st->xy, "a stroke with points has them");
+        for (i = 0; i < st->n; i++) {
+            int32_t x = st->xy[2 * i], y = st->xy[2 * i + 1];
+            FZ_REQUIRE(x >= st->min_x && x <= st->max_x && y >= st->min_y && y <= st->max_y,
+                       "every point of a stroke is inside its box");
+            FZ_REQUIRE(x >= -1000000000 && x <= 1000000000 && y >= -1000000000 && y <= 1000000000,
+                       "a point is held to +-10^9 HIMETRIC (ink_coord)");
+        }
+        FZ_REQUIRE(!n->first_child, "a stroke has no children (its pen is not a node)");
+    }
+    for (c = n->first_child; c; c = c->next) k += walk(c, img, len, depth + 1, strokes);
     return k;
 }
 
@@ -145,11 +164,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         FZ_REQUIRE(!ok || doc, "what the reader read, the model opens");
         if (doc) {
             size_t i, nodes = 0;
-            for (i = 0; i < one_doc_page_count(doc); i++) nodes += walk(one_doc_page(doc, i), img, n, 0);
+            unsigned long strokes = 0;
+            for (i = 0; i < one_doc_page_count(doc); i++) nodes += walk(one_doc_page(doc, i), img, n, 0, &strokes);
             FZ_REQUIRE(nodes >= one_doc_page_count(doc), "every page is a node");
             one_doc_info_get(doc, &info);
             FZ_REQUIRE(info.packaged && info.pictures == info.pictures_shown + info.pictures_other +
                        info.pictures_none, "every picture is counted once");
+            FZ_REQUIRE(info.strokes == strokes && info.strokes_none <= info.strokes,
+                       "every stroke is counted once, and those not drawn among them");
         }
         lib$delete_vm_zone(&zone);
         FZ_END();

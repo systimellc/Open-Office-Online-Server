@@ -6932,8 +6932,10 @@ static int file_put64(const struct dsc$descriptor *path, const struct dsc64$desc
 *              them), object spaces, objects and file data objects it held and
 *              how many of those had their bytes; and how many pictures were
 *              shown, were of a kind not shown (with their first bytes, which
-*              say what they are), or had no bytes. When a picture is missing
-*              from a page this line says which of those it was.
+*              say what they are), or had no bytes; and how many strokes of ink
+*              there were and how many of them could not be drawn (a path that
+*              did not decode). When a picture or a drawing is missing from a
+*              page this line says which of those it was.
 *
 * Parameters:
 *
@@ -6946,6 +6948,7 @@ static int file_put64(const struct dsc$descriptor *path, const struct dsc64$desc
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-06  Bruli       Claude       Ink strokes counted
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6968,6 +6971,8 @@ static void one_note(const one_doc_info *info)
     static const $DESCRIPTOR(k_other, ", of a kind not shown ");
     static const $DESCRIPTOR(k_head, " (first bytes ");
     static const $DESCRIPTOR(k_none, ", without bytes ");
+    static const $DESCRIPTOR(k_ink, "; ink strokes ");
+    static const $DESCRIPTOR(k_ink_none, ", not drawn ");
     $DESCRIPTOR_D(t);
     struct dsc64$descriptor d;
     /* a note for the log: STR$ statuses are not checked (dsc.h) - a failed
@@ -7008,6 +7013,10 @@ static void one_note(const one_doc_info *info)
     }
     str$append(&t, &k_none);
     dsc_append_u64(&t, info->pictures_none);
+    str$append(&t, &k_ink);
+    dsc_append_u64(&t, info->strokes);
+    str$append(&t, &k_ink_none);
+    dsc_append_u64(&t, info->strokes_none);
     dsc64_of(&d, &t);
     diag(&d_read, &d);
     str$free1_dx(&t);

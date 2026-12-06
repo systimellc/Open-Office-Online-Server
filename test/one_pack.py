@@ -41,9 +41,15 @@
 # --split    gives each revision of the chain one object group per group of
 #            the desktop file and, where a space has one revision, splits it
 #            into a base and a revision on it, so a chain is always read
-# The forms a picture may take, each for a reader that must take any of them
-# (the specification allows the first two; the other two are what a writer
-# could do that the reader must still survive and show):
+# What it writes is what SharePoint writes, as far as a section copied from
+# a SharePoint 2019 library (WebDAV) shows it: an Object Data BLOB's bytes
+# as a Binary Item (a compact length, then the bytes), and each page's
+# space with a second cell in a context of its own - the version history,
+# which a reader does not show - holding a page "Old version" that must not
+# appear. The forms a picture may take otherwise, each for a reader that
+# must take any of them (the specification allows the first two; the other
+# three are what a writer could do that the reader must still survive and
+# show):
 # --fragment cuts every Object Data BLOB data element into Data Element
 #            Fragments of 64 KiB ([MS-FSSHTTPB] 2.2.1.12.7)
 # --wrap     sends a picture's FileDataStoreObject ([MS-ONESTORE] 2.6.13)
@@ -51,10 +57,12 @@
 # --blobref-null  names the BLOB in the BLOB declaration only, the
 #            reference's BLOB identity left null
 # --no-guid  leaves FileDataObject_GUID out of a picture's property set
+# --bare     writes a BLOB's bytes without the length in front
 # --sample   writes a small section of its own instead, which needs no
 #            desktop file: two pages - the first with a title, a paragraph
 #            that its second revision replaces, and a picture; the second
-#            with a title and a paragraph - the page spaces listed before
+#            with a title and a paragraph in one-byte text (TextExtendedAscii,
+#            as a page made in a browser has it) - the page spaces listed before
 #            the section's, so that the reader has to find the order. No
 #            one's notebook is in it, so the end-to-end test and the fuzzer
 #            can start from it in every run (make check).
@@ -199,7 +207,10 @@ class Section:
                 gid = {}
             elif nid == 0x024:
                 gid[u32(d, fo)] = bytes(d[fo + 4:fo + 20])
-            elif nid in (0x0A4, 0x0A5):
+            elif nid in (0x0A4, 0x0A5, 0x0C4, 0x0C5):
+                # 0x0C4/0x0C5: the read-only forms - the same node and an
+                # MD5 after it ([MS-ONESTORE] 2.5.29/2.5.30); OneNote
+                # declares a paragraph's style and a stroke's pen so
                 body = fo + used
                 oid, jcid = u32(d, body), u32(d, body + 4)
                 ps, pc = child
@@ -321,6 +332,8 @@ class Packer:
             pad = (8 - len(data) % 8) % 8
             data = (gbytes("BDE316E7-2665-4511-A4C4-8D4D0B7A9EAC") + struct.pack("<QIQ", len(data), 0, 0) +
                     data + bytes(pad) + gbytes("71FBA722-0F79-4A0B-BB13-899256426B24"))
+        if "bare" not in self.forms:
+            data = cu64(len(data)) + data
         if "fragment" not in self.forms:
             return self.element(0x0A, start(0x02, data))
         # the whole BLOB data element, serialized, then cut into pieces, each
@@ -405,6 +418,25 @@ class Packer:
             prev = rid
         if chain:
             self.cell(((DEFAULT_CTX, 1), osid), chain[-1][0])
+        if osid != self.sec.root_osid:
+            self.version(osid)
+
+    def version(self, osid):
+        """the space's cell in a context of its own, as SharePoint keeps a
+        page's version history: a page "Old version" that the reader must not
+        show - it reads the default context's cell of a space, whatever
+        context a reference names"""
+        ctx = (hashlib.md5(b"version context").digest(), 1)
+        g = hashlib.md5(b"old version" + osid[0]).digest()
+        text = "Old version".encode("utf-16-le")
+        objs = [((g, 2), 0x0006000B, struct.pack("<I", 0x80000001) + struct.pack("<I", 1 << 8) +
+                 struct.pack("<H", 1) + struct.pack("<I", 0x24001C1F) + struct.pack("<I", 1), [(g, 3)], [], [], None),
+                ((g, 3), 0x0006000E, struct.pack("<I", 0x80000000) + struct.pack("<H", 1) +
+                 struct.pack("<I", 0x1C001C22) + struct.pack("<I", len(text)) + text, [], [], [], None)]
+        gid = self.group(objs, osid)
+        rid = self.newid()
+        self.revision(rid, None, [((g, 2), 1)], [gid])
+        self.cell((ctx, osid), rid)
 
     def header(self):
         pset = struct.pack("<I", 0x80000000) + struct.pack("<H", 0)
@@ -460,7 +492,19 @@ J_PICTURE = 0x00080039                       # jcidPictureContainer14: IsFileDat
 P_CHILDREN = 0x24001C1F                      # an array of object IDs
 P_SPACES = 0x2C001D63                        # an array of object space IDs
 P_TEXT = 0x1C001C22                          # RichEditTextUnicode
+P_ASCII = 0x1C003498                         # TextExtendedAscii
 P_Y = 0x14001C15                             # OffsetFromParentVert (4 bytes)
+P_X = 0x14001C14                             # OffsetFromParentHoriz (4 bytes)
+P_MARGIN_X, P_MARGIN_Y = 0x14001D0F, 0x14001D10   # PageMarginOriginX/Y (4 bytes)
+# ink (onemodel.h, one_stroke - [MS-ONE] does not describe it): a container
+# refers to an ink data object, which lists the strokes; a stroke has a path
+# and refers to its pen
+J_INK, J_INK_DATA, J_STROKE, J_PEN = 0x00060014, 0x0002003B, 0x00020047, 0x00120048
+P_REF = 0x20003409                           # an object reference (one ID, no data)
+P_STROKES = 0x24003416                       # the strokes: an array of object IDs
+P_INK_PATH, P_INK_DIMS = 0x1C00340B, 0x1C00340A
+P_INK_W, P_INK_H, P_INK_COLOUR = 0x1400340C, 0x1400340D, 0x1400340F
+P_INK_TIP, P_INK_TRANSP = 0x0C003412, 0x0C003414
 
 def sample_pset(nrefs, ncells, props):
     """an ObjectSpaceObjectPropSet ([MS-ONESTORE] 2.6.1): the OIDs stream (and
@@ -477,6 +521,37 @@ def sample_pset(nrefs, ncells, props):
 def sample_text(t):
     b = t.encode("utf-16-le")
     return (P_TEXT, struct.pack("<I", len(b)) + b)
+
+def sample_ascii(t):
+    """text as OneNote writes it for a page made in a browser: one byte a
+    character ([MS-ONE] 2.2.89), here Windows-1252"""
+    b = t.encode("cp1252")
+    return (P_ASCII, struct.pack("<I", len(b)) + b)
+
+def ink_path(points):
+    """a stroke's path: the count of the numbers that follow, then every x
+    and then every y, each the difference from the one before; each number
+    seven bits a byte, low first, the top bit saying another byte follows,
+    its sign in its lowest bit"""
+    def deltas(a):
+        return [v - p for p, v in zip([0] + a[:-1], a)]
+    seq = [2 * len(points)] + deltas([x for x, y in points]) + deltas([y for x, y in points])
+    out = bytearray()
+    for v in seq:
+        u = ((-v) << 1) | 1 if v < 0 else v << 1
+        while u >= 0x80:
+            out.append((u & 0x7F) | 0x80)
+            u >>= 7
+        out.append(u)
+    return (P_INK_PATH, struct.pack("<I", len(out)) + bytes(out))
+
+def ink_dims():
+    """the path's dimensions: X and Y in centimetres at 1000 - HIMETRIC, as
+    every real file has them"""
+    def dim(g):
+        return gbytes(g) + struct.pack("<iiIf", -0x80000000, 0x7FFFFFFF, 2, 1000.0)
+    b = dim("598A6A8F-52C0-4BA0-93AF-AF357411A561") + dim("B53F9F75-04E0-4498-A7EE-C30DBB5A9011")
+    return (P_INK_DIMS, struct.pack("<I", len(b)) + b)
 
 def sample_png():
     """a 2x2 picture (red, green / blue, white), written here so that the
@@ -503,7 +578,10 @@ class Sample:
             return ((g, n), jcid, None if filedata else sample_pset(len(refs), len(cells), list(props)),
                     refs, list(cells), [], filedata)
         f32 = lambda v: struct.pack("<f", v)
-        p1 = [obj(g1, 2, J_PAGE, refs=[3, 6], props=[(P_CHILDREN, struct.pack("<I", 2))]),
+        # page one: its own margin (the title block begins there); page
+        # two: none (the view's default), an outline at an offset, and ink
+        p1 = [obj(g1, 2, J_PAGE, refs=[3, 6], props=[(P_CHILDREN, struct.pack("<I", 2)),
+                                                     (P_MARGIN_X, f32(2.0)), (P_MARGIN_Y, f32(1.0))]),
               obj(g1, 3, J_TITLE, refs=[4], props=[(P_CHILDREN, struct.pack("<I", 1))]),
               obj(g1, 4, J_ELEMENT, refs=[5], props=[(P_CHILDREN, struct.pack("<I", 1))]),
               obj(g1, 5, J_RICH, props=[sample_text("Read from SharePoint")]),
@@ -514,13 +592,30 @@ class Sample:
               obj(g1, 10, J_IMAGE, refs=[11], props=[(P_CHILDREN, struct.pack("<I", 1))]),
               obj(g1, 11, J_PICTURE, filedata=("<ifndf>{5A0D2C14-8E2B-4B64-9F13-6A1B2C3D4E5F}", ".png"))]
         p1b = [obj(g1, 8, J_RICH, props=[sample_text("Text of the second revision, which replaces the first.")])]
-        p2 = [obj(g2, 2, J_PAGE, refs=[3, 6], props=[(P_CHILDREN, struct.pack("<I", 2))]),
+        u8 = lambda v: bytes([v])
+        p2 = [obj(g2, 2, J_PAGE, refs=[3, 6, 9], props=[(P_CHILDREN, struct.pack("<I", 3))]),
               obj(g2, 3, J_TITLE, refs=[4], props=[(P_CHILDREN, struct.pack("<I", 1))]),
               obj(g2, 4, J_ELEMENT, refs=[5], props=[(P_CHILDREN, struct.pack("<I", 1))]),
               obj(g2, 5, J_RICH, props=[sample_text("Second page")]),
-              obj(g2, 6, J_OUTLINE, refs=[7], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+              obj(g2, 6, J_OUTLINE, refs=[7], props=[(P_CHILDREN, struct.pack("<I", 1)),
+                                                     (P_X, f32(3.0)), (P_Y, f32(4.0))]),
               obj(g2, 7, J_ELEMENT, refs=[8], props=[(P_CHILDREN, struct.pack("<I", 1))]),
-              obj(g2, 8, J_RICH, props=[sample_text("Plain text on the second page.")])]
+              obj(g2, 8, J_RICH, props=[sample_ascii("Plain text on the second page: K\u00e4se for \u20ac 5.")]),
+              # ink at offset 0: a blue line, a dot with the same pen (pens
+              # are shared), a yellow highlighter stroke, and a stroke whose
+              # path is cut short - not drawn, and the page says so
+              obj(g2, 9, J_INK, refs=[10], props=[(P_REF, b""), (P_X, f32(0.0)), (P_Y, f32(0.0))]),
+              obj(g2, 10, J_INK_DATA, refs=[11, 12, 15, 16], props=[(P_STROKES, struct.pack("<I", 4))]),
+              obj(g2, 11, J_STROKE, refs=[13], props=[(P_REF, b""), ink_path([(2540, 2540), (5080, 2540)])]),
+              obj(g2, 12, J_STROKE, refs=[13], props=[(P_REF, b""), ink_path([(7620, 5080)])]),
+              obj(g2, 13, J_PEN, props=[(P_INK_W, f32(100.0)), (P_INK_H, f32(100.0)),
+                                        (P_INK_COLOUR, struct.pack("<I", 0x00FF0000)), ink_dims()]),
+              obj(g2, 14, J_PEN, props=[(P_INK_TIP, u8(1)), (P_INK_TRANSP, u8(127)), (P_INK_W, f32(500.0)),
+                                        (P_INK_H, f32(70.0)), (P_INK_COLOUR, struct.pack("<I", 0x0020F3FA)),
+                                        ink_dims()]),
+              obj(g2, 15, J_STROKE, refs=[14], props=[(P_REF, b""), ink_path([(2540, 7620), (7620, 7620)])]),
+              obj(g2, 16, J_STROKE, refs=[13], props=[(P_REF, b""),
+                                                      (P_INK_PATH, struct.pack("<I", 2) + bytes([0xC8, 0x01]))])]
         sec = [obj(gs, 2, J_SECTION, refs=[3], props=[(P_CHILDREN, struct.pack("<I", 1))]),
                obj(gs, 3, J_SERIES, cells=[(g1, 1), (g2, 1)], props=[(P_SPACES, struct.pack("<I", 2))])]
         def rev(tag, dep, root, groups):
@@ -537,11 +632,11 @@ def main(argv):
     flags = [a for a in argv if a.startswith("--")]
     args = [a for a in argv if not a.startswith("--")]
     sample = "--sample" in flags
-    forms = ("--fragment", "--wrap", "--blobref-null", "--no-guid")
+    forms = ("--fragment", "--wrap", "--blobref-null", "--no-guid", "--bare")
     if len(args) != (1 if sample else 2) or \
        any(f not in ("--shuffle", "--extras", "--split", "--sample") + forms for f in flags):
         sys.stderr.write("usage: one_pack.py [--shuffle] [--extras] [--split] [--fragment] [--wrap]\n"
-                         "                   [--blobref-null] [--no-guid] in.one out.one\n"
+                         "                   [--blobref-null] [--no-guid] [--bare] in.one out.one\n"
                          "       one_pack.py --sample [the same options] out.one\n")
         return 2
     if sample:

@@ -13,8 +13,8 @@
  * positioned nodes. So this file only has to turn that tree into HTML:
  * one_doc_open() over a vmsrt zone, then for each page walk its node tree.
  *
- * Why a page is absolutely positioned. OneNote is a centimetre canvas
- * ([MS-ONE] 2.3): a page's top-level elements each carry an offset
+ * Why a page is absolutely positioned. OneNote is a canvas measured in
+ * half-inches ([MS-ONE] 2.3): a page's top-level elements each carry an offset
  * (OffsetFromParentHoriz/Vert) and a size, so they are placed, not reflowed.
  * Each page child becomes an absolutely-positioned box at its scaled offset;
  * the picture's display size rides on the image node itself.
@@ -36,7 +36,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CM_PX 37.795           /* 96 dpi / 2.54 cm-per-inch */
+#define CM_PX 48.0             /* px per half-inch: 96 dpi / 2 ([MS-ONE] 2.3's unit) */
 #define MAX_ITEMS 2048
 
 /* one rendered thing in document order: a text run or a picture */
@@ -45,7 +45,7 @@ typedef struct {
     const char   *text;   size_t tlen;      /* ONE_RICH_TEXT (not NUL-ended) */
     const uint8_t *img;    size_t imgn;      /* ONE_IMAGE bytes (DSC64$ view) */
     const struct dsc$descriptor *mime;   /* a constant of the model, or NULL */
-    double        w, h;                      /* picture display size, cm      */
+    double        w, h;                      /* picture display size, half-inches */
 } item;
 
 /* Display length of a text run. OneNote's RichEditTextUnicode keeps a trailing
@@ -89,14 +89,14 @@ static void b64(FILE *f, const uint8_t *p, size_t n)
         fputc(t[(v >> 18) & 63], f); fputc(t[(v >> 12) & 63], f); fputc(t[(v >> 6) & 63], f); fputc('=', f); }
 }
 
-/* Does this subtree hold ink? Ink is an MC-ISF stream the model carries
- * opaque (not decoded yet); we note its presence on the page rather than
+/* Does this subtree hold ink? This harness does not draw it (the worker's
+ * view does, onehtml.c); it notes its presence on the page rather than
  * dropping it silently. */
 static int has_ink(const one_node *n)
 {
     const one_node *c;
     if (!n) return 0;
-    if (n->kind == ONE_INK && n->ink.dsc64$q_length) return 1;
+    if (n->kind == ONE_INK_STROKE && n->stroke.n) return 1;
     for (c = n->first_child; c; c = c->next) if (has_ink(c)) return 1;
     return 0;
 }

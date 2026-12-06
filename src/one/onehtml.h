@@ -12,13 +12,29 @@
  * is made by the sandboxed worker, and the policy is the second wall should
  * the worker ever be made to write something else.
  *
+ * Navigation. As in OneNote Online, one page is shown at a time, chosen in
+ * the page list of a section chosen in the section tabs. The view runs no
+ * script, so the choice is the address's: each link names its page as the
+ * fragment, the page so named is the CSS :target, and :has() lets the
+ * section of that page show its list. The back button goes back a page.
+ *
  * Layout. OneNote places the elements of a page freely on a canvas
- * (offsets in centimetres, [MS-ONE] 2.3). A browser cannot know how tall a
- * text block will be until it has laid it out, so absolute positions would
- * let a long paragraph run into the element below it. The elements are
- * therefore written in the order of their vertical offset, each indented by
- * its horizontal offset and as wide as OneNote made it: the reading order
- * and the shape of a page are kept, and no text covers other text.
+ * (offsets and sizes in half-inch increments, [MS-ONE] 2.3), and so does
+ * OneNote Online - the view is meant to look as that does, and with ink
+ * drawn over a picture or beside text, only the positions keep the drawing
+ * where it belongs. So the page is a canvas here too: a CSS grid of one
+ * cell in which every element stands, moved to its place by its top and
+ * left margins, as wide as OneNote made it. Unlike absolute positioning,
+ * the grid's cell grows to hold every element with its margins, so the page
+ * scrolls to its last element and the canvas needs no height of its own.
+ * The elements are written in the order of their vertical offset - the
+ * order a reader and a screen reader take them in - and the ink last, as it
+ * lies over the rest. What a canvas gives up is what OneNote gives up: a
+ * text that comes out taller in the browser than in OneNote (another font)
+ * can run into the element below it, as it would on OneNote's own page.
+ *
+ * Ink is drawn as inline SVG, one drawing a container, in the strokes' own
+ * HIMETRIC coordinates (onemodel.h, one_stroke) - the browser scales them.
  */
 #ifndef WOPI_ONEHTML_H
 #define WOPI_ONEHTML_H
@@ -30,11 +46,15 @@
  * how many were left out */
 #define ONE_HTML_MAX_PAGES 2000u
 
-/* Appends the pages of the section doc to out, each an <article>. The
- * section's heading and its place in the notebook are the service's to
- * write: it knows the section's name from the host, the worker that calls
- * this has only the file. Returns 1, or 0 if out failed (it is sticky:
- * out->failed). */
+/* Appends the section doc to out as OneNote's reading view lays it out: the
+ * page list (<nav class="plist">, a link to each page by its title), the
+ * pages (<article class="page" id="{{@}}-n">, n from 1, each holding its
+ * canvas <div class="cv">: the title block <div class="ttl">, the outlines
+ * <div class="el"> and the ink <svg class="ink">), and a style rule that
+ * marks the link of the page shown. The service puts the section's
+ * prefix in place of {{@}} and writes the section's tab: it knows the
+ * section's name from the host, the worker that calls this has only the
+ * file. Returns 1, or 0 if out failed (it is sticky: out->failed). */
 int one_html_pages(const one_doc *doc, buf *out);
 
 #endif

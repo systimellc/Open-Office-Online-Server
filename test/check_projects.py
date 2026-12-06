@@ -393,6 +393,20 @@ def main():
           "common.props: one target sets the linker to link.exe and gives it %s, under one condition that "
           "WopiLinker=lld switches off; both programs import it; the language DLLs, which import nothing, link "
           "without it" % flag)
+    # The wizard does not import common.props (it may use the C runtime),
+    # so it repeats the linker step: link.exe under the same condition -
+    # lld-link prints some 360 warnings about the debug records of the
+    # static C runtime the wizard is linked with - and without the flag,
+    # which nothing it imports needs (wopisetup.vcxproj says why)
+    wiz = ET.parse(os.path.join(ROOT, "installer", "wrapper", "wopisetup.vcxproj")).getroot()
+    wiz_hooks = [t for t in wiz.iter(NS + "Target") if t.get("BeforeTargets") == "Link"]
+    wiz_tool = [e.text for t in wiz_hooks for e in t.iter(NS + "LinkToolExe")]
+    wiz_flag = sum((e.text or "").count("DEPENDENTLOADFLAG") for e in wiz.iter())
+    wiz_common = [e.get("Project") for e in wiz.iter(NS + "Import") if (e.get("Project") or "").endswith("common.props")]
+    check(len(wiz_hooks) == 1 and (wiz_hooks[0].get("Condition") or "") == "'$(WopiLinker)' != 'lld'" and
+          wiz_tool == ["link.exe"] and wiz_flag == 0 and not wiz_common,
+          "the wizard, which does not import common.props, is linked with link.exe too, under the same "
+          "condition, and without the flag")
     # The worker's threads - LibreOffice's main thread among them, which
     # is where documents are converted - get the stack LibreOffice links
     # its own program with. The linker's default is a tenth of it.

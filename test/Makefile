@@ -200,7 +200,7 @@ $(B)/one_toc_test: one_toc_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_
 # damaged copy of it must not crash the reader either. Both files are named
 # section.one, because one_html heads a section with its file's name.
 ONE_MUTATE_ROUNDS ?= 1000
-check-one: one-tools
+check-one: one-tools $(B)/lokworker
 	@[ -n "$(ONE_SAMPLE)" ] || { echo "check-one: set ONE_SAMPLE=<a .one section file written by OneNote>"; exit 1; }
 	./$(B)/one_crc_test "$(ONE_SAMPLE)"
 	./$(B)/one_rev_test "$(ONE_SAMPLE)"
@@ -215,6 +215,12 @@ check-one: one-tools
 	python3 -I one_pack.py --fragment --wrap --blobref-null --no-guid $(B)/one-native/section.one $(B)/one-pkg/section.one
 	./$(B)/one_html $(B)/one-pkg/section.one > $(B)/one-pkg/section.html
 	cmp $(B)/one-native/section.html $(B)/one-pkg/section.html
+	# and the view the worker makes (src/one/onehtml.c: the canvas, the ink
+	# with its pens, which a desktop section declares read-only) - the first
+	# argument, LibreOffice's directory, is not used for a section
+	./$(B)/lokworker - $(B)/one-native/profile $(B)/one-native/section.one $(B)/one-native/view.html
+	./$(B)/lokworker - $(B)/one-pkg/profile $(B)/one-pkg/section.one $(B)/one-pkg/view.html
+	cmp $(B)/one-native/view.html $(B)/one-pkg/view.html
 	@echo "check-one: the packaged section renders as the desktop one, its pictures in every form"
 	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/one_mutate_test $(B)/one-pkg/section.one $(ONE_MUTATE_ROUNDS)
 

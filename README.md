@@ -1,4 +1,4 @@
-# Open Office Online Server 0.50.0 – C on vmsrt, Windows service, LibreOffice back end
+# Open Office Online Server 0.51.0 – C on vmsrt, Windows service, LibreOffice back end
 
 A WOPI server (the protocol of Office Online Server) for SharePoint Server,
 Exchange Server and other WOPI hosts, written in C on the vmsrt runtime and
@@ -12,6 +12,16 @@ PowerPoint **broadcast** for Skype for Business, and the font extension. The
 Linux-testable paths are verified here; the Windows-only and live-LibreOffice
 behaviour is compile- and mock-verified and still has to be run on Windows
 (see [Status](#status)).
+
+**Who does what.** This server is a showcase of how a designer can have
+secure code written by an AI. Bruli designs: the architecture, the rules
+the code is written to ([Coding standards](#coding-standards)), what each
+change is to do, and the review of what comes back. Claude writes the code
+to that design. The change history of every function names both (rule 3
+of the coding standards): the author designed the change, the implementor
+wrote it. The rules are made so that a tool can hold the code to them -
+the checks named with each rule run in `make check` - rather than so that
+anyone has to take it on trust that they were kept.
 
 | | |
 |---|---|
@@ -188,15 +198,6 @@ allocator, is in `src/common/dsc.h` ("Memory").
 The rules the code in `src\` is written to. Each says where it is spelled
 out and, where a tool can check it, which one does. The section above
 gives the reasons at length; this is the list.
-
-**Who does what.** This server is a showcase of how a designer can have
-secure code written by an AI. Bruli designs: the architecture, these
-rules, what each change is to do, and the review of what comes back.
-Claude writes the code to that design. The change history of every
-function names both (rule 3): the author designed the change, the
-implementor wrote it. The rules are made so that a tool can hold the
-code to them - the checks named with each rule run in `make check` -
-rather than so that anyone has to take it on trust that they were kept.
 
 **1. Language.** C on vmsrt. Code, comments and documentation are in
 English only.
@@ -435,9 +436,12 @@ the log itself shows that it is in effect:
   toolset would take: `lld-link` prints several hundred warnings per
   program about the debug records of Microsoft's C runtime, and has no
   option to leave them out. The log says `wopisvc: linking with link.exe,
-  /DEPENDENTLOADFLAG:0x800` (and the same for `lokworker`). The flag
-  makes Windows look for the DLLs the programs import in System32 only -
-  never next to the programs, where it otherwise looks first. To link
+  /DEPENDENTLOADFLAG:0x800` (and the same for `lokworker`), and
+  `wopisetup: linking with link.exe` for the wizard, whose project repeats
+  the step (it does not import `common.props`) and leaves the flag out -
+  what it imports is loaded from System32 or through its manifest anyway.
+  The flag makes Windows look for the DLLs the programs import in System32
+  only - never next to the programs, where it otherwise looks first. To link
   with `lld-link` as the first builds did, set the environment variable
   `WopiLinker` to `lld` before Visual Studio is started (or
   `/p:WopiLinker=lld`); the flag is then left out, because older versions
@@ -507,7 +511,7 @@ of read:
 
 ```
 msbuild installer\wix\WopiServerSetupWix.wixproj /p:Configuration=Release /p:Platform=x64 ^
-    /p:WopiVersion=0.50.670 /p:WopiProductCode={GUID}
+    /p:WopiVersion=0.51.670 /p:WopiProductCode={GUID}
 ```
 
 `Product.wxs` uses three files of `installer\` for its pages: `license.rtf`
@@ -585,7 +589,7 @@ installed anywhere therefore needs numbers of its own - a version
 it, and a new ProductCode.
 
 A Git checkout does not have them. It carries the developer values:
-version 0.50.0, commit `dev`, one ProductCode. They come from one of three
+version 0.51.0, commit `dev`, one ProductCode. They come from one of three
 places:
 
 | Built from | Numbers | Build number |
@@ -2939,22 +2943,72 @@ section must render to the same HTML (`make check-one`). A picture is read
 in each form the package may give it: its Object Data BLOB whole or cut
 into Data Element Fragments, the bare file or its FileDataStoreObject,
 named by the BLOB reference or only by the BLOB declaration, with or
-without FileDataObject_GUID. The service puts
-the pages together - a list of the sections, a heading for
-each, a line for a section that could not be read - and serves the result
-as `view.html` in the frame:
+without FileDataObject_GUID. What SharePoint 2019 writes was
+checked against sections copied out of its library by WebDAV: a BLOB's
+bytes carry their length in front of them, a page's version history is
+kept in object-space cells of other contexts (only the default context's
+cell of a space is read, as the desktop form's default context is), and a
+page made in a browser has its text as `TextExtendedAscii` (read as
+Windows-1252) rather than `RichEditTextUnicode`. In the desktop form, the
+objects OneNote declares read-only (a paragraph's style, the pen of a
+stroke of ink: `ReadOnlyObjectDeclaration2RefCountFND`) are read as well.
+
+The service puts the notebook together the way OneNote Online - Office
+Online Server's OneNote - shows one, measured against a screenshot of it
+showing the same notebook: a cream column of section tabs, each with a
+bar at its start - grey, and orange for the section chosen, whose row and
+page list are in the orange's tint (OneNote Online's colours for a
+section without one of its own; the view does not read the notebook's
+index, so every section is drawn so); beside it the page list, the page
+shown white; and one page at a time on a white canvas. The notebook's
+name is in the frame's bar, not repeated in the view.
+
+A page is laid out as OneNote lays it out: every element where the file
+puts it ([MS-ONE] gives offsets and sizes in half-inch increments, 48 CSS
+pixels each). The title block - the title in Calibri Light 20 pt over a
+grey line at least 250 pixels long, the date and time in grey 10 pt below
+it - stands at the page's margin (`PageMarginOriginX/Y`); the outlines
+stand at their offsets from the page's corner, as wide as in OneNote, with
+the text in Calibri 11 pt and an empty paragraph as an empty line; the
+ink lies over them. On the notebook it was measured with, the picture,
+the ink, the date and the time land on the very pixels OneNote Online
+draws them at, and the title within one. The canvas is a CSS grid of one
+cell that every element stands in, moved to its place by its margins: the
+cell grows to hold them all, so the page scrolls to its last element. A
+text that comes out taller in the browser than in OneNote (another font)
+can run into the element below it, as it would on OneNote's page.
+
+Ink is drawn. [MS-ONE] does not describe it; what the reader takes from
+it (`src/one/onemodel.h`, `one_stroke`) was read from the real sections
+and checked against OneNote Online's drawing of the same page: an ink
+container lists strokes, a stroke has a path and refers to its pen - the
+colour, the tip's size and shape, the transparency (a highlighter is a
+rectangle at half transparency), and the path's dimensions as Ink
+Serialized Format describes them. The path is a run of variable-length
+numbers - a count, then all x and then all y, each the difference from the
+one before - in HIMETRIC (0.01 mm), on the page from its corner. Each
+container is an inline SVG in those coordinates, which the browser
+scales; a stroke whose path does not decode is left out, and the page
+says that it has ink not shown.
+
+The view runs no script, so the page shown is the one the address names:
+each link puts the page's place (`#s<section>-<page>`) into the address,
+the page so named is the CSS `:target`, and `:has()` shows that page's
+section's list and marks its tab and its link; with no page named the
+first section's first page is shown, and the back button goes back a
+page. A section that could not be read keeps its tab, which leads to a
+page saying so. The result is served as `view.html` in the frame:
 
 - every piece of markup is the server's own; text from the section is
-  escaped, pictures are `data:` URIs of PNG or JPEG only;
+  escaped, pictures are `data:` URIs of PNG or JPEG only, and a drawing of
+  ink is numbers and constants;
 - it is served under `default-src 'none'; img-src data:; style-src
   'unsafe-inline'; sandbox`: no script, nothing loaded from anywhere, no
   origin. Should a worker ever be made to write something else, the
   policy still holds;
-- a page's elements are written in the order of their place on the page,
-  each indented and as wide as in OneNote, rather than placed absolutely:
-  a browser cannot know how tall a paragraph is before it lays it out, and
-  positioned text would run into what is below it. Ink is not drawn yet
-  (the page says so).
+- a page's elements are written in the order of their vertical offset -
+  the order a reader and a screen reader take them in - and placed by the
+  style, the ink last.
 
 Each section is fetched with the token EnumerateChildren gave for it, and
 only from the notebook's own host: a section address on another host is
@@ -2970,9 +3024,10 @@ section is named as one). A section that was shown has a line too when it
 came in the server packaging or a picture of it is missing: `OneNote:
 section shown: <name>; the worker says: OneNote: read: ...` - how many data
 elements, fragments, object spaces, objects and file data objects the
-package held, how many of these had their bytes, and how many pictures
+package held, how many of these had their bytes, how many pictures
 were shown, were of a kind not shown (with their first bytes) or had no
-bytes.
+bytes, and how many strokes of ink there were and how many of them could
+not be drawn.
 
 `e2e.py` checks the view against its mock host: the folder calls, the
 tokens of the sections, the section on another host, the policy of the
@@ -2980,10 +3035,19 @@ page, a notebook none of whose sections is readable, the edit action's
 note, that a folder is asked for only by the OneNote action, and a
 section in the server packaging (`one_pack.py --sample`, made in the
 test): its pages in the section's order, each as its current revision has
-it, with its picture; and a damaged one, whose reason is in the log. With
+it, with its picture, one-byte text, and no page of its version history;
+the title block at the page's own margin and at OneNote's, an outline at
+its offset, and ink - a line and a dot with one pen, a highlighter, and a
+stroke whose path is cut short and is left out, the page saying so - as
+the exact SVG it must be; and a damaged one, whose reason is in the log.
+In Chromium it checks the navigation: the first page to begin with, the
+one a link names, the back button, and which tab and link are marked, in
+OneNote Online's colours; and where the title, the outline and the ink
+stand on the canvas, to the pixel. With
 `ONE_SAMPLE` pointing at a section OneNote wrote (as for `make
 check-one`) it also checks the pages of that section: the title as the
-heading, the picture inline, the list of sections.
+heading at the page's margin, the picture inline, the ink drawn, the list
+of sections.
 
 ### The OneNote library
 
@@ -3001,7 +3065,7 @@ make -C test check-one ONE_SAMPLE=/path/to/section.one
 | `one_rev_test` | the rules the writer has to keep hold in the file as OneNote wrote it: every list has the node count its last log entry says (chunk terminators not counted), fragments carry their list's id and consecutive sequence numbers, every `ObjectInfoDependencyOverrides` carries the CRC of its group's reference counts, a revision's dependency is an earlier manifest of the same list |
 | `one_edit_test` | on the sample section (page title "Death Valley"): a longer title and a move are saved; the result passes the same rules, reopens with the edits and an otherwise identical page tree, changed no byte an earlier transaction wrote, and contains no kind of node header the source file does not; then a second revision on top of the first, and 100 more saves, through new fragments of the revision manifest lists and of the transaction log; last a title of 200 000 bytes of UTF-8 (past what a 32-bit descriptor holds - a run's text and the edit API are 64-bit): with a line feed at byte 150 001 it is refused, without it saved and read back byte for byte |
 | `one_mutate_test` | a copy with bytes changed in its structures is opened, edited and saved, a thousand times: no crash, no sanitizer report |
-| server packaging | the sample re-written by `one_pack.py --shuffle --extras --split` (data elements in random order, a hash, object metadata and a fragment to pass over, every object space a revision chain) renders to the same HTML as the sample itself, and so does it with its pictures in the other forms (`--fragment --wrap --blobref-null --no-guid`); `one_mutate_test` then damages and cuts the packaged copy a thousand times |
+| server packaging | the sample re-written by `one_pack.py --shuffle --extras --split` (data elements in random order, a hash, object metadata and a fragment to pass over, every object space a revision chain) renders to the same HTML as the sample itself, and so does it with its pictures in the other forms (`--fragment --wrap --blobref-null --no-guid`) - in `one_html` and in the view the worker makes (`lokworker`, `src/one/onehtml.c`: the canvas and the ink with its pens, which a desktop section declares read-only); `one_mutate_test` then damages and cuts the packaged copy a thousand times |
 
 What this establishes is that the writer keeps every rule of the format
 that could be checked against real files, and that its own reader reads
@@ -3036,8 +3100,10 @@ attribute or the script element they are put in), and the parts of a
 page that are filled in. And a OneNote section in the server packaging, as
 SharePoint hands it out (`onepkg`: every property set and picture the
 reader hands on lies inside the file, no reference is null, a refusal has
-a reason, and the page tree built from what it read is finite and its
-pictures are views of the file), from `one_pack.py`'s own sample.
+a reason, and the page tree built from what it read is finite, its
+pictures are views of the file, and a stroke of ink has no more points
+than its path has bytes, each inside the stroke's box), from
+`one_pack.py`'s own sample, which has ink.
 
 Most of this code cannot crash on bad input; what it can do is say yes
 where it must say no. So each target states what has to hold for every

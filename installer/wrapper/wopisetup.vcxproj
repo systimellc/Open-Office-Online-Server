@@ -166,6 +166,33 @@
     <Message Importance="high" Text="wopisetup: embedding $(WopiEmbeddedMsi)" />
   </Target>
   <!--
+    The linker: link.exe, as for the programs (common.props, target
+    WopiLinkWithLinkExe, says why at length). This project does not import
+    that sheet, so the step is repeated here - without it the ClangCL
+    toolset links the wizard with lld-link, and lld-link prints a warning
+    for every debug record of Microsoft's static C runtime it cannot read
+    (libucrt.lib: "ignoring unknown debug$S subsection kind 0xFF";
+    libvcruntime.lib: "... which is not a valid function ID record"):
+    some 360 lines per build, which no option of lld-link leaves out, and
+    among which a warning that matters is not seen.
+
+    What a target sets immediately before the target Link holds whatever
+    the toolset set before it; WopiLinker=lld (a property, or an
+    environment variable of that name) links with lld-link again.
+
+    /DEPENDENTLOADFLAG:0x800, which common.props gives the programs, is not
+    given here: every DLL the wizard imports is on Windows' list of known
+    DLLs, which are loaded from System32 whatever the flag says, or comes
+    through its manifest (Common Controls 6, from the side-by-side store).
+  -->
+  <Target Name="WopiLinkWithLinkExe" BeforeTargets="Link" Condition="'$(WopiLinker)' != 'lld'">
+    <PropertyGroup>
+      <LinkToolExe>link.exe</LinkToolExe>
+    </PropertyGroup>
+    <!-- one line in the build log: which linker this was, and how to get the other -->
+    <Message Importance="high" Text="$(ProjectName): linking with link.exe (WopiLinker=lld links with lld-link)" />
+  </Target>
+  <!--
     Sign the wizard, the same way common.props signs the programs (that
     sheet is not imported here, so the step is repeated): same script, same
     certificate, SHA-256 + RFC 3161 timestamp. AfterTargets="PostBuildEvent"

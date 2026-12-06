@@ -52,16 +52,32 @@
 #define JCID_RICH_TEXT    0x0006000Eu
 #define JCID_IMAGE        0x00060011u
 #define JCID_INK          0x00060014u
+#define JCID_INK_STROKE   0x00020047u   /* one stroke of ink (onemodel.h, one_stroke) */
+#define JCID_INK_PEN      0x00120048u   /*   the properties it refers to: the pen      */
 #define JCID_PAGE_META    0x00020030u   /* jcidPageMetaData: a page's listing entry */
 #define PRID_TEXT_UNICODE 0x1C001C22u   /* RichEditTextUnicode (UTF-16)       */
+#define PRID_TEXT_ASCII   0x1C003498u   /* TextExtendedAscii (one byte a char) */
 #define PRID_TEXT_RUN_IDX 0x1C001E12u   /* TextRunIndex: run boundaries (CPs) */
 #define PRID_CACHED_TITLE 0x1C001CF3u   /* CachedTitleString (UTF-16), page metadata */
 #define PRID_ENTITY_GUID  0x1C001C30u   /* NotebookManagementEntityGuid (16 bytes)   */
-#define PRID_INK_STROKES  0x1C00340Bu   /* MC-ISF stroke stream (kept opaque) */
-#define PRID_POS_X        0x14001C14u   /* OffsetFromParentHoriz, cm          */
-#define PRID_POS_Y        0x14001C15u   /* OffsetFromParentVert,  cm          */
-#define PRID_WIDTH        0x14001C1Bu
-#define PRID_HEIGHT       0x14001C1Cu
+#define PRID_POS_X        0x14001C14u   /* OffsetFromParentHoriz, half-inches */
+#define PRID_POS_Y        0x14001C15u   /* OffsetFromParentVert,  half-inches */
+#define PRID_WIDTH        0x14001C1Bu   /* LayoutMaxWidth,        half-inches */
+#define PRID_HEIGHT       0x14001C1Cu   /* LayoutMaxHeight,       half-inches */
+#define PRID_MARGIN_X     0x14001D0Fu   /* PageMarginOriginX, half-inches ([MS-ONE] 2.3.59) */
+#define PRID_MARGIN_Y     0x14001D10u   /* PageMarginOriginY, half-inches ([MS-ONE] 2.3.60) */
+/* Ink. [MS-ONE] does not describe these: the ids and what they hold were
+ * read from real sections and checked against OneNote Online's drawing of
+ * the same page (onemodel.h, one_stroke). */
+#define PRID_INK_PATH     0x1C00340Bu   /* a stroke's path (one_stroke says how it reads) */
+#define PRID_INK_DIMS     0x1C00340Au   /* the path's dimensions, 32 bytes each           */
+#define PRID_INK_WIDTH    0x1400340Cu   /* pen tip width,  HIMETRIC (float)               */
+#define PRID_INK_HEIGHT   0x1400340Du   /* pen tip height, HIMETRIC (float)               */
+#define PRID_INK_COLOUR   0x1400340Fu   /* pen colour, a COLORREF                          */
+#define PRID_INK_TIP      0x0C003412u   /* pen tip: 0 round, 1 rectangle                   */
+#define PRID_INK_TRANSP   0x0C003414u   /* transparency, 0 opaque .. 255                   */
+#define PRID_INK_SCALE_X  0x14001C46u   /* an ink container's scale in x (float)           */
+#define PRID_INK_SCALE_Y  0x14001C47u   /*   ... and in y                                  */
 #define PRID_FDO_GUID     0x1C00343Eu   /* FileDataObject_GUID: a file data
                                          * object's identity in the server
                                          * packaging ([MS-ONESTORE] 2.7.6)  */
@@ -85,11 +101,26 @@ typedef struct {
      * paragraph pasted from a long document is one run - and a 32-bit
      * descriptor would hold 65535 bytes of it and no more (onemodel.h) */
     struct dsc64$descriptor text;
+    unsigned char text_unicode;   /* text came from RichEditTextUnicode, which
+                                   * wins over TextExtendedAscii ([MS-ONE]
+                                   * 2.2.23) in whichever order they come */
     uint8_t  img[16];
     int      has_img;
-    size_t   ink_off;             /* the ink stream's place in the image ...  */
-    size_t   ink_len;             /*   ... and its length; has_ink says if any */
+    size_t   ink_off;             /* a stroke's path: its place in the image ... */
+    size_t   ink_len;             /*   ... and its length; has_ink says if any    */
     int      has_ink;
+    /* ink besides the path (onemodel.h, one_stroke): what a pen object says
+     * of the pen and of the path's dimensions, what a container says of its
+     * scale; ink_has says which of them the file gave (INK_HAS_*) */
+    float    ink_w, ink_h;        /* tip size, HIMETRIC                          */
+    uint32_t ink_colour;          /* a COLORREF                                  */
+    uint8_t  ink_transp, ink_tip;
+    float    ink_sx, ink_sy;      /* a container's scale                         */
+    uint8_t  ink_ndim;            /* the path's dimensions ...                   */
+    uint8_t  ink_ix, ink_iy;      /*   ... which of them are X and Y ...         */
+    double   ink_ux, ink_uy;      /*   ... and HIMETRIC per unit of each         */
+    unsigned ink_has;
+    one_rect margin;              /* a page's PageMarginOriginX/Y, in .x/.y      */
     one_rect pos;
     eguid   *kids;
     size_t   nkids;
@@ -111,6 +142,16 @@ typedef struct {
     uint8_t  entity[16];
     int      has_entity;
 } bobj;
+
+/* bobj.ink_has: which of the ink values the file gave */
+#define INK_HAS_W      0x01u
+#define INK_HAS_H      0x02u
+#define INK_HAS_COLOUR 0x04u
+#define INK_HAS_TRANSP 0x08u
+#define INK_HAS_TIP    0x10u
+#define INK_HAS_SX     0x20u
+#define INK_HAS_SY     0x40u
+#define INK_HAS_DIMS   0x80u
 
 /* A page metadata object, kept for the save. OneNote does not read a page's
  * title for its page list from the title's text: it keeps a copy - the
@@ -653,8 +694,150 @@ static void set_text(builder *b, bobj *o, const struct dsc64$descriptor *value)
     o->text = text;
 }
 
+/*
+* Function: set_text_ascii
+*
+* Description: Decodes a TextExtendedAscii value ([MS-ONE] 2.2.89: the text as
+*              an "extended ASCII" string, one byte a character) into a new
+*              64-bit UTF-8 string of the zone and makes it the object's text,
+*              as set_text does for RichEditTextUnicode. OneNote writes it for
+*              a run whose text needs no more (a page made in a browser: "No
+*              title", a date); bytes from 0x80 on are read as Windows-1252,
+*              the code page of the Western languages - for the others the
+*              program writes Unicode. Out of memory: b->oom is set and the
+*              object keeps the text it had.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       b          builder *           -               IN/OUT
+*       o          bobj *              -               OUT
+*       value      dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (pages made in a browser)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void set_text_ascii(builder *b, bobj *o, const struct dsc64$descriptor *value)
+{
+    DSC64_IN(value);
+    /* Windows-1252 0x80-0x9F; the five it leaves undefined become U+FFFD,
+     * and 0xA0-0xFF are Latin-1, the code point equal to the byte */
+    static const uint16_t w1252[32] = {
+        0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+        0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0xFFFD, 0x017D, 0xFFFD,
+        0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+        0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0xFFFD, 0x017E, 0x0178 };
+    const uint8_t *in = (const uint8_t *) value->dsc64$pq_pointer;
+    uint64_t len = in ? value->dsc64$q_length : 0, out = 0, p = 0, i;
+    struct dsc64$descriptor text;
+    uint8_t *buf;
+    /* pass one: the length of the UTF-8 (at most three bytes a byte) */
+    for (i = 0; i < len; i++) {
+        unsigned c = in[i] < 0x80 ? in[i] : in[i] < 0xA0 ? w1252[in[i] - 0x80] : in[i];
+        out += c < 0x80 ? 1u : c < 0x800 ? 2u : 3u;
+    }
+    if (out == 0) return;
+    dsc64_init(&text);
+    if (!$VMS_STATUS_SUCCESS(dsc64_get1(&text, out, b->zone))) { b->oom = 1; return; }
+    /* pass two writes exactly what pass one counted; every store is tested
+     * against the length that was allocated */
+    buf = (uint8_t *) text.dsc64$pq_pointer;
+    for (i = 0; i < len; i++) {
+        unsigned c = in[i] < 0x80 ? in[i] : in[i] < 0xA0 ? w1252[in[i] - 0x80] : in[i];
+        uint8_t u[3];
+        unsigned k, n;
+        if (c < 0x80) { u[0] = (uint8_t) c; n = 1; }
+        else if (c < 0x800) { u[0] = (uint8_t) (0xC0 | (c >> 6)); u[1] = (uint8_t) (0x80 | (c & 0x3F)); n = 2; }
+        else {
+            u[0] = (uint8_t) (0xE0 | (c >> 12)); u[1] = (uint8_t) (0x80 | ((c >> 6) & 0x3F));
+            u[2] = (uint8_t) (0x80 | (c & 0x3F)); n = 3;
+        }
+        if (n > out - p) { dsc64_free1(&text, b->zone); b->oom = 1; return; }
+        for (k = 0; k < n; k++) buf[p++] = u[k];
+    }
+    o->text = text;
+}
+
 /* ---- phase one: collect the tables -------------------------------------- */
 typedef struct { builder *b; bobj *o; } capctx;
+
+/*
+* Function: ink_dims
+*
+* Description: Reads the description of a stroke path's dimensions (the value
+*              of PRID_INK_DIMS, v) into the pen object o: how many dimensions
+*              a path has, which of them are X and Y, and how many HIMETRIC one
+*              unit of each is. An entry is 32 bytes, laid out as Ink
+*              Serialized Format describes a packet property: the GUID of the
+*              property, its least and greatest value (4 bytes each), its unit
+*              (4 bytes: 1 inch, 2 centimetre) and the resolution, units of the
+*              path to one of those (a float). Every real file says X and Y in
+*              centimetres at 1000 - HIMETRIC itself. A description that is not
+*              a whole number of entries, or names no X or no Y, leaves the pen
+*              with no dimensions (ink_ndim 0): its strokes are then not drawn
+*              rather than drawn from a guess.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       o          bobj *              -               OUT
+*       v          dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if v is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (ink drawn)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void ink_dims(bobj *o, const struct dsc64$descriptor *v)
+{
+    DSC64_IN(v);
+    const uint8_t *d = (const uint8_t *) v->dsc64$pq_pointer;
+    size_t len = d ? (size_t) v->dsc64$q_length : 0;
+    /* GUID_X {598A6A8F-52C0-4BA0-93AF-AF357411A561} and GUID_Y
+     * {B53F9F75-04E0-4498-A7EE-C30DBB5A9011} of Ink Serialized Format, in
+     * the byte order a GUID is stored in */
+    static const uint8_t gx[16] = { 0x8F, 0x6A, 0x8A, 0x59, 0xC0, 0x52, 0xA0, 0x4B,
+                                    0x93, 0xAF, 0xAF, 0x35, 0x74, 0x11, 0xA5, 0x61 };
+    static const uint8_t gy[16] = { 0x75, 0x9F, 0x3F, 0xB5, 0xE0, 0x04, 0x98, 0x44,
+                                    0xA7, 0xEE, 0xC3, 0x0D, 0xBB, 0x5A, 0x90, 0x11 };
+    size_t n = len / 32u, i;
+    int ix = -1, iy = -1;
+    o->ink_has |= INK_HAS_DIMS;
+    o->ink_ndim = 0;
+    if (!d || n == 0 || n > 255u || len % 32u != 0) return;
+    for (i = 0; i < n; i++) {
+        const uint8_t *e = d + i * 32u;
+        uint32_t unit = rd32(e + 24);
+        float res = rd_f32(e + 28);
+        /* HIMETRIC to one unit of the path: 2540 to the inch, 1000 to the
+         * centimetre, over the resolution; any other unit (or a resolution
+         * that is not a positive number - a NaN fails the test) is taken
+         * as HIMETRIC already */
+        double per = 1.0;
+        if (res > 0.0f && unit == 1u) per = 2540.0 / (double) res;
+        else if (res > 0.0f && unit == 2u) per = 1000.0 / (double) res;
+        if (ix < 0 && mem_eq(e, gx, 16)) { ix = (int) i; o->ink_ux = per; }
+        else if (iy < 0 && mem_eq(e, gy, 16)) { iy = (int) i; o->ink_uy = per; }
+    }
+    if (ix < 0 || iy < 0) return;
+    o->ink_ndim = (uint8_t) n;
+    o->ink_ix = (uint8_t) ix;
+    o->ink_iy = (uint8_t) iy;
+}
 
 /*
 * Function: cap_cb
@@ -662,7 +845,8 @@ typedef struct { builder *b; bobj *o; } capctx;
 * Description: The property callback of an object's property set: keeps what
 *              the model needs of each property in the object o - the text
 *              (RichEditTextUnicode), the position and size, the picture's file
-*              name, the ink stream, the largest TextRunIndex, the title - and,
+*              name, a page's margin, a stroke's path and pen, an ink
+*              container's scale, the largest TextRunIndex, the title - and,
 *              for the writer, the offsets in the image of the values an edit
 *              may replace. Always 1: every property is visited.
 *
@@ -683,6 +867,7 @@ typedef struct { builder *b; bobj *o; } capctx;
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       FileDataObject_GUID (server packaging)
+*   2026-12-06  Bruli       Claude       Ink (path, pen, scale) and the page margin
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -701,9 +886,17 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
      * from two addresses - an empty value has no address to subtract. */
     uint32_t off = (uint32_t) at;
     if (prid == PRID_TEXT_UNICODE && type == ONE_PT_LEN_DATA) {
+        c->o->text_unicode = 1;
         set_text(c->b, c->o, value);
         c->o->src_text_off = off;
         c->o->src_text_len = (uint32_t) len;
+    }
+    else if (prid == PRID_TEXT_ASCII && type == ONE_PT_LEN_DATA) {
+        /* the text only where RichEditTextUnicode is not (that one sets
+         * text_unicode, and replaces what this set if it comes later); not
+         * editable - src_text_off stays 0, so an edit is refused rather than
+         * written as Unicode over one-byte text */
+        if (!c->o->text_unicode) set_text_ascii(c->b, c->o, value);
     }
     else if (prid == PRID_CACHED_TITLE && type == ONE_PT_LEN_DATA) {
         c->o->meta_title_off = off;
@@ -733,11 +926,16 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
         mem_move(c->o->img, data, 16);
         c->o->has_img = 1;
     }
-    else if (type == ONE_PT_LEN_DATA && !c->o->has_img && parse_ifndf(value, c->o->img)) c->o->has_img = 1;
-    else if (prid == PRID_INK_STROKES && type == ONE_PT_LEN_DATA) {
+    else if (prid == PRID_INK_PATH && type == ONE_PT_LEN_DATA) {
         c->o->ink_off = at;
         c->o->ink_len = len;
         c->o->has_ink = 1;
+    }
+    else if (prid == PRID_INK_DIMS && type == ONE_PT_LEN_DATA) ink_dims(c->o, value);
+    else if (type == ONE_PT_LEN_DATA && !c->o->has_img && parse_ifndf(value, c->o->img)) c->o->has_img = 1;
+    else if (type == ONE_PT_1BYTE && len == 1) {
+        if (prid == PRID_INK_TIP) { c->o->ink_tip = data[0]; c->o->ink_has |= INK_HAS_TIP; }
+        else if (prid == PRID_INK_TRANSP) { c->o->ink_transp = data[0]; c->o->ink_has |= INK_HAS_TRANSP; }
     }
     else if (type == ONE_PT_4BYTES && len == 4) {
         float f = rd_f32(data);
@@ -745,6 +943,13 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
         else if (prid == PRID_POS_Y) { c->o->pos.y = f; c->o->pos.has_y = 1; c->o->src_pos_off[1] = off; }
         else if (prid == PRID_WIDTH) { c->o->pos.w = f; c->o->pos.has_w = 1; c->o->src_pos_off[2] = off; }
         else if (prid == PRID_HEIGHT) { c->o->pos.h = f; c->o->pos.has_h = 1; c->o->src_pos_off[3] = off; }
+        else if (prid == PRID_MARGIN_X) { c->o->margin.x = f; c->o->margin.has_x = 1; }
+        else if (prid == PRID_MARGIN_Y) { c->o->margin.y = f; c->o->margin.has_y = 1; }
+        else if (prid == PRID_INK_WIDTH) { c->o->ink_w = f; c->o->ink_has |= INK_HAS_W; }
+        else if (prid == PRID_INK_HEIGHT) { c->o->ink_h = f; c->o->ink_has |= INK_HAS_H; }
+        else if (prid == PRID_INK_COLOUR) { c->o->ink_colour = rd32(data); c->o->ink_has |= INK_HAS_COLOUR; }
+        else if (prid == PRID_INK_SCALE_X) { c->o->ink_sx = f; c->o->ink_has |= INK_HAS_SX; }
+        else if (prid == PRID_INK_SCALE_Y) { c->o->ink_sy = f; c->o->ink_has |= INK_HAS_SY; }
     }
     return 1;
 }
@@ -1162,6 +1367,7 @@ static int revref_cb(const onestore *s, const one_filenode *node, void *user)
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-06  Bruli       Claude       Read-only object declarations read too
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1226,7 +1432,15 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
         }
         break;
     }
-    case 0x0A4: case 0x0A5: case 0x02D: case 0x02E: {   /* object declarations */
+    /* object declarations; 0x0C4/0x0C5 are the read-only forms
+     * (ReadOnlyObjectDeclaration2(Large)RefCountFND, [MS-ONESTORE] 2.5.29
+     * and 2.5.30): the 0x0A4/0x0A5 node followed by an MD5 of the object's
+     * data, which is not needed to read it. OneNote declares shared,
+     * unchanging objects so - a paragraph's style, the pen of a stroke of
+     * ink - and a desktop section's ink has no colour without them. They
+     * stay out of the writer's reach: decl_rewritable takes the two plain
+     * forms only. */
+    case 0x0A4: case 0x0A5: case 0x02D: case 0x02E: case 0x0C4: case 0x0C5: {
         size_t used = 0;
         one_fcr pset = one_fnd_ref(s, node, &used);
         if (used + 8 <= node->fnd_len)
@@ -1454,6 +1668,7 @@ static one_kind map_kind(uint32_t jcid)
     case JCID_RICH_TEXT:    return ONE_RICH_TEXT;
     case JCID_IMAGE:        return ONE_IMAGE;
     case JCID_INK:          return ONE_INK;
+    case JCID_INK_STROKE:   return ONE_INK_STROKE;
     default:                return ONE_UNKNOWN;
     }
 }
@@ -1544,13 +1759,203 @@ static void append_child(one_node *parent, one_node *child)
 }
 
 /*
+* Function: ink_number
+*
+* Description: The next number of the stroke path (onemodel.h, one_stroke) at
+*              byte *at of path: seven bits a byte, the lowest first, the top
+*              bit saying that another byte follows; of the whole, the lowest
+*              bit is the sign (set: negative) and the rest the magnitude. 1
+*              with *v and *at moved past it, or 0 if the path ends inside the
+*              number or it runs past 64 bits (damage).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       path       dsc64$descriptor *  const           IN
+*       at         size_t *            -               IN/OUT
+*       v          int64_t *           -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (ink drawn)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int ink_number(const struct dsc64$descriptor *path, size_t *at, int64_t *v)
+{
+    DSC64_IN(path);
+    const uint8_t *p = (const uint8_t *) path->dsc64$pq_pointer;
+    size_t len = p ? (size_t) path->dsc64$q_length : 0;
+    uint64_t u = 0;
+    unsigned shift = 0;
+    while (*at < len) {
+        uint8_t c = p[*at];
+        (*at)++;
+        u |= (uint64_t) (c & 0x7Fu) << shift;
+        if (!(c & 0x80u)) {
+            /* u >> 1 is below 2^63: its negation is an int64_t too */
+            *v = (u & 1u) ? -(int64_t) (u >> 1) : (int64_t) (u >> 1);
+            return 1;
+        }
+        shift += 7;
+        if (shift > 63) return 0;
+    }
+    return 0;
+}
+
+/*
+* Function: ink_coord
+*
+* Description: A coordinate in HIMETRIC as a whole number, rounded, and held to
+*              +-10^9 (ten kilometres: anything further is a damaged file, and
+*              the bound keeps every sum the renderer makes inside 32 bits).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       v          double    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (ink drawn)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int32_t ink_coord(double v)
+{
+    if (!(v < 1e9)) return v != v ? 0 : 1000000000;   /* a NaN is no place: 0 */
+    if (!(v > -1e9)) return -1000000000;
+    return (int32_t) (v < 0.0 ? v - 0.5 : v + 0.5);
+}
+
+/*
+* Function: ink_stroke
+*
+* Description: Fills in the stroke of node n from the stroke object o
+*              (onemodel.h, one_stroke): the pen from the properties object o
+*              refers to - colour, tip, transparency, and how the path's
+*              dimensions read - and the points from the path, which n->ink
+*              already views. A stroke whose path is absent or does not decode
+*              is left with no points (counted in strokes_none): it is not
+*              drawn, and the rest of the page is.
+*
+*              Why the values are bounded as they are read. The path comes from
+*              a file: its first number says how many follow, and the points
+*              are sums of differences. The count may not exceed the bytes
+*              (each number is at least one), so the points' memory is at most
+*              eight times the path; a difference beyond 2^40 is damage (2^40
+*              HIMETRIC is eleven thousand kilometres); and a sum is held to
+*              +-2^40, so no addition can overflow.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       b          builder *   -               IN/OUT
+*       o          bobj *      const           IN
+*       n          one_node *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (ink drawn)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void ink_stroke(builder *b, const bobj *o, one_node *n)
+{
+    const int64_t lim = (int64_t) 1 << 40;
+    one_stroke *st = &n->stroke;
+    const bobj *pen = (const bobj *) 0;
+    size_t len = n->ink.dsc64$pq_pointer ? (size_t) n->ink.dsc64$q_length : 0, at = 0, k, i, points;
+    unsigned ndim = 2, ix = 0, iy = 1, d;
+    double ux = 1.0, uy = 1.0;
+    int64_t count;
+    int32_t *xy;
+    b->info.strokes++;
+    for (k = 0; k < o->nkids; k++) {
+        size_t ci = obj_index(b, &o->kids[k]);
+        if (ci != (size_t) -1 && b->objs[ci].jcid == JCID_INK_PEN) {
+            pen = &b->objs[ci];
+            break;
+        }
+    }
+    /* a pen the file does not describe: black, round, 2 px wide (53
+     * HIMETRIC) - the stroke is seen, and no colour is guessed */
+    st->width = st->height = 53.0f;
+    if (pen) {
+        if (pen->ink_has & INK_HAS_W) st->width = pen->ink_w;
+        if (pen->ink_has & INK_HAS_H) st->height = pen->ink_h;
+        if (pen->ink_has & INK_HAS_COLOUR) st->colour = pen->ink_colour;
+        if (pen->ink_has & INK_HAS_TRANSP) st->transparency = pen->ink_transp;
+        if (pen->ink_has & INK_HAS_TIP) st->tip = pen->ink_tip;
+        if (pen->ink_has & INK_HAS_DIMS) {
+            ndim = pen->ink_ndim;
+            ix = pen->ink_ix;
+            iy = pen->ink_iy;
+            ux = pen->ink_ux;
+            uy = pen->ink_uy;
+        }
+    }
+    if (ndim == 0 || !ink_number(&n->ink, &at, &count) || count <= 0 || (uint64_t) count > len ||
+        (uint64_t) count % ndim != 0 || (uint64_t) count / ndim > 0x7FFFFFFFu)
+        goto none;
+    points = (size_t) ((uint64_t) count / ndim);
+    xy = (int32_t *) zalloc(b->zone, points * 2u * sizeof *xy);
+    if (!xy) {
+        b->oom = 1;
+        return;
+    }
+    for (d = 0; d < ndim; d++) {
+        int64_t acc = 0, v;
+        for (i = 0; i < points; i++) {
+            if (!ink_number(&n->ink, &at, &v) || v > lim || v < -lim) {
+                zfree(b->zone, xy);
+                goto none;
+            }
+            acc += v;
+            if (acc > lim) acc = lim;
+            else if (acc < -lim) acc = -lim;
+            if (d == ix) xy[2 * i] = ink_coord((double) acc * ux);
+            else if (d == iy) xy[2 * i + 1] = ink_coord((double) acc * uy);
+        }
+    }
+    st->min_x = st->max_x = xy[0];
+    st->min_y = st->max_y = xy[1];
+    for (i = 1; i < points; i++) {
+        if (xy[2 * i] < st->min_x) st->min_x = xy[2 * i];
+        if (xy[2 * i] > st->max_x) st->max_x = xy[2 * i];
+        if (xy[2 * i + 1] < st->min_y) st->min_y = xy[2 * i + 1];
+        if (xy[2 * i + 1] > st->max_y) st->max_y = xy[2 * i + 1];
+    }
+    st->xy = xy;
+    st->n = (uint32_t) points;
+    return;
+none:
+    b->info.strokes_none++;
+}
+
+/*
 * Function: build_node
 *
 * Description: The node of the object with the id k and the nodes of its
 *              children, built depth first (at most 64 levels; an object
 *              already on the path or not found gives NULL, so a cycle in the
 *              file ends). An image node gets the bytes of its first file-data
-*              child and no children of its own.
+*              child and no children of its own; a stroke its points and pen
+*              (ink_stroke), and no children either; an ink container its
+*              scale, a page its margin.
 *
 * Parameters:
 *
@@ -1567,6 +1972,7 @@ static void append_child(one_node *parent, one_node *child)
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Pictures counted (one_doc_info)
+*   2026-12-06  Bruli       Claude       Ink strokes decoded; the page margin
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1619,9 +2025,19 @@ static one_node *build_node(builder *b, const eguid *key, unsigned char *seen, i
         if (!had) b->info.pictures_none++;
         return n;
     }
-    /* carry an ink stream up to the ink node if a descendant holds one is left
-     * to the renderer; here just recurse so the tree is complete */
-    if (o->has_ink) dsc64_part(&n->ink, &b->s->file, o->ink_off, o->ink_len);
+    if (n->kind == ONE_INK_STROKE) {
+        /* the path as stored, and decoded; the pen it refers to is read
+         * through the reference and made no node - the strokes of a page
+         * share pens, and a node is made once (seen) */
+        if (o->has_ink) dsc64_part(&n->ink, &b->s->file, o->ink_off, o->ink_len);
+        ink_stroke(b, o, n);
+        return n;
+    }
+    if (n->kind == ONE_INK) {
+        n->ink_sx = (o->ink_has & INK_HAS_SX) ? o->ink_sx : 1.0f;
+        n->ink_sy = (o->ink_has & INK_HAS_SY) ? o->ink_sy : 1.0f;
+    }
+    if (n->kind == ONE_PAGE) mem_move(&n->margin, &o->margin, sizeof n->margin);
     {
         size_t k;
         for (k = 0; k < o->nkids; k++) {
@@ -2179,7 +2595,7 @@ unsigned int one_node_set_text(one_doc *doc, one_node *node, const struct dsc64$
 /*
 * Function: one_node_move
 *
-* Description: Move / resize a node on the page's centimetre canvas. Returns
+* Description: Move / resize a node on the page, in half-inches. Returns
 *              ONE_S_OK, or ONE_E_UNSUPPORTED - with the node unchanged - when
 *              the object does not carry both values being set (has_x/has_y,
 *              has_w/has_h) or is not rewritable: giving an object a property
@@ -2198,6 +2614,7 @@ unsigned int one_node_set_text(one_doc *doc, one_node *node, const struct dsc64$
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-06  Bruli       Claude       The unit named: half-inches ([MS-ONE] 2.3)
 *
 * Copyright: (C) Bruli, 2026
 *

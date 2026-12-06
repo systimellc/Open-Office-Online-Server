@@ -73,7 +73,8 @@ static const uint8_t K_SCHEMA_ONE[16] = {
 static const uint8_t K_SCHEMA_TOC[16] = {
     0x38,0xFD,0xDB,0xE4, 0xC7,0xE5, 0x8B,0x40, 0xA8,0xA1, 0x0E,0x7B,0x42,0x1E,0x1F,0x5F };
 /* the storage manifest's root declares (2.7.1): {..1A5A319C.., 1} names the
- * header cell, {..84DEFAB9.., 2} the root object space */
+ * header cell, {..84DEFAB9.., 2} the root object space; the same GUID with 1
+ * is the default context, as the first half of a cell's identity (2.7.3) */
 static const uint8_t K_ROOT_HEADER[16] = {
     0x9C,0x31,0x5A,0x1A, 0x6B,0xC2, 0xAA,0x41, 0xB9,0xC5, 0x9B,0xD8,0xC4,0x4E,0x07,0xD4 };
 static const uint8_t K_ROOT_DATA[16] = {
@@ -1291,6 +1292,7 @@ static int group_part(pk *p, const soh *h, void *ctx)
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-06  Bruli       Claude       Binary Item length stripped (as SharePoint writes it)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1298,10 +1300,22 @@ static int group_part(pk *p, const soh *h, void *ctx)
 static int blob_part(pk *p, const soh *h, void *ctx)
 {
     one_fcr *f = (one_fcr *) ctx;
-    (void) p;
-    if (h->type == SO_BLOB && !h->compound) {
-        f->stp = (uint64_t) h->at;
-        f->cb = (uint64_t) h->len;
+    cur c;
+    uint64_t k;
+    if (h->type != SO_BLOB || h->compound) return 1;
+    /* SharePoint writes the bytes as a Binary Item: a compact length, then
+     * that many bytes - a section kept by SharePoint 2019 has the length
+     * 2,095,720 in front of a JPEG of 2,095,720 bytes, inside a stream
+     * object of 2,095,723. The specification's "a byte stream" reads like
+     * the bare bytes, so both are taken: the length is stripped when it is
+     * exactly what follows it, and otherwise the bytes are the whole. */
+    f->stp = (uint64_t) h->at;
+    f->cb = (uint64_t) h->len;
+    cur_init(p, &c, h->at, h->at + h->len);
+    k = c_cu64(p, &c);
+    if (!c.bad && k == (uint64_t) (c.end - c.at)) {
+        f->stp = (uint64_t) c.at;
+        f->cb = k;
     }
     return 1;
 }
@@ -1969,13 +1983,14 @@ static int order_cells(pk *p)
 * Function: read_cell
 *
 * Description: Read the object space x: its cell manifest (through the storage
-*              index; a cell named by its space alone is matched on that, for a
-*              reference whose context differs), its current revision, the
-*              revisions that one builds on back to the first, and then those
-*              revisions' object groups from the first forwards, so that a
-*              later declaration of an object comes after the one it replaces.
-*              A space the package does not carry, or one already read, is
-*              passed over.
+*              index; the cell of the default context, whatever context the
+*              reference names - the other contexts are a page's version
+*              history, not what is shown), its current revision, the revisions
+*              that one builds on back to the first, and then those revisions'
+*              object groups from the first forwards, so that a later
+*              declaration of an object comes after the one it replaces. A
+*              space the package does not carry, or one already read, is passed
+*              over.
 *
 * Parameters:
 *
@@ -1989,6 +2004,7 @@ static int order_cells(pk *p)
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-06  Bruli       Claude       Default context first (SharePoint keeps versions)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2000,13 +2016,26 @@ static int read_cell(pk *p, const cellid *x)
     one_xguid rev;
     cmap *m = (cmap *) 0;
 
+    /* The cell of the space x names, in the default context. A space has a
+     * cell for each context it has revisions in ([MS-ONESTORE] 2.7.3), and
+     * SharePoint keeps a page's version history in contexts of their own
+     * (a page manifest references them); what a reader is shown is the
+     * default context's, as the revision store's walk takes the default
+     * context's revision. So whatever context a reference names, the
+     * default context's cell of that space is read, and only a space that
+     * has none falls back to the cell named (or, failing that, any of its
+     * cells). Once a space is read, all its cells count as read. */
     for (i = 0; i < p->ncm; i++)
-        if (xeq(&p->cm[i].cell.a, &x->a) && xeq(&p->cm[i].cell.b, &x->b)) { m = &p->cm[i]; break; }
+        if (xis(&p->cm[i].cell.a, 1, K_ROOT_DATA) && xeq(&p->cm[i].cell.b, &x->b)) { m = &p->cm[i]; break; }
+    if (!m)
+        for (i = 0; i < p->ncm; i++)
+            if (xeq(&p->cm[i].cell.a, &x->a) && xeq(&p->cm[i].cell.b, &x->b)) { m = &p->cm[i]; break; }
     if (!m)
         for (i = 0; i < p->ncm; i++)
             if (xeq(&p->cm[i].cell.b, &x->b)) { m = &p->cm[i]; break; }
     if (!m || m->done) return 1;
-    m->done = 1;
+    for (i = 0; i < p->ncm; i++)
+        if (xeq(&p->cm[i].cell.b, &x->b)) p->cm[i].done = 1;
     cm = find_elem(p, &m->map, DE_CELL_MANIFEST);
     if (!cm) return 1;
     mem_fill(&rev, 0, sizeof rev);

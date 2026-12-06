@@ -8,7 +8,7 @@
 
   Product.wxs takes five values from the build, passed as candle -d defines
   via DefineConstants:
-    WopiVersion      the product version (e.g. 0.50.670)
+    WopiVersion      the product version (e.g. 0.51.670)
     WopiProductCode  the ProductCode of this build
     BinDir           where wopisvc.exe and lokworker.exe were built, and
                      below it lang\<tag>\wopiui.dll (languages.vcxproj)
@@ -22,7 +22,7 @@
   to where the C projects of the solution put the programs for this
   configuration (bin\x64\Release):
     msbuild installer\wix\WopiServerSetupWix.wixproj /p:Configuration=Release
-            /p:WopiVersion=0.50.670 /p:WopiProductCode={GUID}
+            /p:WopiVersion=0.51.670 /p:WopiProductCode={GUID}
 
   Requires the WiX v3 toolset (its MSBuild targets; in Visual Studio also the
   "WiX v3 - Visual Studio 2022 Extension", without which the IDE cannot load

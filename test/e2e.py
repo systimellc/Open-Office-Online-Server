@@ -2404,8 +2404,11 @@ def onenote_view_checks(logpath):
         check(st == 200 and h.get("Content-Type", "").startswith("text/html") and "default-src 'none'" in csp and
               "sandbox" in csp and "script" not in csp and "img-src data:" in csp,
               "the notebook's page is HTML under a policy that allows no script and loads nothing (%s)" % csp)
-        check(b"<h2>Broken</h2>" in body and b"This section could not be shown." in body and b"onetoc2" not in body,
-              "a section that is no section is named and said to be unreadable; the index (.onetoc2) is not a section")
+        m = re.search(rb'<a href="#(s[0-9]+)-1">Broken</a>', body)
+        check(m is not None and ('<article class="page" id="%s-1"><p class="note">This section could not be shown.'
+                                 % m.group(1).decode()).encode() in body and b"onetoc2" not in body,
+              "a section that is no section has its tab, which leads to a page saying it is unreadable; "
+              "the index (.onetoc2) is not a section")
     else:
         print("       (ONE_SAMPLE not set: the checks of a readable section are left out)")
     check(file_tokens and all(tok == CHILD_TOKEN for fid, tok in file_tokens if fid in ("onebad", "onesec")),
@@ -2415,9 +2418,14 @@ def onenote_view_checks(logpath):
     check("section skipped: Elsewhere.one: a section's address is on another host than the notebook" in log,
           "a section whose address is on another host is not asked for: the notebook's token stays with its host")
     if sample:
-        check(body.count(b"<article") >= 1 and b"<h2>Unknown Register</h2>" in body and
-              b"<h3>Death Valley</h3>" in body and b"data:image/jpeg;base64," in body and b"<nav>" in body,
-              "the readable section shows its pages: the title as heading, its picture inline, a list of sections")
+        check(b'<nav class="tabs">\n<a href="#s0-1">Unknown Register</a>' in body and
+              b'<nav class="plist">\n<a href="#s0-1">Death Valley</a>' in body and
+              b'<article class="page" id="s0-1"><div class="cv">\n<div class="ttl" style="margin:19px 0 0 48px">'
+              b'<h3>Death Valley</h3>' in body and b"data:image/jpeg;base64," in body,
+              "the readable section as OneNote Online shows it: its tab, its page list, its page - the title as "
+              "heading at the page's margin, the picture inline")
+        check(body.count(b'<svg class="ink"') >= 1 and b"<polyline points=" in body,
+              "... and its ink drawn (inline SVG)")
         check(b"<script" not in body.lower(), "and no script is in the page")
     st, h, html = open_one(folder_src("nbbad"))
     vp = view_of(html)
@@ -2433,20 +2441,41 @@ def onenote_view_checks(logpath):
     st, h, html = open_one(folder_src("nbsrv"))
     vp = view_of(html)
     st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
-    i1, i2 = body.find(b"<h3>Read from SharePoint</h3>"), body.find(b"<h3>Second page</h3>")
-    check(st == 200 and b"<h2>Server Copy</h2>" in body and 0 <= i1 < i2,
-          "a section in SharePoint's packaging is shown: its pages, in the section's order (%s)" % st)
+    check(st == 200 and b'<nav class="tabs">\n<a href="#s0-1">Server Copy</a>' in body and
+          b'<a href="#s0-1">Read from SharePoint</a>\n<a href="#s0-2">Second page</a>' in body and
+          b'<article class="page" id="s0-1"><div class="cv">\n<div class="ttl" style="margin:48px 0 0 96px">'
+          b'<h3>Read from SharePoint</h3>' in body and
+          b'<article class="page" id="s0-2"><div class="cv">\n<div class="ttl" style="margin:19px 0 0 48px">'
+          b'<h3>Second page</h3>' in body,
+          "a section in SharePoint's packaging is shown: its pages, in the section's order, each title block at "
+          "its page's margin - the page's own (2, 1 half-inches) or OneNote's (1, 0.4) (%s)" % st)
+    check('<div class="el" style="margin:192px 0 0 144px">\n<p>Plain text on the second page: Käse for € 5.</p>'
+          .encode() in body and b'<div class="el" style="margin:96px 0 0 0px">\n<p>Text of the second' in body,
+          "... each outline at its offset from the page's corner, in half-inches (48 px each)")
+    check(b'<svg class="ink" viewBox="0 0 5580 5380" preserveAspectRatio="none" '
+          b'style="margin:94px 0 0 87px;width:211px;height:203px">\n'
+          b'<polyline points="250,50 2790,50" stroke="#0000ff" stroke-width="100"/>\n'
+          b'<polyline points="5330,2590 5330,2590" stroke="#0000ff" stroke-width="100"/>\n'
+          b'<polyline points="250,5130 5330,5130" stroke="#faf320" stroke-width="500" opacity="0.50" class="sq"/>\n'
+          b'</svg>\n</div>\n<p class="note">This page has ink, which is not shown here.</p>\n</article>' in body,
+          "... the ink drawn where its points are, in HIMETRIC: a blue line, a dot with the same pen, a "
+          "half-transparent highlighter with square ends - and the stroke whose path is cut short left out, "
+          "which the page says")
     check(b"Text of the second revision, which replaces the first." in body and
-          b"Text of the first revision." not in body and b"Plain text on the second page." in body,
-          "... each page as its current revision has it (a later revision's object replaces the earlier)")
+          b"Text of the first revision." not in body and
+          "Plain text on the second page: Käse for € 5.".encode() in body and b"Old version" not in body,
+          "... each page as its current revision has it (a later revision's object replaces the earlier), "
+          "one-byte text read as Windows-1252, no version from the history")
     check(b"data:image/png;base64," in body, "... with its picture, from the package's Object Data BLOB")
+    onenote_browser_checks(vp)
     with open(logpath, errors="replace") as f:
         log = f.read()
     line = [l for l in log.splitlines() if "OneNote: section shown: Server Copy.one; the worker says: OneNote: read: "
             "server packaging" in l]
     check(len(line) == 1 and "file data objects 1 (with bytes 1, of these from fragments 1)" in line[0] and
-          "pictures 1: shown 1, of a kind not shown 0, without bytes 0" in line[0],
-          "... and the log says what the reader met: the picture put together from fragments, and shown %s" % line[:1])
+          "pictures 1: shown 1, of a kind not shown 0, without bytes 0; ink strokes 4, not drawn 1" in line[0],
+          "... and the log says what the reader met: the picture put together from fragments, and shown; the "
+          "strokes of ink, and the one not drawn %s" % line[:1])
     st, h, html = open_one(wopisrc("onebad"), q="")
     check(st == 200 and b"Read-only: this server shows notebooks but does not edit them yet" in html,
           "a section opened with the edit action is shown read-only, and the bar says so")
@@ -2460,6 +2489,61 @@ def onenote_view_checks(logpath):
     check(st == 400, "a folder is asked for only by the OneNote action, not by view (%s)" % st)
     st, h, html = open_one(folder_src("nb"), port=None)
     check(st == 404, "without EnableOneNote the OneNote action is not answered (%s)" % st)
+
+def onenote_browser_checks(vp):
+    """The OneNote view in Chromium, under the policy it is served with (no
+    script, a sandbox): one page at a time, as OneNote Online shows a
+    notebook - the first section's first page to begin with, the page a
+    link of the page list names, a section's first page from its tab, the
+    page before with the back button - and the tab and the link of the page
+    shown are marked, in OneNote Online's colours. And a page is a canvas:
+    each element where the file puts it."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - the view in a browser is skipped")
+        return
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1280, "height": 720})
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.goto("http://127.0.0.1:%d%s" % (SWITCH_PORT, vp))
+        shown = lambda: pg.evaluate("[...document.querySelectorAll('.page')]"
+                                    ".filter(function (e) { return getComputedStyle(e).display != 'none'; })"
+                                    ".map(function (e) { return e.id; })")
+        # a chosen tab is in the orange's tint, with an orange bar; a chosen
+        # page's link is white on the tint of the list
+        marked = lambda sel, bg: pg.evaluate("[...document.querySelectorAll('%s')]"
+                                             ".filter(function (e) { return getComputedStyle(e).backgroundColor "
+                                             "== '%s'; }).map(function (e) { return e.textContent; })" % (sel, bg))
+        first = shown()
+        pg.click(".plist >> text=Second page")
+        second = shown()
+        marks = [marked(".tabs a", "rgb(255, 232, 191)"), marked(".plist a", "rgb(255, 255, 255)")]
+        bar = pg.evaluate("getComputedStyle(document.querySelector('.tabs a')).borderInlineStartColor")
+        # where the elements of the second page stand on its canvas, in CSS
+        # pixels from its corner: the title block at OneNote's margin (48,
+        # 19), the outline at (3, 4) half-inches and a pixel in (its frame),
+        # the ink's box at (87, 94), 211 x 203
+        at = pg.evaluate("""(function () {
+            var cv = document.querySelector('#s0-2 .cv').getBoundingClientRect();
+            function r(sel) { var e = document.querySelector(sel).getBoundingClientRect();
+                              return [Math.round(e.left - cv.left), Math.round(e.top - cv.top),
+                                      Math.round(e.width), Math.round(e.height)]; }
+            return [r('#s0-2 .ttl').slice(0, 2), r('#s0-2 .el p').slice(0, 2), r('#s0-2 svg.ink')];
+        })()""")
+        pg.go_back()
+        back = shown()
+        check(first == ["s0-1"] and second == ["s0-2"] and back == ["s0-1"] and
+              marks == [["Server Copy"], ["Second page"]] and bar == "rgb(242, 168, 47)" and not errs,
+              "in Chromium: one page at a time - the first to begin with, the one the page list names, the one "
+              "before with the back button - and the section's tab and the page's link are marked %s"
+              % [first, second, back, marks, bar, errs[:1]])
+        check(at == [[48, 19], [145, 193], [87, 94, 211, 203]],
+              "... and the page is a canvas: the title at the margin, the outline at its offset, the ink where its "
+              "points are %s" % at)
+        b.close()
 
 def farm_checks():
     form = urllib.parse.urlencode({"access_token": TOKEN, "access_token_ttl": "0"}).encode()

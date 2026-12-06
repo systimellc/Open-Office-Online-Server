@@ -13,8 +13,10 @@
 #include <stdlib.h>
 
 static const char *KIND[] = {
-    "PAGE", "TITLE", "OUTLINE", "OUTLINE_ELEMENT", "RICH_TEXT", "IMAGE", "INK", "TABLE", "UNKNOWN"
+    "PAGE", "TITLE", "OUTLINE", "OUTLINE_ELEMENT", "RICH_TEXT", "IMAGE", "INK", "INK_STROKE", "TABLE", "UNKNOWN"
 };
+/* one name a kind: a kind added to onemodel.h without one here stops the build */
+_Static_assert(sizeof KIND / sizeof KIND[0] == ONE_UNKNOWN + 1, "KIND names every one_kind");
 
 static void dump(const one_node *n, int depth)
 {
@@ -22,12 +24,18 @@ static void dump(const one_node *n, int depth)
     for (i = 0; i < depth; i++) printf("  ");
     printf("%s", KIND[n->kind]);
     if (n->kind == ONE_UNKNOWN) printf("(jcid=0x%08X)", n->jcid);
-    if (n->pos.has_x || n->pos.has_y) printf(" @(%.2f,%.2f)cm", (double) n->pos.x, (double) n->pos.y);
+    if (n->pos.has_x || n->pos.has_y) printf(" @(%.2f,%.2f)", (double) n->pos.x, (double) n->pos.y);
+    if (n->kind == ONE_PAGE && (n->margin.has_x || n->margin.has_y))
+        printf(" margin(%.2f,%.2f)", (double) n->margin.x, (double) n->margin.y);
     if (n->kind == ONE_RICH_TEXT && n->text.dsc64$q_length)
         printf(" \"%.*s\"", (int) n->text.dsc64$q_length, (const char *) n->text.dsc64$pq_pointer);
     if (n->kind == ONE_IMAGE) printf(" image=%llu bytes %.*s",
         (unsigned long long) n->image.dsc64$q_length, WHY_ARGS(n->image_mime));
-    if (n->kind == ONE_INK) printf(" (ink, %llu bytes of MC-ISF)", (unsigned long long) n->ink.dsc64$q_length);
+    if (n->kind == ONE_INK) printf(" scale(%.2f,%.2f)", (double) n->ink_sx, (double) n->ink_sy);
+    if (n->kind == ONE_INK_STROKE)
+        printf(" %u points (%d,%d)-(%d,%d) colour %06X pen %.0fx%.0f transparency %u tip %u", n->stroke.n,
+               n->stroke.min_x, n->stroke.min_y, n->stroke.max_x, n->stroke.max_y, n->stroke.colour,
+               (double) n->stroke.width, (double) n->stroke.height, n->stroke.transparency, n->stroke.tip);
     printf("\n");
     {
         const one_node *c;
