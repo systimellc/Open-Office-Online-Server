@@ -38,6 +38,7 @@ bar.noedit.readonly = dokumentu bibliotēka norāda, ka fails ir tikai lasāms
 bar.noedit.web = dokumentu bibliotēka neļauj to rediģēt pārlūkprogrammā
 bar.noedit.locks = dokumentu bibliotēka nepiedāvā tam bloķēšanu
 bar.noedit.update = dokumentu bibliotēka nepieņem tā saglabāšanu
+bar.noedit.onenote = šis serveris parāda piezīmju grāmatiņas, bet tās vēl nerediģē
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Šo adresi atver WOPI resursdators ar veidlapas POST pieprasījumu, kas satur piekļuves marķieri.

@@ -96,12 +96,12 @@ enum {
     SO_SM_ROOT = 0x07, SO_RM_ROOT = 0x0A, SO_CM_CURRENT = 0x0B, SO_SM_SCHEMA = 0x0C,
     SO_SI_REVISION = 0x0D, SO_SI_CELL = 0x0E, SO_PACKAGE = 0x15, SO_OBJ_DATA = 0x16,
     SO_OBJ_DECL = 0x18, SO_RM_GROUP = 0x19, SO_RM = 0x1A, SO_BLOB_REF = 0x1C,
-    SO_DECLS = 0x1D, SO_DATAS = 0x1E, SO_PACKAGING = 0x7A
+    SO_DECLS = 0x1D, SO_DATAS = 0x1E, SO_FRAGMENT = 0x6A, SO_PACKAGING = 0x7A
 };
 /* data element types (2.2.1.12.1) */
 enum {
     DE_STORAGE_INDEX = 0x01, DE_STORAGE_MANIFEST = 0x02, DE_CELL_MANIFEST = 0x03,
-    DE_REVISION_MANIFEST = 0x04, DE_OBJECT_GROUP = 0x05, DE_BLOB = 0x0A
+    DE_REVISION_MANIFEST = 0x04, DE_OBJECT_GROUP = 0x05, DE_FRAGMENT = 0x06, DE_BLOB = 0x0A
 };
 /* object partitions ([MS-ONESTORE] 2.7.6): the property set, the file data
  * of a file data object, the JCID */
@@ -131,7 +131,7 @@ typedef struct { cellid cell; one_xguid map; unsigned char done; } cmap;
 typedef struct { one_xguid rev, map; } rmap;
 /* an object group's declarations and data (2.2.1.12.6), paired by position:
  * the i-th datum is the i-th declaration's */
-typedef struct { unsigned char blob; one_xguid key; uint64_t part; } gdecl;
+typedef struct { unsigned char blob; one_xguid key; uint64_t part; one_xguid blobid; } gdecl;
 typedef struct {
     uint32_t  kind;              /* SO_OBJ_DATA, SO_EXCLUDED or SO_BLOB_REF  */
     size_t    refs;              /* its Extended GUID array (count first)    */
@@ -166,6 +166,7 @@ typedef struct {
     int     has_root;
     cellid *q;   size_t nq, capq;       /* object spaces in reading order    */
     size_t *stk; size_t capstk;         /* the walk that orders them         */
+    one_pkg_stats st;                   /* what the read met (onepkg.h)      */
     const struct dsc$descriptor *why;   /* the first reason a step failed    */
 } pk;
 
@@ -905,6 +906,8 @@ static int index_elem(pk *p, const soh *h, void *ctx)
     if (c.bad) { PK_WHY(p, "packaging: a data element's own fields are malformed"); return 0; }
     e.type = t > 0xFFFFu ? 0xFFFFu : (uint32_t) t;
     e.body = h->at + h->len;
+    p->st.elements++;
+    if (e.type == DE_FRAGMENT) p->st.fragments++;
     if (e.type == DE_STORAGE_INDEX) return so_each(p, e.body, SO_DATA_ELEMENT, index_map, (void *) 0, (size_t *) 0);
     if (e.type == DE_STORAGE_MANIFEST)
         return so_each(p, e.body, SO_DATA_ELEMENT, manifest_part, (void *) 0, (size_t *) 0);
@@ -1102,9 +1105,8 @@ static int group_decl(pk *p, const soh *h, void *ctx)
     cur_init(p, &c, h->at, h->at + h->len);
     c_xguid(p, &c, &g.key);
     if (h->type == SO_BLOB_DECL) {
-        one_xguid blob;
         g.blob = 1;
-        c_xguid(p, &c, &blob);
+        c_xguid(p, &c, &g.blobid);
     }
     g.part = c_cu64(p, &c);
     /* the size and the two reference counts that follow are not needed: the
@@ -1228,6 +1230,7 @@ static int group_datum(pk *p, const soh *h, void *ctx)
         c_xguid(p, &c, &g.blob);
     }
     if (c.bad) { PK_WHY(p, "packaging: an object's data is malformed"); return 0; }
+    if (h->type == SO_EXCLUDED) p->st.excluded++;
     t = grow(p, p->gv, &p->capgv, p->ngv, sizeof(gdata));
     if (!t) { PK_WHY(p, "out of memory"); return 0; }
     p->gv = (gdata *) t;
@@ -1300,6 +1303,209 @@ static int blob_part(pk *p, const soh *h, void *ctx)
         f->stp = (uint64_t) h->at;
         f->cb = (uint64_t) h->len;
     }
+    return 1;
+}
+
+/* a fragment of a data element ([MS-FSSHTTPB] 2.2.1.12.7) */
+typedef struct {
+    one_xguid of;                /* the data element it is a piece of       */
+    uint64_t  total;             /* that element's size                      */
+    uint64_t  start, len;        /* where in it this piece goes, its size    */
+    size_t    data;              /* where the piece is in the image          */
+    int       seen;
+} frag;
+
+/*
+* Function: frag_part
+*
+* Description: The Data Element Fragment part of a fragment data element: the
+*              identity of the data element it is a piece of, that element's
+*              size, the File Chunk Reference (start and length, two compact
+*              integers) of the piece within it, and the piece's bytes, which
+*              must be that long and lie within this stream object.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          pk *      -               IN/OUT
+*       h          soh *     const           IN
+*       ctx        void *    -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (server packaging)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int frag_part(pk *p, const soh *h, void *ctx)
+{
+    frag *f = (frag *) ctx;
+    cur c;
+    if (h->type != SO_FRAGMENT || h->compound) return 1;
+    cur_init(p, &c, h->at, h->at + h->len);
+    c_xguid(p, &c, &f->of);
+    f->total = c_cu64(p, &c);
+    f->start = c_cu64(p, &c);
+    f->len = c_cu64(p, &c);
+    if (c.bad || f->len > (uint64_t) (c.end - c.at)) { PK_WHY(p, "packaging: a data element fragment is malformed"); return 0; }
+    f->data = c.at;
+    f->seen = 1;
+    return 1;
+}
+
+/*
+* Function: piece_blob
+*
+* Description: The bytes of the data element id put together from its
+*              fragments, into a block of the zone (found is 0 if the package
+*              has no fragment of it). The block is the size the fragments give
+*              for the element - which every fragment must give alike, and
+*              which cannot be more than the bytes of the image, the pieces
+*              being in it - and each piece is put at its place within it; one
+*              that would reach past the end refuses the whole. Pieces that do
+*              not cover the element leave it incomplete, and it is not used.
+*              The block is then read as what was cut up: a whole Object Data
+*              BLOB data element (its bytes), an Object Data BLOB stream object
+*              (its bytes), or else the bytes themselves. A block in use stays
+*              in the zone, as the document's picture.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       p          pk *                -               IN/OUT
+*       id         one_xguid *         const           IN
+*       out        dsc64$descriptor *  -               OUT
+*       found      int *               -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (server packaging)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int piece_blob(pk *p, const one_xguid *id, struct dsc64$descriptor *out, int *found)
+{
+    uint8_t *buf = (uint8_t *) 0;
+    uint64_t total = 0, covered = 0;
+    size_t i;
+    pk q;
+    soh h;
+    one_fcr f;
+    *found = 0;
+    dsc64_init(out);
+    for (i = 0; i < p->nel; i++) {
+        frag fr;
+        if (p->el[i].type != DE_FRAGMENT) continue;
+        mem_fill(&fr, 0, sizeof fr);
+        if (!so_each(p, p->el[i].body, SO_DATA_ELEMENT, frag_part, &fr, (size_t *) 0)) goto bad;
+        /* a piece of id: the fragment names it, or - read the other way -
+         * the fragment element carries its identity */
+        if (!fr.seen || (!xeq(&fr.of, id) && !xeq(&p->el[i].id, id))) continue;
+        *found = 1;
+        if (!buf) {
+            if (fr.total == 0 || fr.total > (uint64_t) p->n) { PK_WHY(p, "packaging: a fragmented data element has an impossible size"); goto bad; }
+            total = fr.total;
+            buf = (uint8_t *) zalloc(p->zone, (size_t) total);
+            if (!buf) { PK_WHY(p, "out of memory"); return 0; }
+            mem_fill(buf, 0, (size_t) total);
+        }
+        if (fr.total != total || fr.start > total || fr.len > total - fr.start) {
+            PK_WHY(p, "packaging: a data element fragment does not fit its element");
+            goto bad;
+        }
+        mem_move(buf + fr.start, p->d + fr.data, (size_t) fr.len);
+        covered += fr.len;
+    }
+    if (!buf) return 1;
+    if (covered < total) { zfree(p->zone, buf); return 1; }       /* incomplete: no picture */
+
+    /* the whole, read with a reader of its own over the block */
+    mem_fill(&q, 0, sizeof q);
+    q.d = buf;
+    q.n = (size_t) total;
+    q.zone = p->zone;
+    f.stp = 0;
+    f.cb = total;
+    if (soh_read(&q, 0, &h) && !h.end) {
+        if (h.type == SO_DATA_ELEMENT && h.compound) {
+            cur c;
+            one_xguid eid;
+            uint64_t t;
+            cur_init(&q, &c, h.at, h.at + h.len);
+            c_xguid(&q, &c, &eid);
+            c_serial(&q, &c);
+            t = c_cu64(&q, &c);
+            f.cb = 0;
+            if (!c.bad && t == DE_BLOB) so_each(&q, h.at + h.len, SO_DATA_ELEMENT, blob_part, &f, (size_t *) 0);
+        } else if (h.type == SO_BLOB && !h.compound) {
+            f.stp = (uint64_t) h.at;
+            f.cb = (uint64_t) h.len;
+        }
+    }
+    if (!f.cb) { zfree(p->zone, buf); return 1; }
+    /* buf is the zone's from here on: the picture is a view of it */
+    dsc64_view(out, buf + f.stp, f.cb);
+    return 1;
+bad:
+    if (buf) zfree(p->zone, buf);
+    return 0;
+}
+
+/*
+* Function: find_blob
+*
+* Description: The bytes of the Object Data BLOB id, as a view: of its data
+*              element in the image, or - where the package carries it in Data
+*              Element Fragments - of the block piece_blob puts them together
+*              in (pieced set). 1 with an empty view if the package has
+*              neither; 0 only for a malformed package (the reason is set).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       p          pk *                -               IN/OUT
+*       id         one_xguid *         const           IN
+*       out        dsc64$descriptor *  -               OUT
+*       pieced     int *               -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (server packaging)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int find_blob(pk *p, const one_xguid *id, struct dsc64$descriptor *out, int *pieced)
+{
+    const delem *b;
+    one_fcr f;
+    int found = 0;
+    dsc64_init(out);
+    *pieced = 0;
+    if (xnull(id)) return 1;
+    b = find_elem(p, id, DE_BLOB);
+    if (b) {
+        f.stp = 0;
+        f.cb = 0;
+        if (!so_each(p, b->body, SO_DATA_ELEMENT, blob_part, &f, (size_t *) 0)) return 0;
+        if (f.cb) {
+            dsc64_part(out, &p->file, f.stp, f.cb);
+            return 1;
+        }
+    }
+    if (!piece_blob(p, id, out, &found)) return 0;
+    *pieced = found && out->dsc64$q_length != 0;
     return 1;
 }
 
@@ -1450,6 +1656,7 @@ static int enqueue_cell(pk *p, const cellid *x)
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-06  Bruli       Claude       BLOB by either identity, or from fragments
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1476,13 +1683,31 @@ static int emit_object(pk *p, size_t i)
     }
     o.refs = p->xs;
     o.nrefs = nrefs;
+    dsc64_init(&o.blob);
     if (o.jcid & JCID_IS_FILE_DATA) {
+        p->st.files++;
         k = find_part(p, &dcl->key, PART_FILE, 1, SO_BLOB_REF);
         if (k != (size_t) -1) {
-            const delem *b = find_elem(p, &p->gv[k].blob, DE_BLOB);
-            if (b && !so_each(p, b->body, SO_DATA_ELEMENT, blob_part, &o.blob, (size_t *) 0)) return 0;
+            /* the BLOB the reference names; failing that, the one its
+             * declaration names - the two "MUST" be the same, and one that is
+             * not carried is looked for under the other */
+            /* a picture that cannot be had is a picture not shown, not a
+             * section not shown: what a failed look-up gives as a reason is
+             * not the read's */
+            const struct dsc$descriptor *keep = p->why;
+            int pieced = 0;
+            if (!find_blob(p, &p->gv[k].blob, &o.blob, &pieced) || !o.blob.dsc64$q_length) {
+                p->why = keep;
+                if (!find_blob(p, &p->gd[k].blobid, &o.blob, &pieced)) dsc64_init(&o.blob);
+            }
+            p->why = keep;
+            if (o.blob.dsc64$q_length) {
+                p->st.files_bytes++;
+                if (pieced) p->st.files_pieced++;
+            }
         }
     }
+    p->st.objects++;
     if (!p->sink->object(p->user, &o)) { PK_WHY(p, "stopped by the reader's caller"); return 0; }
 
     /* noted for the order of the spaces: a later revision's declaration of
@@ -1803,6 +2028,7 @@ static int read_cell(pk *p, const cellid *x)
         mem_move(&rev, &h.base, sizeof rev);
     }
 
+    p->st.spaces++;
     if (!p->sink->space(p->user, &m->cell.b)) {
         zfree(p->zone, (void *) chain);
         PK_WHY(p, "stopped by the reader's caller");
@@ -1873,6 +2099,7 @@ int one_pkg_is(const struct dsc64$descriptor *file)
 *       file       dsc64$descriptor *  const           IN
 *       sink       one_pkg_sink *      const           IN
 *       user       void *              -               IN/OUT
+*       stats      one_pkg_stats *     -               OUT
 *       why        dsc$descriptor **   const           OUT
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
@@ -1887,7 +2114,7 @@ int one_pkg_is(const struct dsc64$descriptor *file)
 *
 */
 int one_pkg_read(unsigned int zone, const struct dsc64$descriptor *file, const one_pkg_sink *sink,
-                 void *user, const struct dsc$descriptor **why)
+                 void *user, one_pkg_stats *stats, const struct dsc$descriptor **why)
 {
     DSC64_IN_OPT(file);
     pk p;
@@ -1967,6 +2194,7 @@ done:
     if (p.po) zfree(zone, p.po);
     if (p.q) zfree(zone, p.q);
     if (p.stk) zfree(zone, p.stk);
+    if (stats) mem_move(stats, &p.st, sizeof p.st);
     if (!ok) {
         if (!p.why) PK_WHY(&p, "packaging: the file could not be read");
         if (why) *why = p.why;

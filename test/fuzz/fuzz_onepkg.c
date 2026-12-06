@@ -37,13 +37,17 @@
  * What must hold, from onepkg.h and onemodel.h:
  *
  *   one_pkg_read   an object space is begun before its first object; a
- *                  property set and a BLOB lie inside the image; no object
- *                  has more references than the image has bytes, and none
- *                  of them is null (nulls are left out); a refusal has a
- *                  reason
+ *                  property set lies inside the image; a BLOB is a view of
+ *                  the image, or one put together from its fragments - and
+ *                  then no larger than the image; no object has more
+ *                  references than the image has bytes, and none of them is
+ *                  null (nulls are left out); a refusal has a reason; what
+ *                  it counts adds up
  *   one_doc_open   opens what one_pkg_read read (with no limit on the zone,
  *                  only a refusal of the reader stops it); the page tree is
- *                  finite, and a picture is a view of the image
+ *                  finite, a picture is a view as a BLOB is, and every
+ *                  picture is counted once, as shown, of another kind, or
+ *                  without bytes
  *
  * and the zone, deleted after each input, takes everything with it while the
  * other zones keep what they had (FZ_END).
@@ -53,7 +57,18 @@
 #include "onemodel.h"
 
 /* what the sink saw, for the statements about it */
-typedef struct { size_t n; unsigned long spaces, objects; } seen_t;
+typedef struct { const uint8_t *img; size_t n; unsigned long spaces, objects; } seen_t;
+
+/* a view of the image, or - a block put together from its fragments - no
+ * larger than it */
+static int fits(const struct dsc64$descriptor *v, const uint8_t *img, size_t n)
+{
+    const uint8_t *p = (const uint8_t *) v->dsc64$pq_pointer;
+    uint64_t len = v->dsc64$q_length;
+    if (!len) return 1;
+    if (p >= img && p <= img + n) return len <= (uint64_t) (img + n - p);
+    return len <= n;
+}
 
 static int t_space(void *user, const one_xguid *osid)
 {
@@ -69,7 +84,7 @@ static int t_object(void *user, const one_pkg_object *o)
     size_t i;
     FZ_REQUIRE(s->spaces > 0, "an object space is begun before its first object");
     FZ_REQUIRE(o->pset.stp <= s->n && o->pset.cb <= s->n - o->pset.stp, "a property set lies inside the image");
-    FZ_REQUIRE(o->blob.stp <= s->n && o->blob.cb <= s->n - o->blob.stp, "a BLOB lies inside the image");
+    FZ_REQUIRE(fits(&o->blob, s->img, s->n), "a BLOB is a view of the image, or no larger than it");
     FZ_REQUIRE(o->nrefs <= s->n, "no object has more references than the image has bytes");
     for (i = 0; i < o->nrefs; i++)
         FZ_REQUIRE(o->refs[i].n || memcmp(o->refs[i].guid, zero, 16), "null references are left out");
@@ -82,11 +97,7 @@ static size_t walk(const one_node *n, const uint8_t *img, size_t len, int depth)
     const one_node *c;
     size_t k = 1;
     FZ_REQUIRE(depth < 100, "the page tree is finite (build_node stops at 64)");
-    if (n->image.dsc64$q_length) {
-        const uint8_t *p = (const uint8_t *) n->image.dsc64$pq_pointer;
-        FZ_REQUIRE(p >= img && p <= img + len && n->image.dsc64$q_length <= (uint64_t) (img + len - p),
-                   "a picture is a view of the image");
-    }
+    FZ_REQUIRE(fits(&n->image, img, len), "a picture is a view of the image, or no larger than it");
     for (c = n->first_child; c; c = c->next) k += walk(c, img, len, depth + 1);
     return k;
 }
@@ -118,11 +129,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         int ok;
         dsc_view(&zn, "FUZZONEPKG", 10);
         lib$create_vm_zone(&zone, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &zn, NULL, NULL);
+        one_pkg_stats st;
+        one_doc_info info;
         memset(&s, 0, sizeof s);
+        s.img = img;
         s.n = n;
         FZ_REQUIRE(one_pkg_is(T64(img, n)), "the image is in the packaging");
-        ok = one_pkg_read(zone, T64(img, n), &sink, &s, &why);
+        ok = one_pkg_read(zone, T64(img, n), &sink, &s, &st, &why);
         FZ_REQUIRE(ok || (why && why->dsc$w_length), "a refusal has a reason");
+        FZ_REQUIRE(st.spaces == s.spaces && st.objects == s.objects, "the counts are what the sink was given");
+        FZ_REQUIRE(st.fragments <= st.elements && st.files_bytes <= st.files && st.files_pieced <= st.files_bytes,
+                   "the counts add up");
         why = NULL;
         doc = one_doc_open(zone, T64(img, n), &why);
         FZ_REQUIRE(!ok || doc, "what the reader read, the model opens");
@@ -130,6 +147,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             size_t i, nodes = 0;
             for (i = 0; i < one_doc_page_count(doc); i++) nodes += walk(one_doc_page(doc, i), img, n, 0);
             FZ_REQUIRE(nodes >= one_doc_page_count(doc), "every page is a node");
+            one_doc_info_get(doc, &info);
+            FZ_REQUIRE(info.packaged && info.pictures == info.pictures_shown + info.pictures_other +
+                       info.pictures_none, "every picture is counted once");
         }
         lib$delete_vm_zone(&zone);
         FZ_END();

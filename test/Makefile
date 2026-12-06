@@ -193,7 +193,10 @@ $(B)/one_toc_test: one_toc_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_
 #                    no crash, no sanitizer report
 # and the server packaging (onepkg.c): the sample re-written in it by
 # one_pack.py - shuffled, with what a reader must pass over, every space a
-# revision chain - must render to the very HTML of the desktop file, and a
+# revision chain; and again with its pictures cut into fragments, wrapped
+# in their FileDataStoreObject, named by the BLOB declaration only and
+# without FileDataObject_GUID - must render to the very HTML of the desktop
+# file, and a
 # damaged copy of it must not crash the reader either. Both files are named
 # section.one, because one_html heads a section with its file's name.
 ONE_MUTATE_ROUNDS ?= 1000
@@ -209,7 +212,10 @@ check-one: one-tools
 	./$(B)/one_html $(B)/one-native/section.one > $(B)/one-native/section.html
 	./$(B)/one_html $(B)/one-pkg/section.one > $(B)/one-pkg/section.html
 	cmp $(B)/one-native/section.html $(B)/one-pkg/section.html
-	@echo "check-one: the packaged section renders as the desktop one"
+	python3 -I one_pack.py --fragment --wrap --blobref-null --no-guid $(B)/one-native/section.one $(B)/one-pkg/section.one
+	./$(B)/one_html $(B)/one-pkg/section.one > $(B)/one-pkg/section.html
+	cmp $(B)/one-native/section.html $(B)/one-pkg/section.html
+	@echo "check-one: the packaged section renders as the desktop one, its pictures in every form"
 	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/one_mutate_test $(B)/one-pkg/section.one $(ONE_MUTATE_ROUNDS)
 
 one-tools: $(B)/one_dump $(B)/one_html $(B)/one_model_test $(B)/one_edit_test $(B)/one_crc_test $(B)/one_rev_test $(B)/one_mutate_test $(B)/one_toc_test

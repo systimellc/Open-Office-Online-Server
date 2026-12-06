@@ -2029,6 +2029,7 @@ static int onenote_asked_edit(rq *r)
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       OneNote: notebooks (folders) and sections
+*   2026-12-06  Bruli       Claude       OneNote read-only note from the catalog
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2238,11 +2239,10 @@ static void launch(rq *r, int mode)
     /* (after embed is known: an embedded view has no bar to show it in) */
     if (mode == LM_EDIT && !can_edit && !s->embed) str$copy_dx(&s->note, note);
     /* OneNote is read here, not edited yet: a host that asked for its edit
-     * action (the notebook's default) is told so in the bar */
-    if (s->onenote && !s->embed && onenote_asked_edit(r)) {
-        static const $DESCRIPTOR(m_one_ro, "notebooks are shown, not yet edited, by this server");
-        str$copy_dx(&s->note, &m_one_ro);
-    }
+     * action (the notebook's default) is told so in the bar - in the page's
+     * language, as the other reasons there are (this one was English text
+     * in the code until a German bar showed it) */
+    if (s->onenote && !s->embed && onenote_asked_edit(r)) str$copy_dx(&s->note, T(r, UI_BAR_NOEDIT_ONENOTE));
     if (ttl) s->expires_ms = ttl < now + 24u * 3600u * 1000u ? ttl : now + 24u * 3600u * 1000u;
     if (f.close_url.dsc$w_length) {
         /* only a link back into an allowed host: CloseUrl comes from the
@@ -4758,6 +4758,7 @@ static int section_heading(buf *b, const struct dsc$descriptor *name)
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-06  Bruli       Claude       The worker's note logged for a shown section
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4819,6 +4820,17 @@ static int onenote_section(rq *r, session *s, const url_t *src, const one_list *
         str$concat(detail, &l->name[i], &k_sep2, err, DSC_END);
         if (rc != CONV_FAILED) worker_says(prof, detail);
         log_ref(r, LOG_WARN, &l_failed, detail);
+    } else {
+        /* a section that was shown can still show less than it holds - a
+         * picture whose bytes the reader did not find; the worker notes
+         * what it met ("OneNote: read: ...", lokworker.c, one_note), and
+         * that goes beside the section's name */
+        static const $DESCRIPTOR(l_shown, "OneNote: section shown");
+        unsigned short n0;
+        str$copy_dx(detail, &l->name[i]);
+        n0 = detail->dsc$w_length;
+        worker_says(prof, detail);
+        if (detail->dsc$w_length > n0) log_ref(r, LOG_INFO, &l_shown, detail);
     }
     worker_forget(prof);
 done:

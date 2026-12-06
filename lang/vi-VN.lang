@@ -38,6 +38,7 @@ bar.noedit.readonly = thư viện tài liệu cho biết tệp này là chỉ đ
 bar.noedit.web = thư viện tài liệu không cho phép chỉnh sửa tệp này trong trình duyệt
 bar.noedit.locks = thư viện tài liệu không cung cấp khóa cho tệp này
 bar.noedit.update = thư viện tài liệu không chấp nhận việc lưu tệp này
+bar.noedit.onenote = máy chủ này hiển thị sổ tay nhưng chưa chỉnh sửa được
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Địa chỉ này được mở bởi máy chủ WOPI bằng POST biểu mẫu có chứa mã thông báo truy nhập.

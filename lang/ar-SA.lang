@@ -38,6 +38,7 @@ bar.noedit.readonly = تشير مكتبة المستندات إلى أن الم�
 bar.noedit.web = لا تسمح مكتبة المستندات بتحريره في المستعرض
 bar.noedit.locks = لا توفر مكتبة المستندات أقفالاً له
 bar.noedit.update = لا تقبل مكتبة المستندات حفظه
+bar.noedit.onenote = يعرض هذا الخادم دفاتر الملاحظات لكنه لا يحرّرها بعد
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = يفتح مضيف WOPI هذا العنوان بطلب POST لنموذج يحتوي على رمز الوصول المميز.

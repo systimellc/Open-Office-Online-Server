@@ -38,6 +38,7 @@ bar.noedit.readonly = knižnica dokumentov uvádza, že súbor je iba na čítan
 bar.noedit.web = knižnica dokumentov nedovoľuje jeho úpravy v prehliadači
 bar.noedit.locks = knižnica dokumentov preň neponúka zámky
 bar.noedit.update = knižnica dokumentov neprijíma jeho uloženie
+bar.noedit.onenote = tento server zobrazuje poznámkové bloky, ale zatiaľ ich neupravuje
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Túto adresu otvára hostiteľ WOPI odoslaním formulára metódou POST, ktorý obsahuje prístupový token.

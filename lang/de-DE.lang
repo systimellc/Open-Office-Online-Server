@@ -38,6 +38,7 @@ bar.noedit.readonly = die Dokumentbibliothek meldet die Datei als schreibgeschü
 bar.noedit.web = die Dokumentbibliothek erlaubt nicht, sie im Browser zu bearbeiten
 bar.noedit.locks = die Dokumentbibliothek bietet keine Sperren dafür an
 bar.noedit.update = die Dokumentbibliothek nimmt das Speichern nicht an
+bar.noedit.onenote = dieser Server zeigt Notizbücher an, bearbeitet sie aber noch nicht
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Diese Adresse wird von einem WOPI-Host mit einem Formular-POST geöffnet, der das Zugriffstoken enthält.

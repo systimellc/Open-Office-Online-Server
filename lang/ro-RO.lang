@@ -38,6 +38,7 @@ bar.noedit.readonly = biblioteca de documente indică faptul că fișierul este 
 bar.noedit.web = biblioteca de documente nu permite editarea lui în browser
 bar.noedit.locks = biblioteca de documente nu oferă blocări pentru el
 bar.noedit.update = biblioteca de documente nu acceptă salvarea lui
+bar.noedit.onenote = acest server afișează blocnotesurile, dar încă nu le editează
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Această adresă este deschisă de o gazdă WOPI cu un POST de formular care conține tokenul de acces.

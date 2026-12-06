@@ -2935,7 +2935,11 @@ SharePoint gives no way to download a section in that form by hand, so
 `src/one/onepkg.c` was written from those two specifications, without a
 file from SharePoint to try it on; `test/one_pack.py` writes the packaging
 from a desktop section by the same specification, and the two forms of a
-section must render to the same HTML (`make check-one`). The service puts
+section must render to the same HTML (`make check-one`). A picture is read
+in each form the package may give it: its Object Data BLOB whole or cut
+into Data Element Fragments, the bare file or its FileDataStoreObject,
+named by the BLOB reference or only by the BLOB declaration, with or
+without FileDataObject_GUID. The service puts
 the pages together - a list of the sections, a heading for
 each, a line for a section that could not be read - and serves the result
 as `view.html` in the frame:
@@ -2962,7 +2966,13 @@ and per section that failed why (`GetFile failed`, `OneNote: section not
 shown: <name>: worker exit code 17: the OneNote section could not be read
 ...; the worker says: ...` with what the reader found - for the server
 packaging the reasons begin with `packaging:`, and a password-protected
-section is named as one).
+section is named as one). A section that was shown has a line too when it
+came in the server packaging or a picture of it is missing: `OneNote:
+section shown: <name>; the worker says: OneNote: read: ...` - how many data
+elements, fragments, object spaces, objects and file data objects the
+package held, how many of these had their bytes, and how many pictures
+were shown, were of a kind not shown (with their first bytes) or had no
+bytes.
 
 `e2e.py` checks the view against its mock host: the folder calls, the
 tokens of the sections, the section on another host, the policy of the
@@ -2991,7 +3001,7 @@ make -C test check-one ONE_SAMPLE=/path/to/section.one
 | `one_rev_test` | the rules the writer has to keep hold in the file as OneNote wrote it: every list has the node count its last log entry says (chunk terminators not counted), fragments carry their list's id and consecutive sequence numbers, every `ObjectInfoDependencyOverrides` carries the CRC of its group's reference counts, a revision's dependency is an earlier manifest of the same list |
 | `one_edit_test` | on the sample section (page title "Death Valley"): a longer title and a move are saved; the result passes the same rules, reopens with the edits and an otherwise identical page tree, changed no byte an earlier transaction wrote, and contains no kind of node header the source file does not; then a second revision on top of the first, and 100 more saves, through new fragments of the revision manifest lists and of the transaction log; last a title of 200 000 bytes of UTF-8 (past what a 32-bit descriptor holds - a run's text and the edit API are 64-bit): with a line feed at byte 150 001 it is refused, without it saved and read back byte for byte |
 | `one_mutate_test` | a copy with bytes changed in its structures is opened, edited and saved, a thousand times: no crash, no sanitizer report |
-| server packaging | the sample re-written by `one_pack.py --shuffle --extras --split` (data elements in random order, a hash, object metadata and a fragment to pass over, every object space a revision chain) renders to the same HTML as the sample itself; `one_mutate_test` then damages and cuts the packaged copy a thousand times |
+| server packaging | the sample re-written by `one_pack.py --shuffle --extras --split` (data elements in random order, a hash, object metadata and a fragment to pass over, every object space a revision chain) renders to the same HTML as the sample itself, and so does it with its pictures in the other forms (`--fragment --wrap --blobref-null --no-guid`); `one_mutate_test` then damages and cuts the packaged copy a thousand times |
 
 What this establishes is that the writer keeps every rule of the format
 that could be checked against real files, and that its own reader reads

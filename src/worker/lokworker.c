@@ -6923,6 +6923,97 @@ static int file_put64(const struct dsc$descriptor *path, const struct dsc64$desc
 }
 
 /*
+* Function: one_note
+*
+* Description: What the reading of a OneNote section met, as the worker's note
+*              (diag, "OneNote: read: ..."), which the service puts into its
+*              log line for the section: the form the section was in; for the
+*              server packaging how many data elements (and fragments among
+*              them), object spaces, objects and file data objects it held and
+*              how many of those had their bytes; and how many pictures were
+*              shown, were of a kind not shown (with their first bytes, which
+*              say what they are), or had no bytes. When a picture is missing
+*              from a page this line says which of those it was.
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       info       one_doc_info *  const           IN
+*
+* Side effects: Through diag: changes g_diag.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (server packaging)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void one_note(const one_doc_info *info)
+{
+    static const $DESCRIPTOR(d_read, "OneNote: read");
+    static const $DESCRIPTOR(k_store, "revision store");
+    static const $DESCRIPTOR(k_pkg, "server packaging, data elements ");
+    static const $DESCRIPTOR(k_frag, " (fragments ");
+    static const $DESCRIPTOR(k_spaces, "), object spaces ");
+    static const $DESCRIPTOR(k_objects, ", objects ");
+    static const $DESCRIPTOR(k_excl, " (data left out ");
+    static const $DESCRIPTOR(k_files, "), file data objects ");
+    static const $DESCRIPTOR(k_bytes, " (with bytes ");
+    static const $DESCRIPTOR(k_pieced, ", of these from fragments ");
+    static const $DESCRIPTOR(k_close, ")");
+    static const $DESCRIPTOR(k_pics, "; pictures ");
+    static const $DESCRIPTOR(k_shown, ": shown ");
+    static const $DESCRIPTOR(k_other, ", of a kind not shown ");
+    static const $DESCRIPTOR(k_head, " (first bytes ");
+    static const $DESCRIPTOR(k_none, ", without bytes ");
+    $DESCRIPTOR_D(t);
+    struct dsc64$descriptor d;
+    /* a note for the log: STR$ statuses are not checked (dsc.h) - a failed
+     * call only makes it shorter */
+    if (info->packaged) {
+        str$copy_dx(&t, &k_pkg);
+        dsc_append_u64(&t, info->pkg.elements);
+        str$append(&t, &k_frag);
+        dsc_append_u64(&t, info->pkg.fragments);
+        str$append(&t, &k_spaces);
+        dsc_append_u64(&t, info->pkg.spaces);
+        str$append(&t, &k_objects);
+        dsc_append_u64(&t, info->pkg.objects);
+        str$append(&t, &k_excl);
+        dsc_append_u64(&t, info->pkg.excluded);
+        str$append(&t, &k_files);
+        dsc_append_u64(&t, info->pkg.files);
+        str$append(&t, &k_bytes);
+        dsc_append_u64(&t, info->pkg.files_bytes);
+        str$append(&t, &k_pieced);
+        dsc_append_u64(&t, info->pkg.files_pieced);
+        str$append(&t, &k_close);
+    } else {
+        str$copy_dx(&t, &k_store);
+    }
+    str$append(&t, &k_pics);
+    dsc_append_u64(&t, info->pictures);
+    str$append(&t, &k_shown);
+    dsc_append_u64(&t, info->pictures_shown);
+    str$append(&t, &k_other);
+    dsc_append_u64(&t, info->pictures_other);
+    if (info->other_len) {
+        struct dsc$descriptor head;
+        dsc_view(&head, info->other_head, info->other_len);
+        str$append(&t, &k_head);
+        dsc_append_hex(&t, &head);
+        str$append(&t, &k_close);
+    }
+    str$append(&t, &k_none);
+    dsc_append_u64(&t, info->pictures_none);
+    dsc64_of(&d, &t);
+    diag(&d_read, &d);
+    str$free1_dx(&t);
+}
+
+/*
 * Function: run_onenote
 *
 * Description: The worker's work for a OneNote section (in names a .one file):
@@ -6945,14 +7036,16 @@ static int file_put64(const struct dsc$descriptor *path, const struct dsc64$desc
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if in or out
 *               are not a valid descriptor.
-*               Through diag, file_get64, file_put64: changes dsc_nul and
-*               g_diag; writes files, pipes or devices; opens or creates files.
+*               Through diag, file_get64, file_put64, one_note: changes dsc_nul
+*               and g_diag; writes files, pipes or devices; opens or creates
+*               files.
 *
 * Change history:
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       Exit codes of its own (WX_ONE_*)
+*   2026-12-06  Bruli       Claude       Notes what the reading met (one_note)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6988,6 +7081,13 @@ static int run_onenote(const struct dsc$descriptor *in, const struct dsc$descrip
     if (!one_html_pages(doc, &html) || !file_put64(out, &html.d)) {
         diag(&d_html, NULL);
         rc = WX_ONE_WRITE;
+    } else {
+        one_doc_info info;
+        one_doc_info_get(doc, &info);
+        /* a section that was read but shows less than it holds is a note
+         * for the log, which the service writes beside the section's name;
+         * and the server packaging always is, while its reader is new */
+        if (info.packaged || info.pictures_other || info.pictures_none) one_note(&info);
     }
 done:
     buf_free(&html);

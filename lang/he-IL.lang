@@ -38,6 +38,7 @@ bar.noedit.readonly = ספריית המסמכים מציינת שהקובץ מי
 bar.noedit.web = ספריית המסמכים אינה מאפשרת לערוך אותו בדפדפן
 bar.noedit.locks = ספריית המסמכים אינה מציעה נעילות עבורו
 bar.noedit.update = ספריית המסמכים אינה מקבלת את שמירתו
+bar.noedit.onenote = שרת זה מציג מחברות אך עדיין אינו עורך אותן
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = כתובת זו נפתחת על-ידי מארח WOPI באמצעות POST של טופס המכיל את אסימון הגישה.

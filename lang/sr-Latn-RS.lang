@@ -38,6 +38,7 @@ bar.noedit.readonly = biblioteka dokumenata navodi da je datoteka samo za čitan
 bar.noedit.web = biblioteka dokumenata ne dozvoljava njeno uređivanje u pregledaču
 bar.noedit.locks = biblioteka dokumenata ne nudi zaključavanja za nju
 bar.noedit.update = biblioteka dokumenata ne prihvata njeno čuvanje
+bar.noedit.onenote = ovaj server prikazuje beležnice, ali ih još ne uređuje
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Ovu adresu otvara WOPI host pomoću POST obrasca koji sadrži token za pristup.

@@ -38,6 +38,7 @@ bar.noedit.readonly = dokumentbiblioteket angiver, at filen er skrivebeskyttet
 bar.noedit.web = dokumentbiblioteket tillader ikke, at den redigeres i browseren
 bar.noedit.locks = dokumentbiblioteket tilbyder ikke låse for den
 bar.noedit.update = dokumentbiblioteket accepterer ikke, at den gemmes
+bar.noedit.onenote = denne server viser notesbøger, men redigerer dem endnu ikke
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Denne adresse åbnes af en WOPI-vært med en formular-POST, der indeholder adgangstokenet.

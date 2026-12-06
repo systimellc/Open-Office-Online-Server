@@ -38,6 +38,7 @@ bar.noedit.readonly = a dokumentumtár szerint a fájl írásvédett
 bar.noedit.web = a dokumentumtár nem engedi a böngészőben való szerkesztését
 bar.noedit.locks = a dokumentumtár nem kínál hozzá zárolást
 bar.noedit.update = a dokumentumtár nem fogadja el a mentését
+bar.noedit.onenote = ez a kiszolgáló megjeleníti a jegyzetfüzeteket, de még nem szerkeszti őket
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Ezt a címet egy WOPI-gazdagép nyitja meg egy űrlap POST-kérésével, amely tartalmazza a hozzáférési jogkivonatot.

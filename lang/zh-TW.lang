@@ -38,6 +38,7 @@ bar.noedit.readonly = 文件庫表示此檔案為唯讀
 bar.noedit.web = 文件庫不允許在瀏覽器中編輯此檔案
 bar.noedit.locks = 文件庫未提供此檔案的鎖定
 bar.noedit.update = 文件庫不接受儲存此檔案
+bar.noedit.onenote = 此伺服器可顯示筆記本，但尚無法編輯
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = 此位址由 WOPI 主機透過包含存取權杖的表單 POST 開啟。

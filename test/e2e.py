@@ -2382,12 +2382,13 @@ def onenote_view_checks(logpath):
     # and a whole one: one_pack.py's own sample, made here (no one's notebook
     # is in the repository) - two pages, the first one's paragraph replaced
     # by its second revision, a picture, the pages' spaces stored before the
-    # section's
+    # section's; the picture in the forms a reader has to put back together
+    # (fragments, a FileDataStoreObject around it, no FileDataObject_GUID)
     sys.path.insert(0, HERE)
     import one_pack
     FILES["onesrv"] = {"name": "Server Copy.one", "child": True,
-                       "content": one_pack.Packer(one_pack.Sample(), one_pack.random.Random(1), True,
-                                                  False).write(True)}
+                       "content": one_pack.Packer(one_pack.Sample(), one_pack.random.Random(1), True, False,
+                                                  ["fragment", "wrap", "no-guid"]).write(True)}
     FOLDERS["nbsrv"] = {"name": "Kept By SharePoint", "children": [("Server Copy.one", "onesrv")]}
 
     st, h, html = open_one(folder_src("nb"))
@@ -2439,9 +2440,20 @@ def onenote_view_checks(logpath):
           b"Text of the first revision." not in body and b"Plain text on the second page." in body,
           "... each page as its current revision has it (a later revision's object replaces the earlier)")
     check(b"data:image/png;base64," in body, "... with its picture, from the package's Object Data BLOB")
+    with open(logpath, errors="replace") as f:
+        log = f.read()
+    line = [l for l in log.splitlines() if "OneNote: section shown: Server Copy.one; the worker says: OneNote: read: "
+            "server packaging" in l]
+    check(len(line) == 1 and "file data objects 1 (with bytes 1, of these from fragments 1)" in line[0] and
+          "pictures 1: shown 1, of a kind not shown 0, without bytes 0" in line[0],
+          "... and the log says what the reader met: the picture put together from fragments, and shown %s" % line[:1])
     st, h, html = open_one(wopisrc("onebad"), q="")
-    check(st == 200 and b"notebooks are shown, not yet edited, by this server" in html,
+    check(st == 200 and b"Read-only: this server shows notebooks but does not edit them yet" in html,
           "a section opened with the edit action is shown read-only, and the bar says so")
+    st, h, html = req("POST", "/oo/onenote?WOPISrc=" + urllib.parse.quote(wopisrc("onebad"), safe=""), form,
+                      dict(hdr, **{"Accept-Language": "de-CH, de;q=0.9, en;q=0.5"}), port=SWITCH_PORT)
+    check(st == 200 and "Schreibgeschützt: dieser Server zeigt Notizbücher an, bearbeitet sie aber noch nicht"
+          .encode() in html, "... in the browser's language, the reason as well as the word before it")
     st, h, html = open_one(wopisrc("hello"))
     check(st == 415, "a file that is no section is not taken by the OneNote action (%s)" % st)
     st, h, html = req("POST", "/oo/view?WOPISrc=" + urllib.parse.quote(folder_src("nb"), safe=""), form, hdr)

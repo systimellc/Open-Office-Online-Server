@@ -38,6 +38,7 @@ bar.noedit.readonly = ไลบรารีเอกสารระบุว่�
 bar.noedit.web = ไลบรารีเอกสารไม่อนุญาตให้แก้ไขไฟล์นี้ในเบราว์เซอร์
 bar.noedit.locks = ไลบรารีเอกสารไม่มีการล็อกสำหรับไฟล์นี้
 bar.noedit.update = ไลบรารีเอกสารไม่ยอมรับการบันทึกไฟล์นี้
+bar.noedit.onenote = เซิร์ฟเวอร์นี้แสดงสมุดบันทึกได้ แต่ยังแก้ไขไม่ได้
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = ที่อยู่นี้เปิดโดยโฮสต์ WOPI ด้วย POST ของฟอร์มที่มีโทเค็นการเข้าถึง

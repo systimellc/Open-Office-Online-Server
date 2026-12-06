@@ -38,6 +38,7 @@ bar.noedit.readonly = biblioteka dokumentów zgłasza, że plik jest tylko do od
 bar.noedit.web = biblioteka dokumentów nie pozwala na edytowanie go w przeglądarce
 bar.noedit.locks = biblioteka dokumentów nie oferuje dla niego blokad
 bar.noedit.update = biblioteka dokumentów nie przyjmuje jego zapisywania
+bar.noedit.onenote = ten serwer wyświetla notesy, ale jeszcze ich nie edytuje
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Ten adres otwiera host WOPI za pomocą żądania POST formularza zawierającego token dostępu.

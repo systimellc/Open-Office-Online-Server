@@ -38,6 +38,7 @@ bar.noedit.readonly = dokumentų biblioteka nurodo, kad failas skirtas tik skait
 bar.noedit.web = dokumentų biblioteka neleidžia jo redaguoti naršyklėje
 bar.noedit.locks = dokumentų biblioteka nesiūlo jam užrakinimo
 bar.noedit.update = dokumentų biblioteka nepriima jo įrašymo
+bar.noedit.onenote = šis serveris rodo bloknotus, bet jų dar neredaguoja
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Šį adresą atidaro WOPI pagrindinis kompiuteris formos POST užklausa, kurioje yra prieigos atpažinimo ženklas.

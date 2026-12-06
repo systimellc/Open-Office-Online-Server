@@ -38,6 +38,7 @@ bar.noedit.readonly = knjižnica dokumentov navaja, da je datoteka samo za branj
 bar.noedit.web = knjižnica dokumentov ne dovoli urejanja v brskalniku
 bar.noedit.locks = knjižnica dokumentov zanjo ne ponuja zaklepanja
 bar.noedit.update = knjižnica dokumentov ne sprejme njenega shranjevanja
+bar.noedit.onenote = ta strežnik prikazuje beležnice, vendar jih še ne ureja
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Ta naslov odpre gostitelj WOPI z obrazcem POST, ki vsebuje žeton za dostop.

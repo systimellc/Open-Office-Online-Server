@@ -38,6 +38,7 @@ bar.noedit.readonly = la biblioteca de documents indica que el fitxer és només
 bar.noedit.web = la biblioteca de documents no permet editar-lo al navegador
 bar.noedit.locks = la biblioteca de documents no ofereix bloquejos per a aquest fitxer
 bar.noedit.update = la biblioteca de documents no accepta que es desi
+bar.noedit.onenote = aquest servidor mostra les llibretes, però encara no les edita
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Aquesta adreça l'obre un amfitrió WOPI amb un POST de formulari que conté el testimoni d'accés.

@@ -38,6 +38,7 @@ bar.noedit.readonly = dokumentu-liburutegiaren arabera, fitxategia irakurtzeko s
 bar.noedit.web = dokumentu-liburutegiak ez du uzten arakatzailean editatzen
 bar.noedit.locks = dokumentu-liburutegiak ez du blokeorik eskaintzen harentzat
 bar.noedit.update = dokumentu-liburutegiak ez du onartzen gordetzea
+bar.noedit.onenote = zerbitzari honek koadernoak erakusten ditu, baina oraindik ez ditu editatzen
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Helbide hau WOPI ostalari batek irekitzen du, sarbide-tokena duen inprimaki-POST baten bidez.

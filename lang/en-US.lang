@@ -38,6 +38,7 @@ bar.noedit.readonly = the document library says the file is read-only
 bar.noedit.web = the document library does not allow editing it in the browser
 bar.noedit.locks = the document library does not offer locks for it
 bar.noedit.update = the document library does not accept saving it
+bar.noedit.onenote = this server shows notebooks but does not edit them yet
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = This address is opened by a WOPI host with a form POST that carries the access token.

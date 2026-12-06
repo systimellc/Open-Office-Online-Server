@@ -73,9 +73,26 @@ typedef struct {
     const one_xguid *refs;   /* the objects it references, in the order of
                               * its OIDs stream; null entries left out        */
     size_t           nrefs;
-    one_fcr          blob;   /* a file data object (JCID.IsFileData): the
-                              * file's bytes in the image; cb 0 otherwise    */
+    struct dsc64$descriptor blob; /* a file data object (JCID.IsFileData):
+                              * a view of the file's bytes - in the image,
+                              * or, where the package carries them in
+                              * fragments, in a block of the zone put
+                              * together from them, which lives as long as
+                              * the zone; empty when there are none          */
 } one_pkg_object;
+
+/* What a read met, for the log: a package that reads but shows less than it
+ * holds (a picture without its bytes) says here where the bytes went. */
+typedef struct {
+    unsigned long elements;      /* data elements in the package             */
+    unsigned long fragments;     /*   of which Data Element Fragments         */
+    unsigned long spaces;        /* object spaces handed on                  */
+    unsigned long objects;       /* objects handed on                        */
+    unsigned long excluded;      /* object data the package leaves out       */
+    unsigned long files;         /* file data objects (pictures, files)      */
+    unsigned long files_bytes;   /*   with their bytes found                 */
+    unsigned long files_pieced;  /*   of these, put together from fragments  */
+} one_pkg_stats;
 
 /* What the reader calls. space: an object space begins, named by its
  * identity; the objects that follow, up to the next call of space, are its
@@ -95,7 +112,7 @@ typedef struct {
 int one_pkg_is(const struct dsc64$descriptor *file);
 
 /* Read a packaged section, handing its object spaces and their objects to
- * sink. The root object space comes first, then the spaces it references,
+ * sink, and counting in *stats (may be NULL) what it met. The root object space comes first, then the spaces it references,
  * in the order the objects of the spaces already read reference them (for a
  * section: its pages in the section's order), then any space no object
  * references. Scratch tables come from zone and are given back before the
@@ -103,6 +120,6 @@ int one_pkg_is(const struct dsc64$descriptor *file);
  * into it. Returns 1, or 0 with a short reason in *why (see ONE_WHY; why may
  * be NULL). */
 int one_pkg_read(unsigned int zone, const struct dsc64$descriptor *file, const one_pkg_sink *sink,
-                 void *user, const struct dsc$descriptor **why);
+                 void *user, one_pkg_stats *stats, const struct dsc$descriptor **why);
 
 #endif /* WOPI_ONEPKG_H */

@@ -71,8 +71,10 @@ typedef struct { uint8_t guid[16]; uint32_t n; } eguid;
 typedef struct { uint32_t index; uint8_t guid[16]; } gident;
 /* a file data object's bytes, by its GUID. In a desktop file blob is a
  * FileDataStoreObject, whose file follows a 36-byte header; in the server
- * packaging it is an Object Data BLOB, which is the file itself (raw). */
-typedef struct { uint8_t guid[16]; one_fcr blob; unsigned char raw; } filedata;
+ * packaging the bytes are an Object Data BLOB, held as a view (bytes): of
+ * the image, or of a block of the zone put together from fragments
+ * (onepkg.h) - raw is set and blob is not used. */
+typedef struct { uint8_t guid[16]; one_fcr blob; unsigned char raw; struct dsc64$descriptor bytes; } filedata;
 
 /* a build-time object: everything phase one learns about one object */
 typedef struct {
@@ -166,6 +168,7 @@ typedef struct {
                                * of the current object space that counts (its last) */
     int depth;
     int oom;          /* sticky: a zalloc failed, the parse is abandoned */
+    one_doc_info info;   /* what the reading met (one_doc_info_get)      */
 } builder;
 
 struct one_doc {
@@ -179,6 +182,7 @@ struct one_doc {
     size_t         nspace;
     bmeta         *metas;    /* every page metadata object (cached titles)      */
     size_t         nmeta;
+    one_doc_info   info;     /* what the reading met                            */
 };
 
 /* ---- small readers (explicit byte loops, like the rest of the tree) ------ */
@@ -427,18 +431,38 @@ static int filedata_bytes(const onestore *s, const filedata *fd, struct dsc64$de
     static const $DESCRIPTOR(k_png, "image/png");
     static const $DESCRIPTOR(k_jpeg, "image/jpeg");
     static const $DESCRIPTOR(k_bytes, "application/octet-stream");
-    size_t off = (size_t) fd->blob.stp, head = fd->raw ? 0u : 36u;
+    /* FileDataStoreObject.guidHeader, {BDE316E7-2665-4511-A4C4-8D4D0B7A9EAC}
+     * ([MS-ONESTORE] 2.6.13), as its bytes are stored */
+    static const uint8_t fdso[16] = { 0xE7,0x16,0xE3,0xBD, 0x65,0x26, 0x11,0x45, 0xA4,0xC4,
+                                      0x8D,0x4D,0x0B,0x7A,0x9E,0xAC };
     uint64_t cb;
     const uint8_t *p;
-    /* compared as "what is left", so neither sum can wrap: cbLength is a
-     * 64-bit number from the file, and "off + 36 + cb" would let a huge one
-     * come out small */
-    if (off > one_len(s) || one_len(s) - off < head) return 0;
-    cb = fd->raw ? fd->blob.cb : rd64(one_bytes(s) + off + 16);
-    if (cb > one_len(s) - off - head) return 0;
-    /* the picture as a part of the image's descriptor: a view, no copy */
-    dsc64_part(out, &s->file, off + head, cb);
-    p = one_bytes(s) + off + head;
+    /* made here, whatever the way: the caller's descriptor is an output */
+    dsc64_init(out);
+    if (fd->raw) {
+        /* the server packaging's BLOB "transmits the data of the file data
+         * object" ([MS-ONESTORE] 2.7.6): the file itself - unless a writer
+         * sent the whole FileDataStoreObject, which its header GUID then
+         * begins; its FileData is taken, as from a desktop file. Without
+         * this a picture sent that way would be "bytes of no kind shown"
+         * and left out of the page. */
+        const uint8_t *b = (const uint8_t *) fd->bytes.dsc64$pq_pointer;
+        uint64_t n = b ? fd->bytes.dsc64$q_length : 0;
+        if (n >= 36 && mem_eq(b, fdso, 16) && rd64(b + 16) <= n - 36) dsc64_part(out, &fd->bytes, 36, rd64(b + 16));
+        else dsc64_part(out, &fd->bytes, 0, n);
+    } else {
+        size_t off = (size_t) fd->blob.stp;
+        /* compared as "what is left", so neither sum can wrap: cbLength is
+         * a 64-bit number from the file, and "off + 36 + cb" would let a
+         * huge one come out small */
+        if (off > one_len(s) || one_len(s) - off < 36) return 0;
+        cb = rd64(one_bytes(s) + off + 16);
+        if (cb > one_len(s) - off - 36) return 0;
+        /* the picture as a part of the image's descriptor: a view, no copy */
+        dsc64_part(out, &s->file, off + 36, cb);
+    }
+    p = (const uint8_t *) out->dsc64$pq_pointer;
+    cb = p ? out->dsc64$q_length : 0;
     *mime = (cb >= 4 && p[0] == 0x89 && p[1] == 'P') ? &k_png
           : (cb >= 3 && p[0] == 0xFF && p[1] == 0xD8) ? &k_jpeg : &k_bytes;
     return 1;
@@ -1197,6 +1221,7 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
             mem_move(b->fd[b->nfd].guid, d + node->fnd_off + used, 16);
             b->fd[b->nfd].blob = blob;
             b->fd[b->nfd].raw = 0;
+            dsc64_init(&b->fd[b->nfd].bytes);
             b->nfd++;
         }
         break;
@@ -1340,6 +1365,7 @@ static int pkg_space(void *user, const one_xguid *osid)
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-06  Bruli       Claude       Bytes as a view; a picture without its GUID
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1371,10 +1397,25 @@ static int pkg_object(void *user, const one_pkg_object *po)
         }
         o->nkids = po->nrefs;
     }
-    if (po->blob.cb && o->has_img && b->nfd < b->capfd) {
+    if (po->blob.dsc64$q_length && b->nfd < b->capfd) {
+        if (!o->has_img) {
+            /* no FileDataObject_GUID to file the bytes under (the property
+             * is left out for an invalid file data object, [MS-ONESTORE]
+             * 2.7.6 - but the bytes are there): the object's own identity
+             * is used, its number mixed into the last four bytes - a key of
+             * this document's, which no <ifndf> reference can name */
+            mem_move(o->img, key.guid, 16);
+            o->img[12] ^= (uint8_t) key.n;
+            o->img[13] ^= (uint8_t) (key.n >> 8);
+            o->img[14] ^= (uint8_t) (key.n >> 16);
+            o->img[15] ^= (uint8_t) (key.n >> 24);
+            o->has_img = 1;
+        }
         mem_move(b->fd[b->nfd].guid, o->img, 16);
-        b->fd[b->nfd].blob = po->blob;
+        b->fd[b->nfd].blob.stp = 0;
+        b->fd[b->nfd].blob.cb = 0;
         b->fd[b->nfd].raw = 1;
+        dsc64_part(&b->fd[b->nfd].bytes, &po->blob, 0, po->blob.dsc64$q_length);
         b->nfd++;
     }
     return !b->oom;
@@ -1525,6 +1566,7 @@ static void append_child(one_node *parent, one_node *child)
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-06  Bruli       Claude       Pictures counted (one_doc_info)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1543,7 +1585,10 @@ static one_node *build_node(builder *b, const eguid *key, unsigned char *seen, i
     if (n->kind == ONE_IMAGE) {
         /* an image node references the picture twice (full + optimised copy);
          * take the first file-data child and attach its bytes, do not recurse */
+        static const $DESCRIPTOR(k_other, "application/octet-stream");
         size_t k;
+        int had = 0;
+        b->info.pictures++;
         for (k = 0; k < o->nkids; k++) {
             size_t ci = obj_index(b, &o->kids[k]);
             if (ci != (size_t) -1 && b->objs[ci].has_img) {
@@ -1551,14 +1596,27 @@ static one_node *build_node(builder *b, const eguid *key, unsigned char *seen, i
                 if (fd) {
                     const struct dsc$descriptor *mime = (const struct dsc$descriptor *) 0;
                     struct dsc64$descriptor bytes;
-                    if (filedata_bytes(b->s, fd, &bytes, &mime)) {
+                    if (filedata_bytes(b->s, fd, &bytes, &mime) && bytes.dsc64$q_length) {
                         dsc64_part(&n->image, &bytes, 0, bytes.dsc64$q_length);
                         n->image_mime = mime;
+                        had = 1;
+                        if (str$compare_eql(mime, &k_other) != 0) b->info.pictures_shown++;
+                        else {
+                            /* the first bytes of the first one, for the log:
+                             * what kind of file it is, or what wraps it */
+                            b->info.pictures_other++;
+                            if (!b->info.other_len) {
+                                uint64_t m = bytes.dsc64$q_length < 8 ? bytes.dsc64$q_length : 8;
+                                mem_move(b->info.other_head, bytes.dsc64$pq_pointer, (size_t) m);
+                                b->info.other_len = (unsigned) m;
+                            }
+                        }
                     }
                 }
                 break;
             }
         }
+        if (!had) b->info.pictures_none++;
         return n;
     }
     /* carry an ink stream up to the ink node if a descendant holds one is left
@@ -1634,7 +1692,8 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
 
     if (packaged) {
         static const one_pkg_sink sink = { pkg_space, pkg_object };
-        int read = one_pkg_read(zone, file, &sink, &b, why);
+        int read = one_pkg_read(zone, file, &sink, &b, &b.info.pkg, why);
+        b.info.packaged = 1;
         b.space = 0;
         if (b.oom) { ONE_WHY(why, "out of memory"); return (one_doc *) 0; }
         if (!read) return (one_doc *) 0;
@@ -1697,6 +1756,7 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
         }
     }
     if (b.oom) { ONE_WHY(why, "out of memory"); return (one_doc *) 0; }
+    mem_move(&doc->info, &b.info, sizeof b.info);
 
     /* the build tables were scratch; the tree and its text/picture spans do not
      * point into them, so give them back to the zone now */
@@ -1784,6 +1844,34 @@ const struct dsc$descriptor *one_doc_section_name(const one_doc *doc)
 {
     (void) doc;
     return (const struct dsc$descriptor *) 0;
+}
+
+/*
+* Function: one_doc_info_get
+*
+* Description: What the reading of doc met (onemodel.h, one_doc_info): copied
+*              to out; all zero for no document.
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       doc        one_doc *       const           IN
+*       out        one_doc_info *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-06  Bruli       Claude       New (server packaging)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+void one_doc_info_get(const one_doc *doc, one_doc_info *out)
+{
+    if (doc) mem_move(out, &doc->info, sizeof *out);
+    else mem_fill(out, 0, sizeof *out);
 }
 
 /* ---- pass three: editing ------------------------------------------------ */

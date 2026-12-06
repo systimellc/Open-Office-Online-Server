@@ -38,6 +38,7 @@ bar.noedit.readonly = 文档库表明此文件为只读
 bar.noedit.web = 文档库不允许在浏览器中编辑此文件
 bar.noedit.locks = 文档库不为此文件提供锁定
 bar.noedit.update = 文档库不接受保存此文件
+bar.noedit.onenote = 此服务器可显示笔记本，但尚不能编辑
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = 此地址由 WOPI 主机通过包含访问令牌的表单 POST 打开。

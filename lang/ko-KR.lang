@@ -38,6 +38,7 @@ bar.noedit.readonly = 문서 라이브러리에 따르면 이 파일은 읽기 �
 bar.noedit.web = 문서 라이브러리에서 브라우저 편집을 허용하지 않습니다
 bar.noedit.locks = 문서 라이브러리에서 이 파일에 대한 잠금을 제공하지 않습니다
 bar.noedit.update = 문서 라이브러리에서 저장을 허용하지 않습니다
+bar.noedit.onenote = 이 서버는 전자 필기장을 표시하지만 아직 편집하지는 않습니다
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = 이 주소는 액세스 토큰이 포함된 양식 POST를 사용하여 WOPI 호스트가 엽니다.

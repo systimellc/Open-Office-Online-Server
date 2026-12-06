@@ -38,6 +38,7 @@ bar.noedit.readonly = la biblioteca de documentos indica que el archivo es de so
 bar.noedit.web = la biblioteca de documentos no permite editarlo en el explorador
 bar.noedit.locks = la biblioteca de documentos no ofrece bloqueos para él
 bar.noedit.update = la biblioteca de documentos no acepta que se guarde
+bar.noedit.onenote = este servidor muestra los blocs de notas, pero aún no los edita
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Esta dirección la abre un host WOPI con un formulario POST que contiene el token de acceso.

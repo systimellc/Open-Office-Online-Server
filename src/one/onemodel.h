@@ -54,6 +54,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "onestore.h"
+#include "onepkg.h"   /* one_pkg_stats, in one_doc_info */
 #include "dsc.h"
 
 /* The kinds of node in a page tree ([MS-ONE] 2.2). The set is deliberately
@@ -174,6 +175,22 @@ one_node *one_doc_page(const one_doc *, size_t i);
 /* The section's display name, if the file carries one, else NULL (callers fall
  * back to the file name). */
 const struct dsc$descriptor *one_doc_section_name(const one_doc *);
+
+/* What the reading met, for a log line - above all where a picture went that
+ * the page does not show. A section that opens but shows less than it holds
+ * says nothing by itself; these numbers are what tells "the reader did not
+ * find the bytes" from "the bytes are of a kind not shown". */
+typedef struct {
+    int           packaged;        /* read from the server packaging         */
+    one_pkg_stats pkg;             /* what onepkg met (packaged only)        */
+    unsigned long pictures;        /* picture objects on the pages           */
+    unsigned long pictures_shown;  /*   with bytes of a kind shown (PNG, JPEG) */
+    unsigned long pictures_other;  /*   with bytes of another kind           */
+    unsigned long pictures_none;   /*   with no bytes found                  */
+    uint8_t       other_head[8];   /* the first bytes of the first "other"   */
+    unsigned      other_len;       /*   (how many of them there are)         */
+} one_doc_info;
+void one_doc_info_get(const one_doc *doc, one_doc_info *out);
 
 /* --- pass three: editing -------------------------------------------------- *
  * The model is edited in place (its nodes live in the document's zone), then

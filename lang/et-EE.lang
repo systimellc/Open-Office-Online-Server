@@ -38,6 +38,7 @@ bar.noedit.readonly = dokumenditeegi andmetel on fail kirjutuskaitstud
 bar.noedit.web = dokumenditeek ei luba seda brauseris redigeerida
 bar.noedit.locks = dokumenditeek ei paku sellele lukke
 bar.noedit.update = dokumenditeek ei võta selle salvestamist vastu
+bar.noedit.onenote = see server kuvab märkmikke, kuid ei redigeeri neid veel
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Selle aadressi avab WOPI host vormi POST-päringuga, mis sisaldab juurdepääsuluba.

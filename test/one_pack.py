@@ -6,8 +6,8 @@
 # re-written in the server packaging that SharePoint keeps
 # ([MS-ONESTORE] 2.7 and 2.8 over [MS-FSSHTTPB] 2.2.1). A test tool.
 #
-#   python3 -I one_pack.py [--shuffle] [--extras] [--split] in.one out.one
-#   python3 -I one_pack.py --sample [--shuffle] [--extras] out.one
+#   python3 -I one_pack.py [--shuffle] [--extras] [--split] [form ...] in.one out.one
+#   python3 -I one_pack.py --sample [the same options] out.one
 #
 # Why it exists. src/one/onepkg.c reads the packaging, and SharePoint gives no
 # way to download a section in it by hand. This tool makes such a file from a
@@ -41,6 +41,16 @@
 # --split    gives each revision of the chain one object group per group of
 #            the desktop file and, where a space has one revision, splits it
 #            into a base and a revision on it, so a chain is always read
+# The forms a picture may take, each for a reader that must take any of them
+# (the specification allows the first two; the other two are what a writer
+# could do that the reader must still survive and show):
+# --fragment cuts every Object Data BLOB data element into Data Element
+#            Fragments of 64 KiB ([MS-FSSHTTPB] 2.2.1.12.7)
+# --wrap     sends a picture's FileDataStoreObject ([MS-ONESTORE] 2.6.13)
+#            as its BLOB, not the bare file
+# --blobref-null  names the BLOB in the BLOB declaration only, the
+#            reference's BLOB identity left null
+# --no-guid  leaves FileDataObject_GUID out of a picture's property set
 # --sample   writes a small section of its own instead, which needs no
 #            desktop file: two pages - the first with a title, a paragraph
 #            that its second revision replaces, and a picture; the second
@@ -279,8 +289,9 @@ def end(typ, wide=False):
     return ((typ << 2) | 3).to_bytes(2, "little")
 
 class Packer:
-    def __init__(self, sec, rnd, extras, split):
+    def __init__(self, sec, rnd, extras, split, forms=()):
         self.sec, self.rnd, self.extras, self.split = sec, rnd, extras, split
+        self.forms = set(forms)
         self.k = 0
         self.elements = []          # bytes of each data element
         self.cells = []             # (cell, cell manifest id)
@@ -306,7 +317,21 @@ class Packer:
         return eid
 
     def blob(self, data):
-        return self.element(0x0A, start(0x02, data))
+        if "wrap" in self.forms:
+            pad = (8 - len(data) % 8) % 8
+            data = (gbytes("BDE316E7-2665-4511-A4C4-8D4D0B7A9EAC") + struct.pack("<QIQ", len(data), 0, 0) +
+                    data + bytes(pad) + gbytes("71FBA722-0F79-4A0B-BB13-899256426B24"))
+        if "fragment" not in self.forms:
+            return self.element(0x0A, start(0x02, data))
+        # the whole BLOB data element, serialized, then cut into pieces, each
+        # a fragment data element naming it, its size and the piece's place
+        eid = self.newid()
+        whole = start(0x01, xg(eid) + self.serial() + cu64(0x0A), compound=True) + start(0x02, data) + end(0x01)
+        for off in range(0, len(whole), 65536):
+            piece = whole[off:off + 65536]
+            self.element(0x06, start(0x6A, xg(eid) + cu64(len(whole)) + cu64(off) + cu64(len(piece)) + piece,
+                                     wide=True))
+        return eid
 
     def group(self, objs, osid):
         decls, datas = b"", b""
@@ -318,9 +343,13 @@ class Packer:
                 name, ext = filedata
                 g = parse_ifndf(name)
                 e16 = ext.encode("utf-16-le")
-                pset = (struct.pack("<I", 0x80000000) + struct.pack("<H", 2) +
-                        struct.pack("<II", PRID_FDO_GUID, PRID_FDO_EXT) +
-                        struct.pack("<I", 16) + (g or ZERO) + struct.pack("<I", len(e16)) + e16)
+                if "no-guid" in self.forms:
+                    pset = (struct.pack("<I", 0x80000000) + struct.pack("<H", 1) + struct.pack("<I", PRID_FDO_EXT) +
+                            struct.pack("<I", len(e16)) + e16)
+                else:
+                    pset = (struct.pack("<I", 0x80000000) + struct.pack("<H", 2) +
+                            struct.pack("<II", PRID_FDO_GUID, PRID_FDO_EXT) +
+                            struct.pack("<I", 16) + (g or ZERO) + struct.pack("<I", len(e16)) + e16)
                 refs, osids, ctxids = [], [], []
             jb = struct.pack("<I", jcid)
             decls += start(0x18, xg(oid) + cu64(4) + cu64(4) + cu64(0) + cu64(0))
@@ -334,7 +363,7 @@ class Packer:
                 off, ln = self.sec.files[g]
                 bid = self.blob(bytes(d[off:off + ln]))
                 decls += start(0x05, xg(oid) + xg(bid) + cu64(2) + cu64(0) + cu64(0))
-                datas += start(0x1C, cu64(0) + cu64(0) + xg(bid))
+                datas += start(0x1C, cu64(0) + cu64(0) + xg(None if "blobref-null" in self.forms else bid))
         body = b""
         if self.extras:
             body += start(0x06, cu64(1) + cu64(20) + bytes(20))
@@ -508,10 +537,12 @@ def main(argv):
     flags = [a for a in argv if a.startswith("--")]
     args = [a for a in argv if not a.startswith("--")]
     sample = "--sample" in flags
+    forms = ("--fragment", "--wrap", "--blobref-null", "--no-guid")
     if len(args) != (1 if sample else 2) or \
-       any(f not in ("--shuffle", "--extras", "--split", "--sample") for f in flags):
-        sys.stderr.write("usage: one_pack.py [--shuffle] [--extras] [--split] in.one out.one\n"
-                         "       one_pack.py --sample [--shuffle] [--extras] out.one\n")
+       any(f not in ("--shuffle", "--extras", "--split", "--sample") + forms for f in flags):
+        sys.stderr.write("usage: one_pack.py [--shuffle] [--extras] [--split] [--fragment] [--wrap]\n"
+                         "                   [--blobref-null] [--no-guid] in.one out.one\n"
+                         "       one_pack.py --sample [the same options] out.one\n")
         return 2
     if sample:
         sec = Sample()
@@ -522,7 +553,8 @@ def main(argv):
             sys.stderr.write("one_pack: not a .one section\n")
             return 1
         sec = Section(d)
-    p = Packer(sec, random.Random(1), "--extras" in flags, "--split" in flags)
+    p = Packer(sec, random.Random(1), "--extras" in flags, "--split" in flags,
+               [f[2:] for f in flags if f in forms])
     out = p.write("--shuffle" in flags)
     with open(args[-1], "wb") as f:
         f.write(out)
