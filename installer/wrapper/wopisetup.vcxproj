@@ -9,7 +9,10 @@
   (wopisetup.c's header says so), so this project deliberately does NOT
   import common.props - that sheet enforces the no-C-library rule, the
   Console subsystem and the -fno-builtin build the service needs, none of
-  which apply here. The settings below are therefore spelled out in full,
+  which apply here. Clearing memory is the exception: the wizard zeroes its
+  structures with vmsrt's LIB$MOVC5_64, as the service does, so vmsrt's
+  movc.c is compiled into it - with -fno-builtin for that one file, or the
+  compiler would turn its fill loop back into the memset it replaces. The settings below are therefore spelled out in full,
   and kept close to common.props where it makes sense (static CRT so the
   wrapper is self-contained on a clean server; the solution's bin/obj
   layout; ClangCL, the toolset the rest of the solution uses).
@@ -88,8 +91,9 @@
       <BufferSecurityCheck>true</BufferSecurityCheck>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <AdditionalOptions>-Wno-unused-parameter %(AdditionalOptions)</AdditionalOptions>
-      <!-- version.h: /? names the version of the build -->
-      <AdditionalIncludeDirectories>$(SolutionDir)src\common;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <!-- version.h: /? names the version of the build; vmsrt's headers:
+           LIB$MOVC5_64 and the 64-bit descriptor (zero_out) -->
+      <AdditionalIncludeDirectories>$(SolutionDir)src\common;$(SolutionDir)vmsrt\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <ResourceCompile>
       <!-- wopisetup.rc includes version.h: the wizard carries the version
@@ -121,6 +125,12 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="wopisetup.c" />
+    <!-- LIB$MOVC5_64 (and LIB$MOVC3/MOVC5 with it): the wizard clears its
+         structures through it. -fno-builtin as in common.props: without it
+         clang compiles movc.c's fill loop into a call of memset. -->
+    <ClCompile Include="..\..\vmsrt\src\movc.c">
+      <AdditionalOptions>/clang:-fno-builtin %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="wopisetup.rc" />

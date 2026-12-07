@@ -19,7 +19,7 @@
 # cmake -DNM=<llvm-nm or nm> -DLIB=<static library> -P check_syms.cmake
 #
 # Fails if the library refers to a C library memory or string function:
-# every copy in VMSRT goes through LIB$MOVC5, every allocation through a
+# every copy in VMSRT goes through LIB$MOVC5 or LIB$MOVC5_64, every allocation through a
 # zone. A name counts when it ends a line of "nm -u" output and is preceded
 # by a blank or an underscore, which also covers 32-bit COFF names
 # (_memcpy) and DLL imports (__imp_memcpy).

@@ -217,8 +217,118 @@ static void test_movc(void)
     }
 }
 
-/* the internal helpers split lengths beyond a word into MOVC5 pieces; the
- * order of the pieces matters as much as the order of the bytes */
+/* a class S 64-bit descriptor of n bytes at p */
+static struct dsc64$descriptor *d64(struct dsc64$descriptor *d, const void *p, uint64_t n)
+{
+    d->dsc64$w_mbo = 1;
+    d->dsc64$b_dtype = DSC$K_DTYPE_T;
+    d->dsc64$b_class = DSC$K_CLASS_S;
+    d->dsc64$l_mbmo = -1;
+    d->dsc64$q_length = n;
+    d->dsc64$pq_pointer = (char *) p;
+    return d;
+}
+
+/* LIB$MOVC5_64: MOVC5 for data of any length, source and destination as
+ * 64-bit descriptors. The expected result is computed with the test's own
+ * byte loops as the VAX defines MOVC5: the whole source is read first
+ * (into tmp), then the destination is written, the copied part first and
+ * the fill behind it. */
+static void test_movc5_64(void)
+{
+    unsigned char a[64], c[64];
+    struct dsc64$descriptor s, d;
+    char fill = '*';
+
+    printf("== LIB$MOVC5_64\n");
+    pattern(a, sizeof a, 3);
+    CHECK(lib$movc5_64(d64(&s, "ABCDE", 5), &fill, d64(&d, a, 12)) == SS$_NORMAL && same(a, "ABCDE*******", 12),
+          "MOVC5_64 copies, then fills the rest");
+    pattern(c, sizeof c, 3);
+    CHECK(same(a + 12, c + 12, 52), "MOVC5_64 writes exactly the destination descriptor's length");
+    lib$movc5_64(d64(&s, "0123456789", 10), &fill, d64(&d, a, 4));
+    CHECK(same(a, "0123E*******", 12), "MOVC5_64 longer source is cut, nothing filled");
+    fill = 0;
+    CHECK(lib$movc5_64(d64(&s, NULL, 0), &fill, d64(&d, a, 8)) == SS$_NORMAL && all_bytes(a, 0, 8) && a[8] == '*',
+          "MOVC5_64 source of length 0, fill 0: zeroes exactly the destination (its address may be NULL)");
+
+    /* arguments and descriptors */
+    fill = '*';
+    CHECK(lib$movc5_64(d64(&s, "xyz", 3), &fill, d64(&d, NULL, 0)) == SS$_NORMAL, "MOVC5_64 destination length 0");
+    d64(&s, "xyz", 3);
+    d64(&d, a, 3);
+    CHECK(lib$movc5_64(&s, NULL, &d) == LIB$_WRONUMARG && lib$movc5_64(NULL, &fill, &d) == LIB$_WRONUMARG &&
+          lib$movc5_64(&s, &fill, NULL) == LIB$_WRONUMARG, "MOVC5_64 missing argument -> LIB$_WRONUMARG");
+    pattern(a, sizeof a, 5);
+    pattern(c, sizeof c, 5);
+    d.dsc64$w_mbo = 3;
+    CHECK(lib$movc5_64(&s, &fill, &d) == LIB$_INVSTRDES && same(a, c, sizeof a),
+          "MOVC5_64 destination without the 64-bit marks -> LIB$_INVSTRDES, nothing written");
+    d64(&d, a, 3);
+    s.dsc64$l_mbmo = 0;
+    CHECK(lib$movc5_64(&s, &fill, &d) == LIB$_INVSTRDES, "MOVC5_64 source without the 64-bit marks -> LIB$_INVSTRDES");
+    d64(&s, "xyz", 3);
+    d.dsc64$b_class = DSC$K_CLASS_D;
+    CHECK(lib$movc5_64(&s, &fill, &d) == LIB$_INVSTRDES && same(a, c, sizeof a),
+          "MOVC5_64 class D (no 64-bit dynamic strings) -> LIB$_INVSTRDES");
+    d.dsc64$b_class = DSC$K_CLASS_Z;
+    CHECK(lib$movc5_64(&s, &fill, &d) == SS$_NORMAL && same(a, "xyz", 3), "MOVC5_64 class Z is read");
+    pattern(a, sizeof a, 5);
+    CHECK(lib$movc5_64(d64(&s, NULL, 3), &fill, d64(&d, a, 3)) == SS$_ACCVIO, "MOVC5_64 NULL source with length -> SS$_ACCVIO");
+    CHECK(lib$movc5_64(d64(&s, "xyz", 3), &fill, d64(&d, NULL, 3)) == SS$_ACCVIO, "MOVC5_64 NULL destination -> SS$_ACCVIO");
+
+    /* ranges past the end of the address space are refused before
+     * anything is written (the addresses near the top are never touched:
+     * the routine compares them, it does not use them) */
+    CHECK(lib$movc5_64(d64(&s, "xyz", 3), &fill, d64(&d, a, UINT64_MAX)) == SS$_ACCVIO && same(a, c, sizeof a),
+          "MOVC5_64 destination length beyond the address space -> SS$_ACCVIO, nothing written");
+    CHECK(lib$movc5_64(d64(&s, "xyz", 3), &fill, d64(&d, (void *) (UINTPTR_MAX - 7), 16)) == SS$_ACCVIO,
+          "MOVC5_64 destination wrapping past the top -> SS$_ACCVIO");
+    CHECK(lib$movc5_64(d64(&s, (const void *) (UINTPTR_MAX - 3), 16), &fill, d64(&d, a, 16)) == SS$_ACCVIO &&
+          same(a, c, sizeof a), "MOVC5_64 source wrapping past the top -> SS$_ACCVIO, nothing written");
+    CHECK(lib$movc5_64(d64(&s, "0123", UINT64_MAX), &fill, d64(&d, a, 4)) == SS$_NORMAL && same(a, "0123", 4) &&
+          same(a + 4, c + 4, 60), "MOVC5_64 a source longer than the address space is cut to the destination, as MOVC5 cuts");
+
+    /* overlap beyond a word, both directions, around the old piece size of
+     * 65535: equal lengths (a move), a longer destination (move + fill), a
+     * longer source (cut) */
+    {
+        static const long shifts[] = { 1, -1, 7, -7, 65535, -65535, 65536, -65536, 70001, -70001 };
+        static const long extra[][2] = { { 0, 0 }, { 0, 5003 }, { 5003, 0 } };
+        const size_t n = 300000, span = n + 5003 + 2 * 70001 + 16;
+        unsigned char *buf = (unsigned char *) malloc(span), *ref = (unsigned char *) malloc(span);
+        unsigned char *tmp = (unsigned char *) malloc(n + 5003);
+        int i, j, bad = 0;
+        if (!buf || !ref || !tmp) {
+            CHECK(0, "test buffers");
+        } else {
+            for (i = 0; i < (int) (sizeof shifts / sizeof shifts[0]); i++)
+                for (j = 0; j < 3; j++) {
+                    size_t so = 70001 + 8, d_o = (size_t) ((long) so + shifts[i]), k;
+                    size_t sln = n + (size_t) extra[j][0], dln = n + (size_t) extra[j][1];
+                    size_t m = sln < dln ? sln : dln;
+                    pattern(buf, span, (unsigned) (i * 3 + j));
+                    ref_copy(ref, buf, span);
+                    ref_copy(tmp, buf + so, m);
+                    for (k = 0; k < m; k++) ref[d_o + k] = tmp[k];
+                    for (; k < dln; k++) ref[d_o + k] = (unsigned char) '#';
+                    lib$movc5_64(d64(&s, buf + so, sln), "#", d64(&d, buf + d_o, dln));
+                    if (!same(buf, ref, span)) {
+                        printf("       shift %ld, lengths %zu/%zu differ\n", shifts[i], sln, dln);
+                        bad++;
+                    }
+                }
+            CHECK(bad == 0, "MOVC5_64 300000-byte overlapping moves with fill and cut, both directions");
+        }
+        free(buf);
+        free(ref);
+        free(tmp);
+    }
+}
+
+/* the internal helpers are one LIB$MOVC5_64 call each; the shifts around
+ * 65535 stay, where pieces in the wrong order showed when the helpers still
+ * cut the work into LIB$MOVC5 calls */
 static void test_move_big(void)
 {
     static const long shifts[] = { 1, -1, 7, -7, 65535, -65535, 65536, -65536, 70001, -70001 };
@@ -542,6 +652,7 @@ int main(void)
 #endif
     test_threads();             /* first: so STR$ initialises under contention */
     test_movc();
+    test_movc5_64();
     test_move_big();
     test_zones();
     test_str();

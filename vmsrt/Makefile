@@ -60,7 +60,7 @@ src/movc.o: src/movc.c src/vrt_int.h src/vrt_plat.h include/*.h
 	$(CC) $(CFLAGS) $(NOBUILTIN) $(CPPFLAGS) -c -o $@ $<
 
 # No object of the library may call the C library's memory or string
-# functions: every copy goes through LIB$MOVC5 (movc.c), every allocation
+# functions: every copy goes through LIB$MOVC5 or LIB$MOVC5_64 (movc.c), every allocation
 # through a zone. The objects are built into test/syms/ against the mock
 # <libdlm.h>, with the same flags as the library, so the check also runs
 # where libdlm is not installed and does not touch the real objects.

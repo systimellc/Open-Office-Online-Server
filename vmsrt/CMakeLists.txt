@@ -16,7 +16,7 @@
 #
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
-# VMSRT core (zones, descriptors, STR$, LIB$MOVC3/MOVC5) for Windows.
+# VMSRT core (zones, descriptors, STR$, LIB$MOVC3/MOVC5/MOVC5_64) for Windows.
 #
 #   cmake -S . -B build -G "Visual Studio 17 2022" -T ClangCL
 #   cmake --build build --config Release

@@ -19,7 +19,8 @@
  */
 
 /*
- * dsc.h - strings as VMS descriptors, and byte copies through LIB$MOVC5
+ * dsc.h - strings as VMS descriptors, and byte copies through LIB$MOVC5 and
+ * LIB$MOVC5_64
  *
  * Every string in the WOPI server is a struct dsc$descriptor, handled by
  * the vmsrt STR$ routines at the place of use:
@@ -64,7 +65,8 @@
  * number conversions, a search from the end. Everything else is STR$.
  *
  * No C library string or memory function is used anywhere: copies go
- * through LIB$MOVC5 (inside STR$, or mem_move/mem_fill below). Two
+ * through LIB$MOVC5 (inside STR$) or LIB$MOVC5_64 (mem_move/mem_fill
+ * below). Two
  * constructs are avoided as well, because compilers implement them with
  * memcpy/memset calls even under -fno-builtin when they do not optimise
  * (Debug builds; clang's fast instruction selector): copying a structure
@@ -284,9 +286,10 @@ const void *dsc_z16(const struct dsc$descriptor *w);
 size_t dsc_copy_out(void *dst, size_t cap, const struct dsc$descriptor *s);
 
 /* ---- bytes --------------------------------------------------------------- */
-/* Copies of any length through LIB$MOVC5, in pieces of at most 65535 bytes,
- * correct for overlapping ranges like MOVC5 itself. A fill is MOVC5 with
- * a source length of 0.                                                  */
+/* Copies and fills of any length: one LIB$MOVC5_64 call (vmsrt, MOVC5 for
+ * data longer than a word, source and destination as 64-bit descriptors),
+ * correct for overlapping ranges like MOVC5 itself. A fill is MOVC5 with a
+ * source of length 0.                                                    */
 void   mem_move(void *dst, const void *src, size_t n);
 void   mem_fill(void *dst, unsigned char c, size_t n);
 int    mem_eq(const void *a, const void *b, size_t n);

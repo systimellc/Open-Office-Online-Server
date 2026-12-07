@@ -20,7 +20,7 @@
 #
 # Fails the build if a library or object refers to a C library memory or
 # string function. Every copy in the WOPI server and in vmsrt goes through
-# LIB$MOVC5 and every allocation through a vmsrt zone; a reference to
+# LIB$MOVC5 or LIB$MOVC5_64 and every allocation through a vmsrt zone; a reference to
 # memcpy, strlen, malloc ... means that rule was broken - by the code or by
 # the compiler, which turns byte loops into such calls unless -fno-builtin
 # is given (common.props).
@@ -89,7 +89,7 @@ foreach ($item in $out) {
     # decorations the linker adds: _memcpy (32-bit COFF) or __imp_memcpy
     # (DLL import). Our own url_free, ds_free ... must not match.
     if ($line -match "\s((__imp_|_)?($bad))\s*$") {
-        $hits.Add("${obj} : error WOPISYM: refers to $($Matches[1]) - use LIB`$MOVC5 (mem_move/mem_fill) or a vmsrt zone instead")
+        $hits.Add("${obj} : error WOPISYM: refers to $($Matches[1]) - use LIB`$MOVC5 / LIB`$MOVC5_64 (mem_move/mem_fill) or a vmsrt zone instead")
     }
 }
 if ($rc -ne 0) {

@@ -19,11 +19,13 @@
  */
 
 /*
- * movc.c - LIB$MOVC3 and LIB$MOVC5, and the copy/fill/compare helpers the
- * rest of VMSRT uses instead of memcpy, memmove, memset and memcmp.
+ * movc.c - LIB$MOVC3, LIB$MOVC5 and LIB$MOVC5_64, and the copy/fill/compare
+ * helpers the rest of VMSRT uses instead of memcpy, memmove, memset and
+ * memcmp.
  *
- * LIB$MOVC3 length, source, destination
- * LIB$MOVC5 source-length, source, fill, destination-length, destination
+ * LIB$MOVC3    length, source, destination
+ * LIB$MOVC5    source-length, source, fill, destination-length, destination
+ * LIB$MOVC5_64 source, fill, destination - both 64-bit descriptors
  *
  * They are the RTL forms of the VAX MOVC3/MOVC5 instructions:
  *   - all arguments are passed by reference, lengths are unsigned words
@@ -35,10 +37,30 @@
  *     the first destination byte is written. The VAX architecture
  *     guarantees this for MOVC3/MOVC5, so they are memmove, not memcpy.
  *
+ * LIB$MOVC5_64 is MOVC5 for data longer than a word can count. Its source
+ * and destination are 64-bit descriptors (DSC64$, class S, Z or SD), not
+ * an address with a quadword length beside it: the length travels with the
+ * address, as for every string in VMSRT, and a caller cannot hand over a
+ * length that belongs to another buffer. OpenVMS has no routine of that
+ * name - it is a VMSRT extension, named after the routine it extends in
+ * the pattern of LIB$GET_VM_64, the one exception to the rule that
+ * extensions are called VRT$. MOVC5 has not been a machine instruction
+ * since the VAX; Alpha, Itanium and x86 run it as a routine, and so does
+ * this one, so taking the lengths from 64-bit descriptors costs nothing
+ * but the type. Why it exists: up to now a copy longer than 65535 bytes
+ * was cut into pieces of LIB$MOVC5, and with overlapping ranges the ORDER
+ * of the pieces decides whether the result is right (front to back when
+ * the destination lies before the source, back to front when it lies
+ * inside it). That rule had to be got right by every caller that cut -
+ * VMSRT's own helpers and the WOPI server's mem_move, two copies of the
+ * same loop. LIB$MOVC5_64 keeps it in one place, the byte loop below, for
+ * every length.
+ *
  * Why VMSRT copies through these routines: VMSRT itself, and programs
- * built on it such as the WOPI server, copy strings with LIB$MOVC5, so the
- * same routine - with the same overlap rule - is used everywhere, and the
- * C library's memory functions are not needed at all.
+ * built on it such as the WOPI server, copy strings with LIB$MOVC5 and
+ * data with LIB$MOVC5_64, so the same code - with the same overlap rule -
+ * is used everywhere, and the C library's memory functions are not needed
+ * at all.
  * The loops below are plain C; this file is compiled with -fno-builtin
  * (and, for GCC, -fno-tree-loop-distribute-patterns) so that the compiler
  * does not turn them back into calls to memmove or memset (both GCC and
@@ -200,16 +222,167 @@ unsigned int lib$movc5(const unsigned short *source_length, const void *source,
     return SS$_NORMAL;
 }
 
-/* ---- internal helpers for lengths beyond a word -------------------- */
 /*
- * Zone blocks and arrays can be larger than 65535 bytes, so the internal
- * helpers split the work into word-sized LIB$MOVC5 calls. With
- * overlapping ranges the order of the pieces matters as much as the order
- * of the bytes: pieces go front to back when the destination lies before
- * the source, back to front when it lies inside the source, by the same
- * argument as in move_bytes().
+* Function: sdesc64_ok
+*
+* Description: Is d a 64-bit descriptor LIB$MOVC5_64 may read: both marks (MBO
+*              1, MBMO -1) and a class whose memory the caller manages (S, Z,
+*              SD)? The marks are checked rather than trusted: memory that was
+*              never made a 64-bit descriptor is not read as one, and a 32-bit
+*              descriptor passed by mistake is refused - on this port its
+*              offset 4 is padding, so it rarely carries the marks (see
+*              $IS_DESC64 in descrip.h). Class D is refused as in
+*              STR$ANALYZE_SDESC_64: STR$ makes no 64-bit dynamic strings, so
+*              there is no zone such a string could be checked against.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       d          dsc64$descriptor *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-07  Bruli       Claude       New (the descriptors of LIB$MOVC5_64)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int sdesc64_ok(const struct dsc64$descriptor *d)
+{
+    if (d->dsc64$w_mbo != 1 || d->dsc64$l_mbmo != -1) return 0;
+    return d->dsc64$b_class == DSC$K_CLASS_S || d->dsc64$b_class == DSC$K_CLASS_Z ||
+           d->dsc64$b_class == DSC$K_CLASS_SD;
+}
+
+/*
+* Function: lib$movc5_64
+*
+* Description: LIB$MOVC5_64 source, fill, destination: LIB$MOVC5 for data of
+*              any length, source and destination given as 64-bit descriptors
+*              (their lengths are quadwords). Copies min(source length,
+*              destination length) bytes of the source to the destination, as
+*              if the whole source were read before the first byte is written
+*              (overlap in either direction), and fills the rest of the
+*              destination with the byte fill (0 zeroes it). A source of length
+*              0 is a pure fill. Missing arguments return LIB$_WRONUMARG; a
+*              descriptor without the 64-bit marks, or of a class other than S,
+*              Z or SD, returns LIB$_INVSTRDES; a null address with a length,
+*              or a range that runs past the end of the address space, returns
+*              SS$_ACCVIO (OpenVMS would take that access violation); a
+*              destination longer than the address space can hold (a 32-bit
+*              build) returns LIB$_INVARG. Nothing is written when a status
+*              other than SS$_NORMAL is returned.
+*
+* Parameters:
+*
+*       Parameter    Datatype            const/volatile  Input/Output/Both
+*       source       dsc64$descriptor *  const           IN
+*       fill         char *              const           IN
+*       destination  dsc64$descriptor *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-07  Bruli       Claude       New (MOVC5 for data longer than a word)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int lib$movc5_64(const struct dsc64$descriptor *source, const char *fill,
+                          const struct dsc64$descriptor *destination)
+{
+    const unsigned char *s;
+    unsigned char *d;
+    uint64_t sl, dl, n;
+    uintptr_t du, su;
+    if (!source || !fill || !destination) return LIB$_WRONUMARG;
+    if (!sdesc64_ok(source) || !sdesc64_ok(destination)) return LIB$_INVSTRDES;
+    /* the destination descriptor is const: its bytes are written, not the
+     * descriptor itself, as with MOVC5's destination address */
+    sl = source->dsc64$q_length;
+    s = (const unsigned char *) source->dsc64$pq_pointer;
+    dl = destination->dsc64$q_length;
+    d = (unsigned char *) destination->dsc64$pq_pointer;
+    if (dl == 0) return SS$_NORMAL;
+    if (!d || (sl && !s)) return SS$_ACCVIO;
+    n = sl < dl ? sl : dl;
+#if SIZE_MAX < UINT64_MAX
+    /* a 32-bit build: no block can be this long. Only the destination
+     * length is checked - the source is read for n <= destination length
+     * bytes, so a longer source is merely cut, as MOVC5 cuts it */
+    if (dl > (uint64_t) SIZE_MAX) return LIB$_INVARG;
+#endif
+    /* Neither range may run past the end of the address space. With a
+     * length from a damaged descriptor the copy would otherwise wrap around
+     * to address 0 and write over whatever lies there; checked before
+     * anything is written, so a refusal leaves memory as it was. (dl - 1
+     * and n - 1: a range of length k at address a ends at a + k - 1, which
+     * must not exceed UINTPTR_MAX.) */
+    du = (uintptr_t) d;
+    su = (uintptr_t) s;
+    if (dl - 1 > (uint64_t) (UINTPTR_MAX - du)) return SS$_ACCVIO;
+    if (n && n - 1 > (uint64_t) (UINTPTR_MAX - su)) return SS$_ACCVIO;
+    /* copy first, then fill - for the reason given in lib$movc5: the fill
+     * lies behind the copied part and is written only after every source
+     * byte that is copied has been read */
+    move_bytes(d, s, (size_t) n);
+    if (dl > n) fill_bytes(d + (size_t) n, (unsigned char) *fill, (size_t) (dl - n));
+    return SS$_NORMAL;
+}
+
+/* ---- internal helpers for lengths of any size ---------------------- */
+/*
+ * Zone blocks and arrays can be larger than 65535 bytes. The helpers below
+ * used to split such work into word-sized LIB$MOVC5 calls and order the
+ * pieces themselves; now each describes its memory with 64-bit descriptors
+ * and makes one LIB$MOVC5_64 call, which keeps the overlap rule in
+ * move_bytes() alone. The status is not looked at: the callers move within
+ * blocks they own, and the only refusals - a null address, a range past
+ * the end of the address space - write nothing, which is what these
+ * helpers did with them before as well.
  */
-#define CHUNK 65535u
+
+/*
+* Function: view64
+*
+* Description: Makes v a class S 64-bit descriptor of the n bytes at p, field
+*              by field: an initialiser of the whole structure may be compiled
+*              into a call of memset or memcpy without optimisation, a C
+*              library function this file must not refer to.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       v          dsc64$descriptor *  -               OUT
+*       p          void *              const           IN
+*       n          uint64_t            -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-07  Bruli       Claude       New (the descriptors of vrt$$move and vrt$$fill)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void view64(struct dsc64$descriptor *v, const void *p, uint64_t n)
+{
+    v->dsc64$w_mbo = 1;
+    v->dsc64$b_dtype = DSC$K_DTYPE_T;
+    v->dsc64$b_class = DSC$K_CLASS_S;
+    v->dsc64$l_mbmo = -1;
+    v->dsc64$q_length = n;
+    /* descriptors carry a non-const pointer; a source is never written */
+    v->dsc64$pq_pointer = (char *) p;
+}
+
 
 /*
 * Function: vrt$$move
@@ -230,32 +403,21 @@ unsigned int lib$movc5(const unsigned short *source_length, const void *source,
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-07  Bruli       Claude       One LIB$MOVC5_64 call with 64-bit descriptors, not 65535-byte pieces
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void vrt$$move(void *dst, const void *src, size_t n)
 {
-    unsigned char *d = (unsigned char *) dst;
-    const unsigned char *s = (const unsigned char *) src;
-    uintptr_t du = (uintptr_t) d, su = (uintptr_t) s;
     static const char nofill = 0;
-    if (n == 0 || du == su) return;
-    if (du > su && du - su < n) {
-        size_t left = n;
-        while (left) {
-            unsigned short c = (unsigned short) (left > CHUNK ? CHUNK : left);
-            left -= c;
-            lib$movc5(&c, s + left, &nofill, &c, d + left);
-        }
-    } else {
-        size_t done = 0;
-        while (done < n) {
-            unsigned short c = (unsigned short) (n - done > CHUNK ? CHUNK : n - done);
-            lib$movc5(&c, s + done, &nofill, &c, d + done);
-            done += c;
-        }
-    }
+    struct dsc64$descriptor s, d;
+    if (n == 0 || (uintptr_t) dst == (uintptr_t) src) return;
+    /* source and destination of the same length: a plain copy, nothing
+     * filled */
+    view64(&s, src, (uint64_t) n);
+    view64(&d, dst, (uint64_t) n);
+    (void) lib$movc5_64(&s, &nofill, &d);
 }
 
 /*
@@ -277,21 +439,20 @@ void vrt$$move(void *dst, const void *src, size_t n)
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-07  Bruli       Claude       One LIB$MOVC5_64 call with 64-bit descriptors, not 65535-byte pieces
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void vrt$$fill(void *dst, unsigned char c, size_t n)
 {
-    static const unsigned short zero = 0;
-    unsigned char *d = (unsigned char *) dst;
-    char f = (char) c;
-    while (n) {
-        unsigned short k = (unsigned short) (n > CHUNK ? CHUNK : n);
-        lib$movc5(&zero, NULL, &f, &k, d);
-        d += k;
-        n -= k;
-    }
+    struct dsc64$descriptor none, d;
+    const char f = (char) c;
+    if (n == 0) return;
+    /* a source of length 0: MOVC5's pure fill, as VAX code cleared memory */
+    view64(&none, NULL, 0);
+    view64(&d, dst, (uint64_t) n);
+    (void) lib$movc5_64(&none, &f, &d);
 }
 
 /*
@@ -450,3 +611,4 @@ int vrt$$contains(const char *s, const char *w)
 
 VRT$UPPER(lib$movc3, LIB$MOVC3);
 VRT$UPPER(lib$movc5, LIB$MOVC5);
+VRT$UPPER(lib$movc5_64, LIB$MOVC5_64);

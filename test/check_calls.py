@@ -21,7 +21,8 @@
 # is listed below, with the reason it is there.
 #
 # The rule (src/common/dsc.h, "Memory"): the program's memory comes from
-# vmsrt - LIB$GET_VM and its zones, STR$ strings, LIB$MOVC5 for copies -
+# vmsrt - LIB$GET_VM and its zones, STR$ strings, LIB$MOVC5 and
+# LIB$MOVC5_64 for copies -
 # and the C library is not used for memory or strings at all. Before
 # 0.30.550 the checks had a list of names that must not appear (memcpy,
 # malloc, strlen ...). A list of what is forbidden only catches what

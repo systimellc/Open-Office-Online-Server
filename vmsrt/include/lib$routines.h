@@ -85,6 +85,16 @@ unsigned int lib$movc3(const unsigned short *length, const void *source,
 unsigned int lib$movc5(const unsigned short *source_length, const void *source,
                        const char *fill, const unsigned short *destination_length,
                        void *destination);
+/* LIB$MOVC5 for data longer than a word can count (a VMSRT extension;
+ * OpenVMS has no such routine): source and destination are 64-bit
+ * descriptors of class S, Z or SD, so their lengths are quadwords and
+ * travel with their addresses; the same overlap rule and the same fill, in
+ * one call for every length. Returns LIB$_INVSTRDES for a descriptor
+ * without the 64-bit marks or of another class, SS$_ACCVIO for a range
+ * that runs past the end of the address space, LIB$_INVARG for a
+ * destination longer than the address space (32-bit builds). */
+unsigned int lib$movc5_64(const struct dsc64$descriptor *source, const char *fill,
+                          const struct dsc64$descriptor *destination);
 
 #ifdef __cplusplus
 }
@@ -105,6 +115,7 @@ unsigned int lib$movc5(const unsigned short *source_length, const void *source,
 #define LIB$FREE_VM_PAGE   lib$free_vm_page
 #define LIB$MOVC3          lib$movc3
 #define LIB$MOVC5          lib$movc5
+#define LIB$MOVC5_64       lib$movc5_64
 #endif
 
 #endif

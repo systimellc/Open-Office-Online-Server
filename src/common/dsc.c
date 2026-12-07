@@ -1070,11 +1070,19 @@ unsigned int dsc64_free1(struct dsc64$descriptor *d, unsigned int zone)
 /*
 * Function: mem_move
 *
-* Description: MOVC5 lengths are words, so longer copies are split. When the
-*              destination lies above an overlapping source, the pieces are
-*              copied from the end backwards: a forward order would overwrite
-*              source bytes before they are read. Inside each piece LIB$MOVC5
-*              handles the overlap itself.
+* Description: Copies n bytes from src to dst, correct also when the two
+*              overlap: one LIB$MOVC5_64 call, source and destination described
+*              by 64-bit descriptors of the same length (a plain copy, nothing
+*              to fill). Up to 0.52.0 the copy was cut into LIB$MOVC5 pieces of
+*              at most 65535 bytes, and with overlapping ranges the ORDER of
+*              those pieces had to be right as well (back to front when the
+*              destination lies inside the source) - the same rule VMSRT's own
+*              helpers kept a second copy of. LIB$MOVC5_64 keeps it in one
+*              place. Its status is not looked at: every caller copies within
+*              memory it owns (a descriptor's bytes, a zone block, a fixed
+*              field), and the only refusals - a null address with a length, a
+*              range past the end of the address space - write nothing, which
+*              is what this routine did with them before.
 *
 * Parameters:
 *
@@ -1089,39 +1097,30 @@ unsigned int dsc64_free1(struct dsc64$descriptor *d, unsigned int zone)
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-07  Bruli       Claude       One LIB$MOVC5_64 call with 64-bit descriptors, not 65535-byte pieces
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void mem_move(void *dst, const void *src, size_t n)
 {
-    unsigned char *d = (unsigned char *) dst;
-    const unsigned char *s = (const unsigned char *) src;
     static const char zero = 0;
-    if (n == 0 || d == s) return;
-    if (d > s && (size_t) (d - s) < n) {
-        size_t left = n;
-        while (left) {
-            unsigned short c = (unsigned short) (left > DSC_MAX ? DSC_MAX : left);
-            left -= c;
-            lib$movc5(&c, s + left, &zero, &c, d + left);
-        }
-    } else {
-        size_t done = 0;
-        while (done < n) {
-            unsigned short c = (unsigned short) (n - done > DSC_MAX ? DSC_MAX : n - done);
-            lib$movc5(&c, s + done, &zero, &c, d + done);
-            done += c;
-        }
-    }
+    struct dsc64$descriptor s, d;
+    if (n == 0 || dst == src) return;
+    set64(&s, src, (uint64_t) n);
+    set64(&d, dst, (uint64_t) n);
+    (void) lib$movc5_64(&s, &zero, &d);
 }
 
 /*
 * Function: mem_fill
 *
-* Description: Stores the byte c into the n bytes at dst, in pieces of at most
-*              DSC_MAX bytes: LIB$MOVC5 with a source length of 0 is a pure
-*              fill.
+* Description: Stores the byte c into the n bytes at dst: one LIB$MOVC5_64 call
+*              with a source of length 0, MOVC5's pure fill (as VAX code
+*              cleared memory), the destination described by a 64-bit
+*              descriptor. Up to 0.52.0 it was cut into LIB$MOVC5 pieces of at
+*              most 65535 bytes. The status is not looked at, for the reason
+*              given in mem_move.
 *
 * Parameters:
 *
@@ -1136,21 +1135,19 @@ void mem_move(void *dst, const void *src, size_t n)
 *
 *   Date        Author      Implementor  What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-07  Bruli       Claude       One LIB$MOVC5_64 call with 64-bit descriptors, not 65535-byte pieces
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void mem_fill(void *dst, unsigned char c, size_t n)
 {
-    unsigned char *d = (unsigned char *) dst;
-    const unsigned short none = 0;
     const char f = (char) c;
-    while (n) {
-        unsigned short k = (unsigned short) (n > DSC_MAX ? DSC_MAX : n);
-        lib$movc5(&none, NULL, &f, &k, d);
-        d += k;
-        n -= k;
-    }
+    struct dsc64$descriptor none, d;
+    if (n == 0) return;
+    set64(&none, NULL, 0);
+    set64(&d, dst, (uint64_t) n);
+    (void) lib$movc5_64(&none, &f, &d);
 }
 
 /*

@@ -37,7 +37,7 @@
  * heap is not involved.
  *
  * A buffer is assembled from descriptors (buf_append, buf_append64) and
- * copied with LIB$MOVC5 (mem_move). Failures are sticky - once an append
+ * copied with LIB$MOVC5_64 (mem_move). Failures are sticky - once an append
  * failed, all later ones do, and the caller checks "failed" once at the end
  * instead of after every piece.
  *

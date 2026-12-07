@@ -28,15 +28,17 @@ routines `VRT$$`.
 Every routine exists twice as a real linker symbol: in lower case
 (`sys$enq`, as usual in VMS C) and in upper case (`SYS$ENQ`) as an alias, so
 the BASIC compiler can call either form. C code also gets upper-case macros.
-The library currently has 75 public routines, that is 150 such symbols.
+The library currently has 79 public routines, that is 158 such symbols.
 
-## LIB$MOVC3 and LIB$MOVC5
+## LIB$MOVC3, LIB$MOVC5 and LIB$MOVC5_64
 
 ```c
 unsigned int lib$movc3(const unsigned short *length, const void *source, void *destination);
 unsigned int lib$movc5(const unsigned short *source_length, const void *source,
                        const char *fill, const unsigned short *destination_length,
                        void *destination);
+unsigned int lib$movc5_64(const struct dsc64$descriptor *source, const char *fill,
+                          const struct dsc64$descriptor *destination);
 ```
 
 The RTL forms of the VAX instructions: all arguments by reference, lengths
@@ -49,13 +51,35 @@ written, as the VAX architecture defines it. Missing arguments return
 `LIB$_WRONUMARG`; a NULL address with a non-zero length returns
 `SS$_ACCVIO` instead of faulting.
 
-**Every copy in VMSRT goes through `LIB$MOVC5`.** The library does not call
+`LIB$MOVC5_64` is `LIB$MOVC5` for data a word cannot count. Source and
+destination are **64-bit descriptors** (DSC64$, class S, Z or SD), so their
+lengths are quadwords and travel with their addresses - no address with a
+length beside it, which a caller could take from another buffer. The same
+overlap rule, the same fill (a fill byte of 0 zeroes the rest of the
+destination), a source of length 0 the same pure fill - in one call for
+every length. A descriptor without the 64-bit marks (MBO 1, MBMO -1), or
+of another class, is refused (`LIB$_INVSTRDES`): a 32-bit descriptor
+passed by mistake is not read as a 64-bit one. OpenVMS has no routine of
+that name:
+it is an extension, named after the routine it extends in the pattern of
+`LIB$GET_VM_64`, and the one exception to the `VRT$` rule above. MOVC5 has
+not been a machine instruction since the VAX - later systems run it as a
+routine, and so does VMSRT - so the wider length costs nothing. Before
+anything is written it also refuses a range that runs past the end of the
+address space (`SS$_ACCVIO`; a length from a damaged descriptor would
+otherwise wrap around to address 0) and, in a 32-bit build, a destination
+longer than the address space (`LIB$_INVARG`).
+
+**Every copy in VMSRT goes through `LIB$MOVC5` or `LIB$MOVC5_64`.** The library does not call
 the C library's memory or string functions (`memcpy`, `memmove`, `memset`,
 `memcmp`, `memchr`, `strlen`, `strcmp`, `strcpy`, `strstr`, …), and it
 allocates only from its own zones (no `malloc`/`free`). Internally,
-`vrt$$move` and `vrt$$fill` split lengths beyond a word into `LIB$MOVC5`
-calls of at most 65535 bytes, in the order that keeps overlapping moves
-correct; comparisons and searches are plain byte loops in `movc.c`.
+`vrt$$move` and `vrt$$fill` describe their memory with 64-bit descriptors
+and make one `LIB$MOVC5_64` call each, for every length. Up to now they cut lengths beyond a word into `LIB$MOVC5` calls of
+at most 65535 bytes, and with overlapping ranges the order of those pieces
+decided whether the result was right; that rule now lives in one place,
+the byte loop of `movc.c`. Comparisons and searches are plain byte loops
+there too.
 What still comes from the C library is formatting, not copying: numbers
 into text and diagnostic messages (`snprintf`, `vsnprintf`, `fprintf`),
 and `getenv`/`strtol` for the few environment settings. A `$FAO`-based

@@ -61,7 +61,13 @@
  * It holds NO install logic of its own, only the UI and the msiexec call -
  * which is why it may use the C runtime and the ordinary Win32 UI libraries
  * (it is not part of the service, so the project's no-libc rule does not
- * apply here).
+ * apply here). It does so for formatting, wide-character text and its few
+ * allocations; it does NOT for clearing memory: a structure is zeroed with
+ * vmsrt's LIB$MOVC5_64 (zero_out, below), the routine every copy and fill
+ * of the service goes through, so the one emulation of MOVC5 - with its
+ * overlap rule and its checks - is also the wizard's (up to 0.52.0 it used
+ * memset). vmsrt's movc.c is compiled into this program for it
+ * (wopisetup.vcxproj).
  *
  * The look lives in one place (the BRAND_* colours and paint_frame /
  * draw_button); the settings live in one table (g_fields), each row driving
@@ -80,6 +86,7 @@
 #include <string.h>
 #include <wchar.h>
 #include "version.h"
+#include "lib$routines.h"      /* LIB$MOVC5_64, and the 64-bit descriptor */
 
 /* the vendor's colours (README: Pantone 321 C and a darker shade) */
 #define BRAND_RGB       RGB(0x00, 0x8c, 0x95)
@@ -347,6 +354,52 @@ static int fmt_w(wchar_t *out, size_t cch, const wchar_t *format, ...)
     return 1;
 }
 
+/* ---- clearing memory ---------------------------------------------------- */
+/*
+* Function: zero_out
+*
+* Description: Zeroes the n bytes of the structure at p - a Win32 structure
+*              before its fields are set, as the API asks of a caller - with
+*              LIB$MOVC5_64: a source of length 0 and the fill byte 0, MOVC5's
+*              pure fill, the structure described by a 64-bit descriptor. The
+*              descriptors are filled in field by field: an initialiser of the
+*              whole structure may itself become a memset call without
+*              optimisation. The status is not looked at: p is the address of a
+*              structure of this program and n its size, and the only refusals
+*              - a null address, a range past the end of the address space -
+*              write nothing.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          void *    -               IN/OUT
+*       n          size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Author      Implementor  What was changed
+*   2026-12-07  Bruli       Claude       New (memset replaced by LIB$MOVC5_64)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void zero_out(void *p, size_t n)
+{
+    static const char zero = 0;
+    struct dsc64$descriptor none, d;
+    none.dsc64$w_mbo = d.dsc64$w_mbo = 1;
+    none.dsc64$b_dtype = d.dsc64$b_dtype = DSC$K_DTYPE_T;
+    none.dsc64$b_class = d.dsc64$b_class = DSC$K_CLASS_S;
+    none.dsc64$l_mbmo = d.dsc64$l_mbmo = -1;
+    none.dsc64$q_length = 0;
+    none.dsc64$pq_pointer = NULL;
+    d.dsc64$q_length = (uint64_t) n;
+    d.dsc64$pq_pointer = (char *) p;
+    (void) lib$movc5_64(&none, &zero, &d);
+}
+
 /* the codes this wizard reports in place of an exit code of msiexec, when
  * it did not get as far as starting it (shown on the finish page) */
 #define SETUP_E_EXTRACT  0xE0000001u   /* the embedded package could not be written   */
@@ -573,9 +626,9 @@ static DWORD WINAPI install_thread(LPVOID arg)
             return 0;
         }
     }
-    memset(&si, 0, sizeof si);
+    zero_out(&si, sizeof si);
     si.cb = sizeof si;
-    memset(&pi, 0, sizeof pi);
+    zero_out(&pi, sizeof pi);
     if (CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
         WaitForSingleObject(pi.hProcess, INFINITE);
         GetExitCodeProcess(pi.hProcess, &code);
@@ -615,7 +668,7 @@ static void do_extract(void)
     wchar_t path[MAX_PATH];
     OPENFILENAMEW ofn;
     fmt_w(path, MAX_PATH, L"%ls", L"WopiServerSetup.msi");   /* the name the dialog proposes */
-    memset(&ofn, 0, sizeof ofn);
+    zero_out(&ofn, sizeof ofn);
     ofn.lStructSize = sizeof ofn;
     ofn.hwndOwner = g_main;
     ofn.lpstrFilter = L"Windows Installer package (*.msi)\0*.msi\0";
@@ -1493,7 +1546,7 @@ static int show_text_window(HINSTANCE inst, const wchar_t *title, const wchar_t 
     HWND w, e;
     HFONT mono;
     MSG msg;
-    memset(&wc, 0, sizeof wc);
+    zero_out(&wc, sizeof wc);
     wc.lpfnWndProc = text_proc;
     wc.hInstance = inst;
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
@@ -1796,7 +1849,7 @@ static int run_elevated(int show)
         free(self);
         return (int) err;
     }
-    memset(&sei, 0, sizeof sei);
+    zero_out(&sei, sizeof sei);
     sei.cbSize = sizeof sei;
     /* NOASYNC: this process ends right after the call, and the start of
      * the new one must not depend on it living on */
@@ -1920,7 +1973,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     g_font_h1 = ui_font(-26, FW_SEMIBOLD);
     g_font_h2 = ui_font(-20, FW_SEMIBOLD);
     g_font_band = ui_font(-22, FW_SEMIBOLD);
-    memset(&wc, 0, sizeof wc);
+    zero_out(&wc, sizeof wc);
     wc.lpfnWndProc = wnd_proc;
     wc.hInstance = inst;
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);

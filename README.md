@@ -197,14 +197,30 @@ block's descriptor before the call. A reason for a failure is never copied
 into a caller's buffer: it is a constant descriptor that is pointed at
 (`ONE_WHY` in `src/one`), or a class D string.
 
-One program stands outside all of this, on purpose: the setup wizard
+One program stands outside most of this, on purpose: the setup wizard
 (`installer/wrapper/wopisetup.c`, built as `OpenOfficeOnlineServer.exe`). It is a user interface around
 `msiexec`, holds no install logic and is not part of the service; it uses
-the C runtime and fixed buffers, with every formatted text checked for
-having fitted (`fmt_w`).
+the C runtime for formatting, wide-character text and its few allocations,
+and fixed buffers, with every formatted text checked for having fitted
+(`fmt_w`). Clearing memory is the exception: it zeroes its Win32
+structures with `LIB$MOVC5_64` like the service (`zero_out`; vmsrt's
+`movc.c` is compiled into it), not with `memset`.
 
-Every copy goes through `LIB$MOVC5` (directly, inside STR$, or via
-`mem_move` for data longer than a descriptor). Memory comes from vmsrt
+Every copy goes through `LIB$MOVC5` (directly, or inside STR$) or, for
+data longer than a descriptor, through `LIB$MOVC5_64` (via `mem_move` and
+`mem_fill`). `LIB$MOVC5_64` is vmsrt's MOVC5 for lengths a word cannot
+count: MOVC5 has not been a machine instruction since the VAX, so vmsrt
+emulates it, with source and destination as **64-bit descriptors** - the
+length travels with the address here too - and with MOVC5's rules: the
+result is as if the whole source were read before the first byte is
+written, so source and destination may overlap in either direction, and
+the rest of the destination is filled with the fill byte (0 zeroes it; a
+source of length 0 is a pure fill). It also refuses a range that runs past
+the end of the address space before it writes anything. Up to 0.52.0 a
+long copy was cut into `LIB$MOVC5` pieces of 65535 bytes, and with
+overlapping ranges the order of the pieces had to be right as well - a
+rule kept twice, in `mem_move` and in vmsrt's own helpers; now it is kept
+once, in vmsrt's byte loop (`vmsrt/src/movc.c`). Memory comes from vmsrt
 zones only: each request thread has its own zone, which is reset after
 every request.
 
@@ -371,7 +387,8 @@ their own function, in the function that received it.
 
 **11. No C library for memory or strings.** No `memcpy`, `memset`,
 `strlen`, `malloc`, `printf` ... in `src\` or `vmsrt\`; copies and fills go
-through `LIB$MOVC5` (`mem_move`, `mem_fill`, or inside STR$). No aggregate
+through `LIB$MOVC5` (inside STR$) or `LIB$MOVC5_64` (`mem_move`,
+`mem_fill`). No aggregate
 is zero-initialised with `= { 0 }` and no structure larger than 32 bytes
 is copied by assignment, because compilers turn both into `memset` /
 `memcpy` calls. The few system calls that remain are listed with their
