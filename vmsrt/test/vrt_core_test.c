@@ -28,7 +28,9 @@
  *     emulation in test/winsim/      (make test, test/vrt_core_test_winsim)
  *   - on Windows                     (CMakeLists.txt, ctest)
  * so it uses nothing but standard C, plus CreateThread or pthread_create
- * for the one concurrency test. Linux-only behaviour (fault handling,
+ * for the one concurrency test, and a child process (fork, or the test
+ * started again by itself with CreateProcess) for the guard pages, whose
+ * test ends a process. Linux-only behaviour (fault handling,
  * /proc/self/maps, ASTs, $ENQ, $CMKRNL) is covered by test/vrt_test.c.
  *
  * The expected results are computed by obviously correct reference code
@@ -42,6 +44,14 @@
 #include <windows.h>
 #else
 #include <pthread.h>
+#endif
+/* the guard pages' test: a child process that faults. The emulated
+ * Windows build runs on Linux, and makes its children as Linux does. */
+#if !defined(_WIN32) || defined(VRT_WINSIM)
+#include <signal.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#define PROBE_FORK 1
 #endif
 
 #include "descrip.h"
@@ -643,9 +653,184 @@ static void test_threads(void)
     CHECK(lib$delete_vm_zone(&g_shared_zone) == SS$_NORMAL, "delete shared zone");
 }
 
+/* the program's own path, for the children of the guard test on Windows */
+#if defined(_WIN32) && !defined(VRT_WINSIM)
+#define MAX_SELF MAX_PATH
+#else
+#define MAX_SELF 1
+#endif
+
 /* ================================================================== */
-int main(void)
+/* The guard pages. Every mapping of VMSRT is followed by a page that
+ * allows no access, so a write (or read) running past the end of a
+ * mapping faults in the MMU at the first byte behind it - and is an
+ * ordinary segmentation fault: nothing in VMSRT catches it, the process
+ * ends as with any other. A probe therefore runs in a child process:
+ * fork, or on Windows this program started again with --guard-probe N.
+ * The child takes where the guard must begin from the system's view of
+ * its memory (/proc/self/maps, VirtualQuery), not from VMSRT, and runs
+ * byte by byte from the start of a block towards it. Its fault hook does
+ * not handle the fault: it compares it with that address and lets it go
+ * on - on Linux SA_RESETHAND has put the default action back, so the
+ * instruction faults again and the kernel ends the child with SIGSEGV;
+ * on Windows EXCEPTION_CONTINUE_SEARCH leaves it unhandled, and the
+ * process ends with STATUS_ACCESS_VIOLATION. Only a fault somewhere else
+ * ends the child with an exit code that says what went wrong. The parent
+ * wants exactly the ordinary end of a segmentation fault.
+ *
+ * probe 0: a block of a zone, written past the end of its area;
+ * probe 1: the same, read; probe 2: LIB$GET_VM_PAGE pages, written past
+ * the pagelets asked for (and the rest of the page). */
+#define PROBES 3
+static volatile unsigned char *volatile g_probe_at;   /* where it must fault */
+static volatile int g_probe_write;                     /* 1 write, 0 read     */
+static volatile unsigned char g_probe_sink;
+
+/* the end of the run of pages that holds p, as the system has it */
+static unsigned char *region_end(const void *p)
 {
+#ifdef _WIN32
+    MEMORY_BASIC_INFORMATION mi;
+    if (VirtualQuery(p, &mi, sizeof mi) != sizeof mi || mi.State != MEM_COMMIT) return NULL;
+    return (unsigned char *) mi.BaseAddress + mi.RegionSize;
+#else
+    FILE *f = fopen("/proc/self/maps", "r");
+    char line[512];
+    unsigned long lo, hi, a = (unsigned long) (uintptr_t) p;
+    unsigned char *end = NULL;
+    if (!f) return NULL;
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, "%lx-%lx", &lo, &hi) == 2 && a >= lo && a < hi) {
+            end = (unsigned char *) (uintptr_t) hi;
+            break;
+        }
+    fclose(f);
+    return end;
+#endif
+}
+
+#ifdef PROBE_FORK
+static void probe_hook(int sig, siginfo_t *si, void *uc)
+{
+    (void) uc;
+    if (sig != SIGSEGV || !si || si->si_addr != (void *) g_probe_at) _exit(84);
+    /* a page that is mapped but allows no access - not a hole in the
+     * address space (SEGV_MAPERR) */
+    if (si->si_code != SEGV_ACCERR) _exit(85);
+    /* returning is not handling it: the action is the default again */
+}
+#else
+static LONG WINAPI probe_hook(EXCEPTION_POINTERS *e)
+{
+    const EXCEPTION_RECORD *r = e->ExceptionRecord;
+    if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+    if (r->NumberParameters < 2 || r->ExceptionInformation[1] != (ULONG_PTR) g_probe_at)
+        TerminateProcess(GetCurrentProcess(), 84);
+    /* ExceptionInformation[0]: 0 a read, 1 a write */
+    if (r->ExceptionInformation[0] != (ULONG_PTR) (g_probe_write ? 1 : 0))
+        TerminateProcess(GetCurrentProcess(), 86);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+
+/* the child: returns only if something went wrong before the fault */
+static int guard_probe(int k)
+{
+    unsigned char *p = NULL;
+    volatile unsigned char *q;
+    if (k == 2) {
+        unsigned int pagelets = 3;                       /* 1536 bytes */
+        if (lib$get_vm_page(&pagelets, &p) != SS$_NORMAL) return 81;
+    } else {
+        unsigned int zid, ext = 16;
+        int alg = LIB$K_VM_FIRST_FIT, n = 100;
+        if (lib$create_vm_zone(&zid, &alg, NULL, NULL, &ext, NULL, NULL, NULL, NULL, NULL,
+                               NULL, NULL, NULL) != SS$_NORMAL ||
+            lib$get_vm(&n, &p, &zid) != SS$_NORMAL)
+            return 81;
+    }
+    g_probe_at = region_end(p);
+    if (!g_probe_at) return 82;
+    g_probe_write = k != 1;
+#ifdef PROBE_FORK
+    {
+        struct sigaction sa;
+        vrt$$fill(&sa, 0, sizeof sa);
+        sa.sa_sigaction = probe_hook;
+        sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+        sigemptyset(&sa.sa_mask);
+        if (sigaction(SIGSEGV, &sa, NULL) != 0) return 83;
+    }
+#else
+    /* no Windows Error Reporting window for a test that crashes on purpose */
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    if (!AddVectoredExceptionHandler(1, probe_hook)) return 83;
+#endif
+    /* through every byte up to the guard - all of them writable - and
+     * into its first one */
+    for (q = p; q <= g_probe_at; q++) {
+        if (g_probe_write) *q = 0x5A;
+        else g_probe_sink = *q;
+    }
+    return 87;                                           /* no fault at all */
+}
+
+/* runs probe k in a child; 1 if the child ended by a segmentation fault */
+static int run_probe(int k, char *self)
+{
+#ifdef PROBE_FORK
+    int status = 0;
+    pid_t pid;
+    (void) self;
+    fflush(stdout);
+    pid = fork();
+    if (pid == 0) _exit(guard_probe(k));
+    if (pid < 0 || waitpid(pid, &status, 0) != pid) return 0;
+    if (WIFEXITED(status)) printf("       (the child exited with %d)\n", WEXITSTATUS(status));
+    return WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV;
+#else
+    char cmd[MAX_PATH + 64];
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    DWORD code = 0;
+    if (snprintf(cmd, sizeof cmd, "\"%s\" --guard-probe %d", self, k) >= (int) sizeof cmd) return 0;
+    vrt$$fill(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    if (!CreateProcessA(self, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) return 0;
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (code != (DWORD) EXCEPTION_ACCESS_VIOLATION) printf("       (the child ended with 0x%lx)\n", (unsigned long) code);
+    return code == (DWORD) EXCEPTION_ACCESS_VIOLATION;
+#endif
+}
+
+static void test_guard(char *self)
+{
+    static const char *const what[PROBES] = {
+        ("a write past a zone's area faults at the first byte of its guard page - a protection fault, the "
+         "process ends with SIGSEGV / an access violation, nothing catches it"),
+        "a read past a zone's area faults there as well: the guard allows no access, not just no writes",
+        "a write past the pages of LIB$GET_VM_PAGE faults at their guard page"
+    };
+    int k;
+    printf("== guard pages (child processes that fault)\n");
+    for (k = 0; k < PROBES; k++) CHECK(run_probe(k, self), what[k]);
+}
+
+/* ================================================================== */
+int main(int argc, char **argv)
+{
+    char self[MAX_SELF];
+    /* a child of test_guard (Windows): run the one probe, nothing else */
+    if (argc == 3 && same(argv[1], "--guard-probe", 14) && argv[2][0] >= '0' && argv[2][0] < '0' + PROBES)
+        return guard_probe(argv[2][0] - '0');
+#if defined(_WIN32) && !defined(VRT_WINSIM)
+    if (!GetModuleFileNameA(NULL, self, sizeof self) || GetLastError() == ERROR_INSUFFICIENT_BUFFER) self[0] = 0;
+#else
+    self[0] = 0;
+#endif
     setvbuf(stdout, NULL, _IONBF, 0);
 #ifdef VRT_WINSIM
     printf("(Windows code paths, Win32 emulated by test/winsim)\n");
@@ -656,6 +841,7 @@ int main(void)
     test_move_big();
     test_zones();
     test_str();
+    test_guard(self);
 #ifdef VRT_WINSIM
     printf("== Win32 usage\n");
     CHECK(winsim_errors() == 0, "no Win32 call broke a documented rule");

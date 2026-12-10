@@ -216,7 +216,7 @@ void onestore_view(onestore *s, const struct dsc64$descriptor *file);
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -241,7 +241,7 @@ static inline const uint8_t *one_bytes(const onestore *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026

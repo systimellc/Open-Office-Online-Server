@@ -26,7 +26,21 @@
  * execute permission, so all pages carry the NX bit. On Linux each area is
  * named in the kernel (PR_SET_VMA_ANON_NAME, visible as [anon:VMS:<zone>]
  * in /proc/<pid>/maps); Windows has no names for private memory. On both
- * systems every area is followed by an inaccessible guard page. The one
+ * systems every mapping VMSRT makes - a zone's areas, its control block,
+ * the pages of LIB$GET_VM_PAGE - is followed by a guard page that allows
+ * no access at all: PROT_NONE on Linux, reserved and never committed on
+ * Windows. The CPU's page translation has no valid entry for it, so the
+ * first byte written (or read) past the end of a mapping faults in the
+ * MMU: SIGSEGV on Linux, an access violation on Windows - an ordinary
+ * one, which nothing in VMSRT catches. A write there is a software fault
+ * to be found and fixed, and the process ends as with any other: the
+ * program's fault report if it has one (the WOPI server's dsc.c writes
+ * the stack), else the default action, a core dump. The guard allows no
+ * reads either, rather than being read-only: a read running past the end
+ * of a buffer is the same fault as a write and would otherwise go on,
+ * unseen, into whatever lies behind the guard. (Windows' PAGE_GUARD is
+ * not used for it: that raises one exception and then turns into an
+ * ordinary page - a guard that is gone after its first hit.) The one
  * exception: a zone with its own get_page routine gets its memory from
  * that routine, with whatever protection the routine gives it.
  *
@@ -233,7 +247,7 @@ static size_t          g_pagesize;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -277,7 +291,7 @@ static void trailer_vals(const struct zone *z, const char *b, uint64_t n,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -314,7 +328,7 @@ static size_t pagesize(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -368,7 +382,7 @@ static void make_kname(char *out, const char *name)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -406,7 +420,7 @@ static void *nx_map(size_t len, size_t guard, const char *kname, int *named)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -447,7 +461,7 @@ static pthread_once_t g_naming_once = PTHREAD_ONCE_INIT;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -492,7 +506,7 @@ static void naming_probe(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -535,7 +549,7 @@ static int memfd_nx(const char *kname)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -588,7 +602,7 @@ static void *nx_map(size_t len, size_t guard, const char *kname, int *named)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -619,7 +633,7 @@ static void nx_unmap(void *m, size_t maplen)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -652,7 +666,7 @@ static uint64_t hdr_sum(const zone *z, const char *b)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -681,7 +695,7 @@ static void trailer_vals(const zone *z, const char *b, uint64_t n, uint64_t t[2]
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -720,7 +734,7 @@ static void set_tags(zone *z, char *b, uint64_t nbytes)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -759,7 +773,7 @@ static int tags_bad(const zone *z, const char *b)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -794,7 +808,7 @@ static void report_bad(zone *z, const char *b, int kind)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -824,7 +838,7 @@ static void set_hdr(zone *z, char *b, size_t head)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -854,7 +868,7 @@ static void link_free(zone *z, char *b)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -886,7 +900,7 @@ static void unlink_free(zone *z, char *b)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -926,7 +940,7 @@ static size_t block_size_for(zone *z, uint64_t nbytes)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -996,7 +1010,7 @@ static area *area_new(zone *z, size_t need)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1031,7 +1045,7 @@ static void area_release(zone *z, area *a)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1067,7 +1081,7 @@ static area *area_of(zone *z, const char *p)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1118,7 +1132,7 @@ static char *ff_alloc(zone *z, size_t bs)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1174,7 +1188,7 @@ static void ff_free(zone *z, char *b)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1225,7 +1239,7 @@ static vrt$$once_t g_default_once = VRT$ONCE_INIT;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1258,7 +1272,7 @@ static void default_zone_init(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1300,7 +1314,7 @@ static zone *zone_get(const unsigned int *zone_id, unsigned int *status)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1353,8 +1367,9 @@ static void desc_text(const struct dsc$descriptor *d, char *out, size_t n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-08  Bruli       Claude       A guard page behind the control block
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1421,7 +1436,9 @@ unsigned int lib$create_vm_zone(unsigned int *zone_id,
         if (kl > 70) kl = 70;
         vrt$$move(ckname, kname, kl);
         vrt$$move(ckname + kl, ":CTL", 5);       /* 5: including the NUL */
-        z = (zone *) nx_map(ctl_len, 0, ckname, NULL);
+        /* a guard behind the control block too: like every other mapping
+         * of ours, it is followed by a page nothing may touch */
+        z = (zone *) nx_map(ctl_len, pagesize(), ckname, NULL);
     }
     if (!z) {
         vrt$$mutex_unlock(&g_reg);
@@ -1502,7 +1519,7 @@ unsigned int lib$create_vm_zone(unsigned int *zone_id,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1544,8 +1561,9 @@ static void zone_clear(zone *z)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-08  Bruli       Claude       Unmaps the control block's guard page too
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1564,7 +1582,7 @@ unsigned int lib$delete_vm_zone(const unsigned int *zone_id)
     zone_clear(z);
     vrt$$mutex_unlock(&z->mtx);
     vrt$$mutex_destroy(&z->mtx);
-    nx_unmap(z, z->ctl_len);
+    nx_unmap(z, z->ctl_len + pagesize());              /* + guard */
     return SS$_NORMAL;
 }
 
@@ -1584,7 +1602,7 @@ unsigned int lib$delete_vm_zone(const unsigned int *zone_id)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1630,7 +1648,7 @@ static unsigned int verify_locked(zone *z);
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1680,7 +1698,7 @@ static unsigned int neighbours_ok(zone *z, char *b)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1724,7 +1742,7 @@ static void release_block(zone *z, char *b)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1816,7 +1834,7 @@ static unsigned int get_common(uint64_t nbytes, void *base,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1863,7 +1881,7 @@ static unsigned int block_of(zone *z, const char *p, char **pb)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1933,7 +1951,7 @@ static unsigned int free_common(uint64_t nbytes, const void *base,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Taken out of vrt$vm_check, size comparison added
 *
 * Copyright: (C) Bruli, 2026
@@ -1978,7 +1996,7 @@ static unsigned int check_common(const void *base_address, const unsigned int *z
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Body moved to check_common
 *
@@ -2007,7 +2025,7 @@ unsigned int vrt$vm_check(const void *base_address, const unsigned int *zone_id)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2037,7 +2055,7 @@ unsigned int vrt$$zcheck(unsigned int zone_id, const void *p)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New: the length of a class D string is checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2071,7 +2089,7 @@ unsigned int vrt$$zcheck_len(unsigned int zone_id, const void *p, uint64_t n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2104,7 +2122,7 @@ unsigned int lib$get_vm(const int *number_of_bytes, void *base_address,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2135,7 +2153,7 @@ unsigned int lib$free_vm(const int *number_of_bytes, const void *base_address,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2165,7 +2183,7 @@ unsigned int lib$get_vm_64(const uint64_t *number_of_bytes, void *base_address,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2198,9 +2216,9 @@ static vrt$$mutex g_pmtx = VRT$MUTEX_INITIALIZER;
 *
 * Description: LIB$GET_VM_PAGE: *number_of_pagelets pagelets (512 bytes each,
 *              rounded up to whole pages) in a mapping of their own, not
-*              executable and named VMS:LIB_VM_PAGE, their address stored at
-*              base_address. LIB$_WRONUMARG, LIB$_BADBLOSIZ for 0 pagelets,
-*              LIB$_INSVIRMEM.
+*              executable, named VMS:LIB_VM_PAGE and followed by a guard page,
+*              their address stored at base_address. LIB$_WRONUMARG,
+*              LIB$_BADBLOSIZ for 0 pagelets, LIB$_INSVIRMEM.
 *
 * Parameters:
 *
@@ -2212,8 +2230,9 @@ static vrt$$mutex g_pmtx = VRT$MUTEX_INITIALIZER;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-08  Bruli       Claude       A guard page behind the pages
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2227,7 +2246,10 @@ unsigned int lib$get_vm_page(const unsigned int *number_of_pagelets,
     if (!number_of_pagelets || !base_address) return LIB$_WRONUMARG;
     if (*number_of_pagelets == 0) return LIB$_BADBLOSIZ;
     len = VRT$ALIGN_UP((size_t) *number_of_pagelets * PAGELET, pagesize());
-    m = (char *) nx_map(len, 0, "VMS:LIB_VM_PAGE", NULL);
+    /* the pages end exactly at the guard: a caller that writes past the
+     * pagelets it asked for (beyond the rounding to whole pages) faults at
+     * once instead of writing into whatever the system mapped next */
+    m = (char *) nx_map(len, pagesize(), "VMS:LIB_VM_PAGE", NULL);
     if (!m) return LIB$_INSVIRMEM;
     vrt$$mutex_lock(&g_pmtx);
     for (i = 0; i < MAX_PAGEMAPS && g_pages[i].p; i++)
@@ -2258,8 +2280,9 @@ unsigned int lib$get_vm_page(const unsigned int *number_of_pagelets,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-08  Bruli       Claude       Unmaps the guard page too
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2282,7 +2305,7 @@ unsigned int lib$free_vm_page(const unsigned int *number_of_pagelets,
     }
     g_pages[i].p = NULL;
     vrt$$mutex_unlock(&g_pmtx);
-    nx_unmap(p, len);
+    nx_unmap(p, len + pagesize());                     /* + guard */
     return SS$_NORMAL;
 }
 
@@ -2317,7 +2340,7 @@ unsigned int lib$free_vm_page(const unsigned int *number_of_pagelets,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2399,7 +2422,7 @@ static unsigned int verify_locked(zone *z)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2434,7 +2457,7 @@ unsigned int lib$verify_vm_zone(const unsigned int *zone_id)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2482,7 +2505,7 @@ static unsigned int show_line(lib$vm_action_rtn act, void *arg,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2531,7 +2554,7 @@ static unsigned int show_line(lib$vm_action_rtn act, void *arg,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2628,7 +2651,7 @@ unsigned int lib$show_vm_zone(const unsigned int *zone_id,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2652,9 +2675,10 @@ unsigned int vrt$zone_stats(const unsigned int *zone_id, uint64_t *bytes_mapped,
 /*
 * Function: vrt$zone_check_nx
 *
-* Description: Asks the memory manager, not our own bookkeeping. Every area
-*              must be committed with exactly PAGE_READWRITE (no execute, no
-*              other modifier) as one region of its own reservation, and the
+* Description: Asks the memory manager, not our own bookkeeping. Every area,
+*              and the zone's control block, must be committed with exactly
+*              PAGE_READWRITE (no execute, no other modifier) as one region of
+*              its own reservation that ends where the guard begins, and the
 *              page behind it must be reserved but not committed, as part of
 *              that same reservation. The last condition is stricter than
 *              "inaccessible": a free page behind the area would be
@@ -2673,8 +2697,9 @@ unsigned int vrt$zone_stats(const unsigned int *zone_id, uint64_t *bytes_mapped,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-08  Bruli       Claude       The control block and the guard's exact start checked too
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2689,14 +2714,27 @@ unsigned int vrt$zone_check_nx(const unsigned int *zone_id)
 
     if (!z) return st;
     vrt$$mutex_lock(&z->mtx);
+    /* the control block: read/write, its own reservation, and the guard
+     * behind it (areas++ counts it as one more mapping to pass) */
+    {
+        MEMORY_BASIC_INFORMATION mi, gi;
+        areas++;
+        if (VirtualQuery(z, &mi, sizeof mi) == sizeof mi && mi.State == MEM_COMMIT &&
+            mi.Protect == PAGE_READWRITE && mi.AllocationBase == (PVOID) z && mi.RegionSize == z->ctl_len &&
+            VirtualQuery((char *) z + z->ctl_len, &gi, sizeof gi) == sizeof gi &&
+            gi.State == MEM_RESERVE && gi.AllocationBase == (PVOID) z)
+            ok++;
+    }
     for (a = z->areas; a; a = a->next) {
         MEMORY_BASIC_INFORMATION mi, gi;
         areas++;
         if (VirtualQuery(a->map, &mi, sizeof mi) != sizeof mi) continue;
         if (mi.State != MEM_COMMIT || (mi.Protect & exec)) continue;
         if (a->user_pages) { ok++; continue; }
+        /* the committed part ends exactly at the guard: RegionSize is the
+         * run of pages with the same state and protection from a->map on */
         if (mi.Protect != PAGE_READWRITE || mi.AllocationBase != (PVOID) a->map ||
-            mi.RegionSize < a->len)
+            mi.RegionSize != a->len)
             continue;
         if (VirtualQuery(a->map + a->len, &gi, sizeof gi) != sizeof gi) continue;
         if (gi.State == MEM_RESERVE && gi.AllocationBase == (PVOID) a->map) ok++;
@@ -2706,11 +2744,101 @@ unsigned int vrt$zone_check_nx(const unsigned int *zone_id)
 }
 #else
 /*
+* Function: maps_line
+*
+* Description: The line of /proc/self/maps whose range holds addr: its start
+*              and end, its permissions ("rw-p", "---p" ...) and the whole line
+*              (for the name at its end). 1 if there is one, 0 if addr is not
+*              mapped.
+*
+* Parameters:
+*
+*       Parameter  Datatype         const/volatile  Input/Output/Both
+*       f          FILE *           -               IN/OUT
+*       addr       unsigned long    -               IN
+*       lo         unsigned long *  -               IN/OUT
+*       hi         unsigned long *  -               IN/OUT
+*       perms      char *           -               IN/OUT
+*       line       char *           -               IN/OUT
+*       len        int              -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the guard checked on Linux too)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int maps_line(FILE *f, unsigned long addr, unsigned long *lo, unsigned long *hi,
+                     char *perms, char *line, int len)
+{
+    rewind(f);
+    while (fgets(line, len, f)) {
+        if (sscanf(line, "%lx-%lx %7s", lo, hi, perms) != 3) continue;
+        if (addr >= *lo && addr < *hi) return 1;
+    }
+    return 0;
+}
+
+/*
+* Function: guarded_rw
+*
+* Description: Whether the kernel has [base, base+len) as we mapped it: one
+*              private read/write mapping, no execute, that ends exactly at
+*              base+len, carrying name where name is given; and, with guard
+*              set, behind it at least one page that allows no access at all
+*              ("---p"). The guard is looked at in the kernel's table, not in
+*              our bookkeeping: an mprotect, munmap or MAP_FIXED of someone
+*              else's over it would show here.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       f          FILE *    -               IN/OUT
+*       base       char *    const           IN
+*       len        size_t    -               IN
+*       name       char *    const           IN
+*       guard      int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the guard checked on Linux too)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int guarded_rw(FILE *f, const char *base, size_t len, const char *name, int guard)
+{
+    char line[512], perms[8];
+    unsigned long lo, hi, end = (unsigned long) base + len;
+    if (!maps_line(f, (unsigned long) base, &lo, &hi, perms, line, sizeof line)) return 0;
+    if (perms[0] != 'r' || perms[1] != 'w' || perms[2] != '-' || perms[3] != 'p') return 0;
+    if (name && !vrt$$contains(line, name)) return 0;
+    if (!guard) return 1;
+    /* the usable part ends where the guard begins - a read/write mapping
+     * that went on past base+len would mean there is no guard at all */
+    if (hi != end) return 0;
+    if (!maps_line(f, end, &lo, &hi, perms, line, sizeof line)) return 0;
+    return perms[0] == '-' && perms[1] == '-' && perms[2] == '-' && hi - end >= pagesize();
+}
+
+/*
 * Function: vrt$zone_check_nx
 *
-* Description: Asks the kernel, not our own bookkeeping, whether every area is
-*              mapped rw- (no x) and carries the zone name: evidence for tests
-*              and audits that the NX promise holds.
+* Description: Asks the kernel, not our own bookkeeping, whether every mapping
+*              of the zone is as it was made: each area and the control block
+*              mapped rw- (no x), the areas carrying the zone name, and behind
+*              each of them a guard page with no access (---) - the counterpart
+*              of the VirtualQuery check on Windows. Areas from a user get_page
+*              routine have no guard of ours and are only checked for
+*              "read/write, no execute". Evidence for tests and audits that the
+*              NX and the guard promises hold.
 *
 * Parameters:
 *
@@ -2721,8 +2849,9 @@ unsigned int vrt$zone_check_nx(const unsigned int *zone_id)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-08  Bruli       Claude       The guard pages and the control block checked too
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2732,7 +2861,6 @@ unsigned int vrt$zone_check_nx(const unsigned int *zone_id)
     unsigned int st = SS$_NORMAL;
     zone *z = zone_get(zone_id, &st);
     FILE *f;
-    char line[512];
     area *a;
     int areas = 0, ok = 0;
 
@@ -2740,19 +2868,12 @@ unsigned int vrt$zone_check_nx(const unsigned int *zone_id)
     f = fopen("/proc/self/maps", "r");
     if (!f) return SS$_NOPRIV;
     vrt$$mutex_lock(&z->mtx);
+    /* the control block counts as one more mapping that must pass */
+    areas++;
+    if (guarded_rw(f, (const char *) z, z->ctl_len, NULL, 1)) ok++;
     for (a = z->areas; a; a = a->next) {
         areas++;
-        rewind(f);
-        while (fgets(line, sizeof line, f)) {
-            unsigned long lo, hi;
-            char perms[8];
-            if (sscanf(line, "%lx-%lx %7s", &lo, &hi, perms) != 3) continue;
-            if ((unsigned long) a->map < lo || (unsigned long) a->map >= hi) continue;
-            if (perms[0] == 'r' && perms[1] == 'w' && perms[2] == '-' &&
-                (!a->named || vrt$$contains(line, z->kname)))
-                ok++;
-            break;
-        }
+        if (guarded_rw(f, a->map, a->len, a->named ? z->kname : NULL, !a->user_pages)) ok++;
     }
     vrt$$mutex_unlock(&z->mtx);
     fclose(f);
@@ -2788,7 +2909,7 @@ static vrt$$mutex g_named = VRT$MUTEX_INITIALIZER;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2840,7 +2961,7 @@ static VRT$TLS unsigned int t_zstatus = SS$_NORMAL;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2871,7 +2992,7 @@ unsigned int vrt$$zstatus(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2906,7 +3027,7 @@ void *vrt$$zalloc(unsigned int zone_id, size_t n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026

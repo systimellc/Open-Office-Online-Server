@@ -39,7 +39,7 @@
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -72,7 +72,7 @@ void url_init(url_t *u)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -104,7 +104,7 @@ void url_free(url_t *u)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -132,7 +132,7 @@ static int fail(struct dsc$descriptor *why, const struct dsc$descriptor *reason)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -160,7 +160,7 @@ static int is_digit(char c) { return c >= '0' && c <= '9'; }
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -222,7 +222,7 @@ static int ipv4_kind(const struct dsc$descriptor *h)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -265,7 +265,7 @@ static int valid_name(const struct dsc$descriptor *h)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -302,7 +302,7 @@ static int valid_ipv6(const struct dsc$descriptor *h)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -455,7 +455,7 @@ int url_parse(url_t *u, const struct dsc$descriptor *s, struct dsc$descriptor *w
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026

@@ -75,7 +75,7 @@
  * not queued a second time; one whose routine is running is queued again.
  */
 #include "vrt_int.h"
-#include <libdlm.h>
+#include "vrt_dlm.h"
 #include <pthread.h>
 #include <errno.h>
 #include <stdio.h>
@@ -185,7 +185,7 @@ static long            g_sync_usec = 2000;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -215,7 +215,7 @@ static vlock *tab_find(uint32_t lkid)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -242,7 +242,7 @@ static void tab_add(vlock *v)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -270,7 +270,7 @@ static void tab_del(vlock *v)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -300,7 +300,7 @@ static void drop(vlock *v)                  /* g_lm held                 */
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -327,7 +327,7 @@ static int lk_unused(const vlock *v)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -359,7 +359,7 @@ static void vl_free(vlock *v)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -406,7 +406,7 @@ static unsigned int map_errno(int e)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -435,7 +435,7 @@ static uint64_t fnv64(const char *p, size_t n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -475,7 +475,7 @@ static uint32_t map_flags(unsigned int f)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -527,7 +527,7 @@ static void ls_init(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -564,7 +564,7 @@ unsigned int vrt$set_lockspace(const struct dsc$descriptor *name)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -595,7 +595,7 @@ static void lk_register(vlock *v)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -638,7 +638,7 @@ static void bast_release(vlock *v)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -742,7 +742,7 @@ static void comp_ast(void *arg)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -802,7 +802,7 @@ static void blk_ast(void *arg)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1126,7 +1126,7 @@ static unsigned int enq_req(int wait, unsigned int efn, unsigned int lkmode,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1196,7 +1196,7 @@ static unsigned int enq_common(int wait, unsigned int efn, unsigned int lkmode,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1239,7 +1239,7 @@ unsigned int sys$enq(unsigned int efn, unsigned int lkmode, struct _lksb *lksb,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1288,7 +1288,7 @@ unsigned int sys$enqw(unsigned int efn, unsigned int lkmode, struct _lksb *lksb,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1383,7 +1383,7 @@ static unsigned int deq_one(uint32_t lkid, const void *valblk, unsigned int flag
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1422,7 +1422,7 @@ static int is_descendant(vlock *v, uint32_t root)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1470,7 +1470,7 @@ static unsigned int deq_all(uint32_t root, unsigned int flags, unsigned int mode
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1517,7 +1517,7 @@ static unsigned int deq_cancel(uint32_t lkid, unsigned int mode)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026

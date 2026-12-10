@@ -58,7 +58,7 @@ typedef struct {
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -89,7 +89,7 @@ static uint32_t rd32(const uint8_t *p)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -139,7 +139,7 @@ static void set_name(tbuilder *b, struct dsc$descriptor *out, const struct dsc64
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -192,7 +192,7 @@ static int is_group_name(const struct dsc$descriptor *filename);
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -232,7 +232,7 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       An identity slot beside each entry
 *
@@ -281,7 +281,7 @@ static one_register *reg_slot(tbuilder *b)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -316,7 +316,7 @@ static int have_guid(const tbuilder *b, const uint8_t g[16])
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Says whether an entry is a section group
 *   2026-12-06  Bruli       Claude       An entry without a colour has none, not black
@@ -381,7 +381,7 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -416,7 +416,7 @@ static void sort_by_order(one_register *r, size_t n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups)
 *
 * Copyright: (C) Bruli, 2026
@@ -448,7 +448,7 @@ static int is_group_name(const struct dsc$descriptor *filename)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (an index as SharePoint keeps it)
 *
 * Copyright: (C) Bruli, 2026
@@ -482,7 +482,7 @@ static int pkg_space_cb(void *user, const one_xguid *osid)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (an index as SharePoint keeps it)
 *
 * Copyright: (C) Bruli, 2026
@@ -552,7 +552,7 @@ static int pkg_object_cb(void *user, const one_pkg_object *po)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (an index as SharePoint keeps it)
 *
 * Copyright: (C) Bruli, 2026
@@ -607,7 +607,7 @@ static void in_index_order(tbuilder *b)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       The index as SharePoint keeps it (packaging)
 *
@@ -693,7 +693,7 @@ one_toc *one_toc_open(unsigned int zone, const struct dsc64$descriptor *file, co
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -717,7 +717,7 @@ size_t one_toc_count(const one_toc *toc) { return toc ? toc->nreg : 0; }
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026

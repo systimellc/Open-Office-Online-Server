@@ -2161,6 +2161,98 @@ static void bad_64(void)
     (void) utf8_valid_dx64(&d);
 }
 
+/* A segmentation fault: reported with its stack, then the process ends by
+ * the signal, as it would have without the report (dsc_fault_init). The
+ * child writes (or reads) from the start of a zone block byte by byte up
+ * to the guard page behind the block's area, and says first, on the
+ * report's stream, where the guard begins as the kernel has it. */
+static volatile int g_probe_write;
+static volatile unsigned char g_probe_sink;
+
+static void guard_probe(void)
+{
+    static const $DESCRIPTOR(k_zone, "UNIT_GUARD");
+    unsigned int zone = 0;
+    unsigned char *p = NULL;
+    volatile unsigned char *q;
+    int n = 100;
+    unsigned long lo, hi = 0, a;
+    char line[512];
+    FILE *f;
+    dsc_fault_init();
+    if (lib$create_vm_zone(&zone, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &k_zone, NULL, NULL) != SS$_NORMAL ||
+        lib$get_vm(&n, &p, &zone) != SS$_NORMAL)
+        _exit(81);
+    a = (unsigned long) (uintptr_t) p;
+    f = fopen("/proc/self/maps", "r");
+    while (f && fgets(line, sizeof line, f))
+        if (sscanf(line, "%lx-%lx", &lo, &hi) == 2 && a >= lo && a < hi) break;
+    if (f) fclose(f);
+    fprintf(stderr, "guard at 0x%016lx\n", hi);
+    for (q = p; q <= (volatile unsigned char *) (uintptr_t) hi; q++) {
+        if (g_probe_write) *q = 0x5A;
+        else g_probe_sink = *q;
+    }
+    _exit(82);                                   /* no fault: the guard is missing */
+}
+
+static void guard_write(void) { g_probe_write = 1; guard_probe(); }
+static void guard_read(void) { g_probe_write = 0; guard_probe(); }
+
+/* a fault output that never comes back - as one would that waits for a
+ * lock the faulting thread holds */
+static void stuck_output(const struct dsc$descriptor *line)
+{
+    (void) line;
+    for (;;) pause();
+}
+
+static void stuck_report(void)
+{
+    dsc_fault_init();
+    dsc_set_fatal_output(stuck_output);
+    *(volatile int *) (uintptr_t) 16 = 1;
+}
+
+static void t_segv_report(void)
+{
+    static char report[16384];
+    char want[64];
+    const char *at;
+    int sig;
+    printf("== a segmentation fault: reported with its stack, then the process ends by the signal\n");
+    dsc_set_fatal_output(NULL);
+    sig = fault_child(guard_write, report, sizeof report);
+    at = strstr(report, "guard at ");
+    snprintf(want, sizeof want, "write to %.18s, instruction at ", at ? at + 9 : "?");
+    CHECK(sig == SIGSEGV && at && strstr(report, "%DSC-F-ACCVIO, access violation (SIGSEGV): ") != NULL &&
+              strstr(report, want) != NULL,
+          "a write running into the guard page behind a zone's area: SIGSEGV, reported as a write to the "
+          "guard's first byte");
+    CHECK(strstr(report, "-DSC-I-FRAME, #0 ") != NULL && strstr(report, "-DSC-I-FRAME, #1 ") != NULL,
+          "... with the faulting thread's stack, from the instruction that faulted on");
+    {
+        /* frame #0 is the instruction of the first line, not the handler */
+        const char *ins = strstr(report, "instruction at "), *f0 = strstr(report, "-DSC-I-FRAME, #0 ");
+        size_t k = 0;
+        if (ins && f0) {
+            ins += 15;
+            f0 += 17;
+            while (ins[k] && ins[k] != '\n' && ins[k] == f0[k]) k++;
+        }
+        CHECK(ins && f0 && k > 0 && (ins[k] == '\n' || ins[k] == 0),
+              "... whose first frame is the faulting instruction itself");
+    }
+    if (getenv("UNIT_SHOW_REPORT")) printf("%s", report);
+    sig = fault_child(guard_read, report, sizeof report);
+    at = strstr(report, "guard at ");
+    snprintf(want, sizeof want, "read from %.18s, instruction at ", at ? at + 9 : "?");
+    CHECK(sig == SIGSEGV && at && strstr(report, want) != NULL,
+          "a read running into it: the same, reported as a read - the guard allows no access at all");
+    sig = fault_child(stuck_report, report, sizeof report);
+    CHECK(sig == SIGALRM, "a report that hangs (its output waits for ever) still ends the process, by SIGALRM");
+}
+
 static void t_dsccheck(void)
 {
     static char report[8192];
@@ -2309,6 +2401,7 @@ int main(void)
     t_ds();
     t_ds64();
     t_dsccheck();
+    t_segv_report();
     t_text();
     t_json();
     t_onenote_host();

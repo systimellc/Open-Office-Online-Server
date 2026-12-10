@@ -39,6 +39,7 @@ bar.noedit.web = 문서 라이브러리에서 브라우저 편집을 허용하�
 bar.noedit.locks = 문서 라이브러리에서 이 파일에 대한 잠금을 제공하지 않습니다
 bar.noedit.update = 문서 라이브러리에서 저장을 허용하지 않습니다
 bar.noedit.onenote = 이 서버는 전자 필기장을 표시하지만 아직 편집하지는 않습니다
+bar.one_editing = 테스트 버전: 단락과 제목의 텍스트를 변경할 수 있으며, 벗어나면 저장됩니다
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = 이 주소는 액세스 토큰이 포함된 양식 POST를 사용하여 WOPI 호스트가 엽니다.
@@ -123,6 +124,11 @@ one.untitled = 제목 없는 페이지
 one.ink = 이 페이지에는 잉크가 있지만 여기에는 표시되지 않습니다.
 one.empty = 이 섹션에는 페이지가 없습니다.
 one.more = 표시되지 않은 페이지: {1}개(섹션에는 최대 2000개가 표시됨).
+one.add_section = 섹션
+one.add_page = 페이지
+one.search = 이 페이지 검색
+one.inactive = 사용할 수 없음: 이 보기는 읽기 전용입니다.
+one.inactive_edit = 아직 사용할 수 없음: 단락과 제목의 텍스트만 변경할 수 있습니다.
 doc.prepare = 문서를 준비할 수 없습니다.
 doc.notpdf = 파일이 PDF 문서가 아닙니다.
 doc.magic = 파일 내용이 해당 형식과 일치하지 않습니다.
@@ -192,6 +198,13 @@ js.show_expired = 이 보기가 만료되었습니다. 프레젠테이션을 보
 js.following = 발표자를 따라가는 중
 js.presentation = 프레젠테이션
 js.slide_n = 슬라이드 {1}
+js.one.saving = 저장하는 중…
+js.one.saved = 저장됨
+js.one.conflict = 저장되지 않음: 그 사이에 섹션이 다른 곳에서 변경되었습니다. 다시 여세요.
+js.one.refused = 저장되지 않음: 이 단락은 아직 이 변경을 받을 수 없습니다.
+js.one.locked = 저장되지 않음: 다른 사용자가 섹션을 잠갔습니다.
+js.one.denied = 저장되지 않음: 이 섹션을 변경할 권한이 없습니다.
+js.one.failed = 저장되지 않음: 서버에서 변경 내용을 저장할 수 없습니다.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = 명령

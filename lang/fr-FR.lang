@@ -39,6 +39,7 @@ bar.noedit.web = la bibliothèque de documents ne permet pas de le modifier dans
 bar.noedit.locks = la bibliothèque de documents ne propose pas de verrous pour ce fichier
 bar.noedit.update = la bibliothèque de documents n’accepte pas son enregistrement
 bar.noedit.onenote = ce serveur affiche les blocs-notes, mais ne les modifie pas encore
+bar.one_editing = Version d’essai : le texte des paragraphes et des titres peut être modifié, et il est enregistré lorsque vous le quittez
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Cette adresse est ouverte par un hôte WOPI avec un formulaire POST qui contient le jeton d’accès.
@@ -123,6 +124,11 @@ one.untitled = Page sans titre
 one.ink = Cette page contient de l’encre manuscrite, qui n’est pas affichée ici.
 one.empty = Cette section ne contient aucune page.
 one.more = Pages non affichées : {1} (une section en affiche au plus 2000).
+one.add_section = Section
+one.add_page = Page
+one.search = Rechercher dans cette page
+one.inactive = Non disponible : cet affichage est en lecture seule.
+one.inactive_edit = Pas encore disponible : seul le texte des paragraphes et des titres peut être modifié.
 doc.prepare = Le document n’a pas pu être préparé.
 doc.notpdf = Le fichier n’est pas un document PDF.
 doc.magic = Le contenu du fichier ne correspond pas à son type.
@@ -192,6 +198,13 @@ js.show_expired = Cet affichage a expiré. Rechargez la page dans votre biblioth
 js.following = Suivi du présentateur
 js.presentation = Présentation
 js.slide_n = Diapositive {1}
+js.one.saving = Enregistrement…
+js.one.saved = Enregistré
+js.one.conflict = Non enregistré : la section a été modifiée ailleurs entre-temps. Ouvrez-la de nouveau.
+js.one.refused = Non enregistré : ce paragraphe ne peut pas encore accepter cette modification.
+js.one.locked = Non enregistré : quelqu’un d’autre a verrouillé la section.
+js.one.denied = Non enregistré : vous n’êtes pas autorisé à modifier cette section.
+js.one.failed = Non enregistré : le serveur n’a pas pu enregistrer la modification.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Commandes

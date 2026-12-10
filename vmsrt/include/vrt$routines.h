@@ -72,8 +72,11 @@ unsigned int vrt$array_free(const unsigned int *zone_id,
                             struct dsc$descriptor_a *descriptor);
 
 /* ---- zones -------------------------------------------------------- */
-/* Checks via /proc/self/maps that every area of the zone is mapped
- * without execute permission and carries the zone name.               */
+/* Asks the kernel (/proc/self/maps) or the memory manager (VirtualQuery)
+ * whether every area of the zone and its control block is mapped
+ * read/write without execute permission, the areas with the zone name,
+ * and is followed by a guard page that allows no access. SS$_NORMAL, or
+ * SS$_ABORT if one of them is not as it was made.                      */
 unsigned int vrt$zone_check_nx(const unsigned int *zone_id);
 /* Verify header and trailer of one allocated block (base_address is
  * the address of the pointer, as for LIB$FREE_VM). LIB$_BADTAGVAL if
@@ -96,6 +99,48 @@ unsigned int vrt$set_astlm(unsigned int limit, unsigned int *previous);
 /* ---- lock manager ------------------------------------------------- */
 /* Lockspace name (default VMSRT or env VRT$LOCKSPACE); before 1st $ENQ */
 unsigned int vrt$set_lockspace(const struct dsc$descriptor *name);
+
+/* ---- the farm: an OpenVMS Cluster of servers that share nothing -------
+ * The lock manager of $ENQ/$DEQ, distributed over the nodes of a farm
+ * (src/vrt_farm.h has the definitions; README, "The farm"). The farm's
+ * configuration is text the program keeps (the WOPI server: in the
+ * registry) and hands back to VRT$FARM_START; the cluster password is
+ * kept apart from it, as CLUSTER_AUTHORIZE.DAT is.                      */
+/* text routines: the configuration to keep (after every change of it),
+ * and the node's console messages (%CNXMAN, ...). Called from the
+ * farm's own thread, never with a lock of the farm held.               */
+typedef void (*vrt$farm_rtn)(const struct dsc$descriptor *text, vms_arg_t prm);
+/* A farm of one node, this one: its configuration (cluster group number,
+ * EXPECTED_VOTES, RECNXINTERVAL, TIMVCFAIL, the node) and a new cluster
+ * password. Nobody chooses votes: the farm gives them (an odd number of
+ * voting nodes), and no node is the master.                           */
+unsigned int vrt$farm_create(const struct dsc$descriptor *node, const struct dsc$descriptor *address,
+                             struct dsc$descriptor *config, struct dsc$descriptor *password);
+/* Adds this node to the farm that member (host:port, any of its nodes)
+ * belongs to and returns the farm's configuration with this node in it. */
+unsigned int vrt$farm_join(const struct dsc$descriptor *node, const struct dsc$descriptor *address,
+                           const struct dsc$descriptor *member, unsigned int group,
+                           const struct dsc$descriptor *password, struct dsc$descriptor *config);
+/* Removes node from the farm of configuration config: this node before
+ * it leaves, or one that is gone for good. Any member that is up takes
+ * the request; the farm balances its votes anew.                     */
+unsigned int vrt$farm_leave(const struct dsc$descriptor *node, const struct dsc$descriptor *config,
+                            const struct dsc$descriptor *password);
+/* Starts this node of the farm; before the first $ENQ. Without it the
+ * process is a node of its own, with nothing to share.                */
+unsigned int vrt$farm_start(const struct dsc$descriptor *node, const struct dsc$descriptor *config,
+                            const struct dsc$descriptor *password, vrt$farm_rtn save_routine,
+                            vrt$farm_rtn message_routine, vms_arg_t prm);
+/* Leaves the farm's circuits; this node's locks are released.          */
+unsigned int vrt$farm_stop(void);
+/* The farm as this node sees it, as text (SHOW CLUSTER).               */
+unsigned int vrt$farm_show(struct dsc$descriptor *text);
+/* The farm as the node named node (empty: the first of config that
+ * answers) sees it - another process's node, a server's service.       */
+unsigned int vrt$farm_query(const struct dsc$descriptor *node, const struct dsc$descriptor *config,
+                            const struct dsc$descriptor *password, struct dsc$descriptor *text);
+/* An AST at every change of this node's state (member, quorum lost ...) */
+unsigned int vrt$farm_watch(vrt$ast_rtn astadr, vms_arg_t astprm);
 
 #ifdef __cplusplus
 }
@@ -120,6 +165,14 @@ unsigned int vrt$set_lockspace(const struct dsc$descriptor *name);
 #define VRT$GET_PRIVS      vrt$get_privs
 #define VRT$SET_ASTLM      vrt$set_astlm
 #define VRT$SET_LOCKSPACE  vrt$set_lockspace
+#define VRT$FARM_CREATE    vrt$farm_create
+#define VRT$FARM_JOIN      vrt$farm_join
+#define VRT$FARM_LEAVE     vrt$farm_leave
+#define VRT$FARM_START     vrt$farm_start
+#define VRT$FARM_STOP      vrt$farm_stop
+#define VRT$FARM_SHOW      vrt$farm_show
+#define VRT$FARM_QUERY     vrt$farm_query
+#define VRT$FARM_WATCH     vrt$farm_watch
 #endif
 
 #endif

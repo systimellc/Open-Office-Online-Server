@@ -39,6 +39,7 @@ bar.noedit.web = dokumenditeek ei luba seda brauseris redigeerida
 bar.noedit.locks = dokumenditeek ei paku sellele lukke
 bar.noedit.update = dokumenditeek ei võta selle salvestamist vastu
 bar.noedit.onenote = see server kuvab märkmikke, kuid ei redigeeri neid veel
+bar.one_editing = Testversioon: lõikude ja pealkirjade teksti saab muuta ning see salvestatakse, kui sellest lahkute
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Selle aadressi avab WOPI host vormi POST-päringuga, mis sisaldab juurdepääsuluba.
@@ -123,6 +124,11 @@ one.untitled = Pealkirjata leht
 one.ink = Sellel lehel on käsikiri, mida siin ei kuvata.
 one.empty = Selles jaotises pole lehti.
 one.more = Kuvamata lehed: {1} (jaotis kuvab kuni 2000).
+one.add_section = Jaotis
+one.add_page = Lehekülg
+one.search = Otsi sellelt leheküljelt
+one.inactive = Pole saadaval: see vaade on kirjutuskaitstud.
+one.inactive_edit = Pole veel saadaval: muuta saab ainult lõikude ja pealkirjade teksti.
 doc.prepare = Dokumenti ei saanud ette valmistada.
 doc.notpdf = Fail pole PDF-dokument.
 doc.magic = Faili sisu ei vasta selle tüübile.
@@ -192,6 +198,13 @@ js.show_expired = See vaade on aegunud. Esitluse nägemiseks laadige leht dokume
 js.following = Esitleja jälgimine
 js.presentation = Esitlus
 js.slide_n = Slaid {1}
+js.one.saving = Salvestamine…
+js.one.saved = Salvestatud
+js.one.conflict = Ei salvestatud: jaotist on vahepeal mujal muudetud. Avage see uuesti.
+js.one.refused = Ei salvestatud: see lõik ei saa seda muudatust veel vastu võtta.
+js.one.locked = Ei salvestatud: keegi teine on jaotise lukustanud.
+js.one.denied = Ei salvestatud: teil pole lubatud seda jaotist muuta.
+js.one.failed = Ei salvestatud: server ei saanud muudatust salvestada.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Käsud

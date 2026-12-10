@@ -73,7 +73,7 @@ static BCRYPT_ALG_HANDLE g_sha;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -109,7 +109,7 @@ static int read_current(wchar_t *first)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -136,7 +136,7 @@ static int current_slot(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -167,7 +167,7 @@ static int set_current_slot(int slot)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -207,7 +207,7 @@ void proofkeys_unload(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -296,7 +296,7 @@ int proofkeys_load(struct dsc$descriptor *err)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -337,7 +337,7 @@ static int sha256(BCRYPT_ALG_HANDLE alg, const struct dsc64$descriptor *data, un
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -389,7 +389,7 @@ int plat_proof_sign(int old, const struct dsc64$descriptor *data, struct dsc$des
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -451,7 +451,7 @@ int plat_proof_public(int old, struct dsc$descriptor *modulus, struct dsc$descri
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -518,7 +518,7 @@ int key_grant_service(ULONG_PTR key, const struct dsc$descriptor *service_sid, s
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -575,7 +575,7 @@ static int create_key(NCRYPT_PROV_HANDLE prov, int slot, const struct dsc$descri
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -629,7 +629,7 @@ int proofkeys_create(const struct dsc$descriptor *service_sid, struct dsc$descri
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -666,7 +666,7 @@ int proofkeys_rotate(const struct dsc$descriptor *service_sid, struct dsc$descri
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026

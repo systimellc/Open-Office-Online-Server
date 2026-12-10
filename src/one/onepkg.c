@@ -40,6 +40,10 @@
  * each object. A later revision's objects come after an earlier one's, so
  * the model replaces as the revision store's layering would.
  *
+ * How it is written: "the writer" below - an edit is saved as a new
+ * revision of each edited object space, in data elements of the same kinds,
+ * with a new storage index; the rest of the package is copied as it is.
+ *
  * Nothing in the package is trusted: a field is read through a cursor that
  * stops at the end of the stream object it belongs to, a stream object's
  * length is checked against the image, nesting is bounded (NEST_MAX), a
@@ -132,11 +136,22 @@ typedef struct { cellid cell; one_xguid map; unsigned char done; } cmap;
 typedef struct { one_xguid rev, map; } rmap;
 /* an object group's declarations and data (2.2.1.12.6), paired by position:
  * the i-th datum is the i-th declaration's */
-typedef struct { unsigned char blob; one_xguid key; uint64_t part; one_xguid blobid; } gdecl;
+typedef struct {
+    unsigned char blob;
+    one_xguid key;
+    uint64_t  part;
+    one_xguid blobid;
+    size_t    at, end;           /* its stream object, header included: what
+                                  * the writer copies when it redeclares the
+                                  * object with this partition unchanged     */
+} gdecl;
 typedef struct {
     uint32_t  kind;              /* SO_OBJ_DATA, SO_EXCLUDED or SO_BLOB_REF  */
+    size_t    at, end;           /* its stream object, header included       */
     size_t    refs;              /* its Extended GUID array (count first)    */
     size_t    cells;             /* its Cell ID array (count first)          */
+    size_t    lenat;             /* SO_OBJ_DATA: where the Binary Item's
+                                  * length begins - the end of the arrays    */
     size_t    data;              /* SO_OBJ_DATA: its bytes ...               */
     size_t    len;               /*   ... and their length                   */
     one_xguid blob;              /* SO_BLOB_REF: the Object Data BLOB        */
@@ -154,6 +169,8 @@ typedef struct {
     unsigned int   zone;
     const one_pkg_sink *sink;
     void          *user;
+    one_xguid si;                /* the storage index Packaging Start names:
+                                  * the only one whose mappings count        */
     delem  *el;  size_t nel, capel;
     cmap   *cm;  size_t ncm, capcm;
     rmap   *rm;  size_t nrm, caprm;
@@ -205,7 +222,7 @@ typedef struct { size_t at, end; int bad; } cur;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -235,7 +252,7 @@ static void cur_init(const pk *p, cur *c, size_t at, size_t end)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -269,7 +286,7 @@ static uint64_t c_le(const pk *p, cur *c, unsigned k)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -302,7 +319,7 @@ static void c_bytes(const pk *p, cur *c, uint8_t *out, size_t k)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -343,7 +360,7 @@ static uint64_t c_cu64(const pk *p, cur *c)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -381,7 +398,7 @@ static void c_xguid(const pk *p, cur *c, one_xguid *g)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -415,7 +432,7 @@ static void c_serial(const pk *p, cur *c)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -446,7 +463,7 @@ static void c_cell(const pk *p, cur *c, cellid *x)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -474,7 +491,7 @@ static size_t c_count(const pk *p, cur *c)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -503,7 +520,7 @@ static int xeq(const one_xguid *a, const one_xguid *b)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -528,7 +545,7 @@ static int xis(const one_xguid *g, uint32_t n, const uint8_t *guid)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -561,7 +578,7 @@ static int xnull(const one_xguid *g)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -588,6 +605,8 @@ static void *grow(const pk *p, void *arr, size_t *cap, size_t n, size_t size)
 
 /* a stream object header ([MS-FSSHTTPB] 2.2.1.5), decoded */
 typedef struct {
+    size_t        hdr;          /* where the header itself begins: a stream
+                                 * object the writer copies runs from here   */
     uint32_t      type;
     unsigned char end;          /* an end header                             */
     unsigned char compound;     /* a start header of a compound object       */
@@ -618,8 +637,9 @@ typedef struct {
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-08  Bruli       Claude       The header's own offset kept (for the writer)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -629,6 +649,7 @@ static int soh_read(const pk *p, size_t off, soh *h)
     cur c;
     uint64_t v, len = 0;
     mem_fill(h, 0, sizeof *h);
+    h->hdr = off;
     cur_init(p, &c, off, p->n);
     if (c.bad || c.at >= c.end) return 0;
     switch (p->d[off] & 3u) {
@@ -687,7 +708,7 @@ static int soh_read(const pk *p, size_t off, soh *h)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -740,7 +761,7 @@ typedef int (*so_fn)(pk *p, const soh *h, void *ctx);
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -783,7 +804,7 @@ static int so_each(pk *p, size_t pos, uint32_t end_type, so_fn fn, void *ctx, si
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -838,7 +859,7 @@ static int index_map(pk *p, const soh *h, void *ctx)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -889,8 +910,9 @@ static int manifest_part(pk *p, const soh *h, void *ctx)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-08  Bruli       Claude       Only the storage index Packaging Start names is read
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -912,7 +934,16 @@ static int index_elem(pk *p, const soh *h, void *ctx)
     e.body = h->at + h->len;
     p->st.elements++;
     if (e.type == DE_FRAGMENT) p->st.fragments++;
-    if (e.type == DE_STORAGE_INDEX) return so_each(p, e.body, SO_DATA_ELEMENT, index_map, (void *) 0, (size_t *) 0);
+    /* Only the storage index that Packaging Start names is read. A package
+     * may carry another - an earlier index left behind by a writer that
+     * appends, as the writer below does not but another may - and its
+     * mappings name cell manifests and revisions that are no longer
+     * current; read as well, the first of two mappings of a cell would win,
+     * whichever index it came from. */
+    if (e.type == DE_STORAGE_INDEX) {
+        if (!xeq(&e.id, &p->si)) return 1;
+        return so_each(p, e.body, SO_DATA_ELEMENT, index_map, (void *) 0, (size_t *) 0);
+    }
     if (e.type == DE_STORAGE_MANIFEST)
         return so_each(p, e.body, SO_DATA_ELEMENT, manifest_part, (void *) 0, (size_t *) 0);
     a = grow(p, p->el, &p->capel, p->nel, sizeof(delem));
@@ -941,7 +972,7 @@ static int index_elem(pk *p, const soh *h, void *ctx)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -977,7 +1008,7 @@ typedef struct { one_xguid id, base; int seen; } rhead;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -1013,7 +1044,7 @@ static int rev_head_part(pk *p, const soh *h, void *ctx)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -1045,7 +1076,7 @@ static int rev_head(pk *p, const delem *e, rhead *r)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -1092,8 +1123,9 @@ static const delem *find_rev(pk *p, const one_xguid *rev)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-08  Bruli       Claude       Its stream object's range kept (for the writer)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1106,6 +1138,10 @@ static int group_decl(pk *p, const soh *h, void *ctx)
     (void) ctx;
     if (h->type != SO_OBJ_DECL && h->type != SO_BLOB_DECL) return 1;
     mem_fill(&g, 0, sizeof g);
+    /* where the whole declaration lies, for the writer, which copies the
+     * declarations of the partitions it leaves as they are byte for byte */
+    g.at = h->hdr;
+    if (!so_skip(p, h, 1, &g.end)) { PK_WHY(p, "packaging: an object declaration is malformed"); return 0; }
     cur_init(p, &c, h->at, h->at + h->len);
     c_xguid(p, &c, &g.key);
     if (h->type == SO_BLOB_DECL) {
@@ -1138,7 +1174,7 @@ static int group_decl(pk *p, const soh *h, void *ctx)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -1168,7 +1204,7 @@ static void skip_xguids(const pk *p, cur *c)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -1203,8 +1239,9 @@ static void skip_cells(const pk *p, cur *c)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-08  Bruli       Claude       Its stream object's range and the arrays' end kept (for the writer)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1218,6 +1255,9 @@ static int group_datum(pk *p, const soh *h, void *ctx)
     if (h->type != SO_OBJ_DATA && h->type != SO_EXCLUDED && h->type != SO_BLOB_REF) return 1;
     mem_fill(&g, 0, sizeof g);
     g.kind = h->type;
+    /* the whole datum, for the writer (as in group_decl) */
+    g.at = h->hdr;
+    if (!so_skip(p, h, 1, &g.end)) { PK_WHY(p, "packaging: an object's data is malformed"); return 0; }
     cur_init(p, &c, h->at, h->at + h->len);
     g.refs = c.at;
     skip_xguids(p, &c);
@@ -1226,7 +1266,9 @@ static int group_datum(pk *p, const soh *h, void *ctx)
     if (h->type == SO_OBJ_DATA) {
         /* a Binary Item: its length, then its bytes, which must lie within
          * this stream object */
-        uint64_t len = c_cu64(p, &c);
+        uint64_t len;
+        g.lenat = c.at;
+        len = c_cu64(p, &c);
         if (!c.bad && len > (uint64_t) (c.end - c.at)) c.bad = 1;
         g.data = c.at;
         g.len = c.bad ? 0 : (size_t) len;
@@ -1260,7 +1302,7 @@ static int group_datum(pk *p, const soh *h, void *ctx)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -1293,7 +1335,7 @@ static int group_part(pk *p, const soh *h, void *ctx)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-06  Bruli       Claude       Binary Item length stripped (as SharePoint writes it)
 *
@@ -1352,7 +1394,7 @@ typedef struct {
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -1402,7 +1444,7 @@ static int frag_part(pk *p, const soh *h, void *ctx)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -1497,7 +1539,7 @@ bad:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -1546,7 +1588,7 @@ static int find_blob(pk *p, const one_xguid *id, struct dsc64$descriptor *out, i
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -1582,7 +1624,7 @@ static size_t find_part(const pk *p, const one_xguid *key, uint64_t part, int bl
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -1635,7 +1677,7 @@ static int decode_refs(pk *p, size_t at, size_t end, size_t *count)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the pages a page series names)
 *
 * Copyright: (C) Bruli, 2026
@@ -1684,7 +1726,7 @@ static int decode_cells(pk *p, size_t at, size_t end, size_t *count)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -1727,7 +1769,7 @@ static int enqueue_cell(pk *p, const cellid *x)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-06  Bruli       Claude       BLOB by either identity, or from fragments
 *   2026-12-06  Bruli       Claude       The object spaces it references handed on
@@ -1827,7 +1869,7 @@ static int emit_object(pk *p, size_t i)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -1871,7 +1913,7 @@ static int read_group(pk *p, const delem *e)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -1922,7 +1964,7 @@ static int rev_body_part(pk *p, const soh *h, void *ctx)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -1961,7 +2003,7 @@ static int cur_part(pk *p, const soh *h, void *ctx)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -2023,7 +2065,7 @@ static int walk_from(pk *p, size_t start, unsigned char *seen)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -2070,7 +2112,7 @@ static int order_cells(pk *p)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-06  Bruli       Claude       Default context first (SharePoint keeps versions)
 *
@@ -2142,6 +2184,1126 @@ static int read_cell(pk *p, const cellid *x)
     return order_cells(p);
 }
 
+/* ---- the writer: a new revision in the packaging -------------------------- *
+ *
+ * What a save writes. For every object space (page) with edits: an object
+ * group that declares the changed objects again, with their new property
+ * sets; a revision manifest whose base is the space's current revision and
+ * whose one object group is that group; a cell manifest that names the new
+ * revision as current. Then a new storage index - the old one's mappings,
+ * except that each edited space's cell now maps to its new cell manifest,
+ * and a mapping for each new revision - and Packaging Start names it.
+ * Everything else is copied byte for byte, in its order.
+ *
+ * Why that shape. It is the shape SharePoint itself keeps a page's changes
+ * in - a section copied out of a SharePoint 2019 library shows it: a page's
+ * cell manifest names a revision whose manifest names a base revision,
+ * declares no root objects (the base chain's first revision does; the
+ * reader takes the roots from there) and refers to exactly one object group,
+ * which declares only the objects that changed, each as its JCID (partition
+ * 4) and its property set (partition 1). A revision is never changed once
+ * written ([MS-ONESTORE] 2.1.8, and a client that has synchronised it keeps
+ * it), so an edit is a new revision on top, not new bytes in an old one.
+ *
+ * What is left out of the new package: the old storage index - a reader
+ * that walked both would meet two mappings of an edited cell, and which
+ * one wins would depend on the reader (onepkg's reader reads only the index
+ * Packaging Start names; another may not) - and an old cell manifest that no
+ * mapping names any more. The old revisions and their object groups stay:
+ * the new revision is built on them. Bytes after Packaging End (a file from
+ * SharePoint has zeros there) are not part of the format and are not
+ * copied.
+ *
+ * Identities. The save draws one random GUID and numbers the new parts 1,
+ * 2, 3 under it - OneNote names its new parts the same way, one GUID and
+ * rising numbers (in the file above, a revision is {e913415f..., 24} and its
+ * object group {e913415f..., 25}).
+ *
+ * Serial numbers. A data element and a storage index mapping carry a serial
+ * number - a GUID and a number - where the source's storage index does. A
+ * synchronising client uses them to know which parts it has seen already
+ * ([MS-FSSHTTPB] 2.2.1.9; its knowledge is a range of numbers under each
+ * GUID). The new parts are numbered 1, 2, 3 under a second GUID of the
+ * save's own, not "the highest number so far + 1" under the GUID the file
+ * uses: the server hands out numbers under its GUID, and a number taken
+ * from the file could meanwhile have been given to another change - one
+ * under a GUID nobody else uses cannot clash with anything.
+ *
+ * Encodings: every header and every compact number takes the shortest form
+ * that holds its value, as SharePoint writes them (a stream object longer
+ * than 32766 bytes, for one, has its length as a three-byte compact number
+ * when that is enough).
+ *
+ * Not verified here: that SharePoint and OneNote accept the result. The
+ * image is read back by the reader above; test on a copy of a notebook. */
+
+/* the partitions of one object the writer carries over: [MS-ONESTORE] 2.7.6
+ * defines three (1 the property set, 2 the file data, 4 the JCID) */
+#define WPART_MAX 4u
+
+/* a stream object of the package as the writer copies it: a data element
+ * (type its data element type) or anything else (type 0, which no data
+ * element has - copied all the same, since what is not understood is not
+ * dropped) */
+typedef struct {
+    one_xguid     id;
+    uint32_t      type;
+    size_t        at, end;       /* the whole stream object, headers included */
+    unsigned char serial;        /* a data element that carries a serial      */
+    unsigned char drop;          /* not copied into the new package           */
+} welem;
+
+/* a mapping of the storage index: where it lies, and for a cell mapping its
+ * Cell ID (copied as it is) and the cell manifest it names */
+typedef struct {
+    uint32_t  type;              /* SO_SI_CELL, SO_SI_REVISION or another     */
+    size_t    at, end;           /* the stream object, header included        */
+    size_t    own, cell_end;     /* SO_SI_CELL: its own data, and where its
+                                  * Cell ID ends                              */
+    cellid    cell;
+    one_xguid map;               /* SO_SI_CELL: the cell manifest it names    */
+    size_t    by;                /* SO_SI_CELL: 1 + the edited space whose new
+                                  * cell manifest it names instead; 0: copied */
+} wmap;
+
+/* one partition of an edited object: its declaration and its datum */
+typedef struct {
+    uint64_t part;
+    size_t   decl_at, decl_end;
+    size_t   data_at, data_end;
+} wpart;
+
+/* an edited object, as the group that declares it last has it */
+typedef struct {
+    size_t   sp;                 /* its space (pkw.sp)                        */
+    wpart    parts[WPART_MAX];   /* its partitions, in that group's order     */
+    size_t   nparts;
+    size_t   main;               /* which of them is partition 1              */
+    uint64_t nref, ncell;        /* partition 1's two reference counts        */
+    size_t   arrays_at, arrays_end; /* its Extended GUID and Cell ID arrays   */
+    size_t   pset_at, pset_len;  /* and its property set                      */
+    int      found;
+} wobj;
+
+/* an object space that gets a new revision */
+typedef struct {
+    one_xguid osid;
+    size_t    map;               /* its cell's mapping (pkw.wm)               */
+    one_xguid rev;               /* its current revision: the new one's base  */
+    one_xguid cm_old;            /* its current cell manifest                 */
+    uint32_t  n_group, n_rid, n_rman, n_cman;   /* its new parts: numbers
+                                  * under the save's GUID                     */
+} wspace;
+
+typedef struct {
+    pk       p;                  /* the source, parsed as the reader parses it */
+    const one_pkg_edit *ed;      /* the edits (the caller's)                   */
+    size_t   ned;
+    welem   *el;  size_t nel, capel;
+    wmap    *wm;  size_t nwm, capwm;
+    wspace  *sp;  size_t nsp;
+    wobj    *ob;                 /* one per edit, in the edits' order          */
+    size_t   pkg_at, pkg_body;   /* the data element package: its start
+                                  * header, and where its first element is     */
+    uint8_t  schema[16];
+    int      serials;            /* the new parts carry serial numbers         */
+    uint8_t  gid[16];            /* the save's GUID for identities ...         */
+    uint8_t  gser[16];           /* ... and the one for serial numbers         */
+    uint32_t n_si;               /* the new storage index's number             */
+    uint64_t ser;                /* the last serial number given               */
+    struct dsc64$descriptor out; /* the new image, in the writing pass         */
+    int      writing;            /* 0 while sizing                             */
+    size_t   len;                /* the image so far                           */
+    unsigned int st;             /* ONE_S_OK, or the first failure             */
+} pkw;
+
+/* the first failure's status and reason are kept (PK_WHY keeps the first
+ * reason, so a reason a reading step gave survives the more general one
+ * its caller adds) */
+#define W_FAIL(w, status, text) \
+    do { if ((w)->st == ONE_S_OK) (w)->st = (status); PK_WHY(&(w)->p, text); } while (0)
+
+/*
+* Function: w_elem
+*
+* Description: One stream object of the data element package, for the writer:
+*              where it lies, and for a data element its identity, its type and
+*              whether it carries a serial number. A data element also goes
+*              into the reader's table (find_elem, find_rev). so_each's
+*              callback.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          pk *      -               IN/OUT
+*       h          soh *     const           IN
+*       ctx        void *    -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int w_elem(pk *p, const soh *h, void *ctx)
+{
+    pkw *w = (pkw *) ctx;
+    welem e;
+    void *a;
+    mem_fill(&e, 0, sizeof e);
+    e.at = h->hdr;
+    if (!so_skip(p, h, 1, &e.end)) { PK_WHY(p, "packaging: a compound stream object has no proper end"); return 0; }
+    if (h->type == SO_DATA_ELEMENT && h->compound) {
+        cur c;
+        delem d;
+        uint64_t t;
+        cur_init(p, &c, h->at, h->at + h->len);
+        c_xguid(p, &c, &e.id);
+        /* a serial number is one byte 0 (none) or 0x80 and 24 bytes */
+        e.serial = (unsigned char) (!c.bad && c.at < c.end && p->d[c.at] == 0x80u);
+        c_serial(p, &c);
+        t = c_cu64(p, &c);
+        if (c.bad) { PK_WHY(p, "packaging: a data element's own fields are malformed"); return 0; }
+        e.type = t > 0xFFFFu ? 0xFFFFu : (uint32_t) t;
+        if (!e.type) e.type = 0xFFFFu;       /* 0 marks "not a data element" */
+        mem_fill(&d, 0, sizeof d);
+        mem_move(&d.id, &e.id, sizeof d.id);
+        d.type = e.type;
+        d.body = h->at + h->len;
+        a = grow(p, p->el, &p->capel, p->nel, sizeof(delem));
+        if (!a) { PK_WHY(p, "out of memory"); return 0; }
+        p->el = (delem *) a;
+        mem_move(&p->el[p->nel++], &d, sizeof d);
+    }
+    a = grow(p, w->el, &w->capel, w->nel, sizeof(welem));
+    if (!a) { PK_WHY(p, "out of memory"); return 0; }
+    w->el = (welem *) a;
+    mem_move(&w->el[w->nel++], &e, sizeof e);
+    return 1;
+}
+
+/*
+* Function: w_map
+*
+* Description: One mapping of the storage index, for the writer: where it lies
+*              and, for a cell mapping, where its Cell ID ends and which cell
+*              manifest it names; and into the reader's tables as well
+*              (index_map), which find_rev looks revisions up in. so_each's
+*              callback.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          pk *      -               IN/OUT
+*       h          soh *     const           IN
+*       ctx        void *    -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int w_map(pk *p, const soh *h, void *ctx)
+{
+    pkw *w = (pkw *) ctx;
+    wmap m;
+    void *a;
+    mem_fill(&m, 0, sizeof m);
+    m.type = h->type;
+    m.at = h->hdr;
+    if (!so_skip(p, h, 1, &m.end)) { PK_WHY(p, "packaging: a mapping of the storage index is malformed"); return 0; }
+    if (h->type == SO_SI_CELL) {
+        cur c;
+        cur_init(p, &c, h->at, h->at + h->len);
+        m.own = c.at;
+        c_cell(p, &c, &m.cell);
+        m.cell_end = c.at;
+        c_xguid(p, &c, &m.map);
+        if (c.bad) { PK_WHY(p, "packaging: a cell mapping of the storage index is malformed"); return 0; }
+    }
+    if (!index_map(p, h, (void *) 0)) return 0;
+    a = grow(p, w->wm, &w->capwm, w->nwm, sizeof(wmap));
+    if (!a) { PK_WHY(p, "out of memory"); return 0; }
+    w->wm = (wmap *) a;
+    mem_move(&w->wm[w->nwm++], &m, sizeof m);
+    return 1;
+}
+
+/*
+* Function: w_group
+*
+* Description: Read the object group e of the space sp and note, for each
+*              edited object of that space the group declares, its partitions
+*              as this group has them. The reader takes an object from every
+*              group that declares its property set (partition 1) as object
+*              data and holds its JCID (partition 4) too, a later such group
+*              replacing an earlier one (read_group, emit_object); the writer
+*              notes the same declaration, so what it redeclares is what the
+*              reader showed.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       w          pkw *     -               IN/OUT
+*       sp         size_t    -               IN
+*       e          delem *   const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int w_group(pkw *w, size_t sp, const delem *e)
+{
+    pk *p = &w->p;
+    size_t i, j, k;
+    p->ngd = 0;
+    p->ngv = 0;
+    if (!so_each(p, e->body, SO_DATA_ELEMENT, group_part, (void *) 0, (size_t *) 0)) return 0;
+    if (p->ngd != p->ngv) { PK_WHY(p, "packaging: an object group's declarations and data do not pair up"); return 0; }
+    for (k = 0; k < w->ned; k++) {
+        wobj *o = &w->ob[k];
+        const one_xguid *key = &w->ed[k].key;
+        if (o->sp != sp) continue;
+        /* the group's last declaration of the object's property set (the
+         * reader hands on each in turn, so the last one is what it showed) */
+        for (i = p->ngd; i-- > 0; )
+            if (!p->gd[i].blob && p->gd[i].part == PART_DATA && p->gv[i].kind == SO_OBJ_DATA &&
+                xeq(&p->gd[i].key, key)) break;
+        if (i == (size_t) -1) continue;
+        /* without a JCID in the same group the reader passes the object over
+         * (emit_object): then this group is not where it came from either */
+        j = find_part(p, key, PART_JCID, 0, SO_OBJ_DATA);
+        if (j == (size_t) -1 || p->gv[j].len < 4) continue;
+
+        o->nparts = 0;
+        o->found = 1;
+        for (j = 0; j < p->ngd; j++) {
+            wpart *t;
+            if (!xeq(&p->gd[j].key, key)) continue;
+            if (o->nparts == WPART_MAX) {
+                W_FAIL(w, ONE_E_UNSUPPORTED, "packaging: an edited object has more partitions than the writer carries over");
+                return 0;
+            }
+            t = &o->parts[o->nparts];
+            t->part = p->gd[j].part;
+            t->decl_at = p->gd[j].at;
+            t->decl_end = p->gd[j].end;
+            t->data_at = p->gv[j].at;
+            t->data_end = p->gv[j].end;
+            if (j == i) {
+                /* partition 1: the declaration's reference counts are kept,
+                 * since the new property set references exactly what the old
+                 * one did (the model replaces values, not references) - read
+                 * here from the declaration itself, past its identity, its
+                 * partition and its size */
+                soh dh;
+                cur c;
+                if (!soh_read(p, p->gd[j].at, &dh)) { PK_WHY(p, "packaging: an object declaration is malformed"); return 0; }
+                cur_init(p, &c, dh.at, dh.at + dh.len);
+                {
+                    one_xguid skip;
+                    c_xguid(p, &c, &skip);
+                }
+                (void) c_cu64(p, &c);
+                (void) c_cu64(p, &c);
+                o->nref = c_cu64(p, &c);
+                o->ncell = c_cu64(p, &c);
+                if (c.bad) { PK_WHY(p, "packaging: an object declaration is malformed"); return 0; }
+                o->main = o->nparts;
+                o->arrays_at = p->gv[j].refs;
+                o->arrays_end = p->gv[j].lenat;
+                o->pset_at = p->gv[j].data;
+                o->pset_len = p->gv[j].len;
+            }
+            o->nparts++;
+        }
+    }
+    return 1;
+}
+
+/* what w_rev_part needs: the writer and the space being read */
+typedef struct { pkw *w; size_t sp; } wctx;
+
+/*
+* Function: w_rev_part
+*
+* Description: A part of a revision manifest, for the writer: each object group
+*              it refers to is read (w_group), as rev_body_part does for the
+*              reader. so_each's callback.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          pk *      -               IN/OUT
+*       h          soh *     const           IN
+*       ctx        void *    -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int w_rev_part(pk *p, const soh *h, void *ctx)
+{
+    const wctx *x = (const wctx *) ctx;
+    one_xguid g;
+    const delem *e;
+    cur c;
+    if (h->type != SO_RM_GROUP) return 1;
+    cur_init(p, &c, h->at, h->at + h->len);
+    c_xguid(p, &c, &g);
+    if (c.bad) { PK_WHY(p, "packaging: an object group reference is malformed"); return 0; }
+    /* a group the package does not carry is passed over, as by the reader */
+    e = find_elem(p, &g, DE_OBJECT_GROUP);
+    return !e || w_group(x->w, x->sp, e);
+}
+
+/*
+* Function: w_space
+*
+* Description: Find, for the edited space k, what its new revision builds on:
+*              the cell the reader reads (its cell in the default context),
+*              that cell's manifest and current revision, and - walking the
+*              revision chain from its first revision forwards, as read_cell
+*              does - the declaration of each edited object that the reader
+*              showed.
+*
+*              A space without a cell in the default context is refused: the
+*              reader then reads another of its cells, chosen by the reference
+*              that led to the space, and the writer would have to guess which.
+*              Real files give every space such a cell.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       w          pkw *     -               IN/OUT
+*       k          size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int w_space(pkw *w, size_t k)
+{
+    pk *p = &w->p;
+    wspace *s = &w->sp[k];
+    const delem *cm, **chain;
+    one_xguid rev;
+    size_t i, n, nchain = 0;
+    wctx x;
+    int ok = 1;
+
+    for (i = 0; i < w->nwm; i++)
+        if (w->wm[i].type == SO_SI_CELL && xis(&w->wm[i].cell.a, 1, K_ROOT_DATA) && xeq(&w->wm[i].cell.b, &s->osid))
+            break;
+    if (i == w->nwm) { W_FAIL(w, ONE_E_UNSUPPORTED, "packaging: an edited page has no cell in the default context"); return 0; }
+    s->map = i;
+    mem_move(&s->cm_old, &w->wm[i].map, sizeof s->cm_old);
+    cm = find_elem(p, &s->cm_old, DE_CELL_MANIFEST);
+    if (!cm) { W_FAIL(w, ONE_E_CORRUPT, "packaging: an edited page's cell manifest is missing"); return 0; }
+    mem_fill(&rev, 0, sizeof rev);
+    if (!so_each(p, cm->body, SO_DATA_ELEMENT, cur_part, &rev, (size_t *) 0)) return 0;
+    if (xnull(&rev)) { W_FAIL(w, ONE_E_CORRUPT, "packaging: an edited page has no revision"); return 0; }
+    mem_move(&s->rev, &rev, sizeof rev);
+
+    /* the chain, newest first, bounded and without repeats (read_cell) */
+    chain = (const delem **) zalloc(p->zone, CHAIN_MAX * sizeof(const delem *));
+    if (!chain) { W_FAIL(w, ONE_E_NOMEM, "out of memory"); return 0; }
+    while (!xnull(&rev)) {
+        rhead h;
+        const delem *e = find_rev(p, &rev);
+        if (!e) break;
+        for (n = 0; n < nchain; n++)
+            if (chain[n] == e) { PK_WHY(p, "packaging: a revision builds on itself"); ok = 0; break; }
+        if (!ok) break;
+        if (nchain == CHAIN_MAX) { PK_WHY(p, "packaging: a revision chain is too long"); ok = 0; break; }
+        if (!rev_head(p, e, &h)) { ok = 0; break; }
+        chain[nchain++] = e;
+        mem_move(&rev, &h.base, sizeof rev);
+    }
+    if (ok && !nchain) { W_FAIL(w, ONE_E_CORRUPT, "packaging: an edited page's current revision is missing"); ok = 0; }
+    x.w = w;
+    x.sp = k;
+    for (n = nchain; ok && n-- > 0; )
+        ok = so_each(p, chain[n]->body, SO_DATA_ELEMENT, w_rev_part, &x, (size_t *) 0);
+    zfree(p->zone, (void *) chain);
+    return ok;
+}
+
+/* ---- the writer's encoders ---------------------------------------------------- *
+ * Every store goes through w_dx, which in the sizing pass only counts and
+ * in the writing pass stores with dsc64_put - checked against the length
+ * the sizing pass measured. A failure is sticky (W_FAIL), so the emission
+ * below reads as straight-line stores. */
+
+/*
+* Function: w_dx
+*
+* Description: Append a string to the new image (in the sizing pass: count its
+*              length). A store the sized image cannot hold means the two
+*              passes went different ways, and is refused.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               IN/OUT
+*       src        dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if src is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_dx(pkw *w, const struct dsc64$descriptor *src)
+{
+    DSC64_IN(src);
+    size_t n = src->dsc64$pq_pointer ? (size_t) src->dsc64$q_length : 0;
+    if (w->st != ONE_S_OK) return;
+    if (w->writing && !dsc64_put(&w->out, (uint64_t) w->len, src)) {
+        W_FAIL(w, ONE_E_CORRUPT, "internal: write outside the sized image");
+        return;
+    }
+    w->len += n;
+}
+
+/*
+* Function: w_bytes
+*
+* Description: Append n bytes built in a local array (a header, a number, a
+*              GUID): the one place in the writer where an address and a length
+*              are put together, into a descriptor.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       w          pkw *      -               IN/OUT
+*       b          uint8_t *  const           IN
+*       n          size_t     -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_bytes(pkw *w, const uint8_t *b, size_t n)
+{
+    struct dsc64$descriptor v;
+    dsc64_view(&v, b, n);
+    w_dx(w, &v);
+}
+
+/*
+* Function: w_src
+*
+* Description: Append n bytes of the SOURCE image from offset off. dsc64_part
+*              clamps to the source, so a piece that is not all there comes out
+*              shorter - refused: every piece copied was found by the parse,
+*              inside the file.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       w          pkw *     -               IN/OUT
+*       off        size_t    -               IN
+*       n          size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_src(pkw *w, size_t off, size_t n)
+{
+    struct dsc64$descriptor v;
+    dsc64_part(&v, &w->p.file, (uint64_t) off, (uint64_t) n);
+    if (v.dsc64$q_length != (uint64_t) n) { W_FAIL(w, ONE_E_CORRUPT, "a copied piece lies outside the source image"); return; }
+    w_dx(w, &v);
+}
+
+/*
+* Function: sz_cu64
+*
+* Description: The length of v as a compact unsigned 64-bit integer
+*              ([MS-FSSHTTPB] 2.2.1.1) in its shortest form: one byte for 0 and
+*              for values below 2^7, k bytes for values below 2^(7k) up to k =
+*              7, and nine bytes (0x80 and eight bytes) beyond.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       v          uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t sz_cu64(uint64_t v)
+{
+    size_t k;
+    for (k = 1; k <= 7; k++)
+        if (v < ((uint64_t) 1 << (7u * k))) return k;
+    return 9;
+}
+
+/*
+* Function: w_cu64
+*
+* Description: Append v as a compact unsigned 64-bit integer, in the form
+*              sz_cu64 measures. In the k-byte forms the lowest set bit marks
+*              the width - bit k-1 - and the value sits above it, which is how
+*              c_cu64 reads it back; zero is the single byte 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       w          pkw *     -               IN/OUT
+*       v          uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_cu64(pkw *w, uint64_t v)
+{
+    uint8_t b[9];
+    size_t k = sz_cu64(v), i;
+    if (k == 9) {
+        b[0] = 0x80u;
+        for (i = 0; i < 8; i++) b[1 + i] = (uint8_t) (v >> (8u * i));
+        w_bytes(w, b, 9);
+        return;
+    }
+    if (v) v = (v << k) | ((uint64_t) 1 << (k - 1));
+    for (i = 0; i < k; i++) b[i] = (uint8_t) (v >> (8u * i));
+    w_bytes(w, b, k);
+}
+
+/*
+* Function: sz_xguid
+*
+* Description: The length of g as an Extended GUID ([MS-FSSHTTPB] 2.2.1.7) in
+*              its shortest form: one byte for the null one, else the GUID's 16
+*              bytes after a number of 1, 2 or 3 bytes (5, 10 or 17 bits) or,
+*              for a larger number, 0x80 and four bytes.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       g          one_xguid *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t sz_xguid(const one_xguid *g)
+{
+    if (xnull(g)) return 1;
+    if (g->n < 0x20u) return 17;
+    if (g->n < 0x400u) return 18;
+    if (g->n < 0x20000u) return 19;
+    return 21;
+}
+
+/*
+* Function: w_xguid
+*
+* Description: Append g as an Extended GUID, in the form sz_xguid measures; the
+*              type bits are those c_xguid tells the forms apart by.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       w          pkw *        -               IN/OUT
+*       g          one_xguid *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_xguid(pkw *w, const one_xguid *g)
+{
+    uint8_t b[5];
+    uint32_t v;
+    size_t k;
+    if (xnull(g)) { b[0] = 0; w_bytes(w, b, 1); return; }
+    if (g->n < 0x20u)          { v = (g->n << 3) | 0x04u; k = 1; }
+    else if (g->n < 0x400u)    { v = (g->n << 6) | 0x20u; k = 2; }
+    else if (g->n < 0x20000u)  { v = (g->n << 7) | 0x40u; k = 3; }
+    else {
+        b[0] = 0x80u;
+        b[1] = (uint8_t) g->n; b[2] = (uint8_t) (g->n >> 8);
+        b[3] = (uint8_t) (g->n >> 16); b[4] = (uint8_t) (g->n >> 24);
+        w_bytes(w, b, 5);
+        w_bytes(w, g->guid, 16);
+        return;
+    }
+    b[0] = (uint8_t) v; b[1] = (uint8_t) (v >> 8); b[2] = (uint8_t) (v >> 16);
+    w_bytes(w, b, k);
+    w_bytes(w, g->guid, 16);
+}
+
+/*
+* Function: xg_of
+*
+* Description: The save's identity number n: its GUID (pkw.gid) and n.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       w          pkw *        const           IN
+*       x          one_xguid *  -               OUT
+*       n          uint32_t     -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void xg_of(const pkw *w, one_xguid *x, uint32_t n)
+{
+    mem_move(x->guid, w->gid, 16);
+    x->n = n;
+}
+
+/*
+* Function: sz_serial
+*
+* Description: The length of the serial numbers the new parts carry: 25 bytes
+*              (0x80, a GUID, a number) where the source's storage index
+*              carries one, else the one byte 0 of "none".
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       w          pkw *     const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t sz_serial(const pkw *w)
+{
+    return w->serials ? 25u : 1u;
+}
+
+/*
+* Function: w_serial
+*
+* Description: Append the next serial number: the save's serial GUID (pkw.gser)
+*              and the next number, or "none" where the source's parts carry
+*              none ([MS-FSSHTTPB] 2.2.1.9).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       w          pkw *     -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_serial(pkw *w)
+{
+    uint8_t b[9];
+    size_t i;
+    if (!w->serials) { b[0] = 0; w_bytes(w, b, 1); return; }
+    w->ser++;
+    b[0] = 0x80u;
+    w_bytes(w, b, 1);
+    w_bytes(w, w->gser, 16);
+    for (i = 0; i < 8; i++) b[i] = (uint8_t) (w->ser >> (8u * i));
+    w_bytes(w, b, 8);
+}
+
+/*
+* Function: w_start
+*
+* Description: Append a stream object start header ([MS-FSSHTTPB] 2.2.1.5.1,
+*              .2): the 16-bit form where the type fits six bits and the length
+*              seven, else the 32-bit form, whose length field holds up to
+*              32766 and 32767 means "a compact number with the length
+*              follows".
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       w          pkw *     -               IN/OUT
+*       type       uint32_t  -               IN
+*       compound   int       -               IN
+*       len        size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_start(pkw *w, uint32_t type, int compound, size_t len)
+{
+    uint8_t b[4];
+    uint32_t v, c = compound ? 1u : 0u;
+    if (type <= 0x3Fu && len <= 127u) {
+        v = (c << 2) | (type << 3) | ((uint32_t) len << 9);
+        b[0] = (uint8_t) v; b[1] = (uint8_t) (v >> 8);
+        w_bytes(w, b, 2);
+        return;
+    }
+    v = 2u | (c << 2) | ((type & 0x3FFFu) << 3) | ((uint32_t) (len < 32767u ? len : 32767u) << 17);
+    b[0] = (uint8_t) v; b[1] = (uint8_t) (v >> 8); b[2] = (uint8_t) (v >> 16); b[3] = (uint8_t) (v >> 24);
+    w_bytes(w, b, 4);
+    if (len >= 32767u) w_cu64(w, (uint64_t) len);
+}
+
+/*
+* Function: w_end
+*
+* Description: Append a stream object end header: one byte where the type fits
+*              six bits, else two ([MS-FSSHTTPB] 2.2.1.5.3, .4) - the
+*              packaging's own end is the two bytes 0x1EB.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       w          pkw *     -               IN/OUT
+*       type       uint32_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_end(pkw *w, uint32_t type)
+{
+    uint8_t b[2];
+    uint32_t v;
+    if (type <= 0x3Fu) { b[0] = (uint8_t) ((type << 2) | 1u); w_bytes(w, b, 1); return; }
+    v = (type << 2) | 3u;
+    b[0] = (uint8_t) v; b[1] = (uint8_t) (v >> 8);
+    w_bytes(w, b, 2);
+}
+
+/*
+* Function: w_elem_start
+*
+* Description: Append the start of a new data element of the given type,
+*              numbered n under the save's GUID: its compound header and its
+*              own fields - identity, serial number, type ([MS-FSSHTTPB]
+*              2.2.1.12.1).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       w          pkw *     -               IN/OUT
+*       n          uint32_t  -               IN
+*       type       uint32_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_elem_start(pkw *w, uint32_t n, uint32_t type)
+{
+    one_xguid id;
+    xg_of(w, &id, n);
+    w_start(w, SO_DATA_ELEMENT, 1, sz_xguid(&id) + sz_serial(w) + sz_cu64(type));
+    w_xguid(w, &id);
+    w_serial(w);
+    w_cu64(w, (uint64_t) type);
+}
+
+/*
+* Function: w_group_out
+*
+* Description: Append the new object group of the space k: every edited object
+*              of the space with all the partitions it had in the group that
+*              declared it last - each copied as it was, except the property
+*              set (partition 1), whose declaration gets the new size and whose
+*              datum gets the new set behind the object's own Extended GUID and
+*              Cell ID arrays, copied as they were ([MS-FSSHTTPB] 2.2.1.12.6).
+*              The declarations come first, then the data in the same order:
+*              the i-th datum belongs to the i-th declaration.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       w          pkw *     -               IN/OUT
+*       k          size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_group_out(pkw *w, size_t k)
+{
+    size_t j, i, plen;
+    w_elem_start(w, w->sp[k].n_group, DE_OBJECT_GROUP);
+    w_start(w, SO_DECLS, 1, 0);
+    for (j = 0; j < w->ned; j++) {
+        const wobj *o = &w->ob[j];
+        const one_xguid *key = &w->ed[j].key;
+        if (o->sp != k) continue;
+        plen = (size_t) w->ed[j].pset.dsc64$q_length;
+        for (i = 0; i < o->nparts; i++) {
+            const wpart *t = &o->parts[i];
+            if (i != o->main) { w_src(w, t->decl_at, t->decl_end - t->decl_at); continue; }
+            w_start(w, SO_OBJ_DECL, 0, sz_xguid(key) + sz_cu64(PART_DATA) + sz_cu64(plen) +
+                                       sz_cu64(o->nref) + sz_cu64(o->ncell));
+            w_xguid(w, key);
+            w_cu64(w, PART_DATA);
+            w_cu64(w, (uint64_t) plen);
+            w_cu64(w, o->nref);
+            w_cu64(w, o->ncell);
+        }
+    }
+    w_end(w, SO_DECLS);
+    w_start(w, SO_DATAS, 1, 0);
+    for (j = 0; j < w->ned; j++) {
+        const wobj *o = &w->ob[j];
+        if (o->sp != k) continue;
+        plen = (size_t) w->ed[j].pset.dsc64$q_length;
+        for (i = 0; i < o->nparts; i++) {
+            const wpart *t = &o->parts[i];
+            if (i != o->main) { w_src(w, t->data_at, t->data_end - t->data_at); continue; }
+            w_start(w, SO_OBJ_DATA, 0, (o->arrays_end - o->arrays_at) + sz_cu64(plen) + plen);
+            w_src(w, o->arrays_at, o->arrays_end - o->arrays_at);
+            w_cu64(w, (uint64_t) plen);
+            w_dx(w, &w->ed[j].pset);
+        }
+    }
+    w_end(w, SO_DATAS);
+    w_end(w, SO_DATA_ELEMENT);
+}
+
+/*
+* Function: w_emit
+*
+* Description: Append the whole new image (see "the writer" above for what and
+*              why): the source's header, a Packaging Start that names the new
+*              storage index, the source's data elements less the dropped ones,
+*              the new parts of each edited space - object group, revision
+*              manifest, cell manifest - and the new storage index, then the
+*              ends of the package and of the packaging. Run twice: once to
+*              size the image, once to write it.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       w          pkw *     -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_emit(pkw *w)
+{
+    one_xguid si, x, y;
+    size_t i, k;
+
+    w->len = 0;
+    w->ser = 0;
+    w_src(w, 0, PKG_HDR);
+    xg_of(w, &si, w->n_si);
+    w_start(w, SO_PACKAGING, 1, sz_xguid(&si) + 16u);
+    w_xguid(w, &si);
+    w_bytes(w, w->schema, 16);
+    /* the package's start header and its reserved byte, as the source has them */
+    w_src(w, w->pkg_at, w->pkg_body - w->pkg_at);
+    for (i = 0; i < w->nel; i++)
+        if (!w->el[i].drop) w_src(w, w->el[i].at, w->el[i].end - w->el[i].at);
+
+    for (k = 0; k < w->nsp; k++) {
+        const wspace *s = &w->sp[k];
+        w_group_out(w, k);
+        /* the revision: its identity and its base, then its one group; no
+         * root declares - the base chain's first revision has them */
+        xg_of(w, &x, s->n_rid);
+        xg_of(w, &y, s->n_group);
+        w_elem_start(w, s->n_rman, DE_REVISION_MANIFEST);
+        w_start(w, SO_RM, 0, sz_xguid(&x) + sz_xguid(&s->rev));
+        w_xguid(w, &x);
+        w_xguid(w, &s->rev);
+        w_start(w, SO_RM_GROUP, 0, sz_xguid(&y));
+        w_xguid(w, &y);
+        w_end(w, SO_DATA_ELEMENT);
+        /* the cell: the new revision is its current one */
+        w_elem_start(w, s->n_cman, DE_CELL_MANIFEST);
+        w_start(w, SO_CM_CURRENT, 0, sz_xguid(&x));
+        w_xguid(w, &x);
+        w_end(w, SO_DATA_ELEMENT);
+    }
+
+    /* the storage index: the old mappings in their order, an edited cell's
+     * now naming its new cell manifest (its Cell ID copied as it was), then
+     * the new revisions' mappings */
+    w_elem_start(w, w->n_si, DE_STORAGE_INDEX);
+    for (i = 0; i < w->nwm; i++) {
+        const wmap *m = &w->wm[i];
+        if (!m->by) { w_src(w, m->at, m->end - m->at); continue; }
+        xg_of(w, &x, w->sp[m->by - 1].n_cman);
+        w_start(w, SO_SI_CELL, 0, (m->cell_end - m->own) + sz_xguid(&x) + sz_serial(w));
+        w_src(w, m->own, m->cell_end - m->own);
+        w_xguid(w, &x);
+        w_serial(w);
+    }
+    for (k = 0; k < w->nsp; k++) {
+        xg_of(w, &x, w->sp[k].n_rid);
+        xg_of(w, &y, w->sp[k].n_rman);
+        w_start(w, SO_SI_REVISION, 0, sz_xguid(&x) + sz_xguid(&y) + sz_serial(w));
+        w_xguid(w, &x);
+        w_xguid(w, &y);
+        w_serial(w);
+    }
+    w_end(w, SO_DATA_ELEMENT);
+    w_end(w, SO_PACKAGE);
+    w_end(w, SO_PACKAGING);
+}
+
+/*
+* Function: w_guid
+*
+* Description: A fresh random GUID from rnd, made a version-4 one (the version
+*              nibble is the high nibble of byte 7 and the variant the top bits
+*              of byte 8, in the stored byte order) so that it cannot collide
+*              with a GUID built from a time or a name. 0 if rnd has no bytes.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       rnd        one_rand_fn  -               IN
+*       g          uint8_t[16]  -               OUT
+*
+* Side effects: Calls rnd, which the caller passed: what that does is the
+*               caller's.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int w_guid(one_rand_fn rnd, uint8_t g[16])
+{
+    struct dsc$descriptor room;     /* the 16 bytes, as the generator takes them */
+    mem_fill(g, 0, 16);
+    dsc_view(&room, g, 16);
+    if (!rnd(&room)) return 0;
+    g[7] = (uint8_t) ((g[7] & 0x0Fu) | 0x40u);
+    g[8] = (uint8_t) ((g[8] & 0x3Fu) | 0x80u);
+    return 1;
+}
+
 /* ---- the public calls ------------------------------------------------------ */
 
 /*
@@ -2161,7 +3323,7 @@ static int read_cell(pk *p, const cellid *x)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -2204,8 +3366,9 @@ int one_pkg_is(const struct dsc64$descriptor *file)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-08  Bruli       Claude       The named storage index noted for index_elem
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2243,6 +3406,7 @@ int one_pkg_read(unsigned int zone, const struct dsc64$descriptor *file, const o
     c_xguid(&p, &c, &si);
     c_bytes(&p, &c, schema, 16);
     if (c.bad) { PK_WHY(&p, "packaging: Packaging Start is malformed"); goto done; }
+    mem_move(&p.si, &si, sizeof si);
     if (!mem_eq(schema, K_SCHEMA_ONE, 16) && !mem_eq(schema, K_SCHEMA_TOC, 16)) {
         PK_WHY(&p, "packaging: the cell schema is not a OneNote one");
         goto done;
@@ -2298,4 +3462,190 @@ done:
         if (why) *why = p.why;
     }
     return ok;
+}
+
+/*
+* Function: one_pkg_append
+*
+* Description: Write a new image of the packaged section file with the edits
+*              saved as one new revision per object space they are in (see "the
+*              writer" above, and onepkg.h). out receives the image as a 64-bit
+*              string allocated in zone with LIB$GET_VM_64 (dsc64_get1), which
+*              goes back with dsc64_free1(out, zone) or with the zone; it is
+*              emptied first and stays empty on failure. The source is not
+*              changed. Returns ONE_S_OK or a failure with a reason in *why.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       edits      one_pkg_edit *      const           IN
+*       nedits     size_t              -               IN
+*       rnd        one_rand_fn         -               IN
+*       out        dsc64$descriptor *  -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_pkg_append(unsigned int zone, const struct dsc64$descriptor *file,
+                            const one_pkg_edit *edits, size_t nedits, one_rand_fn rnd,
+                            struct dsc64$descriptor *out, const struct dsc$descriptor **why)
+{
+    DSC64_IN_OPT(file);
+    pkw w;
+    soh h;
+    cur c;
+    one_xguid si;
+    const delem *e;
+    size_t i, j, k, pos, sized;
+    uint32_t n;
+
+    if (!out) { ONE_WHY(why, "no place for the new image"); return ONE_E_BADARG; }
+    dsc64_init(out);
+    if (!file || !edits || !nedits || !rnd) { ONE_WHY(why, "nothing to write, or no random source for new GUIDs"); return ONE_E_BADARG; }
+    for (k = 0; k < nedits; k++) DSC64_IN(&edits[k].pset);
+    if (!one_pkg_is(file)) { ONE_WHY(why, "not a OneNote file in the server packaging"); return ONE_E_BADARG; }
+
+    mem_fill(&w, 0, sizeof w);
+    dsc64_init(&w.out);
+    w.st = ONE_S_OK;
+    dsc64_part(&w.p.file, file, 0, file->dsc64$q_length);
+    w.p.d = (const uint8_t *) w.p.file.dsc64$pq_pointer;
+    w.p.n = (size_t) w.p.file.dsc64$q_length;
+    w.p.zone = zone;
+    w.ed = edits;
+    w.ned = nedits;
+    /* one_pkg_is has seen the first 64 bytes: a section's or a table of
+     * contents' file type. The writer writes sections. */
+    if (!mem_eq(w.p.d, K_TYPE_ONE, 16)) {
+        ONE_WHY(why, "only a section is written, not a notebook's table of contents");
+        return ONE_E_UNSUPPORTED;
+    }
+
+    /* Packaging Start and the data element package, as one_pkg_read finds
+     * them; the writer also notes where the package's first element begins */
+    if (!soh_read(&w.p, PKG_HDR, &h) || h.end || !h.compound || h.type != SO_PACKAGING) {
+        W_FAIL(&w, ONE_E_CORRUPT, "packaging: Packaging Start is missing");
+        goto done;
+    }
+    cur_init(&w.p, &c, h.at, h.at + h.len);
+    c_xguid(&w.p, &c, &si);
+    c_bytes(&w.p, &c, w.schema, 16);
+    if (c.bad) { W_FAIL(&w, ONE_E_CORRUPT, "packaging: Packaging Start is malformed"); goto done; }
+    if (!mem_eq(w.schema, K_SCHEMA_ONE, 16)) { W_FAIL(&w, ONE_E_UNSUPPORTED, "packaging: the cell schema is not a section's"); goto done; }
+    mem_move(&w.p.si, &si, sizeof si);
+    pos = h.at + h.len;
+    w.pkg_at = pos;
+    if (!soh_read(&w.p, pos, &h) || h.end || !h.compound || h.type != SO_PACKAGE) {
+        W_FAIL(&w, ONE_E_CORRUPT, "packaging: the data element package is missing");
+        goto done;
+    }
+    pos = h.at + h.len;
+    if (h.len == 0 && pos < w.p.n && w.p.d[pos] == 0) pos++;
+    w.pkg_body = pos;
+    if (!so_each(&w.p, pos, SO_PACKAGE, w_elem, &w, (size_t *) 0)) { W_FAIL(&w, ONE_E_CORRUPT, "packaging: the package cannot be read"); goto done; }
+
+    /* the storage index Packaging Start names: its mappings are the new
+     * index's, it is itself left out - with any copy under the same name */
+    e = find_elem(&w.p, &si, DE_STORAGE_INDEX);
+    if (!e) { W_FAIL(&w, ONE_E_CORRUPT, "packaging: the storage index Packaging Start names is missing"); goto done; }
+    for (i = 0; i < w.nel; i++)
+        if (w.el[i].type == DE_STORAGE_INDEX && xeq(&w.el[i].id, &si)) {
+            if (!w.el[i].drop) w.serials = w.el[i].serial;   /* the first: the one read */
+            w.el[i].drop = 1;
+        }
+    if (!so_each(&w.p, e->body, SO_DATA_ELEMENT, w_map, &w, (size_t *) 0)) {
+        W_FAIL(&w, ONE_E_CORRUPT, "packaging: the storage index cannot be read");
+        goto done;
+    }
+
+    /* the edited spaces, in the order the edits first name them */
+    w.sp = (wspace *) zalloc(zone, nedits * sizeof(wspace));
+    w.ob = (wobj *) zalloc(zone, nedits * sizeof(wobj));
+    if (!w.sp || !w.ob) { W_FAIL(&w, ONE_E_NOMEM, "out of memory"); goto done; }
+    mem_fill(w.sp, 0, nedits * sizeof(wspace));
+    mem_fill(w.ob, 0, nedits * sizeof(wobj));
+    for (k = 0; k < nedits; k++) {
+        for (j = 0; j < k; j++)
+            if (xeq(&edits[j].osid, &edits[k].osid) && xeq(&edits[j].key, &edits[k].key)) {
+                W_FAIL(&w, ONE_E_BADARG, "an object is edited twice in one save");
+                goto done;
+            }
+        for (i = 0; i < w.nsp; i++)
+            if (xeq(&w.sp[i].osid, &edits[k].osid)) break;
+        if (i == w.nsp) mem_move(&w.sp[w.nsp++].osid, &edits[k].osid, sizeof(one_xguid));
+        w.ob[k].sp = i;
+    }
+    for (i = 0; i < w.nsp; i++)
+        if (!w_space(&w, i)) { W_FAIL(&w, ONE_E_CORRUPT, "packaging: an edited page cannot be read"); goto done; }
+    /* each object must be in its space's current state, and where the reader
+     * found it: the property set the model rewrote is the one replaced */
+    for (k = 0; k < nedits; k++) {
+        const wobj *o = &w.ob[k];
+        if (!o->found) { W_FAIL(&w, ONE_E_CORRUPT, "packaging: an edited object is not in its page's current revision"); goto done; }
+        if ((uint64_t) o->pset_at != edits[k].pset_old.stp || (uint64_t) o->pset_len != edits[k].pset_old.cb) {
+            W_FAIL(&w, ONE_E_CORRUPT, "packaging: an edited object is not where the reader found it");
+            goto done;
+        }
+    }
+
+    /* the cells that get new cell manifests, and the old manifests no
+     * mapping names any more */
+    for (i = 0; i < w.nsp; i++) w.wm[w.sp[i].map].by = i + 1;
+    for (i = 0; i < w.nsp; i++) {
+        for (k = 0; k < w.nwm; k++)
+            if (w.wm[k].type == SO_SI_CELL && !w.wm[k].by && xeq(&w.wm[k].map, &w.sp[i].cm_old)) break;
+        if (k < w.nwm) continue;
+        for (k = 0; k < w.nel; k++)
+            if (w.el[k].type == DE_CELL_MANIFEST && xeq(&w.el[k].id, &w.sp[i].cm_old)) w.el[k].drop = 1;
+    }
+
+    /* the save's two GUIDs and the numbers of the new parts */
+    if (!w_guid(rnd, w.gid) || !w_guid(rnd, w.gser)) { W_FAIL(&w, ONE_E_BADARG, "no random bytes for a new GUID"); goto done; }
+    n = 0;
+    for (i = 0; i < w.nsp; i++) {
+        w.sp[i].n_group = ++n;
+        w.sp[i].n_rid = ++n;
+        w.sp[i].n_rman = ++n;
+        w.sp[i].n_cman = ++n;
+    }
+    w.n_si = ++n;
+
+    /* size, allocate, write */
+    w.writing = 0;
+    w_emit(&w);
+    if (w.st != ONE_S_OK) goto done;
+    sized = w.len;
+    if (!$VMS_STATUS_SUCCESS(dsc64_get1(&w.out, (uint64_t) sized, zone))) { W_FAIL(&w, ONE_E_NOMEM, "out of memory"); goto done; }
+    w.writing = 1;
+    w_emit(&w);
+    if (w.st == ONE_S_OK && w.len != sized) W_FAIL(&w, ONE_E_CORRUPT, "internal: the two passes of the writer disagree");
+    if (w.st == ONE_S_OK) {
+        /* the string is the caller's now (a descriptor, 24 bytes: moved) */
+        mem_move(out, &w.out, sizeof *out);
+        dsc64_init(&w.out);
+    }
+done:
+    if (w.out.dsc64$pq_pointer) dsc64_free1(&w.out, zone);
+    if (w.p.el) zfree(zone, w.p.el);
+    if (w.p.cm) zfree(zone, w.p.cm);
+    if (w.p.rm) zfree(zone, w.p.rm);
+    if (w.p.gd) zfree(zone, w.p.gd);
+    if (w.p.gv) zfree(zone, w.p.gv);
+    if (w.el) zfree(zone, w.el);
+    if (w.wm) zfree(zone, w.wm);
+    if (w.sp) zfree(zone, w.sp);
+    if (w.ob) zfree(zone, w.ob);
+    if (w.st != ONE_S_OK && why) *why = w.p.why;
+    return w.st;
 }

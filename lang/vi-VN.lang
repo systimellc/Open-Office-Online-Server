@@ -39,6 +39,7 @@ bar.noedit.web = thư viện tài liệu không cho phép chỉnh sửa tệp n�
 bar.noedit.locks = thư viện tài liệu không cung cấp khóa cho tệp này
 bar.noedit.update = thư viện tài liệu không chấp nhận việc lưu tệp này
 bar.noedit.onenote = máy chủ này hiển thị sổ tay nhưng chưa chỉnh sửa được
+bar.one_editing = Phiên bản thử nghiệm: có thể thay đổi văn bản của đoạn văn và tiêu đề, và văn bản được lưu khi bạn rời khỏi
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Địa chỉ này được mở bởi máy chủ WOPI bằng POST biểu mẫu có chứa mã thông báo truy nhập.
@@ -123,6 +124,11 @@ one.untitled = Trang không có tiêu đề
 one.ink = Trang này có nét mực, không được hiển thị ở đây.
 one.empty = Phần này không có trang nào.
 one.more = Các trang không được hiển thị: {1} (một phần hiển thị tối đa 2000).
+one.add_section = Mục
+one.add_page = Trang
+one.search = Tìm kiếm trên trang này
+one.inactive = Không khả dụng: dạng xem này ở chế độ chỉ đọc.
+one.inactive_edit = Chưa khả dụng: chỉ có thể thay đổi văn bản của đoạn văn và tiêu đề.
 doc.prepare = Không thể chuẩn bị tài liệu.
 doc.notpdf = Tệp không phải là tài liệu PDF.
 doc.magic = Nội dung tệp không khớp với loại của nó.
@@ -192,6 +198,13 @@ js.show_expired = Dạng xem này đã hết hạn. Hãy tải lại trang trong
 js.following = Đang theo dõi người thuyết trình
 js.presentation = Bản trình bày
 js.slide_n = Trang chiếu {1}
+js.one.saving = Đang lưu…
+js.one.saved = Đã lưu
+js.one.conflict = Chưa lưu: trong lúc đó mục đã bị thay đổi ở nơi khác. Hãy mở lại mục.
+js.one.refused = Chưa lưu: đoạn văn này chưa thể nhận thay đổi này.
+js.one.locked = Chưa lưu: người khác đã khóa mục.
+js.one.denied = Chưa lưu: bạn không được phép thay đổi mục này.
+js.one.failed = Chưa lưu: máy chủ không thể lưu thay đổi.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Lệnh

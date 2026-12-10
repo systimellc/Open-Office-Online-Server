@@ -162,7 +162,7 @@ static const $DESCRIPTOR(xcu_end, "</oor:items>\n");
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -219,7 +219,7 @@ static int alias_items(struct dsc$descriptor *out, const struct dsc$descriptor *
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026

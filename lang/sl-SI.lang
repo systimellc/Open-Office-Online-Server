@@ -39,6 +39,7 @@ bar.noedit.web = knjižnica dokumentov ne dovoli urejanja v brskalniku
 bar.noedit.locks = knjižnica dokumentov zanjo ne ponuja zaklepanja
 bar.noedit.update = knjižnica dokumentov ne sprejme njenega shranjevanja
 bar.noedit.onenote = ta strežnik prikazuje beležnice, vendar jih še ne ureja
+bar.one_editing = Preskusna različica: besedilo odstavkov in naslovov je mogoče spreminjati in se shrani, ko ga zapustite
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Ta naslov odpre gostitelj WOPI z obrazcem POST, ki vsebuje žeton za dostop.
@@ -123,6 +124,11 @@ one.untitled = Stran brez naslova
 one.ink = Ta stran vsebuje rokopis, ki tukaj ni prikazan.
 one.empty = Ta odsek nima strani.
 one.more = Neprikazane strani: {1} (odsek prikaže največ 2000).
+one.add_section = Odsek
+one.add_page = Stran
+one.search = Iskanje na tej strani
+one.inactive = Ni na voljo: ta pogled je samo za branje.
+one.inactive_edit = Še ni na voljo: spreminjati je mogoče le besedilo odstavkov in naslovov.
 doc.prepare = Dokumenta ni bilo mogoče pripraviti.
 doc.notpdf = Datoteka ni dokument PDF.
 doc.magic = Vsebina datoteke se ne ujema z njeno vrsto.
@@ -192,6 +198,13 @@ js.show_expired = Ta pogled je potekel. Znova naložite stran v knjižnici dokum
 js.following = Sledenje predstavitelju
 js.presentation = Predstavitev
 js.slide_n = Diapozitiv {1}
+js.one.saving = Shranjevanje…
+js.one.saved = Shranjeno
+js.one.conflict = Ni shranjeno: odsek je bil medtem spremenjen drugje. Znova ga odprite.
+js.one.refused = Ni shranjeno: ta odstavek še ne more sprejeti te spremembe.
+js.one.locked = Ni shranjeno: nekdo drug je zaklenil odsek.
+js.one.denied = Ni shranjeno: tega odseka ne smete spreminjati.
+js.one.failed = Ni shranjeno: strežnik ni mogel shraniti spremembe.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Ukazi

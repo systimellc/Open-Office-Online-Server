@@ -39,6 +39,7 @@ bar.noedit.web = dokumentbiblioteket tillåter inte att den redigeras i webbläs
 bar.noedit.locks = dokumentbiblioteket erbjuder inga lås för den
 bar.noedit.update = dokumentbiblioteket accepterar inte att den sparas
 bar.noedit.onenote = den här servern visar anteckningsböcker men redigerar dem inte ännu
+bar.one_editing = Testversion: texten i stycken och rubriker kan ändras och sparas när du lämnar den
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Den här adressen öppnas av en WOPI-värd med en formulär-POST som innehåller åtkomsttoken.
@@ -123,6 +124,11 @@ one.untitled = Namnlös sida
 one.ink = Den här sidan innehåller pennanteckningar som inte visas här.
 one.empty = Det här avsnittet har inga sidor.
 one.more = Sidor som inte visas: {1} (ett avsnitt visar högst 2000).
+one.add_section = Avsnitt
+one.add_page = Sida
+one.search = Sök på den här sidan
+one.inactive = Inte tillgängligt: den här vyn är skrivskyddad.
+one.inactive_edit = Inte tillgängligt ännu: bara texten i stycken och rubriker kan ändras.
 doc.prepare = Det gick inte att förbereda dokumentet.
 doc.notpdf = Filen är inte ett PDF-dokument.
 doc.magic = Filens innehåll stämmer inte med dess typ.
@@ -192,6 +198,13 @@ js.show_expired = Den här vyn har upphört att gälla. Läs in sidan igen i dok
 js.following = Följer presentatören
 js.presentation = Presentation
 js.slide_n = Bild {1}
+js.one.saving = Sparar…
+js.one.saved = Sparat
+js.one.conflict = Inte sparat: avsnittet har ändrats någon annanstans under tiden. Öppna det igen.
+js.one.refused = Inte sparat: det här stycket kan inte ta emot den här ändringen ännu.
+js.one.locked = Inte sparat: någon annan har låst avsnittet.
+js.one.denied = Inte sparat: du får inte ändra det här avsnittet.
+js.one.failed = Inte sparat: servern kunde inte spara ändringen.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Kommandon

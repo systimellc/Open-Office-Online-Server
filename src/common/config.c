@@ -69,7 +69,7 @@ static const $DESCRIPTOR(k_rbr, "]");
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -98,6 +98,7 @@ void config_init(config *c)
     c->editing = 0;
     c->broadcast = 0;
     c->onenote = 0;
+    c->onenote_edit = 0;
     /* sixteen LibreOffices of some 200 MB each, at most: what a server
      * that edits has to spare, and the PDF view for whoever comes after */
     c->reading_docs = 16;
@@ -137,7 +138,7 @@ void config_init(config *c)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -184,7 +185,7 @@ void config_free(config *c)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -224,7 +225,7 @@ static int err_set(struct dsc$descriptor *err, const struct dsc$descriptor *msg,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -280,7 +281,7 @@ static int check_base(url_t *u, const struct dsc$descriptor *raw, struct dsc$des
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -363,7 +364,7 @@ static int parse_hosts(const struct dsc$descriptor *raw, struct dsc$descriptor *
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -412,7 +413,7 @@ static unsigned int add_ancestors(struct dsc$descriptor *out, const struct dsc$d
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -530,7 +531,7 @@ int config_finish(config *c, struct dsc$descriptor *err)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -573,7 +574,7 @@ static int host_in(const struct dsc$descriptor *list, const int *list_ip, int n,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -601,7 +602,7 @@ int policy_host_allowed(const config *c, const url_t *u)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -642,7 +643,7 @@ static int dot_segment(const struct dsc$descriptor *seg)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -681,7 +682,7 @@ static int starts_wopi(const struct dsc$descriptor *seg)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       Was is_files; compares with any word
 *
@@ -722,7 +723,7 @@ static int is_word(const struct dsc$descriptor *seg, const struct dsc$descriptor
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       Was policy_wopisrc_path; folders as well
 *
@@ -778,7 +779,7 @@ int policy_wopisrc_kind(const struct dsc$descriptor *path)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Now a call of policy_wopisrc_kind
 *
 * Copyright: (C) Bruli, 2026
@@ -811,7 +812,7 @@ int policy_wopisrc_path(const struct dsc$descriptor *path)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -837,7 +838,7 @@ int policy_viewer_host(const config *c, const struct dsc$descriptor *host, int h
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -867,7 +868,7 @@ static int path_sep(char c)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -920,7 +921,7 @@ static int vanishing_name(const struct dsc$descriptor *name)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -976,7 +977,7 @@ int policy_log_dir(const struct dsc$descriptor *dir)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1018,7 +1019,7 @@ static int ip4_allowed(const config *c, const unsigned char *a)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1062,7 +1063,7 @@ int policy_ip_allowed(const config *c, int family, const unsigned char *a)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026

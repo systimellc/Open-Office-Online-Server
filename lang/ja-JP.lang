@@ -39,6 +39,7 @@ bar.noedit.web = ドキュメント ライブラリでブラウザーでの編�
 bar.noedit.locks = ドキュメント ライブラリがこのファイルのロックを提供していません
 bar.noedit.update = ドキュメント ライブラリが保存を受け付けません
 bar.noedit.onenote = このサーバーはノートブックを表示しますが、まだ編集はできません
+bar.one_editing = テスト版: 段落とタイトルのテキストを変更でき、離れると保存されます
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = このアドレスは、アクセス トークンを含むフォーム POST を使用して WOPI ホストによって開かれます。
@@ -123,6 +124,11 @@ one.untitled = 無題のページ
 one.ink = このページには手書きのインクが含まれていますが、ここには表示されません。
 one.empty = このセクションにはページがありません。
 one.more = 表示されていないページ: {1} (セクションに表示されるのは最大 2000 個です)。
+one.add_section = セクション
+one.add_page = ページ
+one.search = このページを検索
+one.inactive = 使用できません: この表示は読み取り専用です。
+one.inactive_edit = まだ使用できません: 変更できるのは段落とタイトルのテキストだけです。
 doc.prepare = ドキュメントを準備できませんでした。
 doc.notpdf = ファイルは PDF ドキュメントではありません。
 doc.magic = ファイルの内容がその種類と一致しません。
@@ -192,6 +198,13 @@ js.show_expired = このビューの有効期限が切れました。プレゼ�
 js.following = 発表者に従っています
 js.presentation = プレゼンテーション
 js.slide_n = スライド {1}
+js.one.saving = 保存しています…
+js.one.saved = 保存しました
+js.one.conflict = 保存されていません: その間にセクションが別の場所で変更されました。もう一度開いてください。
+js.one.refused = 保存されていません: この段落はまだこの変更を受け付けられません。
+js.one.locked = 保存されていません: 他のユーザーがセクションをロックしています。
+js.one.denied = 保存されていません: このセクションを変更する権限がありません。
+js.one.failed = 保存されていません: サーバーが変更を保存できませんでした。
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = コマンド

@@ -68,7 +68,7 @@ typedef SRWLOCK vrt$$mutex;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -90,7 +90,7 @@ static inline void vrt$$mutex_init(vrt$$mutex *m)    { InitializeSRWLock(m); }
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -111,7 +111,7 @@ static inline void vrt$$mutex_lock(vrt$$mutex *m)    { AcquireSRWLockExclusive(m
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -132,7 +132,7 @@ static inline void vrt$$mutex_unlock(vrt$$mutex *m)  { ReleaseSRWLockExclusive(m
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -165,7 +165,7 @@ typedef struct { void (*fn)(void); } vrt$$once_box;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -196,7 +196,7 @@ static inline BOOL CALLBACK vrt$$once_tramp(PINIT_ONCE once, PVOID param, PVOID 
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -235,7 +235,7 @@ typedef pthread_mutex_t vrt$$mutex;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -256,7 +256,7 @@ static inline void vrt$$mutex_init(vrt$$mutex *m)    { pthread_mutex_init(m, NUL
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -277,7 +277,7 @@ static inline void vrt$$mutex_lock(vrt$$mutex *m)    { pthread_mutex_lock(m); }
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -299,7 +299,7 @@ static inline void vrt$$mutex_unlock(vrt$$mutex *m)  { pthread_mutex_unlock(m); 
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -325,7 +325,7 @@ typedef pthread_once_t vrt$$once_t;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026

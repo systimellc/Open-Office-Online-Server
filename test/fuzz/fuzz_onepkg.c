@@ -51,6 +51,10 @@
  *                  its path has bytes, each inside the stroke's box and
  *                  within the bound the model holds them to, and every
  *                  stroke is counted once
+ *   one_doc_save   (onepkg.c's writer) the first run of Unicode text, given a
+ *                  text of its own, is saved or refused with a reason; what
+ *                  is saved, the model opens again, and the run reads the
+ *                  new text
  *
  * and the zone, deleted after each input, takes everything with it while the
  * other zones keep what they had (FZ_END).
@@ -92,6 +96,25 @@ static int t_object(void *user, const one_pkg_object *o)
     for (i = 0; i < o->nrefs; i++)
         FZ_REQUIRE(o->refs[i].n || memcmp(o->refs[i].guid, zero, 16), "null references are left out");
     s->objects++;
+    return 1;
+}
+
+/* the first run whose text the writer can replace, in page order */
+static one_node *first_editable(one_node *n)
+{
+    one_node *c, *r;
+    if (!n) return NULL;
+    if (n->kind == ONE_RICH_TEXT && n->src_text_off) return n;
+    for (c = n->first_child; c; c = c->next) if ((r = first_editable(c))) return r;
+    return NULL;
+}
+
+/* random bytes for the writer's GUIDs: the same every run, so a finding
+ * repeats */
+static int fz_rnd(struct dsc$descriptor *out)
+{
+    size_t i;
+    for (i = 0; i < out->dsc$w_length; i++) out->dsc$a_pointer[i] = (char) (0x5A ^ (i * 37));
     return 1;
 }
 
@@ -172,6 +195,30 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                        info.pictures_none, "every picture is counted once");
             FZ_REQUIRE(info.strokes == strokes && info.strokes_none <= info.strokes,
                        "every stroke is counted once, and those not drawn among them");
+        }
+        if (doc) {
+            /* the writer: one run given a text of its own, saved, reopened */
+            static const char text[] = "A text the fuzz target writes, longer than most runs it finds there.";
+            one_node *run = NULL;
+            size_t i;
+            for (i = 0; i < one_doc_page_count(doc) && !run; i++) run = first_editable(one_doc_page(doc, i));
+            if (run && one_node_set_text(doc, run, T64(text, sizeof text - 1)) == ONE_S_OK) {
+                struct dsc64$descriptor out;
+                unsigned int sst;
+                why = NULL;
+                sst = one_doc_save(doc, fz_rnd, &out, &why);
+                FZ_REQUIRE(sst == ONE_S_OK || (why && why->dsc$w_length && !out.dsc64$pq_pointer),
+                           "a save is written, or refused with a reason and nothing returned");
+                if (sst == ONE_S_OK) {
+                    one_doc *again = one_doc_open(zone, &out, &why);
+                    one_node *r2 = NULL;
+                    FZ_REQUIRE(again != NULL, "what the writer wrote, the model opens");
+                    for (i = 0; again && i < one_doc_page_count(again) && !r2; i++) r2 = first_editable(one_doc_page(again, i));
+                    FZ_REQUIRE(r2 && r2->text.dsc64$q_length >= sizeof text - 1 &&
+                               !memcmp(r2->text.dsc64$pq_pointer, text, sizeof text - 1),
+                               "and the edited run reads the new text");
+                }
+            }
         }
         lib$delete_vm_zone(&zone);
         FZ_END();

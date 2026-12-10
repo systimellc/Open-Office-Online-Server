@@ -158,8 +158,15 @@ typedef struct session {
      * first asked for (convert_onenote), and each section read when it is
      * first shown (onenote_document). Its pages are HTML that the worker
      * made, served as view.html and s<n>.html under a policy that allows no
-     * script. */
+     * script - except where one_edit is set. */
     int        onenote;
+    /* (from 0.52) the OneNote view edits: its edit action, on a server that
+     * edits OneNote (EnableOneNoteEditing, EnableEditing). The section's
+     * pages then carry one script of this server's (web/onenote.js), which
+     * makes the text of paragraphs and titles editable and sends a change to
+     * POST onesave (app.c, h_onenote_save), which saves it into the section
+     * on the host. */
+    int        one_edit;
     /* the notebook of a OneNote view: its sections and section
      * groups, each section read when it is first shown (app.c, notebook).
      * Freed, its sections' tokens wiped, by the hook (app_session_free) */

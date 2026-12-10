@@ -1,0 +1,199 @@
+/*
+ * Copyright (C) Bruli, 2026
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ *
+ * onenote.js - the script of the OneNote view's section pages where the
+ * view edits (app.c, onenote_document; README, "The OneNote view"). A test
+ * version: the text of the paragraphs and titles the page marks can be
+ * changed, and a change is saved when the paragraph is left - into the
+ * section on the host (POST onesave: app.c, h_onenote_save, which hands it
+ * to the worker's writer, lokworker.c, run_onesave).
+ *
+ * What the page gives it. The view marks every run whose text the writer
+ * can save with its identity: data-k on the <p> of a paragraph and on the
+ * <h3> of a title (onehtml.c, key_attr). Its body says which session and
+ * which section it is (data-sid, data-sec); the texts it shows are in the
+ * page as data (<script type="application/json" id="ui-texts">, which the
+ * page's policy lets stand because it is not run). Where any of that is
+ * missing the script does nothing: the page stays the read-only view.
+ *
+ * What it sends. For each changed run: its page (the number the view gave
+ * the page, from the id of its <article>, "s<section>-<page>"), its
+ * identity, the text it had when it was last saved or shown - the server
+ * saves only if the run still reads that, so a change made elsewhere
+ * meanwhile is never overwritten - and its new text. A text is a run's
+ * text in the view's form of it: a line break (<br>, Shift+Enter) is the
+ * vertical tab OneNote keeps it as, and blanks and line breaks at its end
+ * are left out, as the view leaves them out. A paragraph is one run, so
+ * Enter does not split it (that is not saved yet), and pasted text is
+ * taken as plain text, its line breaks as blanks.
+ *
+ * One request at a time: a change made while one is under way waits for it
+ * and goes with the next. ECMAScript 5, like the other scripts of the
+ * server's pages, and ASCII (tools/mk_web_assets.py).
+ */
+(function () {
+  'use strict';
+  var body = document.body;
+  var SID = body.getAttribute('data-sid'), SEC = body.getAttribute('data-sec');
+  var stat = document.getElementById('onestat');
+  if (!SID || !/^[A-Za-z0-9_-]+$/.test(SID) || SEC === null || !/^[0-9]+$/.test(SEC) || !stat) return;
+
+  /* ---- texts ---------------------------------------------------------- */
+  var TEXTS = {};
+  try {
+    TEXTS = JSON.parse(document.getElementById('ui-texts').textContent) || {};
+  } catch (e) { TEXTS = {}; }
+  function T(key) { return typeof TEXTS[key] === 'string' ? TEXTS[key] : key; }
+  /* why the server did not save, as its answer names it, and the text that
+   * says so; anything not named is "failed" */
+  var WHY = {
+    conflict: 'js.one.conflict', refused: 'js.one.refused', locked: 'js.one.locked',
+    denied: 'js.one.denied', failed: 'js.one.failed'
+  };
+  function say(text, bad) {
+    stat.textContent = text;
+    stat.className = bad ? 'stat bad' : 'stat';
+  }
+
+  /* ---- a run's text, as the view writes it ---------------------------- */
+  /* the element's text: text nodes as they are, <br> as the vertical tab
+   * (U+000B), other elements by their content; then blanks, tabs and line
+   * breaks at the end left out (onehtml.c, shown_len) */
+  function textOf(el) {
+    var out = [];
+    (function walk(n) {
+      var c;
+      for (c = n.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType === 3) out.push(c.nodeValue);
+        else if (c.nodeType === 1 && c.nodeName === 'BR') out.push('\u000b');
+        else if (c.nodeType === 1) walk(c);
+      }
+    })(el);
+    return out.join('').replace(/[ \t\r\n\u000b]+$/, '');
+  }
+  /* the page of a run: the number at the end of its <article>'s id */
+  function pageOf(el) {
+    var a = el;
+    while (a && a.nodeName !== 'ARTICLE') a = a.parentNode;
+    var m = a && /-([0-9]+)$/.exec(a.id || '');
+    return m ? m[1] : null;
+  }
+
+  /* ---- the runs ----------------------------------------------------------- */
+  var runs = document.querySelectorAll('[data-k]');
+  var i;
+  for (i = 0; i < runs.length; i++) {
+    var el = runs[i];
+    if (!/^[0-9a-f]{32}\.[0-9]{1,10}$/.test(el.getAttribute('data-k')) || pageOf(el) === null) continue;
+    /* the text the server has: what the view showed, then what was saved */
+    el.oneSaved = textOf(el);
+    el.setAttribute('contenteditable', 'true');
+    el.setAttribute('spellcheck', 'true');
+    el.addEventListener('keydown', onKey);
+    el.addEventListener('paste', onPaste);
+    el.addEventListener('drop', function (e) { e.preventDefault(); });
+    el.addEventListener('blur', onLeave);
+  }
+
+  function onKey(e) {
+    /* Enter would begin a new paragraph, which is not saved yet; with Shift
+     * it is a line break inside this one, as in OneNote */
+    if ((e.key === 'Enter' || e.keyCode === 13) && !e.shiftKey) {
+      e.preventDefault();
+      this.blur();
+    }
+  }
+  function onPaste(e) {
+    var data = e.clipboardData || window.clipboardData, text;
+    e.preventDefault();
+    if (!data) return;
+    text = String(data.getData('text/plain') || data.getData('Text') || '').replace(/[\r\n\t]+/g, ' ');
+    if (!document.execCommand || !document.execCommand('insertText', false, text)) {
+      /* a browser without insertText: the text goes in at the caret */
+      var sel = window.getSelection && window.getSelection();
+      if (sel && sel.rangeCount) {
+        var r = sel.getRangeAt(0);
+        r.deleteContents();
+        r.insertNode(document.createTextNode(text));
+        r.collapse(false);
+      }
+    }
+  }
+
+  /* ---- saving --------------------------------------------------------------- */
+  var queue = [], busy = false;
+
+  function onLeave() {
+    var t = textOf(this), k;
+    if (t === this.oneSaved) return;
+    for (k = 0; k < queue.length; k++) if (queue[k].el === this) break;
+    if (k === queue.length) queue.push({ el: this });
+    send();
+  }
+
+  function enc(name, v) { return encodeURIComponent(name) + '=' + encodeURIComponent(v); }
+
+  function send() {
+    if (busy || !queue.length) return;
+    var batch = [], form = [enc('s', SEC)], n = 0, k;
+    /* what is sent is the text as it is now; a run changed again while
+     * this is under way is queued again when it is left */
+    for (k = 0; k < queue.length && n < 32; k++) {
+      var el = queue[k].el, t = textOf(el);
+      if (t === el.oneSaved) continue;
+      form.push(enc('p' + n, pageOf(el)), enc('k' + n, el.getAttribute('data-k')),
+                enc('o' + n, el.oneSaved), enc('t' + n, t));
+      batch.push({ el: el, t: t });
+      n++;
+    }
+    queue = queue.slice(k);
+    if (!n) return;
+    form.push(enc('n', n));
+    busy = true;
+    say(T('js.one.saving'), false);
+    var x = new XMLHttpRequest();
+    x.open('POST', '/oo/s/' + SID + '/onesave', true);
+    x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      var a = null, j;
+      try { a = JSON.parse(x.responseText); } catch (e) { a = null; }
+      busy = false;
+      if (x.status === 200 && a && a.ok === true) {
+        for (j = 0; j < batch.length; j++) {
+          batch[j].el.oneSaved = batch[j].t;
+          batch[j].el.className = batch[j].el.className.replace(/(^| )unsaved\b/g, '');
+          retitle(batch[j].el, batch[j].t);
+        }
+        say(T('js.one.saved'), false);
+      } else {
+        for (j = 0; j < batch.length; j++)
+          if (!/(^| )unsaved\b/.test(batch[j].el.className)) batch[j].el.className += ' unsaved';
+        say(T(WHY[a && a.why] || WHY.failed), true);
+      }
+      send();
+    };
+    x.send(form.join('&'));
+  }
+
+  /* a title that was saved: its page's link in the list says it too */
+  function retitle(el, t) {
+    if (el.nodeName !== 'H3') return;
+    var a = el, link;
+    while (a && a.nodeName !== 'ARTICLE') a = a.parentNode;
+    link = a && document.querySelector('.plist a[href="#' + a.id + '"]');
+    if (link) link.textContent = t.replace(/\u000b/g, ' ');
+  }
+
+  /* leaving the page with a change not yet saved: the browser asks */
+  window.addEventListener('beforeunload', function (e) {
+    var k;
+    for (k = 0; k < runs.length; k++)
+      if (typeof runs[k].oneSaved === 'string' && textOf(runs[k]) !== runs[k].oneSaved) {
+        e.preventDefault();
+        e.returnValue = '';
+        return '';
+      }
+  });
+})();

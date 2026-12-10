@@ -126,7 +126,7 @@ extern const struct dsc$descriptor rv_external_url, rv_internal_url, rv_allowed_
     rv_allow_loopback, rv_lo_dir, rv_data_dir, rv_cert_thumbprint, rv_cert_host, rv_cert_host_int,
     rv_proof_current, rv_start_urls, rv_editing, rv_edit_timeout, rv_fonts_dir, rv_font_aliases,
     rv_cluster_dir, rv_broadcast, rv_cert_self, rv_edit_mem, rv_reading, rv_lo_book_dir,
-    rv_log_keep_days, rv_log_dir, rv_onenote;
+    rv_log_keep_days, rv_log_dir, rv_onenote, rv_onenote_edit;
 
 /* removes the '\' or '/' at the end of a directory, all of them (class D,
  * in place): paths are put together with a separator of their own
@@ -227,6 +227,16 @@ int      setup_start(void);
 int      setup_rotate(void);
 int      setup_status(void);
 int      setup_selftest(void);
+/* wopisvc farm create | join | leave | show (setup.c) */
+int      setup_farm(int argc, wchar_t **argv);
+/* this server as a node of a farm (winfarm.c): what a node keeps in the
+ * registry, and the service's start and stop of its node */
+int      farm_reg_load(struct dsc$descriptor *node, struct dsc$descriptor *cfg, struct dsc$descriptor *pwd);
+int      farm_reg_store(const struct dsc$descriptor *sid_w, const struct dsc$descriptor *node,
+                        const struct dsc$descriptor *cfg, const struct dsc$descriptor *pwd, struct dsc$descriptor *err);
+void     farm_reg_clear(void);
+int      farm_service_start(struct dsc$descriptor *err);
+void     farm_service_stop(void);
 /* The self-test, between the service (service.c) and the command that
  * asks for it (setup.c): the service control code - the range 128 to 255
  * is free for a service's own use -, the file with the result below the

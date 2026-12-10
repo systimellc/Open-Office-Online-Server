@@ -2,8 +2,8 @@
  * Copyright (C) Bruli, 2026
  * SPDX-License-Identifier: LGPL-2.1-or-later
  *
- * onepkg.h - reader for the server packaging of a OneNote section
- * ([MS-ONESTORE] 2.7 and 2.8, over [MS-FSSHTTPB] 2.2.1).
+ * onepkg.h - reader and writer for the server packaging of a OneNote
+ * section ([MS-ONESTORE] 2.7 and 2.8, over [MS-FSSHTTPB] 2.2.1).
  *
  * Why a second container reader. A section has two forms on disk. The one
  * the desktop program writes into a folder is the revision store that
@@ -126,5 +126,56 @@ int one_pkg_is(const struct dsc64$descriptor *file);
  * be NULL). */
 int one_pkg_read(unsigned int zone, const struct dsc64$descriptor *file, const one_pkg_sink *sink,
                  void *user, one_pkg_stats *stats, const struct dsc$descriptor **why);
+
+/* ---- writing ---------------------------------------------------------------
+ *
+ * An edit of a packaged section is saved the way SharePoint keeps a page's
+ * changes: a new revision of each edited object space, built on its current
+ * revision and declaring only the objects that changed, a cell manifest that
+ * makes it current, and a new storage index that Packaging Start names.
+ * Every other data element is copied as it is (onepkg.c, "the writer", has
+ * the details and the reasons). */
+
+/* One object to declare again with a new property set. osid and key name it
+ * as the reader handed it on (the space's identity in one_pkg_sink.space,
+ * the object's in one_pkg_object.key); pset_old is the one_pkg_object.pset
+ * the reader gave for it - the writer finds the object again on its own and
+ * refuses the save if the two disagree, so a property set rewritten from one
+ * declaration never replaces another. pset is the new ObjectSpaceObjectPropSet
+ * ([MS-ONESTORE] 2.6.1), stored as it is: the packaging keeps a set at its
+ * exact length, with no padding to a multiple of 8 (a file from SharePoint
+ * has sets of 26 and 294 bytes). It must reference the same objects, in the
+ * same order, as the old set: the object's Extended GUID array, Cell ID
+ * array and reference counts are carried over unchanged. */
+typedef struct {
+    one_xguid osid;
+    one_xguid key;
+    one_fcr   pset_old;
+    struct dsc64$descriptor pset;   /* a view; copied into the new image     */
+} one_pkg_edit;
+
+/* Write the section image file (a .one in the server packaging) with the
+ * nedits edits saved: one new revision per object space they name, all in
+ * one new image. out receives it as a 64-bit string allocated in zone with
+ * LIB$GET_VM_64 (dsc64_get1; dsc64_free1(out, zone) or the zone gives it
+ * back); out is emptied first and stays empty on failure. rnd supplies the
+ * random bytes of the save's two new GUIDs (plat_random in the server).
+ * Scratch tables come from zone and are given back before the call returns.
+ *
+ * Returns ONE_S_OK, or - with nothing returned and a reason in *why -
+ *   ONE_E_BADARG       a null argument, no edits, an object named twice, or
+ *                      rnd had no bytes;
+ *   ONE_E_UNSUPPORTED  a table of contents (.onetoc2), an edited space with
+ *                      no cell in the default context, an object with more
+ *                      partitions than the writer carries over;
+ *   ONE_E_CORRUPT      the package cannot be read, or an object is not where
+ *                      pset_old says;
+ *   ONE_E_NOMEM        the zone cannot hold the new image.
+ *
+ * Not verified here: that SharePoint and OneNote accept the result. It is
+ * read back by one_pkg_read; test on a copy of a notebook. */
+unsigned int one_pkg_append(unsigned int zone, const struct dsc64$descriptor *file,
+                            const one_pkg_edit *edits, size_t nedits, one_rand_fn rnd,
+                            struct dsc64$descriptor *out, const struct dsc$descriptor **why);
 
 #endif /* WOPI_ONEPKG_H */

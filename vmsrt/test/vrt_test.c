@@ -33,6 +33,7 @@
 #include <time.h>
 #include <grp.h>
 #include <sys/wait.h>
+#include <sys/mman.h>
 #include <pthread.h>
 
 #include "descrip.h"
@@ -182,6 +183,26 @@ static void test_zones(void)
             }
         if (f) fclose(f);
         CHECK(seen > 0, "zone name visible in /proc/self/maps");
+    }
+    /* VRT$ZONE_CHECK_NX reads the guard from the kernel's table: made
+     * writable behind its back, the guard is gone, and the check says so */
+    {
+        FILE *f = fopen("/proc/self/maps", "r");
+        char line[512];
+        unsigned long lo = 0, hi = 0, guard = 0;
+        long ps = sysconf(_SC_PAGESIZE);
+        while (f && fgets(line, sizeof line, f))
+            if (strstr(line, "VMS:SYSPACK_WORK") && !strstr(line, ":CTL") &&
+                sscanf(line, "%lx-%lx", &lo, &hi) == 2) {
+                guard = hi;
+                break;
+            }
+        if (f) fclose(f);
+        CHECK(guard && mprotect((void *) guard, (size_t) ps, PROT_READ | PROT_WRITE) == 0 &&
+              vrt$zone_check_nx(&zid) == SS$_ABORT,
+              "a guard page made writable behind VMSRT's back is found missing by VRT$ZONE_CHECK_NX");
+        CHECK(guard && mprotect((void *) guard, (size_t) ps, PROT_NONE) == 0 &&
+              vrt$zone_check_nx(&zid) == SS$_NORMAL, "... and passes again once it allows no access");
     }
     lib$get_vm(&n, &p[0], &zid);
     ((unsigned char *) p[0])[0] = 0xC3;              /* x86-64: ret */

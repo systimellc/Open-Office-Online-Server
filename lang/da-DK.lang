@@ -39,6 +39,7 @@ bar.noedit.web = dokumentbiblioteket tillader ikke, at den redigeres i browseren
 bar.noedit.locks = dokumentbiblioteket tilbyder ikke låse for den
 bar.noedit.update = dokumentbiblioteket accepterer ikke, at den gemmes
 bar.noedit.onenote = denne server viser notesbøger, men redigerer dem endnu ikke
+bar.one_editing = Testversion: teksten i afsnit og titler kan ændres og gemmes, når du forlader dem
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Denne adresse åbnes af en WOPI-vært med en formular-POST, der indeholder adgangstokenet.
@@ -123,6 +124,11 @@ one.untitled = Side uden titel
 one.ink = Denne side indeholder håndskrift, som ikke vises her.
 one.empty = Denne sektion har ingen sider.
 one.more = Sider, der ikke vises: {1} (en sektion viser højst 2000).
+one.add_section = Sektion
+one.add_page = Side
+one.search = Søg på denne side
+one.inactive = Ikke tilgængelig: denne visning er skrivebeskyttet.
+one.inactive_edit = Endnu ikke tilgængelig: kun teksten i afsnit og titler kan ændres.
 doc.prepare = Dokumentet kunne ikke forberedes.
 doc.notpdf = Filen er ikke et PDF-dokument.
 doc.magic = Filens indhold passer ikke til dens type.
@@ -192,6 +198,13 @@ js.show_expired = Denne visning er udløbet. Genindlæs siden i dit dokumentbibl
 js.following = Følger præsentationsværten
 js.presentation = Præsentation
 js.slide_n = Dias {1}
+js.one.saving = Gemmer…
+js.one.saved = Gemt
+js.one.conflict = Ikke gemt: sektionen er blevet ændret et andet sted i mellemtiden. Åbn den igen.
+js.one.refused = Ikke gemt: dette afsnit kan endnu ikke tage imod denne ændring.
+js.one.locked = Ikke gemt: en anden har låst sektionen.
+js.one.denied = Ikke gemt: du må ikke ændre denne sektion.
+js.one.failed = Ikke gemt: serveren kunne ikke gemme ændringen.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Kommandoer

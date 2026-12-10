@@ -312,6 +312,8 @@ int main(void)
      * that request), not kill the server with SIGPIPE - Windows, the real
      * platform, has no such signal: WriteFile just fails */
     signal(SIGPIPE, SIG_IGN);
+    /* a segmentation fault is reported with its stack, as by the service */
+    dsc_fault_init();
     if (pipe(g_stop_pipe)) {
         perror("pipe");
         return 4;
@@ -348,6 +350,7 @@ int main(void)
     c.editing = (int) env_u("WOPI_EDITING", 0);
     c.broadcast = (int) env_u("WOPI_BROADCAST", 0);
     c.onenote = (int) env_u("WOPI_ONENOTE", 0);
+    c.onenote_edit = (int) env_u("WOPI_ONENOTE_EDIT", 0);
     /* off unless a test asks: the tests of the PDF view expect a PDF */
     c.reading_docs = (unsigned) env_u("WOPI_READING", 0);
     c.edit_timeout_s = (unsigned) env_u("WOPI_EDIT_TIMEOUT_S", 60);

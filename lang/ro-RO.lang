@@ -39,6 +39,7 @@ bar.noedit.web = biblioteca de documente nu permite editarea lui în browser
 bar.noedit.locks = biblioteca de documente nu oferă blocări pentru el
 bar.noedit.update = biblioteca de documente nu acceptă salvarea lui
 bar.noedit.onenote = acest server afișează blocnotesurile, dar încă nu le editează
+bar.one_editing = Versiune de test: textul paragrafelor și al titlurilor poate fi modificat și se salvează când îl părăsiți
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Această adresă este deschisă de o gazdă WOPI cu un POST de formular care conține tokenul de acces.
@@ -123,6 +124,11 @@ one.untitled = Pagină fără titlu
 one.ink = Această pagină conține cerneală, care nu este afișată aici.
 one.empty = Această secțiune nu are pagini.
 one.more = Pagini neafișate: {1} (o secțiune afișează cel mult 2000).
+one.add_section = Secțiune
+one.add_page = Pagină
+one.search = Căutați în această pagină
+one.inactive = Indisponibil: această vizualizare este doar în citire.
+one.inactive_edit = Încă indisponibil: se poate modifica doar textul paragrafelor și al titlurilor.
 doc.prepare = Documentul nu a putut fi pregătit.
 doc.notpdf = Fișierul nu este un document PDF.
 doc.magic = Conținutul fișierului nu corespunde tipului său.
@@ -192,6 +198,13 @@ js.show_expired = Această vizualizare a expirat. Reîncărcați pagina în bibl
 js.following = Se urmărește prezentatorul
 js.presentation = Prezentare
 js.slide_n = Diapozitivul {1}
+js.one.saving = Se salvează…
+js.one.saved = Salvat
+js.one.conflict = Nesalvat: între timp, secțiunea a fost modificată în altă parte. Deschideți-o din nou.
+js.one.refused = Nesalvat: acest paragraf nu poate primi încă această modificare.
+js.one.locked = Nesalvat: altcineva a blocat secțiunea.
+js.one.denied = Nesalvat: nu aveți permisiunea să modificați această secțiune.
+js.one.failed = Nesalvat: serverul nu a putut salva modificarea.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Comenzi

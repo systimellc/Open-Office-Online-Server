@@ -39,6 +39,7 @@ bar.noedit.web = a biblioteca de documentos não permite editá-lo no browser
 bar.noedit.locks = a biblioteca de documentos não oferece bloqueios para ele
 bar.noedit.update = a biblioteca de documentos não aceita que seja guardado
 bar.noedit.onenote = este servidor mostra os blocos de notas, mas ainda não os edita
+bar.one_editing = Versão de teste: o texto dos parágrafos e títulos pode ser alterado e é guardado quando o deixa
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Este endereço é aberto por um anfitrião WOPI com um POST de formulário que contém o token de acesso.
@@ -123,6 +124,11 @@ one.untitled = Página sem título
 one.ink = Esta página tem tinta, que não é apresentada aqui.
 one.empty = Esta secção não tem páginas.
 one.more = Páginas não apresentadas: {1} (uma secção apresenta no máximo 2000).
+one.add_section = Secção
+one.add_page = Página
+one.search = Procurar nesta página
+one.inactive = Indisponível: esta vista é só de leitura.
+one.inactive_edit = Ainda não disponível: só pode ser alterado o texto dos parágrafos e títulos.
 doc.prepare = Não foi possível preparar o documento.
 doc.notpdf = O ficheiro não é um documento PDF.
 doc.magic = O conteúdo do ficheiro não corresponde ao respetivo tipo.
@@ -192,6 +198,13 @@ js.show_expired = Esta vista expirou. Volte a carregar a página na sua bibliote
 js.following = A seguir o apresentador
 js.presentation = Apresentação
 js.slide_n = Diapositivo {1}
+js.one.saving = A guardar…
+js.one.saved = Guardado
+js.one.conflict = Não guardado: entretanto, a secção foi alterada noutro local. Abra-a novamente.
+js.one.refused = Não guardado: este parágrafo ainda não aceita esta alteração.
+js.one.locked = Não guardado: outra pessoa bloqueou a secção.
+js.one.denied = Não guardado: não tem permissão para alterar esta secção.
+js.one.failed = Não guardado: o servidor não conseguiu guardar a alteração.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Comandos

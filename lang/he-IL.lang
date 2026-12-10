@@ -39,6 +39,7 @@ bar.noedit.web = ספריית המסמכים אינה מאפשרת לערוך א
 bar.noedit.locks = ספריית המסמכים אינה מציעה נעילות עבורו
 bar.noedit.update = ספריית המסמכים אינה מקבלת את שמירתו
 bar.noedit.onenote = שרת זה מציג מחברות אך עדיין אינו עורך אותן
+bar.one_editing = גרסת ניסיון: ניתן לשנות את הטקסט של פסקאות וכותרות, והוא נשמר כשעוזבים אותו
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = כתובת זו נפתחת על-ידי מארח WOPI באמצעות POST של טופס המכיל את אסימון הגישה.
@@ -123,6 +124,11 @@ one.untitled = דף ללא כותרת
 one.ink = דף זה מכיל דיו, שאינו מוצג כאן.
 one.empty = אין דפים במקטע זה.
 one.more = דפים שאינם מוצגים: {1} (מקטע מציג 2000 לכל היותר).
+one.add_section = מקטע
+one.add_page = דף
+one.search = חיפוש בדף זה
+one.inactive = לא זמין: תצוגה זו היא לקריאה בלבד.
+one.inactive_edit = עדיין לא זמין: ניתן לשנות רק את הטקסט של פסקאות וכותרות.
 doc.prepare = לא ניתן היה להכין את המסמך.
 doc.notpdf = הקובץ אינו מסמך PDF.
 doc.magic = תוכן הקובץ אינו תואם לסוג שלו.
@@ -192,6 +198,13 @@ js.show_expired = תוקף תצוגה זו פג. טען מחדש את הדף ב�
 js.following = עוקב אחר המציג
 js.presentation = מצגת
 js.slide_n = שקופית {1}
+js.one.saving = שומר…
+js.one.saved = נשמר
+js.one.conflict = לא נשמר: המקטע שונה בינתיים במקום אחר. פתח אותו שוב.
+js.one.refused = לא נשמר: פסקה זו עדיין אינה יכולה לקבל שינוי זה.
+js.one.locked = לא נשמר: מישהו אחר נעל את המקטע.
+js.one.denied = לא נשמר: אינך רשאי לשנות מקטע זה.
+js.one.failed = לא נשמר: השרת לא הצליח לשמור את השינוי.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = פקודות

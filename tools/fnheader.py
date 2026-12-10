@@ -50,33 +50,36 @@
 import argparse, datetime, json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# The change history has four columns: the date, the author - who designed
-# the change -, the implementor - who wrote the code -, and what was changed:
+# The change history has four columns: the date, the designer - who
+# designed the change -, the coder - who wrote the code -, and what was
+# changed:
 #
-#   *   Date        Author      Implementor  What was changed
+#   *   Date        Designer    Coder        What was changed
 #   *   2026-12-05  Bruli       Claude       Header added
 #
 # The first line of the history of a header this script adds says who
-# added the function and when. --author and --implementor set the two names
+# added the function and when. --designer and --coder set the two names
 # (the defaults: the project's designer and the one who codes it); the date
 # is the day the header is written. A header that exists keeps its history:
 # --check never depends on the date, but it does check that every line of a
-# history has the four columns (HIST_LINE).
-AUTHOR = 'Bruli'
-IMPLEMENTOR = 'Claude'
-AUTHOR_W = 10            # the width of the author's column
-IMPLEMENTOR_W = 11       # ... of the implementor's ("Implementor")
+# history has the four columns (HIST_LINE). (Up to 2026-12-08 the two
+# columns were called Author and Implementor; their widths are those of
+# then, so no line of a history had to move.)
+DESIGNER = 'Bruli'
+CODER = 'Claude'
+DESIGNER_W = 10          # the width of the designer's column
+CODER_W = 11             # ... of the coder's (the heading "Coder" keeps it)
 TODAY = datetime.date.today().isoformat()
-HIST_HEAD = '*   Date        Author      Implementor  What was changed'
-HIST_LINE = re.compile(r'^\d{4}-\d{2}-\d{2}  \S.{%d}  \S.{%d}  \S' % (AUTHOR_W - 1, IMPLEMENTOR_W - 1))
+HIST_HEAD = '*   Date        Designer    Coder        What was changed'
+HIST_LINE = re.compile(r'^\d{4}-\d{2}-\d{2}  \S.{%d}  \S.{%d}  \S' % (DESIGNER_W - 1, CODER_W - 1))
 
 
 BAD_HIST = []           # history lines that are not in the four columns
 
 
-def hist_line(date, author, implementor, what):
+def hist_line(date, designer, coder, what):
     """one line of a change history, its columns aligned with HIST_HEAD"""
-    return '%s  %s  %s  %s' % (date, author.ljust(AUTHOR_W), implementor.ljust(IMPLEMENTOR_W), what)
+    return '%s  %s  %s  %s' % (date, designer.ljust(DESIGNER_W), coder.ljust(CODER_W), what)
 
 PRODUCT_DIRS = ['src/common', 'src/worker', 'src/win', 'src/one']
 PRODUCT_EXTRA = ['installer/wrapper/wopisetup.c']
@@ -86,9 +89,12 @@ VMSRT_DIRS = ['vmsrt/src', 'vmsrt/include']
 SKIP = {'src/common/web_assets.h', 'src/common/brand_assets.h', 'src/common/selftest_docs.h',
         'src/worker/lok_abi.h'}
 # the fault report itself: a check in it would report a fault while one is
-# being reported (dsc.c, dsc_fatal; the outputs of winplat.c and lokworker.c)
+# being reported (dsc.c, dsc_fatal and the report of a segmentation fault -
+# its lines built in place by the fl_ functions; the outputs of winplat.c
+# and lokworker.c)
 NO_CHECK = {'dsc_ok', 'dsc64_ok', 'dsc_fatal', 'fatal_line', 'frame_line', 'stderr_line', 'append_x64',
-            'stack_lines', 'fatal_to_log', 'fatal_to_note', 'log_put'}
+            'stack_lines', 'fatal_to_log', 'fatal_to_note', 'log_put',
+            'fl_text', 'fl_hex', 'fl_dec', 'fl_out', 'fault_head', 'addr_where', 'fault_filter', 'fault_signal'}
 
 KEYW = {'if', 'while', 'for', 'switch', 'return', 'sizeof', 'do', 'else', 'case', 'defined', '_Static_assert',
         '__attribute__', '__declspec', 'offsetof', '_Alignof', 'alignof'}
@@ -1103,7 +1109,7 @@ def generate(project, descriptions, protos, missing):
                 desc = ['(no description)']
             if hist is None:
                 what = 'Header added' + ('; descriptor parameters checked' if fn.checks else '')
-                hist = [hist_line(TODAY, AUTHOR, IMPLEMENTOR, what)]
+                hist = [hist_line(TODAY, DESIGNER, CODER, what)]
             for h in hist:
                 if not HIST_LINE.match(h):
                     BAD_HIST.append('%s: %s' % (key, h))
@@ -1141,16 +1147,17 @@ def main():
     ap.add_argument('--descriptions')
     ap.add_argument('--missing', help='write the functions without a description to this JSON file')
     ap.add_argument('--report', action='store_true')
-    ap.add_argument('--author', default=AUTHOR, help='who designed it: the author in the history line of a new header')
-    ap.add_argument('--implementor', default=IMPLEMENTOR,
-                    help='who wrote the code: the implementor in the history line of a new header')
+    ap.add_argument('--designer', default=DESIGNER,
+                    help='who designed it: the designer in the history line of a new header')
+    ap.add_argument('--coder', default=CODER,
+                    help='who wrote the code: the coder in the history line of a new header')
     a = ap.parse_args()
-    if len(a.author) > AUTHOR_W or not a.author.strip() or a.author[0] == ' ':
-        sys.exit('fnheader: --author: 1 to %d characters (the column of the change history)' % AUTHOR_W)
-    if len(a.implementor) > IMPLEMENTOR_W or not a.implementor.strip() or a.implementor[0] == ' ':
-        sys.exit('fnheader: --implementor: 1 to %d characters (the column of the change history)' % IMPLEMENTOR_W)
-    globals()['AUTHOR'] = a.author
-    globals()['IMPLEMENTOR'] = a.implementor
+    if len(a.designer) > DESIGNER_W or not a.designer.strip() or a.designer[0] == ' ':
+        sys.exit('fnheader: --designer: 1 to %d characters (the column of the change history)' % DESIGNER_W)
+    if len(a.coder) > CODER_W or not a.coder.strip() or a.coder[0] == ' ':
+        sys.exit('fnheader: --coder: 1 to %d characters (the column of the change history)' % CODER_W)
+    globals()['DESIGNER'] = a.designer
+    globals()['CODER'] = a.coder
     project = Project(rel_files())
     project.analyse()
     descriptions = json.load(open(a.descriptions)) if a.descriptions else {}
@@ -1177,7 +1184,7 @@ def main():
             print('fnheader: %s: a header or a descriptor check does not match its function '
                   '(python3 -I tools/fnheader.py --write)' % f)
         for b in BAD_HIST[:20]:
-            print('fnheader: %s: a change history line without date, author, implementor and text in '
+            print('fnheader: %s: a change history line without date, designer, coder and text in '
                   'their columns' % b)
         if changed or missing or BAD_HIST:
             sys.exit(1)

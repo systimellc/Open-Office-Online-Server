@@ -156,6 +156,8 @@ typedef struct {
     /* byte offsets of editable property values in the source image (0 = the
      * property was absent) */
     uint32_t src_text_off, src_text_len;
+    unsigned char src_text_ascii; /* that value is TextExtendedAscii (one byte
+                                   * a character), not RichEditTextUnicode   */
     uint32_t src_pos_off[4];      /* x, y, w, h floats */
     uint32_t run_max;             /* largest TextRunIndex position, 0 = one run */
     /* page metadata only (jcidPageMetaData): the cached title's value bytes
@@ -186,6 +188,10 @@ typedef struct {
  * copies, or the page would open with one title and be listed under another. */
 typedef struct {
     uint32_t space;               /* 1-based object space index                 */
+    eguid    key;                 /* the object's identity: in the packaging it
+                                   * is how the writer finds the object, and in
+                                   * either form it tells one queued object
+                                   * from another                               */
     one_fcr  group;               /* as for a node: where it is declared ...    */
     size_t   decl_off;
     uint16_t decl_id;
@@ -219,6 +225,10 @@ typedef struct {
     const onestore *s;
     gident  *gid;  size_t ngid, capgid;
     bobj    *objs; size_t nobj, capobj;
+    /* an index of objs by identity (obj_index): open addressing, each entry
+     * an index into objs plus 1 (0 = free), at most half full; the objects
+     * from nhashed on are not in it yet */
+    size_t  *hix;  size_t caphix, nhashed;
     filedata *fd;  size_t nfd, capfd;
     /* the revision manifest list being read (scratch, reused per list) */
     brev    *revs; size_t nrev, caprev;
@@ -272,7 +282,7 @@ struct one_doc {
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -296,7 +306,7 @@ static uint32_t rd32(const uint8_t *p)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -319,7 +329,7 @@ static uint64_t rd64(const uint8_t *p) { return (uint64_t) rd32(p) | ((uint64_t)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -346,7 +356,7 @@ static float    rd_f32(const uint8_t *p) { float f; mem_move(&f, p, 4); return f
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -361,32 +371,129 @@ static int resolve_cid(const builder *b, uint32_t cid, eguid *out)
 }
 
 /*
+* Function: key_hash
+*
+* Description: The hash of an object identity for the builder's index (FNV-1a
+*              over the GUID's 16 bytes and the number's four, byte by byte).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       k          eguid *   const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the object index is hashed)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t key_hash(const eguid *k)
+{
+    uint32_t h = 2166136261u;
+    size_t i;
+    for (i = 0; i < 16; i++) { h ^= k->guid[i]; h *= 16777619u; }
+    for (i = 0; i < 4; i++) { h ^= (uint8_t) (k->n >> (8u * i)); h *= 16777619u; }
+    return (size_t) h;
+}
+
+/*
+* Function: hix_put
+*
+* Description: Enter object i of the builder into its index. An identity
+*              already there keeps its entry: the first object of an identity
+*              is the one a look-up finds, as when the table was searched from
+*              its start.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       b          builder *  -               IN/OUT
+*       i          size_t     -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the object index is hashed)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void hix_put(builder *b, size_t i)
+{
+    const eguid *k = &b->objs[i].key;
+    size_t m = b->caphix - 1, h;
+    for (h = key_hash(k) & m; b->hix[h]; h = (h + 1) & m) {
+        const bobj *o = &b->objs[b->hix[h] - 1];
+        if (o->key.n == k->n && mem_eq(o->key.guid, k->guid, 16)) return;
+    }
+    b->hix[h] = i + 1;
+}
+
+/*
 * Function: obj_index
 *
 * Description: The index of the object with the id k (GUID and number) in the
 *              builder's table of objects, or (size_t) -1 if it is not there.
 *
+*              Why an index. A section from SharePoint can hold tens of
+*              thousands of objects (one of 23 MB: 78 000), and the build looks
+*              an identity up for every object declared and every reference
+*              followed. A search of the table from its start made that
+*              quadratic - 20 seconds to open that section, nearly all of it
+*              here. The index is a hash table kept beside the table: objects
+*              are only ever added at its end, and a slot keeps its identity
+*              (claim_slot sets it, and a slot reused for a later declaration
+*              is reused for the same identity), so the index is brought up to
+*              date at each look-up by entering the objects added since the
+*              last one, and rebuilt when it would be more than half full. If
+*              memory for it runs out the build is failing anyway (b->oom).
+*
 * Parameters:
 *
 *       Parameter  Datatype   const/volatile  Input/Output/Both
-*       b          builder *  const           IN
+*       b          builder *  -               IN/OUT
 *       k          eguid *    const           IN
 *
 * Side effects: None.
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-08  Bruli       Claude       Hashed: no longer a search from the start
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static size_t obj_index(const builder *b, const eguid *k)
+static size_t obj_index(builder *b, const eguid *k)
 {
-    size_t i;
-    for (i = 0; i < b->nobj; i++)
+    size_t m, h;
+    if (b->nhashed < b->nobj) {
+        if ((b->nobj + 1u) * 2u > b->caphix) {
+            size_t nc = b->caphix ? b->caphix : 4096u, *nh;
+            while ((b->nobj + 1u) * 2u > nc) nc *= 2u;
+            nh = (size_t *) zalloc(b->zone, nc * sizeof(size_t));
+            if (!nh) { b->oom = 1; return (size_t) -1; }
+            mem_fill(nh, 0, nc * sizeof(size_t));
+            if (b->hix) zfree(b->zone, b->hix);
+            b->hix = nh;
+            b->caphix = nc;
+            b->nhashed = 0;          /* every object entered again, in order */
+        }
+        for (; b->nhashed < b->nobj; b->nhashed++) hix_put(b, b->nhashed);
+    }
+    if (!b->caphix) return (size_t) -1;
+    m = b->caphix - 1;
+    for (h = key_hash(k) & m; b->hix[h]; h = (h + 1) & m) {
+        size_t i = b->hix[h] - 1;
         if (b->objs[i].key.n == k->n && mem_eq(b->objs[i].key.guid, k->guid, 16)) return i;
+    }
     return (size_t) -1;
 }
 
@@ -406,7 +513,7 @@ static size_t obj_index(const builder *b, const eguid *k)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Empty 64-bit text descriptor in a new slot
 *
@@ -452,7 +559,7 @@ static bobj *obj_slot(builder *b)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -488,7 +595,7 @@ static const filedata *find_fd(const builder *b, const uint8_t guid[16])
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Raw bytes (server packaging)
 *
@@ -557,7 +664,7 @@ static int filedata_bytes(const onestore *s, const filedata *fd, struct dsc64$de
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -624,7 +731,7 @@ static int parse_ifndf(const struct dsc64$descriptor *value, uint8_t out[16])
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -671,7 +778,7 @@ static unsigned u16_next(const struct dsc64$descriptor *value, size_t *i)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       Text as a 64-bit string (no 65535-byte limit)
 *
@@ -724,6 +831,16 @@ static void set_text(builder *b, bobj *o, const struct dsc64$descriptor *value)
     o->text = text;
 }
 
+/* Windows-1252 0x80-0x9F, the bytes where it differs from Latin-1; the five
+ * it leaves undefined are read as U+FFFD, and 0xA0-0xFF are Latin-1, the
+ * code point equal to the byte. Read by set_text_ascii, written by
+ * enc_w1252: one table, so that what is written is read back as it was. */
+static const uint16_t W1252[32] = {
+    0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+    0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0xFFFD, 0x017D, 0xFFFD,
+    0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+    0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0xFFFD, 0x017E, 0x0178 };
+
 /*
 * Function: set_text_ascii
 *
@@ -731,11 +848,13 @@ static void set_text(builder *b, bobj *o, const struct dsc64$descriptor *value)
 *              an "extended ASCII" string, one byte a character) into a new
 *              64-bit UTF-8 string of the zone and makes it the object's text,
 *              as set_text does for RichEditTextUnicode. OneNote writes it for
-*              a run whose text needs no more (a page made in a browser: "No
-*              title", a date); bytes from 0x80 on are read as Windows-1252,
-*              the code page of the Western languages - for the others the
-*              program writes Unicode. Out of memory: b->oom is set and the
-*              object keeps the text it had.
+*              a run whose text needs no more - most runs of a notebook in a
+*              Western language (in a notebook from SharePoint 2019, nine runs
+*              in ten), and a page made in a browser ("No title", a date);
+*              bytes from 0x80 on are read as Windows-1252, the code page of
+*              the Western languages - for the others the program writes
+*              Unicode. Out of memory: b->oom is set and the object keeps the
+*              text it had.
 *
 * Parameters:
 *
@@ -749,8 +868,9 @@ static void set_text(builder *b, bobj *o, const struct dsc64$descriptor *value)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (pages made in a browser)
+*   2026-12-08  Bruli       Claude       The code page table shared with enc_w1252
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -758,13 +878,7 @@ static void set_text(builder *b, bobj *o, const struct dsc64$descriptor *value)
 static void set_text_ascii(builder *b, bobj *o, const struct dsc64$descriptor *value)
 {
     DSC64_IN(value);
-    /* Windows-1252 0x80-0x9F; the five it leaves undefined become U+FFFD,
-     * and 0xA0-0xFF are Latin-1, the code point equal to the byte */
-    static const uint16_t w1252[32] = {
-        0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
-        0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0xFFFD, 0x017D, 0xFFFD,
-        0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
-        0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0xFFFD, 0x017E, 0x0178 };
+    const uint16_t *w1252 = W1252;
     const uint8_t *in = (const uint8_t *) value->dsc64$pq_pointer;
     uint64_t len = in ? value->dsc64$q_length : 0, out = 0, p = 0, i;
     struct dsc64$descriptor text;
@@ -826,7 +940,7 @@ typedef struct { builder *b; bobj *o; } capctx;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *
 * Copyright: (C) Bruli, 2026
@@ -894,11 +1008,12 @@ static void ink_dims(bobj *o, const struct dsc64$descriptor *v)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       FileDataObject_GUID (server packaging)
 *   2026-12-06  Bruli       Claude       Ink (path, pen, scale) and the page margin
 *   2026-12-06  Bruli       Claude       A page's level and a section's colour
+*   2026-12-08  Bruli       Claude       A TextExtendedAscii value recorded for the writer too
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -921,13 +1036,19 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
         set_text(c->b, c->o, value);
         c->o->src_text_off = off;
         c->o->src_text_len = (uint32_t) len;
+        c->o->src_text_ascii = 0;
     }
     else if (prid == PRID_TEXT_ASCII && type == ONE_PT_LEN_DATA) {
         /* the text only where RichEditTextUnicode is not (that one sets
-         * text_unicode, and replaces what this set if it comes later); not
-         * editable - src_text_off stays 0, so an edit is refused rather than
-         * written as Unicode over one-byte text */
-        if (!c->o->text_unicode) set_text_ascii(c->b, c->o, value);
+         * text_unicode, and replaces what this set if it comes later). An
+         * edit replaces this value with one-byte text again (enc_w1252):
+         * src_text_ascii says which of the two the recorded value is */
+        if (!c->o->text_unicode) {
+            set_text_ascii(c->b, c->o, value);
+            c->o->src_text_off = off;
+            c->o->src_text_len = (uint32_t) len;
+            c->o->src_text_ascii = 1;
+        }
     }
     else if (prid == PRID_CACHED_TITLE && type == ONE_PT_LEN_DATA) {
         c->o->meta_title_off = off;
@@ -1023,9 +1144,10 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Emptied slot's text is a valid empty string
+*   2026-12-08  Bruli       Claude       The slot gets its identity here (the object index)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1034,7 +1156,13 @@ static bobj *claim_slot(builder *b, const eguid *key)
 {
     size_t i = obj_index(b, key);
     bobj *o;
-    if (i == (size_t) -1) return obj_slot(b);
+    if (i == (size_t) -1) {
+        /* a new slot has its identity from the start: obj_index enters it
+         * into the index at the next look-up */
+        o = obj_slot(b);
+        if (o) mem_move(&o->key, key, sizeof o->key);
+        return o;
+    }
     o = &b->objs[i];
     if (!b->space || o->space != b->space) return (bobj *) 0;
     if (o->kids) zfree(b->zone, o->kids);
@@ -1044,6 +1172,7 @@ static bobj *claim_slot(builder *b, const eguid *key)
      * redeclared object without a text property would otherwise carry them
      * into its node (new_node copies text) */
     dsc64_init(&o->text);
+    mem_move(&o->key, key, sizeof o->key);
     return o;
 }
 
@@ -1068,7 +1197,7 @@ static bobj *claim_slot(builder *b, const eguid *key)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       The object spaces it references kept
 *
@@ -1132,7 +1261,7 @@ static void take_object(builder *b, const one_filenode *node, uint32_t oidc, uin
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1162,7 +1291,7 @@ static int is_zero20(const uint8_t *p)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1203,7 +1332,7 @@ static int is_rev_start(uint16_t id)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1270,7 +1399,7 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user);
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New: taken out of take_revlist
 *
 * Copyright: (C) Bruli, 2026
@@ -1308,7 +1437,7 @@ static bspace *new_space(builder *b)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Space entry through new_space
 *   2026-12-06  Bruli       Claude       The space keeps its identity
@@ -1386,7 +1515,7 @@ static void take_revlist(builder *b, one_fcr list)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1422,7 +1551,7 @@ static int revref_cb(const onestore *s, const one_filenode *node, void *user)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Read-only object declarations read too
 *   2026-12-06  Bruli       Claude       An object space's identity noted
@@ -1609,7 +1738,7 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-06  Bruli       Claude       The space keeps its identity
 *
@@ -1650,10 +1779,11 @@ static int pkg_space(void *user, const one_xguid *osid)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-06  Bruli       Claude       Bytes as a view; a picture without its GUID
 *   2026-12-06  Bruli       Claude       The object spaces it references kept
+*   2026-12-08  Bruli       Claude       Marked as declared in a package (ONE_DECL_PKG)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1673,6 +1803,11 @@ static int pkg_object(void *user, const one_pkg_object *po)
     o->jcid = po->jcid;
     o->space = b->space;
     o->pset = po->pset;
+    /* declared in the package: no FileNode and no object group list says
+     * where - the space's identity and the object's do, and the writer
+     * (one_pkg_append) finds the declaration from them (onemodel.h,
+     * ONE_DECL_PKG) */
+    o->decl_id = ONE_DECL_PKG;
     cx.b = b;
     cx.o = o;
     one_propset_parse(b->s, po->pset, cap_cb, &cx, (const struct dsc$descriptor **) 0);
@@ -1735,7 +1870,7 @@ static int pkg_object(void *user, const one_pkg_object *po)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1775,9 +1910,10 @@ static one_kind map_kind(uint32_t jcid)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Text is 64-bit
+*   2026-12-08  Bruli       Claude       src_text_ascii carried over
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1808,6 +1944,7 @@ static one_node *new_node(builder *b, bobj *o)
     n->src_pset = o->pset;
     n->src_text_off = o->src_text_off;
     n->src_text_len = o->src_text_len;
+    n->src_text_ascii = o->src_text_ascii;
     mem_move(n->src_pos_off, o->src_pos_off, sizeof n->src_pos_off);
     n->src_run_max = o->run_max;
     return n;
@@ -1828,7 +1965,7 @@ static one_node *new_node(builder *b, bobj *o)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1863,7 +2000,7 @@ static void append_child(one_node *parent, one_node *child)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *
 * Copyright: (C) Bruli, 2026
@@ -1907,7 +2044,7 @@ static int ink_number(const struct dsc64$descriptor *path, size_t *at, int64_t *
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *
 * Copyright: (C) Bruli, 2026
@@ -1950,7 +2087,7 @@ static int32_t ink_coord(double v)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *
 * Copyright: (C) Bruli, 2026
@@ -2052,7 +2189,7 @@ none:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Pictures counted (one_doc_info)
 *   2026-12-06  Bruli       Claude       Ink strokes decoded; the page margin
@@ -2163,7 +2300,7 @@ static one_node *build_node(builder *b, const eguid *key, unsigned char *seen, i
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (only the pages the section lists)
 *
 * Copyright: (C) Bruli, 2026
@@ -2249,10 +2386,11 @@ static size_t section_pages(builder *b, size_t *out, one_doc *doc, size_t max)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       The server packaging (onepkg)
 *   2026-12-06  Bruli       Claude       Only the pages the section lists; levels, colour
+*   2026-12-08  Bruli       Claude       The object index given back
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2326,6 +2464,7 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
                 m = &doc->metas[k++];
                 mem_fill(m, 0, sizeof *m);
                 m->space = o->space;
+                mem_move(&m->key, &o->key, sizeof m->key);
                 m->group = o->group;
                 m->decl_off = o->decl_off;
                 m->decl_id = o->decl_id;
@@ -2380,6 +2519,7 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
         if (b.objs[i].spaces) zfree(zone, b.objs[i].spaces);
     }
     zfree(zone, b.objs);
+    if (b.hix) zfree(zone, b.hix);
     zfree(zone, b.fd);
     zfree(zone, b.gid);
     if (b.revs) zfree(zone, b.revs);
@@ -2401,7 +2541,7 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2425,7 +2565,7 @@ size_t one_doc_page_count(const one_doc *doc) { return doc ? doc->npage : 0; }
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2453,7 +2593,7 @@ one_node *one_doc_page(const one_doc *doc, size_t i)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (subpages)
 *
 * Copyright: (C) Bruli, 2026
@@ -2479,7 +2619,7 @@ unsigned one_doc_page_level(const one_doc *doc, size_t i)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the section's colour)
 *
 * Copyright: (C) Bruli, 2026
@@ -2505,7 +2645,7 @@ uint32_t one_doc_colour(const one_doc *doc)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2533,7 +2673,7 @@ const struct dsc$descriptor *one_doc_section_name(const one_doc *doc)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -2568,7 +2708,7 @@ void one_doc_info_get(const one_doc *doc, one_doc_info *out)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       Reads 64-bit data
 *
@@ -2629,7 +2769,7 @@ static unsigned u8_next(const struct dsc64$descriptor *text, uint64_t *i)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       Takes 64-bit data; stores checked
 *
@@ -2679,6 +2819,106 @@ static int enc_utf16le(unsigned int zone, const struct dsc64$descriptor *s, int 
 }
 
 /*
+* Function: w1252_byte
+*
+* Description: The Windows-1252 byte of the code point cp, as set_text_ascii
+*              reads the byte back: below 0x80 and from 0xA0 to 0xFF the byte
+*              is the code point, from 0x80 to 0x9F it is the byte whose entry
+*              in W1252 is cp. -1 for a code point the code page does not have,
+*              and for those no byte is read as: U+0080-U+009F (the bytes there
+*              are read through the table) and U+FFFD (the five undefined bytes
+*              are read as it, so it does not say which byte it was).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       cp         unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (one-byte text is edited)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int w1252_byte(unsigned cp)
+{
+    unsigned k;
+    if (cp < 0x80u || (cp >= 0xA0u && cp <= 0xFFu)) return (int) cp;
+    if (cp == 0xFFFDu) return -1;
+    for (k = 0; k < 32u; k++)
+        if (W1252[k] == cp) return (int) (0x80u + k);
+    return -1;
+}
+
+/*
+* Function: enc_w1252
+*
+* Description: Encodes the UTF-8 data s into Windows-1252 in the zone, one byte
+*              a character, optionally with a trailing NUL byte - the text of a
+*              TextExtendedAscii value, the inverse of set_text_ascii. The
+*              result goes into out, a 64-bit string of exactly its length from
+*              LIB$GET_VM_64 in the zone (dsc64_get1); every store is checked
+*              against that length. 1 (a text that encodes to nothing leaves
+*              out empty); 0 with out empty if a character is not in the code
+*              page (*bad set to 1) or memory ran out (*bad 0).
+*
+* Parameters:
+*
+*       Parameter     Datatype            const/volatile  Input/Output/Both
+*       zone          unsigned int        -               IN
+*       s             dsc64$descriptor *  const           IN
+*       trailing_nul  int                 -               IN
+*       out           dsc64$descriptor *  -               OUT
+*       bad           int *               -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (one-byte text is edited)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int enc_w1252(unsigned int zone, const struct dsc64$descriptor *s, int trailing_nul,
+                     struct dsc64$descriptor *out, int *bad)
+{
+    DSC64_IN_OPT(s);
+    uint64_t i = 0, n = 0, p = 0, len = s->dsc64$pq_pointer ? s->dsc64$q_length : 0;
+    uint8_t *buf;
+    dsc64_init(out);
+    *bad = 0;
+    /* pass one: every character must have its byte; one byte each */
+    while (i < len) {
+        if (w1252_byte(u8_next(s, &i)) < 0) { *bad = 1; return 0; }
+        n++;
+    }
+    if (trailing_nul) n++;
+    if (!n) return 1;
+    if (!$VMS_STATUS_SUCCESS(dsc64_get1(out, n, zone))) return 0;
+    /* pass two writes what pass one counted (the new string's bytes, written
+     * in this function only), each store tested against the length */
+    buf = (uint8_t *) out->dsc64$pq_pointer;
+    i = 0;
+    while (i < len) {
+        int b = w1252_byte(u8_next(s, &i));
+        if (b < 0 || p >= n) { dsc64_free1(out, zone); return 0; }
+        buf[p++] = (uint8_t) b;
+    }
+    if (trailing_nul) {
+        if (p >= n) { dsc64_free1(out, zone); return 0; }
+        buf[p++] = 0;
+    }
+    return 1;
+}
+
+/*
 * Function: set_text_utf8
 *
 * Description: Makes a copy of the UTF-8 data s in the zone (a 64-bit string,
@@ -2700,7 +2940,7 @@ static int enc_utf16le(unsigned int zone, const struct dsc64$descriptor *s, int 
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       64-bit text; returns whether it worked
 *
@@ -2735,6 +2975,10 @@ static int set_text_utf8(unsigned int zone, one_node *n, const struct dsc64$desc
 *              declaration kinds - the read-only kinds carry a hash of the data
 *              and are not rewritten. Objects of a .onetoc2 fail this (declared
 *              inline, no group), which is intended: this model edits sections.
+*              An object read from the server packaging (ONE_DECL_PKG) has no
+*              group list or FileNode: its space and its property set are what
+*              the packaging writer needs (it finds the declaration by the
+*              space's and the object's identities).
 *
 * Parameters:
 *
@@ -2745,17 +2989,51 @@ static int set_text_utf8(unsigned int zone, one_node *n, const struct dsc64$desc
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-08  Bruli       Claude       Packaged objects are rewritable
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int node_rewritable(const one_node *n)
 {
+    if (n->src_decl_id == ONE_DECL_PKG) return n->src_space != 0 && n->src_pset.cb != 0;
     return n->src_space != 0 && n->src_group.cb != 0 && n->src_decl_off != 0 && n->src_pset.cb != 0 &&
            (n->src_decl_id == ONE_FND_OBJECT_DECL_2_REFCOUNT ||
             n->src_decl_id == ONE_FND_OBJECT_DECL_2_LARGE_REFCOUNT);
+}
+
+/*
+* Function: one_node_editable
+*
+* Description: 1 if the text of node n can be set: a ONE_RICH_TEXT run that has
+*              a text value (RichEditTextUnicode or TextExtendedAscii) and an
+*              object the writer can declare again (node_rewritable) - the
+*              conditions one_node_set_text checks before anything else, so
+*              that what the view offers for editing is what a save can carry.
+*              (A text may still be refused when it is given: a character
+*              Windows-1252 lacks in a one-byte run, a text that ends before
+*              the run's last formatting boundary.)
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       n          one_node *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int one_node_editable(const one_node *n)
+{
+    return n && n->kind == ONE_RICH_TEXT && n->src_text_off != 0 && node_rewritable(n);
 }
 
 /*
@@ -2763,16 +3041,18 @@ static int node_rewritable(const one_node *n)
 *
 * Description: Sets a ONE_RICH_TEXT node's text: UTF-8 in, as 64-bit data - a
 *              run has no length limit of its own, so neither has the new text;
-*              stored as UTF-16LE, with the trailing NUL unit if the source run
-*              had one. Updates the node's text so a re-render shows the
-*              change, and records the pending bytes for the save. Returns
-*              ONE_S_OK; ONE_E_BADARG for a null or wrong-kind node or text
-*              containing a line feed or NUL anywhere (a run is one paragraph:
-*              [MS-ONE] 2.2.23 forbids the line feed, and a NUL would end the
-*              string early); ONE_E_UNSUPPORTED if the object has no text
-*              property to replace, is not rewritable, or the text would end
-*              before its last run boundary; ONE_E_NOMEM. On any failure the
-*              node is unchanged.
+*              stored as the run stores its text - UTF-16LE in
+*              RichEditTextUnicode, Windows-1252 in TextExtendedAscii - with
+*              the trailing NUL if the source run had one. Updates the node's
+*              text so a re-render shows the change, and records the pending
+*              bytes for the save. Returns ONE_S_OK; ONE_E_BADARG for a null or
+*              wrong-kind node or text containing a line feed or NUL anywhere
+*              (a run is one paragraph: [MS-ONE] 2.2.23 forbids the line feed,
+*              and a NUL would end the string early); ONE_E_UNSUPPORTED if the
+*              object has no text property to replace, is not rewritable, the
+*              text would end before its last run boundary, or a run of
+*              one-byte text is given a character Windows-1252 does not have;
+*              ONE_E_NOMEM. On any failure the node is unchanged.
 *
 * Parameters:
 *
@@ -2786,9 +3066,10 @@ static int node_rewritable(const one_node *n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       Text as 64-bit data (no 65535-byte limit)
+*   2026-12-08  Bruli       Claude       One-byte text (TextExtendedAscii) edited as one-byte text
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2813,14 +3094,28 @@ unsigned int one_node_set_text(one_doc *doc, one_node *node, const struct dsc64$
     /* there must be a text value to replace, in an object that can be
      * redeclared; adding the property to an object without one is not written */
     if (!node->src_text_off || !node_rewritable(node)) return ONE_E_UNSUPPORTED;
-    /* keep the source run's terminator convention: OneNote stores the string
-     * with a trailing NUL unit, and a run that had one gets one again */
-    /* (the run's last two bytes are read through dsc64_get, which checks
-     * the offset against the source image) */
-    src_has_nul = node->src_text_len >= 2 &&
-                  dsc64_get(tail, 2, &doc->src, (uint64_t) node->src_text_off + node->src_text_len - 2) &&
-                  tail[0] == 0 && tail[1] == 0;
-    if (!enc_utf16le(doc->zone, utf8, src_has_nul, &enc)) return ONE_E_NOMEM;
+    /* the new text in the form of the value it replaces - UTF-16LE for
+     * RichEditTextUnicode, Windows-1252 for TextExtendedAscii: replacing the
+     * one property with the other would change the set's property ids, and a
+     * save replaces values only - keeping the source run's terminator
+     * convention: OneNote stores the string with a trailing NUL (one unit,
+     * one byte), and a run that had one gets one again. (The run's last bytes
+     * are read through dsc64_get, which checks the offset against the source
+     * image.) */
+    if (node->src_text_ascii) {
+        int bad;
+        src_has_nul = node->src_text_len >= 1 &&
+                      dsc64_get(tail, 1, &doc->src, (uint64_t) node->src_text_off + node->src_text_len - 1) &&
+                      tail[0] == 0;
+        if (!enc_w1252(doc->zone, utf8, src_has_nul, &enc, &bad)) return bad ? ONE_E_UNSUPPORTED : ONE_E_NOMEM;
+        units = enc.dsc64$q_length - (src_has_nul ? 1u : 0u);
+    } else {
+        src_has_nul = node->src_text_len >= 2 &&
+                      dsc64_get(tail, 2, &doc->src, (uint64_t) node->src_text_off + node->src_text_len - 2) &&
+                      tail[0] == 0 && tail[1] == 0;
+        if (!enc_utf16le(doc->zone, utf8, src_has_nul, &enc)) return ONE_E_NOMEM;
+        units = enc.dsc64$q_length / 2 - (src_has_nul ? 1u : 0u);
+    }
     /* Text runs. TextRunIndex holds the character positions where formatting
      * runs end, each "from zero through the length of the string" ([MS-ONE]
      * 2.2.76). Replacing the text leaves that table as it is, which is valid
@@ -2829,8 +3124,9 @@ unsigned int one_node_set_text(one_doc *doc, one_node *node, const struct dsc64$
      * string would leave a boundary past its end; fixing that means dropping
      * runs, and with them entries of TextRunFormatting and the references and
      * reference counts behind those. That is not written yet, so the edit is
-     * refused here rather than saved as a paragraph OneNote may reject. */
-    units = enc.dsc64$q_length / 2 - (src_has_nul ? 1u : 0u);
+     * refused here rather than saved as a paragraph OneNote may reject.
+     * (units: the characters of the new text, counted above - UTF-16 units,
+     * or bytes of one-byte text, which is what the run index counts in.) */
     if (node->src_run_max > units) { dsc64_free1(&enc, doc->zone); return ONE_E_UNSUPPORTED; }
     /* the read view (UTF-8) is made first, so that a failure leaves the node
      * as it was: the text it shows and the text it saves never disagree */
@@ -2867,7 +3163,7 @@ unsigned int one_node_set_text(one_doc *doc, one_node *node, const struct dsc64$
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       The unit named: half-inches ([MS-ONE] 2.3)
 *
@@ -2904,7 +3200,7 @@ unsigned int one_node_move(one_node *node, float x, float y)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2937,7 +3233,7 @@ unsigned int one_node_resize(one_node *node, float w, float h)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2967,14 +3263,17 @@ static void wr32(uint8_t *p, uint32_t v)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-08  Bruli       Claude       Packaged objects are rewritable
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int decl_rewritable(uint32_t space, one_fcr group, size_t decl_off, uint16_t decl_id, one_fcr pset)
 {
+    /* the same test as node_rewritable, packaged objects included */
+    if (decl_id == ONE_DECL_PKG) return space != 0 && pset.cb != 0;
     return space != 0 && group.cb != 0 && decl_off != 0 && pset.cb != 0 &&
            (decl_id == ONE_FND_OBJECT_DECL_2_REFCOUNT || decl_id == ONE_FND_OBJECT_DECL_2_LARGE_REFCOUNT);
 }
@@ -2996,7 +3295,7 @@ static int decl_rewritable(uint32_t space, one_fcr group, size_t decl_off, uint1
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3027,7 +3326,7 @@ static void gather_edits(one_node *n, one_node **v, size_t *k)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3058,7 +3357,7 @@ static one_node *first_text(one_node *n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3082,9 +3381,16 @@ static one_node *title_run(one_node *page)
 *              replace with newtext, a 64-bit descriptor (text_off 0 = no text
 *              change); n, if not NULL, is the node whose edited position and
 *              size floats are to be stored as well. 1 with the new set in out
-*              - a 64-bit string of its exact length (a multiple of 8) from
-*              LIB$GET_VM_64 in the document's zone, which the caller frees
-*              with dsc64_free1 - or 0 with out empty and *st and *why set.
+*              - a 64-bit string of its exact length from LIB$GET_VM_64 in the
+*              document's zone, which the caller frees with dsc64_free1 - or 0
+*              with out empty and *st and *why set.
+*
+*              pad8: the set is padded with zeros to a multiple of 8, as the
+*              revision store requires ([MS-ONESTORE] 2.6.1). The server
+*              packaging keeps a set at its exact length - a file from
+*              SharePoint has sets of 26 and 294 bytes - so a set for it is not
+*              padded (any padding the source set had is left out too:
+*              one_propset_extent finds where the content ends).
 *
 *              Why a splice works. A PropertySet has no offset table and no
 *              total length - it is a count, the property ids, then the values
@@ -3108,6 +3414,7 @@ static one_node *title_run(one_node *page)
 *       text_len   uint32_t            -               IN
 *       newtext    dsc64$descriptor *  const           IN
 *       n          one_node *          const           IN
+*       pad8       int                 -               IN
 *       out        dsc64$descriptor *  -               OUT
 *       st         unsigned int *      -               OUT
 *       why        dsc$descriptor **   const           IN/OUT
@@ -3117,15 +3424,16 @@ static one_node *title_run(one_node *page)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-08  Bruli       Claude       pad8: the packaging's sets are not padded
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int rewrite_pset(one_doc *doc, const onestore *s, one_fcr pset,
                         uint32_t text_off, uint32_t text_len, const struct dsc64$descriptor *newtext,
-                        const one_node *n, struct dsc64$descriptor *out,
+                        const one_node *n, int pad8, struct dsc64$descriptor *out,
                         unsigned int *st, const struct dsc$descriptor **why)
 {
     DSC64_IN(newtext);
@@ -3155,8 +3463,9 @@ static int rewrite_pset(one_doc *doc, const onestore *s, one_fcr pset,
     }
     newlen = content - told + tnew;
     /* "The total size ... MUST be a multiple of 8" ([MS-ONESTORE] 2.6.1): up
-     * to 7 zero bytes of padding, recomputed for the new length */
-    padded = (newlen + 7u) & ~(size_t) 7u;
+     * to 7 zero bytes of padding, recomputed for the new length - in the
+     * revision store; the packaging stores the set as it is (pad8 0) */
+    padded = pad8 ? (newlen + 7u) & ~(size_t) 7u : newlen;
     if (padded > 0x7FFFFFFFu) { ONE_WHY(why, "property set too large"); *st = ONE_E_UNSUPPORTED; return 0; }
     if (!padded || !$VMS_STATUS_SUCCESS(dsc64_get1(out, padded, doc->zone))) {
         ONE_WHY(why, "out of memory"); *st = ONE_E_NOMEM; return 0;
@@ -3214,8 +3523,10 @@ static int rewrite_pset(one_doc *doc, const onestore *s, one_fcr pset,
 
 typedef struct {
     uint32_t space;
+    eguid    key;                   /* the object's identity                */
     one_fcr  group;
     size_t   decl_off;
+    one_fcr  old;                   /* its current property set             */
     struct dsc64$descriptor pset;   /* the new property set: zone memory */
 } pend;
 
@@ -3251,8 +3562,10 @@ typedef struct {
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-08  Bruli       Claude       Queued objects told apart by identity; the old set kept
+*   2026-12-08  Bruli       Claude       A one-byte title's cached copies written as UTF-16
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3264,13 +3577,27 @@ static unsigned int queue_title_metas(one_doc *doc, const onestore *s, const one
     size_t i, j, body;
     uint8_t two[2];                 /* a string's last UTF-16 unit, read out */
     unsigned int st = ONE_S_OK;
+    struct dsc64$descriptor u16;    /* the new title as UTF-16: a view of the
+                                     * run's pending bytes, or - for one-byte
+                                     * text - a string of its own (made) */
+    int made = 0;
 
-    /* the new title's UTF-16 without its terminator unit (set_text never
-     * lets a NUL into the text itself, so a trailing zero unit is the
-     * terminator) */
-    body = (size_t) run->edit_text.dsc64$q_length;
-    if (body >= 2 && dsc64_get(two, 2, &run->edit_text, body - 2) && two[0] == 0 && two[1] == 0) body -= 2;
-    if (!body) return ONE_S_OK;
+    /* The cached title is UTF-16 (CachedTitleString) whatever the run keeps.
+     * A run of Unicode text has the new title's UTF-16 pending already,
+     * without its terminator unit here (set_text never lets a NUL into the
+     * text itself, so a trailing zero unit is the terminator); for a run of
+     * one-byte text it is made from the run's new text (its UTF-8 read view,
+     * which set_text replaced). */
+    if (run->src_text_ascii) {
+        if (!enc_utf16le(doc->zone, &run->text, 0, &u16)) { ONE_WHY(why, "out of memory"); return ONE_E_NOMEM; }
+        made = 1;
+        body = (size_t) u16.dsc64$q_length;
+    } else {
+        body = (size_t) run->edit_text.dsc64$q_length;
+        if (body >= 2 && dsc64_get(two, 2, &run->edit_text, body - 2) && two[0] == 0 && two[1] == 0) body -= 2;
+        dsc64_part(&u16, &run->edit_text, 0, body);
+    }
+    if (!body) { if (made) dsc64_free1(&u16, doc->zone); return ONE_S_OK; }
 
     for (i = 0; i < doc->nmeta; i++)
         if (doc->metas[i].space == run->src_space) { own = &doc->metas[i]; break; }
@@ -3282,8 +3609,11 @@ static unsigned int queue_title_metas(one_doc *doc, const onestore *s, const one
         int nul, ok;
         if (m != own && !(own && own->has_entity && m->has_entity && mem_eq(m->entity, own->entity, 16))) continue;
         if (!m->title_off || !decl_rewritable(m->space, m->group, m->decl_off, m->decl_id, m->pset)) continue;
-        for (j = 0; j < *npq; j++) if (pq[j].decl_off == m->decl_off) break;
-        if (j < *npq) continue;                        /* already queued */
+        /* already queued? The same object in the same space: its identity
+         * says so in either form (in the packaging every decl_off is 0) */
+        for (j = 0; j < *npq; j++)
+            if (pq[j].space == m->space && pq[j].key.n == m->key.n && mem_eq(pq[j].key.guid, m->key.guid, 16)) break;
+        if (j < *npq) continue;
 
         /* keep this copy's own terminator convention */
         nul = m->title_len >= 2 &&
@@ -3294,8 +3624,12 @@ static unsigned int queue_title_metas(one_doc *doc, const onestore *s, const one
          * terminator of its own if the copy had one - built in a 64-bit
          * string of exactly that length */
         dsc64_init(&text);
-        if (!$VMS_STATUS_SUCCESS(dsc64_get1(&text, tlen, doc->zone))) { ONE_WHY(why, "out of memory"); return ONE_E_NOMEM; }
-        dsc64_part(&piece, &run->edit_text, 0, body);
+        if (!$VMS_STATUS_SUCCESS(dsc64_get1(&text, tlen, doc->zone))) {
+            if (made) dsc64_free1(&u16, doc->zone);
+            ONE_WHY(why, "out of memory");
+            return ONE_E_NOMEM;
+        }
+        dsc64_part(&piece, &u16, 0, body);
         ok = dsc64_put(&text, 0, &piece);
         if (nul) {
             two[0] = 0; two[1] = 0;
@@ -3303,15 +3637,21 @@ static unsigned int queue_title_metas(one_doc *doc, const onestore *s, const one
             ok &= dsc64_put(&text, body, &piece);
         }
         ok = ok && rewrite_pset(doc, s, m->pset, m->title_off, m->title_len, &text,
-                                (const one_node *) 0, &ps, &st, why);
+                                (const one_node *) 0, !doc->info.packaged, &ps, &st, why);
         dsc64_free1(&text, doc->zone);
-        if (!ok) return st != ONE_S_OK ? st : ONE_E_CORRUPT;
+        if (!ok) {
+            if (made) dsc64_free1(&u16, doc->zone);
+            return st != ONE_S_OK ? st : ONE_E_CORRUPT;
+        }
         pq[*npq].space    = m->space;
+        mem_move(&pq[*npq].key, &m->key, sizeof pq[*npq].key);
         pq[*npq].group    = m->group;
         pq[*npq].decl_off = m->decl_off;
+        pq[*npq].old      = m->pset;
         pq[*npq].pset     = ps;
         (*npq)++;
     }
+    if (made) dsc64_free1(&u16, doc->zone);
     return ONE_S_OK;
 }
 
@@ -3323,17 +3663,19 @@ static unsigned int queue_title_metas(one_doc *doc, const onestore *s, const one
 *              with LIB$GET_VM_64 (dsc64_get1), which goes back with
 *              dsc64_free1(out, zone) or with the zone; out is emptied first
 *              and stays empty on failure. With no recorded edit the image is a
-*              byte copy of the source. Otherwise it is the source followed by
-*              one new revision per edited page, and rnd supplies the random
-*              bytes for the new GUIDs (pass plat_random; it may be NULL only
-*              when nothing was edited).
+*              byte copy of the source. Otherwise it is the source with one new
+*              revision per edited page, in the source's own form - appended to
+*              the revision store (one_rev_append), or written into the server
+*              packaging as SharePoint keeps a page's changes (one_pkg_append)
+*              - and rnd supplies the random bytes for the new GUIDs (pass
+*              plat_random; it may be NULL only when nothing was edited).
 *
 *              Returns ONE_S_OK, or one of the failures of one_rev_append
-*              (onerev.h) with a reason in *why; on failure nothing is
-*              returned. The document itself still describes the SOURCE image
-*              afterwards - its nodes keep their recorded edits and their
-*              offsets into the old bytes - so to go on editing, open the saved
-*              image as a new document.
+*              (onerev.h) or one_pkg_append (onepkg.h) with a reason in *why;
+*              on failure nothing is returned. The document itself still
+*              describes the SOURCE image afterwards - its nodes keep their
+*              recorded edits and their offsets into the old bytes - so to go
+*              on editing, open the saved image as a new document.
 *
 *              Not verified: that OneNote accepts the result. The image is read
 *              back by this reader and its checksums are the ones real files
@@ -3346,14 +3688,15 @@ static unsigned int queue_title_metas(one_doc *doc, const onestore *s, const one
 *       doc        one_doc *           -               IN/OUT
 *       rnd        one_rand_fn         -               IN
 *       out        dsc64$descriptor *  -               OUT
-*       why        dsc$descriptor **   const           OUT
+*       why        dsc$descriptor **   const           IN/OUT
 *
 * Side effects: None.
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-08  Bruli       Claude       A packaged section saved in the packaging
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3366,6 +3709,7 @@ unsigned int one_doc_save(one_doc *doc, one_rand_fn rnd, struct dsc64$descriptor
     pend *pq = (pend *) 0;
     one_rev_obj *objs = (one_rev_obj *) 0;
     one_rev_space *sps = (one_rev_space *) 0;
+    one_pkg_edit *pe = (one_pkg_edit *) 0;
     size_t i, k, ned = 0, npq = 0, nfill = 0, nsp = 0;
     unsigned int st = ONE_S_OK;
 
@@ -3387,7 +3731,11 @@ unsigned int one_doc_save(one_doc *doc, one_rand_fn rnd, struct dsc64$descriptor
         return ONE_S_OK;
     }
     if (!rnd) { ONE_WHY(why, "edits need a random source for new GUIDs"); return ONE_E_BADARG; }
-    if (!onestore_open(&s, &doc->src, why)) return ONE_E_CORRUPT;
+    /* the property sets are parsed through a onestore over the image: the
+     * revision store's opened, the packaging's a view (it has no revision
+     * store header to open - one_doc_open reads it the same way) */
+    if (doc->info.packaged) onestore_view(&s, &doc->src);
+    else if (!onestore_open(&s, &doc->src, why)) return ONE_E_CORRUPT;
 
     /* every edited node becomes one redeclared object, and a title edit may
      * add each page metadata object once: ned + nmeta bounds the queue */
@@ -3420,11 +3768,14 @@ unsigned int one_doc_save(one_doc *doc, one_rand_fn rnd, struct dsc64$descriptor
         int text = (n->edits & ONE_EDIT_TEXT) != 0;
         struct dsc64$descriptor ps;
         if (!rewrite_pset(doc, &s, n->src_pset, text ? n->src_text_off : 0, n->src_text_len,
-                          &n->edit_text, n, &ps, &st, why))
+                          &n->edit_text, n, !doc->info.packaged, &ps, &st, why))
             goto done;
         pq[npq].space    = n->src_space;
+        mem_move(pq[npq].key.guid, n->oid_guid, 16);
+        pq[npq].key.n    = n->oid_n;
         pq[npq].group    = n->src_group;
         pq[npq].decl_off = n->src_decl_off;
+        pq[npq].old      = n->src_pset;
         pq[npq].pset     = ps;
         npq++;
     }
@@ -3434,6 +3785,32 @@ unsigned int one_doc_save(one_doc *doc, one_rand_fn rnd, struct dsc64$descriptor
         if (!run || !(run->edits & ONE_EDIT_TEXT)) continue;
         st = queue_title_metas(doc, &s, run, pq, &npq, why);
         if (st != ONE_S_OK) goto done;
+    }
+
+    if (doc->info.packaged) {
+        /* the packaging writer: each queued object by its space's identity
+         * and its own, with the set it had and the set it gets */
+        pe = (one_pkg_edit *) zalloc(doc->zone, npq * sizeof *pe);
+        if (!pe) { st = ONE_E_NOMEM; ONE_WHY(why, "out of memory"); goto done; }
+        mem_fill(pe, 0, npq * sizeof *pe);
+        for (k = 0; k < npq; k++) {
+            const bspace *bs;
+            if (!pq[k].space || pq[k].space > doc->nspace || !doc->spaces[pq[k].space - 1].has_osid) {
+                st = ONE_E_CORRUPT;
+                ONE_WHY(why, "internal: an edited object's space has no identity");
+                goto done;
+            }
+            bs = &doc->spaces[pq[k].space - 1];
+            mem_move(pe[k].osid.guid, bs->osid.guid, 16);
+            pe[k].osid.n = bs->osid.n;
+            mem_move(pe[k].key.guid, pq[k].key.guid, 16);
+            pe[k].key.n = pq[k].key.n;
+            pe[k].pset_old = pq[k].old;
+            /* a view: pq keeps the string and frees it at "done" */
+            dsc64_part(&pe[k].pset, &pq[k].pset, 0, pq[k].pset.dsc64$q_length);
+        }
+        st = one_pkg_append(doc->zone, &doc->src, pe, npq, rnd, out, why);
+        goto done;
     }
 
     /* One revision per object space that has something queued. The objects
@@ -3470,5 +3847,6 @@ done:
     if (pq) zfree(doc->zone, pq);
     if (objs) zfree(doc->zone, objs);
     if (sps) zfree(doc->zone, sps);
+    if (pe) zfree(doc->zone, pe);
     return st;
 }

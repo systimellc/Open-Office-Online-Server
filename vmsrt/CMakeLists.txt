@@ -79,6 +79,21 @@ else()
     target_link_libraries(vmsrt_core PUBLIC Threads::Threads)
 endif()
 
+# The farm (src/vrt_farm.h): the OpenVMS lock manager distributed over the
+# servers of a farm - connection manager, circuits, lock manager - on top of
+# the core. On Windows the farm is used through its own routines
+# (VRT$FARM_*, the libdlm-like interface of vrt_dlm.h); $ENQ/$DEQ (enq.c,
+# with ast.c and cmode.c) are not part of the Windows build yet.
+add_library(vmsrt_farm STATIC src/farm.c src/farm_lock.c src/farm_net.c src/farm_crypto.c)
+target_include_directories(vmsrt_farm PUBLIC include PRIVATE src)
+set_target_properties(vmsrt_farm PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_compile_definitions(vmsrt_farm PRIVATE VRT_FARM_DLM)
+target_link_libraries(vmsrt_farm PUBLIC vmsrt_core)
+if(WIN32)
+    target_compile_definitions(vmsrt_farm PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_link_libraries(vmsrt_farm PUBLIC ws2_32 bcrypt)
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(vrt_core_test test/vrt_core_test.c)

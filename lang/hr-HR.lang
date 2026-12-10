@@ -39,6 +39,7 @@ bar.noedit.web = biblioteka dokumenata ne dopušta njezino uređivanje u pregled
 bar.noedit.locks = biblioteka dokumenata ne nudi zaključavanja za nju
 bar.noedit.update = biblioteka dokumenata ne prihvaća njezino spremanje
 bar.noedit.onenote = ovaj poslužitelj prikazuje bilježnice, ali ih još ne uređuje
+bar.one_editing = Probna verzija: tekst odlomaka i naslova može se mijenjati i sprema se kada ga napustite
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Ovu adresu otvara WOPI glavno računalo pomoću POST obrasca koji sadrži token za pristup.
@@ -123,6 +124,11 @@ one.untitled = Stranica bez naslova
 one.ink = Ova stranica sadrži rukopis, koji se ovdje ne prikazuje.
 one.empty = Ova sekcija nema stranica.
 one.more = Neprikazane stranice: {1} (sekcija prikazuje najviše 2000).
+one.add_section = Sekcija
+one.add_page = Stranica
+one.search = Pretraži ovu stranicu
+one.inactive = Nije dostupno: ovaj je prikaz samo za čitanje.
+one.inactive_edit = Još nije dostupno: može se mijenjati samo tekst odlomaka i naslova.
 doc.prepare = Dokument nije moguće pripremiti.
 doc.notpdf = Datoteka nije PDF dokument.
 doc.magic = Sadržaj datoteke ne odgovara njezinoj vrsti.
@@ -192,6 +198,13 @@ js.show_expired = Ovaj je prikaz istekao. Ponovno učitajte stranicu u bibliotec
 js.following = Praćenje izlagača
 js.presentation = Prezentacija
 js.slide_n = Slajd {1}
+js.one.saving = Spremanje…
+js.one.saved = Spremljeno
+js.one.conflict = Nije spremljeno: sekcija je u međuvremenu promijenjena negdje drugdje. Ponovno je otvorite.
+js.one.refused = Nije spremljeno: ovaj odlomak još ne može prihvatiti ovu promjenu.
+js.one.locked = Nije spremljeno: netko drugi je zaključao sekciju.
+js.one.denied = Nije spremljeno: ne smijete mijenjati ovu sekciju.
+js.one.failed = Nije spremljeno: poslužitelj nije mogao spremiti promjenu.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Naredbe

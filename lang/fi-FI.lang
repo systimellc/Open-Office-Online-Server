@@ -39,6 +39,7 @@ bar.noedit.web = tiedostokirjasto ei salli sen muokkaamista selaimessa
 bar.noedit.locks = tiedostokirjasto ei tarjoa sille lukituksia
 bar.noedit.update = tiedostokirjasto ei hyväksy sen tallentamista
 bar.noedit.onenote = tämä palvelin näyttää muistikirjat, mutta ei vielä muokkaa niitä
+bar.one_editing = Testiversio: kappaleiden ja otsikoiden tekstiä voi muuttaa, ja se tallennetaan, kun poistut siitä
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Tämän osoitteen avaa WOPI-isäntä lomakkeen POST-pyynnöllä, joka sisältää käyttöoikeustunnuksen.
@@ -123,6 +124,11 @@ one.untitled = Nimetön sivu
 one.ink = Tällä sivulla on käsinkirjoitusta, jota ei näytetä tässä.
 one.empty = Tässä osiossa ei ole sivuja.
 one.more = Näyttämättä jääneet sivut: {1} (osio näyttää enintään 2000).
+one.add_section = Osa
+one.add_page = Sivu
+one.search = Hae tältä sivulta
+one.inactive = Ei käytettävissä: tämä näkymä on vain luku -tilassa.
+one.inactive_edit = Ei vielä käytettävissä: vain kappaleiden ja otsikoiden tekstiä voi muuttaa.
 doc.prepare = Tiedostoa ei voitu valmistella.
 doc.notpdf = Tiedosto ei ole PDF-tiedosto.
 doc.magic = Tiedoston sisältö ei vastaa sen tyyppiä.
@@ -192,6 +198,13 @@ js.show_expired = Tämä näkymä on vanhentunut. Lataa sivu uudelleen tiedostok
 js.following = Seurataan esittäjää
 js.presentation = Esitys
 js.slide_n = Dia {1}
+js.one.saving = Tallennetaan…
+js.one.saved = Tallennettu
+js.one.conflict = Ei tallennettu: osaa on sillä välin muutettu muualla. Avaa se uudelleen.
+js.one.refused = Ei tallennettu: tähän kappaleeseen ei voi vielä tehdä tätä muutosta.
+js.one.locked = Ei tallennettu: joku muu on lukinnut osan.
+js.one.denied = Ei tallennettu: sinulla ei ole oikeutta muuttaa tätä osaa.
+js.one.failed = Ei tallennettu: palvelin ei voinut tallentaa muutosta.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Komennot

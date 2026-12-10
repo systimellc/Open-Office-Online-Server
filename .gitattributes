@@ -11,6 +11,9 @@
 *.rc       text eol=crlf
 *.mc       text eol=crlf
 *.ps1      text eol=crlf
+# the PowerShell module the package installs (installer/powershell)
+*.psm1     text eol=crlf
+*.psd1     text eol=crlf
 
 # The files of the editor's page are served byte for byte as they are in
 # the repository (tools/mk_web_assets.py writes them into a header, and the

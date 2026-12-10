@@ -39,6 +39,7 @@ bar.noedit.web = dokumentu-liburutegiak ez du uzten arakatzailean editatzen
 bar.noedit.locks = dokumentu-liburutegiak ez du blokeorik eskaintzen harentzat
 bar.noedit.update = dokumentu-liburutegiak ez du onartzen gordetzea
 bar.noedit.onenote = zerbitzari honek koadernoak erakusten ditu, baina oraindik ez ditu editatzen
+bar.one_editing = Proba-bertsioa: paragrafoen eta izenburuen testua alda daiteke, eta hura uztean gordetzen da
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Helbide hau WOPI ostalari batek irekitzen du, sarbide-tokena duen inprimaki-POST baten bidez.
@@ -123,6 +124,11 @@ one.untitled = Izenik gabeko orria
 one.ink = Orri honek tinta du, eta ez da hemen erakusten.
 one.empty = Atal honek ez du orririk.
 one.more = Erakutsi gabeko orriak: {1} (atal batek gehienez 2000 erakusten ditu).
+one.add_section = Atala
+one.add_page = Orria
+one.search = Bilatu orri honetan
+one.inactive = Ez dago erabilgarri: ikuspegi hau irakurtzeko soilik da.
+one.inactive_edit = Oraindik ez dago erabilgarri: paragrafoen eta izenburuen testua soilik alda daiteke.
 doc.prepare = Ezin izan da dokumentua prestatu.
 doc.notpdf = Fitxategia ez da PDF dokumentu bat.
 doc.magic = Fitxategiaren edukia ez dator bat bere motarekin.
@@ -192,6 +198,13 @@ js.show_expired = Ikuspegi hau iraungi da. Kargatu berriro orria zure dokumentu-
 js.following = Aurkezleari jarraitzen
 js.presentation = Aurkezpena
 js.slide_n = {1}. diapositiba
+js.one.saving = Gordetzen…
+js.one.saved = Gordeta
+js.one.conflict = Ez da gorde: atala beste nonbait aldatu da bitartean. Ireki berriro.
+js.one.refused = Ez da gorde: paragrafo honek ezin du oraindik aldaketa hau onartu.
+js.one.locked = Ez da gorde: beste norbaitek blokeatu du atala.
+js.one.denied = Ez da gorde: ez duzu atal hau aldatzeko baimenik.
+js.one.failed = Ez da gorde: zerbitzariak ezin izan du aldaketa gorde.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Komandoak

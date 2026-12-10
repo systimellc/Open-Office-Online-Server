@@ -39,6 +39,7 @@ bar.noedit.web = dokumentu bibliotēka neļauj to rediģēt pārlūkprogrammā
 bar.noedit.locks = dokumentu bibliotēka nepiedāvā tam bloķēšanu
 bar.noedit.update = dokumentu bibliotēka nepieņem tā saglabāšanu
 bar.noedit.onenote = šis serveris parāda piezīmju grāmatiņas, bet tās vēl nerediģē
+bar.one_editing = Testa versija: rindkopu un virsrakstu tekstu var mainīt, un tas tiek saglabāts, kad to atstājat
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Šo adresi atver WOPI resursdators ar veidlapas POST pieprasījumu, kas satur piekļuves marķieri.
@@ -123,6 +124,11 @@ one.untitled = Lapa bez nosaukuma
 one.ink = Šajā lapā ir rokraksts, kas šeit netiek rādīts.
 one.empty = Šajā sadaļā nav lapu.
 one.more = Neparādītās lapas: {1} (sadaļa parāda ne vairāk kā 2000).
+one.add_section = Sadaļa
+one.add_page = Lappuse
+one.search = Meklēt šajā lappusē
+one.inactive = Nav pieejams: šis skats ir tikai lasāms.
+one.inactive_edit = Vēl nav pieejams: var mainīt tikai rindkopu un virsrakstu tekstu.
 doc.prepare = Dokumentu nevarēja sagatavot.
 doc.notpdf = Fails nav PDF dokuments.
 doc.magic = Faila saturs neatbilst tā tipam.
@@ -192,6 +198,13 @@ js.show_expired = Šī skata derīgums ir beidzies. Atkārtoti ielādējiet lapu
 js.following = Sekošana prezentētājam
 js.presentation = Prezentācija
 js.slide_n = {1}. slaids
+js.one.saving = Saglabā…
+js.one.saved = Saglabāts
+js.one.conflict = Nav saglabāts: sadaļa pa to laiku tika mainīta citur. Atveriet to vēlreiz.
+js.one.refused = Nav saglabāts: šī rindkopa vēl nevar pieņemt šīs izmaiņas.
+js.one.locked = Nav saglabāts: kāds cits ir bloķējis sadaļu.
+js.one.denied = Nav saglabāts: jums nav atļauts mainīt šo sadaļu.
+js.one.failed = Nav saglabāts: serveris nevarēja saglabāt izmaiņas.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Komandas

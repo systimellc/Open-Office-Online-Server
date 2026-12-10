@@ -187,9 +187,10 @@ jobs:
       # 5. Signatures. Each project signs what it builds, so an unsigned
       #    file should never get this far; this step looks at what is about
       #    to be published and does not take that for granted. Checked are
-      #    the two programs, the wizard, the package, and the programs and
-      #    language DLLs as they are inside the package (it is unpacked for
-      #    that): signed with the certificate, covering the file as it is,
+      #    the two programs, the wizard, the package, and the programs,
+      #    language DLLs and PowerShell module as they are inside the
+      #    package (it is unpacked for that): signed with the certificate,
+      #    covering the file as it is,
       #    with a timestamp. The
       #    step fails otherwise, and nothing is published.
       - powershell: |

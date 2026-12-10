@@ -304,13 +304,36 @@ def main():
         check(False, "Product.wxs is well-formed XML - NOT: %s" % e)
     files = dict((e.get("Name"), e.get("Source")) for e in wix.iter(W + "File"))
     want_files = {"wopisvc.exe": "$(var.BinDir)\\wopisvc.exe", "lokworker.exe": "$(var.BinDir)\\lokworker.exe",
-                  "COPYING.LESSER.txt": "$(var.RepoRoot)\\COPYING.LESSER", "systime.ico": "$(var.InstallerDir)\\systime.ico"}
-    check(files == want_files and len(list(wix.iter(W + "File"))) == 4,
-          "the package installs the two programs, the licence and the icon, and nothing else - no DLL of Windows "
-          "as a copy from the build machine (0.2.390 shipped five) %s" % sorted(files))
+                  "COPYING.LESSER.txt": "$(var.RepoRoot)\\COPYING.LESSER", "systime.ico": "$(var.InstallerDir)\\systime.ico",
+                  "WopiFarm.psm1": "$(var.PsModuleDir)\\WopiFarm.psm1", "WopiFarm.psd1": "$(var.PsModuleDir)\\WopiFarm.psd1"}
+    check(files == want_files and len(list(wix.iter(W + "File"))) == 6,
+          "the package installs the two programs, the licence, the icon and the PowerShell module of the farm, "
+          "and nothing else - no DLL of Windows as a copy from the build machine (0.2.390 shipped five) %s"
+          % sorted(files))
+    # the module where Windows PowerShell finds it by its name, packed from
+    # the copy the WiX project signs - never from the sources
+    dirs = dict((d.get("Id"), d) for d in wix.iter(W + "Directory"))
+    mod = dirs.get("WopiFarmModuleDir")
+    chain = []
+    for did in ("ProgramFiles64Folder", "WindowsPowerShellDir", "PsModulesDir", "WopiFarmModuleDir"):
+        chain.append(dirs.get(did) is not None)
+    nested = (mod is not None and all(chain) and
+              mod in list(dirs["PsModulesDir"]) and dirs["PsModulesDir"] in list(dirs["WindowsPowerShellDir"]) and
+              dirs["WindowsPowerShellDir"] in list(dirs["ProgramFiles64Folder"]) and
+              [dirs[i].get("Name") for i in ("WindowsPowerShellDir", "PsModulesDir", "WopiFarmModuleDir")] ==
+              ["WindowsPowerShell", "Modules", "WopiFarm"])
+    wixproj_text = read("installer", "wix", "WopiServerSetupWix.wixproj")
+    signs = re.findall(r'-File &quot;\$\(MSBuildThisFileDirectory\)\.\.\\\.\.\\tools\\Sign-WopiFiles\.ps1&quot; '
+                       r'-Configuration &quot;\$\(Configuration\)&quot; -Path &quot;\$\(WopiPsModuleDir\)\\(WopiFarm\.ps[md]1)&quot;',
+                       wixproj_text)
+    check(nested and sorted(signs) == ["WopiFarm.psd1", "WopiFarm.psm1"] and
+          "PsModuleDir=$(WopiPsModuleDir)" in wixproj_text and
+          all(exists_exactly("installer/powershell/WopiFarm/" + n) for n in ("WopiFarm.psm1", "WopiFarm.psd1")),
+          "the PowerShell module goes to %ProgramFiles%\\WindowsPowerShell\\Modules\\WopiFarm, packed from the copy "
+          "the WiX project signs (target WopiPowerShellModule)")
     feature = [c.get("Id") for f in wix.iter(W + "Feature") for c in f.iter(W + "ComponentRef")]
     comps = [c.get("Id") for c in wix.iter(W + "Component")]
-    check(sorted(feature) == sorted(comps) and len(comps) == 4 and
+    check(sorted(feature) == sorted(comps) and len(comps) == 6 and
           all(c.get("Win64") == "yes" and c.get("Guid") == "*" for c in wix.iter(W + "Component")),
           "each file is a 64-bit component of its own, with a code WiX derives from its path, and all of them are "
           "in the one feature")

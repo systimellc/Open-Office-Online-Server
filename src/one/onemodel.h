@@ -168,11 +168,18 @@ struct one_node {
      *                  revision copies that group's global id table;
      *   - src_decl_off / src_decl_id   its declaration FileNode and that
      *                  node's FileNodeID (only the two plain declaration
-     *                  kinds are rewritable, not the read-only ones);
+     *                  kinds are rewritable, not the read-only ones); for an
+     *                  object read from the server packaging src_decl_id is
+     *                  ONE_DECL_PKG and src_group / src_decl_off are 0 - the
+     *                  packaging writer finds the declaration by the space's
+     *                  identity and the object's (oid_guid, oid_n);
      *   - src_pset     its property set, which save copies with the edited
      *                  values replaced;
-     *   - src_text_off / src_text_len  the RichEditTextUnicode value bytes
-     *                  inside that set (0 = the property is absent);
+     *   - src_text_off / src_text_len  the text value's bytes inside that
+     *                  set (0 = the run has no text property): its
+     *                  RichEditTextUnicode, or - src_text_ascii set - its
+     *                  TextExtendedAscii, one byte a character, which an
+     *                  edit replaces with one-byte text again;
      *   - src_pos_off  the four position/size floats inside it (0 = absent);
      *   - src_run_max  the largest character position in the object's
      *                  TextRunIndex (0 if it has a single text run): new
@@ -186,7 +193,8 @@ struct one_node {
     size_t   src_decl_off;
     uint16_t src_decl_id;
     one_fcr  src_pset;
-    uint32_t src_text_off, src_text_len;   /* RichEditTextUnicode value bytes */
+    uint32_t src_text_off, src_text_len;   /* the text value's bytes          */
+    unsigned char src_text_ascii;          /*   ... TextExtendedAscii         */
     uint32_t src_pos_off[4];               /* offsets of x, y, w, h floats    */
     uint32_t src_run_max;                  /* last text-run boundary (CP)     */
     struct dsc64$descriptor edit_text;     /* pending UTF-16LE, when EDIT_TEXT:
@@ -194,6 +202,11 @@ struct one_node {
                                             * zone (LIB$GET_VM_64)            */
     unsigned int   edits;                  /* ONE_EDIT_* bitmask              */
 };
+
+/* one_node.src_decl_id of an object read from the server packaging, which
+ * has no FileNode. A FileNodeID is ten bits ([MS-ONESTORE] 2.4.3), so this
+ * value can never be one. */
+#define ONE_DECL_PKG 0xFFFFu
 
 /* Which value a mutation changed (one_node.edits). */
 #define ONE_EDIT_TEXT 0x01u
@@ -268,6 +281,13 @@ void one_doc_info_get(const one_doc *doc, one_doc_info *out);
  * Nothing an earlier transaction wrote is changed; the previous state of the
  * page stays in the file as the revision the new one depends on.
  *
+ * A section read from the server packaging (SharePoint's form, onepkg.h) is
+ * saved in that form: the same new revision per page, written as the data
+ * elements SharePoint keeps a page's changes in - object group, revision
+ * manifest on the current revision, cell manifest - with a new storage index
+ * that names them (one_pkg_append). The other data elements are copied as
+ * they are.
+ *
  * Why not patch the old bytes, even where the new value has the same length.
  * An earlier increment did that for same-length text and for moves. It kept
  * every structure in place, but it changed the content of a committed
@@ -278,7 +298,8 @@ void one_doc_info_get(const one_doc *doc, one_doc_info *out);
  * file, so every edit now takes the one path.
  *
  * What can be edited. The values of properties an object already has:
- *   - the text of a rich-text run, to any length - except that the new text
+ *   - the text of a rich-text run, to any length - in Unicode text any
+ *     character, in one-byte text those of Windows-1252 - except that the new text
  *     may not end before the object's last text-run boundary (a paragraph
  *     with several formatting runs can be changed and extended, but not cut
  *     back into its runs; that needs the run table rewritten, which is the
@@ -289,16 +310,26 @@ void one_doc_info_get(const one_doc *doc, one_doc_info *out);
  * (ONE_E_UNSUPPORTED), so a recorded edit is always one the save can carry. */
 
 /* Set a ONE_RICH_TEXT node's text (UTF-8 in, as 64-bit data: a run has no
- * length limit of its own, so neither has its new text; stored as UTF-16LE,
- * with the trailing NUL unit if the source run had one). Updates the node's
- * text so a re-render shows the change, and records the pending bytes for
- * the save. Returns ONE_S_OK; ONE_E_BADARG for a null or wrong-kind node or text
+ * length limit of its own, so neither has its new text). It is stored as
+ * the run stores its text: UTF-16LE for RichEditTextUnicode, Windows-1252
+ * for TextExtendedAscii (most runs of a Western notebook), each with the
+ * trailing NUL if the source run had one. Updates the node's text so a
+ * re-render shows the change, and records the pending bytes for the save.
+ * Returns ONE_S_OK; ONE_E_BADARG for a null or wrong-kind node or text
  * containing a line feed or NUL (a run is one paragraph: [MS-ONE] 2.2.23
  * forbids the line feed, and a NUL would end the string early);
  * ONE_E_UNSUPPORTED if the object has no text property to replace, is not
- * rewritable, or the text would end before its last run boundary;
+ * rewritable, the text would end before its last run boundary, or a run of
+ * one-byte text is given a character Windows-1252 does not have (that
+ * needs the run turned into Unicode text, which is not written yet);
  * ONE_E_NOMEM. On any failure the node is unchanged. */
 unsigned int one_node_set_text(one_doc *doc, one_node *node, const struct dsc64$descriptor *utf8);
+
+/* 1 if the text of node n can be set (one_node_set_text): a ONE_RICH_TEXT
+ * run with a text value to replace, in an object the writer can declare
+ * again. The view marks such runs (onehtml.c), and the editor only offers
+ * what this says can be saved. */
+int one_node_editable(const one_node *n);
 
 /* Move / resize a node on the page, in half-inch units. Returns ONE_S_OK, or
  * ONE_E_UNSUPPORTED - with the node unchanged - when the object does not
@@ -311,12 +342,14 @@ unsigned int one_node_resize(one_node *node, float w, float h);
  * 64-bit string allocated in the document's zone with LIB$GET_VM_64
  * (dsc64_get1), which goes back with dsc64_free1(out, zone) or with the
  * zone; out is emptied first and stays empty on failure. With no recorded edit the
- * image is a byte copy of the source. Otherwise it is the source followed by
- * one new revision per edited page, and rnd supplies the random bytes for the
- * new GUIDs (pass plat_random; it may be NULL only when nothing was edited).
+ * image is a byte copy of the source. Otherwise it is the source with one new
+ * revision per edited page, in the source's form (the revision store or the
+ * server packaging), and rnd supplies the random bytes for the new GUIDs
+ * (pass plat_random; it may be NULL only when nothing was edited).
  *
- * Returns ONE_S_OK, or one of the failures of one_rev_append (onerev.h) with
- * a reason in *why; on failure nothing is returned. The document itself still
+ * Returns ONE_S_OK, or one of the failures of one_rev_append (onerev.h) or,
+ * for a packaged section, of one_pkg_append (onepkg.h) with a reason in
+ * *why; on failure nothing is returned. The document itself still
  * describes the SOURCE image afterwards - its nodes keep their recorded edits
  * and their offsets into the old bytes - so to go on editing, open the saved
  * image as a new document.

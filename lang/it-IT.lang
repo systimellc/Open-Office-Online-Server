@@ -39,6 +39,7 @@ bar.noedit.web = la raccolta documenti non consente di modificarlo nel browser
 bar.noedit.locks = la raccolta documenti non offre blocchi per questo file
 bar.noedit.update = la raccolta documenti non accetta il salvataggio
 bar.noedit.onenote = questo server mostra i blocchi appunti, ma non li modifica ancora
+bar.one_editing = Versione di prova: il testo di paragrafi e titoli può essere modificato e viene salvato quando lo si lascia
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Questo indirizzo viene aperto da un host WOPI con un POST di modulo che contiene il token di accesso.
@@ -123,6 +124,11 @@ one.untitled = Pagina senza titolo
 one.ink = Questa pagina contiene input penna, che non viene mostrato qui.
 one.empty = Questa sezione non contiene pagine.
 one.more = Pagine non mostrate: {1} (una sezione ne mostra al massimo 2000).
+one.add_section = Sezione
+one.add_page = Pagina
+one.search = Cerca in questa pagina
+one.inactive = Non disponibile: questa visualizzazione è di sola lettura.
+one.inactive_edit = Non ancora disponibile: si può modificare solo il testo di paragrafi e titoli.
 doc.prepare = Impossibile preparare il documento.
 doc.notpdf = Il file non è un documento PDF.
 doc.magic = Il contenuto del file non corrisponde al suo tipo.
@@ -192,6 +198,13 @@ js.show_expired = Questa visualizzazione è scaduta. Ricaricare la pagina nella 
 js.following = Si segue il relatore
 js.presentation = Presentazione
 js.slide_n = Diapositiva {1}
+js.one.saving = Salvataggio…
+js.one.saved = Salvato
+js.one.conflict = Non salvato: nel frattempo la sezione è stata modificata altrove. Aprirla di nuovo.
+js.one.refused = Non salvato: questo paragrafo non può ancora accettare questa modifica.
+js.one.locked = Non salvato: qualcun altro ha bloccato la sezione.
+js.one.denied = Non salvato: non è consentito modificare questa sezione.
+js.one.failed = Non salvato: il server non è riuscito a salvare la modifica.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Comandi

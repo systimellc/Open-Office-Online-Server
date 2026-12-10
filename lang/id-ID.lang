@@ -39,6 +39,7 @@ bar.noedit.web = pustaka dokumen tidak mengizinkan pengeditan file ini di browse
 bar.noedit.locks = pustaka dokumen tidak menyediakan penguncian untuk file ini
 bar.noedit.update = pustaka dokumen tidak menerima penyimpanan file ini
 bar.noedit.onenote = server ini menampilkan buku catatan, tetapi belum mengeditnya
+bar.one_editing = Versi uji coba: teks paragraf dan judul dapat diubah, dan disimpan saat Anda meninggalkannya
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Alamat ini dibuka oleh host WOPI dengan POST formulir yang berisi token akses.
@@ -123,6 +124,11 @@ one.untitled = Halaman tanpa judul
 one.ink = Halaman ini berisi tinta, yang tidak ditampilkan di sini.
 one.empty = Bagian ini tidak memiliki halaman.
 one.more = Halaman yang tidak ditampilkan: {1} (bagian menampilkan maksimal 2000).
+one.add_section = Bagian
+one.add_page = Halaman
+one.search = Cari di halaman ini
+one.inactive = Tidak tersedia: tampilan ini hanya-baca.
+one.inactive_edit = Belum tersedia: hanya teks paragraf dan judul yang dapat diubah.
 doc.prepare = Dokumen tidak dapat disiapkan.
 doc.notpdf = File bukan dokumen PDF.
 doc.magic = Konten file tidak cocok dengan jenisnya.
@@ -192,6 +198,13 @@ js.show_expired = Tampilan ini telah kedaluwarsa. Muat ulang halaman di pustaka 
 js.following = Mengikuti penyaji
 js.presentation = Presentasi
 js.slide_n = Slide {1}
+js.one.saving = Menyimpan…
+js.one.saved = Disimpan
+js.one.conflict = Tidak disimpan: bagian ini telah diubah di tempat lain sementara itu. Buka lagi.
+js.one.refused = Tidak disimpan: paragraf ini belum dapat menerima perubahan ini.
+js.one.locked = Tidak disimpan: orang lain telah mengunci bagian ini.
+js.one.denied = Tidak disimpan: Anda tidak diizinkan mengubah bagian ini.
+js.one.failed = Tidak disimpan: server tidak dapat menyimpan perubahan.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Perintah

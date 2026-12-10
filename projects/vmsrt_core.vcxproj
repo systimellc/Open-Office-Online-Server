@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->
-<!-- vmsrt_core.vcxproj - the vmsrt core (zones, descriptors, STR$, LIB$MOVC3/5), Windows port 0.4.0 -->
+<!-- vmsrt_core.vcxproj - the vmsrt core (zones, descriptors, STR$, LIB$MOVC3/5), Windows port 0.4.0,
+     and the farm (farm*.c: the OpenVMS Cluster of WOPI servers - connection manager, circuits, lock
+     manager; vmsrt/src/vrt_farm.h). Only wopisvc uses the farm; lokworker links none of it, as a
+     static library gives a program only the objects it refers to. The farm uses Winsock (ws2_32)
+     and BCrypt, which wopisvc links. -->
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|x64">
@@ -40,10 +44,17 @@
     <ClCompile Include="..\vmsrt\src\vm_zone.c" />
     <ClCompile Include="..\vmsrt\src\descrip.c" />
     <ClCompile Include="..\vmsrt\src\str.c" />
+    <ClCompile Include="..\vmsrt\src\farm.c" />
+    <ClCompile Include="..\vmsrt\src\farm_lock.c" />
+    <ClCompile Include="..\vmsrt\src\farm_net.c" />
+    <ClCompile Include="..\vmsrt\src\farm_crypto.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\vmsrt\src\vrt_int.h" />
     <ClInclude Include="..\vmsrt\src\vrt_plat.h" />
+    <ClInclude Include="..\vmsrt\src\vrt_farm.h" />
+    <ClInclude Include="..\vmsrt\src\vrt_sys.h" />
+    <ClInclude Include="..\vmsrt\src\vrt_dlm.h" />
   </ItemGroup>
   <ItemDefinitionGroup>
     <PostBuildEvent>

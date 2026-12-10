@@ -6,7 +6,7 @@
   tools\mk_lang.py from the catalogs in lang\), pulling in the standard UI
   and util extensions.
 
-  Product.wxs takes five values from the build, passed as candle -d defines
+  Product.wxs takes six values from the build, passed as candle -d defines
   via DefineConstants:
     WopiVersion      the product version (e.g. 0.52.670)
     WopiProductCode  the ProductCode of this build
@@ -15,6 +15,8 @@
     InstallerDir     the installer/ folder (systime.ico, banner/dialog bmp,
                      license.rtf live here)
     RepoRoot         the repository root (COPYING.LESSER lives here)
+    PsModuleDir      the signed copy of the PowerShell module
+                     (target WopiPowerShellModule)
   The version and the ProductCode are the numbers of the build, the ones
   tools\Set-BuildVersion.ps1 stamps into src\common\version.h: this
   project reads them from that file when it builds (the target
@@ -58,6 +60,9 @@
          The intermediate files get a directory of their own next to it. -->
     <OutputPath>bin\$(Configuration)\</OutputPath>
     <IntermediateOutputPath>obj\$(Configuration)\</IntermediateOutputPath>
+    <!-- the PowerShell module as it is packed: a copy of
+         installer\powershell\WopiFarm, signed (target WopiPowerShellModule) -->
+    <WopiPsModuleDir>$(MSBuildThisFileDirectory)obj\$(Configuration)\psmodule\WopiFarm</WopiPsModuleDir>
     <BinDir Condition=" '$(BinDir)' == '' ">$(MSBuildThisFileDirectory)..\..\bin\$(Platform)\$(Configuration)</BinDir>
     <!-- the file that carries the numbers of a build, and where in it
          (the lines tools\Set-BuildVersion.ps1 writes and
@@ -140,10 +145,33 @@
     <Error Condition=" '$(WopiVersion)' == '' Or '$(WopiProductCode)' == '' "
            Text="WopiServerSetupWix: the numbers of this build were not found - the version (WOPI_VERSION_STR) and the ProductCode (WOPI_PRODUCT_CODE) in src\common\version.h. Found: version '$(WopiVersion)', ProductCode '$(WopiProductCode)'. Give them as /p:WopiVersion=... /p:WopiProductCode={...} if the files are not there." />
     <PropertyGroup>
-      <DefineConstants>WopiVersion=$(WopiVersion);WopiProductCode=$(WopiProductCode);BinDir=$(BinDir);InstallerDir=$(MSBuildThisFileDirectory)..;RepoRoot=$(MSBuildThisFileDirectory)..\..</DefineConstants>
+      <DefineConstants>WopiVersion=$(WopiVersion);WopiProductCode=$(WopiProductCode);BinDir=$(BinDir);InstallerDir=$(MSBuildThisFileDirectory)..;RepoRoot=$(MSBuildThisFileDirectory)..\..;PsModuleDir=$(WopiPsModuleDir)</DefineConstants>
     </PropertyGroup>
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\Test-BuildStamp.ps1&quot;" />
     <Message Importance="high" Text="WopiServerSetupWix: packaging version $(WopiVersion), ProductCode $(WopiProductCode)" />
+  </Target>
+
+  <!--
+    The PowerShell module of the farm, signed. The files are copied from
+    installer\powershell\WopiFarm into this project's intermediate directory
+    and signed there - with the certificate and timestamp of the programs
+    (tools\Sign-WopiFiles.ps1) - so that the sources stay as they are in the
+    repository and the package packs signed files (Product.wxs takes them
+    from $(WopiPsModuleDir)). A module that is not signed does not load where
+    the execution policy is AllSigned, and a signature is what tells an
+    administrator the cmdlets are the product's. Copied anew with every
+    build: a signed copy of an older source must not be packed. The script
+    leaves an already signed file alone, signs in Release when the
+    certificate is here, and fails where WOPI_SIGN=required (the pipeline)
+    and it cannot sign.
+  -->
+  <Target Name="WopiPowerShellModule" AfterTargets="WopiBuildNumbers" BeforeTargets="Compile">
+    <ItemGroup>
+      <WopiPsModuleFile Include="$(MSBuildThisFileDirectory)..\powershell\WopiFarm\WopiFarm.psm1;$(MSBuildThisFileDirectory)..\powershell\WopiFarm\WopiFarm.psd1" />
+    </ItemGroup>
+    <Copy SourceFiles="@(WopiPsModuleFile)" DestinationFolder="$(WopiPsModuleDir)" />
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(WopiPsModuleDir)\WopiFarm.psm1&quot;" />
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(WopiPsModuleDir)\WopiFarm.psd1&quot;" />
   </Target>
 
   <!-- wix.targets sets WixTargetsImported; if neither import above found it,

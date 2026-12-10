@@ -39,6 +39,7 @@ bar.noedit.web = la biblioteca de documentos no permite editarlo en el explorado
 bar.noedit.locks = la biblioteca de documentos no ofrece bloqueos para él
 bar.noedit.update = la biblioteca de documentos no acepta que se guarde
 bar.noedit.onenote = este servidor muestra los blocs de notas, pero aún no los edita
+bar.one_editing = Versión de prueba: el texto de los párrafos y los títulos se puede cambiar, y se guarda al salir de él
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Esta dirección la abre un host WOPI con un formulario POST que contiene el token de acceso.
@@ -123,6 +124,11 @@ one.untitled = Página sin título
 one.ink = Esta página tiene entradas de lápiz, que no se muestran aquí.
 one.empty = Esta sección no tiene páginas.
 one.more = Páginas no mostradas: {1} (una sección muestra como máximo 2000).
+one.add_section = Sección
+one.add_page = Página
+one.search = Buscar en esta página
+one.inactive = No disponible: esta vista es de solo lectura.
+one.inactive_edit = Aún no disponible: solo se puede cambiar el texto de los párrafos y los títulos.
 doc.prepare = No se pudo preparar el documento.
 doc.notpdf = El archivo no es un documento PDF.
 doc.magic = El contenido del archivo no coincide con su tipo.
@@ -192,6 +198,13 @@ js.show_expired = Esta vista expiró. Vuelva a cargar la página en su bibliotec
 js.following = Siguiendo al moderador
 js.presentation = Presentación
 js.slide_n = Diapositiva {1}
+js.one.saving = Guardando…
+js.one.saved = Guardado
+js.one.conflict = No guardado: la sección se cambió en otro lugar mientras tanto. Vuelva a abrirla.
+js.one.refused = No guardado: este párrafo aún no admite este cambio.
+js.one.locked = No guardado: otra persona bloqueó la sección.
+js.one.denied = No guardado: no tiene permiso para cambiar esta sección.
+js.one.failed = No guardado: el servidor no pudo guardar el cambio.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Comandos

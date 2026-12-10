@@ -58,6 +58,7 @@
 #include "font.h"
 #include "text.h"
 #include "version.h"
+#include "vrt$routines.h"
 #include <aclapi.h>
 #include <sddl.h>
 #include <winsock2.h>
@@ -85,6 +86,9 @@ static const IID   iid_INetFwRule     = { 0xaf230d27, 0xbaba, 0x4e42, { 0xac, 0x
 static const DESCRIPTOR_W(w_fw_in, L"Open Office Online Server (HTTPS-In)");
 static const DESCRIPTOR_W(w_fw_out, L"Open Office Online Server worker (block outbound)");
 static const DESCRIPTOR_W(w_fw_grp, L"Open Office Online Server");
+/* the farm's circuits (wopisvc farm): TCP in on the farm port */
+static const DESCRIPTOR_W(w_fw_farm, L"Open Office Online Server (farm)");
+static void farm_purge(void);
 
 /* the certificate store of the SNI binding: LocalMachine\My */
 static const DESCRIPTOR_W(w_store_my, L"MY");
@@ -119,7 +123,7 @@ static HANDLE g_ilog = INVALID_HANDLE_VALUE;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -154,7 +158,7 @@ static void say(const struct dsc$descriptor *m)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -187,7 +191,7 @@ static void say2(const struct dsc$descriptor *m, const struct dsc$descriptor *d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -226,7 +230,7 @@ static int data_dir(struct dsc$descriptor *out)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -260,7 +264,7 @@ static void ilog_open(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -291,7 +295,7 @@ static void ilog_close(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -329,7 +333,7 @@ static HKEY open_cfg(int write)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -364,7 +368,7 @@ static void set_str_t(HKEY k, const struct dsc$descriptor *name, const struct ds
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -395,7 +399,7 @@ static void set_str(HKEY k, const struct dsc$descriptor *name, const struct dsc$
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -426,7 +430,7 @@ static void set_dw(HKEY k, const struct dsc$descriptor *name, DWORD v)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -456,7 +460,7 @@ static void dflt_dw(HKEY k, const struct dsc$descriptor *name, DWORD v)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -498,7 +502,7 @@ static unsigned get_dw(HKEY k, const struct dsc$descriptor *name, unsigned dflt)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -545,7 +549,7 @@ static int num_opt(HKEY k, const struct dsc$descriptor *name, const struct dsc$d
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -601,7 +605,7 @@ static int bool_opt(HKEY k, const struct dsc$descriptor *name, const struct dsc$
 
 typedef struct opts {
     struct dsc$descriptor external_url, internal_url, allowed_hosts, cert, port, viewer_hosts, viewer_http;
-    struct dsc$descriptor editing, broadcast, onenote, fonts, font_aliases, cluster;
+    struct dsc$descriptor editing, broadcast, onenote, onenote_edit, fonts, font_aliases, cluster;
     /* from 0.30.670: the rest of the registry settings, so the installer
      * (WiX) can set every one of them from its dialogs - each is written
      * only when it is given, so a field left at its default does not
@@ -627,7 +631,7 @@ typedef struct opts {
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -638,7 +642,7 @@ static void opts_init(opts *o)
     dsc_init(&o->external_url); dsc_init(&o->internal_url); dsc_init(&o->allowed_hosts); dsc_init(&o->cert);
     dsc_init(&o->port);
     dsc_init(&o->viewer_hosts); dsc_init(&o->viewer_http);
-    dsc_init(&o->editing); dsc_init(&o->broadcast); dsc_init(&o->onenote);
+    dsc_init(&o->editing); dsc_init(&o->broadcast); dsc_init(&o->onenote); dsc_init(&o->onenote_edit);
     dsc_init(&o->fonts); dsc_init(&o->font_aliases); dsc_init(&o->cluster);
     dsc_init(&o->reading); dsc_init(&o->lo_dir); dsc_init(&o->lo_book_dir); dsc_init(&o->start_urls);
     dsc_init(&o->cert_host);
@@ -662,7 +666,7 @@ static void opts_init(opts *o)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -674,6 +678,7 @@ static void opts_free(opts *o)
     str$free1_dx(&o->cert);
     str$free1_dx(&o->port); str$free1_dx(&o->viewer_hosts); str$free1_dx(&o->viewer_http);
     str$free1_dx(&o->editing); str$free1_dx(&o->broadcast); str$free1_dx(&o->onenote);
+    str$free1_dx(&o->onenote_edit);
     str$free1_dx(&o->fonts); str$free1_dx(&o->font_aliases); str$free1_dx(&o->cluster);
     str$free1_dx(&o->reading); str$free1_dx(&o->lo_dir); str$free1_dx(&o->lo_book_dir); str$free1_dx(&o->start_urls);
     str$free1_dx(&o->cert_host);
@@ -705,7 +710,7 @@ static void opts_free(opts *o)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -748,7 +753,7 @@ static int unreplaced_property(const struct dsc$descriptor *v)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -769,6 +774,7 @@ static int parse_opts(int argc, wchar_t **argv, opts *o)
     static const $DESCRIPTOR(o_editing, "editing");
     static const $DESCRIPTOR(o_broadcast, "broadcast");
     static const $DESCRIPTOR(o_onenote, "onenote");
+    static const $DESCRIPTOR(o_onenote_edit, "onenote-editing");
     static const $DESCRIPTOR(o_fonts, "fonts");
     static const $DESCRIPTOR(o_aliases, "font-aliases");
     static const $DESCRIPTOR(o_cluster, "cluster-dir");
@@ -817,6 +823,7 @@ static int parse_opts(int argc, wchar_t **argv, opts *o)
             else if (str$compare_eql(&key, &o_editing) == 0) cur = &o->editing;
             else if (str$compare_eql(&key, &o_broadcast) == 0) cur = &o->broadcast;
             else if (str$compare_eql(&key, &o_onenote) == 0) cur = &o->onenote;
+            else if (str$compare_eql(&key, &o_onenote_edit) == 0) cur = &o->onenote_edit;
             else if (str$compare_eql(&key, &o_fonts) == 0) cur = &o->fonts;
             else if (str$compare_eql(&key, &o_aliases) == 0) cur = &o->font_aliases;
             else if (str$compare_eql(&key, &o_cluster) == 0) cur = &o->cluster;
@@ -871,7 +878,7 @@ static int parse_opts(int argc, wchar_t **argv, opts *o)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -913,7 +920,7 @@ static int thumbprint(const struct dsc$descriptor *s, unsigned char out[20])
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -962,7 +969,7 @@ static int service_sid(struct dsc$descriptor *sid_w)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1009,7 +1016,7 @@ static unsigned int sddl_with_sid(struct dsc$descriptor *w, const struct dsc$des
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1085,7 +1092,7 @@ static int protect_dir(const struct dsc$descriptor *path, const struct dsc$descr
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1148,7 +1155,7 @@ static int label_logs(const struct dsc$descriptor *logs)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1202,7 +1209,7 @@ static void make_compressed_dir(const struct dsc$descriptor *dir)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1243,7 +1250,7 @@ static int exe_path(struct dsc$descriptor *out)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1344,7 +1351,7 @@ out:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1380,7 +1387,7 @@ static void stop_service(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1418,7 +1425,7 @@ static void delete_service(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1466,7 +1473,7 @@ static void eventlog_source(int add)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1500,7 +1507,7 @@ static unsigned int prefix_url(struct dsc$descriptor *u, unsigned port, int http
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1534,7 +1541,7 @@ static unsigned int listen_sddl(struct dsc$descriptor *w, const struct dsc$descr
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1596,7 +1603,7 @@ static int acl_one(const struct dsc$descriptor *u, const struct dsc$descriptor *
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1644,7 +1651,7 @@ static int url_acl(unsigned port, int https, const struct dsc$descriptor *sid_w,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1698,7 +1705,7 @@ static void release_roots(const struct dsc$descriptor *list)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1779,7 +1786,7 @@ static void root_acls(HKEY k, unsigned port, int https, const struct dsc$descrip
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1819,7 +1826,7 @@ static void sni_key(HTTP_SERVICE_CONFIG_SSL_SNI_KEY *k, SOCKADDR_IN *sa, unsigne
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1874,7 +1881,7 @@ static int cert_present(const unsigned char hash[20], struct dsc$descriptor *err
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1950,7 +1957,7 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2003,7 +2010,7 @@ static void sni_unbind(const struct dsc$descriptor *host, unsigned port)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2046,7 +2053,7 @@ static void fw_remove(INetFwRules *rules, const struct dsc$descriptor *name)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2122,7 +2129,7 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2195,7 +2202,7 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2258,7 +2265,7 @@ static void append_hresult(struct dsc$descriptor *out, HRESULT hr)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2390,7 +2397,7 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2416,7 +2423,7 @@ static int http_cfg_begin(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2450,7 +2457,7 @@ static const DESCRIPTOR_W(w_subst_key, L"SOFTWARE\\Microsoft\\Windows NT\\Curren
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2497,7 +2504,7 @@ static int font_file_ok(const struct dsc$descriptor *path_w)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2604,7 +2611,7 @@ static void install_fonts(const struct dsc$descriptor *dir)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2697,7 +2704,7 @@ static void install_font_aliases(const struct dsc$descriptor *aliases, int add)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2832,7 +2839,7 @@ out:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2922,7 +2929,7 @@ static const $DESCRIPTOR(k_tls_keyname, "Open Office Online Server TLS ");
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2959,7 +2966,7 @@ static unsigned int https_url(struct dsc$descriptor *out, const struct dsc$descr
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3002,7 +3009,7 @@ static int name_usable(const struct dsc$descriptor *name)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3044,7 +3051,7 @@ static void computer_name(COMPUTER_NAME_FORMAT which, struct dsc$descriptor *out
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3085,7 +3092,7 @@ static void date_text(struct dsc$descriptor *out, const SYSTEMTIME *t)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3129,7 +3136,7 @@ static PCCERT_CONTEXT cert_find(const struct dsc$descriptor *store_w, const unsi
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3189,7 +3196,7 @@ static int cert_ending(const unsigned char hash[20], unsigned days, struct dsc$d
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3271,7 +3278,7 @@ static int tls_bound(const struct dsc$descriptor *host, unsigned port)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3317,7 +3324,7 @@ static int selfsigned_trust(PCCERT_CONTEXT cert)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3408,7 +3415,7 @@ static void selfsigned_untrust(const unsigned char hash[20], int marked)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3467,7 +3474,7 @@ static int encode_ext(LPCSTR type, const void *info, BYTE **out, DWORD *len)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3710,7 +3717,7 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3772,7 +3779,7 @@ static int selfsigned_own(const unsigned char hash[20], int del)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3819,7 +3826,7 @@ static void selfsigned_retrust(const unsigned char hash[20])
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -4000,6 +4007,7 @@ int setup_install(int argc, wchar_t **argv)
         static const $DESCRIPTOR(l_mitig, "sandbox-mitigations");
         static const $DESCRIPTOR(l_sids, "sandbox-restricted-sids");
         static const $DESCRIPTOR(l_onenote, "onenote");
+        static const $DESCRIPTOR(l_onenote_edit, "onenote-editing");
         static const $DESCRIPTOR(l_logkeep, "log-retention-days");
         if (!num_opt(k, &rv_reading, &o.reading, 256, &l_reading, &why) ||
             !num_opt(k, &rv_max_file_mb, &o.max_file_mb, 1000000, &l_maxfile, &why) ||
@@ -4010,7 +4018,8 @@ int setup_install(int argc, wchar_t **argv)
             !bool_opt(k, &rv_lowil, &o.lowil, &l_lowil, &why) ||
             !bool_opt(k, &rv_mitigations, &o.mitigations, &l_mitig, &why) ||
             !bool_opt(k, &rv_sids, &o.sids, &l_sids, &why) ||
-            !bool_opt(k, &rv_onenote, &o.onenote, &l_onenote, &why)) { say(&why); goto done; }
+            !bool_opt(k, &rv_onenote, &o.onenote, &l_onenote, &why) ||
+            !bool_opt(k, &rv_onenote_edit, &o.onenote_edit, &l_onenote_edit, &why)) { say(&why); goto done; }
     }
     dflt_dw(k, &rv_port, 443);
     dflt_dw(k, &rv_max_file_mb, 100);
@@ -4037,6 +4046,9 @@ int setup_install(int argc, wchar_t **argv)
      * (discovery.c, onenote_app). Written with its default like the reading
      * view above, so that the switch can be found in the registry. */
     dflt_dw(k, &rv_onenote, 0);
+    /* and its editing (app.c, h_onenote_save): a save changes the notebook,
+     * so that too is the administrator's to decide (--onenote-editing=1) */
+    dflt_dw(k, &rv_onenote_edit, 0);
     reg_get_str(k, &rv_external_url, &ext);
     reg_get_str(k, &rv_allowed_hosts, &hosts);
     port = get_dw(k, &rv_port, 443);
@@ -4334,17 +4346,17 @@ done:
 *       purge      int       -               IN
 *
 * Side effects: Changes the registry (RegDeleteKeyExW).
-*               Through delete_service, eventlog_source, firewall,
-*               http_cfg_begin, http_cfg_end, ilog_close and 12 more: changes
-*               buf, g_ilog and w_nul; writes files, pipes or devices; creates,
-*               moves or deletes files and directories; opens or creates files;
-*               changes services or the service status; changes the HTTP.sys
+*               Through delete_service, eventlog_source, farm_purge, firewall,
+*               http_cfg_begin, http_cfg_end and 13 more: changes buf, g_ilog
+*               and w_nul; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; changes
+*               services or the service status; changes the HTTP.sys
 *               configuration; changes certificate stores or keys; changes the
 *               firewall.
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -4414,6 +4426,10 @@ int setup_uninstall(int purge)
      * belongs to no service until the next installation. --purge removes
      * them with the rest. */
     if (purge) {
+        /* a server that is a node leaves its farm first, so that the
+         * others do not keep counting its vote; then its farm key goes -
+         * a key with a subkey cannot be deleted below */
+        farm_purge();
         proofkeys_delete();
         if (own_cert) selfsigned_own(hash, 1);   /* looks itself whether it is setup's */
         RegDeleteKeyExW(HKEY_LOCAL_MACHINE, W(&w_reg_key), KEY_WOW64_64KEY, 0);
@@ -4458,7 +4474,7 @@ int setup_uninstall(int purge)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -4499,7 +4515,7 @@ int setup_start(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -4557,7 +4573,7 @@ int setup_rotate(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4594,7 +4610,7 @@ static uint64_t file_written(const struct dsc$descriptor *path_w)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -4714,7 +4730,7 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -4774,7 +4790,7 @@ static void status_cert(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -4848,4 +4864,617 @@ int setup_status(void)
     config_free(&c);
     str$free1_dx(&err);
     return 0;
+}
+
+/* ---- the farm: wopisvc farm create | join | leave | show ----------------
+ * The commands that make this server a node of a farm of WOPI servers, or
+ * no longer one (winfarm.c has what a node keeps, vmsrt/src/vrt_farm.h
+ * what the farm is). They are what the PowerShell module WopiFarm calls
+ * (New-WopiFarm, Join-WopiFarm, Remove-WopiFarmMachine, Get-WopiFarm), as
+ * Office Online Server's cmdlets call its farm:
+ *
+ *   farm create [--address=HOST] [--port=N]
+ *       a new farm with this server as its only node; prints the cluster
+ *       group number and the cluster password, which every server that
+ *       joins needs
+ *   farm join --machine=HOST[:PORT] --group=N [--password=P]
+ *             [--address=HOST] [--port=N]
+ *       adds this server to the farm of which the server at HOST - any of
+ *       its nodes - is a node; without --password, the password is read
+ *       from the standard input (so that it is not on a command line)
+ *   farm leave [--machine=NAME] [--force]
+ *       removes this server from its farm, or the server NAME (one that is
+ *       gone for good) from this server's farm; --force: this server
+ *       forgets the farm even if no member can be told
+ *   farm show [--machine=NAME]
+ *       the farm as this server's node (or NAME) sees it
+ *
+ * HOST:PORT is where the node listens for the others: by default this
+ * server's DNS name and port 809 - the port of Office Online Server's farm,
+ * which an administrator who replaces it has open between the servers
+ * already. The firewall gets a rule for it ("... (farm)"); the circuits
+ * are authenticated with the cluster password and encrypted.
+ *
+ * Nobody is asked for votes or a master: the farm gives the votes - an odd
+ * number of voting nodes - and elects its coordinator itself. Exit codes:
+ * 0 done, 1 not done (the reason printed), 2 this server is not in a farm
+ * (leave, show).
+ */
+#define FARM_PORT 809
+
+/*
+* Function: farm_firewall
+*
+* Description: The firewall rule of the farm: removed, and with add made anew -
+*              TCP in on port, for the circuits of the other nodes. 1, or 0
+*              with the reason in err.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       add        int               -               IN
+*       port       unsigned          -               IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
+*               valid descriptor.
+*               Through fw_add, fw_remove: changes the firewall.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-10  Bruli       Claude       New (the farm)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int farm_firewall(int add, unsigned port, struct dsc$descriptor *err)
+{
+    DSC_IN(err);
+    static const DESCRIPTOR_W(w_desc, L"The circuits of the Open Office Online Server farm (authenticated, "
+                                      L"encrypted)");
+    static const $DESCRIPTOR(m_fw, "Windows Firewall not available");
+    static const $DESCRIPTOR(m_add, "cannot add the firewall rule of the farm");
+    INetFwPolicy2 *pol = NULL;
+    INetFwRules *rules = NULL;
+    HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    int ok = 0;
+    if (FAILED(CoCreateInstance(&clsid_NetFwPolicy2, NULL, CLSCTX_INPROC_SERVER, &iid_INetFwPolicy2, (void **) &pol)) ||
+        FAILED(INetFwPolicy2_get_Rules(pol, &rules))) {
+        str$copy_dx(err, &m_fw);
+        goto done;
+    }
+    fw_remove(rules, &w_fw_farm);
+    if (add && !fw_add(rules, &w_fw_farm, &w_desc, 1, port, NULL)) {
+        str$copy_dx(err, &m_add);
+        goto done;
+    }
+    ok = 1;
+done:
+    if (rules) INetFwRules_Release(rules);
+    if (pol) INetFwPolicy2_Release(pol);
+    if (SUCCEEDED(init)) CoUninitialize();
+    return ok;
+}
+
+/*
+* Function: farm_why
+*
+* Description: Prints what a farm routine's status st means for what was tried
+*              (what): the reason in words, and the VMS status.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       what       dsc$descriptor *  const           IN
+*       st         unsigned int      -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if what is not
+*               a valid descriptor.
+*               Through say: writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-10  Bruli       Claude       New (the farm)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void farm_why(const struct dsc$descriptor *what, unsigned int st)
+{
+    DSC_IN(what);
+    static const $DESCRIPTOR(k_colon, ": ");
+    static const $DESCRIPTOR(k_status, " (VMS status ");
+    static const $DESCRIPTOR(k_close, ")");
+    static const $DESCRIPTOR(m_nopriv, "wrong cluster group number or cluster password");
+    static const $DESCRIPTOR(m_nolistener, "no node of the farm answered - not reachable on its farm port, or not "
+                                           "running");
+    static const $DESCRIPTOR(m_nosuchnode, "the node that answered has no quorum, or the server named is not in "
+                                           "the farm");
+    static const $DESCRIPTOR(m_duplnam, "another server of the farm has this server's name, at another address");
+    static const $DESCRIPTOR(m_timeout, "the farm did not make the change in time: its members must have quorum "
+                                        "with it as well as without it");
+    static const $DESCRIPTOR(m_badparam, "a name, an address or the password is not valid");
+    static const $DESCRIPTOR(m_exenqlm, "the farm has 63 servers already");
+    static const $DESCRIPTOR(m_other, "failed");
+    const struct dsc$descriptor *why = st == SS$_NOPRIV ? &m_nopriv : st == SS$_NOLISTENER ? &m_nolistener :
+                                       st == SS$_NOSUCHNODE ? &m_nosuchnode : st == SS$_DUPLNAM ? &m_duplnam :
+                                       st == SS$_TIMEOUT ? &m_timeout : st == SS$_BADPARAM ? &m_badparam :
+                                       st == SS$_EXENQLM ? &m_exenqlm : &m_other;
+    $DESCRIPTOR_D(t);
+    if ($VMS_STATUS_SUCCESS(str$concat(&t, what, &k_colon, why, &k_status, DSC_END)) &&
+        $VMS_STATUS_SUCCESS(dsc_append_u64(&t, st)) && $VMS_STATUS_SUCCESS(str$append(&t, &k_close)))
+        say(&t);
+    str$free1_dx(&t);
+}
+
+/*
+* Function: farm_opt
+*
+* Description: If the argument a (UTF-8) is the option key ("--machine=")
+*              followed by a value: 1, and the value into val. A flag (a key
+*              without "=") matches only itself.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       a          dsc$descriptor *  const           IN
+*       key        dsc$descriptor *  const           IN
+*       val        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if a, key or
+*               val are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-10  Bruli       Claude       New (the farm)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int farm_opt(const struct dsc$descriptor *a, const struct dsc$descriptor *key, struct dsc$descriptor *val)
+{
+    DSC_IN(a);
+    DSC_IN(key);
+    DSC_IN(val);
+    struct dsc$descriptor head, rest;
+    if (a->dsc$w_length < key->dsc$w_length) return 0;
+    dsc_part(&head, a, 0, key->dsc$w_length);
+    if (str$compare_eql(&head, key) != 0) return 0;
+    if (key->dsc$a_pointer[key->dsc$w_length - 1] != '=') return a->dsc$w_length == key->dsc$w_length;
+    dsc_part(&rest, a, key->dsc$w_length, (size_t) a->dsc$w_length - key->dsc$w_length);
+    return $VMS_STATUS_SUCCESS(str$copy_dx(val, &rest)) && val->dsc$w_length > 0;
+}
+
+/*
+* Function: farm_read_line
+*
+* Description: One line from the standard input into out, without its line end
+*              - the cluster password, piped in so that it is not on a command
+*              line where other users of the computer see it. The buffer it
+*              passed through is wiped. 1 if a line was read.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-10  Bruli       Claude       New (the farm)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int farm_read_line(struct dsc$descriptor *out)
+{
+    DSC_IN(out);
+    HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
+    char buf[64];
+    unsigned short n = 0;
+    DWORD got;
+    int ok;
+    if (h == NULL || h == INVALID_HANDLE_VALUE) return 0;
+    while (n < sizeof buf && ReadFile(h, buf + n, 1, &got, NULL) && got == 1) {
+        if (buf[n] == '\n') break;
+        if (buf[n] != '\r') n++;
+    }
+    ok = n > 0 && $VMS_STATUS_SUCCESS(str$copy_r(out, &n, buf));
+    mem_fill(buf, 0, sizeof buf);
+    return ok;
+}
+
+/*
+* Function: farm_here
+*
+* Description: This server's name in a farm - its NetBIOS computer name, upper
+*              case as VMS's SCSNODE - into node, and its farm address into
+*              addr: host (or this server's DNS name) and port. 1, or 0 if the
+*              computer has no name usable for either.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       host       dsc$descriptor *  const           IN
+*       port       unsigned          -               IN
+*       node       dsc$descriptor *  -               IN/OUT
+*       addr       dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if host, node
+*               or addr are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-10  Bruli       Claude       New (the farm)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int farm_here(const struct dsc$descriptor *host, unsigned port, struct dsc$descriptor *node,
+                     struct dsc$descriptor *addr)
+{
+    DSC_IN(host);
+    DSC_IN(node);
+    DSC_IN(addr);
+    static const $DESCRIPTOR(k_colon, ":");
+    $DESCRIPTOR_D(dns);
+    int ok;
+    computer_name(ComputerNameNetBIOS, node);
+    if (!node->dsc$w_length || !$VMS_STATUS_SUCCESS(str$upcase(node, node))) return 0;
+    if (host->dsc$w_length) str$copy_dx(&dns, host);
+    else computer_name(ComputerNameDnsFullyQualified, &dns);
+    ok = dns.dsc$w_length && $VMS_STATUS_SUCCESS(str$concat(addr, &dns, &k_colon, DSC_END)) &&
+         $VMS_STATUS_SUCCESS(dsc_append_u64(addr, port));
+    str$free1_dx(&dns);
+    return ok;
+}
+
+/*
+* Function: farm_restart
+*
+* Description: The service starts again, if it is installed - as a node of the
+*              farm it was just added to, or as a server on its own after it
+*              left (setup_start says which happened).
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Through setup_start: changes g_ilog; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; changes services or the service status.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-10  Bruli       Claude       New (the farm)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void farm_restart(void)
+{
+    (void) setup_start();
+}
+
+/*
+* Function: farm_purge
+*
+* Description: uninstall --purge on a server that is a node: it leaves its farm
+*              - the others stop counting its vote - and forgets it: the farm's
+*              registry key and firewall rule go. A farm that cannot be told
+*              (no member answers) is forgotten all the same, as the purge
+*              removes everything; the others then have to remove this server
+*              themselves (wopisvc farm leave --machine=...).
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Through farm_firewall, farm_reg_clear, farm_why, say: writes
+*               files, pipes or devices; changes the registry; changes the
+*               firewall.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-10  Bruli       Claude       New (the farm)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void farm_purge(void)
+{
+    static const $DESCRIPTOR(m_left, "left the farm");
+    static const $DESCRIPTOR(m_leave, "leaving the farm");
+    $DESCRIPTOR_D(node);
+    $DESCRIPTOR_D(cfg);
+    $DESCRIPTOR_D(pwd);
+    $DESCRIPTOR_D(err);
+    if (farm_reg_load(&node, &cfg, &pwd)) {
+        unsigned int st = vrt$farm_leave(&node, &cfg, &pwd);
+        if ($VMS_STATUS_SUCCESS(st)) say(&m_left);
+        else farm_why(&m_leave, st);
+        dsc_wipe(&pwd);
+    }
+    farm_reg_clear();
+    farm_firewall(0, FARM_PORT, &err);
+    str$free1_dx(&node);
+    str$free1_dx(&cfg);
+    str$free1_dx(&pwd);
+    str$free1_dx(&err);
+}
+
+/*
+* Function: setup_farm
+*
+* Description: wopisvc farm create | join | leave | show (the comment above
+*              says what each does). The exit code: 0 done, 1 not done - the
+*              reason printed -, 2 this server is not in a farm.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       argc       int         -               IN
+*       argv       wchar_t **  -               IN/OUT
+*
+* Side effects: Through farm_firewall, farm_reg_clear, farm_reg_store,
+*               farm_restart, farm_why, out_dsc and 2 more: changes g_ilog;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; changes the registry;
+*               changes services or the service status; changes the firewall.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-10  Bruli       Claude       New (the farm)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int setup_farm(int argc, wchar_t **argv)
+{
+    static const $DESCRIPTOR(c_create, "create");
+    static const $DESCRIPTOR(c_join, "join");
+    static const $DESCRIPTOR(c_leave, "leave");
+    static const $DESCRIPTOR(c_show, "show");
+    static const $DESCRIPTOR(o_machine, "--machine=");
+    static const $DESCRIPTOR(o_group, "--group=");
+    static const $DESCRIPTOR(o_password, "--password=");
+    static const $DESCRIPTOR(o_address, "--address=");
+    static const $DESCRIPTOR(o_port, "--port=");
+    static const $DESCRIPTOR(o_force, "--force");
+    static const $DESCRIPTOR(k_colon, ":");
+    static const $DESCRIPTOR(m_usage, "usage: wopisvc farm create [--address=HOST] [--port=N] |\r\n"
+                                      "                   join --machine=HOST[:PORT] --group=N [--password=P] "
+                                      "[--address=HOST] [--port=N] |\r\n"
+                                      "                   leave [--machine=NAME] [--force] |\r\n"
+                                      "                   show [--machine=NAME]");
+    static const $DESCRIPTOR(m_in_farm, "this server is in a farm already (wopisvc farm show); it leaves it first "
+                                        "(wopisvc farm leave)");
+    static const $DESCRIPTOR(m_not_in, "this server is not in a farm");
+    static const $DESCRIPTOR(m_no_service, "the service is not installed (wopisvc install)");
+    static const $DESCRIPTOR(m_names, "this computer has no name usable in a farm (its NetBIOS name, its DNS name)");
+    static const $DESCRIPTOR(m_create, "creating the farm");
+    static const $DESCRIPTOR(m_join, "joining the farm");
+    static const $DESCRIPTOR(m_leave, "leaving the farm");
+    static const $DESCRIPTOR(m_remove, "removing the server from the farm");
+    static const $DESCRIPTOR(m_show, "asking the farm");
+    static const $DESCRIPTOR(m_no_pwd, "the cluster password: --password=, or one line on the standard input");
+    static const $DESCRIPTOR(m_created, "a farm with this server as its only node");
+    static const $DESCRIPTOR(m_group, "ClusterGroupNumber: ");
+    static const $DESCRIPTOR(m_password, "ClusterPassword: ");
+    static const $DESCRIPTOR(m_keep, "every server that joins the farm needs the cluster group number and the "
+                                     "cluster password (Join-WopiFarm, wopisvc farm join)");
+    static const $DESCRIPTOR(m_node, "Node: ");
+    static const $DESCRIPTOR(m_address, "Address: ");
+    static const $DESCRIPTOR(m_joined, "this server is a node of the farm now");
+    static const $DESCRIPTOR(m_two, "the farm has an even number of servers: the newest has no vote until "
+                                    "another joins - two servers are not a cluster, a third gives failover");
+    static const $DESCRIPTOR(m_left, "this server left the farm; it serves on its own");
+    static const $DESCRIPTOR(m_forgot, "the farm could not be told; this server forgot it all the same - a member "
+                                       "removes it with: wopisvc farm leave --machine=");
+    static const $DESCRIPTOR(m_removed, "removed from the farm: ");
+    $DESCRIPTOR_D(cmd);
+    $DESCRIPTOR_D(machine);
+    $DESCRIPTOR_D(group_t);
+    $DESCRIPTOR_D(pwd);
+    $DESCRIPTOR_D(host);
+    $DESCRIPTOR_D(port_t);
+    $DESCRIPTOR_D(node);
+    $DESCRIPTOR_D(addr);
+    $DESCRIPTOR_D(cfg);
+    $DESCRIPTOR_D(text);
+    $DESCRIPTOR_D(err);
+    $DESCRIPTOR_D(sid_w);
+    uint64_t group = 0, port = FARM_PORT;
+    unsigned int st;
+    int i, force = 0, rc = 1, in_farm;
+    if (argc < 1 || !$VMS_STATUS_SUCCESS(dsc_from_w(&cmd, argv[0], -1))) {
+        say(&m_usage);
+        return 1;
+    }
+    for (i = 1; i < argc; i++) {
+        $DESCRIPTOR_D(a);
+        int known = $VMS_STATUS_SUCCESS(dsc_from_w(&a, argv[i], -1));
+        if (known && farm_opt(&a, &o_force, &text)) force = 1;
+        else known = known && (farm_opt(&a, &o_machine, &machine) || farm_opt(&a, &o_group, &group_t) ||
+                               farm_opt(&a, &o_password, &pwd) || farm_opt(&a, &o_address, &host) ||
+                               farm_opt(&a, &o_port, &port_t));
+        dsc_wipe(&a);
+        str$free1_dx(&a);
+        if (!known) {
+            say(&m_usage);
+            goto done;
+        }
+    }
+    if ((group_t.dsc$w_length && (!dsc_to_u64(&group_t, &group) || group == 0 || group > 4095)) ||
+        (port_t.dsc$w_length && (!dsc_to_u64(&port_t, &port) || port == 0 || port > 65535))) {
+        say(&m_usage);
+        goto done;
+    }
+    in_farm = farm_reg_load(&node, &cfg, &text);
+    if (in_farm) {
+        /* the password of the farm this server is in: only leave and show
+         * use it, and none is taken from the command line for them */
+        dsc_wipe(&pwd);
+        str$copy_dx(&pwd, &text);
+        dsc_wipe(&text);
+        str$free1_dx(&text);
+    }
+
+    if (str$compare_eql(&cmd, &c_create) == 0 || str$compare_eql(&cmd, &c_join) == 0) {
+        int create = str$compare_eql(&cmd, &c_create) == 0;
+        if (in_farm) {
+            say(&m_in_farm);
+            goto done;
+        }
+        if (!service_sid(&sid_w)) {
+            say(&m_no_service);
+            goto done;
+        }
+        str$free1_dx(&node);
+        if (!farm_here(&host, (unsigned) port, &node, &addr)) {
+            say(&m_names);
+            goto done;
+        }
+        if (create) {
+            st = vrt$farm_create(&node, &addr, &cfg, &pwd);
+            if (!$VMS_STATUS_SUCCESS(st)) {
+                farm_why(&m_create, st);
+                goto done;
+            }
+        } else {
+            if (!machine.dsc$w_length || !group) {
+                say(&m_usage);
+                goto done;
+            }
+            if (!pwd.dsc$w_length && !farm_read_line(&pwd)) {
+                say(&m_no_pwd);
+                goto done;
+            }
+            /* a member named without its port listens on the default one */
+            if (!str$position(&machine, &k_colon, NULL) &&
+                (!$VMS_STATUS_SUCCESS(str$append(&machine, &k_colon)) ||
+                 !$VMS_STATUS_SUCCESS(dsc_append_u64(&machine, FARM_PORT))))
+                goto done;
+            st = vrt$farm_join(&node, &addr, &machine, (unsigned int) group, &pwd, &cfg);
+            if (!$VMS_STATUS_SUCCESS(st)) {
+                farm_why(&m_join, st);
+                goto done;
+            }
+        }
+        if (!farm_reg_store(&sid_w, &node, &cfg, &pwd, &err) || !farm_firewall(1, (unsigned) port, &err)) {
+            say(&err);
+            goto done;
+        }
+        if (create) {
+            /* the group number from the configuration's first field:
+             * "group=N;..." */
+            static const $DESCRIPTOR(k_group, "group=");
+            static const $DESCRIPTOR(k_semi, ";");
+            int e = str$position(&cfg, &k_semi, NULL);
+            struct dsc$descriptor g;
+            say(&m_created);
+            if (e > (int) k_group.dsc$w_length) {
+                dsc_part(&g, &cfg, k_group.dsc$w_length, (size_t) e - 1 - k_group.dsc$w_length);
+                say2(&m_group, &g);
+            }
+            say2(&m_password, &pwd);
+            say(&m_keep);
+        } else {
+            static const $DESCRIPTOR(k_node, ";node=");
+            int at = 1, nodes = 0;
+            say(&m_joined);
+            /* an even number of nodes: the farm gave one of them no vote */
+            while ((at = str$position(&cfg, &k_node, &at)) > 0) {
+                nodes++;
+                at++;
+            }
+            if ((nodes & 1) == 0) say(&m_two);
+        }
+        say2(&m_node, &node);
+        say2(&m_address, &addr);
+        farm_restart();
+        rc = 0;
+    } else if (str$compare_eql(&cmd, &c_leave) == 0) {
+        int self;
+        if (!in_farm) {
+            say(&m_not_in);
+            rc = 2;
+            goto done;
+        }
+        self = !machine.dsc$w_length;
+        if (!self) {
+            $DESCRIPTOR_D(up);
+            str$upcase(&up, &machine);
+            self = str$compare_eql(&up, &node) == 0;
+            str$free1_dx(&up);
+        }
+        st = vrt$farm_leave(self ? &node : &machine, &cfg, &pwd);
+        if (!self) {
+            if ($VMS_STATUS_SUCCESS(st)) {
+                say2(&m_removed, &machine);
+                rc = 0;
+            } else {
+                farm_why(&m_remove, st);
+            }
+            goto done;
+        }
+        if (!$VMS_STATUS_SUCCESS(st)) {
+            farm_why(&m_leave, st);
+            if (!force) goto done;
+            say2(&m_forgot, &node);
+        } else {
+            say(&m_left);
+        }
+        farm_reg_clear();
+        farm_firewall(0, FARM_PORT, &err);
+        farm_restart();
+        rc = 0;
+    } else if (str$compare_eql(&cmd, &c_show) == 0) {
+        if (!in_farm) {
+            say(&m_not_in);
+            rc = 2;
+            goto done;
+        }
+        /* this server's own node first; if its service does not answer, the
+         * view of any node that does */
+        st = vrt$farm_query(machine.dsc$w_length ? &machine : &node, &cfg, &pwd, &text);
+        if (st == SS$_NOLISTENER && !machine.dsc$w_length) {
+            struct dsc$descriptor none;
+            dsc_part(&none, &node, 0, 0);
+            st = vrt$farm_query(&none, &cfg, &pwd, &text);
+        }
+        if (!$VMS_STATUS_SUCCESS(st)) {
+            farm_why(&m_show, st);
+            goto done;
+        }
+        out_dsc(&text);
+        rc = 0;
+    } else {
+        say(&m_usage);
+    }
+done:
+    dsc_wipe(&pwd);
+    str$free1_dx(&cmd);
+    str$free1_dx(&machine);
+    str$free1_dx(&group_t);
+    str$free1_dx(&pwd);
+    str$free1_dx(&host);
+    str$free1_dx(&port_t);
+    str$free1_dx(&node);
+    str$free1_dx(&addr);
+    str$free1_dx(&cfg);
+    str$free1_dx(&text);
+    str$free1_dx(&err);
+    str$free1_dx(&sid_w);
+    return rc;
 }

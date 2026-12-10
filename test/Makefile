@@ -175,6 +175,10 @@ $(B)/one_rev_test: one_rev_test.c one_verify.h $(ONE) ../src/common/dsc.c $(ONE_
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_rev_test.c $(ONE_LINK)
 $(B)/one_mutate_test: one_mutate_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_mutate_test.c $(ONE_LINK)
+$(B)/one_pkg_edit_test: one_pkg_edit_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_pkg_edit_test.c $(ONE_LINK)
+$(B)/one_set_text: one_set_text.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_set_text.c $(ONE_LINK)
 $(B)/one_toc_test: one_toc_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_toc_test.c $(ONE_LINK)
 
@@ -223,8 +227,27 @@ check-one: one-tools $(B)/lokworker
 	cmp $(B)/one-native/view.html $(B)/one-pkg/view.html
 	@echo "check-one: the packaged section renders as the desktop one, its pictures in every form"
 	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/one_mutate_test $(B)/one-pkg/section.one $(ONE_MUTATE_ROUNDS)
+	./$(B)/one_pkg_edit_test $(B)/one-pkg/section.one --copies 3 --out $(B)/one-pkg/saved.one
+	python3 -I one_pkg_check.py $(B)/one-pkg/section.one $(B)/one-pkg/saved.one
 
-one-tools: $(B)/one_dump $(B)/one_html $(B)/one_model_test $(B)/one_edit_test $(B)/one_crc_test $(B)/one_rev_test $(B)/one_mutate_test $(B)/one_toc_test
+# Saving a section kept in SharePoint's form (onepkg.c, the writer), on a
+# section of no one's notebook - one_pack.py's own sample, made here - so it
+# runs in every "make check": edit, save, reopen and compare
+# (one_pkg_edit_test), the shape of the saved file against its source
+# (one_pkg_check.py), and the same damaged-copy run as for reading, which
+# now edits and saves the packaged copies too. check-one does the same on
+# ONE_SAMPLE packaged by one_pack.py, whose title OneNote keeps three times.
+check-one-pkg: $(B)/one_pkg_edit_test $(B)/one_mutate_test
+	@mkdir -p $(B)/one-pkg-edit
+	python3 -I one_pack.py --sample $(B)/one-pkg-edit/sample.one
+	./$(B)/one_pkg_edit_test $(B)/one-pkg-edit/sample.one --out $(B)/one-pkg-edit/saved.one
+	python3 -I one_pkg_check.py $(B)/one-pkg-edit/sample.one $(B)/one-pkg-edit/saved.one
+	python3 -I one_pack.py --sample --shuffle --extras --split --fragment $(B)/one-pkg-edit/sample2.one
+	./$(B)/one_pkg_edit_test $(B)/one-pkg-edit/sample2.one --out $(B)/one-pkg-edit/saved2.one
+	python3 -I one_pkg_check.py $(B)/one-pkg-edit/sample2.one $(B)/one-pkg-edit/saved2.one
+	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/one_mutate_test $(B)/one-pkg-edit/sample.one 300
+
+one-tools: $(B)/one_dump $(B)/one_html $(B)/one_model_test $(B)/one_edit_test $(B)/one_crc_test $(B)/one_rev_test $(B)/one_mutate_test $(B)/one_toc_test $(B)/one_pkg_edit_test $(B)/one_set_text
 
 # Product code (src/common, src/worker) calls nothing of the C library but
 # the few system calls check_calls.py lists with their reasons - no memory
@@ -300,7 +323,7 @@ check-syms: | $(B)
 # the parts of the header the script derives - parameters, directions, side
 # effects - still say what the function does. A function changed without
 # "python3 -I tools/fnheader.py --write" afterwards fails here.
-check: all check-syms check-pe check-loop
+check: all check-syms check-pe check-loop check-one-pkg
 	python3 -I ../tools/mk_selftest_docs.py --check
 	python3 -I ../tools/mk_web_assets.py --check
 	python3 -I ../tools/mk_lang.py --check
@@ -410,4 +433,4 @@ check-all: check check-tsan fuzz
 clean:
 	rm -rf $(B) $(TSAN_B)
 
-.PHONY: all one-tools check check-one check-syms check-pe check-loop check-tsan check-all fuzz clean
+.PHONY: all one-tools check check-one check-one-pkg check-syms check-pe check-loop check-tsan check-all fuzz clean

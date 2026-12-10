@@ -64,7 +64,8 @@ CF="--target=x86_64-w64-windows-gnu -std=c11 -fms-extensions -DWIN32_LEAN_AND_ME
 # src/one: the OneNote library, which the worker links (its OneNote view)
 ONE="$ROOT/src/one/onestore.c $ROOT/src/one/onepkg.c $ROOT/src/one/onemodel.c $ROOT/src/one/onerev.c $ROOT/src/one/onehtml.c $ROOT/src/one/onetoc.c"
 SRC="$ROOT/src/win/*.c $ROOT/src/worker/lokworker.c $ROOT/src/common/*.c $ONE
-     $ROOT/vmsrt/src/movc.c $ROOT/vmsrt/src/vm_zone.c $ROOT/vmsrt/src/str.c $ROOT/vmsrt/src/descrip.c"
+     $ROOT/vmsrt/src/movc.c $ROOT/vmsrt/src/vm_zone.c $ROOT/vmsrt/src/str.c $ROOT/vmsrt/src/descrip.c
+     $ROOT/vmsrt/src/farm.c $ROOT/vmsrt/src/farm_lock.c $ROOT/vmsrt/src/farm_net.c $ROOT/vmsrt/src/farm_crypto.c"
 fail=0
 for f in $SRC; do
     extra=""
@@ -80,7 +81,12 @@ done
 # runtime and the Win32 UI, and none of the tree links with it - so it is
 # type-checked only, with the warnings of the others.
 if ! clang $CF -fsyntax-only -Wall -Wextra -Wno-unused-parameter "$ROOT/installer/wrapper/wopisetup.c"; then fail=1; fi
-[ $fail = 0 ] && echo "wincheck: type check clean ($(ls "$T"/obj/O2 | wc -l) sources and the wizard)"
+# vmsrt's portable core test runs on Windows (its CMakeLists.txt, ctest),
+# and has code that only Windows compiles: its guard page test starts
+# itself again with CreateProcess and watches the access violation with a
+# vectored handler. Type-checked here, as the wizard is.
+if ! clang $CF -fsyntax-only -Wall -Wextra -Wno-unused-parameter "$ROOT/vmsrt/test/vrt_core_test.c"; then fail=1; fi
+[ $fail = 0 ] && echo "wincheck: type check clean ($(ls "$T"/obj/O2 | wc -l) sources, the wizard and vmsrt's core test)"
 NM=$(command -v llvm-nm || echo nm)
 # The C runtime's functions: every function the headers of mingw-w64's C
 # runtime declare (crt/*.h - stdio.h, stdlib.h, string.h, wchar.h ...),
@@ -98,8 +104,9 @@ import re, sys
 p = re.compile(r"FunctionDecl 0x[0-9a-f]+ (?:prev 0x[0-9a-f]+ )?(?:parent 0x[0-9a-f]+ )?<.*?> \S+ "
                r"(?:(?:used|implicit|referenced|invalid) )*([A-Za-z_][A-Za-z0-9_]*) \x27")
 print("\n".join(sorted({m.group(1) for m in map(p.search, sys.stdin) if m})))' > "$T/crt.names"
-# the product's objects: vmsrt's four are compiled above for the link
-# check, and are the library itself, with rules of its own
+# the product's objects: vmsrt's (the core and the farm) are compiled
+# above for the link check, and are the library itself, with rules of its
+# own
 PRODUCT=""
 for f in $ROOT/src/win/*.c $ROOT/src/worker/lokworker.c $ROOT/src/common/*.c $ONE; do PRODUCT="$PRODUCT $(basename "$f" .c).o"; done
 badobj=0

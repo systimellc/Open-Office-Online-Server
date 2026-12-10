@@ -103,7 +103,7 @@ keys to press.
 If the farm still has bindings of an Office Online Server, remove those
 first (`Remove-SPWOPIBinding -All:$true`).
 
-### OneNote notebooks (from 0.50, read-only)
+### OneNote notebooks (from 0.50, read-only; text edits as a test from 0.52)
 
 With `EnableOneNote` set (`wopisvc install --onenote=1`, or the wizard's
 checkbox), discovery lists the app OneNote. Bind again so that SharePoint
@@ -135,11 +135,53 @@ What to look for in the server's log when a notebook is opened:
   are shown.
 
 The view is read-only: the edit action (the notebook's default in
-SharePoint) shows it as well, with a note in the bar. Pictures are shown,
-ink is not yet. OneNote's own clients and Office Online's OneNote speak
-FSSHTTP (cobalt) with SharePoint; this server does not. Opening the
-notebook in the OneNote application from SharePoint's menu does not involve
-this server at all.
+SharePoint) shows it as well, with a note in the bar. Pictures and ink are
+shown. OneNote's own clients and Office Online's OneNote speak FSSHTTP
+(cobalt) with SharePoint; this server does not. Opening the notebook in the
+OneNote application from SharePoint's menu does not involve this server at
+all.
+
+#### Trying the text edits (from 0.52, a test)
+
+With `EnableOneNoteEditing` set as well (`wopisvc install
+--onenote-editing=1`, the wizard's checkbox, or the registry value
+`EnableOneNoteEditing` = 1 under `HKLM\SOFTWARE\Systime\Open Office
+Online Server` and the service restarted) and `EnableEditing` on, the edit
+action lets the text of paragraphs and titles be changed (README, *Editing
+a section (a test)*). Discovery does not change, so the binding stays as
+it is. Try it on a copy of a notebook: a notebook library of its own, or a
+notebook copied into a test library.
+
+A paragraph is saved when it is left; the top of the page says `Saved`,
+or why not. For each save the server takes SharePoint's WOPI lock of the
+section, fetches it, has the worker write the change into it, puts it
+back under the lock, and gives the lock back - nothing is held while the
+page is only open. In the log:
+
+- `OneNote: section saved: <name>: <n> run(s), <bytes> bytes` - the
+  section SharePoint now holds has the change (with versioning on, as a
+  new version of it);
+- `OneNote: section not saved: <name>: the section is locked by another
+  program; its lock: ...` - somebody has the section open where it holds
+  a WOPI lock; the page says `someone else has the section locked`;
+- `OneNote: section not saved: <name>: the document library does not let
+  this user change the section (...)` - CheckFileInfo of the section
+  denied it (`UserCanWrite`, `ReadOnly`, `SupportsUpdate` or
+  `SupportsLocks` said no - a user without write permission, say);
+- `WOPI lock`, `GetFile failed`, `PutFile failed` or `WOPI unlock failed`
+  with SharePoint's status - the step that failed;
+- `OneNote: section not saved: <name>: a run changed elsewhere ...` - the
+  section was changed (by OneNote, say) since the page was shown; open
+  the notebook again.
+
+Then open the section in OneNote (desktop, or Office Online's OneNote on
+the other farm) and look at the changed text, and at the section's
+version history in the library. What has not been tried yet: OneNote
+working on the same section through FSSHTTP while the view saves it.
+How SharePoint weighs FSSHTTP's own locks against a WOPI lock is not
+written down: a save may be refused (`locked`), or OneNote may have to
+merge it with its own edits - the log line and what OneNote shows
+afterwards tell which.
 
 ### "Verifying signature failed"
 

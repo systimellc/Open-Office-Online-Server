@@ -18,7 +18,10 @@
 
 # VMSRT - OpenVMS runtime for Linux (core: zones, descriptors, STR$, MOVC,
 # ASTs/event flags, $ENQ/$DEQ on libdlm, $CMKRNL/$CMEXEC).
-# Windows (core only, for now): CMakeLists.txt.
+# libvmsrt_farm.a: the same with $ENQ/$DEQ on the farm's own lock manager
+# instead of libdlm (src/vrt_farm.h: an OpenVMS Cluster of servers that
+# share nothing).
+# Windows (core and farm): CMakeLists.txt.
 
 CC      ?= gcc
 CFLAGS  ?= -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter
@@ -37,7 +40,23 @@ OBJS = $(SRCS:.c=.o)
 CORE_SRCS = src/movc.c src/ots.c src/vm_zone.c src/descrip.c src/str.c
 CORE_OBJS = $(CORE_SRCS:.c=.o)
 
-all: libvmsrt.a libvmsrt.so libvmsrt_core.a
+# The farm: connection manager, circuits, lock manager. With VRT_FARM_DLM,
+# enq.c calls it through vrt_dlm.h instead of libdlm; every object of the
+# farm library is built with that define, in objects of its own (.farm.o),
+# so the libdlm build stays as it is.
+FARM_SRCS = src/farm.c src/farm_lock.c src/farm_net.c src/farm_crypto.c
+FARM_HDRS = src/vrt_farm.h src/vrt_sys.h src/vrt_dlm.h
+FARM_OBJS = $(SRCS:.c=.farm.o) $(FARM_SRCS:.c=.farm.o)
+
+all: libvmsrt.a libvmsrt.so libvmsrt_core.a libvmsrt_farm.a
+
+libvmsrt_farm.a: $(FARM_OBJS)
+	ar rcs $@ $^
+
+src/%.farm.o: src/%.c src/vrt_int.h src/vrt_plat.h $(FARM_HDRS) include/*.h
+	$(CC) $(CFLAGS) -DVRT_FARM_DLM $(CPPFLAGS) -c -o $@ $<
+src/movc.farm.o: src/movc.c src/vrt_int.h src/vrt_plat.h include/*.h
+	$(CC) $(CFLAGS) $(NOBUILTIN) $(CPPFLAGS) -c -o $@ $<
 
 core: libvmsrt_core.a
 
@@ -64,11 +83,14 @@ src/movc.o: src/movc.c src/vrt_int.h src/vrt_plat.h include/*.h
 # through a zone. The objects are built into test/syms/ against the mock
 # <libdlm.h>, with the same flags as the library, so the check also runs
 # where libdlm is not installed and does not touch the real objects.
-SYMS_OBJS = $(SRCS:src/%.c=test/syms/%.o)
+SYMS_OBJS = $(SRCS:src/%.c=test/syms/%.o) $(FARM_SRCS:src/%.c=test/syms/%.o)
 SYMS_BAD  = memcpy|memmove|memset|memcmp|memchr|strcpy|strncpy|strcat|strcmp|strncmp|strlen|strstr|strchr|strdup|malloc|calloc|realloc|free
 test/syms/%.o: src/%.c src/vrt_int.h src/vrt_plat.h include/*.h
 	@mkdir -p test/syms
 	$(CC) $(CFLAGS) $(CPPFLAGS) -Itest/mock -c -o $@ $<
+test/syms/farm%.o: src/farm%.c src/vrt_int.h src/vrt_plat.h $(FARM_HDRS) include/*.h
+	@mkdir -p test/syms
+	$(CC) $(CFLAGS) -DVRT_FARM_DLM $(CPPFLAGS) -c -o $@ $<
 test/syms/movc.o: src/movc.c src/vrt_int.h src/vrt_plat.h include/*.h
 	@mkdir -p test/syms
 	$(CC) $(CFLAGS) $(NOBUILTIN) $(CPPFLAGS) -c -o $@ $<
@@ -113,17 +135,32 @@ test/ots_sdesc64_test_O2: test/ots_sdesc64_test.c $(CORE_SRCS) src/vrt_int.h src
 	$(CC) -std=gnu11 -O2 -g -Wall -fsanitize=address,undefined -fno-builtin -pthread -Iinclude -Isrc -o $@ \
 	    test/ots_sdesc64_test.c $(CORE_SRCS)
 
+# The farm. farm_test: several nodes in one process on loopback ports -
+# the crypto against the published vectors, forming, locks across nodes,
+# remastering, a crash, the quorum hang, a partition and CLUEXIT, joining
+# and leaving (about a minute). vrt_test_farm: the whole $ENQ/$DEQ test of
+# vrt_test.c with the farm's lock manager in place of the libdlm mock, the
+# process a node of its own (test/farm_shim.c answers the mock's hooks).
+FARM_TEST_SRCS = $(SRCS) $(FARM_SRCS)
+test/farm_test: test/farm_test.c $(FARM_TEST_SRCS) $(FARM_HDRS) src/vrt_int.h src/vrt_plat.h include/*.h
+	$(CC) $(TESTFLAGS) -DVRT_FARM_DLM -Iinclude -Isrc -o $@ test/farm_test.c $(FARM_TEST_SRCS)
+test/vrt_test_farm: test/vrt_test.c test/farm_shim.c $(FARM_TEST_SRCS) $(FARM_HDRS) src/vrt_int.h src/vrt_plat.h include/*.h
+	$(CC) $(TESTFLAGS) -DVRT_FARM_DLM -Iinclude -Isrc -o $@ test/vrt_test.c test/farm_shim.c $(FARM_TEST_SRCS)
+
 test: test/vrt_test test/vrt_test_plain test/vrt_core_test test/vrt_core_test_winsim \
-      test/ots_sdesc64_test_O0 test/ots_sdesc64_test_O2 check-syms
+      test/ots_sdesc64_test_O0 test/ots_sdesc64_test_O2 test/farm_test test/vrt_test_farm check-syms
 	./test/vrt_test_plain
 	ASAN_OPTIONS=detect_leaks=0 ./test/vrt_test
+	ASAN_OPTIONS=detect_leaks=0 ./test/vrt_test_farm
+	ASAN_OPTIONS=detect_leaks=0 ./test/farm_test
 	ASAN_OPTIONS=detect_leaks=0 ./test/vrt_core_test
 	ASAN_OPTIONS=detect_leaks=0 ./test/vrt_core_test_winsim
 	ASAN_OPTIONS=detect_leaks=0 ./test/ots_sdesc64_test_O0
 	ASAN_OPTIONS=detect_leaks=0 ./test/ots_sdesc64_test_O2
 
 clean:
-	rm -f $(OBJS) libvmsrt.a libvmsrt.so libvmsrt_core.a test/vrt_test test/vrt_test_plain \
+	rm -f $(OBJS) $(FARM_OBJS) libvmsrt.a libvmsrt.so libvmsrt_core.a libvmsrt_farm.a \
+	    test/vrt_test test/vrt_test_plain test/farm_test test/vrt_test_farm \
 	    test/ots_sdesc64_test_O0 test/ots_sdesc64_test_O2 \
 	      test/vrt_core_test test/vrt_core_test_winsim
 	rm -rf test/syms

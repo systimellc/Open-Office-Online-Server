@@ -39,6 +39,7 @@ bar.noedit.web = a biblioteca de documentos não permite editá-lo no navegador
 bar.noedit.locks = a biblioteca de documentos não oferece bloqueios para ele
 bar.noedit.update = a biblioteca de documentos não aceita que ele seja salvo
 bar.noedit.onenote = este servidor mostra os blocos de anotações, mas ainda não os edita
+bar.one_editing = Versão de teste: o texto de parágrafos e títulos pode ser alterado e é salvo quando você sai dele
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Este endereço é aberto por um host WOPI com um POST de formulário que contém o token de acesso.
@@ -123,6 +124,11 @@ one.untitled = Página sem título
 one.ink = Esta página tem tinta, que não é exibida aqui.
 one.empty = Esta seção não tem páginas.
 one.more = Páginas não exibidas: {1} (uma seção exibe no máximo 2000).
+one.add_section = Seção
+one.add_page = Página
+one.search = Pesquisar nesta página
+one.inactive = Indisponível: esta exibição é somente leitura.
+one.inactive_edit = Ainda não disponível: somente o texto de parágrafos e títulos pode ser alterado.
 doc.prepare = Não foi possível preparar o documento.
 doc.notpdf = O arquivo não é um documento PDF.
 doc.magic = O conteúdo do arquivo não corresponde ao seu tipo.
@@ -192,6 +198,13 @@ js.show_expired = Esta exibição expirou. Recarregue a página na sua bibliotec
 js.following = Seguindo o apresentador
 js.presentation = Apresentação
 js.slide_n = Slide {1}
+js.one.saving = Salvando…
+js.one.saved = Salvo
+js.one.conflict = Não salvo: a seção foi alterada em outro lugar nesse meio-tempo. Abra-a novamente.
+js.one.refused = Não salvo: este parágrafo ainda não aceita esta alteração.
+js.one.locked = Não salvo: outra pessoa bloqueou a seção.
+js.one.denied = Não salvo: você não tem permissão para alterar esta seção.
+js.one.failed = Não salvo: o servidor não pôde salvar a alteração.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Comandos

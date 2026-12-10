@@ -39,6 +39,7 @@ bar.noedit.web = a dokumentumtár nem engedi a böngészőben való szerkesztés
 bar.noedit.locks = a dokumentumtár nem kínál hozzá zárolást
 bar.noedit.update = a dokumentumtár nem fogadja el a mentését
 bar.noedit.onenote = ez a kiszolgáló megjeleníti a jegyzetfüzeteket, de még nem szerkeszti őket
+bar.one_editing = Próbaverzió: a bekezdések és címek szövege módosítható, és a módosítás mentésre kerül, amikor elhagyja
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Ezt a címet egy WOPI-gazdagép nyitja meg egy űrlap POST-kérésével, amely tartalmazza a hozzáférési jogkivonatot.
@@ -123,6 +124,11 @@ one.untitled = Névtelen lap
 one.ink = Ezen a lapon kézírás van, amely itt nem jelenik meg.
 one.empty = Ennek a szakasznak nincsenek lapjai.
 one.more = Meg nem jelenített lapok: {1} (egy szakasz legfeljebb 2000-et jelenít meg).
+one.add_section = Szakasz
+one.add_page = Oldal
+one.search = Keresés ezen az oldalon
+one.inactive = Nem érhető el: ez a nézet csak olvasható.
+one.inactive_edit = Még nem érhető el: csak a bekezdések és címek szövege módosítható.
 doc.prepare = A dokumentumot nem sikerült előkészíteni.
 doc.notpdf = A fájl nem PDF-dokumentum.
 doc.magic = A fájl tartalma nem egyezik a típusával.
@@ -192,6 +198,13 @@ js.show_expired = Ez a nézet lejárt. Töltse be újra a lapot a dokumentumtár
 js.following = Az előadó követése
 js.presentation = Bemutató
 js.slide_n = {1}. dia
+js.one.saving = Mentés…
+js.one.saved = Mentve
+js.one.conflict = Nincs mentve: a szakaszt közben máshol módosították. Nyissa meg újra.
+js.one.refused = Nincs mentve: ez a bekezdés ezt a módosítást még nem tudja fogadni.
+js.one.locked = Nincs mentve: valaki más zárolta a szakaszt.
+js.one.denied = Nincs mentve: nem módosíthatja ezt a szakaszt.
+js.one.failed = Nincs mentve: a kiszolgáló nem tudta menteni a módosítást.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Parancsok

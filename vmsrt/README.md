@@ -107,9 +107,22 @@ A test jumps into zone memory and gets `SIGSEGV`, as it should.
   mapping. Where the kernel knows `MFD_NOEXEC_SEAL`, the memfd is also sealed
   against execution. The kernel does not allow `$` in the name; it becomes
   `_` there. `VRT_ZONE_NAMING=memfd|none` forces one method.
-- **Guard page:** every area is followed by a `PROT_NONE` page. The one
-  exception: a zone with its own `get_page` routine gets its memory from
-  that routine, without a guard page and with the routine's protection.
+- **Guard page:** every mapping VMSRT makes - a zone's areas, its control
+  block, the pages of `LIB$GET_VM_PAGE` - is followed by a page that allows
+  no access: `PROT_NONE` on Linux, reserved and never committed on Windows
+  (not `PAGE_GUARD`, which turns into an ordinary page after its first
+  exception). No access rather than read-only: a read running past the end
+  is the same fault as a write. The first byte past the end faults in the
+  MMU - `SIGSEGV`, an access violation - and nothing in VMSRT catches it:
+  it is a fault in the program, and the process ends as with any other
+  (its own fault report if it has one, else a core dump).
+  `VRT$ZONE_CHECK_NX` asks the kernel (`/proc/self/maps`) or the memory
+  manager (`VirtualQuery`) whether each guard is still there, and the core
+  test runs a write and a read into a guard in a child process, which must
+  end by `SIGSEGV` / `STATUS_ACCESS_VIOLATION` at exactly the guard's
+  first byte. The one exception: a zone with its own `get_page` routine
+  gets its memory from that routine, without a guard page and with the
+  routine's protection.
 - **Algorithms:** `LIB$K_VM_FIRST_FIT` (boundary tags, immediate
   coalescing), `QUICK_FIT`, `FREQ_SIZES` and `FIXED` (lookaside lists on
   top).
@@ -293,6 +306,52 @@ More OpenVMS semantics:
   `CAP_SYS_ADMIN` creates it the first time; other processes only open it.
 - Link against `libdlm` (`-ldlm`).
 
+## The farm: $ENQ / $DEQ on vmsrt's own lock manager
+
+`libvmsrt_farm.a` (`make`) is the library with `$ENQ/$DEQ` on a lock manager
+of its own instead of libdlm: the **OpenVMS distributed lock manager on an
+OpenVMS Cluster of servers that share nothing** (`src/vrt_farm.h` has the
+definitions, term for term VMS's; `VRT_FARM_DLM` makes `enq.c` call it
+through `src/vrt_dlm.h`, which has libdlm's interface). Built for servers
+that are workgroup machines - no shared disk, no failover cluster service.
+Without `VRT$FARM_START` the process is a node of its own (one vote,
+EXPECTED_VOTES 1) and its locks are its own, as on a VMS system that is not
+in a cluster.
+
+| Piece | Source |
+|---|---|
+| SHA-256, HMAC, HKDF, ChaCha20-Poly1305 (RFC 8439) - for the circuits | `farm_crypto.c` |
+| the virtual circuits: TCP, the handshake with the cluster group number and password, every message encrypted, the thread with the timers | `farm_net.c` |
+| the connection manager: configuration, VOTES / EXPECTED_VOTES / QUORUM, state transitions with a coordinator, TIMVCFAIL and RECNXINTERVAL, the quorum hang, CLUEXIT, join and leave | `farm.c` |
+| the lock manager: directory, masters, queues, value blocks, blocking ASTs, the rebuild after every transition, remastering | `farm_lock.c` |
+
+The routines (`vrt$routines.h`):
+
+| Routine | |
+|---|---|
+| `VRT$FARM_CREATE` | a farm of this node alone: its configuration and a new cluster password |
+| `VRT$FARM_JOIN` | adds this node to the farm of any member; returns the configuration |
+| `VRT$FARM_LEAVE` | removes a node (this one, or one gone for good) through any member |
+| `VRT$FARM_START` | starts this process as its node; a save routine keeps the configuration, a message routine gets every `%CNXMAN, ...` console message |
+| `VRT$FARM_STOP` | leaves the circuits; the others remove the node after RECNXINTERVAL |
+| `VRT$FARM_SHOW`, `VRT$FARM_QUERY` | the farm as this node, or another process's node, sees it (SHOW CLUSTER) |
+| `VRT$FARM_WATCH` | an AST at every change of this node's state |
+
+Nothing is configured to be special: the coordinator of a transition is the
+lowest node of those that reach each other, the farm gives the votes itself
+(every node but the newest when their number is even - the number of voting
+nodes is odd), the directory is spread over the members, and a resource
+moves to the node that uses it (remastering). A configuration change takes
+effect only when the nodes that accept it have quorum under the old
+configuration and those that stay have quorum under the new one.
+
+`make test` runs `test/farm_test` - several nodes in one process on loopback
+ports: the crypto against the published test vectors, forming, locks and
+value blocks across nodes, blocking ASTs, remastering, a crash and
+VALNOTVALID, the quorum hang, a partition and CLUEXIT, join and leave with
+the votes balanced, wrong passwords - and `test/vrt_test_farm`, the whole
+`$ENQ/$DEQ` test of `vrt_test.c` on the farm's lock manager.
+
 ## $CMKRNL / $CMEXEC
 
 Linux has no VMS access modes. VMSRT reproduces their observable rules:
@@ -346,7 +405,7 @@ few places:
 | `mmap(PROT_READ\|PROT_WRITE)` + `PROT_NONE` guard | `VirtualAlloc(MEM_RESERVE, PAGE_NOACCESS)` for area + guard, then `MEM_COMMIT, PAGE_READWRITE` for the area only | `vm_zone.c` |
 | `munmap` | `VirtualFree(base, 0, MEM_RELEASE)` (whole reservation, guard included) | `vm_zone.c` |
 | zone name in `/proc/<pid>/maps` | no names for private memory on Windows; `LIB$SHOW_VM_ZONE` still shows them | `vm_zone.c` |
-| `VRT$ZONE_CHECK_NX` reads `/proc/self/maps` | `VirtualQuery`: area committed exactly `PAGE_READWRITE`, guard reserved and uncommitted *in the same reservation* | `vm_zone.c` |
+| `VRT$ZONE_CHECK_NX` reads `/proc/self/maps`: areas and control block `rw-p`, ending where a `---p` guard begins | `VirtualQuery`: areas and control block committed exactly `PAGE_READWRITE`, guard reserved and uncommitted *in the same reservation* | `vm_zone.c` |
 | `getrandom` (zone keys) | `BCryptGenRandom` with the system-preferred RNG | `vm_zone.c` |
 | `pthread_mutex_t`, `pthread_once`, `__thread` | `SRWLOCK` (exclusive), `InitOnceExecuteOnce`, `__declspec(thread)` | `vrt_plat.h` |
 | upper-case aliases with `__attribute__((alias))` | the same with clang-cl (COFF supports it); `/alternatename` with cl.exe | `vrt_int.h` |
@@ -354,10 +413,17 @@ few places:
 DEP is always on for 64-bit Windows processes, and `PAGE_READWRITE` never
 includes execute permission, so zone memory is NX there too.
 
-Not yet on Windows: ASTs and event flags, `$ENQ/$DEQ` and `$CMKRNL/$CMEXEC`.
-The lock manager is planned on the Windows Failover Cluster service – the
-NT counterpart of the VMS distributed lock manager – once the WOPI server
-needs it.
+The farm (connection manager, circuits, lock manager) runs on Windows too:
+Winsock (`ws2_32`) and BCrypt instead of POSIX sockets and `getrandom`,
+`CONDITION_VARIABLE` and SRW locks instead of pthreads (`src/vrt_sys.h`). A
+user-mode lock manager, as everything of vmsrt on Windows: Windows has two
+rings, no executive mode, and a lock manager in a driver would buy nothing
+the farm needs.
+
+Not yet on Windows: ASTs and event flags, `$ENQ/$DEQ` and `$CMKRNL/$CMEXEC`
+(`ast.c`, `enq.c`, `cmode.c`). The farm is used there through its own
+routines (`VRT$FARM_*`) and its libdlm-like interface (`vrt_dlm.h`);
+`VRT$FARM_WATCH` calls its routine on the farm's dispatch thread.
 
 Build (supported compiler: clang-cl, e.g. Visual Studio with the
 "C++ Clang tools for Windows" component):
@@ -369,12 +435,14 @@ ctest --test-dir build -C Release --output-on-failure
 ```
 
 This produces `vmsrt_core.lib` (link with `bcrypt.lib`, which CMake adds)
-and runs `vrt_core_test` and `check-syms`.
+and `vmsrt_farm.lib` (with `ws2_32.lib`), and runs `vrt_core_test` and
+`check-syms`.
 
 ## Build and test
 
 ```
-make            # libvmsrt.a, libvmsrt.so and libvmsrt_core.a (needs libdlm-dev / dlm-devel)
+make            # libvmsrt.a, libvmsrt.so, libvmsrt_core.a (needs libdlm-dev / dlm-devel)
+                # and libvmsrt_farm.a ($ENQ on the farm's lock manager, no libdlm)
 make core       # only libvmsrt_core.a: zones, descriptors, STR$ – without libdlm
 make test       # all tests below
 make check-syms # no C library memory/string functions in any object
@@ -384,8 +452,10 @@ make check-syms # no C library memory/string functions in any object
 
 | Test | What it checks |
 |---|---|
-| `test/vrt_test` (plain and ASan/UBSan) | the whole Linux library against a DLM mock: 158 checks |
-| `test/vrt_core_test` | the portable core test, the same file CTest runs on Windows: MOVC (88 209 overlap cases against a reference), moves beyond 65535 bytes, zones, STR$, six threads |
+| `test/vrt_test` (plain and ASan/UBSan) | the whole Linux library against a DLM mock: 160 checks |
+| `test/vrt_test_farm` (ASan/UBSan) | the same 160 checks with the farm's lock manager in place of the mock |
+| `test/farm_test` (ASan/UBSan) | the farm with several nodes in one process (about a minute) |
+| `test/vrt_core_test` | the portable core test, the same file CTest runs on Windows: MOVC (88 209 overlap cases against a reference), moves beyond 65535 bytes, zones, STR$, six threads, and the guard pages (a write and a read past a zone's area, a write past `LIB$GET_VM_PAGE` pages, each in a child process that must end by the fault) |
 | `test/vrt_core_test_winsim` | the same test with the **Windows code paths**, compiled with `-D_WIN32` against `test/winsim/`, a strict emulation of the Win32 calls the core uses |
 | `check-syms` | `nm -u` of every object: no `mem*`, `str*`, `malloc`/`free` |
 

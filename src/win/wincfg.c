@@ -98,6 +98,9 @@ const DESCRIPTOR_W(rv_broadcast, L"EnableBroadcast");
 /* announce the OneNote app in discovery (discovery.c, onenote_app); 0 unless
  * the installer is told otherwise (install --onenote=1, setup.c) */
 const DESCRIPTOR_W(rv_onenote, L"EnableOneNote");
+/* the OneNote view's edit action edits text (app.c, h_onenote_save); 0 unless
+ * the installer is told otherwise (install --onenote-editing=1, setup.c) */
+const DESCRIPTOR_W(rv_onenote_edit, L"EnableOneNoteEditing");
 const DESCRIPTOR_W(rv_reading, L"ReadingViewDocuments");
 const DESCRIPTOR_W(rv_lo_book_dir, L"WorkbookLibreOfficeProgramDir");
 
@@ -121,7 +124,7 @@ const DESCRIPTOR_W(rv_lo_book_dir, L"WorkbookLibreOfficeProgramDir");
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -163,7 +166,7 @@ int reg_get_str(HKEY k, const struct dsc$descriptor *name, struct dsc$descriptor
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -194,7 +197,7 @@ static void reg_dw(HKEY k, const struct dsc$descriptor *name, unsigned *out)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -225,7 +228,7 @@ static void reg_flag(HKEY k, const struct dsc$descriptor *name, int *out)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -258,7 +261,7 @@ void strip_slash(struct dsc$descriptor *d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -301,6 +304,7 @@ int win_load_config(config *c, struct dsc$descriptor *err)
     reg_dw(k, &rv_edit_timeout, &c->edit_timeout_s);
     reg_flag(k, &rv_broadcast, &c->broadcast);
     reg_flag(k, &rv_onenote, &c->onenote);
+    reg_flag(k, &rv_onenote_edit, &c->onenote_edit);
     reg_dw(k, &rv_reading, &c->reading_docs);
     reg_get_str(k, &rv_lo_dir, &c->lo_program_dir);
     reg_get_str(k, &rv_lo_book_dir, &c->lo_book_dir);

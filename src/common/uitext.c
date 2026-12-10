@@ -83,7 +83,7 @@ static unsigned short g_order[UI_COUNT];
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -124,7 +124,7 @@ static int ui_clean(const struct dsc$descriptor *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -186,7 +186,7 @@ static int ui_parse(int lang, const struct dsc64$descriptor *data, unsigned int 
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -266,7 +266,7 @@ int ui_init(unsigned int zone, struct dsc$descriptor *report)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -302,7 +302,7 @@ void ui_done(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -328,7 +328,7 @@ int ui_loaded(int lang)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -354,7 +354,7 @@ const struct dsc$descriptor *ui_tag(int lang)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -379,7 +379,7 @@ int ui_rtl(int lang)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -406,7 +406,7 @@ void ui_choice_init(ui_choice *c)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -433,7 +433,7 @@ int ui_choice_lang(const ui_choice *c)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -472,7 +472,7 @@ static int ui_find_tag(const struct dsc$descriptor *tag)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -567,7 +567,7 @@ static int ui_alias(const struct dsc$descriptor *range)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -625,7 +625,7 @@ int ui_match(const struct dsc$descriptor *range)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -672,7 +672,7 @@ static int ui_weight(const struct dsc$descriptor *v)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -755,7 +755,7 @@ void ui_pick(ui_choice *c, const struct dsc$descriptor *accept)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -788,7 +788,7 @@ const struct dsc$descriptor *ui_text(int lang, unsigned id)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -827,7 +827,7 @@ int ui_id(const struct dsc$descriptor *key)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -865,7 +865,7 @@ static int ui_arg(const struct dsc$descriptor *t, unsigned short off)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -924,7 +924,7 @@ int ui_put(buf *b, int lang, unsigned id, const struct dsc$descriptor *a1, const
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -984,7 +984,7 @@ unsigned int ui_fmt(struct dsc$descriptor *out, int lang, unsigned id, const str
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -1064,7 +1064,7 @@ int ui_expand(buf *b, int lang, const struct dsc64$descriptor *tmpl)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026

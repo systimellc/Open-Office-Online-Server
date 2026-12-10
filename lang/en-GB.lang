@@ -39,6 +39,7 @@ bar.noedit.web = the document library does not allow editing it in the browser
 bar.noedit.locks = the document library does not offer locks for it
 bar.noedit.update = the document library does not accept saving it
 bar.noedit.onenote = this server shows notebooks but does not edit them yet
+bar.one_editing = Test version: the text of paragraphs and titles can be changed, and is saved when you leave it
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = This address is opened by a WOPI host with a form POST that carries the access token.
@@ -123,6 +124,11 @@ one.untitled = Untitled page
 one.ink = This page has ink, which is not shown here.
 one.empty = This section has no pages.
 one.more = Pages not shown: {1} (a section shows at most 2000).
+one.add_section = Section
+one.add_page = Page
+one.search = Search this page
+one.inactive = Not available: this view is read-only.
+one.inactive_edit = Not available yet: only the text of paragraphs and titles can be changed.
 doc.prepare = The document could not be prepared.
 doc.notpdf = The file is not a PDF document.
 doc.magic = The file content does not match its type.
@@ -192,6 +198,13 @@ js.show_expired = This view has expired. Reload the page in your document librar
 js.following = Following the presenter
 js.presentation = Presentation
 js.slide_n = Slide {1}
+js.one.saving = Saving…
+js.one.saved = Saved
+js.one.conflict = Not saved: the section was changed elsewhere meanwhile. Open it again.
+js.one.refused = Not saved: this paragraph cannot take this change yet.
+js.one.locked = Not saved: someone else has the section locked.
+js.one.denied = Not saved: you may not change this section.
+js.one.failed = Not saved: the server could not save the change.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Commands

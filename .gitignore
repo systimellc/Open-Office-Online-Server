@@ -26,6 +26,8 @@ vmsrt/test/vrt_core_test
 vmsrt/test/vrt_core_test_winsim
 vmsrt/test/ots_sdesc64_test_O0
 vmsrt/test/ots_sdesc64_test_O2
+vmsrt/test/farm_test
+vmsrt/test/vrt_test_farm
 # what libFuzzer leaves in the folder it runs in when an input fails
 # (make fuzz keeps its own in test/build/fuzz/)
 test/crash-*

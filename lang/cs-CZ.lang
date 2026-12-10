@@ -39,6 +39,7 @@ bar.noedit.web = knihovna dokumentů nedovoluje jeho úpravy v prohlížeči
 bar.noedit.locks = knihovna dokumentů pro něj nenabízí zámky
 bar.noedit.update = knihovna dokumentů nepřijímá jeho uložení
 bar.noedit.onenote = tento server poznámkové bloky zobrazuje, ale zatím je neupravuje
+bar.one_editing = Zkušební verze: text odstavců a nadpisů lze měnit a uloží se, když je opustíte
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Tuto adresu otevírá hostitel WOPI odesláním formuláře metodou POST, který obsahuje přístupový token.
@@ -123,6 +124,11 @@ one.untitled = Stránka bez názvu
 one.ink = Tato stránka obsahuje rukopis, který se tady nezobrazuje.
 one.empty = Tento oddíl nemá žádné stránky.
 one.more = Nezobrazené stránky: {1} (oddíl zobrazí nejvýše 2000).
+one.add_section = Oddíl
+one.add_page = Stránka
+one.search = Hledat na této stránce
+one.inactive = Není k dispozici: toto zobrazení je jen pro čtení.
+one.inactive_edit = Zatím není k dispozici: lze měnit jen text odstavců a nadpisů.
 doc.prepare = Dokument se nepodařilo připravit.
 doc.notpdf = Soubor není dokument PDF.
 doc.magic = Obsah souboru neodpovídá jeho typu.
@@ -192,6 +198,13 @@ js.show_expired = Platnost tohoto zobrazení vypršela. Znovu načtěte stránku
 js.following = Sleduje se prezentující
 js.presentation = Prezentace
 js.slide_n = Snímek {1}
+js.one.saving = Ukládání…
+js.one.saved = Uloženo
+js.one.conflict = Neuloženo: oddíl byl mezitím změněn jinde. Otevřete ho znovu.
+js.one.refused = Neuloženo: tento odstavec zatím tuto změnu nepřijme.
+js.one.locked = Neuloženo: oddíl zamkl někdo jiný.
+js.one.denied = Neuloženo: tento oddíl nesmíte měnit.
+js.one.failed = Neuloženo: server nemohl změnu uložit.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Příkazy

@@ -111,6 +111,7 @@
          (EnableOneNote). 1 or 0; empty keeps what is set, which after a
          first install is off (setup.c, dflt_dw). -->
     <Property Id="ONENOTE" Secure="yes" />
+    <Property Id="ONENOTEEDIT" Secure="yes" />
     <Property Id="VIEWERHTTP" Secure="yes" />
     <Property Id="LOWIL" Secure="yes" />
     <Property Id="MITIGATIONS" Secure="yes" />
@@ -148,6 +149,24 @@
             </Component>
           </Directory>
         </Directory>
+        <!-- The PowerShell module of the farm (installer\powershell\WopiFarm:
+             New-WopiFarm, Join-WopiFarm, Remove-WopiFarmMachine,
+             Get-WopiFarm), where Windows PowerShell 5.1 finds a module by
+             its name. PsModuleDir is the copy the WiX project signed
+             (target WopiPowerShellModule), not the sources: a signature
+             covers the file as it is packed. -->
+        <Directory Id="WindowsPowerShellDir" Name="WindowsPowerShell">
+          <Directory Id="PsModulesDir" Name="Modules">
+            <Directory Id="WopiFarmModuleDir" Name="WopiFarm">
+              <Component Id="c_psm1" Guid="*" Win64="yes">
+                <File Id="fil_psm1" Name="WopiFarm.psm1" KeyPath="yes" Source="$(var.PsModuleDir)\WopiFarm.psm1" />
+              </Component>
+              <Component Id="c_psd1" Guid="*" Win64="yes">
+                <File Id="fil_psd1" Name="WopiFarm.psd1" KeyPath="yes" Source="$(var.PsModuleDir)\WopiFarm.psd1" />
+              </Component>
+            </Directory>
+          </Directory>
+        </Directory>
       </Directory>
     </Directory>
 
@@ -156,6 +175,8 @@
       <ComponentRef Id="c_lokworker" />
       <ComponentRef Id="c_license" />
       <ComponentRef Id="c_icon" />
+      <ComponentRef Id="c_psm1" />
+      <ComponentRef Id="c_psd1" />
       <ComponentGroupRef Id="cg_languages" />
     </Feature>
 
@@ -187,7 +208,7 @@
          with the options setup.c knows, with the wizard's fields and with
          the fields of the settings pages (Options.wxs). -->
     <CustomAction Id="SetRunInstall" Property="RunInstall" Execute="immediate"
-      Value="&quot;[#fil_wopisvc]&quot; install --external-url=[EXTERNALURL] --internal-url=[INTERNALURL] --allowed-hosts=[ALLOWEDHOSTS] --viewer-hosts=[ONLINEVIEWERHOSTS] --viewer-http=[VIEWERHTTP] --port=[PORT] --cert=[CERTHASH] --cert-host=[CERTHOST] --editing=[EDITING] --broadcast=[BROADCAST] --onenote=[ONENOTE] --reading-view-documents=[READING] --libreoffice-dir=[LODIR] --workbook-libreoffice-dir=[WORKBOOKLODIR] --fonts=[FONTSDIR] --font-aliases=[FONTALIASES] --max-file-mb=[MAXFILEMB] --max-sessions=[MAXSESSIONS] --edit-worker-memory-mb=[EDITMEM] --edit-timeout-sec=[EDITTIMEOUT] --cluster-dir=[CLUSTERDIR] --start-page-urls=[STARTURLS] --sandbox-low-integrity=[LOWIL] --sandbox-mitigations=[MITIGATIONS] --sandbox-restricted-sids=[SIDS] --log-dir=[LOGDIR] --log-retention-days=[LOGRETENTIONDAYS]" />
+      Value="&quot;[#fil_wopisvc]&quot; install --external-url=[EXTERNALURL] --internal-url=[INTERNALURL] --allowed-hosts=[ALLOWEDHOSTS] --viewer-hosts=[ONLINEVIEWERHOSTS] --viewer-http=[VIEWERHTTP] --port=[PORT] --cert=[CERTHASH] --cert-host=[CERTHOST] --editing=[EDITING] --broadcast=[BROADCAST] --onenote=[ONENOTE] --onenote-editing=[ONENOTEEDIT] --reading-view-documents=[READING] --libreoffice-dir=[LODIR] --workbook-libreoffice-dir=[WORKBOOKLODIR] --fonts=[FONTSDIR] --font-aliases=[FONTALIASES] --max-file-mb=[MAXFILEMB] --max-sessions=[MAXSESSIONS] --edit-worker-memory-mb=[EDITMEM] --edit-timeout-sec=[EDITTIMEOUT] --cluster-dir=[CLUSTERDIR] --start-page-urls=[STARTURLS] --sandbox-low-integrity=[LOWIL] --sandbox-mitigations=[MITIGATIONS] --sandbox-restricted-sids=[SIDS] --log-dir=[LOGDIR] --log-retention-days=[LOGRETENTIONDAYS]" />
     <CustomAction Id="RunInstall" BinaryKey="WixCA" DllEntry="CAQuietExec64"
                   Execute="deferred" Impersonate="no" Return="check" />
 

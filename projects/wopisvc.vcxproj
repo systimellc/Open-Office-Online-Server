@@ -50,6 +50,7 @@
     <ClCompile Include="..\src\win\setup.c" />
     <ClCompile Include="..\src\win\uncread.c" />
     <ClCompile Include="..\src\win\wincfg.c" />
+    <ClCompile Include="..\src\win\winfarm.c" />
     <ClCompile Include="..\src\win\winplat.c" />
   </ItemGroup>
   <ItemGroup>

@@ -39,6 +39,7 @@ bar.noedit.web = die Dokumentbibliothek erlaubt nicht, sie im Browser zu bearbei
 bar.noedit.locks = die Dokumentbibliothek bietet keine Sperren dafür an
 bar.noedit.update = die Dokumentbibliothek nimmt das Speichern nicht an
 bar.noedit.onenote = dieser Server zeigt Notizbücher an, bearbeitet sie aber noch nicht
+bar.one_editing = Testversion: Der Text von Absätzen und Titeln kann geändert werden und wird gespeichert, wenn Sie ihn verlassen
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Diese Adresse wird von einem WOPI-Host mit einem Formular-POST geöffnet, der das Zugriffstoken enthält.
@@ -123,6 +124,11 @@ one.untitled = Unbenannte Seite
 one.ink = Diese Seite enthält Freihand, die hier nicht angezeigt wird.
 one.empty = Dieser Abschnitt hat keine Seiten.
 one.more = Nicht angezeigte Seiten: {1} (ein Abschnitt zeigt höchstens 2000).
+one.add_section = Abschnitt
+one.add_page = Seite
+one.search = Auf dieser Seite suchen
+one.inactive = Nicht verfügbar: diese Ansicht ist schreibgeschützt.
+one.inactive_edit = Noch nicht verfügbar: Nur der Text von Absätzen und Titeln kann geändert werden.
 doc.prepare = Das Dokument konnte nicht vorbereitet werden.
 doc.notpdf = Die Datei ist kein PDF-Dokument.
 doc.magic = Der Inhalt der Datei passt nicht zu ihrem Typ.
@@ -192,6 +198,13 @@ js.show_expired = Diese Ansicht ist abgelaufen. Laden Sie die Seite in Ihrer Dok
 js.following = Dem Referenten folgen
 js.presentation = Präsentation
 js.slide_n = Folie {1}
+js.one.saving = Wird gespeichert…
+js.one.saved = Gespeichert
+js.one.conflict = Nicht gespeichert: Der Abschnitt wurde inzwischen an anderer Stelle geändert. Öffnen Sie ihn erneut.
+js.one.refused = Nicht gespeichert: Dieser Absatz kann diese Änderung noch nicht aufnehmen.
+js.one.locked = Nicht gespeichert: Jemand anderes hat den Abschnitt gesperrt.
+js.one.denied = Nicht gespeichert: Sie dürfen diesen Abschnitt nicht ändern.
+js.one.failed = Nicht gespeichert: Der Server konnte die Änderung nicht speichern.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Befehle

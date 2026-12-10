@@ -137,7 +137,7 @@ static struct dsc$descriptor g_diag;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -178,7 +178,7 @@ static void diag(const struct dsc$descriptor *what, const struct dsc64$descripto
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -219,7 +219,7 @@ static int with_nul(struct dsc$descriptor *z, const struct dsc$descriptor *s);
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -278,7 +278,7 @@ static void file_put_at(const struct dsc$descriptor *path, const struct dsc$desc
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -323,7 +323,7 @@ static SRWLOCK g_prog_lock = SRWLOCK_INIT;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -343,7 +343,7 @@ static void prog_lock(void) { AcquireSRWLockExclusive(&g_prog_lock); }
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -363,7 +363,7 @@ static void prog_unlock(void) { ReleaseSRWLockExclusive(&g_prog_lock); }
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -385,7 +385,7 @@ static uint64_t mono_ms(void) { return GetTickCount64(); }
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -405,7 +405,7 @@ static void prog_lock(void) {}
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -425,7 +425,7 @@ static void prog_unlock(void) {}
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -466,7 +466,7 @@ static struct dsc$descriptor g_seen;              /* what the watch thread saw *
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -515,7 +515,7 @@ static void prog_write(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -562,7 +562,7 @@ static void step(const struct dsc$descriptor *now, const struct dsc$descriptor *
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -581,14 +581,17 @@ static void diag_write(void)
 /*
 * Function: fatal_to_note
 *
-* Description: The report of an invalid descriptor (dsc.h, dsc_fatal), line by
-*              line, into the reason the service reads when the worker has
-*              ended (the .err note: "the worker says: ..."). Each line
-*              replaces what g_diag held so far with the report up to it, and
-*              the note is written at once - the process stops after the last
-*              line, with no exit path that would write it. The lock is not
-*              taken: the fault may have been found by the watch thread while
-*              it holds it.
+* Description: The report of an invalid descriptor or of a segmentation fault
+*              (dsc.h, dsc_fatal, dsc_fault_init), line by line, into the
+*              reason the service reads when the worker has ended (the .err
+*              note: "the worker says: ..."). Each line replaces what g_diag
+*              held so far with the report up to it, and the note is written at
+*              once - the process stops after the last line, with no exit path
+*              that would write it. The first line is followed by the step the
+*              worker was in (-DSC-I-STEP), which the report replaces in the
+*              note: a fault inside LibreOffice says little without it. The
+*              lock is not taken: the fault may have been found by the watch
+*              thread while it holds it.
 *
 * Parameters:
 *
@@ -601,8 +604,9 @@ static void diag_write(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-08  Bruli       Claude       Segmentation faults too; the step named after the first line
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -610,10 +614,16 @@ static void diag_write(void)
 static void fatal_to_note(const struct dsc$descriptor *line)
 {
     static const $DESCRIPTOR(k_join, "; ");
+    static const $DESCRIPTOR(k_step, "; -DSC-I-STEP, ");
     static int lines;
-    if (lines++ == 0) str$free1_dx(&g_diag);
-    else str$append(&g_diag, &k_join);
-    str$append(&g_diag, line);
+    if (lines++ == 0) {
+        str$free1_dx(&g_diag);
+        str$append(&g_diag, line);
+        if (g_step_now) str$concat(&g_diag, &g_diag, &k_step, g_step_now, DSC_END);
+    } else {
+        str$append(&g_diag, &k_join);
+        str$append(&g_diag, line);
+    }
     file_put(&g_diag);
 }
 
@@ -639,7 +649,7 @@ static void fatal_to_note(const struct dsc$descriptor *line)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -674,7 +684,7 @@ static void quit(int code)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -734,7 +744,7 @@ static int file_url(struct dsc$descriptor *out, const struct dsc$descriptor *pat
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -766,7 +776,7 @@ static int with_nul(struct dsc$descriptor *z, const struct dsc$descriptor *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -818,7 +828,7 @@ static DWORD g_load_dirs_err;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -882,7 +892,7 @@ static void *load_lo(const struct dsc$descriptor *lodir)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -910,7 +920,7 @@ static void *sym(void *lib, const struct dsc$descriptor *name)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -982,7 +992,7 @@ static void diag_code(DWORD e)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1050,7 +1060,7 @@ static void diag_load(const struct dsc$descriptor *what)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1092,7 +1102,7 @@ static void *load_lo(const struct dsc$descriptor *lodir)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1121,7 +1131,7 @@ static void *sym(void *lib, const struct dsc$descriptor *name)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1258,7 +1268,7 @@ typedef int (*loop_fn)(void *arg);
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1312,7 +1322,7 @@ static void loop_attach(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1336,7 +1346,7 @@ static void loop_attach(void) {}
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1451,7 +1461,7 @@ static void sheets_fill(lo_call *c);
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1615,7 +1625,7 @@ static int lo_do(void *p)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1646,7 +1656,7 @@ static void lo_init(lo_call *c, lo_op op, lok_office *office, lok_doc *doc)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1722,7 +1732,7 @@ static int g_fonts_state;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1819,7 +1829,7 @@ static struct dsc$descriptor g_alias_path;      /* <profile>.alias: see fonts_as
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1862,7 +1872,7 @@ static int file_there(const struct dsc$descriptor *path)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1933,7 +1943,7 @@ static void fontlist_names(const struct dsc64$descriptor *answer, struct dsc$des
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2029,7 +2039,7 @@ static size_t file_get(const struct dsc$descriptor *path, struct dsc$descriptor 
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2058,7 +2068,7 @@ static char font_lower(char ch)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2098,7 +2108,7 @@ static int font_same(const struct dsc$descriptor *x, const struct dsc$descriptor
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2140,7 +2150,7 @@ static int font_listed(const struct dsc$descriptor *list, const struct dsc$descr
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2189,7 +2199,7 @@ static char g_alias_text[ALIAS_NOTE_MAX];
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2332,7 +2342,7 @@ static char g_gdi_names[FONTLIST_MAX];
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2395,7 +2405,7 @@ typedef int (WINAPI *g_enumfonts_fn)(HDC, LPLOGFONTW, FONTENUMPROCW, LPARAM, DWO
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2463,7 +2473,7 @@ static void gdilist_write(const struct dsc$descriptor *profile)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2536,7 +2546,7 @@ typedef int (WINAPI *g_addfont_fn)(LPCWSTR, DWORD, PVOID);
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2606,7 +2616,7 @@ static void fonts_take(const struct dsc$descriptor *profile)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2637,7 +2647,7 @@ static void fonts_take(const struct dsc$descriptor *profile)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2681,7 +2691,7 @@ static void diag_lo(lok_office *office, const struct dsc$descriptor *what)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2726,6 +2736,9 @@ static int run(const struct dsc$descriptor *lodir, const struct dsc$descriptor *
     fonts_take(profile);
     office = hook(dsc_z(&zdir), dsc_z(&zprof));
     if (!office) { diag(&d_init, NULL); return WX_INIT; }
+    /* LibreOffice has set its own crash handling while it started: the
+     * report of a segmentation fault is set again, so that it is ours */
+    dsc_fault_init();
     /* LibreOffice runs, and its main loop with it: from here on the calls
      * are made there (see "where the calls into LibreOffice are made") */
     loop_attach();
@@ -2825,7 +2838,7 @@ static int g_nviews;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2854,7 +2867,7 @@ static int view_known(uint32_t v)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2941,7 +2954,7 @@ static int g_cb_marked;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3033,7 +3046,7 @@ static pthread_mutex_t g_rect_lock = PTHREAD_MUTEX_INITIALIZER;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3065,7 +3078,7 @@ static uint64_t fine_ms(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3101,7 +3114,7 @@ static void sleep_ms(unsigned ms)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3123,7 +3136,7 @@ static uint64_t fine_ms(void) { return mono_ms(); }
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3157,7 +3170,7 @@ static void sleep_ms(unsigned ms)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3200,7 +3213,7 @@ static int uno_failed(const struct dsc64$descriptor *result)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3241,7 +3254,7 @@ static int info_hidden(const struct dsc64$descriptor *info)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3298,7 +3311,7 @@ static void sheets_fill(lo_call *c)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3368,7 +3381,7 @@ static int g_test_nosheet;                  /* see WF_ARG (the test build) */
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3412,7 +3425,7 @@ static int sheets_grew(lok_office *office, lok_doc *doc, uint32_t view, unsigned
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3480,7 +3493,7 @@ static int sheet_new_name(unsigned had, struct dsc$descriptor *out)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3562,7 +3575,7 @@ static long g_prect_w = -1, g_prect_h = -1; /* the size they belong to    */
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3623,7 +3636,7 @@ static void pages_take(lok_office *office, lok_doc *doc, long dw, long dh)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3682,7 +3695,7 @@ static void outside_clear(const int32_t (*rect)[4], unsigned n, struct dsc64$des
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3716,7 +3729,7 @@ static int cb_int(const struct dsc64$descriptor *pay, size_t *at)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3750,7 +3763,7 @@ static view_state *view_slot(uint32_t id)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -3813,7 +3826,7 @@ static void view_open(void *slot, int id)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -4032,7 +4045,7 @@ static void edit_cb(int type, const char *payload, void *data)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -4089,7 +4102,7 @@ static void settle(unsigned wait_ms)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4165,7 +4178,7 @@ static void style_names(const struct dsc64$descriptor *answer, struct dsc$descri
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4201,7 +4214,7 @@ static size_t hdr_skip(const struct dsc64$descriptor *text, size_t i)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4357,7 +4370,7 @@ static int header_list(buf *b, const struct dsc64$descriptor *text, const struct
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4396,7 +4409,7 @@ static int read_dx(struct dsc64$descriptor *into)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4433,7 +4446,7 @@ static int write_dx(const struct dsc64$descriptor *data)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4468,7 +4481,7 @@ static int read_dx(struct dsc64$descriptor *into)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4509,7 +4522,7 @@ static int write_dx(const struct dsc64$descriptor *data)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -4549,7 +4562,7 @@ static int frame_read_bulk(unsigned int zone, unsigned char *type, struct dsc64$
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -4582,7 +4595,7 @@ static int frame_write(const buf *payload)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -4639,7 +4652,7 @@ static const $DESCRIPTOR(e_unknown_view, "unknown view");
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4691,7 +4704,7 @@ static int reply_err(unsigned int zone, const struct dsc$descriptor *msg)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4738,7 +4751,7 @@ enum { SAVE_DONE = 0, SAVE_REFUSED = 1, SAVE_SILENT = 2, SAVE_UNASKED = 3 };
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -4773,7 +4786,7 @@ static int save_view(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4843,7 +4856,7 @@ static int uno_save(lok_doc *doc, const struct dsc$descriptor *args)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4899,7 +4912,7 @@ static int direct_save(lok_office *office, lok_doc *doc, const struct dsc$descri
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -5794,7 +5807,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -5834,6 +5847,9 @@ static int run_edit(const struct dsc$descriptor *lodir, const struct dsc$descrip
     fonts_take(profile);
     office = hook(dsc_z(&zdir), dsc_z(&zprof));
     if (!office) { diag(&d_init, NULL); return WX_INIT; }
+    /* LibreOffice has set its own crash handling while it started: the
+     * report of a segmentation fault is set again, so that it is ours */
+    dsc_fault_init();
     loop_attach();
     if (!LOK_HAS(office, lok_office_class, documentLoadWithOptions)) { diag_lo(office, &d_old); return WX_OLD_LO; }
     step(&s_doc, &s_doc_done, 1);
@@ -5958,7 +5974,7 @@ static struct dsc$descriptor g_watch_first; /* the two stacks of the first look 
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -5993,7 +6009,7 @@ typedef struct watch_pc {
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -6048,7 +6064,7 @@ static int in_image(DWORD64 at)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -6111,7 +6127,7 @@ static unsigned stack_of(HANDLE th, watch_pc *at, unsigned max)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -6155,7 +6171,7 @@ static void mod_of(pe_mod *m, DWORD64 pc)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -6224,7 +6240,7 @@ static void stack_text(struct dsc$descriptor *out, const watch_pc *at, unsigned 
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -6280,7 +6296,7 @@ static unsigned other_threads(DWORD *tid, unsigned max, int *listed)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -6414,7 +6430,7 @@ typedef struct win_list {
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -6450,7 +6466,7 @@ static BOOL CALLBACK win_top(HWND h, LPARAM p)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -6481,7 +6497,7 @@ static BOOL CALLBACK win_child(HWND h, LPARAM p)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -6524,7 +6540,7 @@ static void add_w(struct dsc$descriptor *out, const wchar_t *w, int n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -6624,7 +6640,7 @@ static void watch_windows(struct dsc$descriptor *out)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -6691,7 +6707,7 @@ static void watch_look(unsigned step_no, uint64_t secs)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -6740,7 +6756,7 @@ static DWORD WINAPI watch_main(LPVOID arg)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -6777,7 +6793,7 @@ static void watch_start(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -6814,7 +6830,7 @@ static void watch_start(void) {}
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *
 * Copyright: (C) Bruli, 2026
@@ -6881,7 +6897,7 @@ static int file_get64(const struct dsc$descriptor *path, buf *into)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *
 * Copyright: (C) Bruli, 2026
@@ -6947,7 +6963,7 @@ static int file_put64(const struct dsc$descriptor *path, const struct dsc64$desc
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-06  Bruli       Claude       Ink strokes counted
 *
@@ -7058,7 +7074,7 @@ static void one_note(const one_doc_info *info)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups and their order)
 *
 * Copyright: (C) Bruli, 2026
@@ -7156,7 +7172,7 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       Exit codes of its own (WX_ONE_*)
 *   2026-12-06  Bruli       Claude       Notes what the reading met (one_note)
@@ -7209,6 +7225,433 @@ done:
     return rc;
 }
 
+/* ---- a OneNote section saved (run_onesave) --------------------------------
+ *
+ * The service hands over the section as the host has it now (GetFile, just
+ * before), and beside the profile a file of edits ("<profile>.edits", in the
+ * job directory, the worker's own): its first line "onesave 1", its second
+ * the random bytes of the save in hexadecimal - the writer needs fresh GUIDs,
+ * and the worker has no source of randomness of its own, so the service draws
+ * them (plat_random) - and then four lines an edit:
+ *
+ *   the page, 1 for the section's first (the number the view gave it)
+ *   the run's identity, as the view wrote it (onehtml.c, key_attr):
+ *     32 hexadecimal digits of the GUID, a point, the number
+ *   the run's text as the editor saw it, the view's form of it: up to a NUL,
+ *     trailing blanks, tabs and line breaks left out (onehtml.c, shown_len)
+ *   the text it is to have
+ *
+ * A text has no line feed: a run is one paragraph ([MS-ONE] 2.2.23), and the
+ * service refuses a line feed or a carriage return before it writes the file.
+ * The worker writes the saved section to out and a word into
+ * "<profile>.result": "saved"; "conflict" - a run is not on its page, or its
+ * text is not what the editor saw: somebody changed the section meanwhile,
+ * and saving would undo their change; or "refused" - the model cannot save
+ * that text there (one_node_set_text: a character Windows-1252 lacks in a
+ * run of one-byte text, a text that ends before the run's formatting does).
+ * Anything else ends with an exit code and a reason in the note, as a view
+ * does. */
+#define ONESAVE_EDITS_MAX (64u * 1024u * 1024u)   /* the edits file, at most    */
+#define ONESAVE_RND_MAX   4096u                   /* random bytes, at most      */
+
+static uint8_t  g_rnd_bytes[ONESAVE_RND_MAX];     /* the service's random bytes */
+static size_t   g_rnd_n, g_rnd_at;
+
+/*
+* Function: onesave_rnd
+*
+* Description: The writer's random source in the worker (one_rand_fn): the next
+*              bytes the service handed over, as many as out holds. 0 when they
+*              are used up - the save then fails, which a save of fewer edits
+*              than the service sends bytes for never does (a GUID takes 16,
+*              and the service sends 4096).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*               Changes g_rnd_at.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int onesave_rnd(struct dsc$descriptor *out)
+{
+    DSC_IN(out);
+    struct dsc$descriptor piece;
+    size_t n = out->dsc$w_length;
+    if (g_rnd_n - g_rnd_at < n) return 0;
+    if (!$VMS_STATUS_SUCCESS(dsc_view(&piece, g_rnd_bytes + g_rnd_at, n)) || !dsc_put(out, 0, &piece)) return 0;
+    g_rnd_at += n;
+    return 1;
+}
+
+/*
+* Function: onesave_line
+*
+* Description: The next line of the edits file d from *at on, without its line
+*              feed, as a 32-bit view in line (a line longer than a 32-bit
+*              string - 65535 bytes - is refused: no paragraph a person edits
+*              in a browser is that long); *at moves past the line feed. 1, or
+*              0 at the end of the file or for a line too long or without its
+*              feed.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       d          dsc64$descriptor *  const           IN
+*       at         uint64_t *          -               IN/OUT
+*       line       dsc$descriptor *    -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if d is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int onesave_line(const struct dsc64$descriptor *d, uint64_t *at, struct dsc$descriptor *line)
+{
+    DSC64_IN(d);
+    static const $DESCRIPTOR(k_nl, "\n");
+    uint64_t nl = dsc64_find(d, *at, &k_nl);
+    if (nl == DSC64_NONE || nl - *at > 65535u) return 0;
+    if (!$VMS_STATUS_SUCCESS(dsc64_text(line, d, *at, nl - *at))) return 0;
+    *at = nl + 1;
+    return 1;
+}
+
+/*
+* Function: onesave_key
+*
+* Description: Reads a run's identity as the view writes it (32 hexadecimal
+*              digits, a point, a decimal number) from s into guid and *num. 1,
+*              or 0 for anything else.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       s          dsc$descriptor *  const           IN
+*       guid       uint8_t[16]       -               IN/OUT
+*       num        uint32_t *        -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int onesave_key(const struct dsc$descriptor *s, uint8_t guid[16], uint32_t *num)
+{
+    DSC_IN(s);
+    struct dsc$descriptor digits;
+    uint64_t v;
+    unsigned i;
+    if (s->dsc$w_length < 34u || s->dsc$a_pointer[32] != '.') return 0;
+    for (i = 0; i < 32u; i++) {
+        char c = s->dsc$a_pointer[i];
+        unsigned h = c >= '0' && c <= '9' ? (unsigned) (c - '0') : c >= 'a' && c <= 'f' ? (unsigned) (c - 'a' + 10) : 16u;
+        if (h == 16u) return 0;
+        if (i & 1u) guid[i / 2u] = (uint8_t) (guid[i / 2u] | h);
+        else guid[i / 2u] = (uint8_t) (h << 4);
+    }
+    dsc_part(&digits, s, 33, s->dsc$w_length - 33u);
+    if (!dsc_to_u64(&digits, &v) || v > 0xFFFFFFFFu) return 0;
+    *num = (uint32_t) v;
+    return 1;
+}
+
+/*
+* Function: onesave_find
+*
+* Description: The run of the identity (guid, num) in the subtree n - the first
+*              in the order the view writes a page's runs - or NULL. Bounded in
+*              depth as the view's walk is: the tree comes from a file.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       n          one_node *   -               IN/OUT
+*       guid       uint8_t[16]  const           IN
+*       num        uint32_t     -               IN
+*       depth      int          -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static one_node *onesave_find(one_node *n, const uint8_t guid[16], uint32_t num, int depth)
+{
+    one_node *c, *r;
+    if (!n || depth > 64) return (one_node *) 0;
+    if (n->kind == ONE_RICH_TEXT && n->oid_n == num && mem_eq(n->oid_guid, guid, 16)) return n;
+    for (c = n->first_child; c; c = c->next)
+        if ((r = onesave_find(c, guid, num, depth + 1)) != (one_node *) 0) return r;
+    return (one_node *) 0;
+}
+
+/*
+* Function: onesave_shown
+*
+* Description: 1 if the run's text, in the form the view shows it, is s: the
+*              text up to a NUL, without the blanks, tabs and line breaks at
+*              its end (onehtml.c, shown_len) - what the editor saw and sends
+*              back as the text it changed.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       n          one_node *        const           IN
+*       s          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int onesave_shown(const one_node *n, const struct dsc$descriptor *s)
+{
+    DSC_IN(s);
+    const uint8_t *p = (const uint8_t *) n->text.dsc64$pq_pointer;
+    uint64_t len = p ? n->text.dsc64$q_length : 0, k = 0;
+    struct dsc64$descriptor shown, want;
+    while (k < len && p[k] != 0) k++;
+    while (k > 0 && (p[k - 1] == ' ' || p[k - 1] == '\t' || p[k - 1] == '\r' || p[k - 1] == '\n' ||
+                     p[k - 1] == 0x0B))
+        k--;
+    dsc64_part(&shown, &n->text, 0, k);
+    dsc64_of(&want, s);
+    return dsc64_eq(&shown, &want);
+}
+
+/*
+* Function: onesave_result
+*
+* Description: Writes the word of a save's outcome ("saved", "conflict",
+*              "refused") into "<profile>.result", where the service reads it
+*              (app.c, h_onenote_save). 1, or 0 if it could not be written.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       prof       dsc$descriptor *  const           IN
+*       word       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if prof or word
+*               are not a valid descriptor.
+*               Through file_put64: changes dsc_nul; writes files, pipes or
+*               devices; opens or creates files.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int onesave_result(const struct dsc$descriptor *prof, const struct dsc$descriptor *word)
+{
+    DSC_IN(prof);
+    DSC_IN(word);
+    static const $DESCRIPTOR(k_result, ".result");
+    $DESCRIPTOR_D(path);
+    struct dsc64$descriptor w;
+    int ok;
+    dsc64_of(&w, word);
+    ok = $VMS_STATUS_SUCCESS(str$concat(&path, prof, &k_result, DSC_END)) && file_put64(&path, &w);
+    str$free1_dx(&path);
+    return ok;
+}
+
+/*
+* Function: run_onesave
+*
+* Description: The worker's work for a OneNote section that is saved (in names
+*              the section as the host has it now, out the saved section, both
+*              .one; the edits are in "<profile>.edits" - see above for the
+*              file and the outcome). The section is read and written by this
+*              program's own model and writers (src/one: onemodel.c, which
+*              saves in the section's own form - the server packaging as
+*              SharePoint keeps it, or the revision store), here in the
+*              sandboxed worker for the reason a view is read here
+*              (run_onenote). Every edit is checked before any is made: the run
+*              must be on its page and read what the editor saw, so that a
+*              change made elsewhere meanwhile is never overwritten. Exit codes
+*              as run_onenote's.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       in         dsc$descriptor *  const           IN
+*       prof       dsc$descriptor *  const           IN
+*       out        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if in, prof or
+*               out are not a valid descriptor.
+*               Changes g_rnd_at and g_rnd_n.
+*               Through diag, file_get64, file_put64, onesave_result: changes
+*               dsc_nul and g_diag; writes files, pipes or devices; opens or
+*               creates files.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int run_onesave(const struct dsc$descriptor *in, const struct dsc$descriptor *prof,
+                       const struct dsc$descriptor *out)
+{
+    DSC_IN(in);
+    DSC_IN(prof);
+    DSC_IN(out);
+    static const $DESCRIPTOR(d_read, "OneNote: the section file could not be read");
+    static const $DESCRIPTOR(d_open, "OneNote: the section could not be opened");
+    static const $DESCRIPTOR(d_edits, "OneNote: the edits could not be read");
+    static const $DESCRIPTOR(d_save, "OneNote: the section could not be saved");
+    static const $DESCRIPTOR(d_write, "OneNote: the saved section could not be written");
+    static const $DESCRIPTOR(k_edits, ".edits");
+    static const $DESCRIPTOR(k_head, "onesave 1");
+    static const $DESCRIPTOR(w_saved, "saved");
+    static const $DESCRIPTOR(w_conflict, "conflict");
+    static const $DESCRIPTOR(w_refused, "refused");
+    buf file, edits;
+    $DESCRIPTOR_D(epath);
+    struct dsc$descriptor line, key, old, text;
+    struct dsc64$descriptor detail, saved, t64;
+    const struct dsc$descriptor *why = NULL;
+    one_doc *doc;
+    uint64_t at = 0, page, pass;
+    uint8_t guid[16];
+    uint32_t num;
+    unsigned i;
+    int rc = WX_OK;
+
+    buf_init(&file, 0, ONE_FILE_MAX);
+    buf_init(&edits, 0, ONESAVE_EDITS_MAX);
+    dsc64_init(&saved);
+    if (!$VMS_STATUS_SUCCESS(str$concat(&epath, prof, &k_edits, DSC_END)) || !file_get64(&epath, &edits) ||
+        !onesave_line(&edits.d, &at, &line) || str$compare_eql(&line, &k_head) != 0 ||
+        !onesave_line(&edits.d, &at, &line) || (line.dsc$w_length & 1u) || line.dsc$w_length / 2u > ONESAVE_RND_MAX) {
+        diag(&d_edits, NULL);
+        rc = WX_ONE_READ;
+        goto done;
+    }
+    /* the random bytes, from their hexadecimal digits */
+    g_rnd_n = line.dsc$w_length / 2u;
+    g_rnd_at = 0;
+    for (i = 0; i < line.dsc$w_length; i++) {
+        char c = line.dsc$a_pointer[i];
+        unsigned h = c >= '0' && c <= '9' ? (unsigned) (c - '0') : c >= 'a' && c <= 'f' ? (unsigned) (c - 'a' + 10) : 16u;
+        if (h == 16u) { diag(&d_edits, NULL); rc = WX_ONE_READ; goto done; }
+        if (i & 1u) g_rnd_bytes[i / 2u] = (uint8_t) (g_rnd_bytes[i / 2u] | h);
+        else g_rnd_bytes[i / 2u] = (uint8_t) (h << 4);
+    }
+    if (!file_get64(in, &file)) {
+        diag(&d_read, NULL);
+        rc = WX_ONE_READ;
+        goto done;
+    }
+    doc = one_doc_open(0, &file.d, &why);
+    if (!doc) {
+        if (why) dsc64_of(&detail, why);
+        diag(&d_open, why ? &detail : NULL);
+        rc = WX_ONE_READ;
+        goto done;
+    }
+    /* two passes over the edits: the first checks every one - its run is on
+     * its page and reads what the editor saw - the second makes them. A
+     * conflict anywhere saves nothing, so that a save is all of what the
+     * editor sent or none of it. */
+    {
+        uint64_t start = at;
+        for (pass = 0; pass < 2u; pass++) {
+            at = start;
+            while (at < edits.d.dsc64$q_length) {
+                one_node *run;
+                if (!onesave_line(&edits.d, &at, &line) || !dsc_to_u64(&line, &page) ||
+                    !onesave_line(&edits.d, &at, &key) || !onesave_key(&key, guid, &num) ||
+                    !onesave_line(&edits.d, &at, &old) || !onesave_line(&edits.d, &at, &text)) {
+                    diag(&d_edits, NULL);
+                    rc = WX_ONE_READ;
+                    goto done;
+                }
+                run = page >= 1u && page <= one_doc_page_count(doc)
+                      ? onesave_find(one_doc_page(doc, (size_t) (page - 1u)), guid, num, 0) : (one_node *) 0;
+                if (pass == 0) {
+                    if (!run || !onesave_shown(run, &old)) {
+                        if (!onesave_result(prof, &w_conflict)) rc = WX_ONE_WRITE;
+                        goto done;
+                    }
+                    continue;
+                }
+                dsc64_of(&t64, &text);
+                if (one_node_set_text(doc, run, &t64) != ONE_S_OK) {
+                    if (!onesave_result(prof, &w_refused)) rc = WX_ONE_WRITE;
+                    goto done;
+                }
+            }
+        }
+    }
+    {
+        unsigned int st = one_doc_save(doc, onesave_rnd, &saved, &why);
+        if (st == ONE_E_UNSUPPORTED) {
+            if (!onesave_result(prof, &w_refused)) rc = WX_ONE_WRITE;
+            goto done;
+        }
+        if (st != ONE_S_OK) {
+            if (why) dsc64_of(&detail, why);
+            diag(&d_save, why ? &detail : NULL);
+            rc = WX_ONE_WRITE;
+            goto done;
+        }
+    }
+    if (!file_put64(out, &saved) || !onesave_result(prof, &w_saved)) {
+        diag(&d_write, NULL);
+        rc = WX_ONE_WRITE;
+    }
+done:
+    /* the random bytes are not left in memory a later fault report could
+     * show (they made the identities of what was just written) */
+    mem_fill(g_rnd_bytes, 0, sizeof g_rnd_bytes);
+    str$free1_dx(&epath);
+    buf_free(&edits);
+    buf_free(&file);
+    return rc;
+}
+
 /*
 * Function: is_index
 *
@@ -7225,7 +7668,7 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups and their order)
 *
 * Copyright: (C) Bruli, 2026
@@ -7257,7 +7700,7 @@ static int is_index(const struct dsc$descriptor *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *
 * Copyright: (C) Bruli, 2026
@@ -7281,12 +7724,13 @@ static int is_section(const struct dsc$descriptor *s)
 *              notes go beside it); for a conversion argv[3] the document and
 *              argv[4] the PDF to write (run) - or, for a document whose name
 *              ends in ".one", the HTML of the OneNote section's pages
-*              (run_onenote, without LibreOffice); for an editing session
-*              argv[3] "edit" and argv[4] the document (run_edit). Sets up the
-*              notes' paths and the fault report's output, starts the watch
-*              thread on Windows, and returns the exit code of the conversion
-*              or the editing session (WX_ARGS for a wrong number of
-*              arguments).
+*              (run_onenote, without LibreOffice) - or, where argv[4] ends in
+*              ".one" as well, that section saved with the edits beside the
+*              profile (run_onesave); for an editing session argv[3] "edit" and
+*              argv[4] the document (run_edit). Sets up the notes' paths and
+*              the fault report's output, starts the watch thread on Windows,
+*              and returns the exit code of the conversion or the editing
+*              session (WX_ARGS for a wrong number of arguments).
 *
 * Parameters:
 *
@@ -7297,17 +7741,18 @@ static int is_section(const struct dsc$descriptor *s)
 * Side effects: Changes g_alias_path, g_before, g_diag, g_diag_path,
 *               g_fonts_path, g_list_path, g_seen, g_t0 and g_want_path.
 *               Through dsc_set_fatal_output, run, run_edit, run_onenote,
-*               run_onetoc, watch_start: changes dsc_nul, g_all, g_cb_mark,
-*               g_cb_marked, g_doc_h, g_doc_w, g_drawn, g_exe_base and 29 more;
-*               writes files, pipes or devices; opens or creates files; starts
-*               threads; loads libraries into the process.
+*               run_onesave, run_onetoc and 1 more: changes dsc_nul, g_all,
+*               g_cb_mark, g_cb_marked, g_doc_h, g_doc_w, g_drawn, g_exe_base
+*               and 31 more; writes files, pipes or devices; opens or creates
+*               files; starts threads; loads libraries into the process.
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       A .one section goes to run_onenote
 *   2026-12-06  Bruli       Claude       A .onetoc2 index goes to run_onetoc
+*   2026-12-08  Bruli       Claude       A section to a section is a save (run_onesave)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7345,7 +7790,9 @@ static int main_utf8(int argc, struct dsc$descriptor *argv)
     if (str$compare_eql(&argv[3], &k_edit) == 0)
         return run_edit(&argv[1], &argv[2], &argv[4]);
     /* a OneNote section is read by this program, not by LibreOffice, which
-     * cannot read one */
+     * cannot read one; a section to a section is a save of the edits beside
+     * the profile (run_onesave) */
+    if (is_section(&argv[3]) && is_section(&argv[4])) return run_onesave(&argv[3], &argv[2], &argv[4]);
     if (is_section(&argv[3])) return run_onenote(&argv[3], &argv[4]);
     if (is_index(&argv[3])) return run_onetoc(&argv[3], &argv[4]);
     return run(&argv[1], &argv[2], &argv[3], &argv[4]);
@@ -7367,14 +7814,14 @@ static int main_utf8(int argc, struct dsc$descriptor *argv)
 *       argv       wchar_t **  -               IN/OUT
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
-*               g_before, g_cb_mark, g_cb_marked, g_diag, g_diag_path and 38
+*               g_before, g_cb_mark, g_cb_marked, g_diag, g_diag_path and 40
 *               more; writes files, pipes or devices; opens or creates files;
 *               starts, ends or controls processes and jobs; starts threads;
 *               loads libraries into the process; may end the process.
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -7384,6 +7831,9 @@ int wmain(int argc, wchar_t **argv)
 {
     struct dsc$descriptor a[5];
     int i;
+    /* a segmentation fault is reported with its stack (in the note for the
+     * service, once main_utf8 has set it), then ends the worker as ever */
+    dsc_fault_init();
     if (argc != 5) quit(WX_ARGS);
     for (i = 0; i < 5; i++) {
         /* arguments arrive as UTF-16; LibreOffice wants UTF-8 URLs. The
@@ -7419,14 +7869,14 @@ int wmain(int argc, wchar_t **argv)
 *       argv       char **   -               IN/OUT
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
-*               g_before, g_cb_mark, g_cb_marked, g_diag, g_diag_path and 38
+*               g_before, g_cb_mark, g_cb_marked, g_diag, g_diag_path and 40
 *               more; writes files, pipes or devices; opens or creates files;
 *               starts, ends or controls processes and jobs; starts threads;
 *               loads libraries into the process; may end the process.
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -7436,6 +7886,8 @@ int main(int argc, char **argv)
 {
     struct dsc$descriptor a[5];
     int i;
+    /* as on Windows (wmain) */
+    dsc_fault_init();
     if (argc != 5) quit(WX_ARGS);
     for (i = 0; i < 5; i++) {
         struct dsc$descriptor v;

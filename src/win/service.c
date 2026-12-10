@@ -88,7 +88,7 @@ static HANDLE                g_selftest_ev;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -115,7 +115,7 @@ HANDLE win_stop_event(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -147,7 +147,7 @@ int plat_stopping(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -194,7 +194,7 @@ static void report(DWORD state, DWORD exit_code, DWORD wait_hint)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -231,7 +231,7 @@ static void event_msg(int level, const struct dsc$descriptor *msg, const struct 
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -264,7 +264,7 @@ static void clean_jobs(const config *c)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -299,7 +299,7 @@ static void stop_tick(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -372,7 +372,7 @@ static void selftest_file(const struct dsc$descriptor *const *lines, unsigned n,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -463,7 +463,7 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -495,7 +495,7 @@ static DWORD WINAPI selftest_main(LPVOID arg)
 *               Starts threads (CreateThread).
 *               Signals events or other threads (SetEvent).
 *               Through app_start, app_stop, app_tick, clean_jobs,
-*               config_finish, event_msg and 15 more: changes g_anon_max,
+*               config_finish, event_msg and 17 more: changes g_anon_max,
 *               g_data, g_disc, g_disc_mtx, g_docs_mtx, g_docs_ready,
 *               g_edit_busy, g_edit_doc_max and 43 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
@@ -506,7 +506,7 @@ static DWORD WINAPI selftest_main(LPVOID arg)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -519,6 +519,7 @@ static DWORD run_server(int service)
     static const $DESCRIPTOR(m_client, "HTTP client");
     static const $DESCRIPTOR(m_start, "start");
     static const $DESCRIPTOR(m_listener, "HTTP listener");
+    static const $DESCRIPTOR(m_farm, "farm");
     /* with version and commit: the Event Log and the log file then say which
      * build has been running since when - the question after every upgrade */
     static const $DESCRIPTOR(m_started, WOPI_PRODUCT_NAME " " WOPI_VERSION_FULL " started, discovery at");
@@ -555,6 +556,9 @@ static DWORD run_server(int service)
     if (!proofkeys_load(&err)) { event_msg(LOG_ERROR, &m_keys, &err); rc = 3; goto out; }
     if (!httpclient_start(&err)) { event_msg(LOG_ERROR, &m_client, &err); rc = 4; goto out; }
     if (!app_start(&g_cfg, &err)) { event_msg(LOG_ERROR, &m_start, &err); rc = 5; goto out; }
+    /* a server that is a node of a farm serves only as one: its node
+     * starts before the listener does (winfarm.c) */
+    if (!farm_service_start(&err)) { event_msg(LOG_ERROR, &m_farm, &err); rc = 7; goto out; }
     if (!httpsys_start(&g_cfg, &err)) { event_msg(LOG_ERROR, &m_listener, &err); rc = 6; goto out; }
 
     if (service) report(SERVICE_RUNNING, 0, 0);
@@ -597,6 +601,7 @@ out:
          * the service - what went wrong is in the log */
         return rc;
     }
+    farm_service_stop();     /* the node leaves the farm's circuits */
     app_stop();              /* removes the job directories of all sessions */
     httpclient_stop();
     proofkeys_unload();
@@ -638,7 +643,7 @@ out:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -709,7 +714,7 @@ static DWORD WINAPI ctrl(DWORD code, DWORD type, LPVOID data, LPVOID ctx)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -743,7 +748,7 @@ static void WINAPI svc_main(DWORD argc, LPWSTR *argv)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -773,7 +778,7 @@ static BOOL WINAPI on_ctrl_c(DWORD type)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -801,7 +806,7 @@ static int arg_is(const wchar_t *a, const struct dsc$descriptor *k)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -814,7 +819,7 @@ static void usage(void)
         "               [--allowed-hosts=LIST] [--cert=THUMBPRINT] [--port=N]\r\n"
         "               [--viewer-hosts=LIST|none] [--viewer-http=0|1] |\r\n"
         "               uninstall [--purge] | start | rotate-proof-keys | status |\r\n"
-        "               selftest\r\n"
+        "               selftest | farm create|join|leave|show ...\r\n"
         "install without options: a first installation uses https://<DNS name of\r\n"
         "this computer>, its DNS domain as allowed hosts, port 443 and a self-signed\r\n"
         "certificate it makes; a later one keeps what is set.\r\n");
@@ -827,9 +832,9 @@ static void usage(void)
 * Description: The program's entry. Without arguments it runs as the service
 *              (the SCM's dispatcher; 1 if not started by the SCM); "console"
 *              runs the server in the console; install, uninstall [--purge],
-*              start, rotate-proof-keys, status and selftest are the setup
-*              commands (setup.c). The exit code is the command's; 1 for an
-*              unknown command.
+*              start, rotate-proof-keys, status, selftest and farm are the
+*              setup commands (setup.c). The exit code is the command's; 1 for
+*              an unknown command.
 *
 * Parameters:
 *
@@ -842,9 +847,9 @@ static void usage(void)
 *               (StartServiceCtrlDispatcherW).
 *               Changes the console, the desktop or windows
 *               (SetConsoleCtrlHandler).
-*               Through run_server, setup_install, setup_rotate,
-*               setup_selftest, setup_start, setup_status and 2 more: changes
-*               buf, g_anon_max, g_cfg, g_data, g_disc, g_disc_mtx, g_docs_mtx,
+*               Through run_server, setup_farm, setup_install, setup_rotate,
+*               setup_selftest, setup_start and 3 more: changes buf,
+*               g_anon_max, g_cfg, g_data, g_disc, g_disc_mtx, g_docs_mtx,
 *               g_docs_ready and 48 more; writes files, pipes or devices;
 *               creates, moves or deletes files and directories; opens or
 *               creates files; changes the registry; starts threads; changes
@@ -855,7 +860,7 @@ static void usage(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -871,6 +876,10 @@ int wmain(int argc, wchar_t **argv)
     static const $DESCRIPTOR(c_rotate, "rotate-proof-keys");
     static const $DESCRIPTOR(c_status, "status");
     static const $DESCRIPTOR(c_selftest, "selftest");
+    static const $DESCRIPTOR(c_farm, "farm");
+    /* a segmentation fault anywhere in the program is reported with its
+     * stack (in the log once it is open), then ends the process as ever */
+    dsc_fault_init();
     if (argc < 2) {
         SERVICE_TABLE_ENTRYW t[2];
         t[0].lpServiceName = WBUF(&w_svc_name);
@@ -893,6 +902,7 @@ int wmain(int argc, wchar_t **argv)
     if (arg_is(argv[1], &c_rotate)) return setup_rotate();
     if (arg_is(argv[1], &c_status)) return setup_status();
     if (arg_is(argv[1], &c_selftest)) return setup_selftest();
+    if (arg_is(argv[1], &c_farm)) return setup_farm(argc - 2, argv + 2);
     usage();
     return 1;
 }

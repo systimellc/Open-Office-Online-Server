@@ -84,6 +84,17 @@ ALLOWED = {
         # address from its own tables - nothing is allocated, and the
         # process ends right after the report (dsc.c, stack_lines)
         "dladdr": "module and symbol of a return address in the fault report (dsc.c)",
+        # the report of a segmentation fault (dsc.c, dsc_fault_init): the
+        # handler of SIGSEGV and SIGBUS is set and taken down with the
+        # system calls; the signal is raised again after the report, so the
+        # process ends by its default action; a watchdog alarm ends a report
+        # that hangs; a second faulting thread waits for that end. None of
+        # it allocates.
+        "sigaction": "sets the handler of SIGSEGV/SIGBUS, and the default action back (dsc.c)",
+        "sigemptyset": "the empty signal mask of that handler (dsc.c)",
+        "raise": "the fault's signal again after its report: the default action ends the process (dsc.c)",
+        "alarm": "the watchdog of a fault report that hangs (dsc.c, fault_signal)",
+        "pause": "a second faulting thread waits for the end the first brings (dsc.c, fault_signal)",
         # compiler support: called by code the compiler adds when a stack
         # canary was overwritten; the process ends
         "__stack_chk_fail": "stack protector (-fstack-protector), compiler-generated",

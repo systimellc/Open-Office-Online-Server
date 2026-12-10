@@ -658,9 +658,11 @@ class Mock(http.server.BaseHTTPRequestHandler):
         if not ok:
             proof_fail.append(self.path)
             return self.send(500)
-        if tok != TOKEN:
-            return self.send(401)
         fid = m.group(1)
+        # the token of the frame, or - a section of a notebook, which the
+        # OneNote view saves - the one EnumerateChildren gave for it
+        if tok != TOKEN and not (tok == CHILD_TOKEN and FILES.get(fid, {}).get("child")):
+            return self.send(401)
         wopi_seen.append(("POST", fid, dict(self.headers)))
         f = FILES.get(fid)
         if not f:
@@ -1059,6 +1061,7 @@ def run_checks(tmp):
         return
     if ONLY == "onenote":
         onenote_checks(tmp)
+        onenote_edit_checks(tmp)
         return
     if ONLY == "edit":
         edit_checks()
@@ -1252,6 +1255,8 @@ def run_checks(tmp):
 
     print("== OneNote in discovery (EnableOneNote)")
     onenote_checks(tmp)
+    print("== OneNote edited (EnableOneNoteEditing)")
+    onenote_edit_checks(tmp)
 
     diag_checks(tmp)
 
@@ -2360,6 +2365,235 @@ def onenote_checks(tmp):
         server_stop(p)
         lf.close()
 
+def onenote_edit_checks(tmp):
+    """EnableOneNoteEditing: the OneNote view's edit action edits the text of
+    paragraphs and titles, and a change is saved into the section on the host
+    (app.c, h_onenote_save; lokworker.c, run_onesave): the section is locked,
+    fetched as it is now, changed by the worker only where its runs still
+    read what the page showed, put under the lock, and the lock given back.
+    The section is one_pack.py's sample in SharePoint's packaging, made here."""
+    env = dict(BASE_ENV, WOPI_LISTEN_PORT=str(SWITCH_PORT), WOPI_EXTERNAL_URL="http://127.0.0.1:%d" % SWITCH_PORT,
+               WOPI_DATA_DIR=os.path.join(tmp, "data-onenote-edit"), WOPI_ONENOTE="1", WOPI_ONENOTE_EDIT="1",
+               WOPI_EDITING="1", WOPI_MAX_FILE_MB="16")
+    os.makedirs(env["WOPI_DATA_DIR"])
+    path = os.path.join(tmp, "onenote-edit.log")
+    lf = open(path, "w")
+    p = server_start("onenote-edit", env, lf, path)
+    form = urllib.parse.urlencode({"access_token": TOKEN, "access_token_ttl": "0"}).encode()
+    hdr = {"Content-Type": "application/x-www-form-urlencoded"}
+    try:
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", SWITCH_PORT), timeout=0.2).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        sys.path.insert(0, HERE)
+        import one_pack
+        sample = one_pack.Packer(one_pack.Sample(), one_pack.random.Random(1), True, False, []).write(True)
+        caps = {"UserCanWrite": True, "SupportsUpdate": True, "SupportsLocks": True}
+        FILES["oneedit"] = {"name": "Edit Me.one", "child": True, "content": sample, "extra": dict(caps)}
+        FOLDERS["nbedit"] = {"name": "Edited Notebook", "children": [("Edit Me.one", "oneedit")]}
+        src = "http://127.0.0.1:%d/wopi/folders/nbedit" % MOCK_PORT
+
+        def open_nb(q):
+            return req("POST", "/oo/onenote?" + q + "WOPISrc=" + urllib.parse.quote(src, safe=""), form, hdr,
+                       port=SWITCH_PORT)
+
+        def section(vp):
+            st, h, body = req("GET", vp.rsplit("/", 1)[0] + "/s0.html", port=SWITCH_PORT)
+            return st, h, body
+
+        def keys_of(body):
+            return dict((t.decode(), k.decode()) for k, t in
+                        re.findall(rb'data-k="([0-9a-f]{32}\.[0-9]+)"[^>]*>([^<]*)<', body))
+
+        def save(vp, edits, sec="0"):
+            f = [("s", sec), ("n", str(len(edits)))]
+            for i, (pg, k, o, t) in enumerate(edits):
+                f += [("p%d" % i, str(pg)), ("k%d" % i, k), ("o%d" % i, o), ("t%d" % i, t)]
+            st, h, body = req("POST", vp.rsplit("/", 1)[0] + "/onesave", urllib.parse.urlencode(f).encode(), hdr,
+                              port=SWITCH_PORT)
+            try:
+                return st, json.loads(body)
+            except ValueError:
+                return st, None
+
+        def calls():
+            """what the mock host was asked about the section since the last call: LOCK, GET (contents), PUT,
+            UNLOCK - in order"""
+            out = []
+            for m, fid, h in wopi_seen:
+                if fid != "oneedit":
+                    continue
+                o = h.get("X-WOPI-Override", "")
+                out.append(o if m == "POST" else "GET")
+            del wopi_seen[:]
+            return out
+
+        # the edit action: the bar says the view edits, and what
+        st, h, html = open_nb("")
+        vp = re.search(rb'<iframe src="(/oo/s/[A-Za-z0-9_-]{43}/view\.html)"', html)
+        vp = vp.group(1).decode() if vp else None
+        check(st == 200 and vp and b"Test version: the text of paragraphs and titles can be changed" in html and
+              b"does not edit them yet" not in html,
+              "EnableOneNoteEditing: the edit action opens the notebook for editing, and the bar says what is "
+              "edited (%s)" % st)
+        st, h, body = section(vp)
+        csp = h.get("Content-Security-Policy", "")
+        check(st == 200 and "script-src 'self'" in csp and "connect-src 'self'" in csp and "sandbox" not in csp and
+              "unsafe-eval" not in csp and "script-src 'self' 'unsafe-inline'" not in csp,
+              "its section page may run this server's own script and send to this server, nothing inline (%s)" % csp)
+        sid = vp.split("/")[3]
+        check(('<body data-sid="%s" data-sec="0">' % sid).encode() in body and
+              ('<script src="/oo/static/%s/onenote.js" defer></script>' % VER).encode() in body and
+              b'<script type="application/json" id="ui-texts">{"js.one.saving":' in body and
+              b'<p id="onestat" class="stat" role="status" aria-live="polite"></p>' in body and
+              b'title="Not available yet: only the text of paragraphs and titles can be changed."' in body,
+              "... with the session and the section for the script, its texts, the script, the place of its state, "
+              "and the band's tooltip saying what can be edited")
+        st, h, js = req("GET", "/oo/static/%s/onenote.js" % VER, port=SWITCH_PORT)
+        check(st == 200 and h.get("Content-Type", "").startswith("text/javascript") and b"/onesave" in js,
+              "the script is served (%s, %s)" % (st, h.get("Content-Type")))
+        keys = keys_of(body)
+        title, para = "Read from SharePoint", "Text of the second revision, which replaces the first."
+        asc = "Plain text on the second page: Käse for € 5."
+        check(title in keys and para in keys and asc in keys,
+              "the title, the paragraph and the one-byte text of the second page carry their identities %s" % keys)
+        calls()
+
+        # a save: lock, the section as it is now, the worker, put, unlock
+        new_title, new_para = title + " (edited)", para + " Saved by the server ä€."
+        st, a = save(vp, [(1, keys[title], title, new_title), (1, keys[para], para, new_para)])
+        seen = calls()
+        check(st == 200 and a == {"ok": True}, "two runs saved in one request: %s %s" % (st, a))
+        check(seen == ["GET", "LOCK", "GET", "PUT", "UNLOCK"],
+              "... in that order: CheckFileInfo (may this user change it?), Lock, GetFile, PutFile, Unlock %s" % seen)
+        check(LOCKS.get("oneedit") == "" and FILES["oneedit"]["content"] != sample and
+              FILES["oneedit"]["content"][:68] == sample[:68],
+              "... the section on the host is the saved one, in the packaging, and unlocked again")
+        st, h, body = section(vp)
+        check(st == 200 and ('>%s</h3>' % new_title).encode() in body and
+              ('>%s</p>' % new_para).encode() in body and ('>%s</a>' % new_title).encode() in body,
+              "the section is read again from the host: the new title (and in the page list) and the new paragraph")
+        keys = keys_of(body)
+        log = open(path).read()
+        check("OneNote: section saved: Edit Me.one: 2 run(s), %d bytes" % len(FILES["oneedit"]["content"]) in log,
+              "the log says the section was saved, how many runs and how large it is now")
+
+        # a one-byte run: written back in Windows-1252; a character it has
+        # not is refused, and nothing is put
+        calls()
+        st, a = save(vp, [(2, keys[asc], asc, asc + " – edited")])
+        check(st == 200 and a == {"ok": True}, "a run of one-byte text saved with a character of Windows-1252 %s" % a)
+        st, h, body = section(vp)
+        keys = keys_of(body)
+        check((asc + " – edited").encode() in body, "... and reads so afterwards")
+        calls()
+        before = FILES["oneedit"]["content"]
+        st, a = save(vp, [(2, keys[asc + " – edited"], asc + " – edited", "日本")])
+        seen = calls()
+        check(st == 200 and a == {"ok": False, "why": "refused"} and FILES["oneedit"]["content"] == before and
+              "PUT" not in seen and seen[-1:] == ["UNLOCK"],
+              "a character Windows-1252 lacks in a one-byte run: refused, nothing put, the lock given back %s %s"
+              % (a, seen))
+
+        # a run that changed elsewhere since the page was shown: nothing saved
+        st, a = save(vp, [(1, keys[new_title], title, "Overwritten")])
+        seen = calls()
+        check(st == 200 and a == {"ok": False, "why": "conflict"} and FILES["oneedit"]["content"] == before and
+              "PUT" not in seen and LOCKS.get("oneedit") == "",
+              "a run whose text is not what the page showed: a conflict, nothing put, the lock given back %s" % a)
+        st, a = save(vp, [(2, keys[new_title], new_title, "On the wrong page")])
+        check(st == 200 and a == {"ok": False, "why": "conflict"}, "a run looked for on another page: a conflict %s" % a)
+
+        # somebody else's lock; a user who may not change the section
+        calls()
+        LOCKS["oneedit"] = "someone-else"
+        st, a = save(vp, [(1, keys[new_title], new_title, "Locked out")])
+        seen = calls()
+        check(st == 200 and a == {"ok": False, "why": "locked"} and LOCKS["oneedit"] == "someone-else" and
+              "PUT" not in seen and "UNLOCK" not in seen,
+              "a section somebody else has locked: not saved, and their lock left alone %s %s" % (a, seen))
+        LOCKS["oneedit"] = ""
+        FILES["oneedit"]["extra"]["UserCanWrite"] = False
+        st, a = save(vp, [(1, keys[new_title], new_title, "Not allowed")])
+        seen = calls()
+        check(st == 200 and a == {"ok": False, "why": "denied"} and "LOCK" not in seen,
+              "a user the library does not let change the section: denied, not even locked %s %s" % (a, seen))
+        FILES["oneedit"]["extra"] = dict(caps)
+        check("section is locked by another program; its lock: someone-else" in open(path).read(),
+              "the log names the other lock")
+
+        # what the page may not send
+        for what, edits in (("no runs", []),
+                            ("a malformed identity", [(1, "xyz", new_title, "a")]),
+                            ("a line feed in the text", [(1, keys[new_title], new_title, "two\nlines")]),
+                            ("page 0", [(0, keys[new_title], new_title, "a")])):
+            st, a = save(vp, edits)
+            check(st == 400, "a request with %s is refused (%s)" % (what, st))
+        st, a = save(vp, [(1, keys[new_title], new_title, "a")], sec="7")
+        check(st == 400, "a section the view does not have is refused (%s)" % st)
+        check("PUT" not in calls(), "... and none of them reaches the host")
+
+        # the view action of the same notebook does not edit; nor does the
+        # edit action of a server that is not told to (onenote_checks)
+        st, h, html = open_nb("edit=0&")
+        vv = re.search(rb'<iframe src="(/oo/s/[A-Za-z0-9_-]{43}/view\.html)"', html)
+        vv = vv.group(1).decode() if vv else None
+        st, h, body = section(vv)
+        check(st == 200 and "sandbox" in h.get("Content-Security-Policy", "") and b"<script" not in body and
+              b"Test version" not in html,
+              "the view action shows the same notebook read-only: no script, a sandbox")
+        st, a = save(vv, [(1, keys[new_title], new_title, "From a view")])
+        check(st == 404, "a view's session has no onesave (%s)" % st)
+        onenote_edit_browser_checks(vp, new_title)
+    finally:
+        server_stop(p)
+        lf.close()
+
+
+def onenote_edit_browser_checks(vp, title):
+    """The editing page in Chromium: a title is changed, the paragraph is
+    left, and the page says it saved - the script under the page's policy,
+    with no error."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - the editing page in a browser is skipped")
+        return
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1280, "height": 720})
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+        pg.goto("http://127.0.0.1:%d%s" % (SWITCH_PORT, vp.rsplit("/", 1)[0] + "/s0.html"))
+        h3 = pg.locator("#s0-1 h3")
+        editable = h3.get_attribute("contenteditable")
+        h3.click()
+        pg.keyboard.press("End")
+        pg.keyboard.type(" in Chromium")
+        pg.keyboard.press("Enter")          # leaves the title, does not split it
+        # waited for from here, not with wait_for_function: that evaluates
+        # its predicate as a string in the page, which the page's policy
+        # forbids (no unsafe-eval) - as it should
+        said = ""
+        for _ in range(300):
+            said = pg.evaluate("document.getElementById('onestat').textContent")
+            if said not in ("", "Saving\u2026"):
+                break
+            time.sleep(0.1)
+        link = pg.evaluate("document.querySelector('.plist a').textContent")
+        b.close()
+    check(editable == "true" and said == "Saved" and link == title + " in Chromium" and not errs,
+          "in Chromium a title is edited and saved when it is left; the page says so and the page list shows it "
+          "(%s, %r, %r, errors %s)" % (editable, said, link, errs))
+    check((title + " in Chromium").encode() in FILES["oneedit"]["content"].replace(b"\x00", b"") or
+          (title + " in Chromium").encode("utf-16-le") in FILES["oneedit"]["content"],
+          "... and the section on the host has it")
+
+
 def onenote_view_checks(logpath):
     """The OneNote view: a notebook - a folder to the host - is shown read-only
     as the pages of its sections, each read by a worker when it is first
@@ -2453,6 +2687,7 @@ def onenote_view_checks(logpath):
           % sorted(getfile_calls))
     if sample:
         st, h, body = req("GET", doc_of(vp, want.index("Unknown Register")), port=SWITCH_PORT)
+        body = re.sub(rb' data-k="[0-9a-f]{32}\.[0-9]+"', b"", body)
         check(st == 200 and b'<a class="d0 on" href="s2.html" style="border-color:#f2a82f">Unknown Register</a>'
               in body and b'<nav class="plist">\n<a href="#s2-1">Death Valley</a>' in body and
               b'<article class="page" id="s2-1"><div class="cv">\n<div class="ttl" style="margin:19px 0 0 48px">'
@@ -2493,6 +2728,17 @@ def onenote_view_checks(logpath):
     st, h, html = open_one(folder_src("nbsrv"))
     vp = view_of(html)
     st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    # every run whose text the writer can save carries its identity (onehtml.c,
+    # key_attr), in the view as in the editing view; the checks of the markup
+    # below look at the page without it
+    keys = re.findall(rb'<(h3|p) data-k="([0-9a-f]{32}\.[0-9]+)">([^<]*)<', body)
+    check(len(keys) == 4 and [k[2] for k in keys] ==
+          [b"Read from SharePoint", b"Text of the second revision, which replaces the first.", b"Second page",
+           "Plain text on the second page: K\u00e4se for \u20ac 5.".encode()] and
+          b"contenteditable" not in body,
+          "each title and paragraph is marked with its run's identity (data-k) - the one-byte text of a page made "
+          "in a browser too -, and nothing is editable in the view %s" % [k[:2] for k in keys])
+    body = re.sub(rb' data-k="[0-9a-f]{32}\.[0-9]+"', b"", body)
     check(st == 200 and b'<nav class="tabs">\n<a class="d0 on" href="s0.html" style="border-color:#4ab9d2">'
           b'Server Copy</a>' in body and
           b'<nav class="plist">\n<a href="#s0-1">Read from SharePoint</a>\n<a class="l2" href="#s0-2">Second page</a>\n'
@@ -2504,8 +2750,8 @@ def onenote_view_checks(logpath):
           "a section in SharePoint's packaging is shown: the pages its page series names, in its order - a page "
           "whose space no series names (deleted) is not -, the second a subpage; each title block at its page's "
           "margin - the page's own (2, 1 half-inches) or OneNote's (1, 0.4) (%s)" % st)
-    check(b".tabs{background:#e9f6f8}" in body and b".tabs a.on{background:#c5e3ea;border-color:#4ab9d2}" in body and
-          b".plist{background:#c5e3ea}" in body,
+    check(b".tabs,.bt{background:#e9f6f8}" in body and b".tabs a.on{background:#c5e3ea;border-color:#4ab9d2}" in body and
+          b".plist,.bp{background:#c5e3ea}" in body,
           "... in the colour its metadata gives (OneNote's green-grey), drawn as OneNote Online draws it: the bar, "
           "the chosen tab and the page list in its tint, the column in a paler one")
     check('<div class="el" style="margin:192px 0 0 144px">\n<p>Plain text on the second page: Käse for € 5.</p>'
@@ -2520,6 +2766,15 @@ def onenote_view_checks(logpath):
           "... the ink drawn where its points are, in HIMETRIC: a blue line, a dot with the same pen, a "
           "half-transparent highlighter with square ends - and the stroke whose path is cut short left out, "
           "which the page says")
+    check(b'<div class="one">\n<div class="bt" title="Not available: this view is read-only."><span class="add" '
+          b'aria-disabled="true">Section</span></div>\n<div class="bp" title="Not available: this view is read-only.">'
+          b'<div class="srch" aria-disabled="true"><span>Search this page</span>' in body and
+          b'<span class="add" aria-disabled="true">Page</span></div>\n<nav class="tabs">' in body,
+          "the band over the lists, as OneNote Online has it, inactive: + Section, the search box, + Page")
+    st2, h2, body2 = req("GET", vp, None, {"Accept-Language": "de-CH, de;q=0.9"}, port=SWITCH_PORT) if vp else (0, {}, b"")
+    check(st2 == 200 and "Abschnitt</span>".encode() in body2 and "<span>Auf dieser Seite suchen</span>".encode() in body2
+          and "Seite</span></div>".encode() in body2 and "Nicht verfügbar: diese Ansicht ist schreibgeschützt.".encode()
+          in body2, "... in the browser's language, as OneNote Online's: Abschnitt, Auf dieser Seite suchen, Seite")
     check(b"Text of the second revision, which replaces the first." in body and
           b"Text of the first revision." not in body and
           "Plain text on the second page: Käse for € 5.".encode() in body and b"Old version" not in body,
@@ -2555,33 +2810,44 @@ def onenote_group_checks(logpath, folder_src, open_one, view_of, doc_of, tabs_of
     """A notebook with section groups, as OneNote Online shows it: the
     sections of a folder in the order of its index, those the index does not
     name after them by name, then the folder's groups by name, each with what
-    is in it; the recycle bin not shown. A group is a folder the listing
-    names, or one only the index names - asked for by its path with
-    X-WOPI-RelativeTarget (in UTF-7), and left out if the host does not have
-    it. A host that answers that header with the notebook's own listing has
-    its groups left out, and the log says so."""
+    is in it; the recycle bin not shown. An index keeps the names of groups
+    deleted long ago, and OneNote Online shows none of them. Three hosts:
+    one that lists folders (a name only the index has is not asked for), one
+    that lists none (each name asked for by its path, X-WOPI-RelativeTarget
+    in UTF-7; a path it does not have answered with 404, an empty listing or
+    the notebook's own listing - all three left out), one that ignores the
+    header. The log line says which, and why each group was left out."""
     sys.path.insert(0, HERE)
     import one_pack
+    # a log line without the reference the service puts at its end
+    unref = lambda l: re.sub(r" \[ref [^\]]*\]$", "", l)
     # the sections: the sample, under the names of a notebook's
     for fid, name in (("gA", "Alpha.one"), ("gB", "Beta.one"), ("gC", "Gamma.one"), ("gM", "Mid.one"),
                       ("gI", "Inner.one"), ("gD", "Deepest.one"), ("gR", "Deleted Pages.one")):
         FILES[fid] = {"name": name, "child": True, "content": served}
-    zeta = "Zeta Gruppe ä+1"        # a name UTF-7 has to encode: a letter beyond ASCII, a plus
+    zeta = "Zeta Gruppe \u00e4+1"        # a name UTF-7 has to encode: a letter beyond ASCII, a plus
+    folder_url = lambda fid: folder_src(fid) + "?access_token=" + urllib.parse.quote(CHILD_TOKEN, safe="")
+    # the index of the notebook: two sections, a third it does not name; the
+    # groups it names - two the host has, one deleted long ago, the recycle
+    # bin - and a section deleted long ago
     FILES["gtoc"] = {"name": "Open Notebook.onetoc2", "child": True, "content": one_pack.toc_file([
         ("Beta.one", 2, None, True), ("Alpha.one", 5, None, True), (zeta, 1, None, True),
-        ("Gone Group", 3, None, True), ("OneNote_RecycleBin", 4, None, True),
+        ("Gone Group", 3, None, True), ("OneNote_RecycleBin", 4, None, True), ("Mid Group", 6, None, True),
         ("Old.one", 1, None, False), ("Gamma.one", 9, None, False)])}
-    FILES["gtocz"] = {"name": "Notizbuch öffnen.onetoc2", "child": True, "content": one_pack.toc_file([
+    FILES["gtocz"] = {"name": "Notizbuch \u00f6ffnen.onetoc2", "child": True, "content": one_pack.toc_file([
         ("Deep", 1, None, True), ("Inner.one", 2, None, True)])}
     FOLDERS["gdeep"] = {"name": "Deep", "children": [("Deepest.one", "gD")]}
-    FOLDERS["gzeta"] = {"name": zeta, "children": [("Notizbuch öffnen.onetoc2", "gtocz"), ("Inner.one", "gI")]}
     FOLDERS["gmid"] = {"name": "Mid Group", "children": [("Mid.one", "gM")]}
     FOLDERS["gbin"] = {"name": "OneNote_RecycleBin", "children": [("Deleted Pages.one", "gR")]}
-    folder_url = lambda fid: folder_src(fid) + "?access_token=" + urllib.parse.quote(CHILD_TOKEN, safe="")
+
+    # 1. a host that lists folders: the groups are the folders it lists
+    FOLDERS["gzeta"] = {"name": zeta, "children": [("Notizbuch \u00f6ffnen.onetoc2", "gtocz"), ("Inner.one", "gI"),
+                                                   ("Deep", folder_url("gdeep"))]}
     FOLDERS["ngroups"] = {"name": "Team Notes", "children": [
         ("Open Notebook.onetoc2", "gtoc"), ("Alpha.one", "gA"), ("Beta.one", "gB"), ("Gamma.one", "gC"),
-        ("Mid Group", folder_url("gmid")), ("OneNote_RecycleBin", folder_url("gbin"))],
-        "paths": {zeta: "gzeta", zeta + "/Deep": "gdeep"}}
+        ("Mid Group", folder_url("gmid")), (zeta, folder_url("gzeta")), ("OneNote_RecycleBin", folder_url("gbin"))],
+        "paths": {"Gone Group": "gempty"}}
+    FOLDERS["gempty"] = {"name": "Gone Group", "children": []}
     del relative_targets[:]
     getfile_calls.clear()
     st, h, html = open_one(folder_src("ngroups"))
@@ -2589,16 +2855,15 @@ def onenote_group_checks(logpath, folder_src, open_one, view_of, doc_of, tabs_of
     st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
     tabs = tabs_of(body)
     shape = [(d, kind, name) for d, kind, name, n, on, op in tabs]
-    check(st == 200 and shape == [(0, "S", "Beta"), (0, "S", "Alpha"), (0, "S", "Gamma"), (0, "G", "Mid Group"),
-                                  (1, "S", "Mid"), (0, "G", zeta), (1, "S", "Inner"), (1, "G", "Deep"),
-                                  (2, "S", "Deepest")],
+    want = [(0, "S", "Beta"), (0, "S", "Alpha"), (0, "S", "Gamma"), (0, "G", "Mid Group"), (1, "S", "Mid"),
+            (0, "G", zeta), (1, "S", "Inner"), (1, "G", "Deep"), (2, "S", "Deepest")]
+    check(st == 200 and shape == want,
           "a notebook with section groups as OneNote Online shows it: the sections in the order of the index, one it "
-          "does not name after them; then the groups by name - one the listing names as a folder, one only the "
-          "index names; a group's own sections and groups in its index's order; the recycle bin not shown %s"
-          % shape)
-    check(sorted(relative_targets) == sorted(["Gone Group", zeta, zeta + "/Deep"]),
-          "the groups only an index names are listed by their path from the notebook, X-WOPI-RelativeTarget in "
-          "UTF-7 (as the host decoded it) %s" % relative_targets)
+          "does not name after them; then the groups by name, a group's own sections and groups in its index's "
+          "order; the recycle bin and a group only the index still names not shown %s" % shape)
+    check(relative_targets == [],
+          "a host that lists folders lists them all: a group only the index names is not asked for %s"
+          % relative_targets)
     check(sorted(k for k in getfile_calls if k.startswith("g")) == ["gB", "gtoc", "gtocz"],
           "the view reads the indexes and the section it shows, and no other section %s" % sorted(getfile_calls))
     deepest = [n for d, kind, name, n, on, op in tabs if name == "Deepest"][0]
@@ -2610,13 +2875,46 @@ def onenote_group_checks(logpath, folder_src, open_one, view_of, doc_of, tabs_of
           "a section in a group: its document has its tab marked and the groups it is in open, the others closed")
     with open(logpath, errors="replace") as f:
         log = f.read()
-    line = [l for l in log.splitlines() if "OneNote view ready: 6 sections, 3 section groups" in l]
-    check(len(line) == 1 and "groups as folders of the listing" in line[0] and
-          "groups listed by their path (X-WOPI-RelativeTarget)" in line[0] and
-          "groups the index names that the host does not have: 1" in line[0],
-          "the log says what the notebook holds and how the host gave its groups %s" % line[:1])
-    # a host that does not know X-WOPI-RelativeTarget answers with the
-    # notebook's own listing: the groups only the index names cannot be had
+    line = [unref(l) for l in log.splitlines() if "OneNote view ready: 6 sections, 3 section groups" in l]
+    check(len(line) == 1 and line[0].endswith("; groups as folders of the listing; groups the index names that "
+                                              "the host does not have: 1 (not among the folders it lists 1)"),
+          "the log says what the notebook holds, that the host listed its groups as folders, and the group only "
+          "the index named %s" % line[:1])
+
+    # 2. a host that lists no folders: each group the index names is asked
+    # for by its path; three of them it does not have, each answered
+    # differently - 404, an empty listing, the notebook's own listing
+    FILES["gtocp"] = {"name": "Open Notebook.onetoc2", "child": True, "content": one_pack.toc_file([
+        ("Beta.one", 2, None, True), ("Alpha.one", 5, None, True), (zeta, 1, None, True),
+        ("Gone Group", 3, None, True), ("Empty Group", 6, None, True), ("Back Group", 7, None, True),
+        ("OneNote_RecycleBin", 4, None, True)])}
+    FOLDERS["gzetap"] = {"name": zeta, "children": [("Notizbuch \u00f6ffnen.onetoc2", "gtocz"), ("Inner.one", "gI")]}
+    FOLDERS["npath"] = {"name": "Path Host", "children": [
+        ("Open Notebook.onetoc2", "gtocp"), ("Alpha.one", "gA"), ("Beta.one", "gB")],
+        "paths": {zeta: "gzetap", zeta + "/Deep": "gdeep", "Empty Group": "gempty", "Back Group": "npath"}}
+    del relative_targets[:]
+    st, h, html = open_one(folder_src("npath"))
+    vp = view_of(html)
+    st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    shape = [(d, kind, name) for d, kind, name, n, on, op in tabs_of(body)]
+    check(st == 200 and shape == [(0, "S", "Beta"), (0, "S", "Alpha"), (0, "G", zeta), (1, "S", "Inner"),
+                                  (1, "G", "Deep"), (2, "S", "Deepest")],
+          "a host that lists no folders: the groups the index names, each listed by its path; one it does not have "
+          "is not shown, whether it answers 404, an empty listing or the notebook's own listing %s" % shape)
+    check(sorted(relative_targets) == sorted(["Back Group", "Empty Group", "Gone Group", zeta, zeta + "/Deep"]),
+          "... X-WOPI-RelativeTarget the path from the notebook, in UTF-7 (as the host decoded it); the recycle bin "
+          "not asked for %s" % relative_targets)
+    with open(logpath, errors="replace") as f:
+        log = f.read()
+    line = [unref(l) for l in log.splitlines() if "OneNote view ready: 4 sections, 2 section groups" in l]
+    check(len(line) == 1 and line[0].endswith("; groups listed by their path (X-WOPI-RelativeTarget); groups the "
+                                              "index names that the host does not have: 3 (not found 1, an empty "
+                                              "listing 1, the notebook's own listing 1)"),
+          "... and the log says what the host answered for each group it does not have %s" % line[:1])
+
+    # 3. a host that does not know X-WOPI-RelativeTarget answers every path
+    # with the notebook's own listing: the groups only the index names cannot
+    # be had, and cannot be told gone either
     FILES["gtoci"] = {"name": "Open Notebook.onetoc2", "child": True, "content": one_pack.toc_file([
         ("Lost Group", 1, None, True), ("Alpha.one", 2, None, True)])}
     FOLDERS["nignore"] = {"name": "Old Host", "ignore_relative": True,
@@ -2627,10 +2925,11 @@ def onenote_group_checks(logpath, folder_src, open_one, view_of, doc_of, tabs_of
     with open(logpath, errors="replace") as f:
         log = f.read()
     check(st == 200 and [t[2] for t in tabs_of(body)] == ["Alpha"] and
-          any("OneNote view ready: 1 sections, 0 section groups; the groups the index names could not be listed: the "
-              "host answered X-WOPI-RelativeTarget with the notebook's own listing" in l for l in log.splitlines()),
-          "a host that answers X-WOPI-RelativeTarget with the notebook's own listing: the groups it does not list "
-          "are left out, and the log says why")
+          any(unref(l).endswith("OneNote view ready: 1 sections, 0 section groups; the groups the index names could "
+                                "not be listed: the host answered X-WOPI-RelativeTarget with the notebook's own "
+                                "listing") for l in log.splitlines()),
+          "a host that answers X-WOPI-RelativeTarget with the notebook's own listing for every path: the groups it "
+          "does not list are left out, and the log says why - not that they are gone")
     onenote_group_browser_checks(vp_groups, zeta)
 
 def onenote_group_browser_checks(vp, zeta):
@@ -2728,6 +3027,22 @@ def onenote_browser_checks(vp):
         })()""")
         indent = pg.evaluate("[...document.querySelectorAll('.plist a')].map(function (e) "
                              "{ return getComputedStyle(e).paddingInlineStart; })")
+        # the band over the lists, where OneNote Online has it: the search
+        # box, its magnifier and the pin in CSS pixels from the band's
+        # corner; the first tab and the first page 90 px from the top; no
+        # link or form control in it; grey
+        band = pg.evaluate("""(function () {
+            function r(sel) { var e = document.querySelector(sel).getBoundingClientRect(),
+                                  b = document.querySelector('.bp').getBoundingClientRect();
+                              return [Math.round(e.left - b.left), Math.round(e.top - b.top),
+                                      Math.round(e.width), Math.round(e.height)]; }
+            return [r('.srch'), r('.srch .mag'), r('.bp .pin'),
+                    Math.round(document.querySelector('.tabs a').getBoundingClientRect().top),
+                    Math.round(document.querySelector('.plist a').getBoundingClientRect().top),
+                    [...document.querySelectorAll('.bt *, .bp *')].filter(function (e) {
+                        return e.matches('a, input, button, select, textarea, [tabindex]'); }).length,
+                    getComputedStyle(document.querySelector('.bt .add')).color];
+        })()""")
         pg.go_back()
         back = shown()
         check(first == ["s0-1"] and second == ["s0-2"] and back == ["s0-1"] and
@@ -2735,7 +3050,11 @@ def onenote_browser_checks(vp):
               "in Chromium: one page at a time - the first to begin with, the one the page list names, the one "
               "before with the back button - and the section's tab and the page's link are marked %s"
               % [first, second, back, marks, bar, errs[:1]])
-        check(indent == ["13px", "33px"], "... a subpage's link 20 px further in %s" % indent)
+        check(indent == ["12px", "32px"], "... a subpage's link 20 px further in %s" % indent)
+        check(band == [[10, 19, 171, 27], [151, 26, 13, 12], [196, 26, 8, 11], 90, 90, 0, "rgb(166, 166, 166)"],
+              "... over the lists OneNote Online's band, inactive: the search box, its magnifier and the pin where "
+              "OneNote Online has them, the first tab and page 90 px down, nothing in it to click or type in, grey %s"
+              % band)
         check(at == [[48, 19], [145, 193], [87, 94, 211, 203]],
               "... and the page is a canvas: the title at the margin, the outline at its offset, the ink where its "
               "points are %s" % at)

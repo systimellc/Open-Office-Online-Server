@@ -39,6 +39,7 @@ bar.noedit.web = 文件庫不允許在瀏覽器中編輯此檔案
 bar.noedit.locks = 文件庫未提供此檔案的鎖定
 bar.noedit.update = 文件庫不接受儲存此檔案
 bar.noedit.onenote = 此伺服器可顯示筆記本，但尚無法編輯
+bar.one_editing = 測試版：可以變更段落和標題的文字，離開時即會儲存
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = 此位址由 WOPI 主機透過包含存取權杖的表單 POST 開啟。
@@ -123,6 +124,11 @@ one.untitled = 未命名頁面
 one.ink = 此頁面包含筆跡，此處不會顯示。
 one.empty = 此節沒有頁面。
 one.more = 未顯示的頁面: {1} 個 (節最多顯示 2000 個)。
+one.add_section = 節
+one.add_page = 頁面
+one.search = 在此頁面上搜尋
+one.inactive = 無法使用: 此檢視為唯讀。
+one.inactive_edit = 尚無法使用：只能變更段落和標題的文字。
 doc.prepare = 無法準備文件。
 doc.notpdf = 此檔案不是 PDF 文件。
 doc.magic = 檔案內容與其類型不符。
@@ -192,6 +198,13 @@ js.show_expired = 此檢視已過期。請在文件庫中重新載入頁面以�
 js.following = 正在跟隨簡報者
 js.presentation = 簡報
 js.slide_n = 投影片 {1}
+js.one.saving = 正在儲存…
+js.one.saved = 已儲存
+js.one.conflict = 未儲存：在此期間節已在其他位置被變更。請重新開啟。
+js.one.refused = 未儲存：此段落尚無法接受此變更。
+js.one.locked = 未儲存：其他人已鎖定此節。
+js.one.denied = 未儲存：您無權變更此節。
+js.one.failed = 未儲存：伺服器無法儲存變更。
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = 命令

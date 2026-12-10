@@ -39,6 +39,7 @@ bar.noedit.web = dokumentbiblioteket tillater ikke redigering i nettleseren
 bar.noedit.locks = dokumentbiblioteket tilbyr ikke låser for den
 bar.noedit.update = dokumentbiblioteket godtar ikke at den lagres
 bar.noedit.onenote = denne serveren viser notatblokker, men redigerer dem ikke ennå
+bar.one_editing = Testversjon: teksten i avsnitt og titler kan endres, og lagres når du forlater den
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Denne adressen åpnes av en WOPI-vert med en skjema-POST som inneholder tilgangstokenet.
@@ -123,6 +124,11 @@ one.untitled = Side uten tittel
 one.ink = Denne siden inneholder håndskrift, som ikke vises her.
 one.empty = Denne inndelingen har ingen sider.
 one.more = Sider som ikke vises: {1} (en inndeling viser høyst 2000).
+one.add_section = Inndeling
+one.add_page = Side
+one.search = Søk på denne siden
+one.inactive = Ikke tilgjengelig: denne visningen er skrivebeskyttet.
+one.inactive_edit = Ikke tilgjengelig ennå: bare teksten i avsnitt og titler kan endres.
 doc.prepare = Kan ikke klargjøre dokumentet.
 doc.notpdf = Filen er ikke et PDF-dokument.
 doc.magic = Innholdet i filen samsvarer ikke med typen.
@@ -192,6 +198,13 @@ js.show_expired = Denne visningen er utløpt. Last inn siden på nytt i dokument
 js.following = Følger presentatøren
 js.presentation = Presentasjon
 js.slide_n = Lysbilde {1}
+js.one.saving = Lagrer…
+js.one.saved = Lagret
+js.one.conflict = Ikke lagret: inndelingen er endret et annet sted i mellomtiden. Åpne den på nytt.
+js.one.refused = Ikke lagret: dette avsnittet kan ikke ta imot denne endringen ennå.
+js.one.locked = Ikke lagret: noen andre har låst inndelingen.
+js.one.denied = Ikke lagret: du har ikke lov til å endre denne inndelingen.
+js.one.failed = Ikke lagret: serveren kunne ikke lagre endringen.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Kommandoer

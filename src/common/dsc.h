@@ -498,6 +498,26 @@ void dsc_set_fatal_output(dsc_fatal_fn out);
  * bits: 32 or 64, the form the function expected. Does not return. */
 DSC_NORETURN void dsc_fatal(const struct dsc$descriptor *where, const void *d, int bits);
 
+/* A segmentation fault gets the same kind of report: SIGSEGV or SIGBUS
+ * (Linux), an access violation or in-page error nobody handled (Windows).
+ * Its first line, "%DSC-F-ACCVIO, access violation: write to 0x...,
+ * instruction at module+0x...", says what the instruction did to which
+ * address and where the instruction is; the -DSC-I-FRAME lines are the
+ * faulting thread's stack from that instruction on. Then the process ends
+ * as it would have without the report - by the signal's default action
+ * (a core dump), or through Windows Error Reporting with
+ * STATUS_ACCESS_VIOLATION. Nothing is caught and survived: a write into a
+ * guard page behind a zone's memory (vmsrt: every mapping it makes is
+ * followed by one that allows no access) is a fault like any other, and
+ * the report is there to find it. The lines are built without STR$ - the
+ * fault may have come while this thread held a zone's lock - and go to
+ * the output of dsc_set_fatal_output; should that output wait for such a
+ * lock, the process is ended after ten seconds all the same.
+ * dsc_fault_init sets the report up (the unhandled-exception filter, the
+ * signal handlers); a program calls it at its start, and again after
+ * starting a library that sets its own (LibreOffice). */
+void dsc_fault_init(void);
+
 /* the place of a check as one string literal: "src/x.c:123: name" */
 #define DSC__STR(x) #x
 #define DSC__LINE(x) DSC__STR(x)

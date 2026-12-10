@@ -56,9 +56,14 @@
  *   GET  state                    the current slide
  *   POST slide                    the presenter sets it
  *
+ *   below /oo/s/<session>/, for a OneNote view (POST /oo/onenote):
+ *   GET  view.html, s<n>.html     the notebook, a section's pages
+ *   POST onesave                  where the view edits: changed text of a
+ *                                 section, saved into it (h_onenote_save)
+ *
  *   GET  /oo/static/<version>/... viewer.css, start.js, editor.css,
- *                                 editor.js, bcast.js, the logo and the
- *                                 icon (ASSET)
+ *                                 editor.js, slides.js, onenote.js, the
+ *                                 logo and the icon (ASSET)
  *   GET  /favicon.ico             the icon, where browsers look unasked
  *
  * The frame page of a view is plain HTML without any script: the document
@@ -66,8 +71,9 @@
  * a script, each one file from this server and none inline: the start
  * page (the copy buttons; it works without), the editor frame (editor.js
  * paints the tiles LibreOffice renders and sends the input; the files of
- * that page are in web/ and get here through web_assets.h) and the
- * broadcast frame (bcast.js follows the presenter's slide).
+ * that page are in web/ and get here through web_assets.h), the
+ * broadcast frame (slides.js follows the presenter's slide) and, where a
+ * OneNote view edits, its section pages (onenote.js).
  *
  * The /op/ paths are those of Office Online Server, so links made for one
  * keep working; IIS compares them without regard to case, and so do we.
@@ -100,6 +106,7 @@ static const $DESCRIPTOR64_A(a_slides_html, web_slides_html);
 static const $DESCRIPTOR64_A(a_editor_css, web_editor_css);
 static const $DESCRIPTOR64_A(a_editor_js, web_editor_js);
 static const $DESCRIPTOR64_A(a_slides_js, web_slides_js);
+static const $DESCRIPTOR64_A(a_onenote_js, web_onenote_js);
 static const $DESCRIPTOR64_A(a_logo_png, systime_logo_png);
 static const $DESCRIPTOR64_A(a_favicon_ico, favicon_ico);
 #include "lo_profile.h"
@@ -164,7 +171,7 @@ static unsigned   g_edit_busy, g_edit_max, g_edit_doc_max;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -203,7 +210,7 @@ static void gate_init(const config *c)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -239,7 +246,7 @@ static int gate_enter(int anon)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -276,7 +283,7 @@ static void gate_leave(int anon)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -307,7 +314,7 @@ static int sess_settled(session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -388,7 +395,7 @@ static const $DESCRIPTOR(k_path_sep, PLAT_SEP);
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -441,7 +448,7 @@ void rq_begin(rq *r, unsigned int zone)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -484,7 +491,7 @@ void rq_end(rq *r)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -522,7 +529,7 @@ int rq_lang(rq *r)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -551,7 +558,7 @@ const struct dsc$descriptor *rq_ref(rq *r)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -591,7 +598,7 @@ struct dsc$descriptor *rq_dsc(rq *r)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -625,7 +632,7 @@ void rq_hdr(rq *r, const struct dsc$descriptor *name, const struct dsc$descripto
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -656,7 +663,7 @@ static void set_ctype(rq *r, const struct dsc$descriptor *ct)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -693,7 +700,7 @@ unsigned int app_new_zone(const struct dsc$descriptor *name)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -740,7 +747,7 @@ static void common_headers(rq *r)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -774,7 +781,7 @@ static void html_headers_anc(rq *r, const struct dsc$descriptor *anc)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -805,7 +812,7 @@ static const struct dsc$descriptor *ancestors_for(const session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -845,7 +852,7 @@ static void edit_headers_anc(rq *r, const struct dsc$descriptor *anc)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -882,7 +889,7 @@ static void bcast_headers_anc(rq *r, const struct dsc$descriptor *anc)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -922,7 +929,7 @@ static void start_headers(rq *r)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -980,7 +987,7 @@ static void page_head(buf *b, int lang, const struct dsc$descriptor *title, cons
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1019,7 +1026,7 @@ static void page_ref(buf *b, int lang, const struct dsc$descriptor *ref)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1066,7 +1073,7 @@ static void page_anc(rq *r, int status, const struct dsc$descriptor *title, cons
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1102,7 +1109,7 @@ static void page(rq *r, int status, const struct dsc$descriptor *title, const st
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1143,7 +1150,7 @@ static void gate_busy_page(rq *r, const struct dsc$descriptor *anc)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1179,7 +1186,7 @@ static void plain(rq *r, int status, const struct dsc$descriptor *ctype, const s
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1215,7 +1222,7 @@ static void log_detail(int level, const struct dsc$descriptor *what, const struc
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1252,7 +1259,7 @@ static void line_ref(struct dsc$descriptor *line, const struct dsc$descriptor *r
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1296,7 +1303,7 @@ static void log_ref_corr(int level, const struct dsc$descriptor *what, const str
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1347,7 +1354,7 @@ static void log_ref(rq *r, int level, const struct dsc$descriptor *what, const s
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1407,7 +1414,7 @@ static void log_wopi(int level, const struct dsc$descriptor *what, const struct 
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1452,7 +1459,7 @@ static void edit_refusal(const cfi *f, const struct dsc$descriptor *ext, int lan
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1498,7 +1505,7 @@ static void edit_caps(const cfi *f, struct dsc$descriptor *line)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1541,7 +1548,7 @@ static int build_discovery(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1569,7 +1576,7 @@ int app_reload_keys(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1608,7 +1615,7 @@ static void h_discovery(rq *r)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1648,9 +1655,10 @@ static int form_content_type(rq *r)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       OneNote: the frame shows view.html
+*   2026-12-08  Bruli       Claude       A OneNote view that edits says so
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1699,6 +1707,14 @@ static void frame_page(rq *r, const session *s)
         if (s->note.dsc$w_length) {
             buf_append(b, &f_note);
             ui_put(b, lang, UI_BAR_READONLY, &s->note, NULL, NULL);
+            buf_append(b, &f_span_end);
+        }
+        /* a OneNote view that edits says so, and what it edits - it is a
+         * test of the writer, and the user should know a change is saved
+         * into the notebook (h_onenote_save) */
+        if (s->one_edit) {
+            buf_append(b, &f_note);
+            ui_put(b, lang, UI_BAR_ONE_EDITING, NULL, NULL, NULL);
             buf_append(b, &f_span_end);
         }
         if (s->edit_url.dsc$w_length) {
@@ -1783,7 +1799,7 @@ static void frame_page(rq *r, const session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1954,7 +1970,7 @@ enum { LM_VIEW, LM_EDIT, LM_PRESENT, LM_ATTEND, LM_ONENOTE };
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *
 * Copyright: (C) Bruli, 2026
@@ -1986,7 +2002,7 @@ static int is_section_name(const struct dsc$descriptor *name)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *
 * Copyright: (C) Bruli, 2026
@@ -2026,10 +2042,11 @@ static int onenote_asked_edit(rq *r)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       OneNote: notebooks (folders) and sections
 *   2026-12-06  Bruli       Claude       OneNote read-only note from the catalog
+*   2026-12-08  Bruli       Claude       OneNote: the edit action edits where EnableOneNoteEditing says so
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2238,11 +2255,19 @@ static void launch(rq *r, int mode)
     s->embed = str$compare_eql(embed, &k_one) == 0;
     /* (after embed is known: an embedded view has no bar to show it in) */
     if (mode == LM_EDIT && !can_edit && !s->embed) str$copy_dx(&s->note, note);
-    /* OneNote is read here, not edited yet: a host that asked for its edit
-     * action (the notebook's default) is told so in the bar - in the page's
-     * language, as the other reasons there are (this one was English text
-     * in the code until a German bar showed it) */
-    if (s->onenote && !s->embed && onenote_asked_edit(r)) str$copy_dx(&s->note, T(r, UI_BAR_NOEDIT_ONENOTE));
+    /* OneNote: its edit action (the notebook's default) edits the text of
+     * paragraphs and titles where the server is told to - EnableOneNoteEditing,
+     * a test of the section writer - and EnableEditing is on too: a save
+     * takes a WOPI lock, and the lock's id is made as an editor's is
+     * (lock_id, whose key is loaded where editing is on). Not embedded: a
+     * page in another page has no bar to say that it edits. Elsewhere the
+     * host that asked for editing is told in the bar that notebooks are
+     * only shown - in the page's language, as the other reasons there are
+     * (this one was English text in the code until a German bar showed it).
+     * The bar of an editing view says what it does (frame_page). */
+    s->one_edit = s->onenote && !s->embed && onenote_asked_edit(r) && g_cfg->onenote_edit && g_cfg->editing;
+    if (s->onenote && !s->embed && onenote_asked_edit(r) && !s->one_edit)
+        str$copy_dx(&s->note, T(r, UI_BAR_NOEDIT_ONENOTE));
     if (ttl) s->expires_ms = ttl < now + 24u * 3600u * 1000u ? ttl : now + 24u * 3600u * 1000u;
     if (f.close_url.dsc$w_length) {
         /* only a link back into an allowed host: CloseUrl comes from the
@@ -2359,7 +2384,7 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2386,7 +2411,7 @@ static void h_view(rq *r) { launch(r, LM_VIEW); }
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2412,7 +2437,7 @@ static void h_edit(rq *r) { launch(r, LM_EDIT); }
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2438,7 +2463,7 @@ static void h_present(rq *r) { launch(r, LM_PRESENT); }
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2469,7 +2494,7 @@ static void h_attend(rq *r) { launch(r, LM_ATTEND); }
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *
 * Copyright: (C) Bruli, 2026
@@ -2503,7 +2528,7 @@ static void h_onenote(rq *r)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2560,7 +2585,7 @@ static void add_formats(buf *b)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2597,7 +2622,7 @@ static void trim_address(struct dsc$descriptor *v, const struct dsc$descriptor *
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2633,7 +2658,7 @@ static void copy_button(buf *b, int lang, const struct dsc$descriptor *field)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2847,7 +2872,7 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -2932,7 +2957,7 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -2978,7 +3003,7 @@ static int is_pdf(const struct dsc$descriptor *path)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3042,7 +3067,7 @@ static int magic_ok(const struct dsc$descriptor *ext, const struct dsc$descripto
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3121,7 +3146,7 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3190,7 +3215,7 @@ static int fetch(rq *r, session *s, const struct dsc$descriptor *in, int lang, s
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3267,7 +3292,7 @@ static const $DESCRIPTOR(k_note_alias, ".alias");
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3334,7 +3359,7 @@ static void worker_note(const struct dsc$descriptor *prof, const struct dsc$desc
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3373,7 +3398,7 @@ static void worker_says(const struct dsc$descriptor *prof, struct dsc$descriptor
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3407,7 +3432,7 @@ static void worker_fonts(const struct dsc$descriptor *prof, struct dsc$descripto
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3472,7 +3497,7 @@ static void worker_forget(const struct dsc$descriptor *prof)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3513,7 +3538,7 @@ int app_fonts_dir(const config *c, struct dsc$descriptor *dir)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3565,7 +3590,7 @@ static void fonts_give(const config *c, const struct dsc$descriptor *prof)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3646,7 +3671,7 @@ void app_fonts(const config *c, struct dsc$descriptor *report)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3764,7 +3789,7 @@ typedef struct fontlists {
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3803,7 +3828,7 @@ static void fontlist_want(const struct dsc$descriptor *prof)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -3883,7 +3908,7 @@ static unsigned fontlist_read(const struct dsc$descriptor *prof, const struct ds
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4050,7 +4075,7 @@ static const selftest_doc selftest_docs[APP_SELFTEST_DOCS] = {
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4141,7 +4166,7 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -4169,7 +4194,7 @@ static int sb_count(int set)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4218,7 +4243,7 @@ static void sb_names(struct dsc$descriptor *line, int set)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4267,7 +4292,7 @@ static int g_selftest_failed;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4311,7 +4336,7 @@ static void selftest_passed(struct dsc$descriptor *line, const uint64_t *ms, uns
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4385,7 +4410,7 @@ static void sb_result(struct dsc$descriptor *line, int set, int ok, const struct
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -4598,6 +4623,24 @@ enum { LK_OTHER = 0, LK_SECTION = 1, LK_INDEX = 2, LK_FOLDER = 3 };
 #define NB_BY_PATH      0x2u     /* a listing asked for by the group's path     */
 #define NB_PATH_IGNORED 0x4u     /* ... answered with the notebook's own listing */
 
+/* Why a group that only an index names is not shown - an index keeps the
+ * entries of groups deleted long ago, and OneNote Online shows none of them.
+ * Counted per reason (notebook.gone) for the log line, which so tells what
+ * the host answers for a folder it does not have:
+ *   NB_GONE_UNLISTED  the host lists folders, and none of that name: a host
+ *                     that lists folders lists them all, so the group is not
+ *                     asked for at all
+ *   NB_GONE_NOTFOUND  asked for by its path: 404
+ *   NB_GONE_EMPTY     asked for by its path: a listing with no section, no
+ *                     index and no folder - a group OneNote made has its own
+ *                     index at least, so an empty answer is a folder that is
+ *                     not there (or no longer holds anything to show)
+ *   NB_GONE_SAME      asked for by its path: the notebook's own listing - a
+ *                     host that answers a path it does not have with the
+ *                     folder above, or one that ignores the header
+ *   NB_GONE_FAILED    asked for by its path: another failure (logged)      */
+enum { NB_GONE_UNLISTED, NB_GONE_NOTFOUND, NB_GONE_EMPTY, NB_GONE_SAME, NB_GONE_FAILED, NB_GONE_N };
+
 /* a section or a section group of the notebook, in the order of the tabs */
 typedef struct {
     struct dsc$descriptor name;   /* the file's or the folder's name, as listed */
@@ -4622,6 +4665,7 @@ typedef struct notebook {
     unsigned how;                 /* NB_BY_* (above)                         */
     unsigned stale;               /* groups the index names that the host
                                    * does not have (deleted long ago)        */
+    unsigned gone[NB_GONE_N];     /* ... by reason (NB_GONE_*)               */
     unsigned single;              /* a section opened by itself: its address
                                    * is the session's, with the session's
                                    * token                                   */
@@ -4655,6 +4699,8 @@ typedef struct {
                                   * it (nb_same_list)                       */
     struct dsc$descriptor *prof; /* the worker's profile, for its notes      */
     unsigned       nidx;         /* indexes read so far (their file names)   */
+    unsigned       miss;         /* why nb_folder found no group by a path
+                                  * (NB_GONE_*), for its caller             */
 } nb_ctx;
 
 /*
@@ -4674,7 +4720,7 @@ typedef struct {
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups, a section read when chosen)
 *
 * Copyright: (C) Bruli, 2026
@@ -4707,7 +4753,7 @@ static void nb_free(notebook *nb)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups, a section read when chosen)
 *
 * Copyright: (C) Bruli, 2026
@@ -4743,7 +4789,7 @@ static notebook *nb_new(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups)
 *
 * Copyright: (C) Bruli, 2026
@@ -4775,7 +4821,7 @@ static void nb_truncate(notebook *nb, unsigned n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the order of a folder's sections)
 *
 * Copyright: (C) Bruli, 2026
@@ -4811,7 +4857,7 @@ static int is_index_name(const struct dsc$descriptor *name)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       Indexes and folders too (section groups)
 *
@@ -4858,7 +4904,7 @@ static int nb_child(void *ctx, const struct dsc$descriptor *name, const struct d
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups)
 *
 * Copyright: (C) Bruli, 2026
@@ -4891,7 +4937,7 @@ static void nb_list_free(rq *r, nb_list *l)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups)
 *
 * Copyright: (C) Bruli, 2026
@@ -4940,7 +4986,7 @@ static nb_list *nb_list_new(rq *r)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       A folder's address too (kind)
 *
@@ -5025,7 +5071,7 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *
 * Copyright: (C) Bruli, 2026
@@ -5062,7 +5108,7 @@ static int section_heading(buf *b, const struct dsc$descriptor *name)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the view as OneNote Online's)
 *
 * Copyright: (C) Bruli, 2026
@@ -5106,7 +5152,7 @@ static int one_place(buf *dst, const struct dsc64$descriptor *src, unsigned i)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the order of a folder's sections)
 *
 * Copyright: (C) Bruli, 2026
@@ -5190,7 +5236,7 @@ static unsigned nb_index_parse(const struct dsc64$descriptor *list, nb_ix *ix)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the order of a folder's sections)
 *
 * Copyright: (C) Bruli, 2026
@@ -5290,7 +5336,7 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups)
 *
 * Copyright: (C) Bruli, 2026
@@ -5341,7 +5387,7 @@ static unsigned nb_add(notebook *nb, const struct dsc$descriptor *name, const st
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups listed by their path)
 *
 * Copyright: (C) Bruli, 2026
@@ -5376,7 +5422,7 @@ static int nb_same_list(const nb_list *l, const nb_list *root)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups)
 *
 * Copyright: (C) Bruli, 2026
@@ -5399,12 +5445,16 @@ static int nb_name_cmp(const struct dsc$descriptor *a, const struct dsc$descript
 *              groups by name, each with what is in it - the way OneNote Online
 *              shows a notebook. A group is a folder the listing names (folder:
 *              its address, with tok), or one the index names that the listing
-*              does not: that one is asked for by its path from the notebook
-*              (path; MS-WOPI's X-WOPI-RelativeTarget), and is not shown if the
-*              host does not have it - an index keeps the names of groups that
-*              were deleted long ago. OneNote's recycle bin is not shown. 1 if
-*              the folder was listed; 0 if not - logged, unless the host said
-*              it has no such folder.
+*              does not - an index keeps the names of groups that were deleted
+*              long ago, and OneNote Online shows none of them. From a host
+*              that lists folders such a name is a deleted group, counted and
+*              not asked for; from one that lists none it is asked for by its
+*              path from the notebook (path; MS-WOPI's X-WOPI-RelativeTarget)
+*              and not shown if the answer is 404, an empty listing or the
+*              notebook's own listing. OneNote's recycle bin is not shown. 1 if
+*              the folder was listed; 0 if not, with the reason in c->miss
+*              (NB_GONE_*) - logged, unless the host said it has no such
+*              folder.
 *
 * Parameters:
 *
@@ -5427,8 +5477,9 @@ static int nb_name_cmp(const struct dsc$descriptor *a, const struct dsc$descript
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups)
+*   2026-12-07  Bruli       Claude       A group only the index names: shown only if the host has it
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5469,16 +5520,30 @@ static int nb_folder(nb_ctx *c, const url_t *folder, const struct dsc$descriptor
         goto done;
     }
     /* the folder itself, or - by its path - one below the notebook */
+    c->miss = NB_GONE_FAILED;
     if (!wopi_children(g_cfg, folder ? folder : c->src, folder ? tok : &c->s->token, folder ? NULL : path,
                        r->zone, nb_child, l, c->tr, &st, &err)) {
         if (st != 404) log_wopi(LOG_WARN, &l_children, &err, st, folder ? folder : c->src, c->tr);
+        else c->miss = NB_GONE_NOTFOUND;
         goto done;
     }
     if (!folder && path->dsc$w_length) {
+        /* A group asked for by its path. Not every answer of 200 is the
+         * folder: what a host answers for a path it does not have is not
+         * written down - SharePoint showed groups an index still named
+         * after they had been deleted. Two answers are taken as "no such
+         * folder": the notebook's own listing (the folder above, or the
+         * header ignored - which of the two, the walk tells at its end,
+         * convert_onenote), and an empty one. Neither ends the walk:
+         * another path may still be a folder the host has. */
         if (nb_same_list(l, c->root)) {
-            /* a host that does not know X-WOPI-RelativeTarget: none of
-             * the groups can be had so */
-            nb->how |= NB_PATH_IGNORED;
+            c->miss = NB_GONE_SAME;
+            goto done;
+        }
+        for (i = 0; i < l->n; i++)
+            if (l->kind[i] == LK_SECTION || l->kind[i] == LK_INDEX || l->kind[i] == LK_FOLDER) break;
+        if (i == l->n) {
+            c->miss = NB_GONE_EMPTY;
             goto done;
         }
         nb->how |= NB_BY_PATH;
@@ -5539,21 +5604,38 @@ static int nb_folder(nb_ctx *c, const url_t *folder, const struct dsc$descriptor
     }
 
     /* the groups: the folders listed, then those only the index names (in
-     * ord after them, as index entries: NB_LIST_MAX + j), each name once */
+     * ord after them, as index entries: NB_LIST_MAX + j), each name once.
+     * A host that lists folders - in this listing or in one before it, the
+     * notebook's own coming first - lists all of them: a name only the
+     * index has is a group deleted long ago, counted and not asked for.
+     * Only from a host that lists no folders is such a name asked for by
+     * its path. (The recycle bin, a folder too, says that the host lists
+     * folders as well as any other.) */
     for (i = 0; i < l->n; i++) {
         if (l->kind[i] != LK_FOLDER) continue;
+        nb->how |= NB_BY_FOLDER;
         if (str$case_blind_compare(&l->name[i], &k_bin) == 0) continue;
         ord[ng++] = i;
     }
-    if (!(nb->how & NB_PATH_IGNORED))
-        for (j = 0; j < nix && ng < NB_LIST_MAX * 2u; j++) {
-            if (!ix[j].group || str$case_blind_compare(&ix[j].name, &k_bin) == 0) continue;
-            for (k = 0; k < ng; k++) {
-                const struct dsc$descriptor *have = ord[k] < NB_LIST_MAX ? &l->name[ord[k]] : &ix[ord[k] - NB_LIST_MAX].name;
-                if (str$case_blind_compare(have, &ix[j].name) == 0) break;
-            }
-            if (k == ng) ord[ng++] = NB_LIST_MAX + j;
+    for (j = 0; j < nix && ng < NB_LIST_MAX * 2u; j++) {
+        if (!ix[j].group || str$case_blind_compare(&ix[j].name, &k_bin) == 0) continue;
+        for (k = 0; k < ng; k++) {
+            const struct dsc$descriptor *have = ord[k] < NB_LIST_MAX ? &l->name[ord[k]] : &ix[ord[k] - NB_LIST_MAX].name;
+            if (str$case_blind_compare(have, &ix[j].name) == 0) break;
         }
+        if (k < ng) continue;
+        if (nb->how & NB_BY_FOLDER) {
+            /* each name once here too: an index may name a group twice */
+            for (k = 0; k < j; k++)
+                if (ix[k].group && str$case_blind_compare(&ix[k].name, &ix[j].name) == 0) break;
+            if (k == j) {
+                nb->stale++;
+                nb->gone[NB_GONE_UNLISTED]++;
+            }
+            continue;
+        }
+        ord[ng++] = NB_LIST_MAX + j;
+    }
     for (k = 1; k < ng; k++) {
         unsigned v = ord[k];
         const struct dsc$descriptor *vn = v < NB_LIST_MAX ? &l->name[v] : &ix[v - NB_LIST_MAX].name;
@@ -5592,11 +5674,12 @@ static int nb_folder(nb_ctx *c, const url_t *folder, const struct dsc$descriptor
             url_free(&gsrc);
         } else {
             /* one only the index names: by its path, and gone if the host
-             * has no such folder */
+             * has no such folder (nb_folder says why, in c->miss) */
             listed = nb_folder(c, (const url_t *) 0, (const struct dsc$descriptor *) 0, &sub, depth + 1, g);
             if (!listed) {
                 nb_truncate(nb, before);
                 nb->stale++;
+                nb->gone[c->miss < NB_GONE_N ? c->miss : NB_GONE_FAILED]++;
             }
         }
     }
@@ -5649,7 +5732,7 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       The worker's note logged for a shown section
 *   2026-12-06  Bruli       Claude       The section's pages placed (one_place)
@@ -5804,7 +5887,7 @@ typedef struct { uint32_t bar, list, column, hover, plhover; } nb_tint;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (sections in their colours)
 *
 * Copyright: (C) Bruli, 2026
@@ -5840,7 +5923,7 @@ static uint32_t rgb_mix(uint32_t a, uint32_t b, unsigned pa)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (sections in their colours)
 *
 * Copyright: (C) Bruli, 2026
@@ -5875,7 +5958,7 @@ static double hue_part(double p, double q, double t)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (sections in their colours)
 *
 * Copyright: (C) Bruli, 2026
@@ -5925,7 +6008,7 @@ static uint32_t nb_bar_of(uint32_t ref)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (sections in their colours)
 *
 * Copyright: (C) Bruli, 2026
@@ -5970,7 +6053,7 @@ static void nb_tint_of(uint32_t ref, nb_tint *t)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (sections in their colours)
 *
 * Copyright: (C) Bruli, 2026
@@ -6010,7 +6093,7 @@ static int buf_append_rgb(buf *b, uint32_t rgb)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups, a section read when chosen)
 *
 * Copyright: (C) Bruli, 2026
@@ -6093,11 +6176,12 @@ static int nb_tabs(buf *b, const notebook *nb, unsigned cur)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       Laid out as OneNote Online: tabs, page list, one page
 *   2026-12-06  Bruli       Claude       Measured against OneNote Online: colours, sizes, canvas
 *   2026-12-06  Bruli       Claude       Section groups; a section read when it is chosen
+*   2026-12-07  Bruli       Claude       The log says why each group the index names was left out
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6114,6 +6198,16 @@ static void convert_onenote(rq *r, session *s)
     static const $DESCRIPTOR(k_ignored, "; the groups the index names could not be listed: the host answered "
                                         "X-WOPI-RelativeTarget with the notebook's own listing");
     static const $DESCRIPTOR(k_stale, "; groups the index names that the host does not have: ");
+    /* the reasons, NB_GONE_* in that order: what the host answered */
+    static const $DESCRIPTOR(k_gone0, "not among the folders it lists ");
+    static const $DESCRIPTOR(k_gone1, "not found ");
+    static const $DESCRIPTOR(k_gone2, "an empty listing ");
+    static const $DESCRIPTOR(k_gone3, "the notebook's own listing ");
+    static const $DESCRIPTOR(k_gone4, "failed ");
+    static const struct dsc$descriptor *const gone_txt[NB_GONE_N] = { &k_gone0, &k_gone1, &k_gone2, &k_gone3, &k_gone4 };
+    static const $DESCRIPTOR(k_open, " (");
+    static const $DESCRIPTOR(k_comma, ", ");
+    static const $DESCRIPTOR(k_close, ")");
     static const $DESCRIPTOR(k_profile, "profile");
     static const $DESCRIPTOR(k_empty, "");
     struct dsc$descriptor *line = rq_dsc(r), *prof = rq_dsc(r);
@@ -6178,12 +6272,33 @@ static void convert_onenote(rq *r, session *s)
         str$append(line, &k_more);
         dsc_append_u64(line, nb->more);
     }
+    /* the notebook's own listing for every path asked for, and no path
+     * answered otherwise: the host ignores X-WOPI-RelativeTarget, and the
+     * groups so asked for cannot be told present or gone - not counted as
+     * gone then */
+    if (nb->gone[NB_GONE_SAME] && !(nb->how & NB_BY_PATH)) {
+        nb->how |= NB_PATH_IGNORED;
+        nb->stale -= nb->gone[NB_GONE_SAME];
+        nb->gone[NB_GONE_SAME] = 0;
+    }
     if (nb->how & NB_BY_FOLDER) str$append(line, &k_by_folder);
     if (nb->how & NB_BY_PATH) str$append(line, &k_by_path);
     if (nb->how & NB_PATH_IGNORED) str$append(line, &k_ignored);
     if (nb->stale) {
+        unsigned w, first = 1;
         str$append(line, &k_stale);
         dsc_append_u64(line, nb->stale);
+        /* and what the host answered for them - the one thing that tells
+         * how a host treats a folder it does not have */
+        str$append(line, &k_open);
+        for (w = 0; w < NB_GONE_N; w++) {
+            if (!nb->gone[w]) continue;
+            if (!first) str$append(line, &k_comma);
+            str$append(line, gone_txt[w]);
+            dsc_append_u64(line, nb->gone[w]);
+            first = 0;
+        }
+        str$append(line, &k_close);
     }
     log_ref(r, LOG_INFO, line, NULL);
     str$free1_dx(&s->ref);
@@ -6227,8 +6342,10 @@ done:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups, a section read when chosen)
+*   2026-12-07  Bruli       Claude       OneNote Online's band over the lists, inactive; lists in 10 pt
+*   2026-12-08  Bruli       Claude       Where the view edits: its script, texts and the session it sends to
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6265,7 +6382,16 @@ static void onenote_document(rq *r, session *s, long want)
      * page, a white canvas on which every element stands where the file
      * puts it (onehtml.h) - its title in Calibri Light 20 pt over a grey line
      * at least 250 px long, the date and time in grey 10 pt below, the text
-     * in Calibri 11 pt. Lists in Segoe UI 14 px. The colours are the
+     * in Calibri 11 pt. Lists in Segoe UI 10 pt (13.33 px: OneNote Online's
+     * names measure 5 % narrower than at 14 px, every one of them). Over
+     * the tabs and the page list a band 80 px high, as OneNote Online has
+     * it: "+ Section" over the tabs, the search box with its pin and
+     * "+ Page" over the page list - all of it inactive here, grey, no link
+     * and no form control, its tooltip saying why: the view is read-only,
+     * and a search would need script, which its policy does not allow. The
+     * band is drawn with the place, size and icons of OneNote Online's, so
+     * that the rows below it stand where they stand there (the first at 90
+     * px); the page beside it begins at the top, as there. The colours are the
      * section's (nb_tint_of), written into the second style below. A group
      * opens without script: <details>. The notebook's name is not repeated
      * here: the frame's bar above the view carries it, where OneNote Online
@@ -6275,8 +6401,10 @@ static void onenote_document(rq *r, session *s, long want)
         "html,body{margin:0;height:100%}"
         "body{font:14px/1.3 \"Segoe UI\",\"Segoe UI Web (West European)\",-apple-system,Carlito,Arial,"
         "sans-serif;color:#262626;background:#fff}"
-        ".one{display:grid;grid-template-columns:130px 222px minmax(0,1fr);height:100vh}"
-        ".tabs{grid-column:1;grid-row:1;overflow:auto;padding:10px 0}"
+        ".one{display:grid;grid-template-columns:130px 222px minmax(0,1fr);grid-template-rows:80px minmax(0,1fr);"
+        "height:100vh}"
+        ".tabs,.plist,.bt,.bp{font-size:13.33px}"
+        ".tabs{grid-column:1;grid-row:2;overflow:auto;padding:10px 0}"
         ".tabs a,.tabs summary{display:block;height:40px;line-height:40px;margin:0 0 6px;margin-inline-start:8px;"
         "padding:0;padding-inline-start:12px;border-inline-start:5px solid #bbb;color:#262626;"
         "text-decoration:none;white-space:nowrap;overflow:hidden}"
@@ -6293,11 +6421,34 @@ static void onenote_document(rq *r, session *s, long want)
         ".tabs .d4{margin-inline-start:68px}.tabs .d5{margin-inline-start:82px}.tabs .d6{margin-inline-start:96px}"
         ".tabs .d7{margin-inline-start:110px}"
         ".sec{display:contents}"
-        ".plist{grid-column:2;grid-row:1;overflow:auto;border-inline-end:2px solid #f5f5f5;padding:10px 0}"
+        ".plist{grid-column:2;grid-row:2;overflow:auto;border-inline-end:2px solid #f5f5f5;padding:10px 0}"
         ".plist a{display:block;height:40px;line-height:40px;margin-inline-start:8px;padding:0;"
-        "padding-inline-start:13px;color:#262626;text-decoration:none;white-space:nowrap;overflow:hidden}"
-        ".plist a.l2{padding-inline-start:33px}.plist a.l3{padding-inline-start:53px}"
-        ".page{grid-column:3;grid-row:1;display:none;overflow:auto;min-width:0;background:#fff;color:#000;"
+        "padding-inline-start:12px;color:#262626;text-decoration:none;white-space:nowrap;overflow:hidden}"
+        ".plist a.l2{padding-inline-start:32px}.plist a.l3{padding-inline-start:52px}"
+        /* the band: inactive entries of OneNote Online's, measured from it
+         * - "+" icons of 10 x 10 px with strokes of 2, the labels 26 px (27
+         * over the page list) after the icon's place, the rows' middle at
+         * 72 px; the search box 171 x 27 px at (10, 19), its text 5 px in,
+         * the magnifier 13 x 12 px and the arrow at its end (the text is cut
+         * where the magnifier begins); the pin at (196, 26). Grey for all of
+         * it, OneNote's colour for what cannot be used. */
+        ".bt,.bp{position:relative;color:#a6a6a6;cursor:default;user-select:none}"
+        ".bt{grid-column:1;grid-row:1}"
+        ".bp{grid-column:2;grid-row:1;border-inline-end:2px solid #fefefe}"
+        ".add{position:absolute;top:56px;inset-inline-start:0;height:32px;line-height:32px;"
+        "padding-inline-start:26px;white-space:nowrap}"
+        ".bp .add{inset-inline-start:12px;padding-inline-start:27px}"
+        ".add::before{content:\"\";position:absolute;inset-inline-start:7px;top:11px;width:10px;height:10px;"
+        "background:linear-gradient(currentColor,currentColor) 4px 0/2px 10px no-repeat,"
+        "linear-gradient(currentColor,currentColor) 0 4px/10px 2px no-repeat}"
+        ".srch{position:absolute;top:19px;inset-inline-start:10px;width:171px;height:27px;box-sizing:border-box;"
+        "border:1px solid #d3d3d3;background:#fff;line-height:25px;padding-inline-start:5px;white-space:nowrap}"
+        ".srch span{display:inline-block;max-width:133px;overflow:hidden;vertical-align:top}"
+        ".srch .mag{position:absolute;inset-inline-start:140px;top:6px}"
+        ".srch .dd{position:absolute;inset-inline-start:161px;top:11px;border-style:solid;border-width:3px 2.5px 0;"
+        "border-color:currentColor transparent transparent}"
+        ".bp .pin{position:absolute;inset-inline-start:196px;top:26px}"
+        ".page{grid-column:3;grid-row:1/3;display:none;overflow:auto;min-width:0;background:#fff;color:#000;"
         "direction:ltr}"
         ".page:target{display:block}"
         ".one:not(:has(.page:target)) .page:first-of-type{display:block}"
@@ -6326,13 +6477,51 @@ static void onenote_document(rq *r, session *s, long want)
         "</style>");
     /* the section's colours: the column's tint, a row under the mouse, the
      * chosen tab, the page list (nb_tint_of) */
-    static const $DESCRIPTOR(c_tabs, "<style>.tabs{background:");
+    static const $DESCRIPTOR(c_tabs, "<style>.tabs,.bt{background:");
     static const $DESCRIPTOR(c_hover, "}.tabs a:hover,.tabs summary:hover{background:");
     static const $DESCRIPTOR(c_on, "}.tabs a.on{background:");
     static const $DESCRIPTOR(c_on_bar, ";border-color:");
-    static const $DESCRIPTOR(c_plist, "}.plist{background:");
+    static const $DESCRIPTOR(c_plist, "}.plist,.bp{background:");
     static const $DESCRIPTOR(c_plhover, "}.plist a:hover{background:");
-    static const $DESCRIPTOR(c_end, "}</style></head><body>\n<div class=\"one\">\n<nav class=\"tabs\">\n");
+    static const $DESCRIPTOR(c_end, "}</style>");
+    static const $DESCRIPTOR(c_body, "</head><body>\n<div class=\"one\">\n");
+    /* where the view edits (s->one_edit): a run that can be edited is
+     * marked as OneNote Online marks the one under the mouse and the one
+     * being edited; a run not saved has a red frame; the state of the last
+     * save stands at the top of the page. The page's texts for the script
+     * (ui_json, "js.one."), the script itself (web/onenote.js), and the
+     * session and the section it sends with a change. */
+    static const $DESCRIPTOR(e_style, "<style>[data-k][contenteditable]{outline:none;border-radius:2px}"
+                                      "[data-k][contenteditable]:hover{box-shadow:0 0 0 1px #c8c8c8}"
+                                      "[data-k][contenteditable]:focus{box-shadow:0 0 0 1px #7719aa;cursor:text}"
+                                      "[data-k].unsaved{box-shadow:0 0 0 1px #a4262c}"
+                                      ".stat{position:fixed;top:6px;inset-inline-end:16px;z-index:1;margin:0;"
+                                      "padding:2px 8px;font-size:12px;color:#605e5c;background:#fff}"
+                                      ".stat:empty{display:none}.stat.bad{color:#a4262c}</style>");
+    static const $DESCRIPTOR(e_texts, "<script type=\"application/json\" id=\"ui-texts\">");
+    static const $DESCRIPTOR(e_texts_end, "</script>");
+    static const $DESCRIPTOR(e_script, "<script src=\"" ASSET("onenote.js") "\" defer></script>");
+    static const $DESCRIPTOR(e_js_prefix, "js.one.");
+    static const $DESCRIPTOR(e_body, "</head><body data-sid=\"");
+    static const $DESCRIPTOR(e_body_sec, "\" data-sec=\"");
+    static const $DESCRIPTOR(e_body_end, "\">\n<div class=\"one\">\n<p id=\"onestat\" class=\"stat\" role=\"status\" "
+                                         "aria-live=\"polite\"></p>\n");
+    static const $DESCRIPTOR(csp_edit, "default-src 'none'; img-src data:; style-src 'unsafe-inline'; "
+                                       "script-src 'self'; connect-src 'self'; frame-ancestors 'self' ");
+    /* the band (above): its texts in the page's language, between these */
+    static const $DESCRIPTOR(b_tabs, "<div class=\"bt\" title=\"");
+    static const $DESCRIPTOR(b_add, "\"><span class=\"add\" aria-disabled=\"true\">");
+    static const $DESCRIPTOR(b_tabs_end, "</span></div>\n<div class=\"bp\" title=\"");
+    static const $DESCRIPTOR(b_search, "\"><div class=\"srch\" aria-disabled=\"true\"><span>");
+    static const $DESCRIPTOR(b_icons, "</span><svg class=\"mag\" width=\"13\" height=\"12\" viewBox=\"0 0 13 12\" "
+                                      "aria-hidden=\"true\"><circle cx=\"8.5\" cy=\"4.5\" r=\"3.8\" fill=\"none\" "
+                                      "stroke=\"currentColor\" stroke-width=\"1.4\"/><path d=\"M5.6 7.4 1.6 11\" "
+                                      "stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\"/></svg>"
+                                      "<i class=\"dd\"></i></div><svg class=\"pin\" width=\"8\" height=\"11\" "
+                                      "viewBox=\"0 0 8 11\" shape-rendering=\"crispEdges\" aria-hidden=\"true\">"
+                                      "<path fill=\"currentColor\" d=\"M1 0h6v1H1zM2 1h4v4H2zM1 5h6v1H1zM0 6h8v1H0zM3 7h2v4H3z\"/>"
+                                      "</svg><span class=\"add\" aria-disabled=\"true\">");
+    static const $DESCRIPTOR(b_end, "</span></div>\n<nav class=\"tabs\">\n");
     static const $DESCRIPTOR(h_note, "<p class=\"note\">");
     static const $DESCRIPTOR(h_note_end, "</p>\n");
     static const $DESCRIPTOR(h_tabs_end, "</nav>\n");
@@ -6350,7 +6539,7 @@ static void onenote_document(rq *r, session *s, long want)
     notebook *nb = (notebook *) s->notebook;
     struct dsc$descriptor *csp = rq_dsc(r), *out = rq_dsc(r);
     buf *b = &r->out;
-    unsigned k, i;
+    unsigned k, i, inactive;
     int ready, ok;
     nb_tint t;
 
@@ -6397,7 +6586,13 @@ static void onenote_document(rq *r, session *s, long want)
      * popups). Its markup and styles are the server's own (onehtml.c, and
      * here); the policy holds should a worker ever be made to write
      * something else. */
-    if (!$VMS_STATUS_SUCCESS(str$concat(csp, &csp_one, ancestors_for(s), DSC_END))) r->oom = 1;
+    /* Where the view edits, the page runs one script - this server's own,
+     * from its address (script-src 'self': nothing inline, so nothing the
+     * worker wrote can run) - which sends a change to this server and to
+     * no other (connect-src 'self'), and is not a sandbox: a sandboxed page
+     * has no origin of its own to send to. */
+    if (!$VMS_STATUS_SUCCESS(str$concat(csp, s->one_edit ? &csp_edit : &csp_one, ancestors_for(s), DSC_END)))
+        r->oom = 1;
     rq_hdr(r, &hn_csp, csp);
     rq_hdr(r, &hn_cache, &hv_no_store);
     ok = buf_append(b, &h_head) && buf_append(b, ui_tag(rq_lang(r))) &&
@@ -6411,7 +6606,25 @@ static void onenote_document(rq *r, session *s, long want)
          buf_append_rgb(b, t.hover) && buf_append(b, &c_on) && buf_append_rgb(b, t.list) &&
          buf_append(b, &c_on_bar) && buf_append_rgb(b, t.bar) && buf_append(b, &c_plist) &&
          buf_append_rgb(b, t.list) && buf_append(b, &c_plhover) && buf_append_rgb(b, t.plhover) &&
-         buf_append(b, &c_end) && nb_tabs(b, nb, k);
+         buf_append(b, &c_end);
+    if (s->one_edit) {
+        struct dsc$descriptor sid;
+        dsc_view(&sid, s->id, SID_LEN);
+        ok = ok && buf_append(b, &e_style) && buf_append(b, &e_texts) && ui_json(b, rq_lang(r), &e_js_prefix) &&
+             buf_append(b, &e_texts_end) && buf_append(b, &e_script) && buf_append(b, &e_body) &&
+             buf_append(b, &sid) && buf_append(b, &e_body_sec) && buf_append_u64(b, k) && buf_append(b, &e_body_end);
+    } else {
+        ok = ok && buf_append(b, &c_body);
+    }
+    /* the band's entries are inactive in either view; the tooltip says why
+     * in the words of the view (read-only, or editing text only) */
+    inactive = s->one_edit ? UI_ONE_INACTIVE_EDIT : UI_ONE_INACTIVE;
+    ok = ok && buf_append(b, &b_tabs) && ui_put(b, rq_lang(r), inactive, NULL, NULL, NULL) &&
+         buf_append(b, &b_add) && ui_put(b, rq_lang(r), UI_ONE_ADD_SECTION, NULL, NULL, NULL) &&
+         buf_append(b, &b_tabs_end) && ui_put(b, rq_lang(r), inactive, NULL, NULL, NULL) &&
+         buf_append(b, &b_search) && ui_put(b, rq_lang(r), UI_ONE_SEARCH, NULL, NULL, NULL) &&
+         buf_append(b, &b_icons) && ui_put(b, rq_lang(r), UI_ONE_ADD_PAGE, NULL, NULL, NULL) &&
+         buf_append(b, &b_end) && nb_tabs(b, nb, k);
     ready = nb->node[k].state == NB_READY;
     i = nb->more;
     plat_unlock(&s->work);
@@ -6477,7 +6690,7 @@ static void onenote_document(rq *r, session *s, long want)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (a section read when chosen)
 *
 * Copyright: (C) Bruli, 2026
@@ -6526,7 +6739,7 @@ static long section_doc(const struct dsc$descriptor *tail)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       OneNote views go to convert_onenote
 *
@@ -6662,7 +6875,7 @@ static void convert(rq *r, session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -6690,7 +6903,7 @@ static void release_session(void *arg)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -6762,7 +6975,7 @@ static void disposition(rq *r, const session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       OneNote: HTML under a no-script policy
 *   2026-12-06  Bruli       Claude       OneNote: a section's document (s<n>.html)
@@ -6947,7 +7160,7 @@ static int        g_docs_ready;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -6986,7 +7199,7 @@ enum { RPC_INTERACTIVE, RPC_LOAD, RPC_SAVE };
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -7036,7 +7249,7 @@ static unsigned rpc_timeout_ms(int kind)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -7105,7 +7318,7 @@ static const $DESCRIPTOR64(k_no_payload, "");
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -7137,7 +7350,7 @@ static int worker_rpc(rq *r, editdoc *d, unsigned char type, const struct dsc64$
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -7215,7 +7428,7 @@ static int           g_lock_key_ok;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -7265,7 +7478,7 @@ static void lock_key_load(const config *c)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -7281,6 +7494,451 @@ static int lock_id(struct dsc$descriptor *out, const struct dsc$descriptor *wopi
     if (!g_lock_key_ok || !plat_hmac_sha256(&g_lock_key_d, wopisrc, mac)) return 0;
     dsc_view(&mac_d, mac, sizeof mac);
     return $VMS_STATUS_SUCCESS(str$copy_dx(out, &k_head)) && $VMS_STATUS_SUCCESS(b64_append(out, &mac_d, 1));
+}
+
+/* ---- a OneNote view's edit saved (POST onesave) --------------------------- */
+
+/* the most runs one request saves (web/onenote.js sends at most 32 at a
+ * time) and the random bytes a save is handed (lokworker.c, run_onesave:
+ * 4096, a GUID takes 16) */
+#define ONESAVE_MAX_EDITS 32u
+#define ONESAVE_RND       4096u
+
+/*
+* Function: onesave_field
+*
+* Description: Form field name<i> of the body form (name a short ASCII prefix,
+*              i its number) into v, decoded. 1 if it is there, once, and
+*              decodes; else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       form       dsc$descriptor *  const           IN
+*       name       dsc$descriptor *  const           IN
+*       i          unsigned          -               IN
+*       v          dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if form, name
+*               or v are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int onesave_field(const struct dsc$descriptor *form, const struct dsc$descriptor *name, unsigned i,
+                         struct dsc$descriptor *v)
+{
+    DSC_IN(form);
+    DSC_IN(name);
+    DSC_IN(v);
+    $DESCRIPTOR_D(full);
+    int rc;
+    if (!$VMS_STATUS_SUCCESS(str$copy_dx(&full, name)) || !$VMS_STATUS_SUCCESS(dsc_append_u64(&full, i))) {
+        str$free1_dx(&full);
+        return 0;
+    }
+    rc = param_get(form, &full, 1, v);
+    str$free1_dx(&full);
+    return rc == 1;
+}
+
+/*
+* Function: onesave_text_ok
+*
+* Description: 1 if t can be a run's text in the edits file the worker reads
+*              (lokworker.c, run_onesave): valid UTF-8, and no line feed,
+*              carriage return or NUL - the file has a line a text, a run is
+*              one paragraph ([MS-ONE] 2.2.23: no line feed in it), and the
+*              view never shows a NUL.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       t          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if t is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int onesave_text_ok(const struct dsc$descriptor *t)
+{
+    DSC_IN(t);
+    unsigned short i;
+    if (!utf8_valid_dx(t)) return 0;
+    for (i = 0; i < t->dsc$w_length; i++) {
+        char c = t->dsc$a_pointer[i];
+        if (c == '\n' || c == '\r' || c == 0) return 0;
+    }
+    return 1;
+}
+
+/*
+* Function: onesave_key_ok
+*
+* Description: 1 if k is a run's identity as the view writes it (onehtml.c,
+*              key_attr): 32 lower-case hexadecimal digits, a point, 1 to 10
+*              decimal digits.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       k          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if k is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int onesave_key_ok(const struct dsc$descriptor *k)
+{
+    DSC_IN(k);
+    unsigned short i, n = k->dsc$w_length;
+    if (n < 34u || n > 43u || k->dsc$a_pointer[32] != '.') return 0;
+    for (i = 0; i < n; i++) {
+        char c = k->dsc$a_pointer[i];
+        if (i == 32u) continue;
+        if (i < 32u ? !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) : !(c >= '0' && c <= '9')) return 0;
+    }
+    return 1;
+}
+
+/*
+* Function: h_onenote_save
+*
+* Description: POST /oo/s/<id>/onesave: the changes the editing page of a
+*              OneNote view sends (web/onenote.js) - section s, n runs, each
+*              with its page p<i>, identity k<i>, the text it had o<i> and the
+*              text it is to have t<i> - saved into the section on the host.
+*
+*              In this order, so that nothing anybody else saves is lost: the
+*              section is locked (a WOPI lock of this server's, as an editor's
+*              - lock_id); then fetched as it is now; the worker checks that
+*              every run is on its page and still reads what the page showed,
+*              and only then makes the changes and writes the section
+*              (lokworker.c, run_onesave, with the writers of src/one); the
+*              result is put (PutFile) under the lock, and the lock given back.
+*              A section somebody else has locked is not saved; nor is a
+*              section the host does not let this user change (CheckFileInfo:
+*              UserCanWrite, not ReadOnly, SupportsUpdate, SupportsLocks).
+*
+*              The answer is JSON for the page: {"ok":true}, or {"ok":false,
+*              "why":...} - "conflict" (a run changed elsewhere meanwhile, or
+*              is gone), "refused" (the writer cannot save that text there
+*              yet), "locked", "denied", "failed" (anything else: the log line
+*              says what). A section that was saved is read again from the host
+*              the next time it is shown (its state is NB_NEW again), so the
+*              view never shows a copy older than the host's.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*
+* Side effects: Through gate_enter, gate_leave, log_ref, log_wopi,
+*               plat_file_size, plat_read_file and 10 more: changes dsc_nul,
+*               g_evsrc, g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
+*               g_turned_away and 1 more; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; starts, ends or controls processes and jobs;
+*               sends on the network; changes security settings of objects;
+*               writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void h_onenote_save(rq *r, session *s)
+{
+    static const $DESCRIPTOR(j_ok, "{\"ok\":true}");
+    static const $DESCRIPTOR(j_conflict, "{\"ok\":false,\"why\":\"conflict\"}");
+    static const $DESCRIPTOR(j_refused, "{\"ok\":false,\"why\":\"refused\"}");
+    static const $DESCRIPTOR(j_locked, "{\"ok\":false,\"why\":\"locked\"}");
+    static const $DESCRIPTOR(j_denied, "{\"ok\":false,\"why\":\"denied\"}");
+    static const $DESCRIPTOR(j_failed, "{\"ok\":false,\"why\":\"failed\"}");
+    static const $DESCRIPTOR(p_s, "s");
+    static const $DESCRIPTOR(p_n, "n");
+    static const $DESCRIPTOR(p_p, "p");
+    static const $DESCRIPTOR(p_k, "k");
+    static const $DESCRIPTOR(p_o, "o");
+    static const $DESCRIPTOR(p_t, "t");
+    static const $DESCRIPTOR(l_child, "OneNote: section not saved");
+    static const $DESCRIPTOR(l_cfi, "CheckFileInfo failed");
+    static const $DESCRIPTOR(l_lock, "WOPI lock");
+    static const $DESCRIPTOR(l_getfile, "GetFile failed");
+    static const $DESCRIPTOR(l_put, "PutFile failed");
+    static const $DESCRIPTOR(l_unlock, "WOPI unlock failed");
+    static const $DESCRIPTOR(l_saved, "OneNote: section saved");
+    static const $DESCRIPTOR(r_denied, "the document library does not let this user change the section "
+                                       "(UserCanWrite, ReadOnly, SupportsUpdate, SupportsLocks)");
+    static const $DESCRIPTOR(r_locked, "the section is locked by another program; its lock: ");
+    static const $DESCRIPTOR(r_conflict, "a run changed elsewhere since the page was shown, or is not on its "
+                                         "page any more: nothing saved");
+    static const $DESCRIPTOR(r_refused, "the section writer cannot save this text in that run yet: nothing "
+                                        "saved");
+    static const $DESCRIPTOR(r_worker, "the worker did not save the section");
+    static const $DESCRIPTOR(r_size, "the section is larger than MaxFileSizeMB");
+    static const $DESCRIPTOR(r_lockid, "no lock id (EnableEditing is off?)");
+    static const $DESCRIPTOR(r_nolock, "(the host named none)");
+    static const $DESCRIPTOR(k_sep2, ": ");
+    static const $DESCRIPTOR(k_changes, " run(s), ");
+    static const $DESCRIPTOR(k_bytes, " bytes");
+    static const $DESCRIPTOR(k_profile, "profile");
+    static const $DESCRIPTOR(k_save, "save");
+    static const $DESCRIPTOR(k_saved, "saved");
+    static const $DESCRIPTOR(k_out, "out");
+    static const $DESCRIPTOR(k_dot_one, ".one");
+    static const $DESCRIPTOR(k_dot_html, ".html");
+    static const $DESCRIPTOR(k_edits, ".edits");
+    static const $DESCRIPTOR(k_result, ".result");
+    static const $DESCRIPTOR(k_head, "onesave 1\n");
+    static const $DESCRIPTOR(k_nl, "\n");
+    static const $DESCRIPTOR(w_saved, "saved");
+    static const $DESCRIPTOR(w_conflict, "conflict");
+    static const $DESCRIPTOR(w_refused, "refused");
+    const struct dsc$descriptor *answer = &j_failed;
+    notebook *nb = (notebook *) s->notebook;
+    struct dsc$descriptor form, *v = rq_dsc(r), *tok = rq_dsc(r), *err = rq_dsc(r), *why = rq_dsc(r);
+    struct dsc$descriptor *prof = rq_dsc(r), *in = rq_dsc(r), *out = rq_dsc(r), *epath = rq_dsc(r);
+    struct dsc$descriptor *rpath = rq_dsc(r), *lock = rq_dsc(r), *cur = rq_dsc(r), *wsrc = rq_dsc(r);
+    struct dsc$descriptor *detail = rq_dsc(r), *html = rq_dsc(r);
+    uint64_t sec = 0, n = 0, pg, max = (uint64_t) g_cfg->max_file_mb * MB;
+    unsigned i, k;
+    int st = 0, locked = 0, named = 0, entered = 0, rc;
+    unsigned char rnd[ONESAVE_RND];
+    struct dsc$descriptor rnd_d;
+    buf edits, result;
+    url_t src, csrc;
+    wopi_trace tr;
+    cfi f;
+
+    url_init(&src);
+    url_init(&csrc);
+    wopi_trace_init(&tr);
+    str$copy_dx(&tr.corr, rq_ref(r));
+    cfi_init(&f);
+    buf_init(&edits, r->zone, (size_t) 64u * MB);
+    buf_init(&result, r->zone, 64);
+
+    /* the form: s, n, and n times p, k, o, t - every one checked before
+     * anything is asked of the host */
+    if (r->body_too_big || !$VMS_STATUS_SUCCESS(dsc64_text(&form, &r->body, 0, r->body.dsc64$q_length)) ||
+        param_get(&form, &p_s, 1, v) != 1 || !dsc_to_u64(v, &sec) || param_get(&form, &p_n, 1, v) != 1 ||
+        !dsc_to_u64(v, &n) || n == 0 || n > ONESAVE_MAX_EDITS || !nb) {
+        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+        goto out;
+    }
+    plat_lock(&s->work);
+    k = sec < nb->n && !nb->node[sec].group ? (unsigned) sec : NB_NODES_MAX;
+    plat_unlock(&s->work);
+    if (k == NB_NODES_MAX) {
+        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+        goto out;
+    }
+    /* the edits file (lokworker.c, run_onesave): its head, the random
+     * bytes of the save in hexadecimal, then four lines a run */
+    dsc_view(&rnd_d, rnd, sizeof rnd);
+    if (!plat_random(&rnd_d)) {
+        log_ref(r, LOG_ERROR, &l_child, &r_worker);
+        goto answer;
+    }
+    {
+        $DESCRIPTOR_D(hex);
+        int ok = $VMS_STATUS_SUCCESS(dsc_append_hex(&hex, &rnd_d)) && buf_append(&edits, &k_head) &&
+                 buf_append(&edits, &hex) && buf_append(&edits, &k_nl);
+        dsc_wipe(&hex);
+        str$free1_dx(&hex);
+        mem_fill(rnd, 0, sizeof rnd);
+        if (!ok) { r->oom = 1; goto out; }
+    }
+    for (i = 0; i < (unsigned) n; i++) {
+        if (!onesave_field(&form, &p_p, i, v) || !dsc_to_u64(v, &pg) || pg == 0 || pg > 1000000u ||
+            !buf_append_u64(&edits, pg) || !buf_append(&edits, &k_nl) ||
+            !onesave_field(&form, &p_k, i, v) || !onesave_key_ok(v) || !buf_append(&edits, v) ||
+            !buf_append(&edits, &k_nl) ||
+            !onesave_field(&form, &p_o, i, v) || !onesave_text_ok(v) || !buf_append(&edits, v) ||
+            !buf_append(&edits, &k_nl) ||
+            !onesave_field(&form, &p_t, i, v) || !onesave_text_ok(v) || !buf_append(&edits, v) ||
+            !buf_append(&edits, &k_nl)) {
+            page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+            goto out;
+        }
+    }
+
+    /* a slow request: a place at the gate, and the session's work lock -
+     * no section of this view is read or saved meanwhile */
+    if (!gate_enter(s->anon)) {
+        plain(r, 503, &ct_json, &j_failed);
+        goto out;
+    }
+    entered = 1;
+    plat_lock(&s->work);
+    if (!$VMS_STATUS_SUCCESS(str$concat(prof, &s->jobdir, &k_path_sep, &k_profile, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(in, &s->jobdir, &k_path_sep, &k_save, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(dsc_append_u64(in, k)) || !$VMS_STATUS_SUCCESS(str$append(in, &k_dot_one)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(out, &s->jobdir, &k_path_sep, &k_saved, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(dsc_append_u64(out, k)) || !$VMS_STATUS_SUCCESS(str$append(out, &k_dot_one)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(epath, prof, &k_edits, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(rpath, prof, &k_result, DSC_END))) {
+        r->oom = 1;
+        goto unlock_work;
+    }
+    named = 1;
+    /* the section's address and token, as its view fetched it (nb_section) */
+    if (!(nb->single ? url_parse(&csrc, &nb->node[k].url, why) && $VMS_STATUS_SUCCESS(str$copy_dx(tok, &s->token))
+                     : url_parse(&src, &s->src, why) &&
+                       child_src(&src, &nb->node[k].url, &s->token, WOPISRC_FILE, &csrc, tok, why))) {
+        str$concat(detail, &nb->node[k].name, &k_sep2, why, DSC_END);
+        log_ref(r, LOG_WARN, &l_child, detail);
+        goto unlock_work;
+    }
+    if (!wopi_check_file_info(g_cfg, &csrc, tok, r->zone, &f, &tr, &st, err) || st != 200) {
+        log_wopi(LOG_WARN, &l_cfi, err, st, &csrc, &tr);
+        answer = st == 401 || st == 403 || st == 404 ? &j_denied : &j_failed;
+        goto unlock_work;
+    }
+    if (!f.user_can_write || f.read_only || !f.supports_update || !f.supports_locks) {
+        str$concat(detail, &nb->node[k].name, &k_sep2, &r_denied, DSC_END);
+        edit_caps(&f, detail);
+        log_ref(r, LOG_WARN, &l_child, detail);
+        answer = &j_denied;
+        goto unlock_work;
+    }
+    if (f.have_size && (uint64_t) f.size > max) {
+        str$concat(detail, &nb->node[k].name, &k_sep2, &r_size, DSC_END);
+        log_ref(r, LOG_WARN, &l_child, detail);
+        goto unlock_work;
+    }
+    /* the lock: this server's id for this section (lock_id: the same from
+     * every server of a farm) */
+    if (!$VMS_STATUS_SUCCESS(str$concat(wsrc, &csrc.origin, &csrc.path, DSC_END)) || !lock_id(lock, wsrc)) {
+        log_ref(r, LOG_ERROR, &l_child, &r_lockid);
+        goto unlock_work;
+    }
+    if (!wopi_lock(g_cfg, &csrc, tok, lock, r->zone, &tr, &st, cur, err)) {
+        log_wopi(LOG_WARN, &l_lock, err, st, &csrc, &tr);
+        goto unlock_work;
+    }
+    if (st == 409 && str$compare_eql(cur, lock) != 0) {
+        str$concat(detail, &nb->node[k].name, &k_sep2, &r_locked, cur->dsc$w_length ? cur : &r_nolock, DSC_END);
+        log_ref(r, LOG_WARN, &l_child, detail);
+        answer = &j_locked;
+        goto unlock_work;
+    }
+    if (st != 200 && st != 409) {
+        log_wopi(LOG_WARN, &l_lock, err, st, &csrc, &tr);
+        answer = st == 401 || st == 403 || st == 404 ? &j_denied : &j_failed;
+        goto unlock_work;
+    }
+    locked = 1;               /* ours: taken now, or one of ours left before */
+    /* the section as it is now, under the lock */
+    if (!wopi_get_file(g_cfg, &csrc, tok, max, in, r->zone, &tr, &st, err)) {
+        log_wopi(LOG_WARN, &l_getfile, err, st, &csrc, &tr);
+        goto unlock_work;
+    }
+    /* the worker: checks and makes the changes, writes the section */
+    plat_remove_tree(rpath);
+    if (!plat_write_file(epath, &edits.d)) {
+        log_ref(r, LOG_ERROR, &l_child, &r_worker);
+        goto unlock_work;
+    }
+    rc = plat_run_worker(g_cfg, prof, in, out, err);
+    if (rc != CONV_OK || !plat_read_file(rpath, &result, 64)) {
+        str$concat(detail, &nb->node[k].name, &k_sep2, err->dsc$w_length ? err : &r_worker, DSC_END);
+        worker_says(prof, detail);
+        log_ref(r, LOG_WARN, &l_child, detail);
+        goto unlock_work;
+    }
+    {
+        struct dsc64$descriptor word;
+        dsc64_of(&word, &w_conflict);
+        if (dsc64_eq(&result.d, &word)) {
+            str$concat(detail, &nb->node[k].name, &k_sep2, &r_conflict, DSC_END);
+            log_ref(r, LOG_INFO, &l_child, detail);
+            answer = &j_conflict;
+            goto unlock_work;
+        }
+        dsc64_of(&word, &w_refused);
+        if (dsc64_eq(&result.d, &word)) {
+            str$concat(detail, &nb->node[k].name, &k_sep2, &r_refused, DSC_END);
+            log_ref(r, LOG_INFO, &l_child, detail);
+            answer = &j_refused;
+            goto unlock_work;
+        }
+        dsc64_of(&word, &w_saved);
+        if (!dsc64_eq(&result.d, &word) || plat_file_size(out) <= 0) {
+            str$concat(detail, &nb->node[k].name, &k_sep2, &r_worker, DSC_END);
+            log_ref(r, LOG_WARN, &l_child, detail);
+            goto unlock_work;
+        }
+    }
+    /* the saved section, put under the lock */
+    if (!wopi_put_file(g_cfg, &csrc, tok, lock, out, (uint64_t) plat_file_size(out), r->zone, &tr, &st, cur, err) ||
+        st != 200) {
+        log_wopi(LOG_WARN, &l_put, err, st, &csrc, &tr);
+        answer = st == 409 ? &j_locked : st == 401 || st == 403 || st == 404 ? &j_denied : &j_failed;
+        goto unlock_work;
+    }
+    answer = &j_ok;
+    /* the next view of the section reads it again, from the host */
+    nb->node[k].state = NB_NEW;
+    if ($VMS_STATUS_SUCCESS(str$concat(html, &s->jobdir, &k_path_sep, &k_out, DSC_END)) &&
+        $VMS_STATUS_SUCCESS(dsc_append_u64(html, k)) && $VMS_STATUS_SUCCESS(str$append(html, &k_dot_html)))
+        plat_remove_tree(html);
+    str$copy_dx(detail, &nb->node[k].name);
+    str$append(detail, &k_sep2);
+    dsc_append_u64(detail, n);
+    str$append(detail, &k_changes);
+    dsc_append_u64(detail, (uint64_t) plat_file_size(out));
+    str$append(detail, &k_bytes);
+    log_ref(r, LOG_INFO, &l_saved, detail);
+unlock_work:
+    if (locked) {
+        int ust = 0;
+        if (!wopi_unlock(g_cfg, &csrc, tok, lock, r->zone, &tr, &ust, cur, err) || ust != 200)
+            log_wopi(LOG_WARN, &l_unlock, err, ust, &csrc, &tr);
+    }
+    if (named) {
+        plat_remove_tree(in);
+        plat_remove_tree(out);
+        plat_remove_tree(epath);
+        plat_remove_tree(rpath);
+        worker_forget(prof);
+    }
+    plat_unlock(&s->work);
+answer:
+    plain(r, 200, &ct_json, answer);
+out:
+    if (entered) gate_leave(s->anon);
+    dsc_wipe(tok);
+    url_free(&csrc);
+    url_free(&src);
+    wopi_trace_free(&tr);
+    cfi_free(&f);
+    buf_free(&result);
+    buf_free(&edits);
 }
 
 /* start a document: take the host lock (not for a reading view), fetch and
@@ -7327,7 +7985,7 @@ enum { OPEN_FAILED, OPEN_AGAIN, OPEN_LOCKED, OPEN_LOCKED_HERE, OPEN_REFUSED, OPE
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -7583,7 +8241,7 @@ typedef struct doc_res {
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -7614,7 +8272,7 @@ static void res_init(doc_res *x)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -7650,7 +8308,7 @@ static void dsc_move(struct dsc$descriptor *to, struct dsc$descriptor *from)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -7707,7 +8365,7 @@ static void host_unlock(session *s, const struct dsc$descriptor *lock)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -7750,7 +8408,7 @@ static void res_release(doc_res *x, session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -7817,7 +8475,7 @@ static void doc_drop(editdoc *d, session *s, int unref, int unpin)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -7887,7 +8545,7 @@ static void doc_fail(editdoc *d, session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -7940,7 +8598,7 @@ static int doc_key(const session *s, struct dsc$descriptor *key)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -8165,7 +8823,7 @@ again:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -8228,7 +8886,7 @@ static int doc_save(editdoc *d, session *s, unsigned int zone, const struct dsc$
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -8290,7 +8948,7 @@ static void edit_summary(session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -8346,7 +9004,7 @@ static int edit_routine(rq *r, session *s, const struct dsc$descriptor *tail)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -8424,7 +9082,7 @@ static void app_edit_free(session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -8486,7 +9144,7 @@ static void host_version(session *s, const url_t *src, unsigned int zone, const 
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -8603,7 +9261,7 @@ static int doc_save(editdoc *d, session *s, unsigned int zone, const struct dsc$
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -8670,7 +9328,7 @@ static void doc_autosave(rq *r, editdoc *d, session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -8762,7 +9420,7 @@ out:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -8794,7 +9452,7 @@ static void edit_json(rq *r, int status, const struct dsc$descriptor *body)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -8847,7 +9505,7 @@ static void edit_ended(rq *r, editdoc *d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -8883,7 +9541,7 @@ static int edit_check_dead(rq *r, session *s, editdoc *d, int dead)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -8977,7 +9635,7 @@ static void h_edit_load(rq *r, session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -9030,7 +9688,7 @@ static unsigned tile_numbers(const struct dsc$descriptor *v, uint64_t *has)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -9151,7 +9809,7 @@ static void h_edit_tile(rq *r, session *s, editdoc *d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -9276,7 +9934,7 @@ static int input_event(const struct dsc$descriptor *form, unsigned kind, int rea
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -9321,7 +9979,7 @@ static void sync_twips(buf *out, wfrd *rd)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -9542,7 +10200,7 @@ static int edit_sync(rq *r, editdoc *d, session *s, unsigned wait_ms, uint64_t h
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -9574,7 +10232,7 @@ static uint64_t edit_have(rq *r)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -9636,7 +10294,7 @@ static void edit_dirty(editdoc *d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -9778,7 +10436,7 @@ static void h_edit_input(rq *r, session *s, editdoc *d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -9862,7 +10520,7 @@ static void h_edit_paste(rq *r, session *s, editdoc *d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -9925,7 +10583,7 @@ static void h_edit_seltext(rq *r, session *s, editdoc *d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -9988,7 +10646,7 @@ static void edit_names(rq *r, const struct dsc$descriptor *list)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -10049,7 +10707,7 @@ static int hdr_json(buf *out, wfrd *rd)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -10136,7 +10794,7 @@ static void h_edit_client(rq *r, session *s, editdoc *d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -10199,7 +10857,7 @@ static void h_edit_lists(rq *r, session *s, editdoc *d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -10273,7 +10931,7 @@ static void h_read_pages(rq *r, session *s, editdoc *d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -10357,7 +11015,7 @@ static void h_edit_events(rq *r, session *s, editdoc *d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -10404,7 +11062,7 @@ static void show_detach(session *s);
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -10446,7 +11104,7 @@ static void h_edit_close(rq *r, session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -10521,7 +11179,7 @@ static int        g_shows_ready;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -10581,7 +11239,7 @@ static int show_join(rq *r, session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -10627,7 +11285,7 @@ static void show_detach(session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       A OneNote view's notebook freed
 *
@@ -10659,7 +11317,7 @@ static void app_session_free(session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -10688,7 +11346,7 @@ static bshow *show_of(session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -10733,7 +11391,7 @@ static void h_bcast_slide(rq *r, session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -10792,7 +11450,7 @@ static void h_bcast_state(rq *r, session *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -11007,7 +11665,7 @@ static const $DESCRIPTOR(start_js,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -11043,7 +11701,7 @@ static const $DESCRIPTOR(ct_js, "text/javascript; charset=utf-8");
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -11079,7 +11737,7 @@ static void h_static(rq *r, int which, int current)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -11133,7 +11791,7 @@ static void h_asset(rq *r, const struct dsc64$descriptor *bytes, const struct ds
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -11200,7 +11858,7 @@ static void log_who(rq *r, struct dsc$descriptor *who)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -11275,7 +11933,7 @@ static void log_request(rq *r)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -11305,7 +11963,7 @@ static int path_is(const struct dsc$descriptor *p, const struct dsc$descriptor *
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -11335,7 +11993,7 @@ static int path_is_ci(const struct dsc$descriptor *p, const struct dsc$descripto
 * Side effects: Calls r->done, which the caller passed: what that does is the
 *               caller's.
 *               Through edit_call, h_attend, h_discovery, h_document, h_edit,
-*               h_edit_close and 7 more: changes dsc_nul, g_disc_mtx,
+*               h_edit_close and 8 more: changes dsc_nul, g_disc_mtx,
 *               g_docs_mtx, g_edit_busy, g_evicted, g_evsrc, g_gate_mtx,
 *               g_logdate and 8 more; writes files, pipes or devices; creates,
 *               moves or deletes files and directories; opens or creates files;
@@ -11345,7 +12003,7 @@ static int path_is_ci(const struct dsc$descriptor *p, const struct dsc$descripto
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Route /oo/onenote and view.html
 *
@@ -11373,6 +12031,8 @@ void app_handle(rq *r)
     static const $DESCRIPTOR(n_editor_js, "editor.js");
     static const $DESCRIPTOR(n_editor_css, "editor.css");
     static const $DESCRIPTOR(n_slides_js, "slides.js");
+    static const $DESCRIPTOR(n_onenote_js, "onenote.js");
+    static const $DESCRIPTOR(r_one_save, "/onesave");
     static const $DESCRIPTOR(n_logo, "systime-logo.png");
     static const $DESCRIPTOR(n_favicon, "favicon.ico");
     static const $DESCRIPTOR(r_favicon, "/favicon.ico");
@@ -11463,6 +12123,7 @@ void app_handle(rq *r)
         else if (path_is(&name, &n_editor_js)) h_asset(r, &a_editor_js, &ct_js, current);
         else if (path_is(&name, &n_editor_css)) h_asset(r, &a_editor_css, &ct_css, current);
         else if (path_is(&name, &n_slides_js)) h_asset(r, &a_slides_js, &ct_js, current);
+        else if (path_is(&name, &n_onenote_js)) h_asset(r, &a_onenote_js, &ct_js, current);
         else if (path_is(&name, &n_logo)) h_asset(r, &a_logo_png, &ct_png, current);
         else if (path_is(&name, &n_favicon)) h_asset(r, &a_favicon_ico, &ct_ico, current);
         else page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
@@ -11532,6 +12193,12 @@ void app_handle(rq *r)
                 else if (path_is(&tail, &r_e_close) && r->method == M_POST) h_edit_close(r, es);
                 else page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
                 routine = edit_routine(r, es, &tail);
+                sess_put(es);
+            } else if (es->one_edit) {
+                /* a OneNote view that edits: its section pages send a
+                 * change of text here (web/onenote.js) */
+                if (path_is(&tail, &r_one_save) && r->method == M_POST) h_onenote_save(r, es);
+                else page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
                 sess_put(es);
             } else if (es->broadcast) {
                 /* a meeting's page that shows the PDF (no reading view on
@@ -11603,7 +12270,7 @@ void app_handle(rq *r)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -11662,7 +12329,7 @@ static void warn_weakened(const config *c)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -11732,7 +12399,7 @@ int app_start(config *c, struct dsc$descriptor *err)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -11796,7 +12463,7 @@ void app_tick(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026

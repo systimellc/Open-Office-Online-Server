@@ -39,6 +39,7 @@ bar.noedit.web = biblioteka dokumentów nie pozwala na edytowanie go w przegląd
 bar.noedit.locks = biblioteka dokumentów nie oferuje dla niego blokad
 bar.noedit.update = biblioteka dokumentów nie przyjmuje jego zapisywania
 bar.noedit.onenote = ten serwer wyświetla notesy, ale jeszcze ich nie edytuje
+bar.one_editing = Wersja testowa: tekst akapitów i tytułów można zmieniać, a zmiana jest zapisywana po jego opuszczeniu
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Ten adres otwiera host WOPI za pomocą żądania POST formularza zawierającego token dostępu.
@@ -123,6 +124,11 @@ one.untitled = Strona bez tytułu
 one.ink = Ta strona zawiera pismo odręczne, które nie jest tutaj wyświetlane.
 one.empty = Ta sekcja nie zawiera stron.
 one.more = Niewyświetlone strony: {1} (sekcja wyświetla maksymalnie 2000).
+one.add_section = Sekcja
+one.add_page = Strona
+one.search = Szukaj na tej stronie
+one.inactive = Niedostępne: ten widok jest tylko do odczytu.
+one.inactive_edit = Jeszcze niedostępne: można zmieniać tylko tekst akapitów i tytułów.
 doc.prepare = Nie można przygotować dokumentu.
 doc.notpdf = Plik nie jest dokumentem PDF.
 doc.magic = Zawartość pliku nie odpowiada jego typowi.
@@ -192,6 +198,13 @@ js.show_expired = Ten widok wygasł. Załaduj ponownie stronę w bibliotece doku
 js.following = Śledzenie prezentera
 js.presentation = Prezentacja
 js.slide_n = Slajd {1}
+js.one.saving = Zapisywanie…
+js.one.saved = Zapisano
+js.one.conflict = Nie zapisano: sekcja została w międzyczasie zmieniona w innym miejscu. Otwórz ją ponownie.
+js.one.refused = Nie zapisano: ten akapit nie może jeszcze przyjąć tej zmiany.
+js.one.locked = Nie zapisano: ktoś inny zablokował sekcję.
+js.one.denied = Nie zapisano: nie masz uprawnień do zmiany tej sekcji.
+js.one.failed = Nie zapisano: serwer nie mógł zapisać zmiany.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Polecenia

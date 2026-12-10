@@ -55,7 +55,7 @@ static const $DESCRIPTOR(k_page_id, "{{@}}-");
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       Half-inches, as [MS-ONE] gives them (was cm)
 *
@@ -86,7 +86,7 @@ static uint64_t px_of(float half)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *
 * Copyright: (C) Bruli, 2026
@@ -117,7 +117,7 @@ static uint64_t px_round(double px)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *
 * Copyright: (C) Bruli, 2026
@@ -155,7 +155,7 @@ static uint64_t shown_len(const struct dsc64$descriptor *t)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *
 * Copyright: (C) Bruli, 2026
@@ -201,7 +201,7 @@ static int esc_braces(buf *out, const struct dsc$descriptor *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *
 * Copyright: (C) Bruli, 2026
@@ -248,7 +248,7 @@ static int esc_part(buf *out, const struct dsc64$descriptor *t, uint64_t off, ui
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *
 * Copyright: (C) Bruli, 2026
@@ -266,6 +266,56 @@ static int text_append(buf *out, const struct dsc64$descriptor *t, uint64_t n)
         from = i + 1;
     }
     return 1;
+}
+
+/*
+* Function: key_attr
+*
+* Description: Appends the attribute that marks a run whose text can be edited
+*              (one_node_editable): data-k="<GUID>.<n>", the run's object
+*              identity - its GUID's 16 bytes as 32 lower-case hex digits, in
+*              the order they are stored, and its number. An editing page
+*              (web/onenote.js) sends the identity back with a change, and the
+*              worker finds the run by it in a freshly fetched copy of the
+*              section (lokworker.c, run_onesave): by identity, not by place,
+*              so that a run is still found where the section changed around
+*              it. Nothing for a run that cannot be edited - a page without
+*              script ignores the attribute, a page with it offers no edit that
+*              a save could not carry. 1, or 0 if out has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       out        buf *       -               IN/OUT
+*       n          one_node *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int key_attr(buf *out, const one_node *n)
+{
+    static const $DESCRIPTOR(k_attr, " data-k=\"");
+    static const $DESCRIPTOR(k_dot, ".");
+    static const $DESCRIPTOR(k_q, "\"");
+    static const $DESCRIPTOR(k_hexd, "0123456789abcdef");
+    char hex[32];
+    struct dsc$descriptor v;
+    unsigned i;
+    if (!one_node_editable(n)) return 1;
+    for (i = 0; i < 16u; i++) {
+        hex[2 * i] = k_hexd.dsc$a_pointer[n->oid_guid[i] >> 4];
+        hex[2 * i + 1] = k_hexd.dsc$a_pointer[n->oid_guid[i] & 0xFu];
+    }
+    return $VMS_STATUS_SUCCESS(dsc_view(&v, hex, sizeof hex)) && buf_append(out, &k_attr) &&
+           buf_append(out, &v) && buf_append(out, &k_dot) && buf_append_u64(out, (uint64_t) n->oid_n) &&
+           buf_append(out, &k_q);
 }
 
 /*
@@ -287,7 +337,7 @@ static int text_append(buf *out, const struct dsc64$descriptor *t, uint64_t n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *
 * Copyright: (C) Bruli, 2026
@@ -346,7 +396,7 @@ static int b64_data(buf *out, const struct dsc64$descriptor *d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *
 * Copyright: (C) Bruli, 2026
@@ -380,7 +430,7 @@ static const struct dsc$descriptor *shown_mime(const struct dsc$descriptor *mime
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *
 * Copyright: (C) Bruli, 2026
@@ -415,7 +465,7 @@ static int64_t ink_pen(const one_stroke *st)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *
 * Copyright: (C) Bruli, 2026
@@ -456,7 +506,7 @@ static void ink_box(const one_node *n, int64_t *box, size_t *count, int depth)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *
 * Copyright: (C) Bruli, 2026
@@ -497,7 +547,7 @@ static int ink_lost(const one_node *n, int depth)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *
 * Copyright: (C) Bruli, 2026
@@ -586,7 +636,7 @@ static int ink_lines(buf *out, const one_node *n, int64_t x0, int64_t y0, int de
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *
 * Copyright: (C) Bruli, 2026
@@ -657,7 +707,7 @@ static int ink_svg(buf *out, const one_node *n, int placed)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       Ink drawn; sizes in half-inches
 *
@@ -666,7 +716,8 @@ static int ink_svg(buf *out, const one_node *n, int placed)
 */
 static int items(buf *out, const one_node *n, int depth)
 {
-    static const $DESCRIPTOR(k_p, "<p>");
+    static const $DESCRIPTOR(k_p, "<p");
+    static const $DESCRIPTOR(k_gt, ">");
     static const $DESCRIPTOR(k_p_end, "</p>\n");
     static const $DESCRIPTOR(k_img, "<img alt=\"\" src=\"data:");
     static const $DESCRIPTOR(k_b64, ";base64,");
@@ -682,8 +733,8 @@ static int items(buf *out, const one_node *n, int depth)
          * real pages keep one between two pictures, and without it they
          * would touch */
         uint64_t m = shown_len(&n->text);
-        if (!(buf_append(out, &k_p) && (m ? text_append(out, &n->text, m) : buf_append(out, &k_br)) &&
-              buf_append(out, &k_p_end)))
+        if (!(buf_append(out, &k_p) && key_attr(out, n) && buf_append(out, &k_gt) &&
+              (m ? text_append(out, &n->text, m) : buf_append(out, &k_br)) && buf_append(out, &k_p_end)))
             return 0;
     } else if (n->kind == ONE_IMAGE && n->image.dsc64$q_length) {
         const struct dsc$descriptor *mime = shown_mime(n->image_mime);
@@ -722,7 +773,7 @@ static int items(buf *out, const one_node *n, int depth)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *
 * Copyright: (C) Bruli, 2026
@@ -754,7 +805,7 @@ static const one_node *first_shown_run(const one_node *n, int depth)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *
 * Copyright: (C) Bruli, 2026
@@ -793,7 +844,7 @@ static int has_picture(const one_node *n, int depth)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       Each run a span (the gap is the style's)
 *
@@ -831,7 +882,7 @@ static int title_rest(buf *out, const one_node *n, const one_node *heading, int 
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New: the page list needs it too
 *
 * Copyright: (C) Bruli, 2026
@@ -859,7 +910,7 @@ static const one_node *page_title(const one_node *page)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *
 * Copyright: (C) Bruli, 2026
@@ -892,7 +943,7 @@ static int ink_shown(const one_node *n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the page as a canvas)
 *
 * Copyright: (C) Bruli, 2026
@@ -940,7 +991,7 @@ static int place(buf *out, float x, float y)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       Its place in the view (id)
 *   2026-12-06  Bruli       Claude       Laid out as OneNote does: placed elements, ink
@@ -952,7 +1003,8 @@ static int page_html(buf *out, const one_node *page, size_t n)
 {
     static const $DESCRIPTOR(k_art, "<article class=\"page\" id=\"");
     static const $DESCRIPTOR(k_art_cv, "\"><div class=\"cv\">\n<div class=\"ttl\" style=\"");
-    static const $DESCRIPTOR(k_ttl_h3, "\"><h3>");
+    static const $DESCRIPTOR(k_ttl_h3, "\"><h3");
+    static const $DESCRIPTOR(k_gt, ">");
     static const $DESCRIPTOR(k_h3_end, "</h3>");
     static const $DESCRIPTOR(k_when_end, "</span></p>");
     /* the notes are texts of the catalog, named here and filled in by the
@@ -978,7 +1030,7 @@ static int page_html(buf *out, const one_node *page, size_t n)
           buf_append(out, &k_art_cv) &&
           place(out, mx + (title && title->pos.has_x ? title->pos.x : 0.0f),
                 my + (title && title->pos.has_y ? title->pos.y : 0.0f)) &&
-          buf_append(out, &k_ttl_h3)))
+          buf_append(out, &k_ttl_h3) && key_attr(out, run) && buf_append(out, &k_gt)))
         return 0;
     if (run ? !text_append(out, &run->text, shown_len(&run->text)) : !buf_append(out, &k_untitled)) return 0;
     if (!buf_append(out, &k_h3_end)) return 0;
@@ -1054,7 +1106,7 @@ static int page_html(buf *out, const one_node *page, size_t n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       A page list and one page at a time (as OneNote Online)
 *   2026-12-06  Bruli       Claude       The section's colour first; a subpage's level

@@ -39,6 +39,7 @@ bar.noedit.web = 文档库不允许在浏览器中编辑此文件
 bar.noedit.locks = 文档库不为此文件提供锁定
 bar.noedit.update = 文档库不接受保存此文件
 bar.noedit.onenote = 此服务器可显示笔记本，但尚不能编辑
+bar.one_editing = 测试版：可以更改段落和标题的文本，离开时即保存
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = 此地址由 WOPI 主机通过包含访问令牌的表单 POST 打开。
@@ -123,6 +124,11 @@ one.untitled = 无标题页
 one.ink = 此页面包含墨迹，此处不显示。
 one.empty = 此分区没有页面。
 one.more = 未显示的页面: {1} 个(一个分区最多显示 2000 个)。
+one.add_section = 分区
+one.add_page = 页面
+one.search = 在此页上搜索
+one.inactive = 不可用: 此视图为只读。
+one.inactive_edit = 尚不可用：只能更改段落和标题的文本。
 doc.prepare = 无法准备文档。
 doc.notpdf = 该文件不是 PDF 文档。
 doc.magic = 文件内容与其类型不匹配。
@@ -192,6 +198,13 @@ js.show_expired = 此视图已过期。请在文档库中重新加载页面以�
 js.following = 正在跟随演示者
 js.presentation = 演示文稿
 js.slide_n = 幻灯片 {1}
+js.one.saving = 正在保存…
+js.one.saved = 已保存
+js.one.conflict = 未保存：在此期间分区已在其他位置被更改。请重新打开它。
+js.one.refused = 未保存：此段落暂时无法接受此更改。
+js.one.locked = 未保存：其他人已锁定该分区。
+js.one.denied = 未保存：你无权更改此分区。
+js.one.failed = 未保存：服务器无法保存更改。
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = 命令

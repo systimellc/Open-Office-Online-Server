@@ -1,4 +1,4 @@
-# Open Office Online Server 0.52.0 – C on vmsrt, Windows service, LibreOffice back end
+# Open Office Online Server 0.53.0 – C on vmsrt, Windows service, LibreOffice back end
 
 A WOPI server (the protocol of Office Online Server) for SharePoint Server,
 Exchange Server and other WOPI hosts, written in C on the vmsrt runtime and
@@ -22,7 +22,7 @@ secure code written by an AI. Bruli designs: the architecture, the rules
 the code is written to ([Coding standards](#coding-standards)), what each
 change is to do, and the review of what comes back. Claude writes the code
 to that design. The change history of every function names both (rule 3
-of the coding standards): the author designed the change, the implementor
+of the coding standards): the designer designed the change, the coder
 wrote it. The rules are made so that a tool can hold the code to them -
 the checks named with each rule run in `make check` - rather than so that
 anyone has to take it on trust that they were kept.
@@ -31,7 +31,7 @@ anyone has to take it on trust that they were kept.
 |---|---|
 | Hosts | SharePoint Server (view, embedview), Exchange Server (attachment preview) |
 | Start page | **Open Office Online Server**: links and embed code for documents on web servers and file shares (Online Viewers, off by default) |
-| Formats | doc docm docx dot dotm dotx odt rtf · ods xls xlsb xlsm xlsx · odp pot potm potx pps ppsm ppsx ppt pptm pptx · pdf · one onetoc2 (OneNote, read-only, read by the server itself; `EnableOneNote`) |
+| Formats | doc docm docx dot dotm dotx odt rtf · ods xls xlsb xlsm xlsx · odp pot potm potx pps ppsm ppsx ppt pptm pptx · pdf · one onetoc2 (OneNote, read by the server itself; `EnableOneNote`; the text of paragraphs and titles editable as a test, `EnableOneNoteEditing`) |
 | Platform | Windows Server 2025, Full Desktop, x64 (Server Core unsupported - LibreOffice's DLLs will not load there) |
 | Build | Visual Studio 2022 or 2026, ClangCL toolset, WiX Toolset v3 |
 | Licence | LGPL-2.1-or-later, Copyright (C) Bruli, 2026 |
@@ -51,7 +51,9 @@ installer\wix\WopiServerSetupWix.wixproj  the WiX MSBuild project that builds th
 installer\wrapper\wopisetup.c       the branded wizard (OpenOfficeOnlineServer.exe) that runs the MSI it carries; /?, /extract
 installer\wrapper\wopisetup.vcxproj, .rc, .manifest  its project and resources: icon, embedded MSI, manifest
 installer\systime.ico, banner.bmp, dialog.bmp, license.rtf  the product icon, the pictures and the licence of the MSI's pages
-vmsrt\                         vmsrt 0.4.0 (the Windows port), with OTS$MOVE3/MOVE5 and STR$ANALYZE_SDESC_64 added
+installer\powershell\WopiFarm\    the PowerShell module of the farm (New-/Join-WopiFarm, Remove-WopiFarmMachine, Get-WopiFarm)
+vmsrt\                         vmsrt 0.4.0 (the Windows port), with OTS$MOVE3/MOVE5 and STR$ANALYZE_SDESC_64 added,
+                               and the farm: an OpenVMS Cluster with its lock manager (vmsrt\src\vrt_farm.h)
 src\common\                    portable server core (also built and tested on Linux)
 src\win\                       Windows layer: service, HTTP.sys, WinHTTP, CNG, sandbox, setup
 src\worker\                    lokworker: one LibreOfficeKit conversion per process, or one document that is edited
@@ -96,9 +98,15 @@ in a zone made with `LIB$CREATE_VM_ZONE`), never from the C library.
   returned as a VMS status (`LIB$_BADTAGVAL`), and the damaged block is
   not touched - instead of corrupting something else silently and
   crashing somewhere later. A zone's memory is its own mapping, never
-  executable, with an inaccessible guard page behind every area: an
-  overflow cannot plant code there or run on into memory that is not the
-  zone's (`vmsrt/src/vm_zone.c`, "Why this design").
+  executable, with a guard page behind every area (and behind every other
+  mapping of vmsrt): an overflow cannot plant code there or run on into
+  memory that is not the zone's (`vmsrt/src/vm_zone.c`, "Why this
+  design"). The guard allows no access at all - not read-only: a read
+  running past a buffer is the same fault as a write. The first byte
+  written or read behind the end faults in the processor's page
+  translation, an ordinary segmentation fault: it is reported with its
+  stack and ends the process (rule 15), never caught and survived - it is
+  a fault in the program, to be fixed.
 - **Leaks are bounded by freeing zones, not blocks.** Memory belongs to
   a zone with a lifetime, and the zone is given back as a whole: each
   request thread's zone is reset after every request, the editing
@@ -289,7 +297,7 @@ wizard and of vmsrt carries a header in this form:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -300,7 +308,7 @@ static int known_header(const struct dsc$descriptor *name)
 
 The Description and the Change history are written by hand: what the
 function does and returns, and a line for every change - the date, the
-author (who designed the change), the implementor (who wrote the code) and
+designer (who designed the change), the coder (who wrote the code) and
 what was changed. `make check` fails on a history line without these four
 columns. The rest is a statement about the code, and a statement
 about code that is written by hand is wrong the first time the code changes
@@ -328,7 +336,7 @@ and the comment does not - so `tools/fnheader.py` derives it, and
 
 `python3 -I tools/fnheader.py --write` writes the headers and the checks of
 rule 15 after a change, and adds a header to a new function, with a
-history line naming the day, `--author` and `--implementor` (by default
+history line naming the day, `--designer` and `--coder` (by default
 Bruli, who designs, and Claude, who codes), taking its description from the
 comment above it or from the comment at its prototype; `--check` is what
 `make check` runs.
@@ -446,7 +454,37 @@ worker into its `.err` note, which the service puts into its log line about
 the failed job; anything else to the standard error stream. Windows then
 ends the process with `RaiseFailFastException` (Windows Error Reporting
 keeps a dump when configured to), Linux with a trap (`SIGILL`, a core file
-where enabled). The fault report's own functions are not checked - a check
+where enabled).
+
+A **segmentation fault** gets a report of the same kind - `SIGSEGV` or
+`SIGBUS` on Linux, an access violation (or in-page error) that nobody
+handled on Windows - a write into a guard page as much as any other
+(`dsc.h`, `dsc_fault_init`):
+
+```
+%DSC-F-ACCVIO, access violation (SIGSEGV): write to 0x00007f1e9a028000, instruction at unit+0x00000000002260d8
+-DSC-I-FRAME, #0 unit+0x00000000002260d8
+-DSC-I-FRAME, #1 unit+0x00000000002261ed
+...
+```
+
+The first line says what the instruction did (write to, read from,
+execute at) to which address, and where the instruction is; the frames
+are the faulting thread's, from that instruction on (Windows: unwound
+from the fault's context with `RtlVirtualUnwind`). It goes where the
+report of a descriptor goes; a worker adds the step it was in
+(`-DSC-I-STEP, loading the document`). Then the process ends as it would
+have without the report: the signal's default action (a core file where
+enabled), or Windows Error Reporting with `STATUS_ACCESS_VIOLATION` as
+the exit code - nothing is handled and nothing goes on. The report is
+built without STR$ and allocates nothing: the fault may have come while
+the thread held a zone's lock. Should its output still wait for such a
+lock, the process is ended after ten seconds all the same (`SIGALRM`, or
+`TerminateProcess` with the exception's code). The service, each worker
+(again after LibreOffice has started, which sets crash handling of its
+own) and the test server set it up at their start.
+
+The fault report's own functions are not checked - a check
 there would report a fault while one is being reported - and vmsrt is not
 either: it is a library shared with other programs, which checks every
 descriptor STR$ is given in its own way and answers with a status
@@ -650,7 +688,7 @@ installed anywhere therefore needs numbers of its own - a version
 it, and a new ProductCode.
 
 A Git checkout does not have them. It carries the developer values:
-version 0.52.0, commit `dev`, one ProductCode. They come from one of three
+version 0.53.0, commit `dev`, one ProductCode. They come from one of three
 places:
 
 | Built from | Numbers | Build number |
@@ -858,6 +896,7 @@ values it chose. The properties, by the wizard page they appear on:
 | Features | `EDITING` | `EnableEditing` (`1`/`0`) | `1` |
 | | `BROADCAST` | `EnableBroadcast` (`1`/`0`) | `1` |
 | | `ONENOTE` | `EnableOneNote` (`1`/`0`): notebooks shown read-only; see [Configuration](#configuration) | `0` |
+| | `ONENOTEEDIT` | `EnableOneNoteEditing` (`1`/`0`): a test - the OneNote view's edit action saves changed text; needs `EDITING` and `ONENOTE` | `0` |
 | | `READING` | `ReadingViewDocuments` (`0` = off) | `8` |
 | LibreOffice/fonts | `LODIR` | `LibreOfficeProgramDir` | `C:\Program Files\LibreOffice 25.2\program` |
 | | `WORKBOOKLODIR` | `WorkbookLibreOfficeProgramDir` | |
@@ -1256,6 +1295,129 @@ Discovery lists two more actions than the first builds did
 binding is made: to use them, remove the binding and make it again
 ([docs/HOSTS.md](docs/HOSTS.md)).
 
+## The farm
+
+Several servers behind a load balancer form a **farm**, as Office Online
+Server's servers do (New-OfficeWebAppsFarm, New-OfficeWebAppsMachine). The
+farm is an **OpenVMS Cluster** of servers that share nothing - no disks, no
+domain, no failover cluster service - with the OpenVMS distributed lock
+manager on it. The definitions are VMS's, term for term, and nothing else
+(vmsrt/src/vrt_farm.h has them in full):
+
+- every server is a **node**; it proves that it belongs with the cluster
+  group number and the cluster password, as a VMS node does with
+  CLUSTER_AUTHORIZE.DAT;
+- the **connection manager** keeps a virtual circuit to every other node
+  (TCP, authenticated with the password, every message encrypted with
+  ChaCha20-Poly1305), with hello messages: a circuit that carries nothing
+  for **TIMVCFAIL** (16 s) is broken; a node that is gone is removed by a
+  **state transition** when it has not come back within **RECNXINTERVAL**
+  (20 s);
+- **VOTES**, **EXPECTED_VOTES** and **QUORUM** = (EXPECTED_VOTES + 2) / 2:
+  without quorum a node grants nothing. It logs `%CNXMAN, Quorum lost,
+  blocking activity` and waits until quorum is back - `%CNXMAN, Quorum
+  regained, resuming activity`. It does not stop, and nobody shoots
+  another node: a node that was removed while it was cut off, and then
+  hears that the farm went on without it, leaves with **CLUEXIT**, as a
+  VMS node does;
+- the **lock manager**: the resource directory spread over the members, a
+  resource mastered on the node that took its first lock, the lock
+  database rebuilt after every transition, the value block of a resource
+  that a departed node held in PW or EX marked not valid (SS$_VALNOTVALID).
+
+**Nothing is configured to be special; the farm balances itself.** There is
+no master server to name:
+
+- the **coordinator** of a state transition is the node with the lowest id
+  among those that reach each other, whichever that is at the time;
+- the **votes**: the farm gives them itself, with every join and every
+  leave. Every node votes, except - when the farm has an even number of
+  servers - the newest; EXPECTED_VOTES is the number of voting nodes, so
+  always **odd**. An even number of voting nodes could split into two
+  halves of which neither has quorum. **Two servers are not a cluster**:
+  the second serves without a vote, and when the first stops, so does the
+  farm; a third server gives failover;
+- a change of the configuration takes effect only when the nodes that
+  accept it have quorum under the old configuration and those that stay
+  have quorum under the new one: no two parts of the farm ever have quorum
+  at the same time, under either;
+- the **lock directory** is spread over the members by a hash of the
+  resource name, anew with every transition;
+- **lock remastering**: a resource that another node uses much more than
+  its master moves there (every 5 seconds a master looks; at least 16
+  requests and more than twice its own), so the masters follow the work;
+- every node has the **whole configuration**: a server joins through any
+  member, leaves through any member, and after a restart finds the others
+  by itself.
+
+The load balancer keeps a user's requests on one server (session
+stickiness); the farm is what lets the servers work on one document
+together (the edit sessions across the farm come with the next step).
+
+### Creating a farm, joining, leaving
+
+With the PowerShell module the package installs (Windows PowerShell 5.1,
+signed, `%ProgramFiles%\WindowsPowerShell\Modules\WopiFarm`), as
+administrator:
+
+```powershell
+# on the first server
+$farm = New-WopiFarm
+$farm.ClusterGroupNumber
+[Net.NetworkCredential]::new('', $farm.ClusterPassword).Password   # keep it
+
+# on every other server - through any server of the farm
+Join-WopiFarm -MachineToJoin oos1.example.com -ClusterGroupNumber 1234 -ClusterPassword (Read-Host -AsSecureString)
+
+Get-WopiFarm | Select-Object -ExpandProperty Machines | Format-Table
+Remove-WopiFarmMachine                      # this server leaves
+Remove-WopiFarmMachine -MachineName OOS3    # a server that is gone for good
+```
+
+or with the program itself (what the cmdlets call):
+
+```
+wopisvc farm create [--address=HOST] [--port=N]
+wopisvc farm join --machine=HOST[:PORT] --group=N [--password=P] [--address=HOST] [--port=N]
+wopisvc farm leave [--machine=NAME] [--force]
+wopisvc farm show [--machine=NAME]
+```
+
+Without `--password` the password is read from the standard input, so that
+it is on no command line. `farm leave --force` makes a server forget its
+farm when no member can be told (the last servers of a farm that is taken
+down; in a farm of two, the server with the vote cannot be removed while it
+is down). `uninstall --purge` leaves the farm first.
+
+A node listens on its DNS name, **port 809** - the port of Office Online
+Server's farm - unless `--address`/`--port` say otherwise; create and join
+add the firewall rule "Open Office Online Server (farm)". Its name in the
+farm is its NetBIOS computer name. What makes a server a node is in
+`HKLM\SOFTWARE\Systime\Open Office Online Server\Farm` (Node,
+Configuration, and the cluster password sealed with DPAPI), readable only
+by SYSTEM, the administrators and the service, which keeps the
+configuration current. A server that is a node serves only as one: if its
+node cannot start, the service does not start (event: farm).
+
+### The log
+
+Every message of the connection manager is in the service's log, as it is:
+
+```
+%CNXMAN, Established connection to system OOS2
+%CNXMAN, Proposing reconfiguration of the farm
+%CNXMAN, Now a farm member -- system OOS3
+%CNXMAN, Completing farm state transition, members: OOS1 OOS2 OOS3
+%CNXMAN, Lost connection to system OOS2
+%CNXMAN, Removed from the farm system OOS2
+%CNXMAN, Quorum lost, blocking activity
+%CNXMAN, Quorum regained, resuming activity
+%CNXMAN, Removed from the farm, CLUEXIT
+```
+
+the loss of quorum as a warning (also in the Event Log), CLUEXIT as an
+error.
+
 ## Configuration
 
 `HKLM\SOFTWARE\Systime\Open Office Online Server` – read at service start:
@@ -1281,7 +1443,8 @@ binding is made: to use them, remove the binding and make it again
 | `EnableEditing` | DWORD | 0 | offer in-browser editing (the `edit` action) for the formats that can be saved: the text formats `.docx`, `.docm` and `.odt`, and the workbooks `.xlsx` and `.ods` ([Workbooks](#workbooks)). Everything else stays view-only: presentations because the editor shows one part of a document (it would be the first slide), the other formats because nothing saves them yet |
 | `EditTimeoutSec` | DWORD | 60 | longest wait for one reply of an edit worker (loading: 3x; saving: a fixed 300 s); a worker that misses it is killed and the edit session ends |
 | `EnableBroadcast` | DWORD | 0 | offer PowerPoint `present`/`attend` for Skype for Business: the slides in HTML5 from 0.30.640 ([Presentations](#presentations)) |
-| `EnableOneNote` | DWORD | 0 | announce OneNote in discovery, from 0.50: the application `OneNote`, bound to a notebook (`progid="OneNote.Notebook"`) and to `.one` and `.onetoc2`, with the requirements a host looks for (`cobalt,containers`). A host that reads this - SharePoint, when the binding is made - builds its notebook links for this server (`WopiFrame.aspx?...&IsFolder=1`) instead of opening the notebook's folder. From 0.50 the server answers them with a **read-only** view of the notebook: its sections and section groups from the host's folder (CheckFolderInfo, EnumerateChildren) in the order and the colours of the notebook's index, each section read by a worker when its tab is first chosen, as OneNote Online shows a notebook ([The OneNote view](#the-onenote-view)). The edit action shows the same view and says in the bar that notebooks are not edited yet; FSSHTTP (cobalt), which OneNote's own clients use, is not answered. Set by `install --onenote=1`; on SharePoint, remove the binding and make it again afterwards ([docs/HOSTS.md](docs/HOSTS.md)) |
+| `EnableOneNote` | DWORD | 0 | announce OneNote in discovery, from 0.50: the application `OneNote`, bound to a notebook (`progid="OneNote.Notebook"`) and to `.one` and `.onetoc2`, with the requirements a host looks for (`cobalt,containers`). A host that reads this - SharePoint, when the binding is made - builds its notebook links for this server (`WopiFrame.aspx?...&IsFolder=1`) instead of opening the notebook's folder. From 0.50 the server answers them with a **read-only** view of the notebook: its sections and section groups from the host's folder (CheckFolderInfo, EnumerateChildren) in the order and the colours of the notebook's index, each section read by a worker when its tab is first chosen, as OneNote Online shows a notebook ([The OneNote view](#the-onenote-view)). The edit action shows the same view and says in the bar that notebooks are not edited - unless `EnableOneNoteEditing` is set; FSSHTTP (cobalt), which OneNote's own clients use, is not answered. Set by `install --onenote=1`; on SharePoint, remove the binding and make it again afterwards ([docs/HOSTS.md](docs/HOSTS.md)) |
+| `EnableOneNoteEditing` | DWORD | 0 | a **test**, from 0.52: the OneNote view's edit action edits the text of a section's paragraphs and titles and saves it into the section on the host - WOPI Lock, GetFile, the worker's section writer, PutFile, Unlock - each time a paragraph is left ([Editing a section (a test)](#editing-a-section-a-test)). Only with `EnableOneNote` and `EnableEditing`; the view action stays read-only. Not established yet: that OneNote and SharePoint take every such section - try it on a copy of a notebook. Set by `install --onenote-editing=1` |
 | `ReadingViewDocuments` | DWORD | 16 | the [reading view](#the-reading-view) of texts, from 0.30.640 of presentations - which is also what a meeting of Skype for Business shows - and from 0.30.650 of workbooks: how many documents may be open in it at once (0..256), each with a LibreOffice of its own for as long as somebody reads it. Beyond that, a document is shown as a PDF. 0 turns the reading view off: every view is a PDF, as up to 0.30.590, and a meeting shows the PDF in a frame, as up to 0.30.630. Written by `install` with its default, so that it can be found |
 | `FontsDir` | SZ | `fonts` in DataDir | the directory of font files the service gives every worker ([Fonts](#fonts)). Set by `install --fonts=`, which also adds its files to the fonts of Windows, for all users: `install` runs as SYSTEM and copies every font file it finds there into the Windows font directory, replacing files of the same name. Only administrators may be able to write to this directory |
 | `FontAliases` | SZ | – | font names that are drawn with other fonts, `From=To; From2=To2` (e.g. `Helvetica=Arial`): LibreOffice's font replacement table in every worker ([Fonts](#fonts)), and font substitutes of Windows. Set by `install --font-aliases=` |
@@ -1322,7 +1485,7 @@ wopisvc install [...]        what the MSI runs; again after manual changes
                              --viewer-hosts=LIST|none  --viewer-http=0|1
                              --fonts=DIRECTORY  --font-aliases="From=To; ..."
                              --log-dir=FOLDER  --log-retention-days=N
-                             --onenote=0|1
+                             --onenote=0|1  --onenote-editing=0|1
 wopisvc uninstall [--purge]
 ```
 
@@ -3116,8 +3279,18 @@ and which of them SharePoint uses is not written down, so both are taken:
 a listing may name a folder (an entry whose `Url` is a WOPI folder's), and
 a folder may be listed by its path from the notebook's folder
 (EnumerateChildren of the notebook with `X-WOPI-RelativeTarget`, the path
-in UTF-7 as MS-WOPI asks) - that is how a group only the index names is
-asked for. The log line of each view says which way the host took.
+in UTF-7 as MS-WOPI asks). The log line of each view says which way the
+host took.
+
+An index keeps the names of groups deleted long ago, and OneNote Online
+shows none of them - so a group only the index names is shown only if the
+host has it. A host that lists folders lists them all: there such a name
+is not asked for at all. From a host that lists no folders it is asked
+for by its path, and left out if the answer is 404, an empty listing (a
+group OneNote made has its own index at least) or the notebook's own
+listing (what a host may answer for a path it does not have). If every
+path is answered with the notebook's own listing, the host ignores the
+header, and the log says that instead.
 
 The index is read by a worker too (`lokworker` with a `.onetoc2`,
 `src/one/onetoc.c`). OneNote writes it as a revision store; SharePoint
@@ -3190,7 +3363,14 @@ repeated in the view.
   of pages deleted or moved, which OneNote does not list and the view
   does not show. A subpage's link is indented, 20 pixels a level.
 - A name longer than its tab or link is cut at the column's edge, as
-  OneNote Online cuts it, without an ellipsis.
+  OneNote Online cuts it, without an ellipsis. Tabs and links are in
+  Segoe UI 10 pt, as there.
+- Over the tabs and the page list is OneNote Online's band, at its place
+  and size - "+ Section" over the tabs, the search box, its pin and
+  "+ Page" over the page list, in the browser's language - but inactive:
+  grey, nothing in it to click or type in, its tooltip saying that the
+  view is read-only. With it the rows below stand where they stand in
+  OneNote Online, the first 90 px from the top.
 
 A page is laid out as OneNote lays it out: every element where the file
 puts it ([MS-ONE] gives offsets and sizes in half-inch increments, 48 CSS
@@ -3239,7 +3419,8 @@ found (404). Each document is served so:
 - it is served under `default-src 'none'; img-src data:; style-src
   'unsafe-inline'; sandbox`: no script, nothing loaded from anywhere, no
   origin. Should a worker ever be made to write something else, the
-  policy still holds;
+  policy still holds (the edit action's pages, which run the server's own
+  script: [Editing a section](#editing-a-section-a-test));
 - a page's elements are written in the order of their vertical offset -
   the order a reader and a screen reader take them in - and placed by the
   style, the ink last.
@@ -3256,8 +3437,11 @@ by their path (X-WOPI-RelativeTarget)`, `; the groups the index names
 could not be listed: the host answered X-WOPI-RelativeTarget with the
 notebook's own listing` (a host that does not know the header - only the
 groups its listings name are shown then), and `; groups the index names
-that the host does not have: <count>` (a group deleted, which the index
-still names). An index or a group that could not be read has a line of
+that the host does not have: <count> (...)` (groups deleted, which the
+index still names), with what the host answered for them: `not among the
+folders it lists`, `not found`, `an empty listing`, `the notebook's own
+listing` or `failed`, each with its count. An index or a group that could
+not be read has a line of
 its own (`OneNote: index not read`, `OneNote: section group skipped`,
 `EnumerateChildren failed`). Per section that failed the log says why
 (`GetFile failed`, `OneNote: section not
@@ -3304,13 +3488,80 @@ in it is a document of its own. With
 `ONE_SAMPLE` pointing at a section OneNote wrote (as for `make
 check-one`) it also checks the pages of that section: the title as the
 heading at the page's margin, the picture inline, the ink drawn, the list
-of sections.
+of sections. `onenote_edit_checks` edits a section in the server
+packaging through the edit action: the marked runs, the policy and the
+script of the page, a save of two runs (the host's calls in their order,
+Lock to Unlock, and the section the host then holds read back with the
+new texts), a save in the one-byte form, a text the writer refuses, a run
+changed meanwhile (`conflict`, the section left as it was), a section
+somebody else has locked, a user who may not change it, requests that are
+not right (400), and that the view action has no save; in Chromium, a
+paragraph typed into, left, and saved on the host.
+
+#### Editing a section (a test)
+
+With `EnableOneNoteEditing` (and `EnableOneNote` and `EnableEditing`) the
+edit action shows the same view, and the text of a section's paragraphs
+and titles can be changed in it. It is a test version, and the bar says
+so: a paragraph is one run of text, so Enter does not begin a new one
+(Shift+Enter is a line break in it, as in OneNote), nothing is formatted,
+and nothing is added, moved or deleted. The view action, and an embedded
+view (which has no bar to say so in), stay read-only.
+
+What can be edited is what the section writer can save
+([The OneNote library](#the-onenote-library)): a run of rich text whose
+text the section holds, in Unicode or in OneNote's one-byte form - whose
+new text must then be written in Windows-1252, or the run is not saved. The
+page marks each such run with its identity (`data-k="<object space>.<n>"`
+on its `<p>` or on its title's `<h3>`; `onehtml.c`, `key_attr`), and its
+script (`web/onenote.js`) makes it editable. A paragraph that was changed
+is saved when it is left: the script sends the section, and for each run
+its page, its identity, the text it had when it was shown or last saved,
+and its new text (`POST /oo/s/<session>/onesave`, at most 32 runs a
+request, one request at a time). The state of the last save stands at the
+top of the page; a run that was not saved keeps a red frame, and leaving
+the page with a change not saved makes the browser ask.
+
+The server (`app.c`, `h_onenote_save`) saves the section the way a host
+expects an editor to change a file: CheckFileInfo of the section (the
+user must be allowed to change it: `UserCanWrite`, not `ReadOnly`,
+`SupportsUpdate`, `SupportsLocks`), Lock, GetFile, the worker, PutFile
+under the lock, Unlock. The section is locked only while it is saved; a
+section somebody else has locked is not saved. The worker
+(`lokworker.c`, `run_onesave`) reads the section it was given, checks
+first that every run is on its page and still reads the text the page
+had - so a change made elsewhere meanwhile is never overwritten - and only
+then makes the changes and writes the section in the form it came in: a
+revision appended to the revision store, or a new revision in the server
+packaging, as OneNote and SharePoint write them. The random bytes of the
+new GUIDs come from the service (`plat_random`), not from the worker's
+sandbox. A section that was saved is read from the host again the next
+time it is shown. The page is told `{"ok":true}`, or why not:
+`conflict` (a run changed elsewhere, or gone - open the section again),
+`refused` (the writer cannot save that text there yet), `locked`,
+`denied`, `failed`. The log has a line for each save, `OneNote: section
+saved: <name>: <n> run(s), <bytes> bytes`, or `OneNote: section not
+saved: <name>: <why>` with the host's answer or the worker's.
+
+An edit page runs the server's own script and asks the server for
+nothing but the save: `default-src 'none'; img-src data:; style-src
+'unsafe-inline'; script-src 'self'; connect-src 'self'` - no inline
+script (the page's texts are data in it, `<script
+type="application/json">`, which is never run), no `eval`, nothing from
+another origin. It is not sandboxed, because the script must reach its own
+origin; the section's HTML is still written by the worker from the
+section, with the same escaping as the view's.
+
+Not established yet: that OneNote and SharePoint take every section saved
+this way. Try it on a copy of a notebook first, and open the section in
+OneNote afterwards.
 
 ### The OneNote library
 
-`src/one` is not part of the server yet and its tests are not part of
-`make check`: they need a section file that OneNote wrote, and such a file
-is somebody's notebook, not something the repository can carry.
+The tests of the desktop form are not part of `make check`: they need a
+section file that OneNote wrote, and such a file is somebody's notebook,
+not something the repository can carry. Those of the server packaging run
+on a sample the test makes itself, and are (see below).
 
 ```
 make -C test check-one ONE_SAMPLE=/path/to/section.one
@@ -3322,7 +3573,7 @@ make -C test check-one ONE_SAMPLE=/path/to/section.one
 | `one_rev_test` | the rules the writer has to keep hold in the file as OneNote wrote it: every list has the node count its last log entry says (chunk terminators not counted), fragments carry their list's id and consecutive sequence numbers, every `ObjectInfoDependencyOverrides` carries the CRC of its group's reference counts, a revision's dependency is an earlier manifest of the same list |
 | `one_edit_test` | on the sample section (page title "Death Valley"): a longer title and a move are saved; the result passes the same rules, reopens with the edits and an otherwise identical page tree, changed no byte an earlier transaction wrote, and contains no kind of node header the source file does not; then a second revision on top of the first, and 100 more saves, through new fragments of the revision manifest lists and of the transaction log; last a title of 200 000 bytes of UTF-8 (past what a 32-bit descriptor holds - a run's text and the edit API are 64-bit): with a line feed at byte 150 001 it is refused, without it saved and read back byte for byte |
 | `one_mutate_test` | a copy with bytes changed in its structures is opened, edited and saved, a thousand times: no crash, no sanitizer report |
-| server packaging | the sample re-written by `one_pack.py --shuffle --extras --split` (data elements in random order, a hash, object metadata and a fragment to pass over, every object space a revision chain) renders to the same HTML as the sample itself, and so does it with its pictures in the other forms (`--fragment --wrap --blobref-null --no-guid`) - in `one_html` and in the view the worker makes (`lokworker`, `src/one/onehtml.c`: the canvas and the ink with its pens, which a desktop section declares read-only); `one_mutate_test` then damages and cuts the packaged copy a thousand times |
+| server packaging | the sample re-written by `one_pack.py --shuffle --extras --split` (data elements in random order, a hash, object metadata and a fragment to pass over, every object space a revision chain) renders to the same HTML as the sample itself, and so does it with its pictures in the other forms (`--fragment --wrap --blobref-null --no-guid`) - in `one_html` and in the view the worker makes (`lokworker`, `src/one/onehtml.c`: the canvas and the ink with its pens, which a desktop section declares read-only); `one_mutate_test` then damages and cuts the packaged copy a thousand times, editing and saving it too; and `one_pkg_edit_test` saves the packaged sample with a new title (`--copies 3`: the run and the two cached titles) and `one_pkg_check.py` checks its shape (below) |
 
 What this establishes is that the writer keeps every rule of the format
 that could be checked against real files, and that its own reader reads
@@ -3334,6 +3585,57 @@ anything. Two paths have no real file to compare with at all, because no
 sample has them: a transaction log of more than one fragment, and a
 revision that depends on another (the format defines it, the samples
 contain none).
+
+#### Saving a section in SharePoint's form
+
+A section read from the server packaging is saved in that form
+(`one_pkg_append`, `src/one/onepkg.c`), the way SharePoint keeps a page's
+changes - as a section copied out of a SharePoint 2019 library shows it:
+for each edited page a new revision built on the page's current revision,
+holding one object group with only the objects that changed (each as its
+JCID and its property set, the property set at its exact length, not padded
+as the desktop form pads it), declaring no root objects (the first revision
+of the chain has them), and a new cell manifest that makes it current; a
+new storage index, the old one's mappings but for the edited cells and
+with a mapping for each new revision; Packaging Start names it. Every
+other data element is copied byte for byte, in its order; the old storage
+index and the cell manifests nothing names any more are left out, and so
+are the zero bytes a file from SharePoint may have after Packaging End. The
+new parts are numbered under one random GUID of the save (as OneNote numbers
+its own), their serial numbers under a second one, so that they cannot clash
+with a number the server has handed out. What can be edited is the text of an
+existing paragraph or title, position and size; a title's cached copies in
+the page's and the section's metadata follow it. Text is written in the form
+the run keeps it in: `RichEditTextUnicode` as UTF-16, `TextExtendedAscii` -
+the one-byte text OneNote writes for most runs of a Western notebook (nine
+in ten in a notebook from SharePoint 2019) - as Windows-1252, the code page
+the view reads it in. A character Windows-1252 does not have is refused in
+a one-byte run, since the run would have to become a Unicode one; that, and
+adding or removing paragraphs, is the next step.
+
+Unlike the desktop tests this runs in `make check` (`check-one-pkg`), on
+`one_pack.py`'s own sample: `one_pkg_edit_test` edits a title, a
+paragraph and a run of one-byte text (with characters beyond ASCII), saves,
+reopens and compares the whole page tree; saves 25 more
+times, each on the one before; saves two pages at once; and calls the
+writer with what it must refuse (an object that is not where the reader
+found it, an object named twice, a page the package has no cell for, no
+random bytes, a package cut short). `one_pkg_check.py` reads the source
+and the saved file on its own and checks what the reader does not need:
+every data element of the source kept byte for byte, the storage index the
+same but for the edited cells, each new revision built on its cell's
+current revision, no serial number given twice, every header and number in
+its shortest form. The fuzz target `onepkg` saves an edit of what it
+reads, and requires the result to open with the edit in it. Run on the
+sections of a notebook copied out of SharePoint 2019 (not in the
+repository) both pass for every section that has a run of Unicode text.
+Not established: that SharePoint and OneNote accept such a file - try it on
+a copy of a notebook first. `test/one_set_text` makes such a copy: `--list`
+prints the runs that can be edited, and `one_set_text in.one out.one OLD NEW
+...` gives the run that reads OLD the text NEW and saves, in either form.
+The OneNote view saves with it where `EnableOneNoteEditing` is set
+([Editing a section](#editing-a-section-a-test)); otherwise nothing in
+the server saves a notebook.
 
 ### Fuzzing
 
@@ -3358,9 +3660,10 @@ page that are filled in. And a OneNote section in the server packaging, as
 SharePoint hands it out (`onepkg`: every property set and picture the
 reader hands on lies inside the file, no reference is null, a refusal has
 a reason, and the page tree built from what it read is finite, its
-pictures are views of the file, and a stroke of ink has no more points
-than its path has bytes, each inside the stroke's box), from
-`one_pack.py`'s own sample, which has ink.
+pictures are views of the file, a stroke of ink has no more points
+than its path has bytes, each inside the stroke's box, and an edit of the
+first paragraph is saved or refused with a reason - and what is saved opens
+again with the edit in it), from `one_pack.py`'s own sample, which has ink.
 
 Most of this code cannot crash on bad input; what it can do is say yes
 where it must say no. So each target states what has to hold for every
@@ -3569,7 +3872,18 @@ Done in this step:
   correctly; LibreOffice may add its own substitutes (Liberation) to the
   embedded set.
 
-- **server farms**: a cluster-wide edit lock so more than one server can
+- **the farm** (see "The farm"): servers that share nothing form an
+  OpenVMS Cluster with its distributed lock manager - create, join, leave
+  (PowerShell module WopiFarm, `wopisvc farm`), quorum, state transitions,
+  CLUEXIT, lock remastering, votes the farm gives itself. Tested with
+  several nodes in one process on loopback ports (vmsrt `make test`):
+  forming, locks and value blocks across nodes, blocking ASTs, a crash,
+  the quorum hang, a partition and CLUEXIT, remastering, join and leave;
+  the Windows build is checked by wincheck. Edit sessions across the farm
+  (one document's LibreOffice on the node holding its lock) are the next
+  step.
+
+- **server farms (older)**: a cluster-wide edit lock so more than one server can
   run. By default single node; a farm sets `ClusterLockDir` to shared
   storage (a Cluster Shared Volume or SMB share), where a per-document lock
   file (an exclusive `LockFileEx`) lets only one server own a document's
@@ -3610,8 +3924,9 @@ Not yet:
   (sub-page) tile repaint, and a Windows Failover Cluster / `$ENQ` backend
   behind the existing `plat_clock_*` seam.
 - **OneNote.** The server shows notebooks read-only (`EnableOneNote`,
-  [The OneNote view](#the-onenote-view)); it does not edit them yet, and
-  does not answer FSSHTTP (cobalt). The view is built on the library
+  [The OneNote view](#the-onenote-view)); as a test, its edit action
+  changes the text of paragraphs and titles (`EnableOneNoteEditing`),
+  nothing else yet. It does not answer FSSHTTP (cobalt). The view is built on the library
   `src/one`, written from Microsoft's Open
   Specifications ([MS-ONESTORE], [MS-ONE]) with no third-party code: a
   reader for the revision store (`onestore`), the page tree on top of it

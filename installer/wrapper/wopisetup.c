@@ -176,6 +176,8 @@ static const field g_fields[] = {
     { L"ONENOTE", L"EnableOneNote", L"Show OneNote notebooks (read-only)", F_BOOL, 4, 0,
       L"Announces OneNote to the hosts and shows notebooks read-only. On SharePoint, remove the "
       L"binding and make it again afterwards." },
+    { L"ONENOTEEDIT", L"EnableOneNoteEditing", L"Edit the text of OneNote notebooks (test)", F_BOOL, 4, 0,
+      L"Test: text changed in the view is saved. Needs editing and OneNote." },
     { L"READING", L"ReadingViewDocuments", L"Reading-view documents at once (0 = off)", F_NUM, 4, 0,
       L"How many documents may be open in the reading view at once (0 to 256), each with a "
       L"LibreOffice of its own; beyond that a PDF is shown. 0 turns it off. Default: 16." },
@@ -279,7 +281,7 @@ static wchar_t g_logpath[MAX_PATH];
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Returns the Windows error; deletes a partial file
 *
@@ -336,7 +338,7 @@ static DWORD write_embedded_msi(const wchar_t *path)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -379,7 +381,7 @@ static int fmt_w(wchar_t *out, size_t cch, const wchar_t *format, ...)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-07  Bruli       Claude       New (memset replaced by LIB$MOVC5_64)
 *
 * Copyright: (C) Bruli, 2026
@@ -429,7 +431,7 @@ static void zero_out(void *p, size_t n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -466,7 +468,7 @@ static int reg_read(const wchar_t *name, wchar_t *out, DWORD cch)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -515,7 +517,7 @@ static void prefill(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -576,7 +578,7 @@ static int append_props(wchar_t *cmd, size_t cch)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       write_embedded_msi returns an error code
 *
@@ -656,7 +658,7 @@ static DWORD WINAPI install_thread(LPVOID arg)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       write_embedded_msi returns an error code
 *
@@ -704,7 +706,7 @@ static void do_extract(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -745,7 +747,7 @@ static void show_page(int page)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -778,7 +780,7 @@ static void begin_install(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -861,7 +863,7 @@ static void paint_frame(HDC dc)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -908,7 +910,7 @@ static void draw_button(LPDRAWITEMSTRUCT d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -941,7 +943,7 @@ static HWND mk(const wchar_t *cls, const wchar_t *txt, DWORD style, int x, int y
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1002,7 +1004,7 @@ static void create_controls(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1135,7 +1137,7 @@ typedef struct {
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written for /?
 *
 * Copyright: (C) Bruli, 2026
@@ -1180,7 +1182,7 @@ static void tb_put(textbuf *b, const wchar_t *format, ...)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written for /?
 *
 * Copyright: (C) Bruli, 2026
@@ -1234,7 +1236,7 @@ static void tb_wrap(textbuf *b, const wchar_t *text, int indent, int width)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written for /?
 *
 * Copyright: (C) Bruli, 2026
@@ -1278,7 +1280,7 @@ static void exe_name(wchar_t *out, size_t cch)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: /? explains every property of the package
 *
 * Copyright: (C) Bruli, 2026
@@ -1356,7 +1358,7 @@ static void help_text(textbuf *b, const wchar_t *problem)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written for /? and /extract
 *
 * Copyright: (C) Bruli, 2026
@@ -1388,7 +1390,7 @@ static HANDLE redirected_output(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written for /? and /extract
 *
 * Copyright: (C) Bruli, 2026
@@ -1435,7 +1437,7 @@ static int write_utf8(HANDLE h, const wchar_t *text)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written for /extract
 *
 * Copyright: (C) Bruli, 2026
@@ -1483,7 +1485,7 @@ static void say_line(const wchar_t *line)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written for /?
 *
 * Copyright: (C) Bruli, 2026
@@ -1534,7 +1536,7 @@ static LRESULT CALLBACK text_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written for /?
 *
 * Copyright: (C) Bruli, 2026
@@ -1613,7 +1615,7 @@ static int show_text_window(HINSTANCE inst, const wchar_t *title, const wchar_t 
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: /?
 *
 * Copyright: (C) Bruli, 2026
@@ -1665,7 +1667,7 @@ static int cmd_help(HINSTANCE inst, const wchar_t *problem, int show)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: /extract saves the package
 *
 * Copyright: (C) Bruli, 2026
@@ -1709,7 +1711,7 @@ static int cmd_extract(const wchar_t *path)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written for the command line
 *
 * Copyright: (C) Bruli, 2026
@@ -1753,7 +1755,7 @@ static int option_is(const wchar_t *arg, const wchar_t *name, const wchar_t **va
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: /?, /extract
 *
 * Copyright: (C) Bruli, 2026
@@ -1794,7 +1796,7 @@ static int command_line(HINSTANCE inst, int argc, wchar_t **argv, int show)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: the wizard elevates itself
 *
 * Copyright: (C) Bruli, 2026
@@ -1831,7 +1833,7 @@ static int is_elevated(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: the wizard elevates itself
 *
 * Copyright: (C) Bruli, 2026
@@ -1889,7 +1891,7 @@ static int run_elevated(int show)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1928,7 +1930,7 @@ static HFONT ui_font(int height, int weight)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Command line (/?, /extract); elevates itself for the wizard
 *

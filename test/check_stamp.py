@@ -345,7 +345,10 @@ def ps_brackets(code):
             stack.pop()
     return "line %d: %s is never closed" % (stack[-1][1], stack[-1][0]) if stack else None
 
-PS_AUTOMATIC = {"null", "true", "false", "_", "psscriptroot", "lastexitcode", "matches", "args", "error"}
+PS_AUTOMATIC = {"null", "true", "false", "_", "psscriptroot", "lastexitcode", "matches", "args", "error",
+                # an advanced function's own object (CmdletBinding): the
+                # module's cmdlets ask it ShouldProcess
+                "pscmdlet"}
 
 def ps_unassigned(code):
     """Variables that are read but assigned nowhere in the script (names are
@@ -562,6 +565,21 @@ def main():
         missing = ps_unassigned(code) if code else ["?"]
         check(missing == [], "%s: every variable read is assigned somewhere%s" %
               (name, "" if not missing else " - not: " + ", ".join("$" + v for v in missing)))
+
+    # --- the PowerShell module the package installs, read the same way, and
+    # plain ASCII behind a byte order mark as the scripts: Windows
+    # PowerShell 5.1 reads a file without one in the computer's code page
+    module = os.path.join(ROOT, "installer", "powershell", "WopiFarm")
+    for name in ("WopiFarm.psm1", "WopiFarm.psd1"):
+        with open(os.path.join(module, name), "rb") as f:
+            raw = f.read()
+        text = raw[3:].decode("ascii", "replace").replace("\r\n", "\n")
+        code, why = ps_strip(text)
+        why = why or ps_brackets(code)
+        missing = ps_unassigned(code) if code else ["?"]
+        check(raw.startswith(b"\xef\xbb\xbf") and all(c < 128 for c in raw[3:]) and why is None and missing == [],
+              "%s: ASCII with a byte order mark, quotes and brackets balance, every variable read is assigned%s" %
+              (name, "" if why is None and not missing else " - " + (why or ", ".join("$" + v for v in missing))))
 
     # --- the pipeline definition: its inline scripts, read the same way
     with open(os.path.join(ROOT, "azure-pipelines.yml"), "rb") as f:

@@ -39,6 +39,7 @@ bar.noedit.web = dokumentų biblioteka neleidžia jo redaguoti naršyklėje
 bar.noedit.locks = dokumentų biblioteka nesiūlo jam užrakinimo
 bar.noedit.update = dokumentų biblioteka nepriima jo įrašymo
 bar.noedit.onenote = šis serveris rodo bloknotus, bet jų dar neredaguoja
+bar.one_editing = Bandomoji versija: pastraipų ir antraščių tekstą galima keisti, o jis įrašomas jį palikus
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Šį adresą atidaro WOPI pagrindinis kompiuteris formos POST užklausa, kurioje yra prieigos atpažinimo ženklas.
@@ -123,6 +124,11 @@ one.untitled = Puslapis be pavadinimo
 one.ink = Šiame puslapyje yra rašalo, kuris čia nerodomas.
 one.empty = Šioje sekcijoje nėra puslapių.
 one.more = Nerodomi puslapiai: {1} (sekcija rodo daugiausia 2000).
+one.add_section = Sekcija
+one.add_page = Puslapis
+one.search = Ieškoti šiame puslapyje
+one.inactive = Nepasiekiama: šis rodinys skirtas tik skaityti.
+one.inactive_edit = Dar nepasiekiama: galima keisti tik pastraipų ir antraščių tekstą.
 doc.prepare = Nepavyko parengti dokumento.
 doc.notpdf = Failas nėra PDF dokumentas.
 doc.magic = Failo turinys neatitinka jo tipo.
@@ -192,6 +198,13 @@ js.show_expired = Šis rodinys nebegalioja. Iš naujo įkelkite puslapį dokumen
 js.following = Sekama pranešėjo
 js.presentation = Pateiktis
 js.slide_n = {1} skaidrė
+js.one.saving = Įrašoma…
+js.one.saved = Įrašyta
+js.one.conflict = Neįrašyta: sekcija tuo metu buvo pakeista kitur. Atidarykite ją dar kartą.
+js.one.refused = Neįrašyta: ši pastraipa dar negali priimti šio pakeitimo.
+js.one.locked = Neįrašyta: sekciją užrakino kažkas kitas.
+js.one.denied = Neįrašyta: jums neleidžiama keisti šios sekcijos.
+js.one.failed = Neįrašyta: serveris negalėjo įrašyti pakeitimo.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Komandos

@@ -39,6 +39,7 @@ bar.noedit.web = biblioteka dokumenata ne dozvoljava njeno uređivanje u pregled
 bar.noedit.locks = biblioteka dokumenata ne nudi zaključavanja za nju
 bar.noedit.update = biblioteka dokumenata ne prihvata njeno čuvanje
 bar.noedit.onenote = ovaj server prikazuje beležnice, ali ih još ne uređuje
+bar.one_editing = Probna verzija: tekst pasusa i naslova može da se menja i čuva se kada ga napustite
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Ovu adresu otvara WOPI host pomoću POST obrasca koji sadrži token za pristup.
@@ -123,6 +124,11 @@ one.untitled = Stranica bez naslova
 one.ink = Ova stranica sadrži rukopis, koji se ovde ne prikazuje.
 one.empty = Ovaj odeljak nema stranica.
 one.more = Neprikazane stranice: {1} (odeljak prikazuje najviše 2000).
+one.add_section = Odeljak
+one.add_page = Stranica
+one.search = Pretraži ovu stranicu
+one.inactive = Nije dostupno: ovaj prikaz je samo za čitanje.
+one.inactive_edit = Još nije dostupno: može da se menja samo tekst pasusa i naslova.
 doc.prepare = Nije moguće pripremiti dokument.
 doc.notpdf = Datoteka nije PDF dokument.
 doc.magic = Sadržaj datoteke ne odgovara njenom tipu.
@@ -192,6 +198,13 @@ js.show_expired = Ovaj prikaz je istekao. Ponovo učitajte stranicu u biblioteci
 js.following = Praćenje izlagača
 js.presentation = Prezentacija
 js.slide_n = Slajd {1}
+js.one.saving = Čuvanje…
+js.one.saved = Sačuvano
+js.one.conflict = Nije sačuvano: odeljak je u međuvremenu promenjen na drugom mestu. Ponovo ga otvorite.
+js.one.refused = Nije sačuvano: ovaj pasus još ne može da prihvati ovu promenu.
+js.one.locked = Nije sačuvano: neko drugi je zaključao odeljak.
+js.one.denied = Nije sačuvano: nije vam dozvoljeno da menjate ovaj odeljak.
+js.one.failed = Nije sačuvano: server nije mogao da sačuva promenu.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Komande

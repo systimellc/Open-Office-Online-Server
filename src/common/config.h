@@ -91,6 +91,16 @@ typedef struct config {
                                      "EnableOneNote", set by "wopisvc install
                                      --onenote=1" (the wizard's checkbox, the
                                      packages' property ONENOTE).            */
+    int      onenote_edit;        /* the OneNote view's edit action edits:
+                                     the text of paragraphs and titles,
+                                     saved into the section (PutFile under a
+                                     lock of its own) - a test of the
+                                     section writer (src/one) on a host.
+                                     Needs EnableOneNote and EnableEditing
+                                     as well. Off by default: a save
+                                     changes the notebook. Registry value
+                                     "EnableOneNoteEditing", set by
+                                     "wopisvc install --onenote-editing=1". */
     unsigned reading_docs;        /* the reading view (app.c): how many texts
                                      may be open in it at once, each with a
                                      LibreOffice of its own for as long as

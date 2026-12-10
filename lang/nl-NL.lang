@@ -39,6 +39,7 @@ bar.noedit.web = de documentbibliotheek staat niet toe het in de browser te bewe
 bar.noedit.locks = de documentbibliotheek biedt er geen vergrendelingen voor
 bar.noedit.update = de documentbibliotheek accepteert het opslaan niet
 bar.noedit.onenote = deze server toont notitieblokken, maar bewerkt ze nog niet
+bar.one_editing = Testversie: de tekst van alinea's en titels kan worden gewijzigd en wordt opgeslagen wanneer u deze verlaat
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Dit adres wordt geopend door een WOPI-host met een formulier-POST die het toegangstoken bevat.
@@ -123,6 +124,11 @@ one.untitled = Pagina zonder titel
 one.ink = Deze pagina bevat inkt, die hier niet wordt weergegeven.
 one.empty = Deze sectie heeft geen pagina's.
 one.more = Niet weergegeven pagina's: {1} (een sectie toont er maximaal 2000).
+one.add_section = Sectie
+one.add_page = Pagina
+one.search = Zoeken op deze pagina
+one.inactive = Niet beschikbaar: deze weergave is alleen-lezen.
+one.inactive_edit = Nog niet beschikbaar: alleen de tekst van alinea's en titels kan worden gewijzigd.
 doc.prepare = Het document kan niet worden voorbereid.
 doc.notpdf = Het bestand is geen PDF-document.
 doc.magic = De inhoud van het bestand komt niet overeen met het type.
@@ -192,6 +198,13 @@ js.show_expired = Deze weergave is verlopen. Laad de pagina opnieuw in uw docume
 js.following = De presentator volgen
 js.presentation = Presentatie
 js.slide_n = Dia {1}
+js.one.saving = Opslaan…
+js.one.saved = Opgeslagen
+js.one.conflict = Niet opgeslagen: de sectie is intussen elders gewijzigd. Open deze opnieuw.
+js.one.refused = Niet opgeslagen: deze alinea kan deze wijziging nog niet aannemen.
+js.one.locked = Niet opgeslagen: iemand anders heeft de sectie vergrendeld.
+js.one.denied = Niet opgeslagen: u mag deze sectie niet wijzigen.
+js.one.failed = Niet opgeslagen: de server kon de wijziging niet opslaan.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Opdrachten

@@ -70,6 +70,9 @@
     <Property Id="REG_ONENOTE">
       <RegistrySearch Id="rs_ONENOTE" Root="HKLM" Key="SOFTWARE\Systime\Open Office Online Server" Name="EnableOneNote" Type="raw" Win64="yes" />
     </Property>
+    <Property Id="REG_ONENOTEEDIT">
+      <RegistrySearch Id="rs_ONENOTEEDIT" Root="HKLM" Key="SOFTWARE\Systime\Open Office Online Server" Name="EnableOneNoteEditing" Type="raw" Win64="yes" />
+    </Property>
     <Property Id="REG_LOWIL">
       <RegistrySearch Id="rs_LOWIL" Root="HKLM" Key="SOFTWARE\Systime\Open Office Online Server" Name="SandboxLowIntegrity" Type="raw" Win64="yes" />
     </Property>
@@ -85,6 +88,7 @@
     <SetProperty Id="CB_EDITING" Value="1" After="AppSearch" Sequence="ui">EDITING="1" OR (EDITING="" AND REG_EDITING="#1")</SetProperty>
     <SetProperty Id="CB_BROADCAST" Value="1" After="AppSearch" Sequence="ui">BROADCAST="1" OR (BROADCAST="" AND REG_BROADCAST="#1")</SetProperty>
     <SetProperty Id="CB_ONENOTE" Value="1" After="AppSearch" Sequence="ui">ONENOTE="1" OR (ONENOTE="" AND REG_ONENOTE="#1")</SetProperty>
+    <SetProperty Id="CB_ONENOTEEDIT" Value="1" After="AppSearch" Sequence="ui">ONENOTEEDIT="1" OR (ONENOTEEDIT="" AND REG_ONENOTEEDIT="#1")</SetProperty>
     <SetProperty Id="CB_LOWIL" Value="1" After="AppSearch" Sequence="ui">LOWIL="1" OR (LOWIL="" AND REG_LOWIL&lt;&gt;"#0")</SetProperty>
     <SetProperty Id="CB_MITIGATIONS" Value="1" After="AppSearch" Sequence="ui">MITIGATIONS="1" OR (MITIGATIONS="" AND REG_MITIGATIONS&lt;&gt;"#0")</SetProperty>
     <SetProperty Id="CB_SIDS" Value="1" After="AppSearch" Sequence="ui">SIDS="1" OR (SIDS="" AND REG_SIDS&lt;&gt;"#0")</SetProperty>
@@ -220,15 +224,17 @@
       </Dialog>
 
       <Dialog Id="OptFeaturesDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
-        <Control Id="EDITING" Type="CheckBox" X="20" Y="52" Width="330" Height="12" Property="CB_EDITING" CheckBoxValue="1" Text="Editing in the browser" />
-        <Control Id="EDITINGHelp" Type="Text" X="33" Y="65" Width="317" Height="25" NoPrefix="yes" Text="Documents of the formats that can be saved - .docx, .docm, .odt, .xlsx and .ods - can be edited in the browser. Everything else stays view-only." />
-        <Control Id="BROADCAST" Type="CheckBox" X="20" Y="94" Width="330" Height="12" Property="CB_BROADCAST" CheckBoxValue="1" Text="Presentations in Skype for Business meetings" />
-        <Control Id="BROADCASTHelp" Type="Text" X="33" Y="107" Width="317" Height="17" NoPrefix="yes" Text="PowerPoint's present and attend actions: the slides shown to the attendees of a meeting." />
-        <Control Id="ONENOTE" Type="CheckBox" X="20" Y="128" Width="330" Height="12" Property="CB_ONENOTE" CheckBoxValue="1" Text="OneNote notebooks, read-only" />
-        <Control Id="ONENOTEHelp" Type="Text" X="33" Y="141" Width="317" Height="17" NoPrefix="yes" Text="Announces OneNote to the hosts and shows notebooks read-only. On SharePoint, remove the binding and make it again afterwards." />
-        <Control Id="READINGLabel" Type="Text" X="20" Y="162" Width="330" Height="10" NoPrefix="yes" Text="Documents in the reading view:" />
-        <Control Id="READING" Type="Edit" X="20" Y="173" Width="330" Height="15" Property="READING" Text="{1024}" />
-        <Control Id="READINGHelp" Type="Text" X="20" Y="190" Width="330" Height="25" NoPrefix="yes" Text="How many documents may be open in the reading view at once (0 to 256), each with a LibreOffice of its own; beyond that a PDF is shown. 0 turns it off. Default: 16." />
+        <Control Id="EDITING" Type="CheckBox" X="20" Y="50" Width="330" Height="12" Property="CB_EDITING" CheckBoxValue="1" Text="Editing in the browser" />
+        <Control Id="EDITINGHelp" Type="Text" X="33" Y="63" Width="317" Height="25" NoPrefix="yes" Text="Documents of the formats that can be saved - .docx, .docm, .odt, .xlsx and .ods - can be edited in the browser. Everything else stays view-only." />
+        <Control Id="BROADCAST" Type="CheckBox" X="20" Y="91" Width="330" Height="12" Property="CB_BROADCAST" CheckBoxValue="1" Text="Presentations in Skype for Business meetings" />
+        <Control Id="BROADCASTHelp" Type="Text" X="33" Y="104" Width="317" Height="17" NoPrefix="yes" Text="PowerPoint's present and attend actions: the slides shown to the attendees of a meeting." />
+        <Control Id="ONENOTE" Type="CheckBox" X="20" Y="124" Width="330" Height="12" Property="CB_ONENOTE" CheckBoxValue="1" Text="OneNote notebooks, read-only" />
+        <Control Id="ONENOTEHelp" Type="Text" X="33" Y="137" Width="317" Height="17" NoPrefix="yes" Text="Announces OneNote to the hosts and shows notebooks read-only. On SharePoint, remove the binding and make it again afterwards." />
+        <Control Id="ONENOTEEDIT" Type="CheckBox" X="20" Y="157" Width="330" Height="12" Property="CB_ONENOTEEDIT" CheckBoxValue="1" Text="OneNote: edit text, a test" />
+        <Control Id="ONENOTEEDITHelp" Type="Text" X="33" Y="170" Width="317" Height="10" NoPrefix="yes" Text="Test: text changed in the view is saved. Needs editing and OneNote." />
+        <Control Id="READINGLabel" Type="Text" X="20" Y="183" Width="330" Height="10" NoPrefix="yes" Text="Documents in the reading view:" />
+        <Control Id="READING" Type="Edit" X="20" Y="194" Width="330" Height="15" Property="READING" Text="{1024}" />
+        <Control Id="READINGHelp" Type="Text" X="20" Y="210" Width="330" Height="22" NoPrefix="yes" Text="How many documents may be open in the reading view at once (0 to 256), each with a LibreOffice of its own; beyond that a PDF is shown. 0 turns it off. Default: 16." />
         <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Empty: keep what is set; on a first installation, the default." />
         <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Features" />
         <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
@@ -241,7 +247,9 @@
           <Publish Property="BROADCAST" Value="0" Order="4">NOT CB_BROADCAST</Publish>
           <Publish Property="ONENOTE" Value="1" Order="5">CB_ONENOTE</Publish>
           <Publish Property="ONENOTE" Value="0" Order="6">NOT CB_ONENOTE</Publish>
-          <Publish Event="NewDialog" Value="OptLibreOfficeDlg" Order="7">1</Publish>
+          <Publish Property="ONENOTEEDIT" Value="1" Order="7">CB_ONENOTEEDIT</Publish>
+          <Publish Property="ONENOTEEDIT" Value="0" Order="8">NOT CB_ONENOTEEDIT</Publish>
+          <Publish Event="NewDialog" Value="OptLibreOfficeDlg" Order="9">1</Publish>
         </Control>
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
           <Publish Event="NewDialog" Value="OptCertificateDlg">1</Publish>

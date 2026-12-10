@@ -105,8 +105,10 @@ PTRLEN_OK = {
     # text.c: UTF-8 sequence by sequence, behind utf8_valid_dx[64]
     'utf8_seq', 'valid_run',
     # onerev.c: a field built in a local array (a number, a GUID, a log
-    # entry) gets its descriptor here, before it is stored or summed
-    'put', 'crc_bytes',
+    # entry) gets its descriptor here, before it is stored or summed;
+    # onepkg.c's writer does the same with a header, a compact number or
+    # a GUID before it is appended
+    'put', 'crc_bytes', 'w_bytes',
     # Windows: UTF-16 text an API wrote into a local array, with the count
     # the API returned - converted to a string here
     'dsc_from_w', 'add_w',
@@ -116,7 +118,7 @@ PTRLEN_OK = {
 }
 PTRLEN_FILES = {
     'set64': {'dsc.c'}, 'add': {'buf.c'}, 'utf8_seq': {'text.c'}, 'valid_run': {'text.c'},
-    'put': {'onerev.c'}, 'crc_bytes': {'onerev.c'}, 'add_w': {'lokworker.c'}, 'peek': {'lokworker.c'},
+    'put': {'onerev.c'}, 'crc_bytes': {'onerev.c'}, 'w_bytes': {'onepkg.c'}, 'add_w': {'lokworker.c'}, 'peek': {'lokworker.c'},
     'dsc_from_w': {'winplat.c', 'winutil.h'},
 }
 

@@ -56,7 +56,7 @@ const $DESCRIPTOR(dsc_nul, "\0");
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -90,7 +90,7 @@ void dsc_init(struct dsc$descriptor *d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -131,7 +131,7 @@ unsigned int dsc_view(struct dsc$descriptor *v, const void *p, size_t n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -164,7 +164,7 @@ void dsc_part(struct dsc$descriptor *v, const struct dsc$descriptor *s, size_t o
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -197,7 +197,7 @@ int dsc_rposition(const struct dsc$descriptor *s, char c)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -234,7 +234,7 @@ unsigned int dsc_append_u64(struct dsc$descriptor *d, uint64_t v)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -281,7 +281,7 @@ unsigned int dsc_append_hex(struct dsc$descriptor *d, const struct dsc$descripto
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -321,7 +321,7 @@ int dsc_to_u64(const struct dsc$descriptor *s, uint64_t *v)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -352,7 +352,7 @@ void dsc_wipe(struct dsc$descriptor *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -390,7 +390,7 @@ int dsc_eq_ct(const struct dsc$descriptor *a, const struct dsc$descriptor *b)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -443,7 +443,7 @@ static const char z_empty[1] = { 0 };
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -478,7 +478,7 @@ const char *dsc_z(const struct dsc$descriptor *z)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -516,7 +516,7 @@ const void *dsc_z16(const struct dsc$descriptor *w)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -549,7 +549,7 @@ const char *dsc_zk(const struct dsc$descriptor *k)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -588,7 +588,7 @@ size_t dsc_copy_out(void *dst, size_t cap, const struct dsc$descriptor *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -620,7 +620,7 @@ static void set64(struct dsc64$descriptor *v, const void *p, uint64_t n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -648,7 +648,7 @@ void dsc64_init(struct dsc64$descriptor *d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -683,7 +683,7 @@ unsigned int dsc64_view(struct dsc64$descriptor *v, const void *p, size_t n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -717,7 +717,7 @@ void dsc64_of(struct dsc64$descriptor *v, const struct dsc$descriptor *s)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -754,7 +754,7 @@ void dsc64_part(struct dsc64$descriptor *v, const struct dsc64$descriptor *s, ui
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -788,7 +788,7 @@ unsigned int dsc64_text(struct dsc$descriptor *v, const struct dsc64$descriptor 
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -822,7 +822,7 @@ void dsc64_from_z(struct dsc64$descriptor *v, const char *z)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -860,7 +860,7 @@ uint64_t dsc64_find(const struct dsc64$descriptor *s, uint64_t from, const struc
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -897,7 +897,7 @@ int dsc64_eq(const struct dsc64$descriptor *a, const struct dsc64$descriptor *b)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -933,7 +933,7 @@ int dsc64_get(void *dst, size_t n, const struct dsc64$descriptor *s, uint64_t of
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -968,7 +968,7 @@ int dsc64_put(struct dsc64$descriptor *dst, uint64_t off, const struct dsc64$des
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1003,7 +1003,7 @@ void dsc64_fill(struct dsc64$descriptor *s, unsigned char c)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1044,7 +1044,7 @@ unsigned int dsc64_get1(struct dsc64$descriptor *d, uint64_t n, unsigned int zon
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *
 * Copyright: (C) Bruli, 2026
@@ -1095,7 +1095,7 @@ unsigned int dsc64_free1(struct dsc64$descriptor *d, unsigned int zone)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-07  Bruli       Claude       One LIB$MOVC5_64 call with 64-bit descriptors, not 65535-byte pieces
 *
@@ -1133,7 +1133,7 @@ void mem_move(void *dst, const void *src, size_t n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-07  Bruli       Claude       One LIB$MOVC5_64 call with 64-bit descriptors, not 65535-byte pieces
 *
@@ -1169,7 +1169,7 @@ void mem_fill(void *dst, unsigned char c, size_t n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1203,7 +1203,7 @@ int mem_eq(const void *a, const void *b, size_t n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1234,7 +1234,7 @@ int mem_eq_ct(const void *a, const void *b, size_t n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1268,7 +1268,7 @@ size_t z_len(const char *z)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1302,7 +1302,7 @@ void *zalloc(unsigned int zone, size_t n)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1339,7 +1339,7 @@ static dsc_fatal_fn g_fatal_out;
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1370,7 +1370,7 @@ void dsc_set_fatal_output(dsc_fatal_fn out)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1412,7 +1412,7 @@ int dsc_ok(const struct dsc$descriptor *d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1442,7 +1442,7 @@ int dsc64_ok(const struct dsc64$descriptor *d)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1496,7 +1496,7 @@ DSC_NORETURN static void stop_process(void);
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1554,53 +1554,229 @@ void dsc_fatal(const struct dsc$descriptor *where, const void *d, int bits)
     stop_process();
 }
 
+/* A line of a fault report, built in place: no STR$, no allocation. A
+ * segmentation fault can happen anywhere, also in a thread that holds the
+ * lock of a zone - a report that asked that zone for memory would wait for
+ * that lock forever. A line longer than the buffer is cut. */
+typedef struct {
+    char           b[512];
+    unsigned short n;
+} fline;
+
 /*
-* Function: frame_line
+* Function: fl_text
 *
-* Description: "-DSC-I-FRAME, #n module+0xoffset [symbol]" for one return
-*              address
+* Description: Appends the text t to the line l, as much of it as still fits.
 *
 * Parameters:
 *
 *       Parameter  Datatype          const/volatile  Input/Output/Both
-*       n          unsigned int      -               IN
-*       module     dsc$descriptor *  const           IN
-*       off        uint64_t          -               IN
-*       symbol     dsc$descriptor *  const           IN
-*       addr       uint64_t          -               IN
+*       l          fline *           -               IN/OUT
+*       t          dsc$descriptor *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the report of a segmentation fault)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void fl_text(fline *l, const struct dsc$descriptor *t)
+{
+    size_t room = sizeof l->b - l->n, k = t->dsc$w_length;
+    if (k > room) k = room;
+    if (k) mem_move(l->b + l->n, t->dsc$a_pointer, k);
+    l->n = (unsigned short) (l->n + k);
+}
+
+/*
+* Function: fl_hex
+*
+* Description: Appends v to the line l as 0x and sixteen hexadecimal digits,
+*              the form of every address in a report.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       l          fline *   -               IN/OUT
+*       v          uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the report of a segmentation fault)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void fl_hex(fline *l, uint64_t v)
+{
+    static const $DESCRIPTOR(k_hex, "0123456789abcdef");
+    char t[18];
+    struct dsc$descriptor view;
+    int i;
+    t[0] = '0';
+    t[1] = 'x';
+    /* a digit of the constant by index: "& 15" keeps it below its length */
+    for (i = 0; i < 16; i++) t[2 + i] = k_hex.dsc$a_pointer[(v >> (60 - 4 * i)) & 15u];
+    dsc_view(&view, t, sizeof t);
+    fl_text(l, &view);
+}
+
+/*
+* Function: fl_dec
+*
+* Description: Appends v to the line l in decimal digits.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       l          fline *   -               IN/OUT
+*       v          uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the report of a segmentation fault)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void fl_dec(fline *l, uint64_t v)
+{
+    char t[20];
+    struct dsc$descriptor view;
+    int i = 20;
+    do {
+        t[--i] = (char) ('0' + v % 10);
+        v /= 10;
+    } while (v && i > 0);
+    dsc_view(&view, t + i, (size_t) (20 - i));
+    fl_text(l, &view);
+}
+
+/*
+* Function: fl_out
+*
+* Description: Writes the line l as one line of the report (fatal_line).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       l          fline *   const           IN
 *
 * Side effects: Through fatal_line: writes files, pipes or devices.
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
-*   2026-12-05  Bruli       Claude       Header added
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the report of a segmentation fault)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void frame_line(unsigned int n, const struct dsc$descriptor *module, uint64_t off,
-                       const struct dsc$descriptor *symbol, uint64_t addr)
+static void fl_out(const fline *l)
+{
+    struct dsc$descriptor view;
+    dsc_view(&view, l->b, l->n);
+    fatal_line(&view);
+}
+
+/* where an address of code lies: "module+0xoffset (symbol)", or the bare
+ * address outside every module (the platform part, below) */
+static void addr_where(fline *l, uint64_t addr);
+
+/*
+* Function: frame_line
+*
+* Description: "-DSC-I-FRAME, #n module+0xoffset [(symbol)]" for one address of
+*              code: the return address of a frame, or the instruction that
+*              faulted. Built in place (fline), so that a report of a
+*              segmentation fault can use it as well.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       n          unsigned int  -               IN
+*       addr       uint64_t      -               IN
+*
+* Side effects: Through fl_out: writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-08  Bruli       Claude       Built without STR$; the module looked up by the platform part
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void frame_line(unsigned int n, uint64_t addr)
 {
     static const $DESCRIPTOR(k_frame, "-DSC-I-FRAME, #");
     static const $DESCRIPTOR(k_sp, " ");
-    static const $DESCRIPTOR(k_plus, "+");
-    static const $DESCRIPTOR(k_lb, " (");
-    static const $DESCRIPTOR(k_rb, ")");
-    $DESCRIPTOR_D(line);
-    str$copy_dx(&line, &k_frame);
-    dsc_append_u64(&line, n);
-    str$append(&line, &k_sp);
-    if (module && module->dsc$w_length) {
-        str$append(&line, module);
-        str$append(&line, &k_plus);
-        append_x64(&line, off);
-    } else {
-        append_x64(&line, addr);
-    }
-    if (symbol && symbol->dsc$w_length) str$concat(&line, &line, &k_lb, symbol, &k_rb, DSC_END);
-    fatal_line(&line);
-    str$free1_dx(&line);
+    fline l;
+    l.n = 0;
+    fl_text(&l, &k_frame);
+    fl_dec(&l, n);
+    fl_text(&l, &k_sp);
+    addr_where(&l, addr);
+    fl_out(&l);
+}
+
+/*
+* Function: fault_head
+*
+* Description: The first line of the report of a segmentation fault:
+*              "%DSC-F-ACCVIO, <what>: <op> 0x<address>, instruction at
+*              <module>+0x<offset>". what says which fault (an access
+*              violation, a bus error), op what the instruction did to the
+*              address (write to, read from, execute at, access to) where the
+*              system says so.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       what       dsc$descriptor *  const           IN
+*       op         dsc$descriptor *  const           IN
+*       addr       uint64_t          -               IN
+*       pc         uint64_t          -               IN
+*
+* Side effects: Through fl_out: writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the report of a segmentation fault)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void fault_head(const struct dsc$descriptor *what, const struct dsc$descriptor *op, uint64_t addr,
+                       uint64_t pc)
+{
+    static const $DESCRIPTOR(k_head, "%DSC-F-ACCVIO, ");
+    static const $DESCRIPTOR(k_colon, ": ");
+    static const $DESCRIPTOR(k_sp, " ");
+    static const $DESCRIPTOR(k_at, ", instruction at ");
+    fline l;
+    l.n = 0;
+    fl_text(&l, &k_head);
+    fl_text(&l, what);
+    fl_text(&l, &k_colon);
+    fl_text(&l, op);
+    fl_text(&l, &k_sp);
+    fl_hex(&l, addr);
+    fl_text(&l, &k_at);
+    addr_where(&l, pc);
+    fl_out(&l);
 }
 
 /* ---- the platform part: the standard error stream, the stack, the stop --
@@ -1632,7 +1808,7 @@ static void frame_line(unsigned int n, const struct dsc$descriptor *module, uint
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1649,13 +1825,60 @@ static void stderr_line(const struct dsc$descriptor *line)
 }
 
 /*
+* Function: addr_where
+*
+* Description: Appends where the code address addr lies to the line l:
+*              "module+0xoffset", the module's file name in ASCII ('?' for any
+*              other character - the report must not depend on a conversion
+*              that could fail; GetModuleHandleExW without taking a reference,
+*              GetModuleFileNameW); the bare address outside every module.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       l          fline *   -               IN/OUT
+*       addr       uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New, from stack_lines (the report of a segmentation fault)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void addr_where(fline *l, uint64_t addr)
+{
+    static const $DESCRIPTOR(k_plus, "+");
+    HMODULE m = NULL;
+    WCHAR w[MAX_PATH];
+    char a[MAX_PATH];
+    DWORD k = 0, j, from = 0;
+    struct dsc$descriptor name;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCWSTR) (uintptr_t) addr, &m) &&
+        (k = GetModuleFileNameW(m, w, MAX_PATH)) > 0 && k < MAX_PATH) {
+        for (j = 0; j < k; j++)
+            if (w[j] == L'\\' || w[j] == L'/') from = j + 1;
+        for (j = from; j < k; j++) a[j - from] = w[j] < 0x80 ? (char) w[j] : '?';
+        dsc_view(&name, a, k - from);
+        fl_text(l, &name);
+        fl_text(l, &k_plus);
+        fl_hex(l, addr - (uint64_t) (uintptr_t) m);
+    } else {
+        fl_hex(l, addr);
+    }
+}
+
+/*
 * Function: stack_lines
 *
 * Description: The call stack of the fault report, one -DSC-I-FRAME line per
 *              return address, innermost first and without this function and
-*              dsc_fatal: the module of each address (its file name, in ASCII)
-*              and the offset into it (Windows: RtlCaptureStackBackTrace,
-*              GetModuleHandleExW, GetModuleFileNameW; at most 48 frames).
+*              dsc_fatal: the module of each address and the offset into it
+*              (RtlCaptureStackBackTrace, addr_where; at most 48 frames).
 *
 * Parameters:
 *
@@ -1665,8 +1888,9 @@ static void stderr_line(const struct dsc$descriptor *line)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-08  Bruli       Claude       The module looked up by addr_where
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1677,24 +1901,176 @@ static void stack_lines(void)
     /* frame 0 is this function, 1 dsc_fatal: the report starts with the
      * function that found the invalid descriptor */
     USHORT n = RtlCaptureStackBackTrace(2, 48, frames, NULL), i;
-    for (i = 0; i < n; i++) {
-        HMODULE m = NULL;
-        WCHAR w[MAX_PATH];
-        char a[MAX_PATH];
-        DWORD k = 0, j, from = 0;
-        struct dsc$descriptor name;
-        dsc_view(&name, a, 0);
-        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                               (LPCWSTR) frames[i], &m) &&
-            (k = GetModuleFileNameW(m, w, MAX_PATH)) > 0 && k < MAX_PATH) {
-            for (j = 0; j < k; j++)
-                if (w[j] == L'\\' || w[j] == L'/') from = j + 1;
-            for (j = from; j < k; j++) a[j - from] = w[j] < 0x80 ? (char) w[j] : '?';
-            dsc_view(&name, a, k - from);
-        }
-        frame_line(i, &name, (uint64_t) ((uintptr_t) frames[i] - (uintptr_t) m), NULL,
-                   (uint64_t) (uintptr_t) frames[i]);
+    for (i = 0; i < n; i++) frame_line(i, (uint64_t) (uintptr_t) frames[i]);
+}
+
+/* A segmentation fault - an access violation nobody handled - is reported
+ * by the process's unhandled-exception filter: the same moment at which
+ * Windows would otherwise end the process. The filter writes the report
+ * and lets the exception go on (EXCEPTION_CONTINUE_SEARCH): the process
+ * ends as it always would, with STATUS_ACCESS_VIOLATION as its exit code
+ * and through Windows Error Reporting, which keeps a crash dump where one
+ * is configured. Nothing is handled: a write into a guard page behind a
+ * zone (vmsrt, vm_zone.c) is a fault like any other, and is fixed, not
+ * survived. g_fault_on: a report is being written; g_fault_tid: by which
+ * thread. */
+static volatile LONG g_fault_on;
+static volatile DWORD g_fault_tid;
+
+/*
+* Function: fault_watchdog
+*
+* Description: Ends the process ten seconds after a segmentation fault, with
+*              the exception's code as the exit code, should the report not get
+*              there itself: writing it goes through the program's fault
+*              output, and that may wait for a lock the faulting thread holds.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       code       LPVOID    -               IN
+*
+* Side effects: Ends the process.
+*               Starts, ends or controls processes and jobs (TerminateProcess).
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the report of a segmentation fault)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static DWORD WINAPI fault_watchdog(LPVOID code)
+{
+    Sleep(10000);
+    TerminateProcess(GetCurrentProcess(), (UINT) (uintptr_t) code);
+    return 0;
+}
+
+/*
+* Function: fault_filter
+*
+* Description: The unhandled-exception filter (dsc_fault_init). For an access
+*              violation or an in-page error: the first line says what the
+*              instruction did to which address and where the instruction is,
+*              then one -DSC-I-FRAME line per frame of the faulting thread's
+*              stack, unwound from the context of the fault (RtlVirtualUnwind)
+*              - not from the filter's own stack, whose first frames are the
+*              system's dispatcher. Every other exception goes on unreported.
+*              Always EXCEPTION_CONTINUE_SEARCH. A second fault while the
+*              report is written: on the reporting thread the report is given
+*              up (the process ends as it is), any other thread waits for the
+*              end the first brings.
+*
+* Parameters:
+*
+*       Parameter  Datatype              const/volatile  Input/Output/Both
+*       e          EXCEPTION_POINTERS *  -               IN/OUT
+*
+* Side effects: Changes g_fault_on and g_fault_tid.
+*               Starts threads (CreateThread).
+*               Through fault_head, frame_line, stack_lines: writes files,
+*               pipes or devices.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the report of a segmentation fault)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static LONG WINAPI fault_filter(EXCEPTION_POINTERS *e)
+{
+    static const $DESCRIPTOR(k_av, "access violation");
+    static const $DESCRIPTOR(k_inpage, "in-page error (the page could not be read in)");
+    static const $DESCRIPTOR(k_read, "read from");
+    static const $DESCRIPTOR(k_write, "write to");
+    static const $DESCRIPTOR(k_exec, "execute at");
+    static const $DESCRIPTOR(k_access, "access to");
+    const EXCEPTION_RECORD *r = e->ExceptionRecord;
+    const struct dsc$descriptor *op = &k_access;
+    uint64_t addr = 0;
+    HANDLE wd;
+    if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION && r->ExceptionCode != EXCEPTION_IN_PAGE_ERROR)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (InterlockedExchange(&g_fault_on, 1)) {
+        if (g_fault_tid == GetCurrentThreadId()) return EXCEPTION_CONTINUE_SEARCH;
+        for (;;) Sleep(INFINITE);
     }
+    g_fault_tid = GetCurrentThreadId();
+    wd = CreateThread(NULL, 65536, fault_watchdog, (LPVOID) (uintptr_t) r->ExceptionCode, 0, NULL);
+    if (wd) CloseHandle(wd);
+    /* ExceptionInformation: [0] what was done (0 read, 1 write, 8 execute -
+     * data execution prevention), [1] the address */
+    if (r->NumberParameters >= 2) {
+        addr = (uint64_t) r->ExceptionInformation[1];
+        if (r->ExceptionInformation[0] == 0) op = &k_read;
+        else if (r->ExceptionInformation[0] == 1) op = &k_write;
+        else if (r->ExceptionInformation[0] == 8) op = &k_exec;
+    }
+    fault_head(r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION ? &k_av : &k_inpage, op, addr,
+               (uint64_t) (uintptr_t) r->ExceptionAddress);
+#if defined(_M_X64) || defined(__x86_64__)
+    {
+        /* the faulting thread's frames, from the registers at the fault; a
+         * function without unwind data is a leaf only as the innermost
+         * frame (its return address on top of the stack); a caller's frame
+         * lies above its callee's, so a stack pointer that does not move up
+         * or is not aligned ends the walk */
+        CONTEXT c;
+        unsigned int n;
+        mem_move(&c, e->ContextRecord, sizeof c);
+        for (n = 0; n < 48 && c.Rip; n++) {
+            DWORD64 base = 0, sp = c.Rsp;
+            PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(c.Rip, &base, NULL);
+            frame_line(n, (uint64_t) c.Rip);
+            if (fn) {
+                PVOID handler_data = NULL;
+                DWORD64 frame = 0;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, fn, &c, &handler_data, &frame, NULL);
+            } else {
+                DWORD64 ret;
+                if (n != 0) break;
+                mem_move(&ret, (const void *) (uintptr_t) c.Rsp, sizeof ret);
+                c.Rip = ret;
+                c.Rsp += sizeof ret;
+            }
+            if (c.Rsp <= sp || (c.Rsp & 7)) break;
+        }
+    }
+#else
+    stack_lines();
+#endif
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/*
+* Function: dsc_fault_init
+*
+* Description: Sets the report of a segmentation fault (fault_filter) as the
+*              process's unhandled-exception filter. Again after a library that
+*              sets its own (LibreOffice) is started: the last one set is the
+*              one Windows calls.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the report of a segmentation fault)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+void dsc_fault_init(void)
+{
+    SetUnhandledExceptionFilter(fault_filter);
 }
 
 /*
@@ -1714,7 +2090,7 @@ static void stack_lines(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1732,6 +2108,8 @@ static void stop_process(void)
 #include <unistd.h>
 #include <dlfcn.h>
 #include <unwind.h>
+#include <signal.h>
+#include <ucontext.h>
 
 /*
 * Function: stderr_line
@@ -1748,7 +2126,7 @@ static void stop_process(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1783,7 +2161,7 @@ typedef struct {
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       The end of the stack (return address 0) not listed
 *
@@ -1803,13 +2181,64 @@ static _Unwind_Reason_Code trace_one(struct _Unwind_Context *ctx, void *arg)
 }
 
 /*
+* Function: addr_where
+*
+* Description: Appends where the code address addr lies to the line l:
+*              "module+0xoffset (symbol)" from dladdr - the module's file name
+*              and the nearest exported symbol; addr2line gives the rest - or
+*              the bare address outside every module.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       l          fline *   -               IN/OUT
+*       addr       uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New, from stack_lines (the report of a segmentation fault)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void addr_where(fline *l, uint64_t addr)
+{
+    static const $DESCRIPTOR(k_plus, "+");
+    static const $DESCRIPTOR(k_lb, " (");
+    static const $DESCRIPTOR(k_rb, ")");
+    Dl_info info;
+    struct dsc$descriptor v;
+    if (!dladdr((void *) (uintptr_t) addr, &info) || !info.dli_fname) {
+        fl_hex(l, addr);
+        return;
+    }
+    {
+        const char *f = info.dli_fname;
+        size_t k, from = 0, n = z_len(f);
+        for (k = 0; k < n; k++)
+            if (f[k] == '/') from = k + 1;
+        dsc_view(&v, f + from, n - from);
+        fl_text(l, &v);
+        fl_text(l, &k_plus);
+        fl_hex(l, addr - (uint64_t) (uintptr_t) info.dli_fbase);
+    }
+    if (info.dli_sname) {
+        dsc_view(&v, info.dli_sname, z_len(info.dli_sname));
+        fl_text(l, &k_lb);
+        fl_text(l, &v);
+        fl_text(l, &k_rb);
+    }
+}
+
+/*
 * Function: stack_lines
 *
 * Description: The call stack of the fault report, one -DSC-I-FRAME line per
 *              return address, innermost first and without this function and
-*              dsc_fatal: the module of each address, the offset into it and
-*              the nearest exported symbol (_Unwind_Backtrace and dladdr; at
-*              most 48 frames).
+*              dsc_fatal (_Unwind_Backtrace, addr_where; at most 48 frames).
 *
 * Parameters:
 *
@@ -1819,8 +2248,9 @@ static _Unwind_Reason_Code trace_one(struct _Unwind_Context *ctx, void *arg)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-08  Bruli       Claude       The module looked up by addr_where
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1832,25 +2262,169 @@ static void stack_lines(void)
     t.n = 0;
     _Unwind_Backtrace(trace_one, &t);
     /* the first two are this function and dsc_fatal (see the Windows part) */
-    for (i = 2; i < t.n; i++) {
-        Dl_info info;
-        struct dsc$descriptor module, symbol;
-        uint64_t off = 0;
-        dsc_view(&module, NULL, 0);
-        dsc_view(&symbol, NULL, 0);
-        if (dladdr(t.ip[i], &info)) {
-            const char *f = info.dli_fname;
-            if (f) {
-                size_t k, from = 0, n = z_len(f);
-                for (k = 0; k < n; k++)
-                    if (f[k] == '/') from = k + 1;
-                dsc_view(&module, f + from, n - from);
-                off = (uint64_t) ((uintptr_t) t.ip[i] - (uintptr_t) info.dli_fbase);
-            }
-            if (info.dli_sname) dsc_view(&symbol, info.dli_sname, z_len(info.dli_sname));
-        }
-        frame_line(i - 2, &module, off, &symbol, (uint64_t) (uintptr_t) t.ip[i]);
+    for (i = 2; i < t.n; i++) frame_line(i - 2, (uint64_t) (uintptr_t) t.ip[i]);
+}
+
+/* A segmentation fault - SIGSEGV, or SIGBUS, its kin for a mapping that
+ * cannot be backed - is reported by a signal handler (dsc_fault_init),
+ * then ends the process as it would have ended anyway: SA_RESETHAND has
+ * put the default action back on entry, and the handler raises the signal
+ * again, which arrives as it returns - a core dump where they are kept.
+ * Nothing is handled: a write into a guard page behind a zone (vmsrt,
+ * vm_zone.c) is a fault like any other, and is fixed, not survived.
+ * g_fault_on: a report is being written; t_faulting: by this thread. */
+static volatile sig_atomic_t g_fault_on;
+static __thread int t_faulting;
+
+/*
+* Function: fault_default
+*
+* Description: Puts the default action of signal sig back (SIGALRM before the
+*              watchdog's alarm, which must end the process; a fault's own
+*              signal on a second fault).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       sig        int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the report of a segmentation fault)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void fault_default(int sig)
+{
+    struct sigaction sa;
+    mem_fill(&sa, 0, sizeof sa);
+    sa.sa_handler = SIG_DFL;
+    sigemptyset(&sa.sa_mask);
+    sigaction(sig, &sa, NULL);
+}
+
+/*
+* Function: fault_signal
+*
+* Description: The handler of SIGSEGV and SIGBUS (dsc_fault_init). The first
+*              line says what the instruction did to which address (x86-64: the
+*              page fault's error code tells a write and an instruction fetch
+*              from a read) and where the instruction is, then one
+*              -DSC-I-FRAME line per frame of the faulting thread, from the
+*              instruction that faulted on: the frames of the handler itself
+*              and of the kernel's signal return are left out. Ten seconds
+*              later the process ends by SIGALRM should the report hang on a
+*              lock the faulting thread holds. A second fault on the thread
+*              that reports ends the process as it is; another thread waits for
+*              the end the first brings.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       sig        int          -               IN
+*       si         siginfo_t *  -               IN/OUT
+*       uc         void *       -               IN/OUT
+*
+* Side effects: Changes g_fault_on and t_faulting.
+*               Through fault_head, frame_line: writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the report of a segmentation fault)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void fault_signal(int sig, siginfo_t *si, void *uc)
+{
+    static const $DESCRIPTOR(k_segv, "access violation (SIGSEGV)");
+    static const $DESCRIPTOR(k_bus, "bus error (SIGBUS)");
+    static const $DESCRIPTOR(k_access, "access to");
+    uint64_t pc = 0;
+    const struct dsc$descriptor *op = &k_access;
+    trace t;
+    unsigned int i, from = 0;
+    if (t_faulting) {
+        fault_default(sig);
+        raise(sig);
+        return;
     }
+    if (__atomic_exchange_n(&g_fault_on, 1, __ATOMIC_SEQ_CST)) {
+        for (;;) pause();
+    }
+    t_faulting = 1;
+    fault_default(SIGALRM);
+    alarm(10);
+#if defined(__x86_64__)
+    {
+        static const $DESCRIPTOR(k_read, "read from");
+        static const $DESCRIPTOR(k_write, "write to");
+        static const $DESCRIPTOR(k_exec, "execute at");
+        const ucontext_t *u = (const ucontext_t *) uc;
+        /* the page fault's error code: bit 1 a write, bit 4 an instruction
+         * fetch, neither a read */
+        uint64_t err = (uint64_t) u->uc_mcontext.gregs[REG_ERR];
+        pc = (uint64_t) u->uc_mcontext.gregs[REG_RIP];
+        if (sig == SIGSEGV && si && si->si_code > 0) op = (err & 2u) ? &k_write : (err & 16u) ? &k_exec : &k_read;
+    }
+#elif defined(__aarch64__)
+    pc = (uint64_t) ((const ucontext_t *) uc)->uc_mcontext.pc;
+#else
+    (void) uc;
+#endif
+    fault_head(sig == SIGBUS ? &k_bus : &k_segv, op, si ? (uint64_t) (uintptr_t) si->si_addr : 0, pc);
+    /* the unwinder goes through the handler and the kernel's signal frame
+     * into the faulting code: the report begins at the instruction that
+     * faulted (all of it if that is not found) */
+    t.n = 0;
+    _Unwind_Backtrace(trace_one, &t);
+    for (i = 0; i < t.n; i++)
+        if ((uint64_t) (uintptr_t) t.ip[i] == pc) {
+            from = i;
+            break;
+        }
+    for (i = from; i < t.n; i++) frame_line(i - from, (uint64_t) (uintptr_t) t.ip[i]);
+    /* not handled: the default action is back (SA_RESETHAND), and the signal
+     * raised here arrives as the handler returns */
+    raise(sig);
+}
+
+/*
+* Function: dsc_fault_init
+*
+* Description: Sets the report of a segmentation fault (fault_signal) for
+*              SIGSEGV and SIGBUS. Again after a library that sets its own
+*              (LibreOffice) is started: the last one set is the one the kernel
+*              calls.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the report of a segmentation fault)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+void dsc_fault_init(void)
+{
+    struct sigaction sa;
+    mem_fill(&sa, 0, sizeof sa);
+    sa.sa_sigaction = fault_signal;
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
 }
 
 /*
@@ -1868,7 +2442,7 @@ static void stack_lines(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1896,7 +2470,7 @@ static void stop_process(void)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026

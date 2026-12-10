@@ -39,7 +39,7 @@
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -66,7 +66,7 @@ static int in_bounds(size_t n, uint64_t off, uint64_t len)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -88,7 +88,7 @@ static uint16_t ld_u16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8))
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -113,7 +113,7 @@ static uint32_t ld_u32(const uint8_t *p)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -177,7 +177,7 @@ static const uint8_t GUID_PACKAGED[16] = {
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -209,7 +209,7 @@ static one_fcr read_fcr64x32(const onestore *s, size_t off)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -266,7 +266,7 @@ int one_fcr_is_real(const onestore *s, one_fcr fcr)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       Server packaging recognised and named
 *
@@ -341,7 +341,7 @@ int onestore_open(onestore *s, const struct dsc64$descriptor *file, const struct
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *
 * Copyright: (C) Bruli, 2026
@@ -375,7 +375,7 @@ void onestore_view(onestore *s, const struct dsc64$descriptor *file)
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -425,7 +425,7 @@ static int decode_node(const onestore *s, size_t off, size_t area_end, one_filen
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -467,7 +467,7 @@ int one_node_decode(const onestore *s, size_t off, size_t area_end, one_filenode
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -545,7 +545,7 @@ int onestore_walk(const onestore *s, one_fcr first, one_node_cb cb, void *user,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -586,7 +586,7 @@ static int rd_stp(const onestore *s, size_t off, size_t avail, int fmt, uint64_t
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -633,7 +633,7 @@ static int rd_cb(const onestore *s, size_t off, size_t avail, int fmt, uint64_t 
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -693,7 +693,7 @@ one_fcr one_fnd_ref(const onestore *s, const one_filenode *node, size_t *consume
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -803,7 +803,7 @@ oob:
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -845,7 +845,7 @@ static int skip_ref_stream(const onestore *s, size_t *off, size_t end, int *ext,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -898,7 +898,7 @@ static int sweep_propset(const onestore *s, one_fcr pset, one_prop_cb cb, void *
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -942,7 +942,7 @@ int one_propset_parse(const onestore *s, one_fcr pset, one_prop_cb cb, void *use
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -994,7 +994,7 @@ int one_propset_extent(const onestore *s, one_fcr pset, size_t *content,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *
 * Copyright: (C) Bruli, 2026
@@ -1048,7 +1048,7 @@ int one_propset_oids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
 *
 * Change history:
 *
-*   Date        Author      Implementor  What was changed
+*   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the pages a page series names)
 *
 * Copyright: (C) Bruli, 2026

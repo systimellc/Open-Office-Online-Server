@@ -39,6 +39,7 @@ bar.noedit.web = la biblioteca de documents no permet editar-lo al navegador
 bar.noedit.locks = la biblioteca de documents no ofereix bloquejos per a aquest fitxer
 bar.noedit.update = la biblioteca de documents no accepta que es desi
 bar.noedit.onenote = aquest servidor mostra les llibretes, però encara no les edita
+bar.one_editing = Versió de prova: el text dels paràgrafs i dels títols es pot canviar, i es desa quan en sortiu
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Aquesta adreça l'obre un amfitrió WOPI amb un POST de formulari que conté el testimoni d'accés.
@@ -123,6 +124,11 @@ one.untitled = Pàgina sense títol
 one.ink = Aquesta pàgina conté tinta, que no es mostra aquí.
 one.empty = Aquesta secció no té pàgines.
 one.more = Pàgines no mostrades: {1} (una secció en mostra com a màxim 2000).
+one.add_section = Secció
+one.add_page = Pàgina
+one.search = Cerca en aquesta pàgina
+one.inactive = No disponible: aquesta visualització és només de lectura.
+one.inactive_edit = Encara no disponible: només es pot canviar el text dels paràgrafs i dels títols.
 doc.prepare = No s'ha pogut preparar el document.
 doc.notpdf = El fitxer no és un document PDF.
 doc.magic = El contingut del fitxer no coincideix amb el seu tipus.
@@ -192,6 +198,13 @@ js.show_expired = Aquesta visualització ha caducat. Torneu a carregar la pàgin
 js.following = Seguint el presentador
 js.presentation = Presentació
 js.slide_n = Diapositiva {1}
+js.one.saving = S'està desant…
+js.one.saved = Desat
+js.one.conflict = No desat: la secció s'ha canviat en un altre lloc mentrestant. Torneu-la a obrir.
+js.one.refused = No desat: aquest paràgraf encara no admet aquest canvi.
+js.one.locked = No desat: una altra persona ha bloquejat la secció.
+js.one.denied = No desat: no teniu permís per canviar aquesta secció.
+js.one.failed = No desat: el servidor no ha pogut desar el canvi.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Ordres

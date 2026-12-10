@@ -26,20 +26,29 @@
 #                                     (lang\<tag>\wopiui.dll), each when
 #                                     its project has been built
 #   installer\wix\WopiServerSetupWix.wixproj
+#                                     target WopiPowerShellModule: the
+#                                     PowerShell module of the farm
+#                                     (WopiFarm.psm1, WopiFarm.psd1), the
+#                                     copies the package packs;
 #                                     target CopyMsiToWrapper: the package -
 #                                     which by then contains the signed
-#                                     programs - before the wizard embeds it
+#                                     programs and module - before the
+#                                     wizard embeds it
 #   installer\wrapper\wopisetup.vcxproj
 #                                     target WopiSign: the wizard
 #   azure-pipelines.yml               -Verify on what a run publishes, and
 #                                     on the programs inside the package
 #
-#   -Path           the files (.exe, .dll, .msi)
+#   -Path           the files (.exe, .dll, .msi; .psm1, .psd1, .ps1 - signtool
+#                   signs PowerShell files through the PowerShell SIP of
+#                   Windows, Get-AuthenticodeSignature checks them as it
+#                   checks programs)
 #   -Configuration  the configuration being built; decides whether to sign
 #                   when WOPI_SIGN says nothing
 #   -Verify         do not sign: check
 #   -Package        with -Verify: a setup package to unpack, so that the
-#                   programs inside it are checked as well
+#                   programs and the PowerShell module inside it are checked
+#                   as well
 #
 # What is signed with, and what can be set from outside. The settings are
 # environment variables because those reach the C projects, the WiX
@@ -330,8 +339,11 @@ if ($Verify) {
             # not a finding about the signatures: say so and go on
             Write-Problem 'warning' ('could not unpack ' + $Package + ' to look at the programs inside it (msiexec /a)')
         } else {
+            # the programs, the language DLLs and the PowerShell module: a
+            # module that is not signed does not load where the execution
+            # policy is AllSigned
             $inside = @(Get-ChildItem -LiteralPath $unpacked -Recurse -File |
-                        Where-Object { $_.Extension -eq '.exe' -or $_.Extension -eq '.dll' } |
+                        Where-Object { @('.exe', '.dll', '.psm1', '.psd1', '.ps1') -contains $_.Extension.ToLowerInvariant() } |
                         ForEach-Object { $_.FullName })
             if ($inside.Count -eq 0) {
                 Write-Problem 'warning' ('found no program inside ' + $Package)
