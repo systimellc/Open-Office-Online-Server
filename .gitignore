@@ -23,6 +23,8 @@ vmsrt/test/syms/
 vmsrt/test/vrt_test
 vmsrt/test/vrt_test_plain
 vmsrt/test/vrt_core_test
+vmsrt/test/vrt_core_test_lib
+vmsrt/test/vrt_core_test_O0
 vmsrt/test/vrt_core_test_winsim
 vmsrt/test/ots_sdesc64_test_O0
 vmsrt/test/ots_sdesc64_test_O2

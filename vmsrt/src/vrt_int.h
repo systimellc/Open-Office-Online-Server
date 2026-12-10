@@ -84,11 +84,15 @@
 
 /* ---- copy, fill, compare (movc.c) -------------------------------------- */
 /* VMSRT uses these instead of memmove/memcpy, memset, memcmp, memchr,
- * strlen, strcmp and strstr. Copies and fills go through LIB$MOVC5 in pieces
- * of at most 65535 bytes (MOVC lengths are words); copies are correct for
- * overlapping ranges (MOVC semantics). */
+ * strlen, strcmp and strstr. A copy or a fill of any length is one
+ * LIB$MOVC5_64 call (source and destination described by 64-bit
+ * descriptors); copies are correct for overlapping ranges (MOVC semantics). */
 void   vrt$$move(void *dst, const void *src, size_t n);
 void   vrt$$fill(void *dst, unsigned char c, size_t n);
+/* 1: this build moves and fills long blocks with the processor's block
+ * instructions (x86-64 inline assembler); 0: with C loops alone. For the
+ * tests, which see the same bytes either way. */
+int    vrt$$movc_asm(void);
 int    vrt$$bcmp(const void *a, const void *b, size_t n);
 const void *vrt$$bfind(const void *s, int c, size_t n);   /* memchr */
 size_t vrt$$strlen(const char *s);

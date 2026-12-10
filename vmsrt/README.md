@@ -70,6 +70,78 @@ address space (`SS$_ACCVIO`; a length from a damaged descriptor would
 otherwise wrap around to address 0) and, in a 32-bit build, a destination
 longer than the address space (`LIB$_INVARG`).
 
+### How the bytes are moved
+
+One routine does the work for all three: `LIB$MOVC5_64`. `LIB$MOVC3` and
+`LIB$MOVC5` make 64-bit descriptors of their addresses and lengths and call
+it, as the internal helpers do; it checks the arguments and hands the move
+and the fill to one internal routine, `move_fill` (`src/movc.c`). That
+routine is C. It decides which way a move runs - the highest byte first
+when the destination begins inside the source, the lowest byte first
+otherwise - and moves, then fills.
+
+For long blocks it uses the two instructions the x86-64 processor has for
+exactly this work: `REP MOVSB` moves a block of bytes, `REP STOSB` stores
+one byte into every byte of a block, and the processor runs both many
+bytes at a time and sees to alignment itself. They are the only assembler
+in the library: one instruction each, written inline (`block_move`,
+`block_fill`), with no label and no jump, and with everything the compiler
+has to be told about them explained where they stand. Inline rather than a
+module for a macro assembler: the compiler then writes each platform's
+entry and exit code around them - on Windows it saves `RSI` and `RDI`,
+which the instructions change and which belong to the caller there - and
+the same two lines serve Linux and Windows, GCC, clang and clang-cl.
+
+A loop in C takes what the block instructions are slow at: fewer than 32
+bytes (`MOVC_SHORT`), a source and a destination less than a cache line
+apart (`MOVC_NEAR`, 64 bytes), and the move that has to begin with the
+highest byte. `movc.c` records the measurements behind each limit next to
+it. A build without the two instructions uses the loops for everything: a
+processor other than x86-64, a compiler without GNU inline assembler
+(`cl.exe`), a build with AddressSanitizer, ThreadSanitizer or
+MemorySanitizer (they have to see every access to memory), and
+`-DVRT_MOVC_PORTABLE`. `vrt$$movc_asm` tells the tests which of the two
+they run, and `make test` runs the core test both ways.
+
+What it does to the time of a call, in time-stamp ticks on the one
+processor it was measured on (a Xeon with enhanced `REP MOVSB`/`STOSB`,
+fast short `REP MOV` and fast short `REP STOSB`); "before" is 0.53.0:
+
+| one call                     | GCC before | GCC now | clang before | clang now |
+|------------------------------|-----------:|--------:|-------------:|----------:|
+| `LIB$MOVC3`, 8 bytes         |          6 |      14 |            4 |         6 |
+| 16 bytes                     |         15 |      23 |            4 |         7 |
+| 32 bytes                     |         25 |      15 |            4 |        11 |
+| 128 bytes                    |         76 |      15 |            6 |        11 |
+| 256 bytes                    |        130 |      29 |           10 |        24 |
+| 1024 bytes                   |        436 |      46 |           37 |        41 |
+| 4096 bytes                   |       1635 |      74 |          169 |        72 |
+| 65535 bytes                  |      29388 |    2900 |         4020 |      2892 |
+| `LIB$MOVC5_64`, 1 MiB        |     522450 |   66201 |        72352 |     53816 |
+| fill, 16 bytes               |         11 |      14 |            6 |         8 |
+| fill, 32 bytes               |         20 |      14 |            6 |        10 |
+| fill, 256 bytes              |         87 |      26 |           12 |        22 |
+| fill, 4096 bytes             |       1218 |      55 |          162 |        51 |
+| fill, 1 MiB                  |     319497 |   38679 |        38111 |     38510 |
+| `LIB$MOVC5`, 20 bytes into 80 |         37 |      27 |           15 |        15 |
+| lengths 1 to 40, changing    |         35 |      37 |           32 |        35 |
+| lengths 1 to 200, changing   |         67 |      30 |           44 |        24 |
+| up by 1 byte, 4096 bytes     |       1909 |    1827 |          161 |       166 |
+| down by 1 byte, 4096 bytes   |       1634 |    1996 |          157 |       163 |
+
+Three things show. With GCC, whose loops go a byte at a time, a block of
+32 bytes or more that lies apart from its source is moved or filled 1.4 to
+22 times as fast. clang at -O2 had already turned
+the byte loops into moves of 16 bytes (SSE): with a length that is the
+same in every call that is hard to beat below a kilobyte, and the block
+instruction pays from there on; with lengths that change from call to
+call, as those of strings do, the many branches of such code cost more
+than the block instruction takes to start. And a short call takes 3 to 8
+ticks longer than before: `LIB$MOVC3` and `LIB$MOVC5` now make two
+descriptors for `LIB$MOVC5_64`, which checks them. Moves within a cache
+line of their source, and those that begin with the highest byte, are
+moved by the same loops as before.
+
 **Every copy in VMSRT goes through `LIB$MOVC5` or `LIB$MOVC5_64`.** The library does not call
 the C library's memory or string functions (`memcpy`, `memmove`, `memset`,
 `memcmp`, `memchr`, `strlen`, `strcmp`, `strcpy`, `strstr`, …), and it
@@ -78,8 +150,8 @@ allocates only from its own zones (no `malloc`/`free`). Internally,
 and make one `LIB$MOVC5_64` call each, for every length. Up to now they cut lengths beyond a word into `LIB$MOVC5` calls of
 at most 65535 bytes, and with overlapping ranges the order of those pieces
 decided whether the result was right; that rule now lives in one place,
-the byte loop of `movc.c`. Comparisons and searches are plain byte loops
-there too.
+`move_fill` in `movc.c`. Comparisons and searches are plain byte loops
+there.
 What still comes from the C library is formatting, not copying: numbers
 into text and diagnostic messages (`snprintf`, `vsnprintf`, `fprintf`),
 and `getenv`/`strtol` for the few environment settings. A `$FAO`-based
@@ -455,7 +527,8 @@ make check-syms # no C library memory/string functions in any object
 | `test/vrt_test` (plain and ASan/UBSan) | the whole Linux library against a DLM mock: 160 checks |
 | `test/vrt_test_farm` (ASan/UBSan) | the same 160 checks with the farm's lock manager in place of the mock |
 | `test/farm_test` (ASan/UBSan) | the farm with several nodes in one process (about a minute) |
-| `test/vrt_core_test` | the portable core test, the same file CTest runs on Windows: MOVC (88 209 overlap cases against a reference), moves beyond 65535 bytes, zones, STR$, six threads, and the guard pages (a write and a read past a zone's area, a write past `LIB$GET_VM_PAGE` pages, each in a child process that must end by the fault) |
+| `test/vrt_core_test` (ASan/UBSan) | the portable core test, the same file CTest runs on Windows: MOVC (88 209 overlap cases against a reference; every way `move_fill` can go - each distance from 72 bytes below the source to 72 above with each length up to 80, blocks up to 70 000 bytes at the distances that decide, all 256 fill bytes, all 256 alignments; moves and fills that end at the last byte in front of a guard page), moves beyond 65535 bytes, zones, STR$, six threads, and the guard pages (a write and a read past a zone's area, a write past `LIB$GET_VM_PAGE` pages, a `LIB$MOVC5_64` fill and a move that run past a zone's area, each in a child process that must end by the fault). With the sanitizers `movc.c` is its C loops alone |
+| `test/vrt_core_test_lib`, `test/vrt_core_test_O0` | the same test without a sanitizer, so that long blocks go through `REP MOVSB` and `REP STOSB` as they do in the library: linked with `libvmsrt_core.a` as it is built, and with everything compiled unoptimised |
 | `test/vrt_core_test_winsim` | the same test with the **Windows code paths**, compiled with `-D_WIN32` against `test/winsim/`, a strict emulation of the Win32 calls the core uses |
 | `check-syms` | `nm -u` of every object: no `mem*`, `str*`, `malloc`/`free` |
 

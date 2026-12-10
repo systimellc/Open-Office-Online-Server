@@ -31,8 +31,9 @@
  *   - all arguments are passed by reference, lengths are unsigned words
  *     (0..65535), as in the OpenVMS RTL Library (LIB$) manual;
  *   - MOVC5 copies min(source-length, destination-length) bytes and fills
- *     the rest of the destination with the fill byte; a source length of 0
- *     makes it a pure fill, which is how VAX code cleared memory;
+ *     the rest of the destination with the fill byte - any byte the caller
+ *     names, a blank as readily as a zero; a source length of 0 makes it a
+ *     pure fill, which is how VAX code cleared memory;
  *   - overlap: the result is as if the whole source had been read before
  *     the first destination byte is written. The VAX architecture
  *     guarantees this for MOVC3/MOVC5, so they are memmove, not memcpy.
@@ -47,40 +48,145 @@
  * extensions are called VRT$. MOVC5 has not been a machine instruction
  * since the VAX; Alpha, Itanium and x86 run it as a routine, and so does
  * this one, so taking the lengths from 64-bit descriptors costs nothing
- * but the type. Why it exists: up to now a copy longer than 65535 bytes
- * was cut into pieces of LIB$MOVC5, and with overlapping ranges the ORDER
- * of the pieces decides whether the result is right (front to back when
- * the destination lies before the source, back to front when it lies
- * inside it). That rule had to be got right by every caller that cut -
- * VMSRT's own helpers and the WOPI server's mem_move, two copies of the
- * same loop. LIB$MOVC5_64 keeps it in one place, the byte loop below, for
- * every length.
+ * but the type.
+ *
+ * ONE routine does the work: LIB$MOVC5_64. LIB$MOVC3 and LIB$MOVC5 make
+ * 64-bit descriptors of their addresses and lengths and call it, as the
+ * helpers vrt$$move and vrt$$fill do. Addresses and lengths are checked in
+ * one place, the direction of an overlapping move is decided in one place,
+ * and one piece of code moves and fills (move_fill below) - there is no
+ * second copy of it that would have to be kept the same. (Before LIB$MOVC5_64
+ * existed, a copy longer than 65535 bytes was cut into LIB$MOVC5 pieces,
+ * and with overlapping ranges the ORDER of the pieces decided whether the
+ * result was right - a rule every caller that cut had to get right.) What
+ * it costs: LIB$MOVC3 and LIB$MOVC5 make two descriptors on their stack
+ * for every call and LIB$MOVC5_64 checks them - measured, 3 time-stamp
+ * ticks a call as clang compiles it and up to 8 as GCC does (1 to 4
+ * nanoseconds), as much as a move of a few bytes takes itself. It is paid
+ * for having one routine.
+ *
+ * How the bytes are moved (move_fill). The routine is C: which way a move
+ * runs when source and destination overlap, what is filled, and with
+ * what, is decided there in plain sight. For the work itself the x86-64
+ * processor has two instructions - REP MOVSB moves a block of bytes, REP
+ * STOSB stores one byte into every byte of a block - and it runs both many
+ * bytes at a time. They are written as inline assembler (block_move,
+ * block_fill): one instruction each, no label and no jump, with what the
+ * compiler has to be told about them explained where they stand. A block
+ * that is short, lies close to its source, or has to be moved highest byte
+ * first is moved by a loop in C instead; the limits, and the measurements
+ * behind them, are at MOVC_SHORT and MOVC_NEAR.
+ *
+ * In a build that cannot use the two instructions the loops do all of it:
+ *   - for a processor that is not an x86-64;
+ *   - with a compiler that has no GNU inline assembler (cl.exe has no
+ *     inline assembler at all for x64; GCC, clang and clang-cl have it);
+ *   - with AddressSanitizer, ThreadSanitizer or MemorySanitizer: they see
+ *     the memory a C statement reads and writes, not what an assembler
+ *     instruction does, and the tests count on them to catch a copy that
+ *     runs past its buffer;
+ *   - when VRT_MOVC_PORTABLE is defined, to rule the instructions out
+ *     when a fault is looked for.
+ * vrt$$movc_asm says which of the two a build has.
  *
  * Why VMSRT copies through these routines: VMSRT itself, and programs
  * built on it such as the WOPI server, copy strings with LIB$MOVC5 and
  * data with LIB$MOVC5_64, so the same code - with the same overlap rule -
  * is used everywhere, and the C library's memory functions are not needed
  * at all.
- * The loops below are plain C; this file is compiled with -fno-builtin
- * (and, for GCC, -fno-tree-loop-distribute-patterns) so that the compiler
- * does not turn them back into calls to memmove or memset (both GCC and
- * clang do so for the fill loop without it). "make check-syms" and the
- * CTest check-syms test verify that no object of the library refers to
- * those functions.
+ * The loops of this file - move_fill's, the comparisons and searches
+ * further down - are plain C, a byte at a time; the file is compiled with
+ * -fno-builtin (and, for GCC, -fno-tree-loop-distribute-patterns) so that
+ * the compiler does not turn them back into calls to memmove or memset
+ * (both GCC and clang do so for the fill loop without it). "make
+ * check-syms" and the CTest check-syms test verify that no object of the
+ * library refers to those functions. What a compiler makes of a loop
+ * beyond that is its own affair: clang at -O2 moves 16 bytes with one
+ * instruction where it has checked, at run time, that the result is the
+ * same.
  */
 #include "vrt_int.h"
 
 /*
-* Function: move_bytes
+ * Whether this build has the two block instructions (the file comment says
+ * when it has not). MOVC_SANITIZED: a sanitizer that follows every access
+ * to memory is compiled in - GCC says so with a macro, clang is asked with
+ * __has_feature, in an #if of its own because a compiler that does not
+ * know __has_feature cannot read a line that calls it. __ILP32__ together
+ * with __x86_64__ is the x32 ABI: x86-64 instructions, but addresses and
+ * lengths of 32 bits in registers of 64, which the two instructions use in
+ * full.
+ */
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define MOVC_SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
+#define MOVC_SANITIZED 1
+#endif
+#endif
+#if defined(__x86_64__) && !defined(__ILP32__) && (defined(__GNUC__) || defined(__clang__)) && \
+    !defined(MOVC_SANITIZED) && !defined(VRT_MOVC_PORTABLE)
+#define MOVC_X64 1
+#endif
+
+/*
+ * When a move or a fill is left to the processor's block instruction, and
+ * when a loop takes it a byte at a time. Both limits are about speed
+ * alone: either way leaves the same bytes.
+ *
+ * The figures below are time-stamp ticks for one call of a function that
+ * holds the instruction, or the loop as GCC compiles it, and nothing else
+ * (the call itself is 1 or 2 of them). They come from the one processor at
+ * hand, a Xeon that reports "enhanced REP MOVSB/STOSB", "fast short REP
+ * MOV" and "fast short REP STOSB" (CPUID leaf 7: EBX bit 9 and EDX bit 4;
+ * its subleaf 1: EAX bit 11). Other processors will give other figures.
+ *
+ * MOVC_SHORT - fewer bytes than this are moved, or filled, by the loop.
+ * A block instruction has to get going before its first byte, and how long
+ * that takes is the processor's affair. Here REP MOVSB took 6 ticks for
+ * anything from 1 to 128 bytes and REP STOSB 5, where the loop took 3 for
+ * 4 bytes, 4 for 8, 6 for 12, 17 for 16 and 21 for 31: on this processor
+ * the loop is the better one up to 12 bytes only. But a quick start for
+ * short blocks is what the two "fast short" features are, and Intel has
+ * built the first of them only since its Ice Lake processors (Optimization
+ * Reference Manual, "Fast Short REP MOVSB"). What older processors take
+ * for a short block could not be measured - none is at hand. 32 is a guess
+ * between the two: the loop keeps the lengths at which a slow start would
+ * cost most, and a processor like the one measured gives away up to 15
+ * ticks a call between 13 and 31 bytes.
+ *
+ * MOVC_NEAR - a source and a destination closer together than this, the
+ * size of a cache line, are moved by the loop whatever the length. REP
+ * MOVSB is quick when the processor can move whole blocks at a time
+ * ("fast-string operation", Intel SDM volume 1, 7.3.9.3), and whether it
+ * does depends on conditions that Intel leaves to each processor; the
+ * distance between source and destination is one of those the manual
+ * names. Measured here:
+ *   - destination 4 to 63 bytes above the source (the move is then no
+ *     longer than that): 48 to 64 ticks for 4 to 31 bytes, where the loop
+ *     took 5 to 21; from 64 bytes apart on, 14;
+ *   - destination 1 to 63 bytes below the source: 500 ticks for 1024
+ *     bytes and 2200 for 4096, where the loop took 420 and 1600 - the
+ *     processor then goes a byte at a time itself; from 64 bytes apart
+ *     on, 30 and 43.
+ * In the second case REP MOVSB was slow from 512 bytes on only; up to 384
+ * it took 12 to 30 ticks, where the loop took 20 to 170. The rule gives
+ * that away to stay one comparison, and because this is where processors
+ * differ: within a cache line of each other, the loop is what all of them
+ * run alike.
+ */
+#define MOVC_SHORT 32
+#define MOVC_NEAR  64
+
+/*
+* Function: block_move
 *
-* Description: The copy itself. Direction is chosen by address: when the
-*              destination starts inside the source, a forward copy would
-*              overwrite source bytes before reading them, so the copy runs
-*              backwards from the end. In every other case (destination before
-*              the source, or no overlap at all) a forward copy reads each
-*              source byte before it can be overwritten. Comparing addresses
-*              with uintptr_t avoids the undefined behaviour of relational
-*              operators on pointers into different objects.
+* Description: Moves the n bytes at s to d, the lowest byte first, with the
+*              processor's block move: one instruction of x86-64 assembler, REP
+*              MOVSB. For source and destination of which move_fill has made
+*              sure that this order is right (the destination does not begin
+*              inside the source). A build without the instruction (the file
+*              comment lists them) has the loop it stands for instead.
 *
 * Parameters:
 *
@@ -94,32 +200,104 @@
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       New: the processor's block move, REP MOVSB (x86-64 inline assembler)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void move_bytes(unsigned char *d, const unsigned char *s, size_t n)
+static void block_move(unsigned char *d, const unsigned char *s, size_t n)
 {
-    uintptr_t du = (uintptr_t) d, su = (uintptr_t) s;
+#ifdef MOVC_X64
+    /*
+     * REP MOVSB - "repeat: move string, bytes". One instruction that is a
+     * whole loop; written out in C it is
+     *
+     *     while (rcx != 0) { *rdi = *rsi; rdi++; rsi++; rcx--; }
+     *
+     * The instruction has no operands to write down: it works with three
+     * registers of the processor that are fixed by its definition -
+     *
+     *     RSI   the address of the next byte to read    ("source index")
+     *     RDI   the address of the next byte to write   ("destination index")
+     *     RCX   the number of bytes still to move       ("count")
+     *
+     * - and when it is done RCX is 0 and RSI and RDI stand behind the last
+     * byte moved. It changes no other register and none of the flags.
+     *
+     * The processor does not really go a byte at a time. Where it can tell
+     * that the result is the same it moves many bytes in one step and
+     * sees to their alignment itself ("fast-string operation", Intel SDM
+     * volume 1, 7.3.9.3). That is why the instruction for BYTES is the
+     * one to use, and not its relatives that move words, longwords or
+     * quadwords: the code asks for nothing wider than a byte at any
+     * address, and still gets the wide moves.
+     *
+     * What the three lines behind the instruction tell the compiler, which
+     * does not know what an instruction in a string does:
+     *
+     *   : "+D"(d), "+S"(s), "+c"(n)
+     *       Before the instruction, put d into RDI, s into RSI and n into
+     *       RCX (the letters D, S and c name these registers). The "+"
+     *       says that the instruction also CHANGES them: afterwards they
+     *       no longer hold d, s and n, and the compiler must not use them
+     *       as if they did.
+     *       On Windows RSI and RDI belong to the caller of a function and
+     *       have to be handed back unchanged. Because they are named
+     *       here, the compiler saves them on entry to the function this
+     *       ends up in and restores them on return; on Linux they are free
+     *       for any function to use.
+     *   :
+     *       (empty) Nothing that is only read.
+     *   : "memory"
+     *       The instruction reads and writes memory the compiler was not
+     *       shown: it must have stored every value the move is to see,
+     *       and must not count on a byte it read earlier being unchanged.
+     *
+     * __volatile__: the statement is there for what it does to memory. A
+     * compiler that looked only at d, s and n, which nobody reads
+     * afterwards, could take it for unused and drop it.
+     *
+     * The direction flag. REP MOVSB counts its addresses UP only while the
+     * processor's direction flag is clear; with the flag set it counts
+     * them down. Both calling conventions (System V and Microsoft x64)
+     * promise that the flag is clear whenever a function is entered, and
+     * nothing in VMSRT sets it - this file never does, see move_fill.
+     *
+     * A fault. The instruction reads exactly the n bytes at s and writes
+     * exactly the n bytes at d, nothing beside them. If one of the two
+     * ranges runs into memory that allows no access - the guard page
+     * behind a zone's area - the processor stops the instruction there,
+     * with RSI, RDI and RCX showing how far it came, and reports the
+     * fault at that byte: the process ends as for any other access to
+     * such memory, nothing in VMSRT catches it (the guard probes of
+     * test/vrt_core_test.c run both instructions into a guard page).
+     *
+     * The instruction uses no stack. (Assembler that pushed or called
+     * here would write over the compiler's own data: on Linux a function
+     * may keep some below the stack pointer, in the "red zone".)
+     */
+    __asm__ __volatile__("rep movsb"
+                         : "+D"(d), "+S"(s), "+c"(n)
+                         :
+                         : "memory");
+#else
     size_t i;
-    if (n == 0 || du == su) return;
-    if (du > su && du - su < n) {
-        for (i = n; i > 0; i--) d[i - 1] = s[i - 1];
-    } else {
-        for (i = 0; i < n; i++) d[i] = s[i];
-    }
+    for (i = 0; i != n; i++) d[i] = s[i];
+#endif
 }
 
 /*
-* Function: fill_bytes
+* Function: block_fill
 *
-* Description: Stores the byte c into the n bytes at d, one at a time.
+* Description: Stores the byte c into the n bytes at d with the processor's
+*              block fill: one instruction of x86-64 assembler, REP STOSB. A
+*              build without the instruction (the file comment lists them) has
+*              the loop it stands for instead.
 *
 * Parameters:
 *
 *       Parameter  Datatype         const/volatile  Input/Output/Both
-*       d          unsigned char *  -               OUT
+*       d          unsigned char *  -               IN/OUT
 *       c          unsigned char    -               IN
 *       n          size_t           -               IN
 *
@@ -128,98 +306,125 @@ static void move_bytes(unsigned char *d, const unsigned char *s, size_t n)
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       New: the processor's block fill, REP STOSB (x86-64 inline assembler)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void fill_bytes(unsigned char *d, unsigned char c, size_t n)
+static void block_fill(unsigned char *d, unsigned char c, size_t n)
 {
+#ifdef MOVC_X64
+    /*
+     * REP STOSB - "repeat: store string, bytes". The sister of REP MOVSB
+     * (block_move explains what is the same for both: the fixed
+     * registers, the processor's wide steps, the direction flag, a fault,
+     * the stack). In C it is
+     *
+     *     while (rcx != 0) { *rdi = al; rdi++; rcx--; }
+     *
+     * AL is the lowest byte of the register RAX: the byte to store. It is
+     * whatever byte the caller of LIB$MOVC5 named as its fill - a blank
+     * as readily as a zero - and the instruction stores it as it is.
+     *
+     *   : "+D"(d), "+c"(n)
+     *       d into RDI and n into RCX; the instruction changes both.
+     *   : "a"(c)
+     *       c into AL ("a" names RAX; of a value one byte wide the
+     *       compiler loads its lowest byte, which is all the instruction
+     *       looks at). Only read: the register still holds c afterwards.
+     *   : "memory"
+     *       The instruction writes memory the compiler was not shown.
+     */
+    __asm__ __volatile__("rep stosb"
+                         : "+D"(d), "+c"(n)
+                         : "a"(c)
+                         : "memory");
+#else
     size_t i;
-    for (i = 0; i < n; i++) d[i] = c;
+    for (i = 0; i != n; i++) d[i] = c;
+#endif
 }
 
 /*
-* Function: lib$movc3
+* Function: move_fill
 *
-* Description: MOVC3/MOVC5 (byte copy and copy-with-fill). Lengths are unsigned
-*              words, all arguments by reference; overlapping source and
-*              destination give the result of reading the whole source first,
-*              as the VAX instructions do.
+* Description: The move and the fill of LIB$MOVC5_64, once its arguments are
+*              checked: moves the n bytes at s to d as if all of them were read
+*              before the first is written (d and s may overlap in either
+*              direction), then stores the byte fill into the pad bytes behind
+*              them. It decides how - highest byte first when the destination
+*              begins inside the source, lowest byte first otherwise; the
+*              processor's block instruction (block_move, block_fill) for what
+*              is long and far apart, a byte loop for the rest - and is the
+*              only place where that is decided.
 *
 * Parameters:
 *
-*       Parameter    Datatype          const/volatile  Input/Output/Both
-*       length       unsigned short *  const           IN
-*       source       void *            const           IN
-*       destination  void *            -               IN/OUT
+*       Parameter  Datatype         const/volatile  Input/Output/Both
+*       d          unsigned char *  -               IN/OUT
+*       s          unsigned char *  const           IN
+*       n          size_t           -               IN
+*       pad        size_t           -               IN
+*       fill       unsigned char    -               IN
 *
 * Side effects: None.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       New: one routine moves and fills; long blocks by block instruction
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-unsigned int lib$movc3(const unsigned short *length, const void *source,
-                       void *destination)
+static void move_fill(unsigned char *d, const unsigned char *s, size_t n, size_t pad, unsigned char fill)
 {
-    if (!length) return LIB$_WRONUMARG;
-    if (*length == 0) return SS$_NORMAL;
-    /* OpenVMS would take an access violation here; returning the status
-     * that it signals keeps the caller in control */
-    if (!source || !destination) return SS$_ACCVIO;
-    move_bytes((unsigned char *) destination, (const unsigned char *) source, *length);
-    return SS$_NORMAL;
-}
+    /* How far the destination begins above the source, and how far below
+     * it. The subtractions are unsigned and wrap around: of the two
+     * numbers the one that does not apply is very large. (uintptr_t also
+     * avoids comparing pointers into different objects, which C leaves
+     * undefined.) */
+    uintptr_t above = (uintptr_t) d - (uintptr_t) s;
+    uintptr_t below = (uintptr_t) s - (uintptr_t) d;
+    size_t i;
 
-/*
-* Function: lib$movc5
-*
-* Description: LIB$MOVC5: copies min(srclen, dstlen) bytes of src to dst and
-*              fills the rest of dst with the byte fill; lengths are unsigned
-*              words, all arguments by reference, overlapping source and
-*              destination copied correctly.
-*
-* Parameters:
-*
-*       Parameter           Datatype          const/volatile  Input/Output/Both
-*       source_length       unsigned short *  const           IN
-*       source              void *            const           IN
-*       fill                char *            const           IN
-*       destination_length  unsigned short *  const           IN
-*       destination         void *            -               IN/OUT
-*
-* Side effects: None.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-unsigned int lib$movc5(const unsigned short *source_length, const void *source,
-                       const char *fill, const unsigned short *destination_length,
-                       void *destination)
-{
-    size_t sl, dl, n;
-    if (!source_length || !fill || !destination_length) return LIB$_WRONUMARG;
-    sl = *source_length;
-    dl = *destination_length;
-    if (dl == 0) return SS$_NORMAL;
-    if (!destination || (sl && !source)) return SS$_ACCVIO;
-    n = sl < dl ? sl : dl;
-    /* copy first, then fill: when source and destination overlap, the fill
-     * region lies behind the copied part and is written only after every
-     * source byte that is copied has been read */
-    move_bytes((unsigned char *) destination, (const unsigned char *) source, n);
-    if (dl > n) fill_bytes((unsigned char *) destination + n, (unsigned char) *fill, dl - n);
-    return SS$_NORMAL;
+    /* The move. Nothing to do without source bytes (a pure fill: s may be
+     * NULL then, and is not looked at) or when they are where they belong
+     * already. */
+    if (n != 0 && above != 0) {
+        if (above < n) {
+            /* The destination begins inside the source. Moving the lowest
+             * byte first would write over source bytes that are still to
+             * be read, so the highest byte goes first.
+             * A loop, not REP MOVSB run downward with the direction flag
+             * set (STD, REP MOVSB, CLD). The direction is one of the
+             * conditions for the processor's wide steps: measured, it took
+             * 130 ticks to begin a downward move and then went a byte at a
+             * time, more slowly than this loop (2500 ticks for 4096 bytes
+             * against 1900). And while the flag is set, whatever
+             * interrupts the move depends on the system to clear it. */
+            for (i = n; i != 0; i--) d[i - 1] = s[i - 1];
+        } else if (n >= MOVC_SHORT && above >= MOVC_NEAR && below >= MOVC_NEAR) {
+            /* The destination lies below the source, or at or behind its
+             * end: the lowest byte first reads every source byte before
+             * the move can reach it. Long and far apart: the processor's
+             * block move. */
+            block_move(d, s, n);
+        } else {
+            /* the same order, a byte at a time: short, or close together */
+            for (i = 0; i != n; i++) d[i] = s[i];
+        }
+    }
+
+    /* The fill, behind the bytes moved. After the move for a reason: when
+     * the destination lies below the source and the two overlap, bytes
+     * that are to be filled are source bytes, and now the move has read
+     * them. */
+    if (pad >= MOVC_SHORT) {
+        block_fill(d + n, fill, pad);
+    } else {
+        for (i = 0; i != pad; i++) d[n + i] = fill;
+    }
 }
 
 /*
@@ -274,7 +479,9 @@ static int sdesc64_ok(const struct dsc64$descriptor *d)
 *              SS$_ACCVIO (OpenVMS would take that access violation); a
 *              destination longer than the address space can hold (a 32-bit
 *              build) returns LIB$_INVARG. Nothing is written when a status
-*              other than SS$_NORMAL is returned.
+*              other than SS$_NORMAL is returned. Every copy and fill of VMSRT
+*              ends here: LIB$MOVC3, LIB$MOVC5, vrt$$move and vrt$$fill call
+*              this routine, and it alone calls move_fill.
 *
 * Parameters:
 *
@@ -289,6 +496,7 @@ static int sdesc64_ok(const struct dsc64$descriptor *d)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-07  Bruli       Claude       New (MOVC5 for data longer than a word)
+*   2026-12-11  Bruli       Claude       Moves and fills through move_fill; leaves early for errors only
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -308,44 +516,37 @@ unsigned int lib$movc5_64(const struct dsc64$descriptor *source, const char *fil
     s = (const unsigned char *) source->dsc64$pq_pointer;
     dl = destination->dsc64$q_length;
     d = (unsigned char *) destination->dsc64$pq_pointer;
-    if (dl == 0) return SS$_NORMAL;
-    if (!d || (sl && !s)) return SS$_ACCVIO;
     n = sl < dl ? sl : dl;
+    /* a destination of length 0 is complete as it is: no address is looked
+     * at, a null one is as good as any */
+    if (dl != 0) {
+        if (!d || (sl && !s)) return SS$_ACCVIO;
 #if SIZE_MAX < UINT64_MAX
-    /* a 32-bit build: no block can be this long. Only the destination
-     * length is checked - the source is read for n <= destination length
-     * bytes, so a longer source is merely cut, as MOVC5 cuts it */
-    if (dl > (uint64_t) SIZE_MAX) return LIB$_INVARG;
+        /* a 32-bit build: no block can be this long. Only the destination
+         * length is checked - the source is read for n <= destination
+         * length bytes, so a longer source is merely cut, as MOVC5 cuts it */
+        if (dl > (uint64_t) SIZE_MAX) return LIB$_INVARG;
 #endif
-    /* Neither range may run past the end of the address space. With a
-     * length from a damaged descriptor the copy would otherwise wrap around
-     * to address 0 and write over whatever lies there; checked before
-     * anything is written, so a refusal leaves memory as it was. (dl - 1
-     * and n - 1: a range of length k at address a ends at a + k - 1, which
-     * must not exceed UINTPTR_MAX.) */
-    du = (uintptr_t) d;
-    su = (uintptr_t) s;
-    if (dl - 1 > (uint64_t) (UINTPTR_MAX - du)) return SS$_ACCVIO;
-    if (n && n - 1 > (uint64_t) (UINTPTR_MAX - su)) return SS$_ACCVIO;
-    /* copy first, then fill - for the reason given in lib$movc5: the fill
-     * lies behind the copied part and is written only after every source
-     * byte that is copied has been read */
-    move_bytes(d, s, (size_t) n);
-    if (dl > n) fill_bytes(d + (size_t) n, (unsigned char) *fill, (size_t) (dl - n));
+        /* Neither range may run past the end of the address space. With a
+         * length from a damaged descriptor the copy would otherwise wrap
+         * around to address 0 and write over whatever lies there; checked
+         * before anything is written, so a refusal leaves memory as it was.
+         * (dl - 1 and n - 1: a range of length k at address a ends at
+         * a + k - 1, which must not exceed UINTPTR_MAX.) move_fill counts
+         * on this as well: it tells a destination that begins inside the
+         * source by comparing a difference of addresses with n, which is
+         * only right for ranges that do not wrap. */
+        du = (uintptr_t) d;
+        su = (uintptr_t) s;
+        if (dl - 1 > (uint64_t) (UINTPTR_MAX - du)) return SS$_ACCVIO;
+        if (n && n - 1 > (uint64_t) (UINTPTR_MAX - su)) return SS$_ACCVIO;
+        /* the n bytes that are copied, then the dl - n bytes that are
+         * filled with the caller's fill byte - in that order, which
+         * move_fill keeps for overlapping ranges */
+        move_fill(d, s, (size_t) n, (size_t) (dl - n), (unsigned char) *fill);
+    }
     return SS$_NORMAL;
 }
-
-/* ---- internal helpers for lengths of any size ---------------------- */
-/*
- * Zone blocks and arrays can be larger than 65535 bytes. The helpers below
- * used to split such work into word-sized LIB$MOVC5 calls and order the
- * pieces themselves; now each describes its memory with 64-bit descriptors
- * and makes one LIB$MOVC5_64 call, which keeps the overlap rule in
- * move_bytes() alone. The status is not looked at: the callers move within
- * blocks they own, and the only refusals - a null address, a range past
- * the end of the address space - write nothing, which is what these
- * helpers did with them before as well.
- */
 
 /*
 * Function: view64
@@ -383,6 +584,105 @@ static void view64(struct dsc64$descriptor *v, const void *p, uint64_t n)
     v->dsc64$pq_pointer = (char *) p;
 }
 
+/*
+* Function: lib$movc5
+*
+* Description: LIB$MOVC5: copies min(srclen, dstlen) bytes of src to dst and
+*              fills the rest of dst with the byte fill; lengths are unsigned
+*              words, all arguments by reference, overlapping source and
+*              destination copied correctly. It has no code of its own for
+*              that: it describes source and destination with 64-bit
+*              descriptors and calls LIB$MOVC5_64. A missing length or fill
+*              returns LIB$_WRONUMARG here; the rest is LIB$MOVC5_64's answer
+*              - SS$_NORMAL also for a destination length of 0, SS$_ACCVIO for
+*              a NULL address with a length.
+*
+* Parameters:
+*
+*       Parameter           Datatype          const/volatile  Input/Output/Both
+*       source_length       unsigned short *  const           IN
+*       source              void *            const           IN
+*       fill                char *            const           IN
+*       destination_length  unsigned short *  const           IN
+*       destination         void *            -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       Calls LIB$MOVC5_64 instead of copying and filling itself
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int lib$movc5(const unsigned short *source_length, const void *source,
+                       const char *fill, const unsigned short *destination_length,
+                       void *destination)
+{
+    struct dsc64$descriptor s, d;
+    if (!source_length || !fill || !destination_length) return LIB$_WRONUMARG;
+    /* a word length is a quadword length: nothing is cut or checked here */
+    view64(&s, source, *source_length);
+    view64(&d, destination, *destination_length);
+    return lib$movc5_64(&s, fill, &d);
+}
+
+/*
+* Function: lib$movc3
+*
+* Description: LIB$MOVC3: copies length bytes of source to destination; the
+*              length is an unsigned word, all arguments by reference,
+*              overlapping source and destination copied correctly. MOVC3 is
+*              MOVC5 with a destination as long as the source, so that nothing
+*              is filled: the routine describes both with 64-bit descriptors of
+*              that one length and calls LIB$MOVC5_64. A missing length returns
+*              LIB$_WRONUMARG here; the rest is LIB$MOVC5_64's answer -
+*              SS$_NORMAL also for a length of 0, SS$_ACCVIO for a NULL address
+*              with a length.
+*
+* Parameters:
+*
+*       Parameter    Datatype          const/volatile  Input/Output/Both
+*       length       unsigned short *  const           IN
+*       source       void *            const           IN
+*       destination  void *            -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       Calls LIB$MOVC5_64 instead of copying itself
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int lib$movc3(const unsigned short *length, const void *source,
+                       void *destination)
+{
+    /* LIB$MOVC5_64 wants a fill byte; with equal lengths it never uses it */
+    static const char nofill = 0;
+    struct dsc64$descriptor s, d;
+    if (!length) return LIB$_WRONUMARG;
+    view64(&s, source, *length);
+    view64(&d, destination, *length);
+    return lib$movc5_64(&s, &nofill, &d);
+}
+
+/* ---- internal helpers for lengths of any size ---------------------- */
+/*
+ * Zone blocks and arrays can be larger than 65535 bytes. The helpers below
+ * used to split such work into word-sized LIB$MOVC5 calls and order the
+ * pieces themselves; now each describes its memory with 64-bit descriptors
+ * and makes one LIB$MOVC5_64 call, which keeps the overlap rule in
+ * move_fill() alone. The status is not looked at: the callers move within
+ * blocks they own, and the only refusals - a null address, a range past
+ * the end of the address space - write nothing, which is what these
+ * helpers did with them before as well.
+ */
 
 /*
 * Function: vrt$$move
@@ -453,6 +753,40 @@ void vrt$$fill(void *dst, unsigned char c, size_t n)
     view64(&none, NULL, 0);
     view64(&d, dst, (uint64_t) n);
     (void) lib$movc5_64(&none, &f, &d);
+}
+
+/*
+* Function: vrt$$movc_asm
+*
+* Description: 1 if this build moves and fills long blocks with the processor's
+*              block instructions (block_move and block_fill are x86-64
+*              assembler), 0 if with C loops alone (another processor, a
+*              compiler without GNU inline assembler, a build with a sanitizer,
+*              VRT_MOVC_PORTABLE). For the tests: both leave the same bytes, so
+*              a test cannot see which of the two it has tested unless it is
+*              told.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New (block instructions or C loops: which a build has)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int vrt$$movc_asm(void)
+{
+#ifdef MOVC_X64
+    return 1;
+#else
+    return 0;
+#endif
 }
 
 /*

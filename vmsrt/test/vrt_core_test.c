@@ -66,6 +66,7 @@
 /* internal helpers under test (src/vrt_int.h) */
 void vrt$$move(void *dst, const void *src, size_t n);
 void vrt$$fill(void *dst, unsigned char c, size_t n);
+int vrt$$movc_asm(void);
 
 #ifdef VRT_WINSIM
 int winsim_errors(void);
@@ -333,6 +334,186 @@ static void test_movc5_64(void)
         free(buf);
         free(ref);
         free(tmp);
+    }
+}
+
+/* What vrt$$movc_asm must answer in this build, worked out here a second
+ * time (movc.c: MOVC_X64) from how this file is compiled - the library and
+ * its test are built with the same compiler and the same options. Both
+ * ways of moving leave the same bytes, so a build that had lost the block
+ * instructions without anyone noticing would pass every other check. */
+#if defined(VRT_MOVC_PORTABLE) || defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define EXPECT_BLOCKS 0
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
+#define EXPECT_BLOCKS 0
+#endif
+#endif
+#ifndef EXPECT_BLOCKS
+#if defined(__x86_64__) && !defined(__ILP32__) && (defined(__GNUC__) || defined(__clang__))
+#define EXPECT_BLOCKS 1
+#else
+#define EXPECT_BLOCKS 0
+#endif
+#endif
+
+/* the processor's direction flag (bit 10 of its flags register) where the
+ * compiler has a way to read it, 0 elsewhere */
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#define DIRECTION_FLAG() ((int) ((__builtin_ia32_readeflags_u64() >> 10) & 1))
+#else
+#define DIRECTION_FLAG() 0
+#endif
+
+/* LIB$MOVC5_64 moves and fills in one of several ways (movc.c, move_fill):
+ * the highest byte first when the destination begins inside the source;
+ * otherwise the lowest byte first - by the processor's block instruction
+ * when the block has 32 bytes or more and lies 64 bytes or more from its
+ * source, by a loop when not; and the same choice of instruction or loop
+ * for the fill. The checks below go through every one of these ways and
+ * across both limits. The expected bytes are worked out as the VAX defines
+ * MOVC5: the whole source is read first (into tmp), then the destination
+ * is written, the copied part first and the fill behind it. */
+static void test_movc_ways(void)
+{
+    printf("== the ways LIB$MOVC5_64 moves and fills\n");
+    printf("       long blocks in this build: %s\n", vrt$$movc_asm() ? "REP MOVSB / REP STOSB" : "C loops");
+    CHECK(vrt$$movc_asm() == EXPECT_BLOCKS,
+          EXPECT_BLOCKS ? "this build has the processor's block instructions"
+                        : "this build has the C loops alone (no x86-64 inline assembler, or a sanitizer)");
+    {
+        /* every distance from 72 bytes below the source to 72 above it,
+         * every length from 0 to 80, no fill, a short one and a long one;
+         * and the same moves through LIB$MOVC3 */
+        enum { REACH = 72, MAXN = 80, MAXPAD = 40, SPAN = 2 * REACH + MAXN + MAXPAD + 16 };
+        static const unsigned short pads[] = { 0, 5, MAXPAD };
+        unsigned char buf[SPAN], ref[SPAN], tmp[MAXN];
+        int dist, n, p, bad5 = 0, bad3 = 0, cases = 0;
+        for (dist = -REACH; dist <= REACH; dist++)
+            for (n = 0; n <= MAXN; n++) {
+                const size_t so = REACH + 8, d_o = (size_t) ((int) so + dist);
+                unsigned short sl = (unsigned short) n;
+                size_t k;
+                for (p = 0; p < 3; p++) {
+                    unsigned short dl = (unsigned short) (n + pads[p]);
+                    char fill = (char) (0xA0 + p);
+                    pattern(buf, sizeof buf, (unsigned) (dist * 7 + n * 3 + p));
+                    ref_copy(ref, buf, sizeof buf);
+                    ref_copy(tmp, buf + so, sl);
+                    for (k = 0; k < sl; k++) ref[d_o + k] = tmp[k];
+                    for (; k < dl; k++) ref[d_o + k] = (unsigned char) fill;
+                    if (lib$movc5(&sl, buf + so, &fill, &dl, buf + d_o) != SS$_NORMAL || !same(buf, ref, sizeof buf))
+                        bad5++;
+                    cases++;
+                }
+                pattern(buf, sizeof buf, (unsigned) (dist * 5 + n));
+                ref_copy(ref, buf, sizeof buf);
+                ref_copy(tmp, buf + so, sl);
+                ref_copy(ref + d_o, tmp, sl);
+                if (lib$movc3(&sl, buf + so, buf + d_o) != SS$_NORMAL || !same(buf, ref, sizeof buf)) bad3++;
+                cases++;
+            }
+        printf("       %d cases\n", cases);
+        CHECK(bad5 == 0, "MOVC5 at every distance from -72 to +72 bytes, lengths 0 to 80, with and without fill");
+        CHECK(bad3 == 0, "MOVC3 at every distance from -72 to +72 bytes, lengths 0 to 80");
+    }
+    {
+        /* the fill byte is the caller's: every value a byte can hold, in
+         * fills on both sides of the limit and in a long one */
+        static const unsigned short dls[] = { 3 + 31, 3 + 32, 3 + 33, 3 + 300 };
+        unsigned char buf[400], ref[400];
+        int c, j, bad = 0;
+        for (c = 0; c < 256; c++)
+            for (j = 0; j < 4; j++) {
+                unsigned short sl = 3, dl = dls[j];
+                char fill = (char) c;
+                size_t k;
+                pattern(buf, sizeof buf, (unsigned) c);
+                ref_copy(ref, buf, sizeof buf);
+                ref_copy(ref + 40, (const unsigned char *) "abc", 3);
+                for (k = 3; k < dl; k++) ref[40 + k] = (unsigned char) c;
+                if (lib$movc5(&sl, "abc", &fill, &dl, buf + 40) != SS$_NORMAL || !same(buf, ref, sizeof buf)) bad++;
+            }
+        CHECK(bad == 0, "MOVC5 fills with the byte it is given: all 256 values, fills of 31, 32, 33 and 300 bytes");
+    }
+    {
+        /* longer blocks, where the processor changes its own way of moving
+         * (above 128 bytes, at 512), at the distances that decide: next to
+         * each other, 63, 64 and 65 bytes apart, touching, and far apart;
+         * without a fill and with one */
+        static const size_t lens[] = { 127, 128, 129, 511, 512, 513, 4095, 4096, 4097, 65535, 65536, 70000 };
+        enum { MAXL = 70000, APART = 5000, PAD = 33 };
+        const size_t span = (size_t) MAXL * 3 + PAD + 64, so = MAXL + 16;
+        unsigned char *buf = (unsigned char *) malloc(span), *ref = (unsigned char *) malloc(span);
+        unsigned char *tmp = (unsigned char *) malloc(MAXL);
+        struct dsc64$descriptor s, d;
+        int i, j, p, bad = 0;
+        if (!buf || !ref || !tmp) {
+            CHECK(0, "test buffers");
+        } else {
+            for (i = 0; i < (int) (sizeof lens / sizeof lens[0]); i++) {
+                const long len = (long) lens[i];
+                const long dists[] = { 1, -1, 63, -63, 64, -64, 65, -65, len, -len, APART, -APART };
+                for (j = 0; j < (int) (sizeof dists / sizeof dists[0]); j++)
+                    for (p = 0; p < 2; p++) {
+                        const size_t d_o = (size_t) ((long) so + dists[j]), dln = lens[i] + (p ? PAD : 0);
+                        size_t k;
+                        pattern(buf, span, (unsigned) (i * 31 + j * 2 + p));
+                        ref_copy(ref, buf, span);
+                        ref_copy(tmp, buf + so, lens[i]);
+                        for (k = 0; k < lens[i]; k++) ref[d_o + k] = tmp[k];
+                        for (; k < dln; k++) ref[d_o + k] = (unsigned char) '#';
+                        if (lib$movc5_64(d64(&s, buf + so, lens[i]), "#", d64(&d, buf + d_o, dln)) != SS$_NORMAL ||
+                            !same(buf, ref, span)) {
+                            printf("       length %zu, distance %ld, fill %d differ\n", lens[i], dists[j], p ? PAD : 0);
+                            bad++;
+                        }
+                    }
+            }
+            CHECK(bad == 0,
+                  "MOVC5_64 blocks of 127 to 70000 bytes at distances 1, 63, 64, 65, touching and far, both ways");
+        }
+        free(buf);
+        free(ref);
+        free(tmp);
+    }
+    {
+        /* every alignment of source and of destination within 16 bytes:
+         * blocks moved and filled by the block instructions, which see to
+         * alignment themselves */
+        static const unsigned short lens[] = { 32, 33, 63, 64, 65, 100, 129, 257 };
+        unsigned char buf[2048], ref[2048];
+        int sa, da, j, bad = 0;
+        for (sa = 0; sa < 16; sa++)
+            for (da = 0; da < 16; da++)
+                for (j = 0; j < (int) (sizeof lens / sizeof lens[0]); j++) {
+                    const size_t so = 64 + (size_t) sa, d_o = 1024 + (size_t) da;
+                    unsigned short sl = lens[j], dl = (unsigned short) (lens[j] + 37);
+                    char fill = '.';
+                    size_t k;
+                    pattern(buf, sizeof buf, (unsigned) (sa * 16 + da + j));
+                    ref_copy(ref, buf, sizeof buf);
+                    for (k = 0; k < sl; k++) ref[d_o + k] = buf[so + k];
+                    for (; k < dl; k++) ref[d_o + k] = (unsigned char) '.';
+                    if (lib$movc5(&sl, buf + so, &fill, &dl, buf + d_o) != SS$_NORMAL || !same(buf, ref, sizeof buf))
+                        bad++;
+                }
+        CHECK(bad == 0, "MOVC5 at all 256 alignments of source and destination, 32 to 257 bytes and a fill of 37");
+    }
+    {
+        /* both calling conventions want the direction flag clear on return;
+         * VMSRT never sets it (movc.c says why the downward move is a loop) */
+        unsigned char buf[600];
+        unsigned short sl = 200, dl = 300;
+        char fill = ' ';
+        int df;
+        pattern(buf, sizeof buf, 5);
+        lib$movc5(&sl, buf + 300, &fill, &dl, buf);        /* a block moved upward in addresses, a fill */
+        df = DIRECTION_FLAG();
+        sl = dl = 200;
+        lib$movc5(&sl, buf, &fill, &dl, buf + 7);          /* the highest byte first */
+        df |= DIRECTION_FLAG();
+        CHECK(df == 0, "the processor's direction flag is clear after moves in both orders and a fill");
     }
 }
 
@@ -680,8 +861,12 @@ static void test_threads(void)
  *
  * probe 0: a block of a zone, written past the end of its area;
  * probe 1: the same, read; probe 2: LIB$GET_VM_PAGE pages, written past
- * the pagelets asked for (and the rest of the page). */
-#define PROBES 3
+ * the pagelets asked for (and the rest of the page); probe 3: a
+ * LIB$MOVC5_64 fill that is one byte too long for a zone's area; probe 4:
+ * a LIB$MOVC5_64 move whose source is. In a build with the processor's
+ * block instructions it is REP STOSB and REP MOVSB that run into the
+ * guard: the fault must be the same one, at the same byte. */
+#define PROBES 5
 static volatile unsigned char *volatile g_probe_at;   /* where it must fault */
 static volatile int g_probe_write;                     /* 1 write, 0 read     */
 static volatile unsigned char g_probe_sink;
@@ -751,7 +936,7 @@ static int guard_probe(int k)
     }
     g_probe_at = region_end(p);
     if (!g_probe_at) return 82;
-    g_probe_write = k != 1;
+    g_probe_write = k != 1 && k != 4;
 #ifdef PROBE_FORK
     {
         struct sigaction sa;
@@ -766,11 +951,24 @@ static int guard_probe(int k)
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     if (!AddVectoredExceptionHandler(1, probe_hook)) return 83;
 #endif
-    /* through every byte up to the guard - all of them writable - and
-     * into its first one */
-    for (q = p; q <= g_probe_at; q++) {
-        if (g_probe_write) *q = 0x5A;
-        else g_probe_sink = *q;
+    if (k >= 3) {
+        /* from the block up to the guard and one byte into it, in one
+         * LIB$MOVC5_64 call: the destination of a fill (3), the source of
+         * a move to memory that has room for all of it (4) */
+        const uint64_t len = (uint64_t) (g_probe_at - p) + 1;
+        struct dsc64$descriptor s, d;
+        const char fill = 0x5A;
+        unsigned char *room = (unsigned char *) malloc((size_t) len);
+        if (!room) return 81;
+        if (k == 3) lib$movc5_64(d64(&s, NULL, 0), &fill, d64(&d, p, len));
+        else lib$movc5_64(d64(&s, p, len), &fill, d64(&d, room, len));
+    } else {
+        /* through every byte up to the guard - all of them writable - and
+         * into its first one */
+        for (q = p; q <= g_probe_at; q++) {
+            if (g_probe_write) *q = 0x5A;
+            else g_probe_sink = *q;
+        }
     }
     return 87;                                           /* no fault at all */
 }
@@ -806,13 +1004,75 @@ static int run_probe(int k, char *self)
 #endif
 }
 
+/* Moves and fills whose last byte is the last one in front of a guard
+ * page. However many bytes a routine moves in one step, nothing behind a
+ * range may be read or written; one byte too far is a fault here, and the
+ * test ends as a process of the product would. Each case also checks the
+ * destination against bytes worked out as MOVC5 is defined. */
+static int fenced(unsigned char *dst, size_t dl, const unsigned char *src, size_t sl, unsigned char fill)
+{
+    const size_t m = sl < dl ? sl : dl;
+    unsigned char *tmp = (unsigned char *) malloc(m + 1), *want = (unsigned char *) malloc(dl + 1);
+    struct dsc64$descriptor s, d;
+    const char f = (char) fill;
+    size_t k;
+    int ok = 0;
+    if (tmp && want) {
+        ref_copy(tmp, src, m);
+        ref_copy(want, tmp, m);
+        for (k = m; k < dl; k++) want[k] = fill;
+        ok = lib$movc5_64(d64(&s, src, sl), &f, d64(&d, dst, dl)) == SS$_NORMAL && same(dst, want, dl);
+    }
+    free(tmp);
+    free(want);
+    return ok;
+}
+
+static void test_movc_fence(void)
+{
+    static const size_t lens[] = { 1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 1000,
+                                   4096, 5000 };
+    unsigned int pagelets = 24;                          /* 12288 bytes each */
+    unsigned char *a = NULL, *b = NULL, *ea, *eb;
+    int i, bad = 0;
+
+    printf("== LIB$MOVC5_64 in front of a guard page\n");
+    if (lib$get_vm_page(&pagelets, &a) != SS$_NORMAL || lib$get_vm_page(&pagelets, &b) != SS$_NORMAL ||
+        (ea = region_end(a)) == NULL || (eb = region_end(b)) == NULL || ea < a + 12288 || eb < b + 12288) {
+        CHECK(0, "two runs of pages, each with its guard behind it");
+    } else {
+        pattern(a, 12288, 21);
+        pattern(b, 12288, 22);
+        for (i = 0; i < (int) (sizeof lens / sizeof lens[0]); i++) {
+            const size_t n = lens[i];
+            /* source and destination both end at their guard */
+            if (!fenced(eb - n, n, ea - n, n, 0)) bad++;
+            /* the fill behind a move ends at the guard; a fill alone does */
+            if (!fenced(eb - n - 40, n + 40, ea - n, n, '+')) bad++;
+            if (!fenced(eb - n, n, NULL, 0, '-')) bad++;
+            /* within one run of pages: moved up by 3 bytes to end at the
+             * guard (the highest byte first, the first byte moved is the
+             * last one in front of it), and moved down by 3 and by 100
+             * with the source ending there */
+            if (!fenced(ea - n, n, ea - n - 3, n, 0)) bad++;
+            if (!fenced(ea - n - 3, n, ea - n, n, 0)) bad++;
+            if (!fenced(ea - n - 100, n, ea - n, n, 0)) bad++;
+        }
+        CHECK(bad == 0, "moves and fills of 1 to 5000 bytes that end at the last byte in front of a guard page");
+    }
+    if (a) lib$free_vm_page(&pagelets, &a);
+    if (b) lib$free_vm_page(&pagelets, &b);
+}
+
 static void test_guard(char *self)
 {
     static const char *const what[PROBES] = {
         ("a write past a zone's area faults at the first byte of its guard page - a protection fault, the "
          "process ends with SIGSEGV / an access violation, nothing catches it"),
         "a read past a zone's area faults there as well: the guard allows no access, not just no writes",
-        "a write past the pages of LIB$GET_VM_PAGE faults at their guard page"
+        "a write past the pages of LIB$GET_VM_PAGE faults at their guard page",
+        "a LIB$MOVC5_64 fill one byte too long for a zone's area faults at the first byte of its guard page",
+        "a LIB$MOVC5_64 move whose source runs one byte past a zone's area faults there, reading"
     };
     int k;
     printf("== guard pages (child processes that fault)\n");
@@ -838,9 +1098,11 @@ int main(int argc, char **argv)
     test_threads();             /* first: so STR$ initialises under contention */
     test_movc();
     test_movc5_64();
+    test_movc_ways();
     test_move_big();
     test_zones();
     test_str();
+    test_movc_fence();
     test_guard(self);
 #ifdef VRT_WINSIM
     printf("== Win32 usage\n");

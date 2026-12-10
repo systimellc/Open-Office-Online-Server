@@ -43,10 +43,12 @@ add_library(vmsrt_core STATIC ${VMSRT_CORE_SOURCES})
 target_include_directories(vmsrt_core PUBLIC include PRIVATE src)
 set_target_properties(vmsrt_core PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 
-# movc.c contains the byte loops that replace memmove and memset. Without
-# -fno-builtin, clang and GCC recognise the fill loop and compile it into a
-# call to memset - exactly the C library function the core must not use.
-# The check-syms test below verifies the result.
+# movc.c contains the routines that replace memmove and memset: long blocks
+# go to the processor's block instructions (REP MOVSB, REP STOSB - inline
+# assembler, which clang-cl, clang and GCC have), the rest to byte loops.
+# Without -fno-builtin, clang and GCC recognise the fill loop and compile
+# it into a call to memset - exactly the C library function the core must
+# not use. The check-syms test below verifies the result.
 if(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
     # clang-cl: /W4 is -Wall -Wextra; /clang: passes an option through
     target_compile_options(vmsrt_core PRIVATE /W4 -Wno-unused-parameter)
@@ -61,7 +63,8 @@ elseif(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
     endif()
 elseif(MSVC)
     # cl.exe has no switch that stops it from turning loops into memset
-    # calls; the check-syms test reports it if that happens.
+    # calls; the check-syms test reports it if that happens. It has no
+    # inline assembler for x64 either: movc.c is then its byte loops alone.
     message(WARNING "cl.exe is not tested; use clang-cl (-T ClangCL)")
     target_compile_options(vmsrt_core PRIVATE /W4)
 endif()

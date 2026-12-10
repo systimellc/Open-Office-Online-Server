@@ -72,8 +72,8 @@ libvmsrt.so: $(OBJS)
 src/%.o: src/%.c src/vrt_int.h src/vrt_plat.h include/*.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ $<
 
-# movc.c holds the byte loops that replace memmove/memset: the compiler must
-# not turn them back into calls of exactly those functions
+# movc.c holds the routines that replace memmove/memset: the compiler must
+# not turn their byte loops back into calls of exactly those functions
 NOBUILTIN = -fno-builtin $(shell $(CC) -Werror -fno-tree-loop-distribute-patterns -E -x c - </dev/null >/dev/null 2>&1 && echo -fno-tree-loop-distribute-patterns)
 src/movc.o: src/movc.c src/vrt_int.h src/vrt_plat.h include/*.h
 	$(CC) $(CFLAGS) $(NOBUILTIN) $(CPPFLAGS) -c -o $@ $<
@@ -116,6 +116,22 @@ test/vrt_test_plain: test/vrt_test.c test/dlm_mock.c $(SRCS) src/vrt_int.h src/v
 test/vrt_core_test: test/vrt_core_test.c $(CORE_SRCS) src/vrt_int.h src/vrt_plat.h include/*.h
 	$(CC) $(TESTFLAGS) -Iinclude -Isrc -o $@ test/vrt_core_test.c $(CORE_SRCS)
 
+# The same test without a sanitizer. With one, movc.c is compiled to its C
+# loops alone (the sanitizer has to see every access to memory); without
+# one, on x86-64, long blocks are moved and filled by the processor's
+# block instructions, REP MOVSB and REP STOSB - which is what the library
+# runs, so it is what has to be tested. _lib links libvmsrt_core.a, the
+# objects exactly as the library gets them; _O0 compiles everything
+# unoptimised, where the compiler loads the registers of the two
+# instructions from memory and movc.c's routines are not built into each
+# other.
+test/vrt_core_test_lib: test/vrt_core_test.c libvmsrt_core.a src/vrt_int.h src/vrt_plat.h include/*.h
+	$(CC) -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter -pthread -Iinclude -Isrc -o $@ \
+	    test/vrt_core_test.c libvmsrt_core.a
+test/vrt_core_test_O0: test/vrt_core_test.c $(CORE_SRCS) src/vrt_int.h src/vrt_plat.h include/*.h
+	$(CC) -std=gnu11 -O0 -g -Wall -Wextra -Wno-unused-parameter $(NOBUILTIN) -pthread -Iinclude -Isrc -o $@ \
+	    test/vrt_core_test.c $(CORE_SRCS)
+
 # The Windows code paths of the core, compiled and run on Linux against
 # test/winsim/windows.h, a small emulation of the Win32 calls they use
 # (VirtualAlloc/VirtualFree/VirtualQuery, SRWLOCK, InitOnce, BCrypt).
@@ -147,13 +163,16 @@ test/farm_test: test/farm_test.c $(FARM_TEST_SRCS) $(FARM_HDRS) src/vrt_int.h sr
 test/vrt_test_farm: test/vrt_test.c test/farm_shim.c $(FARM_TEST_SRCS) $(FARM_HDRS) src/vrt_int.h src/vrt_plat.h include/*.h
 	$(CC) $(TESTFLAGS) -DVRT_FARM_DLM -Iinclude -Isrc -o $@ test/vrt_test.c test/farm_shim.c $(FARM_TEST_SRCS)
 
-test: test/vrt_test test/vrt_test_plain test/vrt_core_test test/vrt_core_test_winsim \
+test: test/vrt_test test/vrt_test_plain test/vrt_core_test test/vrt_core_test_lib test/vrt_core_test_O0 \
+      test/vrt_core_test_winsim \
       test/ots_sdesc64_test_O0 test/ots_sdesc64_test_O2 test/farm_test test/vrt_test_farm check-syms
 	./test/vrt_test_plain
 	ASAN_OPTIONS=detect_leaks=0 ./test/vrt_test
 	ASAN_OPTIONS=detect_leaks=0 ./test/vrt_test_farm
 	ASAN_OPTIONS=detect_leaks=0 ./test/farm_test
 	ASAN_OPTIONS=detect_leaks=0 ./test/vrt_core_test
+	./test/vrt_core_test_lib
+	./test/vrt_core_test_O0
 	ASAN_OPTIONS=detect_leaks=0 ./test/vrt_core_test_winsim
 	ASAN_OPTIONS=detect_leaks=0 ./test/ots_sdesc64_test_O0
 	ASAN_OPTIONS=detect_leaks=0 ./test/ots_sdesc64_test_O2
@@ -162,7 +181,7 @@ clean:
 	rm -f $(OBJS) $(FARM_OBJS) libvmsrt.a libvmsrt.so libvmsrt_core.a libvmsrt_farm.a \
 	    test/vrt_test test/vrt_test_plain test/farm_test test/vrt_test_farm \
 	    test/ots_sdesc64_test_O0 test/ots_sdesc64_test_O2 \
-	      test/vrt_core_test test/vrt_core_test_winsim
+	      test/vrt_core_test test/vrt_core_test_lib test/vrt_core_test_O0 test/vrt_core_test_winsim
 	rm -rf test/syms
 
 .PHONY: all core test clean check-syms

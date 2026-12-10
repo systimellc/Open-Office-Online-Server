@@ -228,9 +228,15 @@ the end of the address space before it writes anything. Up to 0.52.0 a
 long copy was cut into `LIB$MOVC5` pieces of 65535 bytes, and with
 overlapping ranges the order of the pieces had to be right as well - a
 rule kept twice, in `mem_move` and in vmsrt's own helpers; now it is kept
-once, in vmsrt's byte loop (`vmsrt/src/movc.c`). Memory comes from vmsrt
-zones only: each request thread has its own zone, which is reset after
-every request.
+once, in one routine of `vmsrt/src/movc.c`, which `LIB$MOVC3` and
+`LIB$MOVC5` reach through `LIB$MOVC5_64` as well. On x86-64 that routine
+hands long blocks to the processor's own block instructions - `REP MOVSB`
+moves, `REP STOSB` fills - written as two lines of inline assembler; what
+is short, lies within a cache line of its source, or has to be moved
+highest byte first stays a byte loop in C, and so does every decision
+(`vmsrt/README.md`, "How the bytes are moved", has the measurements).
+Memory comes from vmsrt zones only: each request thread has its own zone,
+which is reset after every request.
 
 No C library memory or string function is used: no `memcpy`, `memset`,
 `strlen`, `malloc` … in `src\` or `vmsrt\`. Compilers turn byte loops back

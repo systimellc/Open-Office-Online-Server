@@ -29,6 +29,10 @@
 #      allows, with its reason - every function the C runtime's headers
 #      declare counts (dsc.h, "Memory"); Windows API functions are not
 #      looked at;
+#   2b. the block instructions of vmsrt's movc.c (REP MOVSB, REP STOSB): they
+#      are in the Windows objects, and every function that has one saves
+#      RSI and RDI, which on Windows belong to its caller
+#      (check_block_regs.py);
 #   3. link check: with those objects, each program is put together the way
 #      its Visual Studio project would do it - its own sources, and from
 #      the libraries it references what a symbol asks for
@@ -117,6 +121,10 @@ for o in O2 O0; do
     fi
 done
 [ $badobj = 0 ] || exit 1
+OBJDUMP=$(command -v llvm-objdump || echo objdump)
+python3 -I "$HERE/check_block_regs.py" --objdump "$OBJDUMP" "$T/obj/O2/movc.o" "$T/obj/O0/movc.o" > "$T/regs.txt" ||
+    { cat "$T/regs.txt"; exit 1; }
+sed 's/^check_block_regs: /wincheck: /' "$T/regs.txt"
 sed 's/^check_calls: /wincheck: /' "$T/calls_O2.txt"
 echo "wincheck: no C library memory/string functions in the Windows objects (-O2, -O0)"
 python3 -I "$HERE/check_projects.py" --objects "$T/obj/O2" --nm "$NM" > "$T/projects.txt" || { cat "$T/projects.txt"; exit 1; }
