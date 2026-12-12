@@ -42,10 +42,12 @@ SWITCH_PORT = 18091     # short-lived servers of switch_checks()
 SOAK_PORT = 18092       # the server of soak_checks()
 READ_PORT = 18093       # the reading view, with LibreOffice (reading_checks)
 BLANK_PORT = 18094      # short-lived servers of blank_checks()
+WARM_PORT = 18083       # short-lived servers of warm_checks()
 # WOPI_E2E_ONLY=soak runs the long editing session alone, WOPI_E2E_ONLY=fonts
 # the two sections about fonts, WOPI_E2E_ONLY=browser the pages in Chromium,
 # WOPI_E2E_ONLY=edit what there is about editing, WOPI_E2E_ONLY=onenote
-# OneNote in discovery (for work on them)
+# OneNote in discovery, WOPI_E2E_ONLY=deck the editing of presentations
+# (for work on them)
 ONLY = os.environ.get("WOPI_E2E_ONLY", "")
 # WOPI_E2E_SHOTS=<directory>: the browser section saves pictures of the
 # pages it opens there - to look at them after a change to the style sheet
@@ -75,9 +77,16 @@ def check(cond, msg):
 #   ThreadSanitizer                     "WARNING: ThreadSanitizer: ..."
 #   UndefinedBehaviorSanitizer          "file:line:col: runtime error: ..."
 #   vmsrt, a damaged block of a zone    "%VRT-F-BADTAGVAL, ..."
-# The second and the last matter most here: the product's memory comes from
-# zones, which AddressSanitizer does not watch (tdsc.h, tzones_in_use).
-FOUND_RE = re.compile(r"(?:ERROR|WARNING|FATAL): \w*Sanitizer|Sanitizer:DEADLYSIGNAL|runtime error:|%VRT-F-BADTAGVAL")
+#   the server's fault report (dsc.c)   "%DSC-F-ACCVIO, ...", "%DSC-F-BADDSC, ..."
+#   a program error vmsrt found         "%STR-F-ILLSTRCLA, ...", "%LIB-F-...", ...
+# - the last three in OpenVMS's form of a fatal condition, which the code
+# writes for nothing else (fatal.c, fl_condition; dsc.c, vrt_fatal and
+# the fault report). The second and those matter most here: the product's
+# memory comes from zones, which AddressSanitizer does not watch (tdsc.h,
+# tzones_in_use), and a server that ended with a fault report would
+# otherwise show only as an exit status (SIGILL, dsc.c stop_process).
+FOUND_RE = re.compile(r"(?:ERROR|WARNING|FATAL): \w*Sanitizer|Sanitizer:DEADLYSIGNAL|runtime error:|"
+                      r"%[A-Z]+-F-[A-Z]+,")
 ZONES_CLEAN = "zones at exit: nothing in use"
 STOP_LIMIT_S = 60       # a stop waits for the requests in progress; none of
                         # the suite's lasts that long
@@ -408,8 +417,10 @@ THREE_PAGES = docx(PAGE_BREAK.join(para("Page %d text" % (i + 1)) for i in range
 def pptx_deck(slides):
     """A presentation (0.30.640): a slide for each (text, colour) - the
     text on a background of that colour, so that a test sees which slide
-    was painted. Built from the parts of the self-test's presentation
-    (tools/mk_selftest_docs.py: master, layout, theme), which has one."""
+    was painted - or (text, colour, "hidden"): a slide hidden from the
+    slide show (0.53.0). Built from the parts of the self-test's
+    presentation (tools/mk_selftest_docs.py: master, layout, theme), which
+    has one."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("mk_selftest_docs",
                                                   os.path.join(HERE, "..", "tools", "mk_selftest_docs.py"))
@@ -438,9 +449,10 @@ def pptx_deck(slides):
                  "ppt/slideLayouts/slideLayout1.xml", "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
                  "ppt/theme/theme1.xml", "docProps/core.xml", "docProps/app.xml"):
         parts.append((name, own[name]))
-    for i, (text, colour) in enumerate(slides):
+    for i, slide in enumerate(slides):
+        text, colour = slide[0], slide[1]
         parts.append(("ppt/slides/slide%d.xml" % (i + 1),
-                      m.XML + "<p:sld" + m.P_NS + ">"
+                      m.XML + "<p:sld" + m.P_NS + (' show="0"' if slide[2:] == ("hidden",) else "") + ">"
                       '<p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="%s"/></a:solidFill><a:effectLst/></p:bgPr>'
                       "</p:bg><p:spTree>" % colour + m.P_TREE +
                       m.p_text(2, "Title", 1122363, 1470025, 4000, True, text) +
@@ -778,6 +790,39 @@ def pdf_text(pdf):
 KDIR = None   # the proof-key directory, for the twrite subprocess
 BASE_ENV = None   # environment of the main test server, for servers started by checks
 
+def serving_workers(data):
+    """The pids of the workers of the server whose data directory is data
+    (bytes) that serve a document: started for it ("lokworker <lo> <profile>
+    edit <input>"), or started warm and named their document since
+    ("... warm -", app.c "warm workers") - one that still waits serves
+    none. Which of the two a warm worker is, its note says (lokworker.c,
+    prog_write: <profile>.err): the steps it has done are in it once they
+    are done, and "its document named" (s_wait_done) is the step after the
+    wait - before it, a warm worker is starting LibreOffice or waiting.
+    The suite runs with warm workers too (WOPI_WARM, WOPI_WARM_PCT), and
+    what it counts are the workers of documents either way."""
+    found = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open("/proc/%s/cmdline" % pid, "rb") as f:
+                a = f.read().split(b"\0")
+        except OSError:
+            continue
+        if len(a) < 5 or data not in a[2]:
+            continue
+        serving = a[3] == b"edit"
+        if a[3] == b"warm":
+            try:
+                with open(a[2] + b".err", "rb") as f:
+                    serving = b"its document named" in f.read()
+            except OSError:
+                serving = False
+        if serving:
+            found.append(int(pid))
+    return found
+
 def main():
     global KDIR, BASE_ENV
     tmp = tempfile.mkdtemp(prefix="wopi-e2e-")
@@ -854,6 +899,7 @@ def main():
                                    ("hostedit-nolocks", "HostEdit.docx", {"SupportsLocks": False}),
                                    ("hostedit-xlsx", "HostEdit.xlsx", {}),
                                    ("hostedit-pptx", "HostEdit.pptx", {}),
+                                   ("hostedit-pptm", "HostEdit.pptm", {}),
                                    ("hostedit-docm", "HostEdit.docm", {}),
                                    ("hostedit-js", "HostEdit.docx", {"HostEditUrl": "javascript:alert(1)"}),
                                    ("hostedit-far", "HostEdit.docx", {"HostEditUrl": "https://elsewhere.example/edit"}),
@@ -956,11 +1002,9 @@ def main():
     os.makedirs(env_off["WOPI_DATA_DIR"])
     # a server with editing on, using the LibreOffice-free mock worker so the
     # edit session, lock/PutFile and browser paths can be tested deterministically
-    clusterdir = os.path.join(tmp, "cluster")
-    os.makedirs(clusterdir)
     env_edit = dict(env, WOPI_LISTEN_PORT=str(EDIT_PORT), WOPI_EXTERNAL_URL="http://127.0.0.1:%d" % EDIT_PORT,
                     WOPI_DATA_DIR=os.path.join(tmp, "data-edit"), WOPI_EDITING="1", WOPI_BROADCAST="1",
-                    WOPI_WORKER=os.path.join(BUILD, "mockworker"), WOPI_CLUSTER_DIR=clusterdir,
+                    WOPI_WORKER=os.path.join(BUILD, "mockworker"),
                     # a short worker deadline, so the hang test takes seconds;
                     # the mock answers everything else at once
                     WOPI_EDIT_TIMEOUT_S="2", WOPI_MOCK_PIDFILE=os.path.join(tmp, "mock.pid"),
@@ -972,7 +1016,8 @@ def main():
     with open(os.path.join(tmp, "secret.txt"), "w") as f:
         f.write("SECRET: for the service only\n")
     os.makedirs(env_edit["WOPI_DATA_DIR"])
-    # a second edit server sharing the cluster lock dir: the farm
+    # a second edit server of the same host, with a data directory - and so
+    # a lock id - of its own: two servers of a farm (farm_checks)
     env_edit2 = dict(env_edit, WOPI_LISTEN_PORT=str(EDIT2_PORT),
                      WOPI_EXTERNAL_URL="http://127.0.0.1:%d" % EDIT2_PORT,
                      WOPI_DATA_DIR=os.path.join(tmp, "data-edit2"))
@@ -983,7 +1028,6 @@ def main():
                     WOPI_EXTERNAL_URL="http://127.0.0.1:%d" % REAL_PORT,
                     WOPI_DATA_DIR=os.path.join(tmp, "data-real"), WOPI_WORKER=os.path.join(BUILD, "lokworker"),
                     WOPI_EDIT_TIMEOUT_S="60")          # real LibreOffice: the default
-    del env_real["WOPI_CLUSTER_DIR"]
     os.makedirs(env_real["WOPI_DATA_DIR"])
     env_deaf = dict(env_real, WOPI_LISTEN_PORT=str(DEAF_PORT), WOPI_EXTERNAL_URL="http://127.0.0.1:%d" % DEAF_PORT,
                     WOPI_DATA_DIR=os.path.join(tmp, "data-deaf"), WOPI_WORKER=os.path.join(BUILD, "lokworker-deaf"),
@@ -1056,8 +1100,15 @@ def run_checks(tmp):
     if ONLY == "book":
         book_read_checks(tmp)
         return
+    if ONLY == "deck":
+        real_deck_checks(tmp)
+        deck_browser_checks()
+        return
     if ONLY == "blank":
         blank_checks(tmp)
+        return
+    if ONLY == "warm":
+        warm_checks(tmp)
         return
     if ONLY == "onenote":
         onenote_checks(tmp)
@@ -1072,6 +1123,8 @@ def run_checks(tmp):
         deaf_checks(tmp)
         real_docm_checks(DEAF_PORT, "realdocmdeaf", "LibreOffice as on Windows")
         real_sheet_checks(tmp)
+        real_deck_checks(tmp)
+        deck_browser_checks()
         browser_checks()
         return
     print("== discovery")
@@ -1280,7 +1333,7 @@ def run_checks(tmp):
     print("== edit: co-authoring (two editors, one document)")
     coauth_checks()
 
-    print("== edit: server farm (cluster lock across two servers)")
+    print("== edit: two servers of a farm, one document (the host's lock decides)")
     farm_checks()
 
     print("== edit: the id of the host lock")
@@ -1311,6 +1364,8 @@ def run_checks(tmp):
     real_docm_checks(DEAF_PORT, "realdocmdeaf", "LibreOffice as on Windows")
     print("== edit: a workbook, with the REAL LibreOffice worker")
     real_sheet_checks(tmp)
+    real_deck_checks(tmp)
+    deck_browser_checks()
 
     print("== the reading view of a text, with LibreOffice")
     reading_checks(tmp)
@@ -1321,12 +1376,307 @@ def run_checks(tmp):
     print("== workbooks where LibreOffice draws none (LibreOffice 25.8+ on Windows)")
     blank_checks(tmp)
 
+    print("== warm workers: LibreOffice started before a document needs it")
+    warm_checks(tmp)
+
     soak_checks(tmp)
 
     print("== browser (Chromium)")
     browser_checks()
 
 UUID4 = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+
+def warm_checks(tmp):
+    """Warm workers (app.c, "warm workers"): LibreOffices started before a
+    document needs them, each with a job directory and a profile of its own,
+    waiting for the frame that names their document (wframe.h, WF_OPEN). A
+    document takes one and loads at once, and another is started in its
+    place. Measured against a server without them: the time from the
+    editor's load request to the loaded document."""
+    caps = {"UserCanWrite": True, "SupportsUpdate": True, "SupportsLocks": True, "SupportsGetLock": True}
+    for i in range(16):
+        FILES["warm%d" % i] = {"name": "Warm %d.docx" % i, "content": HELLO, "extra": dict(caps)}
+        LOCKS["warm%d" % i] = ""
+    form = urllib.parse.urlencode({"access_token": TOKEN, "access_token_ttl": "0"}).encode()
+    hdr = {"Content-Type": "application/x-www-form-urlencoded"}
+
+    def start(name, **over):
+        data = os.path.join(tmp, "data-" + name)
+        env = dict(BASE_ENV, WOPI_LISTEN_PORT=str(WARM_PORT), WOPI_EXTERNAL_URL="http://127.0.0.1:%d" % WARM_PORT,
+                   WOPI_DATA_DIR=data, WOPI_EDITING="1", WOPI_TICK_MS="500")
+        env.update(over)
+        os.makedirs(data, exist_ok=True)
+        path = os.path.join(tmp, "%s.log" % name)
+        lf = open(path, "w")
+        p = server_start(name, env, lf, path)
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", WARM_PORT), timeout=0.2).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        return p, lf, path, data
+
+    def notes(data):
+        # the progress note of each worker of the server (lokworker.c,
+        # prog_write): <job>/profile.err, what it is doing now and how long
+        # what it did before took
+        jobs = os.path.join(data, "jobs")
+        out = {}
+        for j in (os.listdir(jobs) if os.path.isdir(jobs) else []):
+            try:
+                with open(os.path.join(jobs, j, "profile.err"), encoding="utf-8", errors="replace") as f:
+                    out[j] = f.read()
+            except OSError:
+                out[j] = ""
+        return out
+
+    def waiting(data):
+        return [j for j, t in notes(data).items() if t.startswith("waiting for its document")]
+
+    def wait_for(pred, secs):
+        t0 = time.time()
+        while not pred() and time.time() - t0 < secs:
+            time.sleep(0.2)
+        return pred()
+
+    def warm_pids(data):
+        # the processes in warm mode whose profile is in this server's data
+        found = []
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                with open("/proc/%s/cmdline" % pid, "rb") as f:
+                    a = f.read().split(b"\0")
+            except OSError:
+                continue
+            if len(a) >= 5 and a[0].endswith(b"lokworker") and a[3] == b"warm" and a[2].startswith(data.encode()):
+                found.append(int(pid))
+        return found
+
+    def open_edit(fid):
+        st, h, html = req("POST", "/oo/edit?WOPISrc=" + urllib.parse.quote(wopisrc(fid), safe=""), form, hdr,
+                          port=WARM_PORT)
+        m = re.search(rb'data-sid="([A-Za-z0-9_-]{43})"', html)
+        b = "/oo/s/" + m.group(1).decode() if m else "/oo/s/none"
+        t0 = time.time()
+        st, _, body = req("POST", b + "/load", b"", hdr, port=WARM_PORT)
+        took = time.time() - t0
+        try:
+            j = json.loads(body)
+        except ValueError:
+            j = {}
+        return b, j, took
+
+    def started_ms(text):
+        m = re.search(r"LibreOffice started in (\d+) ms", text)
+        return int(m.group(1)) if m else None
+
+    # The worker's own check of the frame that names its document
+    # (lokworker.c, warm_open): a file of its job directory, nothing else -
+    # whoever sends the frame. A warm worker is started here by hand, as the
+    # service starts one (posix_plat.c, plat_edit_start), and sent frames.
+    def wf_open(path_bytes):
+        payload = struct.pack(">I", len(path_bytes)) + path_bytes
+        return struct.pack(">I", 1 + len(payload)) + b"O" + payload
+
+    def warm_by_hand(frame, load=False):
+        job = tempfile.mkdtemp(prefix="warmjob-", dir=tmp)
+        prof = os.path.join(job, "profile")
+        doc = os.path.join(job, "in.docx")
+        with open(doc, "wb") as f:
+            f.write(HELLO)
+        w = subprocess.Popen([os.path.join(BUILD, "lokworker"), "/usr/lib/libreoffice/program", prof, "warm", "-"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        note = os.path.join(job, "profile.err")
+
+        def note_text():
+            try:
+                with open(note, encoding="utf-8", errors="replace") as f:
+                    return f.read()
+            except OSError:
+                return ""
+        wait_for(lambda: note_text().startswith("waiting for its document"), 30)
+        waited = note_text().startswith("waiting for its document")
+        w.stdin.write(frame(job, doc))
+        w.stdin.flush()
+        if load:
+            # the right file: the worker loads it once asked (WF_LOAD)
+            w.stdin.write(struct.pack(">I", 1) + b"L")
+            w.stdin.flush()
+            hdr4 = w.stdout.read(4)
+            n = struct.unpack(">I", hdr4)[0] if len(hdr4) == 4 else 0
+            reply = w.stdout.read(n)[:1] if n else b""
+            w.stdin.close()
+            rc = w.wait(30)
+            return waited, rc, reply, note_text()
+        try:
+            rc = w.wait(30)
+        except subprocess.TimeoutExpired:
+            w.kill()
+            rc = w.wait()
+        return waited, rc, b"", note_text()
+
+    good = warm_by_hand(lambda job, doc: wf_open(doc.encode()), load=True)
+    check(good[0] and good[2] == b"l",
+          "a warm worker started by hand waits, and loads the file of its job directory it is named (%s)" % good[2])
+    refused = []
+    for what, fr in (("a file of another directory", lambda job, doc: wf_open(b"/etc/passwd")),
+                     ("the job directory itself", lambda job, doc: wf_open((job + "/").encode())),
+                     ("a way out of it", lambda job, doc: wf_open((job + "/../x.docx").encode())),
+                     ("a name in a subdirectory", lambda job, doc: wf_open((job + "/user/x.docx").encode())),
+                     ("..", lambda job, doc: wf_open((job + "/..").encode())),
+                     (".", lambda job, doc: wf_open((job + "/.").encode())),
+                     ("a directory that only begins like it", lambda job, doc: wf_open((job + "x/in.docx").encode())),
+                     ("a file of another job directory, of a name as long",
+                      lambda job, doc: wf_open((job[:-1] + ("b" if job[-1] == "a" else "a") + "/in.docx").encode())),
+                     ("a longer path than a frame may carry",
+                      lambda job, doc: wf_open((job + "/" + "a" * 4100).encode())),
+                     ("another frame first", lambda job, doc: struct.pack(">I", 1) + b"L"),
+                     ("another frame with the path of the document", lambda job, doc: b"L".join(
+                         [wf_open(doc.encode())[:4], wf_open(doc.encode())[5:]])),
+                     ("a path followed by more",
+                      lambda job, doc: struct.pack(">I", 1 + 4 + len(doc) + 1) + b"O" + struct.pack(">I", len(doc)) +
+                      doc.encode() + b"!")):
+        waited, rc, _, note_text = warm_by_hand(fr)
+        if not (waited and rc == 10 and "loading the document" not in note_text):
+            refused.append("%s: rc %s, %s" % (what, rc, note_text[:80]))
+    check(not refused, "it opens nothing else: another directory, the job directory itself, a way out of it, a "
+          "subdirectory, '.', '..', a directory that only begins like it, another job directory, a path too long, "
+          "another frame first - with the path or without -, a frame with more than the path - each ends the worker "
+          "with WX_ARGS before LibreOffice is given a file %s"
+          % refused)
+
+    # a server without warm workers: the time a document takes to open
+    p, lf, path, data = start("warm-cold", WOPI_WARM="0", WOPI_WARM_PCT="0")
+    time.sleep(1.0)
+    check(not warm_pids(data) and not notes(data), "WarmWorkers 0 and WarmWorkersPercent 0: no LibreOffice is started "
+          "before a document needs it")
+    b, j, cold = open_edit("warm0")
+    cold_note = list(notes(data).values())
+    check(j.get("ok"), "without warm workers the document opens, in %.2f s - %s" % (cold, (cold_note or [""])[0][:160]))
+    req("POST", b + "/close", b"", port=WARM_PORT)
+    server_stop(p)
+    lf.close()
+
+    # the same with warm workers: three started with the server
+    p, lf, path, data = start("warm-pool", WOPI_WARM="3", WOPI_WARM_PCT="10")
+    check(wait_for(lambda: len(warm_pids(data)) == 3, 10) and len(notes(data)) == 3,
+          "WarmWorkers 3: three workers are started with the server, each with a job directory of its own %s"
+          % sorted(notes(data)))
+    ready = wait_for(lambda: len(waiting(data)) == 3, 60)
+    starts = [started_ms(t) for t in notes(data).values()]
+
+    def rss_mb(pid):
+        # what a waiting LibreOffice holds in memory: LibreOfficeKit runs in
+        # the worker's process, so the worker's resident set is LibreOffice's
+        try:
+            with open("/proc/%d/status" % pid) as f:
+                for line in f:
+                    if line.startswith("VmRSS:"):
+                        return int(line.split()[1]) // 1024
+        except OSError:
+            pass
+        return None
+    check(ready, "each starts LibreOffice and then waits for its document (LibreOffice started in %s ms; each "
+          "holds %s MB)" % (starts, [rss_mb(x) for x in warm_pids(data)]))
+    before = set(warm_pids(data))
+    waited = set(waiting(data))
+    b1, j1, warm = open_edit("warm1")
+    check(j1.get("ok") and warm < cold,
+          "a document takes a warm worker and opens in %.2f s, against %.2f s without (LibreOffice started in %s ms "
+          "beforehand)" % (warm, cold, starts))
+    serving = [jb for jb, t in notes(data).items() if t.startswith("serving its edit session")]
+    check(len(serving) == 1 and serving[0] in waited and set(warm_pids(data)) >= before and
+          "its document named" in notes(data)[serving[0]],
+          "the document's worker is one of the warm ones - its job directory is one that waited, its process one "
+          "that was started warm, and its note says it waited for the document")
+    check(wait_for(lambda: len(waiting(data)) == 3, 60),
+          "another is started in its place: three wait again (%d waiting, %d serving)"
+          % (len(waiting(data)), len(serving)))
+    # typing and saving through a worker that began warm
+    for ch in "WARM":
+        req("POST", b1 + "/input", ("t=k&a=0&b=%d&c=0" % ord(ch)).encode(), hdr, port=WARM_PORT)
+        req("POST", b1 + "/input", ("t=k&a=1&b=%d&c=0" % ord(ch)).encode(), hdr, port=WARM_PORT)
+    st, _, body = req("POST", b1 + "/save", b"", port=WARM_PORT)
+    saved = puts.get("warm1", b"")
+    check(st == 200 and saved[:2] == b"PK" and "WARM" in docx_text_bytes(saved),
+          "what is typed is saved, as with a worker started for the document")
+    # a warm worker that has died while it waited is passed by
+    victim = None
+    for jb in waiting(data):
+        for pid in warm_pids(data):
+            with open("/proc/%d/cmdline" % pid, "rb") as f:
+                if jb.encode() in f.read():
+                    victim = pid
+    if victim:
+        os.kill(victim, 9)                       # SIGKILL
+    b2, j2, t2 = open_edit("warm2")
+    check(victim and j2.get("ok"), "a warm worker that died while it waited is passed by: the next document still "
+          "opens (%.2f s)" % t2)
+    req("POST", b1 + "/close", b"", port=WARM_PORT)
+    req("POST", b2 + "/close", b"", port=WARM_PORT)
+    check(wait_for(lambda: len(waiting(data)) == 3 and len(notes(data)) == 3, 60),
+          "with the documents closed and once a minute's housekeeping has run: three wait, nothing else is left "
+          "(%d job directories)" % len(notes(data)))
+    server_stop(p)
+    lf.close()
+    check(not warm_pids(data) and not notes(data),
+          "the service stops: its warm workers end, and their job directories are gone")
+
+    # the share of the documents: one, and half of the documents open
+    p, lf, path, data = start("warm-share", WOPI_WARM="1", WOPI_WARM_PCT="50")
+    check(wait_for(lambda: len(waiting(data)) == 1, 60), "WarmWorkers 1: one waits")
+    opened = [open_edit("warm%d" % i)[0] for i in (3, 4, 5)]
+    check(wait_for(lambda: len(waiting(data)) == 2, 60),
+          "three documents open and WarmWorkersPercent 50: two wait (half of three, rounded up)")
+    for b in opened:
+        req("POST", b + "/close", b"", port=WARM_PORT)
+    check(wait_for(lambda: len(waiting(data)) == 1 and len(warm_pids(data)) == 1, 60),
+          "the documents closed: the housekeeping ends the one beyond the number - one waits")
+    server_stop(p)
+    lf.close()
+
+    # Many at once: six users open and close documents at the same time
+    # while the pool is taken from, refilled, and trimmed by a tick every
+    # 200 ms - warm_take, warm_fill and warm_trim under g_warm_mtx, against
+    # the document table's locks and against each other.
+    p, lf, path, data = start("warm-busy", WOPI_WARM="2", WOPI_WARM_PCT="25", WOPI_TICK_MS="200")
+    wait_for(lambda: len(waiting(data)) == 2, 60)
+
+    def user(i):
+        opened = []
+        for _ in range(4):
+            b, j, _ = open_edit("warm%d" % (8 + i))
+            opened.append(bool(j.get("ok")))
+            req("POST", b + "/close", b"", port=WARM_PORT)
+        return opened
+    with ThreadPoolExecutor(6) as ex:
+        results = list(ex.map(user, range(6)))
+    check(all(all(r) for r in results) and p.poll() is None,
+          "six users open and close a document four times each, at once, while the pool is refilled and trimmed: "
+          "every open works and the server stays up %s" % results)
+    check(wait_for(lambda: len(waiting(data)) == 2 and len(warm_pids(data)) == 2 and len(notes(data)) == 2, 60),
+          "afterwards two wait, and nothing else is left - no worker, no job directory (%d, %d)"
+          % (len(warm_pids(data)), len(notes(data))))
+    server_stop(p)
+    lf.close()
+
+    # the reading view takes warm workers too
+    p, lf, path, data = start("warm-read", WOPI_WARM="2", WOPI_WARM_PCT="0", WOPI_READING="2", WOPI_EDITING="0")
+    check(wait_for(lambda: len(waiting(data)) == 2, 60), "a server with the reading view and without editing has its "
+          "warm workers")
+    st, h, html = req("POST", "/oo/view?WOPISrc=%s" % urllib.parse.quote(wopisrc("warm6"), safe=""), form, hdr,
+                      port=WARM_PORT)
+    m = re.search(rb'data-sid="([A-Za-z0-9_-]{43})"', html)
+    b = "/oo/s/" + m.group(1).decode() if m else "/oo/s/none"
+    st, _, body = req("POST", b + "/load", b"", hdr, port=WARM_PORT)
+    check(st == 200 and json.loads(body).get("ok") and wait_for(lambda: len(waiting(data)) == 2, 60) and
+          len([t for t in notes(data).values() if t.startswith("serving")]) == 1,
+          "a text in the reading view is opened by a warm worker, and another takes its place")
+    server_stop(p)
+    lf.close()
 
 def server_log(tmp):
     with open(os.path.join(tmp, "server.log"), "rb") as f:
@@ -3061,6 +3411,10 @@ def onenote_browser_checks(vp):
         b.close()
 
 def farm_checks():
+    """Two servers of a farm and one document: the host's lock decides who
+    edits it (app.c, doc_start: WOPI Lock, 409 for the second server). The
+    lock file on a shared folder that stood before it up to 0.52
+    (ClusterLockDir) is gone - the farm shares nothing."""
     form = urllib.parse.urlencode({"access_token": TOKEN, "access_token_ttl": "0"}).encode()
     q = "WOPISrc=" + urllib.parse.quote(wopisrc("farm"), safe="")
     LOCKS["farm"] = ""
@@ -3076,11 +3430,13 @@ def farm_checks():
     sid1, j1 = open_on(EDIT_PORT)
     check(j1.get("ok"), "server 1 opens the document for editing")
     sid2, j2 = open_on(EDIT2_PORT)
-    check(j2 == {"ok": False, "why": "farm"}, "server 2 is refused while server 1 holds the cluster lock, and says why %s" % j2)
-    # server 1 closes; the cluster lock is released; server 2 can now open
+    check(j2 == {"ok": False, "why": "here"},
+          "server 2 is refused by the host's lock, which has the form of this product's lock ids: the page says "
+          "the document is being edited in the browser elsewhere %s" % j2)
+    # server 1 closes and gives the host's lock back; server 2 can now open
     req("POST", "/oo/s/" + sid1 + "/close", b"", port=EDIT_PORT)
     sid3, j3 = open_on(EDIT2_PORT)
-    check(j3.get("ok"), "server 2 opens it once server 1 has released the cluster lock")
+    check(j3.get("ok"), "server 2 opens it once server 1 has given the host's lock back")
     req("POST", "/oo/s/" + sid3 + "/close", b"", port=EDIT2_PORT)
 
 def catalogs():
@@ -4189,20 +4545,9 @@ def reading_checks(tmp):
     data = os.path.join(tmp, "data-read").encode()
 
     def workers():
-        # the edit workers of this server: their profile is in its data
-        # directory ("lokworker <lo> <profile> edit <input>")
-        n = 0
-        for pid in os.listdir("/proc"):
-            if not pid.isdigit():
-                continue
-            try:
-                with open("/proc/%s/cmdline" % pid, "rb") as f:
-                    cl = f.read()
-            except OSError:
-                continue
-            if data in cl and b"\0edit\0" in cl:
-                n += 1
-        return n
+        # the workers of this server's documents: their profile is in its
+        # data directory - started for the document or warm (serving_workers)
+        return len(serving_workers(data))
 
     def workers_become(n, secs=15):
         t0 = time.time()
@@ -4445,18 +4790,7 @@ def slides_checks(tmp):
     FILES["deck"] = {"name": "Deck.pptx", "content": DECK}
 
     def workers():
-        n = 0
-        for pid in os.listdir("/proc"):
-            if not pid.isdigit():
-                continue
-            try:
-                with open("/proc/%s/cmdline" % pid, "rb") as f:
-                    cl = f.read()
-            except OSError:
-                continue
-            if data in cl and b"\0edit\0" in cl:
-                n += 1
-        return n
+        return len(serving_workers(data))
 
     def workers_become(n, secs=15):
         t0 = time.time()
@@ -4753,6 +5087,344 @@ def slides_browser_checks():
         b.close()
 
 
+# four slides, the last hidden (0.53.0: the presentation editor)
+DECK4 = pptx_deck([("Slide %d of the deck" % (i + 1), "%02X%02X%02X" % c) for i, c in enumerate(DECK_COLOURS)] +
+                  [("Kept back", "808080", "hidden")])
+
+def pptx_slides(data):
+    """[(text of the slide, hidden)] of a saved presentation, in its order"""
+    z = zipfile.ZipFile(io.BytesIO(data))
+    pres = z.read("ppt/presentation.xml").decode("utf-8")
+    rels = z.read("ppt/_rels/presentation.xml.rels").decode("utf-8")
+    target = dict(re.findall(r'<Relationship [^>]*?Id="([^"]+)"[^>]*?Target="([^"]+)"', rels))
+    target.update({k: v for v, k in re.findall(r'<Relationship [^>]*?Target="([^"]+)"[^>]*?Id="([^"]+)"', rels)})
+    out = []
+    for rid in re.findall(r'<p:sldId [^>]*?r:id="([^"]+)"', pres):
+        x = z.read("ppt/" + target[rid]).decode("utf-8")
+        out.append(("".join(re.findall(r"<a:t>([^<]*)</a:t>", x)), bool(re.search(r'<p:sld [^>]*show="0"', x))))
+    return out
+
+def real_deck_checks(tmp):
+    """A presentation edited with the real worker and LibreOffice (0.53.0):
+    the page of a presentation, a slide at a time and the slides beside it;
+    going to a slide by its place and its name; typing into a shape, the
+    frame of the selected shape and moving it with the keys; new, duplicated
+    and deleted slides; two editors on two slides, the pictures of the
+    slides painted without taking the other editor's selection; what counts
+    as a change; and the save - and what is refused: the last slide's
+    deletion, a presentation of too many slides, a file that is not what its
+    name says, the commands of other documents."""
+    port = REAL_PORT
+    form = urllib.parse.urlencode({"access_token": TOKEN, "access_token_ttl": "0"}).encode()
+    hdr = {"Content-Type": "application/x-www-form-urlencoded"}
+    RIGHT, ESC, F2, PGUP = 1027, 1281, 769, 1030
+    caps = {"UserCanWrite": True, "SupportsUpdate": True, "SupportsLocks": True, "SupportsGetLock": True}
+    for fid, name, content in (("realdeck", "Deck.pptx", DECK4), ("realdecknav", "Walk.pptx", DECK4),
+                               ("realdeckone", "One.pptx", pptx_deck([("Only", "C03030")])),
+                               ("realdeck257", "Many slides.pptx", pptx_deck([("S%d" % i, "FFFFFF") for i in range(257)])),
+                               ("realdeckkind", "Not slides.pptx", HELLO)):
+        FILES[fid] = {"name": name, "content": content, "extra": caps}
+        LOCKS[fid] = ""
+    print("== edit: a presentation, with the REAL LibreOffice worker")
+
+    def open_editor(fid):
+        q = "WOPISrc=" + urllib.parse.quote(wopisrc(fid), safe="")
+        st, h, html = req("POST", "/oo/edit?" + q, form, hdr, port=port)
+        m = re.search(rb'data-sid="([A-Za-z0-9_-]{43})"', html)
+        return ("/oo/s/" + m.group(1).decode() if m else None), html
+
+    def send(b, *lines):
+        st, h, body = req("POST", b + "/input", "\n".join(lines).encode(), hdr, port=port)
+        return st, (json.loads(body) if st == 200 else None)
+
+    def typed(text):
+        out = []
+        for ch in text:
+            out += ["t=k&a=0&b=%d&c=0" % ord(ch), "t=k&a=1&b=%d&c=0" % ord(ch)]
+        return out
+
+    def key(code):
+        return "t=k&a=0&b=0&c=%d" % code
+
+    def uno(cmd):
+        return "t=u&a=" + urllib.parse.quote(cmd, safe="")
+
+    def go(place, name):
+        return "t=a&a=13&b=" + urllib.parse.quote("%d:%s" % (place, name), safe="")
+
+    def click(x, y, n=1):
+        return ["t=m&a=0&b=%d&c=%d&d=%d&e=1&f=0" % (x, y, n), "t=m&a=1&b=%d&c=%d&d=%d&e=1&f=0" % (x, y, n)]
+
+    def until(b, pred, n=30):
+        j = None
+        for _ in range(n):
+            j = json.loads(req("GET", b + "/events?vs=0", port=port)[2])
+            if pred(j):
+                return j
+            time.sleep(0.15)
+        return j
+
+    def near(a, b_):
+        return a is not None and all(abs(x - y) <= 6 for x, y in zip(a, b_))
+
+    # the page of a presentation that is edited
+    b, html = open_editor("realdeck")
+    check(b is not None and b'data-kind="deck"' in html and b'id="thumbs"' in html and b'<canvas id="cv">' in html
+          and b'data-uno=".uno:InsertPage"' in html and b'data-uno=".uno:DeletePage"' in html and b"New slide" in html
+          and ('<script src="/oo/static/%s/editor.js" defer>' % VER).encode() in html and b"slides.js" not in html
+          and b'id="fbar"' not in html and b'id="f-style"' not in html and b'data-mode="read"' not in html,
+          "presentation: an editor of a presentation has the page of one - the slides beside the slide, its ribbon")
+    j = json.loads(req("POST", b + "/load", b"", port=port)[2])
+    w, hh = j.get("w", 0), j.get("h", 0)
+    check(j.get("ok") and j.get("kind") == "slides" and j.get("parts") == 4 and abs(w - 19200) <= 20 and abs(hh - 10800) <= 20,
+          "presentation: LibreOffice opens it - four slides of 16:9 %s" % j)
+    j = until(b, lambda j: len(j.get("slides", [])) == 4)
+    sl = j.get("slides", [])
+    check(j.get("part") == 0 and [x[1] for x in sl] == [0, 0, 0, 1] and all(isinstance(x[2], int) for x in sl)
+          and len({x[0] for x in sl}) == 4 and "gsel" not in j,
+          "presentation: the page is told the slides - which one is hidden - and the one it shows, and that no shape "
+          "is selected %s" % sl)
+    names = [x[0] for x in sl]
+
+    def middle(sess, part):
+        st, _, t = req("GET", sess + "/tile?part=%d&x=0&y=0&tw=%d&th=%d&cw=64&ch=36" % (part, w, hh), port=port)
+        if st != 200 or len(t) != 64 * 36 * 4:
+            return None
+        i = (27 * 64 + 32) * 4
+        return tuple(t[i:i + 3])
+    colours = [middle(b, k) for k in range(3)]
+    st = req("GET", b + "/tile?part=4&x=0&y=0&tw=%d&th=%d&cw=64&ch=36" % (w, hh), port=port)[0]
+    check(all(near(c, DECK_COLOURS[k]) for k, c in enumerate(colours)) and st == 500,
+          "presentation: the editor's slide and the others are painted as what they are, and a slide beyond the last "
+          "is refused %s %s" % (colours, st))
+
+    # typing into the title: the cursor, the frame of the shape, a change
+    chg0 = sl[0][2]
+    send(b, *click(1820, 2067))
+    j = until(b, lambda j: j.get("cur", [0])[0] == 1 and "gsel" in j)
+    g = j.get("gsel")
+    check(j.get("cur", [0])[0] == 1 and g and abs(g[0] - 1320) <= 30 and abs(g[2] - 16560) <= 60 and j.get("unsaved") is not True,
+          "presentation: a click into the title puts the cursor there, the page is told the frame of the shape - and "
+          "nothing has changed %s" % g)
+    # (lower case: "SHi" would be corrected - LibreOffice's AutoCorrect
+    # of two initial capitals)
+    send(b, *typed("xy "))
+    j = until(b, lambda j: j.get("slides", [[0, 0, chg0]])[0][2] != chg0 and j.get("unsaved") is True)
+    check(j.get("unsaved") is True and j.get("slides", [[0, 0, chg0]])[0][2] != chg0,
+          "presentation: typing changes the presentation, and the slide's count of changes moves")
+    send(b, key(ESC))
+    j = until(b, lambda j: j.get("cur", [1])[0] == 0 and "gsel" in j)
+    x0 = (j.get("gsel") or [0])[0]
+    send(b, key(RIGHT))
+    j = until(b, lambda j: (j.get("gsel") or [0])[0] > x0)
+    x1 = (j.get("gsel") or [0])[0]
+    check(j.get("cur", [1])[0] == 0 and x1 > x0,
+          "presentation: Escape leaves the text with the shape selected, and an arrow moves the shape (%d -> %d)" % (x0, x1))
+
+    # a second editor on another slide; the pictures it asks for leave the
+    # first editor's selection alone (lokworker.c, g_thumb)
+    b2, _ = open_editor("realdeck")
+    j2 = json.loads(req("POST", b2 + "/load", b"", port=port)[2])
+    send(b2, go(2, names[2]))
+    j2 = until(b2, lambda j: j.get("part") == 2)
+    pics = [middle(b2, k) for k in (0, 1, 3)]
+    send(b, key(RIGHT))
+    j = until(b, lambda j: (j.get("gsel") or [0])[0] > x1)
+    check(j2.get("part") == 2 and all(pics) and (j.get("gsel") or [0])[0] > x1 and j.get("part") == 0,
+          "presentation: a second editor goes to slide 3 and is painted the other slides - and the first editor's shape "
+          "stays selected: the next arrow moves it again")
+    chg2 = j.get("slides", [[0, 0, 0]] * 3)[2][2]
+    send(b2, *click(1820, 2067))
+    until(b2, lambda j: j.get("cur", [0])[0] == 1)
+    send(b2, *typed("B2 "))
+    j = until(b, lambda j: j.get("slides", [[0, 0, 0]] * 3)[2][2] != chg2)
+    check(j.get("slides", [[0, 0, 0]] * 3)[2][2] != chg2 and j.get("part") == 0,
+          "presentation: what the second editor types on slide 3 moves that slide's count for the first editor, who "
+          "stays on slide 1")
+    j = until(b, lambda j: True)
+    check(j.get("cur", [1])[0] == 0 and "gsel" in j, "presentation: ... and the first editor's shape is still selected")
+    jb2 = until(b2, lambda j: j.get("cur", [0])[0] == 1)
+    middle(b, 1), middle(b, 3)
+    jb2 = until(b2, lambda j: True)
+    check(jb2.get("cur", [0])[0] == 1, "presentation: the second editor's cursor is still shown after the first one's "
+                                       "pictures were painted")
+
+    # slides: new, duplicated, deleted
+    send(b, uno(".uno:InsertPage"))
+    j = until(b, lambda j: len(j.get("slides", [])) == 5)
+    check(len(j.get("slides", [])) == 5 and j.get("part") == 1,
+          "presentation: a new slide comes after the editor's, and the editor is on it %s" % j.get("part"))
+    send(b, uno(".uno:DuplicatePage"))
+    j = until(b, lambda j: len(j.get("slides", [])) == 6)
+    check(len(j.get("slides", [])) == 6 and j.get("part") == 2, "presentation: the slide is duplicated %s" % j.get("part"))
+    send(b, uno(".uno:DeletePage"))
+    j = until(b, lambda j: len(j.get("slides", [])) == 5)
+    check(len(j.get("slides", [])) == 5, "presentation: ... and the duplicate deleted")
+    ok = [send(b, line)[0] for line in (key(F2), key(ESC), uno(".uno:Grow"), uno(".uno:Shrink"), uno(".uno:SetDefault"),
+                                        "t=a&a=1&b=Liberation%20Sans", "t=a&a=4&b=65535")]
+    refused = [what for what, line in (("F1", key(768)), ("reset attributes", uno(".uno:ResetAttributes")),
+                                       ("a paragraph style", "t=a&a=5&b=Title"), ("a sheet", "t=a&a=9&b=0%3ABudget"),
+                                       ("a cell", "t=a&a=8&b=A1"), ("a slide named badly", "t=a&a=13&b=a%3Ax"),
+                                       ("a slide beyond 255", "t=a&a=13&b=256%3Ax"), ("a text selection", "t=s&a=2&b=10&c=10"),
+                                       ("the slide sorter", uno(".uno:SlideSorter")))
+               if send(b, line)[0] != 400]
+    check(ok == [200] * 7 and not refused,
+          "presentation: F2, Escape, its own commands and values are taken; a text's and a workbook's are refused %s %s"
+          % (ok, refused))
+
+    # the save: the slides in their order, what both typed, the hidden one
+    st, h, body = req("POST", b + "/save", b"", port=port)
+    saved = puts.get("realdeck", b"")
+    slides = pptx_slides(saved) if saved[:2] == b"PK" else []
+    check(st == 200 and json.loads(body).get("ok") and len(slides) == 5 and "xy" in slides[0][0]
+          and any("B2" in t for t, hid in slides) and [hid for t, hid in slides].count(True) == 1 and slides[-1][1],
+          "presentation: the save PutFiles a pptx of five slides, with what each editor typed and the hidden slide still "
+          "hidden %s" % slides)
+    req("POST", b2 + "/close", b"", port=port)
+    req("POST", b + "/close", b"", port=port)
+    check(LOCKS.get("realdeck") == "", "presentation: the lock is given back when both have left")
+
+    # going from slide to slide, and a click, change nothing; a drag counts
+    b, _ = open_editor("realdecknav")
+    json.loads(req("POST", b + "/load", b"", port=port)[2])
+    j = until(b, lambda j: len(j.get("slides", [])) == 4)
+    nm = [x[0] for x in j.get("slides", [])]
+    send(b, go(2, nm[2]))
+    j = until(b, lambda j: j.get("part") == 2)
+    send(b, go(0, "Not its name"))
+    time.sleep(0.5)
+    j2 = until(b, lambda j: True)
+    send(b, key(PGUP))
+    j3 = until(b, lambda j: j.get("part") == 1)
+    send(b, *click(300, 9000))
+    time.sleep(0.4)
+    j4 = until(b, lambda j: True)
+    check(j.get("part") == 2 and j2.get("part") == 2 and j3.get("part") == 1 and j4.get("unsaved") is not True,
+          "presentation: a slide is gone to by its place and name, not by a name that is another's; Page Up goes to "
+          "the one before; that and a click change nothing %s" % [j.get("part"), j2.get("part"), j3.get("part")])
+    send(b, "t=m&a=0&b=300&c=9000&d=1&e=1&f=0", "t=m&a=2&b=2000&c=10000&d=1&e=1&f=0", "t=m&a=1&b=2000&c=10000&d=1&e=1&f=0")
+    j = until(b, lambda j: j.get("unsaved") is True)
+    check(j.get("unsaved") is True, "presentation: a drag with the mouse counts as a change - it may have moved a shape")
+    req("POST", b + "/close", b"", port=port)
+
+    # the last slide is not deleted
+    b, _ = open_editor("realdeckone")
+    json.loads(req("POST", b + "/load", b"", port=port)[2])
+    st, _ = send(b, uno(".uno:DeletePage"))
+    time.sleep(0.8)
+    j = until(b, lambda j: "slides" in j)
+    req("POST", b + "/close", b"", port=port)
+    check(st == 200 and len(j.get("slides", [])) == 1, "presentation: its last slide is not deleted %s" % j.get("slides"))
+
+    # too many slides; not a presentation
+    b, _ = open_editor("realdeck257")
+    j = json.loads(req("POST", b + "/load", b"", port=port)[2])
+    time.sleep(0.5)
+    check(j == {"ok": False, "why": "slides"} and LOCKS.get("realdeck257") == ""
+          and "[INFO] not edited in the browser: Many slides.pptx: The presentation has 257 slides; editing in the "
+              "browser is available for presentations of up to 256 slides." in server_log(tmp),
+          "presentation: one of 257 slides is not edited - the page and the log say why, and the lock is given back %s" % j)
+    b, _ = open_editor("realdeckkind")
+    j = json.loads(req("POST", b + "/load", b"", port=port)[2])
+    check(j == {"ok": False, "why": "kind"}, "presentation: a text named .pptx is not edited as a presentation %s" % j)
+
+def deck_browser_checks():
+    """The editor of a presentation in Chromium (0.53.0): the slide fitted
+    into the window, the slides beside it with their pictures - the hidden
+    one marked -, going to a slide by its picture and the arrows of the
+    status bar, typing into a shape, a new slide and its deletion."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - skipped")
+        return
+    print("== editing a presentation in Chromium")
+    caps = {"UserCanWrite": True, "SupportsUpdate": True, "SupportsLocks": True, "SupportsGetLock": True}
+    FILES["deckpage"] = {"name": "Deck.pptx", "content": DECK4, "extra": caps}
+    LOCKS["deckpage"] = ""
+    GREY = (0x80, 0x80, 0x80)
+
+    def near(a, b):
+        return a is not None and len(a) >= 3 and all(abs(x - y) <= 8 for x, y in zip(a, b))
+
+    PIXEL = """() => { var c = document.getElementById('cv');
+        if (!c || !c.width) return null;
+        return Array.prototype.slice.call(c.getContext('2d').getImageData(c.width >> 1, (c.height * 7) >> 3, 1, 1).data); }"""
+    THUMBS = """() => Array.prototype.map.call(document.querySelectorAll('#thumbs .thumb canvas'), function (c) {
+        return Array.prototype.slice.call(c.getContext('2d').getImageData(c.width >> 1, (c.height * 7) >> 3, 1, 1).data); })"""
+    count = lambda pg: pg.evaluate("document.getElementById('s-page').textContent")
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        try:
+            global EDIT_HOST_PAGE
+            EDIT_HOST_PAGE = ("""<!DOCTYPE html><html><body><form id="f" method="post" action="http://127.0.0.1:%d/oo/edit?WOPISrc=%s">
+<input type="hidden" name="access_token" value="%s"><input type="hidden" name="access_token_ttl" value="0"></form>
+<script>document.getElementById('f').submit();</script></body></html>"""
+                              % (REAL_PORT, urllib.parse.quote(wopisrc("deckpage"), safe=""), TOKEN))
+            c = b.new_context(viewport={"width": 1280, "height": 800})
+            pg = c.new_page()
+            errs, asked = [], []
+            pg.on("pageerror", lambda e: errs.append(str(e)))
+            c.on("request", lambda r: asked.append(r.url.split("/oo/s/")[-1][44:].split("?")[0]) if "/oo/s/" in r.url
+                 else None)
+            pg.goto("http://127.0.0.1:%d/edithost.html" % MOCK_PORT)
+            pg.wait_for_url("**/oo/edit**", timeout=15000)
+
+            def wait_for(pred, secs=20):
+                t0 = time.time()
+                while not pred() and time.time() - t0 < secs:
+                    pg.wait_for_timeout(100)
+                return pred()
+            first = wait_for(lambda: near(pg.evaluate(PIXEL), DECK_COLOURS[0]) and count(pg) == "Slide 1 of 4")
+            pics = wait_for(lambda: len(pg.evaluate(THUMBS)) == 4 and
+                            all(near(t, (list(DECK_COLOURS) + [GREY])[k]) for k, t in enumerate(pg.evaluate(THUMBS))))
+            geo = pg.evaluate("""() => { var c = document.getElementById('cv'), s = document.getElementById('paper');
+                var r = c.getBoundingClientRect(), q = s.getBoundingClientRect();
+                return [Math.round(r.width), Math.round(r.height), Math.round(r.left - q.left), Math.round(q.right - r.right),
+                        Math.round(r.top - q.top), Math.round(q.bottom - r.bottom)]; }""")
+            hid = pg.evaluate("""() => { var t = document.querySelectorAll('#thumbs .thumb');
+                return [t[3].className, t[3].title, t[0].getAttribute('aria-current')]; }""")
+            check(first and pics and abs(geo[0] / geo[1] - 16 / 9) < 0.02 and geo[2] >= 15 and abs(geo[2] - geo[3]) <= 2
+                  and geo[4] >= 15 and abs(geo[4] - geo[5]) <= 2 and hid == ["thumb hid", "Slide 4 (hidden)", "true"],
+                  "the editor shows the first slide fitted into the window, in its middle, and the slides beside it - "
+                  "the hidden one marked %s %s %s %s %s %s" % (first, pics, geo, hid, pg.evaluate(PIXEL), count(pg)))
+            pg.click("#thumbs .thumb:nth-child(3)")
+            third = wait_for(lambda: near(pg.evaluate(PIXEL), DECK_COLOURS[2]) and count(pg) == "Slide 3 of 4")
+            pg.click("#b-prev")
+            second = wait_for(lambda: near(pg.evaluate(PIXEL), DECK_COLOURS[1]) and count(pg) == "Slide 2 of 4")
+            marked = pg.evaluate("document.querySelector('#thumbs .thumb.on').title")
+            check(third and second and marked == "Slide 2",
+                  "a small picture and the arrow of the status bar go to a slide %s" % [third, second, marked])
+            # a click into the title, typing: the presentation has changes
+            r = pg.evaluate("() => { var r = document.getElementById('cv').getBoundingClientRect(); return [r.left, r.top, r.width]; }")
+            k = r[2] / 19200.0
+            pg.mouse.click(r[0] + 1820 * k, r[1] + 2067 * k)
+            pg.wait_for_timeout(400)
+            pg.keyboard.type("zq")
+            typed = wait_for(lambda: pg.evaluate("document.getElementById('status').textContent") == "Unsaved changes")
+            if SHOTS:
+                os.makedirs(SHOTS, exist_ok=True)
+                pg.wait_for_timeout(1500)
+                pg.screenshot(path=os.path.join(SHOTS, "deck-typing.png"))
+                pg.keyboard.press("Escape")
+                pg.wait_for_timeout(1500)
+                pg.screenshot(path=os.path.join(SHOTS, "deck-shape.png"))
+            st, _, sel = req("GET", "/oo/s/%s/seltext" % pg.evaluate("document.body.dataset.sid"), port=REAL_PORT)
+            pg.click("[data-uno='.uno:InsertPage']")
+            added = wait_for(lambda: len(pg.evaluate(THUMBS)) == 5 and count(pg) == "Slide 3 of 5")
+            pg.click("#b-delslide")
+            gone = wait_for(lambda: len(pg.evaluate(THUMBS)) == 4)
+            check(typed and added and gone,
+                  "typing into a shape changes the presentation; New slide adds one after the slide and goes to it, "
+                  "Delete slide deletes it %s" % [typed, added, gone])
+            check(not errs and "pages" not in asked and "client" not in asked and "tile" in asked and "input" in asked,
+                  "no error on the page, and it asks for nothing a presentation has not %s" % (errs[:2] + sorted(set(asked))))
+            leave_page(pg, REAL_PORT)
+            c.close()
+        except Exception as e:
+            check(False, "the editor of a presentation in Chromium: %s" % str(e)[:300])
+        b.close()
+
 def book_read_checks(tmp):
     """The reading view of a workbook (0.30.650): a workbook that is viewed
     is shown as its editor shows it - the grid, the headers, the formula
@@ -4769,18 +5441,7 @@ def book_read_checks(tmp):
     hdr_form = {"Content-Type": "application/x-www-form-urlencoded"}
 
     def workers():
-        n = 0
-        for pid in os.listdir("/proc"):
-            if not pid.isdigit():
-                continue
-            try:
-                with open("/proc/%s/cmdline" % pid, "rb") as f:
-                    cl = f.read()
-            except OSError:
-                continue
-            if data in cl and b"\0edit\0" in cl:
-                n += 1
-        return n
+        return len(serving_workers(data))
 
     def workers_become(n, secs=15):
         t0 = time.time()
@@ -5096,19 +5757,23 @@ def blank_checks(tmp):
             return b, None
 
     def lodirs(data):
-        # the LibreOffice directory each edit worker of a server was given:
+        # the LibreOffice directory each worker of a document was given:
         # "lokworker <lodir> <profile> edit <input>", the profile in its data
+        # - or "... warm -" (serving_workers), its document the in.<ext> of
+        # its job directory, where the service put it (app.c, doc_start)
         out = []
-        for pid in os.listdir("/proc"):
-            if not pid.isdigit():
-                continue
+        for pid in serving_workers(data):
             try:
-                with open("/proc/%s/cmdline" % pid, "rb") as f:
+                with open("/proc/%d/cmdline" % pid, "rb") as f:
                     a = f.read().split(b"\0")
             except OSError:
                 continue
-            if len(a) >= 5 and a[3] == b"edit" and data in a[2]:
-                out.append((a[4].rsplit(b".", 1)[-1].decode(), a[1].decode()))
+            doc = a[4]
+            if a[3] == b"warm":
+                job = os.path.dirname(a[2])
+                ins = [n for n in os.listdir(job) if n.startswith(b"in.")] if os.path.isdir(job) else []
+                doc = ins[0] if ins else b""
+            out.append((doc.rsplit(b".", 1)[-1].decode(), a[1].decode()))
         return sorted(out)
 
     p, lf, path, _ = start("workbooks-black", WOPI_WORKER=os.path.join(BUILD, "lokworker-blank"), WOPI_READING="2")
@@ -5591,8 +6256,8 @@ def soak_checks(tmp):
         j = json.loads(req("POST", b + "/load", b"", port=port)[2]) if b else {}
         if not check(bool(j.get("ok")), "the document is open in the editor"):
             return
-        workers = [int(d) for d in os.listdir("/proc") if d.isdigit()
-                   and (proc_stat(int(d)) or ("", 0, 0))[:2] == ("lokworker", p.pid)]
+        workers = [w for w in serving_workers(env["WOPI_DATA_DIR"].encode())
+                   if (proc_stat(w) or ("", 0, 0))[:2] == ("lokworker", p.pid)]
         if not check(len(workers) == 1, "one worker process serves it (%s)" % workers):
             return
         w = workers[0]
@@ -5808,8 +6473,9 @@ def edit_checks():
     # library. (It was listed for 23 extensions when 6 could be saved.)
     zone = ET.fromstring(body).find("net-zone")
     offered = sorted(a.get("ext") for a in zone.findall("app/action") if a.get("name") == "edit")
-    check(offered == ["docm", "docx", "ods", "odt", "xlsx"],
-          "discovery offers edit for the text formats and the workbooks that can be saved, nothing else %s" % offered)
+    check(offered == ["docm", "docx", "odp", "ods", "odt", "pptx", "xlsx"],
+          "discovery offers edit for the text formats, the workbooks and (0.53.0) the presentations that can be saved, "
+          "nothing else %s" % offered)
     # A host that asks for more - from a discovery it read when the list
     # was longer - gets the document to read: the viewer, no editor, and
     # no lock on the host.
@@ -6045,7 +6711,10 @@ def host_edit_checks(tmp):
     st_x, link_x, _ = bar("hostedit-xlsx")
     check(st_x == 200 and link_x == "http://127.0.0.1:%d/library/edit?doc=hostedit-xlsx&amp;x=1" % MOCK_PORT,
           "a workbook can be edited: its view offers the edit page %r" % link_x)
-    none = [fid for fid in ("hostedit-ro", "hostedit-noweb", "hostedit-nolocks", "hostedit-pptx",
+    st_p, link_p, _ = bar("hostedit-pptx")
+    check(st_p == 200 and link_p == "http://127.0.0.1:%d/library/edit?doc=hostedit-pptx&amp;x=1" % MOCK_PORT,
+          "a presentation can be edited (0.53.0): its view offers the edit page %r" % link_p)
+    none = [fid for fid in ("hostedit-ro", "hostedit-noweb", "hostedit-nolocks", "hostedit-pptm",
                             "hostedit-js", "hostedit-far", "hostedit-none") if bar(fid)[1] is not None or bar(fid)[0] != 200]
     check(not none, "no edit offer without write rights, with WebEditingDisabled, without locks, for a format "
                     "that is not edited, or to an address that is no page of an allowed host %s" % none)
@@ -6059,7 +6728,7 @@ def host_edit_checks(tmp):
         return m.group(1).decode() if m else None
     cases = (("hostedit-ro", EDIT_PORT, "the document library does not let you change this file",
               "(UserCanWrite=0 ReadOnly=0 WebEditingDisabled=0 SupportsLocks=1 SupportsUpdate=1)"),
-             ("hostedit-pptx", EDIT_PORT, "this server does not edit this file type",
+             ("hostedit-pptm", EDIT_PORT, "this server does not edit this file type",
               "(UserCanWrite=1 ReadOnly=0 WebEditingDisabled=0 SupportsLocks=1 SupportsUpdate=1)"),
              ("hostedit-nolocks", EDIT_PORT, "the document library does not offer locks for it",
               "(UserCanWrite=1 ReadOnly=0 WebEditingDisabled=0 SupportsLocks=0 SupportsUpdate=1)"),
@@ -6749,6 +7418,14 @@ def browser_checks():
             rp.on("response", lambda r: got_tiles.append((r.status, int(r.headers.get("content-length", "0"))))
                   if "/tile?" in r.url else None)
             rv = lambda js: rp.evaluate(js)
+            # the document is open when the status bar names its page, as
+            # the check above waits for the ribbon: a fixed wait alone was
+            # too short once in about forty runs on a busy machine - the
+            # keys came before the document, and no tile was asked for
+            t0 = time.time()
+            while not rv("document.getElementById('s-page').textContent").startswith("Page 1 of") \
+                    and time.time() - t0 < 15:
+                rp.wait_for_timeout(100)
             rp.wait_for_timeout(1500)
             del got_tiles[:]
             rp.keyboard.type("Seen on Windows. ")

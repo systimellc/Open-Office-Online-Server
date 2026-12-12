@@ -126,7 +126,7 @@ extern const struct dsc$descriptor rv_external_url, rv_internal_url, rv_allowed_
     rv_allow_loopback, rv_lo_dir, rv_data_dir, rv_cert_thumbprint, rv_cert_host, rv_cert_host_int,
     rv_proof_current, rv_start_urls, rv_editing, rv_edit_timeout, rv_fonts_dir, rv_font_aliases,
     rv_cluster_dir, rv_broadcast, rv_cert_self, rv_edit_mem, rv_reading, rv_lo_book_dir,
-    rv_log_keep_days, rv_log_dir, rv_onenote, rv_onenote_edit;
+    rv_log_keep_days, rv_log_dir, rv_onenote, rv_onenote_edit, rv_warm, rv_warm_pct;
 
 /* removes the '\' or '/' at the end of a directory, all of them (class D,
  * in place): paths are put together with a separator of their own

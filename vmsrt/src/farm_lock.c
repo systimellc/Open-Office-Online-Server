@@ -3301,8 +3301,8 @@ int vrt$$farm_resource_count(vrt$$farm *f)
 *       mode       unsigned int  -               IN
 *
 * Side effects: Through vrt$$farm_default, vrt$$zalloc: changes g_default_once,
-*               g_dm, g_named, g_reg, g_strzone_once, g_zones and t_zstatus;
-*               may end the process.
+*               g_dm, g_fatal_entered, g_named, g_reg, g_strzone_once, g_zones
+*               and t_zstatus; may end the process.
 *
 * Change history:
 *
@@ -3349,8 +3349,8 @@ dlm_lshandle_t vrt$$farm_create_lockspace(const char *name, unsigned int mode)
 *       name       char *    const           IN
 *
 * Side effects: Through vrt$$farm_create_lockspace: changes g_default_once,
-*               g_dm, g_named, g_reg, g_strzone_once, g_zones and t_zstatus;
-*               may end the process.
+*               g_dm, g_fatal_entered, g_named, g_reg, g_strzone_once, g_zones
+*               and t_zstatus; may end the process.
 *
 * Change history:
 *

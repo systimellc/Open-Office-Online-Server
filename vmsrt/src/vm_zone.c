@@ -1234,8 +1234,9 @@ static vrt$$once_t g_default_once = VRT$ONCE_INIT;
 *       None
 *
 * Side effects: Changes g_default_zone.
-*               Through lib$create_vm_zone: changes g_default_once, g_reg,
-*               g_strzone_once and g_zones; may end the process.
+*               Through lib$create_vm_zone: changes g_default_once,
+*               g_fatal_entered, g_reg, g_strzone_once and g_zones; may end the
+*               process.
 *
 * Change history:
 *
@@ -1306,16 +1307,17 @@ static zone *zone_get(const unsigned int *zone_id, unsigned int *status)
 *
 *       Parameter  Datatype          const/volatile  Input/Output/Both
 *       d          dsc$descriptor *  const           IN
-*       out        char *            -               OUT
+*       out        char *            -               IN/OUT
 *       n          size_t            -               IN
 *
-* Side effects: Through str$analyze_sdesc: changes g_default_once, g_reg and
-*               g_strzone_once; may end the process.
+* Side effects: Through str$analyze_sdesc: changes g_default_once,
+*               g_fatal_entered, g_reg and g_strzone_once; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       A descriptor STR$ does not read ends the process (was: no text)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1324,10 +1326,11 @@ static void desc_text(const struct dsc$descriptor *d, char *out, size_t n)
 {
     unsigned short len = 0;
     char *p = NULL;
-    out[0] = '\0';
-    if (!d || !VRT$OK(str$analyze_sdesc(d, &len, &p)) || !p) return;
+    /* no descriptor: no text. One that is no string STR$ reads ends the
+     * process in STR$ANALYZE_SDESC (vrt$routines.h, "program errors"). */
+    if (d) (void) str$analyze_sdesc(d, &len, &p);
     if (len >= n) len = (unsigned short) (n - 1);
-    vrt$$move(out, p, len);
+    if (len) vrt$$move(out, p, len);
     out[len] = '\0';
 }
 
@@ -1362,8 +1365,8 @@ static void desc_text(const struct dsc$descriptor *d, char *out, size_t n)
 *       free_page            lib$vm_page_rtn   -               IN
 *
 * Side effects: Changes g_reg and g_zones.
-*               Through desc_text: changes g_default_once and g_strzone_once;
-*               may end the process.
+*               Through desc_text: changes g_default_once, g_fatal_entered and
+*               g_strzone_once; may end the process.
 *
 * Change history:
 *
@@ -2905,7 +2908,8 @@ static vrt$$mutex g_named = VRT$MUTEX_INITIALIZER;
 *
 * Side effects: Changes g_named and g_reg.
 *               Through lib$create_vm_zone: changes g_default_once,
-*               g_strzone_once and g_zones; may end the process.
+*               g_fatal_entered, g_strzone_once and g_zones; may end the
+*               process.
 *
 * Change history:
 *

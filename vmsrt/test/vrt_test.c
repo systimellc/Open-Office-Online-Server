@@ -34,6 +34,7 @@
 #include <grp.h>
 #include <sys/wait.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <pthread.h>
 
 #include "descrip.h"
@@ -328,6 +329,17 @@ static unsigned int sum_cb(char *e, const int *sub, void *arg)
     return SS$_NORMAL;
 }
 
+/* a callback that gives up: it counts its calls in arg[0] and fails at the
+ * call number arg[1] */
+static unsigned int stop_cb(char *e, const int *sub, void *arg)
+{
+    int *count = (int *) arg;
+    (void) e;
+    (void) sub;
+    count[0]++;
+    return count[0] == count[1] ? SS$_BADPARAM : SS$_NORMAL;
+}
+
 static void test_arrays(void)
 {
     int data[3][5], i, j, *e;
@@ -355,6 +367,27 @@ static void test_arrays(void)
     CHECK(vrt$array_elem(&a, sub, &addr) == SS$_BADPARAM, "subscript out of bounds");
     vrt$array_iterate(&a, sum_cb, &sum);
     CHECK(sum == 3 * (10 + 11 + 12 + 13 + 14) + 5 * 30, "iterate over all elements");
+    {
+        /* the callback's failure ends the walk and is its result: no element
+         * behind that one is visited, and the status is not turned into
+         * success */
+        int calls[2] = { 0, 7 }, all[2] = { 0, 0 };
+        CHECK(vrt$array_iterate(&a, stop_cb, calls) == SS$_BADPARAM && calls[0] == 7,
+              "iterate: the callback's failure ends the walk and is the result");
+        CHECK(vrt$array_iterate(&a, stop_cb, all) == SS$_NORMAL && all[0] == 15,
+              "iterate: SS$_NORMAL after the last element, each visited once");
+    }
+    {
+        /* packed decimal: the length is in digits, and an element of 5
+         * digits takes 3 bytes - two digits a byte, and the sign */
+        DSC$DESCRIPTOR_A_TYPE(1) pk;
+        char packed[4 * 3];
+        int plb[1] = { 1 }, pub[1] = { 4 }, second[1] = { 2 };
+        char *at = NULL;
+        CHECK(vrt$array_init(&pk, DSC$K_CLASS_A, DSC$K_DTYPE_P, 5, packed, 1, plb, pub, 0) == SS$_NORMAL &&
+              pk.dsc$l_arsize == 12 && vrt$array_elem(&pk, second, &at) == SS$_NORMAL && at == packed + 3,
+              "packed decimal: an element of 5 digits is 3 bytes");
+    }
 
     /* column 3 of the row-major array: non-contiguous */
     {
@@ -431,6 +464,8 @@ static void test_arrays(void)
 }
 
 /* ================================================================== */
+static int overrun_ends(int how);       /* below, with the other children */
+
 static void test_str(void)
 {
     char sbuf[8];
@@ -543,16 +578,11 @@ static void test_str(void)
     vrt$zone_stats(&z, NULL, &after, NULL);
     CHECK(z && after < before && d.dsc$a_pointer == NULL, "FREE1_DX releases zone memory");
     CHECK(vrt$zone_check_nx(&z) == SS$_NORMAL, "STR$STRING_ZONE is NX");
-    {
-        $DESCRIPTOR_D(dd);
-        str$copy_dx(&dd, &hello);
-        /* overrun of the D string by one byte; XOR so that the byte always
-         * changes (a fixed value matches the keyed trailer 1 run in 256) */
-        dd.dsc$a_pointer[5] = (char) (dd.dsc$a_pointer[5] ^ 0x5A);
-        CHECK(str$append(&dd, &world) == LIB$_BADTAGVAL,
-              "STR$ checks header/trailer of dynamic strings");
-        CHECK(str$free1_dx(&dd) == LIB$_BADTAGVAL, "STR$FREE1_DX refuses damaged string");
-    }
+    /* An overrun of a dynamic string by one byte is found by its trailer -
+     * and is a program error: the process ends there, with the report of
+     * LIB$_BADTAGVAL (vrt$routines.h, "program errors"). In a child each. */
+    CHECK(overrun_ends(0), "STR$ checks header/trailer of dynamic strings: an overrun ends the process (BADTAGVAL)");
+    CHECK(overrun_ends(1), "STR$FREE1_DX does not free a damaged string: the process ends (BADTAGVAL)");
 }
 
 /* ================================================================== */
@@ -1100,6 +1130,114 @@ static void test_acb(void)
     vrt$$acb_release(g_racb, 0);
 }
 
+/*
+ * A descriptor that is no string STR$ reads is a program error, and ends
+ * the process with a report (vrt$routines.h, "program errors"; the OpenVMS
+ * manual signals STR$_ILLSTRCLA). It matters most for the STR$ routines
+ * that return a value - none of them has a condition value it returns -
+ * which must not come back with an answer: 0 from a comparison would say
+ * "equal". Each call therefore runs in a child, which has to end by abort.
+ * (The core test, test_program_errors, checks the report of every kind.)
+ *
+ * which: 0 STR$COMPARE, 1 STR$CASE_BLIND_COMPARE, 2 STR$COMPARE_EQL,
+ * 3 STR$POSITION, 4 STR$FIND_FIRST_IN_SET, 5 STR$FIND_FIRST_NOT_IN_SET;
+ * the string that cannot be read is the first argument (second == 0) or
+ * the second.
+ */
+static int signalled(int which, const struct dsc$descriptor *unreadable, int second)
+{
+    static const $DESCRIPTOR(good, "abc");
+    const struct dsc$descriptor *a = second ? &good : unreadable, *b = second ? unreadable : &good;
+    pid_t pid;
+    int status = 0;
+    fflush(stdout);
+    pid = fork();
+    if (pid == 0) {
+        struct rlimit none;                 /* no core file for an end that is the test's own */
+        none.rlim_cur = 0;
+        none.rlim_max = 0;
+        setrlimit(RLIMIT_CORE, &none);
+        /* the report goes to stderr; it is expected here */
+        if (!freopen("/dev/null", "w", stderr)) _exit(4);
+        switch (which) {
+        case 0: (void) str$compare(a, b); break;
+        case 1: (void) str$case_blind_compare(a, b); break;
+        case 2: (void) str$compare_eql(a, b); break;
+        case 3: (void) str$position(a, b, NULL); break;
+        case 4: (void) str$find_first_in_set(a, b); break;
+        default: (void) str$find_first_not_in_set(a, b); break;
+        }
+        _exit(0);                               /* it answered: the test fails */
+    }
+    if (pid < 0 || waitpid(pid, &status, 0) != pid) return 0;
+    return WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
+}
+
+static void test_str_signals(void)
+{
+    static const char *const name[] = { "COMPARE", "CASE_BLIND_COMPARE", "COMPARE_EQL", "POSITION",
+                                        "FIND_FIRST_IN_SET", "FIND_FIRST_NOT_IN_SET" };
+    struct dsc$descriptor bad = { 3, DSC$K_DTYPE_T, 99, "abc" };            /* no such class */
+    struct dsc$descriptor fake = { 3, DSC$K_DTYPE_T, DSC$K_CLASS_D, "abc" }; /* class D, not STR$'s block */
+    char text[160];
+    int which;
+    printf("== STR$: a descriptor that is no string ends the process\n");
+    for (which = 0; which < 6; which++) {
+        snprintf(text, sizeof text, "%s: a class STR$ does not know ends the process, as first and as second string",
+                 name[which]);
+        CHECK(signalled(which, &bad, 0) && signalled(which, &bad, 1), text);
+        snprintf(text, sizeof text, "%s: a dynamic string whose block is not STR$'s ends the process", name[which]);
+        CHECK(signalled(which, &fake, 0) && signalled(which, &fake, 1), text);
+    }
+    CHECK(signalled(0, NULL, 0), "COMPARE: no descriptor at all ends the process");
+}
+
+/* A dynamic string overrun by one byte, then STR$APPEND (how 0) or
+ * STR$FREE1_DX (how 1), in a child: 1 if the child ended by abort and its
+ * report names the damage and the routine. XOR so that the byte always
+ * changes (a fixed value matches the keyed trailer 1 run in 256). */
+static int overrun_ends(int how)
+{
+    static const char *const k_want[2] = {
+        "%LIB-F-BADTAGVAL, bad tag value - STR$APPEND: a dynamic string whose block is damaged",
+        "%LIB-F-BADTAGVAL, bad tag value - STR$FREE1_DX: a dynamic string whose block is damaged",
+    };
+    int fds[2], status = 0;
+    char report[4096];
+    size_t n = 0;
+    ssize_t got = 1;
+    pid_t pid;
+    fflush(stdout);
+    if (pipe(fds) != 0) return 0;
+    pid = fork();
+    if (pid == 0) {
+        $DESCRIPTOR_D(dd);
+        $DESCRIPTOR(hello, "Hello");
+        $DESCRIPTOR(world, ", World");
+        struct rlimit none;                 /* no core file for an end that is the test's own */
+        none.rlim_cur = 0;
+        none.rlim_max = 0;
+        setrlimit(RLIMIT_CORE, &none);
+        close(fds[0]);
+        dup2(fds[1], 2);
+        close(fds[1]);
+        str$copy_dx(&dd, &hello);
+        dd.dsc$a_pointer[5] = (char) (dd.dsc$a_pointer[5] ^ 0x5A);
+        if (how == 0) str$append(&dd, &world);
+        else str$free1_dx(&dd);
+        _exit(0);                                          /* it went on: the test fails */
+    }
+    close(fds[1]);
+    while (got > 0 && n + 1 < sizeof report) {
+        got = read(fds[0], report + n, sizeof report - 1 - n);
+        if (got > 0) n += (size_t) got;
+    }
+    report[n] = 0;
+    close(fds[0]);
+    if (pid < 0 || waitpid(pid, &status, 0) != pid) return 0;
+    return WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT && strstr(report, k_want[how]) != NULL;
+}
+
 /* VRT_ASTLM is read by a fresh process: run ourselves with it */
 static void test_astlm_env(const char *self)
 {
@@ -1209,6 +1347,7 @@ int main(int argc, char **argv)
     test_zone_links();
     test_arrays();
     test_str();
+    test_str_signals();
     test_ast();
     test_acb();
     test_ast_modes();

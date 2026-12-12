@@ -208,6 +208,7 @@ int     plat_fonts_copy(const struct dsc$descriptor *from, const struct dsc$desc
                                        for a refused lock, the current lock,
                                        SharePoint's correlation id)         */
 typedef struct http_get {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     const url_t *url;           /* already checked against the host policy */
     const struct dsc$descriptor *full;  /* the URL exactly as sent (proof) */
     int          nh;
@@ -240,6 +241,7 @@ typedef struct http_get {
     uint64_t     body_len;
     struct dsc$descriptor err;  /* class D, reason when the call failed    */
 } http_get;
+#define http_get_BID BLK$K_HTTP_GET
 /*
 * Function: http_get_init
 *
@@ -262,6 +264,7 @@ typedef struct http_get {
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       The control block head after the zeroing (dsc.h, "control blocks")
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -269,6 +272,7 @@ typedef struct http_get {
 static inline void http_get_init(http_get *g)
 {
     mem_fill(g, 0, sizeof *g);
+    blk_init(&g->blk, http_get_BID, sizeof *g);
     dsc_init(&g->err);
 }
 /* 1 if a response arrived (any status); 0 on transport/policy failure */
@@ -319,7 +323,10 @@ typedef struct edit_worker edit_worker;
  * prepared profile directory, with the LibreOffice in lodir (its program
  * directory: c->lo_program_dir, or for a workbook c->lo_book_dir where that
  * is set); NULL on failure (err set). The caller holds the only pipe to
- * it. */
+ * it. in NULL starts a warm worker: LibreOffice is started now and the
+ * document is named later, with the first frame (wframe.h, WF_OPEN); it
+ * must then be a file of the job directory, the profile's parent, which
+ * the sandbox opens to the worker - also for what is put there later. */
 edit_worker *plat_edit_start(const config *c, const struct dsc$descriptor *lodir, const struct dsc$descriptor *profile,
                              const struct dsc$descriptor *in, struct dsc$descriptor *err);
 /* send one frame (a type byte and its payload - a 64-bit descriptor, as a
@@ -341,17 +348,5 @@ int plat_edit_alive(edit_worker *w);
  * to the pipe of a hung worker could block. Waiting for the exit matters on
  * Windows, where a dying process may still hold files in the job directory. */
 void plat_edit_stop(edit_worker *w);
-
-/* ---- cluster edit lock (server farm) ---------------------------------- */
-/*
- * Acquire the cluster-wide lock for a document (its WOPISrc), so only one
- * server in a farm owns its edit worker. Returns a non-NULL handle when
- * granted, NULL when another server holds it (err set) or on error. With no
- * ClusterLockDir configured this is single node and always granted. See
- * cluster.h; a Failover Cluster or $ENQ backend can replace the file lock.
- */
-typedef struct clock_hold clock_hold;
-clock_hold *plat_clock_acquire(const config *c, const struct dsc$descriptor *name, struct dsc$descriptor *err);
-void plat_clock_release(clock_hold *h);
 
 #endif

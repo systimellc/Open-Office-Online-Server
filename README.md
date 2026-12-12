@@ -11,11 +11,31 @@ written from Microsoft's Open Specifications; see
 It covers the service, the installer, document **viewing**, in-browser
 **editing** with concurrent **co-authoring** - since 0.30 with a ribbon, on
 a desk, a tablet or a phone ([Editing in the browser](#editing-in-the-browser)) -,
-a server-**farm** edit lock,
+a server **farm** that shares nothing ([The farm](#the-farm)),
 PowerPoint **broadcast** for Skype for Business, and the font extension. The
 Linux-testable paths are verified here; the Windows-only and live-LibreOffice
 behaviour is compile- and mock-verified and still has to be run on Windows
 (see [Status](#status)).
+
+**Every font your documents use - which Office Online Server does not
+offer.** Documents are drawn on the server, by LibreOffice, with the fonts
+the server has: those of Windows and of LibreOffice, the fonts a document
+embeds, and every font file an administrator copies into the server's font
+directory (`.ttf`, `.otf`, `.ttc`; [Fonts](#fonts)) - a corporate
+typeface, a licensed face such as Frutiger or Bembo, the Swiss school
+scripts. The reading view, the editor and the PDF show the text in those
+fonts, and the editor's font list offers them by name among Windows' own -
+on the first server the Swiss school script CH1 Schulschrift and its cuts,
+which no Windows has. Nothing is installed on the users' computers,
+nothing is restarted, and the next document has a new font. Office Online
+Server works with the fonts of Windows; for fonts of one's own Microsoft
+describes only a workaround - `.otf` files alone (`.ttf` files do not
+work), installed by an administrator on every server of the farm and on
+every user's computer, and missing from the font list, where a user has to
+type a font's exact name ([Microsoft Q&A,
+2021](https://learn.microsoft.com/en-ie/answers/questions/241968/how-to-add-more-fonts-to-office-online%28office-web)).
+A Word document in the fonts of a company or a school is shown here in
+those fonts; Office Online Server, as a rule, shows it in others.
 
 **Who does what.** This server is a showcase of how a designer can have
 secure code written by an AI. Bruli designs: the architecture, the rules
@@ -53,11 +73,12 @@ installer\wrapper\wopisetup.vcxproj, .rc, .manifest  its project and resources: 
 installer\systime.ico, banner.bmp, dialog.bmp, license.rtf  the product icon, the pictures and the licence of the MSI's pages
 installer\powershell\WopiFarm\    the PowerShell module of the farm (New-/Join-WopiFarm, Remove-WopiFarmMachine, Get-WopiFarm)
 vmsrt\                         vmsrt 0.4.0 (the Windows port), with OTS$MOVE3/MOVE5 and STR$ANALYZE_SDESC_64 added,
+                               STR$ held against the OpenVMS manual (vmsrt\README.md),
                                and the farm: an OpenVMS Cluster with its lock manager (vmsrt\src\vrt_farm.h)
 src\common\                    portable server core (also built and tested on Linux)
 src\win\                       Windows layer: service, HTTP.sys, WinHTTP, CNG, sandbox, setup
 src\worker\                    lokworker: one LibreOfficeKit conversion per process, or one document that is edited
-web\                           the page of the editor: editor.html, sheet.html, reader.html, editor.css, editor.js
+web\                           the page of the editor: editor.html, sheet.html, deck.html, reader.html, editor.css, editor.js
 lang\                          the texts of the pages: en-US.lang, the source, and one catalog per language
 tools\check-syms.ps1           post-build check (see "Strings and memory")
 tools\Set-BuildVersion.ps1     gives a build version numbers of its own (see "Version numbers")
@@ -212,7 +233,10 @@ the C runtime for formatting, wide-character text and its few allocations,
 and fixed buffers, with every formatted text checked for having fitted
 (`fmt_w`). Clearing memory is the exception: it zeroes its Win32
 structures with `LIB$MOVC5_64` like the service (`zero_out`; vmsrt's
-`movc.c` is compiled into it), not with `memset`.
+`movc.c` is compiled into it, with `fatal.c` - the report of a program
+error that `LIB$MOVC5_64` makes for a descriptor it does not take -, and
+`test/check_projects.py` checks on the Windows objects that the two need
+nothing else of the tree), not with `memset`.
 
 Every copy goes through `LIB$MOVC5` (directly, or inside STR$) or, for
 data longer than a descriptor, through `LIB$MOVC5_64` (via `mem_move` and
@@ -493,19 +517,214 @@ own) and the test server set it up at their start.
 The fault report's own functions are not checked - a check
 there would report a fault while one is being reported - and vmsrt is not
 either: it is a library shared with other programs, which checks every
-descriptor STR$ is given in its own way and answers with a status
-(`STR$_ILLSTRCLA`, `LIB$_BADBLOADR`, `LIB$_BADBLOSIZ`).
+descriptor its STR$, LIB$MOVC5_64 and array routines are given in its own
+way - and treats a bad one the same: as a program error, which ends the
+process with a report (vmsrt's README, "Program errors"). dsc_fault_init
+gives vmsrt this program's report (`VRT$SET_FATAL_HANDLER`, `vrt_fatal` in
+`dsc.c`), so vmsrt's first line ("%STR-F-ILLSTRCLA, illegal string class -
+STR$COPY_DX: ...") comes into the service's log and the worker's note,
+followed by the descriptor's fields and the stack dump, and the process
+stops as on any other fault. `dsc_ok` asks vmsrt with `VRT$STR_CHECK`,
+which answers with a status and ends nothing.
 
 **16. Safe before fast.** Where a check costs time, the check stays.
+
+**17. The normal course of a function has no jumps.** What a function
+does when all goes well reads from top to bottom as branches and loops,
+and it ends at its end: its result is in a variable, and the one `return`
+that gives it back is its last statement. A loop ends by its condition - a
+search has its "found" in it, a walk its status -, so there is no `break`
+out of a loop and no `continue`: what does not apply to a turn of the loop
+is the other branch of an `if`. A second try is a second call
+(`doc_attach`) or a loop that says how often.
+
+What leaves early is only the path that is not part of that course - a
+failure (a parameter that cannot be used, no memory, an error of the
+system, input that cannot be converted), a refusal, or the order to stop
+(`plat_stopping`): by a `return` with the failure, or by a `goto` that
+leads forward, to the place where the function gives back what it holds.
+A jump does not skip code that does not apply, does not end the function
+with its good result, and does not go back. An answer is not a failure:
+"not found", "no" and "nothing to do" are results, and they reach the end
+like any other.
+
+(Checked by `test/check_jumps.py`, as far as a program can. In every
+source: no `goto` leads to a label above it, and no label is left without
+one. In the sources that have been brought to the whole rule - its list
+`STRICT` - there is no `continue`, no `break` out of a loop, and the
+number of early `return`s is the number a reviewer has looked at, each of
+them a failure; a new one changes the number, and is looked at. Whether a
+jump leaves for a failure is the reviewer's to check.)
+
+How far the code is: the `goto`s are done in every source. The whole rule
+holds in vmsrt's `movc.c`, `descrip.c` and `str.c` so far; the other
+sources still have early returns, `break`s and `continue`s on their normal
+paths (`python3 -I test/check_jumps.py --list <source>` names them), and
+are brought to the rule a module at a time.
+
+**18. A call into the operating system is on the list.** Every function
+outside this source tree that the Windows programs call stands in
+`test/os_calls.txt`, in the section that says what it is for, with the
+objects that call it. What a program can do itself it does not ask the
+system for, and what the system hands back is checked where it is
+received (rule 13). A new call needs a new line in that list, where a
+review sees it; a line that nothing calls any more has to go. (Checked by
+`test/check_oscalls.py`, which `test/wincheck.sh` runs; [Calls into the
+operating system](#calls-into-the-operating-system) has the reasons and
+what is still to do.)
+
+**19. A structure that holds descriptors is a control block.** A
+descriptor is valid from the line that declares it (`$DESCRIPTOR_D`); a
+structure that holds descriptors - or holds structures that do - is not:
+C gives a local variable no value, and until the structure's `_init`
+routine has run its descriptors are what the stack held. So such a
+structure is a control block, as RMS's FAB and RAB are on OpenVMS
+(`dsc.h`, "control blocks"):
+
+- its first member is a `blk_head`: the block id (`FAB$B_BID`; one per
+  type, `BLK$K_...` in `dsc.h`) and the block length (`FAB$B_BLN`, the
+  size of the structure), with a half that must be zero;
+- whatever makes the block - its `_init` routine (`url_init`, `buf_init`,
+  `rq_begin`, `onestore_open`, ...), or the code that fills a slot of a
+  table - sets the head first (`blk_init`), after zeroing the block if it
+  does;
+- every function it is passed to checks the head at its head, with the
+  descriptors: `BLK_IN(u, url_t)`, `BLK_IN_OPT` where NULL is allowed.
+  `tools/fnheader.py` writes the checks, as it writes `DSC_IN` - for
+  every parameter that points to a control block, except in a function
+  that makes the block it is given, and except arrays of blocks (each
+  element is made and checked where it is used) - and notes each check it
+  adds in the function's change history;
+- a local variable of such a type goes through what makes it before any
+  other statement uses it (`test/check_dsc.py`, its fifth rule: the first
+  use is `blk_init`, a call of a function that makes the block, or a
+  copy of a whole block into it);
+- a block that is given back has its head zeroed (`free_session`), so
+  that a pointer somebody kept finds no block at the next check.
+
+A head that is wrong is a program error, as an invalid descriptor is: the
+block was never made, was overwritten, or is a block of another type. The
+process stops with the same kind of report (rule 15):
+
+```
+%DSC-F-BADBLK, invalid control block at ../src/one/onemodel.c:807: o
+-DSC-I-FIELDS, block id 0, mbz 0, block length 0 - expected block id 32, mbz 0, block length 352
+-DSC-I-FRAME, #0 one_pkg_edit_test+0x000000000011bf3e
+...
+```
+
+(That one came from the tests while the heads went in: a redeclared
+object whose slot was zeroed again without its head.) OpenVMS answers
+such a block with `RMS$_FAB` to a program that can still decide; here
+the error is in this program's own code, and there is nobody to decide.
+37 types are control blocks: `rq`, `session`, `config`, `url_t`, `buf`,
+`cfi`, `wopi_trace`, `http_get`, the frame reader `wfrd`, the documents,
+shows, warm workers and notebooks of `app.c`, the OneNote library's
+stores, nodes, documents and packages, and the setup's options. Why the
+length too: an id alone is two bytes that garbage matches once in 65536;
+with the length and the zero half, eight bytes have to agree. The test
+builds fill uninitialised locals with a pattern
+(`-ftrivial-auto-var-init=pattern`), which never matches; the Windows
+release build does not, because clang then calls `memset` for larger
+locals, and rule 11 forbids that - there the head and `check_dsc.py` do
+the work.
 
 **Outside the rules, on purpose:** the setup wizard
 (`installer/wrapper/wopisetup.c`), a user interface around `msiexec` that
 uses the C runtime, keeps to rules 1 to 3 only; the tests are plain C
 harnesses.
 
-**Status of these rules.** All of them are what the code is, and the
+**Status of these rules.** All of them are what the code is - rule 17 in
+full only in the sources its check lists so far, as said there - and the
 checks named with them enforce them in `make check` (and `test/wincheck.sh`
 for the Windows code).
+
+## Calls into the operating system
+
+Every call into the operating system is a way in: for a fault of the
+system, for whoever has got hold of it, for data that is not what it says
+it is. The programs use the system because they must, and believe it no
+further than they have to - the way they treat the network. Three things
+follow from that.
+
+**As few calls as the programs can do with.** What a program can do
+itself, it does itself:
+
+- Memory is taken from the system a region at a time (`VirtualAlloc`) and
+  handed out by vmsrt's zones. It is moved, filled and compared by vmsrt
+  (`LIB$MOVC5_64`), and strings are STR$'s - nothing of that is the C
+  runtime's (rules 10 and 11). Of all the functions of the C runtime the
+  product's own objects call one, `_exit`; vmsrt calls a few more, most of
+  them for the text of a diagnostic message and for the environment
+  variables that switch the checks of its zones.
+- Text is turned from UTF-8 into UTF-16 and back by the programs
+  themselves (`utf8_to_utf16_dx` and `utf16_to_utf8_dx` in `text.c`). That
+  used to be Windows' `MultiByteToWideChar` and `WideCharToMultiByte`,
+  called for every file name, registry value and header - with text that
+  often comes from the network, for work that is arithmetic on bytes. The
+  conversions are strict, as those calls were asked to be: UTF-8 that is
+  not well-formed and a surrogate without its other half are refused.
+- The byte order of a port or an address is written as its bytes;
+  `htons`, `ntohs` and `htonl` are not called.
+
+**Each call is known.** `test/os_calls.txt` is the inventory: every
+function outside the source tree that the objects of the service, the
+worker and vmsrt refer to when they are compiled for Windows - 291 at
+present. 273 of them leave a symbol in an object; 18 the worker looks up
+by name at run time, in user32 and GDI as LibreOffice brings them into the
+process, and in LibreOffice itself. Each stands in a section that says
+what it is for, with the objects that call it. `test/check_oscalls.py`,
+run by `test/wincheck.sh`, compares the list with the objects in both
+directions: a call that is not on the list fails the check, and so does a
+line that nothing calls any more. The list grows only where somebody
+writes a line into it.
+
+Where the calls are: 215 functions are called by the service's Windows
+layer (`src\win`) - 45 of them by `setup.c` alone, which installs the
+service, the certificate, the firewall rules and the fonts; 66 by the
+worker; 47 by vmsrt, its core and the farm. The portable core
+(`src\common`) calls the system in one place, the report of a fault
+(`dsc.c`).
+
+The list is made from the objects as `test/wincheck.sh` compiles them, on
+Linux, against the headers of mingw-w64. It says which functions the
+sources call; the import tables of the programs Visual Studio builds can
+differ from it by what the compiler and the Windows SDK add of their own.
+
+**What comes back is not believed.** A count the system returns is
+compared with the room it was given before a byte is used (`WinHttpReadData`
+in `httpclient.c`: "WinHTTP's count is its claim"). Text the system wrote
+into a buffer is read up to its end mark, but never past the buffer
+(`dsc_from_wd`), and it is converted by the program's own strict
+converter, which refuses what is not UTF-16. The worker looks for the end
+of an argument no further than a command line can be long.
+
+**What is still to do.** This is a first step, and the list says where
+the next ones are:
+
+- `setup.c` is part of the service's program. The 45 functions only it
+  calls - COM for the firewall, the certificate store, the service control
+  manager, fonts, shell folders - are in the import table of the process
+  that serves requests, which never calls them. A program of its own for
+  setup would take them, and the libraries they come from, out of the
+  service.
+- What http.sys hands back for a request (`HTTP_REQUEST`: pointers and
+  lengths that are to lie in the buffer the service gave) is used as it
+  comes (`httpsys.c`). Each of them can be checked against that buffer
+  before it becomes a string.
+- Text of Windows whose room is known is still read to its end mark alone
+  in some places (`dsc_from_w(..., -1)` and `w_len`: the name of a
+  directory entry, an argument of the setup command).
+- Several functions for one thing: `FindFirstFileW` beside
+  `FindFirstFileExW`, `GetFileAttributesW` beside `GetFileAttributesExW`,
+  `RegQueryValueExW` beside `RegGetValueW`, `RegSetKeyValueW` beside
+  `RegSetValueExW`, `getaddrinfo` beside `GetAddrInfoW`, and three clocks.
+- The calendar: `FileTimeToSystemTime`, `SystemTimeToFileTime` and
+  `GetSystemTime` are arithmetic on a count of time; only the local time
+  of the log needs Windows.
+- vmsrt's diagnostics are formatted and written by the C runtime
+  (`snprintf`, `vsnprintf`, `fprintf`), and `VRT_VM_CHECK` comes from the
+  environment (`getenv`).
 
 ## Building
 
@@ -914,10 +1133,9 @@ values it chose. The properties, by the wizard page they appear on:
 | | `EDITTIMEOUT` | `EditTimeoutSec` | `1800` |
 | | `LOGDIR` | `LogDirectory`: a folder for the logs alone | `D:\Logs\OOS` |
 | | `LOGRETENTIONDAYS` | `LogRetentionDays` (`0` = keep all) | `30` |
-| Sandbox/cluster | `LOWIL` | `SandboxLowIntegrity` (`1`/`0`) | `1` |
+| Sandbox/start page | `LOWIL` | `SandboxLowIntegrity` (`1`/`0`) | `1` |
 | | `MITIGATIONS` | `SandboxMitigations` (`1`/`0`) | `1` |
 | | `SIDS` | `SandboxRestrictedSids` (`1`/`0`) | `1` |
-| | `CLUSTERDIR` | `ClusterLockDir` | `\\fileserver\oos$\cluster` |
 | | `STARTURLS` | `StartPageUrls` | |
 
 A value that is given always wins; a later installation keeps what is set
@@ -1446,15 +1664,16 @@ error.
 | `SandboxRestrictedSids` | DWORD | 1 | worker token with restricting SIDs: the worker reaches its own job directory and what every local user may read - not the log, other jobs, the proof keys or other workers |
 | `SandboxLowIntegrity` | DWORD | 1 | worker at low integrity |
 | `SandboxMitigations` | DWORD | 1 | process mitigation policies for the worker |
-| `EnableEditing` | DWORD | 0 | offer in-browser editing (the `edit` action) for the formats that can be saved: the text formats `.docx`, `.docm` and `.odt`, and the workbooks `.xlsx` and `.ods` ([Workbooks](#workbooks)). Everything else stays view-only: presentations because the editor shows one part of a document (it would be the first slide), the other formats because nothing saves them yet |
+| `EnableEditing` | DWORD | 0 | offer in-browser editing (the `edit` action) for the formats that can be saved: the text formats `.docx`, `.docm` and `.odt`, and the workbooks `.xlsx` and `.ods` ([Workbooks](#workbooks)). Everything else stays view-only: presentations because the editor shows one part of a document (it would be the first slide), the other formats because nothing saves them yet. From 0.53.0 presentations - `.pptx` and `.odp` - are edited as well ([Presentations that are edited](#presentations-that-are-edited)) |
 | `EditTimeoutSec` | DWORD | 60 | longest wait for one reply of an edit worker (loading: 3x; saving: a fixed 300 s); a worker that misses it is killed and the edit session ends |
+| `WarmWorkers` | DWORD | 3 | [warm workers](#warm-workers): how many LibreOffices are kept started at least, waiting for a document to edit or to show in the reading view (0..64). Written by `install` with its default, as the next one, so that they can be found |
+| `WarmWorkersPercent` | DWORD | 10 | ... and how many for every hundred documents open with that LibreOffice, rounded up (0..100); with `WarmWorkers` 0 as well, there are none |
 | `EnableBroadcast` | DWORD | 0 | offer PowerPoint `present`/`attend` for Skype for Business: the slides in HTML5 from 0.30.640 ([Presentations](#presentations)) |
 | `EnableOneNote` | DWORD | 0 | announce OneNote in discovery, from 0.50: the application `OneNote`, bound to a notebook (`progid="OneNote.Notebook"`) and to `.one` and `.onetoc2`, with the requirements a host looks for (`cobalt,containers`). A host that reads this - SharePoint, when the binding is made - builds its notebook links for this server (`WopiFrame.aspx?...&IsFolder=1`) instead of opening the notebook's folder. From 0.50 the server answers them with a **read-only** view of the notebook: its sections and section groups from the host's folder (CheckFolderInfo, EnumerateChildren) in the order and the colours of the notebook's index, each section read by a worker when its tab is first chosen, as OneNote Online shows a notebook ([The OneNote view](#the-onenote-view)). The edit action shows the same view and says in the bar that notebooks are not edited - unless `EnableOneNoteEditing` is set; FSSHTTP (cobalt), which OneNote's own clients use, is not answered. Set by `install --onenote=1`; on SharePoint, remove the binding and make it again afterwards ([docs/HOSTS.md](docs/HOSTS.md)) |
 | `EnableOneNoteEditing` | DWORD | 0 | a **test**, from 0.52: the OneNote view's edit action edits the text of a section's paragraphs and titles and saves it into the section on the host - WOPI Lock, GetFile, the worker's section writer, PutFile, Unlock - each time a paragraph is left ([Editing a section (a test)](#editing-a-section-a-test)). Only with `EnableOneNote` and `EnableEditing`; the view action stays read-only. Not established yet: that OneNote and SharePoint take every such section - try it on a copy of a notebook. Set by `install --onenote-editing=1` |
 | `ReadingViewDocuments` | DWORD | 16 | the [reading view](#the-reading-view) of texts, from 0.30.640 of presentations - which is also what a meeting of Skype for Business shows - and from 0.30.650 of workbooks: how many documents may be open in it at once (0..256), each with a LibreOffice of its own for as long as somebody reads it. Beyond that, a document is shown as a PDF. 0 turns the reading view off: every view is a PDF, as up to 0.30.590, and a meeting shows the PDF in a frame, as up to 0.30.630. Written by `install` with its default, so that it can be found |
 | `FontsDir` | SZ | `fonts` in DataDir | the directory of font files the service gives every worker ([Fonts](#fonts)). Set by `install --fonts=`, which also adds its files to the fonts of Windows, for all users: `install` runs as SYSTEM and copies every font file it finds there into the Windows font directory, replacing files of the same name. Only administrators may be able to write to this directory |
 | `FontAliases` | SZ | – | font names that are drawn with other fonts, `From=To; From2=To2` (e.g. `Helvetica=Arial`): LibreOffice's font replacement table in every worker ([Fonts](#fonts)), and font substitutes of Windows. Set by `install --font-aliases=` |
-| `ClusterLockDir` | SZ | – | shared dir (a Cluster Shared Volume) for the farm edit lock; empty = single node |
 | `LibreOfficeProgramDir` | SZ | from LibreOffice | `...\LibreOffice\program` |
 | `WorkbookLibreOfficeProgramDir` | SZ | – | the `program` directory of a LibreOffice that edits workbooks, where the one above draws none - LibreOffice 25.8 and later on Windows ([Workbooks on Windows](#workbooks-on-windows)); from 0.30.640 it shows presentations too |
 | `DataDir` | SZ | `%ProgramData%\Systime\Open Office Online Server` | jobs, logs |
@@ -2144,8 +2363,7 @@ document, painted where the window is. What is different:
   document beyond that is shown as a PDF, and the log says so with its
   name (`reading view not opened, the PDF view is shown: <file>: as many
   documents as ReadingViewDocuments allows are open in the reading view
-  already`). In a farm, every server has its own count; no cluster lock
-  is taken.
+  already`). In a farm, every server has its own count.
 - **The PDF where the text cannot be shown**: when LibreOffice cannot
   open the document - its content is not what its name says, the worker
   fails, the limit is reached - the page turns into the PDF view by
@@ -2226,8 +2444,9 @@ too, a slide at a time, as PowerPoint's reading view shows it:
 
 What it does not do yet: animations and transitions (a slide is shown as
 it is at its end), the notes, videos and sounds, links. No text is
-selected or copied from a slide. *Edit in browser* is not offered:
-presentations are not edited here yet.
+selected or copied from a slide. *Edit in browser* is offered from 0.53.0
+for a `.pptx` and an `.odp` where the library lets the user edit them
+([Presentations that are edited](#presentations-that-are-edited)).
 
 How: the page has its own part and script (`web/slides.html`,
 `web/slides.js`); LibreOffice paints each slide as the part of the
@@ -2299,8 +2518,10 @@ action for text documents - `.docx`, `.docm` and `.odt` - and, from
 0.30.580 on, for workbooks - `.xlsx` and `.ods` -, and the host opens such
 a document in the editor instead of the viewer. A workbook is edited with
 all its sheets from 0.30.590 on (in 0.30.580, one of one sheet only;
-[below](#workbooks)). Presentations and the other formats are shown, not
-edited.
+[below](#workbooks)). From 0.53.0 on presentations - `.pptx` and `.odp` -
+are edited too, a slide at a time with the slides beside it
+([below](#presentations-that-are-edited)). The other formats - `.pptm`,
+`.xlsm`, the binary formats of Office 97 to 2003 - are shown, not edited.
 
 **Macro-enabled documents (`.docm`)** are edited and saved as `.docm`.
 LibreOffice keeps the document's macro project and writes it back as it
@@ -2365,7 +2586,7 @@ A library can also make that decision itself: SharePoint opens even its
 own edit page as a view where it holds the file or the user for read-only
 (a library that requires check-out, a file open in Word on a desk, read
 permission only), and this server is then asked for a view. For a view of
-a `.docx`, `.docm`, `.odt`, `.xlsx` or `.ods` without *Edit in browser*, on a server that edits, the
+a `.docx`, `.docm`, `.odt`, `.xlsx`, `.ods`, `.pptx` or `.odp` without *Edit in browser*, on a server that edits, the
 log says why, with the values the library sent - whether it lets the user
 write, and whether it named its edit page:
 
@@ -2586,23 +2807,159 @@ It has to be one *before* 25.8 - 25.2.7, the last of them; a newer one,
 
 Only workbooks that are edited or - from 0.30.650 - read use it, and -
 from 0.30.640 - presentations in the reading view and in meetings
-([Presentations](#presentations)); views, conversions, the self-test,
-texts and their reading view stay with the installed LibreOffice.
+([Presentations](#presentations)), and - from 0.53.0 - presentations that
+are edited; views, conversions, the self-test, texts and their reading view
+stay with the installed LibreOffice.
 LibreOffice 25.2 receives no security fixes any more - which is why it
 does not do more than that: it opens nothing but workbooks a user may
 edit and presentations a user may read, from the library, in the
 worker's sandbox. Remove the value once a LibreOffice that draws
 workbooks is installed.
 
+### Presentations that are edited
+
+From 0.53.0 on `.pptx` and `.odp` presentations are edited - by
+LibreOffice Impress on the server, as texts and workbooks are by Writer
+and Calc. The page (`web/deck.html`, with `editor.js`) is PowerPoint's
+for the web in this product's colours:
+
+- **the slide** in the middle of the window, as large as the window lets
+  it be (the zoom of the View tab and of the status bar change that;
+  *Fit slide* goes back), and **the slides beside it** as small pictures -
+  a hidden slide paler, its number struck through; a click on one goes
+  there, and so do the arrows of the status bar, Page Up and Page Down;
+  the status bar says which slide it is (*Slide 3 of 12*);
+- **Home**: undo and redo; paste, cut and copy (of text); *New slide*
+  (after this one, in its layout), *Duplicate slide* and *Delete slide*;
+  font, size, larger and smaller by a step, bold, italic, underline,
+  strikethrough, subscript and superscript, the colour of the letters and
+  of the highlight, clear formatting; bullets, numbering and the
+  alignment of the paragraph;
+- a click into the text of a shape puts the cursor there, and what is
+  typed goes there; a click on a shape selects it - the page draws its
+  frame and handles -, the mouse drags it elsewhere or by a handle larger
+  and smaller, the arrow keys move it, Delete deletes it; F2 edits its
+  text, Escape leaves it, Tab goes to the next shape.
+
+Several people edit a presentation at once, each on the slide of their
+choice: each editor has a view of their own in LibreOffice, and each view
+is on one slide. What others change appears within a second and a half -
+on the slide, if it is the one in the window, and in the small picture of
+the slide that changed.
+
+**What counts as a change** (what the page shows as *Unsaved changes*,
+what the server saves): typing, the commands of the ribbon, Delete,
+Backspace, Return, the arrow keys - they move a selected shape, and the
+server cannot tell that from moving the cursor in a text -, and a drag
+with the mouse - which may have moved a shape, or only selected some text
+(`wframe.h`). Going from slide to slide, Page Up and Down, Home and End,
+Tab, F2, Escape and a click change nothing.
+
+**How.** A slide is gone to by its place and its name together, as a
+sheet is (`WF_ARG_SLIDE`, wframe.h): with others adding and deleting
+slides, a place alone may be another slide's by the time it arrives. The
+answers tell the page the slides - each name, whether it is hidden, and a
+count of the changes LibreOffice reported for it - and the slide its view
+is on; LibreOffice names the slide of every area it reports as changed
+(`LOK_FEATURE_PART_IN_INVALIDATION_CALLBACK`), and a small picture is
+painted again when its slide's count has moved. The slide in the window
+is painted by the editor's own view, which has the text being typed; the
+pictures of the other slides by a view the worker keeps for them, the
+last one LibreOffice made: LibreOffice paints a slide no view is on by
+moving a view there for the moment of the painting, and the one it takes
+is the last one made that is not editing a text. Painted from any other
+view, that was an editor's: the shape the editor had selected was
+deselected, and the cursor of the one typing was reported hidden (tried
+with LibreOffice 24.2; `lokworker.c`, `g_thumb`).
+
+A presentation has at least one slide - the last one is not deleted - and
+at most 256 in the editor (`WF_PARTS_MAX`): one of more is not edited, and
+the page says so (the log too: *The presentation has 300 slides; editing
+in the browser is available for presentations of up to 256 slides.*);
+*New slide* stops there. A file that is not what its name says - a text
+named `.pptx` - is not edited.
+
+Presentations are edited by the LibreOffice of
+`WorkbookLibreOfficeProgramDir` where that is set, as they are read
+([Workbooks on Windows](#workbooks-on-windows)).
+
+**Not built:** animations and transitions, the notes, the slide sorter and
+moving slides, the layouts and designs of the Design tab, pictures,
+tables and charts (LibreOffice shows and keeps them; there are no controls
+to insert them), other people's cursors and selections, a slide show from
+the editor (the reading view has it). What is saved is LibreOffice's
+`.pptx` - checked here with LibreOffice 24.2 (`e2e.py`: the slides in
+their order, what two editors typed, a hidden slide still hidden), and
+not yet against PowerPoint.
+
 The page is four files, written and read as what they are: `web/editor.html`
 (what is below the bar), `web/sheet.html` (the same for a workbook),
 `web/editor.css` and `web/editor.js` - and `web/reader.html` for the
-reading view of a text, `web/slides.html` and `web/slides.js` for a
-presentation's page. The server
+reading view of a text, `web/deck.html` for a presentation that is edited,
+`web/slides.html` and `web/slides.js` for a presentation's reading view.
+The server
 carries them in its program: `tools/mk_web_assets.py` writes them into
 `src/common/web_assets.h`, byte for byte, and has to be run after a
 change to one of them - `make check` says so if it was not. The page has
 no inline script and no style attributes, and its policy allows neither.
+
+## Warm workers
+
+Most of the time a document takes to open in the editor or in the reading
+view went to LibreOffice starting: the worker's process created, its
+library loaded, LibreOffice started with a profile of its own - seconds
+on a Windows server, before the document is even looked at; how long
+there, the log says wherever it quotes a worker's note (`library loaded
+in ... ms, LibreOffice started in ... ms`, [above](#when-something-does-not-work)).
+From 0.53.0 the service keeps
+LibreOffices that have done that already, **warm workers**, and a
+document takes one of them:
+
+- a warm worker is the worker a document would have had - the same
+  program (`lokworker ... warm`), the same sandbox, a job directory and a
+  profile of its own with the fonts of `FontsDir` - started before
+  anybody asked. It loads the library, starts LibreOffice and waits;
+- a document that opens takes the one that has waited longest. The
+  document is fetched into its job directory, the worker is told its
+  name (one frame, `WF_OPEN` in `src/common/wframe.h`, with nothing in
+  it but a file name in that directory) and loads it at once. From then
+  on it is that document's worker and goes with it, as a worker started
+  for the document would: a warm worker is never shared, and nothing of
+  one document reaches another;
+- another is started in its place while the document loads - one for
+  each open, which is all an open can hide: the user waits for the
+  process to be created and given its profile and its fonts. An open
+  that found none starts one too, for the next;
+- how many: `WarmWorkers` at least (3), and `WarmWorkersPercent` (10) of
+  the documents open with that LibreOffice - rounded up, so with three
+  defaults there are three up to thirty documents, four from 31, ten at
+  a hundred; never more than 64. Where `WorkbookLibreOfficeProgramDir`
+  is set, the workbooks and presentations have warm workers of their
+  own, of that LibreOffice. Without editing and without the reading view
+  (`EnableEditing` 0, `ReadingViewDocuments` 0) there are none;
+- the pool is filled when the service starts and once a minute. That
+  minute also ends the workers beyond the number when documents have
+  closed (the newest first), those that ended by themselves while they
+  waited, and every one that has waited an hour - it has the fonts and
+  the profile of the hour it was started in - and starts new ones in
+  their place. When the service stops, they end and their job
+  directories are deleted.
+
+What it costs: the memory of the LibreOffices that wait, what a
+document's LibreOffice takes before it has a document - 90 MB each with
+LibreOffice 24.2 on the Linux test machine (measured by `e2e.py`; on
+Windows not measured yet), three by default; `WarmWorkers` 0 and
+`WarmWorkersPercent` 0 give it back and every document starts its own LibreOffice again, as up
+to 0.52. A warm worker that could not be started is said in the log once
+(*a warm worker could not be started, documents start their own: ...*),
+and documents open as before, with workers of their own.
+
+The test (`e2e.py`, `warm_checks`, with the LibreOffice of the test
+machine, which starts there in 0.1 to 0.17 s): from the editor's load
+request to the loaded document 0.18 to 0.21 s with a warm worker, 0.32 to
+0.46 s without. On Windows the difference is what LibreOffice's start
+takes there - not measured here. The size of the pool is `app_warm_size`
+(unit test).
 
 ## Languages
 
@@ -2841,6 +3198,21 @@ make check
   the doors where memory arrives from LibreOffice or the system). What the compiler
   cannot check - both forms are valid C - a source check holds in place
   ([Strings and memory](#strings-and-memory)).
+- `check_oscalls.py` (in `wincheck.sh`): the calls into the operating
+  system ([Calls into the operating system](#calls-into-the-operating-system)).
+  Every function outside the tree that the Windows objects refer to - and
+  every one the worker looks up by name, read from its source - is in
+  `test/os_calls.txt` with the objects that call it; a call that is not
+  listed fails, and so does a line nothing calls any more.
+- `check_jumps.py`: the jumps ([Coding standards](#coding-standards),
+  rule 17). It reads the sources of `src/` and of vmsrt and fails where a
+  `goto` leads to a label above it - the jump back that a second try used
+  to be - and where a label is left that no `goto` of its function leads
+  to. In the sources that have been brought to the whole rule (its list
+  `STRICT`) it also fails on a `continue`, on a `break` that leaves a loop,
+  and when the number of `return`s that leave a function early is not the
+  number that has been looked at. `--list <source>` prints every early
+  return, loop break and continue of a source.
 - `tools/fnheader.py --check`: every function of `src/`, the setup wizard
   and vmsrt carries its header ([Coding standards](#coding-standards),
   rule 3), the parameters, directions and side effects in it still match
@@ -3071,9 +3443,10 @@ make check
   their method only); **co-authoring** (two editors on one document: separate
   sessions and LibreOffice views, a single shared host lock, one editor's
   change advancing the generation the other polls, Save under the shared
-  lock, the lock released only when the last editor leaves); the **server
-  farm** (two servers sharing a cluster lock directory: the second is
-  refused while the first holds the lock, and opens once it is released);
+  lock, the lock released only when the last editor leaves); **two
+  servers of a farm** (the second is refused by the host's lock while the
+  first has the document open, and opens it once the first has given the
+  lock back);
   the **id of the host lock** (the keyed hash of the document's address,
   computed again by the test from the server's key; no request to the
   host carries the session id; a server that is killed with a document
@@ -3247,14 +3620,24 @@ has itself:
 - leaks are found by counting: the unit tests, the client driver and
   every server must end with no block in any zone. For that the test
   server shuts down like the service on SIGTERM instead of being killed.
-  LeakSanitizer does the same for the malloc memory of the test harness.
+  LeakSanitizer does the same for the malloc memory of the test harness;
+- a fault report or a program error in a server's log fails the run with
+  its first line (`%DSC-F-ACCVIO, ...`, `%STR-F-ILLSTRCLA, ...` - from
+  0.53.0; before, such a server showed only as an exit status, SIGILL,
+  among the servers that did not stop with 0).
 
 Not found by either: a read past the end of a zone block, and the use of
 one after its release.
 
 `make check-tsan` builds everything a second time with ThreadSanitizer and
-runs the unit and end-to-end tests on that build (about two minutes; `make
-check-all` runs both). A data race ends the server with a status of its
+runs the unit and end-to-end tests on that build (about two minutes).
+`make check-warm` runs the end-to-end tests with [warm
+workers](#warm-workers) in every server, as a service has them by default
+(`WOPI_WARM=3`, `WOPI_WARM_PCT=10`); the ordinary run has none but in its
+own section (`warm_checks`), so that the other sections see the workers
+they start and no others. The tests count the workers of documents either
+way (`e2e.py`, `serving_workers`). `make check-all` runs these, the
+ordinary check and the fuzz targets. A data race ends the server with a status of its
 own and leaves a report in its log, and the suite fails on either. All
 builds have their uninitialised local variables filled
 with a pattern where the compiler can do that
@@ -3268,7 +3651,10 @@ With the same objects it puts each program together the way its project
 would have the linker do it (own sources, and from the referenced
 libraries what a symbol asks for): a symbol left over that another source
 of the tree defines is a source missing from a project, named with the
-file it is in.
+file it is in. And it holds the release objects against `test/os_calls.txt`
+(`check_oscalls.py`): what they call outside the tree is what the list
+says, no more and no less ([Calls into the operating
+system](#calls-into-the-operating-system)).
 
 ### The OneNote view
 
@@ -3765,12 +4151,25 @@ Done in this step:
   ([The reading view](#the-reading-view)); from 0.30.620 its text is
   selected and copied. Links and searching in it are not built yet.
 
+- **presentations are edited** (0.53.0): `.pptx` and `.odp`, a slide at a
+  time with the slides beside it, by several people at once, each on a
+  slide of their own; typing into shapes, moving them, new, duplicated
+  and deleted slides ([Presentations that are edited](#presentations-that-are-edited)).
+
+- **warm workers** (0.53.0): LibreOffices started before a document needs
+  them, at least `WarmWorkers` (3) and `WarmWorkersPercent` (10) of the
+  open documents; a document takes one and opens without waiting for
+  LibreOffice to start, and another is started in its place
+  ([Warm workers](#warm-workers)). The setup's pages and `install` have
+  no option for the two values yet: `install` writes them with their
+  defaults, and they are changed in the registry.
+
 - **worker failures** are bounded and recovered. Every reply of an edit
   worker is awaited with a deadline (`EditTimeoutSec`, 60 s by default; a
   load may take three times that, a save a fixed 300 s, longer than the
   worker's own bound on a save). A worker that misses it, or exits (a
   crash), is killed and reaped at once, and its document is retired: the host
-  and cluster locks are released immediately, every editor of it gets a
+  lock is released immediately, every editor of it gets a
   banner saying editing has stopped and how long ago it was last saved
   (later changes are lost - they lived only in that LibreOffice), and
   opening the document again starts a fresh worker. A worker that dies while
@@ -3889,15 +4288,14 @@ Done in this step:
   (one document's LibreOffice on the node holding its lock) are the next
   step.
 
-- **server farms (older)**: a cluster-wide edit lock so more than one server can
-  run. By default single node; a farm sets `ClusterLockDir` to shared
-  storage (a Cluster Shared Volume or SMB share), where a per-document lock
-  file (an exclusive `LockFileEx`) lets only one server own a document's
-  edit worker. The WOPI host lock remains the primary cross-server guard;
-  this short-circuits a second server before any host round-trip. The same
-  `plat_clock_*` seam can take a Windows Failover Cluster or `$ENQ` backend.
-  Tested across two servers sharing a lock directory; the shared-storage
-  semantics themselves (a CSV/SMB share) are a Windows deployment concern.
+- **the farm edit lock of a shared folder is gone** (0.53.0): up to 0.52
+  a farm could set `ClusterLockDir` to a shared folder (a Cluster Shared
+  Volume or an SMB share), where a lock file per document let only one
+  server edit it. The farm shares nothing, so the setting, its field in
+  the setup and the lock went; `install` deletes a value an earlier
+  version wrote. Between the servers of a farm the host's lock decides,
+  as it always did: a second server's WOPI Lock is refused, and its page
+  says the document is being edited in the browser elsewhere.
 
 - **Skype for Business broadcast** (step 4), off by default
   (`EnableBroadcast`): PowerPoint `present`/`attend`. A show is one broadcast

@@ -57,6 +57,7 @@ enum { V_OK = 0, V_OFF, V_SYNTAX, V_SCHEME, V_HOST, V_TYPE };
 #define VSRC_MAX 2048            /* longest address accepted (bytes)      */
 
 typedef struct vsrc {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     int   kind;                     /* VSRC_URL or VSRC_UNC                */
     struct dsc$descriptor server;   /* URL host or UNC server, lower case  */
     int   server_ip;                /* 4 / 6 for an IP literal, else 0     */
@@ -64,6 +65,7 @@ typedef struct vsrc {
     struct dsc$descriptor ext;      /* lower case, without the dot         */
     int   app;                      /* APP_WORD ... (config.h)             */
 } vsrc;                             /* strings: class D, owned by the vsrc */
+#define vsrc_BID BLK$K_VSRC
 
 void vsrc_init(vsrc *v);
 void vsrc_free(vsrc *v);

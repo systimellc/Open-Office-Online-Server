@@ -217,17 +217,21 @@ static size_t run_at(const struct dsc64$descriptor *pixels, size_t i, size_t cap
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if pixels is
 *               not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int tile_pack(buf *out, const struct dsc64$descriptor *pixels)
 {
+    BLK_IN(out, buf);
     DSC64_IN(pixels);
     const unsigned char *px = (const unsigned char *) pixels->dsc64$pq_pointer;
     /* whole pixels only: a length that is no multiple of four has its last
@@ -311,11 +315,14 @@ int tile_pack(buf *out, const struct dsc64$descriptor *pixels)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if pixels is
 *               not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -323,6 +330,7 @@ int tile_pack(buf *out, const struct dsc64$descriptor *pixels)
 int tile_bands(buf *out, const struct dsc64$descriptor *pixels, unsigned cw, unsigned ch, const uint64_t *has,
                unsigned nhas)
 {
+    BLK_IN(out, buf);
     DSC64_IN(pixels);
     unsigned n, i, k, sent = 0;
     unsigned char b[9];

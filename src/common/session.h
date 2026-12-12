@@ -72,6 +72,7 @@ enum { SK_WOPI, SK_URL, SK_UNC };
 #define ANON_FIRST_USE_MS (2u * 60u * 1000u)
 
 typedef struct session {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     char       id[SID_LEN];
     int        refs;                 /* requests using it right now        */
     int        dead;                 /* removed from the table             */
@@ -175,12 +176,18 @@ typedef struct session {
     int        edit_attaching;       /* a load is adding a view (app.c)     */
     void      *edit_doc;             /* the shared editdoc (app.c), or NULL */
     unsigned   edit_view;            /* this session's view id in the doc   */
+    /* a presentation's mouse (from 0.53.0): 1 its button was pressed, 2
+     * and then moved - a shape may have been dragged somewhere else, and
+     * its release counts as a change (app.c, h_edit_input). Changed under
+     * the document's lock. */
+    int        edit_drag;
     /* Skype for Business broadcast: a presentation shown in sync, driven by
      * the presenter and followed by attendees (app.c bshow) */
     int        broadcast;            /* 0 none, 1 presenter, 2 attendee     */
     int        show_joined;          /* attached to a broadcast show        */
     void      *show;                 /* the shared bshow (app.c), or NULL   */
 } session;
+#define session_BID BLK$K_SESSION
 
 /* app sets this hook; session.c calls it from free_session so an edit
  * session releases its host lock and stops its worker when it is swept or

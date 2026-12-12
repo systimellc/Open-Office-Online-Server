@@ -117,4 +117,8 @@ typedef struct lok_doc_class {
 struct lok_doc { lok_doc_class *pClass; };
 typedef lok_office *(*lok_hook2)(const char *installPath, const char *userProfileUrl);
 
+/* setOptionalFeatures: a report of changed areas names their part and mode
+ * ("x, y, w, h, part, mode") - LibreOfficeKitEnums.h, LibreOfficeKitOptionalFeatures */
+#define LOK_FEATURE_PART_IN_INVALIDATION_CALLBACK (1ULL << 2)
+
 #endif

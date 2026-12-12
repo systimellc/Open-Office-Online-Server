@@ -151,18 +151,21 @@ void wx_text(struct dsc$descriptor *out, unsigned long code, int sig)
 *       b          buf *     -               IN/OUT
 *       v          unsigned  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int wf_u8(buf *b, unsigned v)
 {
+    BLK_IN(b, buf);
     unsigned char t = (unsigned char) v;
     struct dsc$descriptor one;
     dsc_view(&one, &t, 1);
@@ -182,18 +185,21 @@ int wf_u8(buf *b, unsigned v)
 *       b          buf *     -               IN/OUT
 *       v          uint32_t  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int wf_u32(buf *b, uint32_t v)
 {
+    BLK_IN(b, buf);
     unsigned char t[4];
     struct dsc$descriptor four;
     t[0] = (unsigned char) (v >> 24);
@@ -216,18 +222,21 @@ int wf_u32(buf *b, uint32_t v)
 *       b          buf *     -               IN/OUT
 *       v          int32_t   -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int wf_i32(buf *b, int32_t v)
 {
+    BLK_IN(b, buf);
     /* two's complement on the wire, read back by the reader the same way */
     return wf_u32(b, (uint32_t) v);
 }
@@ -247,17 +256,21 @@ int wf_i32(buf *b, int32_t v)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if data is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int wf_bytes(buf *b, const struct dsc64$descriptor *data)
 {
+    BLK_IN(b, buf);
     DSC64_IN(data);
     return buf_append64(b, data);
 }
@@ -276,17 +289,21 @@ int wf_bytes(buf *b, const struct dsc64$descriptor *data)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int wf_str(buf *b, const struct dsc$descriptor *s)
 {
+    BLK_IN(b, buf);
     DSC_IN(s);
     return wf_u32(b, (uint32_t) s->dsc$w_length) && buf_append(b, s);
 }
@@ -312,6 +329,7 @@ int wf_str(buf *b, const struct dsc$descriptor *s)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Control blocks (dsc.h): the head made with the block
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -319,6 +337,7 @@ int wf_str(buf *b, const struct dsc$descriptor *s)
 void wf_read_init(wfrd *r, const struct dsc64$descriptor *payload)
 {
     DSC64_IN(payload);
+    blk_init(&r->blk, wfrd_BID, sizeof *r);
     dsc64_part(&r->src, payload, 0, payload->dsc64$q_length);
     r->pos = 0;
     r->bad = 0;
@@ -342,18 +361,21 @@ void wf_read_init(wfrd *r, const struct dsc64$descriptor *payload)
 *       len        size_t              -               IN
 *       piece      dsc64$descriptor *  -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if r is not a
+*               valid wfrd.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int take(wfrd *r, size_t len, struct dsc64$descriptor *piece)
 {
+    BLK_IN(r, wfrd);
     if (r->bad || len > r->src.dsc64$q_length - r->pos) {
         r->bad = 1;
         dsc64_init(piece);
@@ -374,18 +396,21 @@ static int take(wfrd *r, size_t len, struct dsc64$descriptor *piece)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       r          wfrd *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if r is not a
+*               valid wfrd.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 unsigned wf_get_u8(wfrd *r)
 {
+    BLK_IN(r, wfrd);
     struct dsc64$descriptor v;
     unsigned char b[1];
     /* dsc64_get copies the byte out of the view, with its own check */
@@ -404,18 +429,21 @@ unsigned wf_get_u8(wfrd *r)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       r          wfrd *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if r is not a
+*               valid wfrd.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 uint32_t wf_get_u32(wfrd *r)
 {
+    BLK_IN(r, wfrd);
     struct dsc64$descriptor v;
     unsigned char p[4];
     if (!take(r, 4, &v) || !dsc64_get(p, 4, &v, 0)) return 0;
@@ -433,18 +461,21 @@ uint32_t wf_get_u32(wfrd *r)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       r          wfrd *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if r is not a
+*               valid wfrd.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int32_t wf_get_i32(wfrd *r)
 {
+    BLK_IN(r, wfrd);
     return (int32_t) wf_get_u32(r);
 }
 
@@ -461,18 +492,21 @@ int32_t wf_get_i32(wfrd *r)
 *       len        size_t              -               IN
 *       out        dsc64$descriptor *  -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if r is not a
+*               valid wfrd.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int wf_get_bytes(wfrd *r, size_t len, struct dsc64$descriptor *out)
 {
+    BLK_IN(r, wfrd);
     return take(r, len, out);
 }
 
@@ -489,18 +523,21 @@ int wf_get_bytes(wfrd *r, size_t len, struct dsc64$descriptor *out)
 *       r          wfrd *            -               IN/OUT
 *       d          dsc$descriptor *  -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if r is not a
+*               valid wfrd.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int wf_get_str(wfrd *r, struct dsc$descriptor *d)
 {
+    BLK_IN(r, wfrd);
     uint32_t len = wf_get_u32(r);
     struct dsc64$descriptor v;
     /* A string that is all there, but longer than a descriptor can say
@@ -527,18 +564,21 @@ int wf_get_str(wfrd *r, struct dsc$descriptor *d)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       r          wfrd *    const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if r is not a
+*               valid wfrd.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int wf_ok(const wfrd *r)
 {
+    BLK_IN(r, wfrd);
     return !r->bad;
 }
 
@@ -553,18 +593,21 @@ int wf_ok(const wfrd *r)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       r          wfrd *    const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if r is not a
+*               valid wfrd.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int wf_done(const wfrd *r)
 {
+    BLK_IN(r, wfrd);
     return !r->bad && r->pos == r->src.dsc64$q_length;
 }
 
@@ -586,8 +629,11 @@ static const struct {
      * round trip of e2e.py goes through with LibreOffice 24.2 */
     FMT("xlsx", "Calc MS Excel 2007 XML", WF_KIND_SHEET, 1),
     FMT("ods", "calc8", WF_KIND_SHEET, 1),
-    FMT("pptx", "Impress MS PowerPoint 2007 XML", WF_KIND_SLIDES, 0),
-    FMT("odp", "impress8", WF_KIND_SLIDES, 0),
+    /* presentations, from 0.53.0: a slide at a time, the slides beside it
+     * (wframe.h); saved by the filters the round trip of e2e.py goes
+     * through with LibreOffice 24.2 */
+    FMT("pptx", "Impress MS PowerPoint 2007 XML", WF_KIND_SLIDES, 1),
+    FMT("odp", "impress8", WF_KIND_SLIDES, 1),
 };
 
 /*
@@ -657,13 +703,14 @@ static int edit_format(const struct dsc$descriptor *ext)
 *              for 0.30); the README says so.
 *
 *              wf_editable: is editing offered for the extension? Not for
-*              everything the worker can save: the editor shows one part of a
-*              document, so of a presentation only the first slide could be
-*              worked on - offered are the text formats and, from 0.30.580, the
-*              workbooks (.xlsx and .ods), whose editing is refused when they
-*              have more than one sheet (WF_LOADED). Not the macro-enabled
-*              workbook (.xlsm) yet: what LibreOffice keeps of its macros has
-*              not been checked as it was for .docm.
+*              everything the worker can save: offered are the text formats,
+*              from 0.30.580 the workbooks (.xlsx and .ods) with their sheets,
+*              and from 0.53.0 the presentations (.pptx and .odp) with their
+*              slides - a slide at a time, the slides beside it. Not the
+*              macro-enabled workbook (.xlsm) and presentation (.pptm) yet:
+*              what LibreOffice keeps of their macros has not been checked as
+*              it was for .docm; nor the binary .ppt, whose round trip nobody
+*              has tested.
 *
 * Parameters:
 *
@@ -677,6 +724,7 @@ static int edit_format(const struct dsc$descriptor *ext)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-10  Bruli       Claude       Presentations offered for editing
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -810,6 +858,7 @@ int wf_tile_ok(uint64_t x, uint64_t y, uint64_t tw, uint64_t th, uint64_t cw, ui
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-10  Bruli       Claude       Presentations: F2
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -819,8 +868,11 @@ int wf_key_ok(unsigned kind, uint64_t type, uint64_t ch, uint64_t code)
     uint64_t key = code & 0x0FFFu;
     if (type > 1) return 0;
     if (ch > 0x10FFFFu || (ch >= 0xD800u && ch <= 0xDFFFu)) return 0;
-    /* the function keys, F1 (768) to F26 (793): F2 in a spreadsheet only */
-    if (key >= 768u && key <= 793u && !(kind == WF_KIND_SHEET && code == WF_KEY_F2)) return 0;
+    /* the function keys, F1 (768) to F26 (793): F2 in a spreadsheet - it
+     * edits the cell - and in a presentation - it edits the text of the
+     * selected shape - and no other */
+    if (key >= 768u && key <= 793u && !((kind == WF_KIND_SHEET || kind == WF_KIND_SLIDES) && code == WF_KEY_F2))
+        return 0;
     if (code <= 0x0FFFu) return 1;
     /* with a modifier: the eight keys that move the cursor
      * (com.sun.star.awt.Key: DOWN 1024, UP, LEFT, RIGHT, HOME, END,
@@ -941,6 +993,7 @@ int wf_mouse_ok(uint64_t type, uint64_t x, uint64_t y, uint64_t count, uint64_t 
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-10  Bruli       Claude       Presentations: their own list of commands
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1017,9 +1070,34 @@ int wf_uno_allowed(unsigned kind, const struct dsc$descriptor *cmd)
     static const struct dsc$descriptor *const sheet[] = { &s_left, &s_center, &s_right, &s_top, &s_middle,
         &s_bottom, &s_wrap, &s_merge, &s_general, &s_currency, &s_percent, &s_date, &s_more, &s_less, &s_rowsup,
         &s_colsleft, &s_rowsdel, &s_colsdel, &s_sum, &s_asc, &s_desc, &s_col, &s_row };
+    /* A presentation's, for the ribbon of 0.53.0 - each sent to LibreOffice
+     * 24.2 as those above, in a text box and on a selected shape. The
+     * text's formatting where Impress has the same command (bold and the
+     * others of "both" but .uno:ResetAttributes, the paragraph's
+     * alignment, bullets, numbering, sub- and superscript); Impress clears
+     * formatting with .uno:SetDefault, and makes the letters larger and
+     * smaller by a step with .uno:Grow and .uno:Shrink. The slides: a new
+     * one after the view's (.uno:InsertPage, in the layout of the view's),
+     * a copy of it after it, and its deletion - which the worker does not
+     * pass on for a presentation's last slide (lokworker.c). None of them
+     * asks anything. */
+    static const $DESCRIPTOR(p_default, ".uno:SetDefault");
+    static const $DESCRIPTOR(p_grow, ".uno:Grow");
+    static const $DESCRIPTOR(p_shrink, ".uno:Shrink");
+    static const $DESCRIPTOR(p_new, ".uno:InsertPage");
+    static const $DESCRIPTOR(p_dup, ".uno:DuplicatePage");
+    static const $DESCRIPTOR(p_del, ".uno:DeletePage");
+    static const struct dsc$descriptor *const slides[] = { &u_bold, &u_italic, &u_underline, &u_undo, &u_redo,
+        &u_strike, &u_all, &u_super, &u_sub, &u_left, &u_center, &u_right, &u_justify, &u_bullet, &u_number,
+        &p_default, &p_grow, &p_shrink, &p_new, &p_dup, &p_del };
     size_t i;
     /* case-sensitive on purpose: dispatch URLs are, and an exact match
      * leaves no room for a "?arguments" suffix or another scheme */
+    if (kind == WF_KIND_SLIDES) {
+        for (i = 0; i < sizeof slides / sizeof slides[0]; i++)
+            if (str$compare_eql(cmd, slides[i]) == 0) return 1;
+        return 0;
+    }
     for (i = 0; i < sizeof both / sizeof both[0]; i++)
         if (str$compare_eql(cmd, both[i]) == 0) return kind == WF_KIND_TEXT || kind == WF_KIND_SHEET;
     if (kind == WF_KIND_TEXT)
@@ -1278,6 +1356,7 @@ int wf_read_arg_ok(unsigned kind, uint64_t what)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-10  Bruli       Claude       Presentations: the arrows move a shape, the slides' keys do not count
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1291,6 +1370,17 @@ int wf_key_edits(unsigned kind, uint64_t ch, uint64_t code)
      * Delete, Tab - changes the text; in a spreadsheet F2 and, with or
      * without Shift, Return and Tab only move or start and end the
      * editing of a cell (wframe.h). */
+    if (kind == WF_KIND_SLIDES) {
+        /* A presentation's: an arrow moves a selected shape - a change -
+         * as well as the cursor of a text box, which the service cannot
+         * tell apart: it counts as one (the document may then be saved
+         * once more than it had to be). Page Up and Down go to the slide
+         * before and after, Home and End to the first and the last, Tab
+         * selects the next shape, F2 edits its text, Escape leaves it:
+         * none of them changes anything. */
+        if (key >= 1024u && key <= 1027u) return 1;
+        return !((key >= 1028u && key <= 1031u) || key == 1281u || key == 1282u || code == WF_KEY_F2);
+    }
     if ((key >= 1024u && key <= 1031u) || key == 1281u) return 0;
     if (kind == WF_KIND_SHEET && (code == WF_KEY_F2 || key == 1280u || key == 1282u)) return 0;
     return 1;
@@ -1568,17 +1658,21 @@ int wf_paste_is_table(const struct dsc$descriptor *text)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if text is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int wf_paste_table(buf *out, const struct dsc$descriptor *text)
 {
+    BLK_IN(out, buf);
     DSC_IN(text);
     /* the character set in the document itself: LibreOffice's import of
      * HTML takes the bytes as Latin-1 otherwise */
@@ -1916,7 +2010,8 @@ int wf_sheet_name_ok(const struct dsc$descriptor *name)
 * Description: which values a document of a kind takes: a text its paragraph
 *              styles and the colour behind its letters, a spreadsheet the
 *              colour of its cells, the content of one, where to go and its
-*              sheets
+*              sheets, a presentation the colour behind its letters and the
+*              slide to go to
 *
 * Parameters:
 *
@@ -1930,6 +2025,7 @@ int wf_sheet_name_ok(const struct dsc$descriptor *name)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-10  Bruli       Claude       Presentations: font, size, colours, the slide to go to
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1938,9 +2034,13 @@ static int arg_kind_ok(unsigned kind, uint64_t what)
 {
     switch (what) {
     case WF_ARG_FONT: case WF_ARG_SIZE: case WF_ARG_COLOR:
-        return kind == WF_KIND_TEXT || kind == WF_KIND_SHEET;
-    case WF_ARG_HIGHLIGHT: case WF_ARG_STYLE:
+        return kind == WF_KIND_TEXT || kind == WF_KIND_SHEET || kind == WF_KIND_SLIDES;
+    case WF_ARG_HIGHLIGHT:
+        return kind == WF_KIND_TEXT || kind == WF_KIND_SLIDES;
+    case WF_ARG_STYLE:
         return kind == WF_KIND_TEXT;
+    case WF_ARG_SLIDE:
+        return kind == WF_KIND_SLIDES;
     case WF_ARG_FILL: case WF_ARG_CELL: case WF_ARG_GOTO:
     case WF_ARG_SHEET: case WF_ARG_SHEET_NEW: case WF_ARG_SHEET_NAME: case WF_ARG_SHEET_DEL:
         return kind == WF_KIND_SHEET;
@@ -1969,6 +2069,7 @@ static int arg_kind_ok(unsigned kind, uint64_t what)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-10  Bruli       Claude       Presentations: the slide to go to, checked as a sheet
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1990,7 +2091,8 @@ int wf_arg_ok(unsigned kind, uint64_t what, const struct dsc$descriptor *value)
     case WF_ARG_GOTO:      return goto_ok(value);
     case WF_ARG_SHEET:
     case WF_ARG_SHEET_NEW:
-    case WF_ARG_SHEET_DEL: {
+    case WF_ARG_SHEET_DEL:
+    case WF_ARG_SLIDE: {
         unsigned place;
         struct dsc$descriptor name;
         return wf_sheet_ref(value, &place, &name);
@@ -2026,6 +2128,7 @@ int wf_arg_ok(unsigned kind, uint64_t what, const struct dsc$descriptor *value)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-10  Bruli       Claude       Presentations: no command for the slide to go to
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2083,7 +2186,9 @@ int wf_arg_command(unsigned kind, unsigned what, const struct dsc$descriptor *va
     int text;
     str$free1_dx(cmd);
     str$free1_dx(args);
-    if (!wf_arg_ok(kind, what, value)) return 0;
+    /* a slide is gone to by LibreOfficeKit's setPart, not by a command
+     * (lokworker.c, WF_ARG): there is none to make */
+    if (what == WF_ARG_SLIDE || !wf_arg_ok(kind, what, value)) return 0;
     if (what == WF_ARG_SHEET || what == WF_ARG_SHEET_NEW || what == WF_ARG_SHEET_DEL) {
         /* a number of LibreOffice's: the place from 1, and a new sheet
          * after the one named, at the place after it */

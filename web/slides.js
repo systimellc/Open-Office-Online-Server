@@ -412,7 +412,9 @@
 
   /* ---- moving ----------------------------------------------------------- */
   function count() {
-    var t = 'Slide ' + (cur + 1) + (parts ? ' of ' + parts : '');
+    /* "Slide 2 of 7" in the page's language (it was English in every
+     * language up to 0.53.0) */
+    var t = parts ? T('js.slide_of', cur + 1, parts) : T('js.slide_n', cur + 1);
     if (countEl) countEl.textContent = t;
     if (statusEl && ATT) statusEl.textContent = T('js.following');
     if (bPrev) bPrev.disabled = ATT || cur <= 0;

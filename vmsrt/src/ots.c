@@ -72,6 +72,7 @@
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       Nothing to move is a branch, not an early return
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -80,11 +81,14 @@ unsigned int ots$move3(int length_value, const void *source_array,
                        void *destination_array)
 {
     if (length_value < 0) return LIB$_INVARG;
-    if (length_value == 0) return SS$_NORMAL;
-    /* OpenVMS would take an access violation on a bad address; returning
-     * the status it signals keeps the caller in control, as LIB$MOVC3 does */
-    if (!source_array || !destination_array) return SS$_ACCVIO;
-    vrt$$move(destination_array, source_array, (size_t) length_value);
+    /* nothing to move: the addresses are not looked at */
+    if (length_value > 0) {
+        /* OpenVMS would take an access violation on a bad address; returning
+         * the status it signals keeps the caller in control, as LIB$MOVC3
+         * does */
+        if (!source_array || !destination_array) return SS$_ACCVIO;
+        vrt$$move(destination_array, source_array, (size_t) length_value);
+    }
     return SS$_NORMAL;
 }
 
@@ -114,6 +118,7 @@ unsigned int ots$move3(int length_value, const void *source_array,
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       A destination of no bytes is a branch, not an early return
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -126,18 +131,21 @@ unsigned int ots$move5(int source_length, const void *source_array,
     if (source_length < 0 || destination_length < 0) return LIB$_INVARG;
     if (!fill_value) return LIB$_WRONUMARG;
     dl = (size_t) destination_length;
-    if (dl == 0) return SS$_NORMAL;
-    if (!destination_array || (source_length && !source_array)) return SS$_ACCVIO;
-    sl = (size_t) source_length;
-    n = sl < dl ? sl : dl;
-    /* copy first, then fill the tail: when source and destination overlap,
-     * the fill region lies behind the copied part, so every source byte is
-     * read (by vrt$$move) before it can be overwritten - the MOVC5 overlap
-     * rule. Only n source bytes are needed, so bytes the fill later writes
-     * into [n, dl) were never going to be read. */
-    vrt$$move(destination_array, source_array, n);
-    if (dl > n)
-        vrt$$fill((char *) destination_array + n, (unsigned char) *fill_value, dl - n);
+    /* a destination of no bytes: nothing is moved or filled, and the
+     * addresses are not looked at */
+    if (dl != 0) {
+        if (!destination_array || (source_length && !source_array)) return SS$_ACCVIO;
+        sl = (size_t) source_length;
+        n = sl < dl ? sl : dl;
+        /* copy first, then fill the tail: when source and destination
+         * overlap, the fill region lies behind the copied part, so every
+         * source byte is read (by vrt$$move) before it can be overwritten -
+         * the MOVC5 overlap rule. Only n source bytes are needed, so bytes
+         * the fill later writes into [n, dl) were never going to be read. */
+        vrt$$move(destination_array, source_array, n);
+        if (dl > n)
+            vrt$$fill((char *) destination_array + n, (unsigned char) *fill_value, dl - n);
+    }
     return SS$_NORMAL;
 }
 

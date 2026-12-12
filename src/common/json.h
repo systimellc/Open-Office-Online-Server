@@ -35,12 +35,14 @@
 enum { J_NULL, J_FALSE, J_TRUE, J_NUM, J_STR, J_OBJ, J_ARR };
 
 typedef struct json_val {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     int     type;
     struct dsc$descriptor str;   /* J_STR: the decoded string, class D
                                     (valid in the callback)                */
     int64_t num;       /* J_NUM: the value, if is_int                       */
     int     is_int;    /* J_NUM without fraction/exponent, fits in int64    */
 } json_val;
+#define json_val_BID BLK$K_JSON_VAL
 
 /* return 0 from the callback to stop; json_members() then returns 0 */
 typedef int (*json_cb)(void *ctx, const struct dsc$descriptor *key, const json_val *v);

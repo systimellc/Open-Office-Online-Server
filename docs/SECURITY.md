@@ -427,6 +427,19 @@ what editing does and does not do yet). What is built:
   described above, holds this one document, and talks to the service
   over two pipes - its ends of them and the null device are the only
   handles it inherits.
+- **Warm workers** (from 0.53.0; README, "Warm workers") change when a
+  worker is started, not what it is. A warm worker is started before
+  its document is known - the same program in the same sandbox, with a
+  job directory, a SID and a profile of its own - and waits. Its first
+  frame names its document: a file name in its own job directory, which
+  the worker checks before it opens anything (lokworker.c, warm_open) -
+  one separator, no further one, not `.` or `..`, at most 4096 bytes.
+  Then it is that document's worker and ends with it: a warm worker is
+  never given a second document, so what one document leaves in a
+  LibreOffice cannot reach another, as before. Those that wait are ended
+  after an hour, when there are more than the open documents call for,
+  and when the service stops, and their job directories are deleted
+  with them.
 - **The session id is the credential** for a session's tiles (the
   document's content), its input and its save. It is in the path of those
   requests and in a `data-sid` attribute of the editor page, never in a
@@ -439,9 +452,10 @@ what editing does and does not do yet). What is built:
     words, and Shift with Return and Tab - with any other key they would
     reach LibreOffice's own shortcuts, which nobody has reviewed for a
     shared server; no function key, but F2 in a spreadsheet (it edits
-    the cell);
+    the cell) and in a presentation (it edits the selected shape's text);
   - *the mouse*: a click or a move with the left button, at most a triple
-    click, with Shift or with nothing;
+    click, with Shift or with nothing. In a presentation (from 0.53.0) it
+    drags shapes, and a release after a move counts as a change;
   - *commands* by their exact names, one list for each kind of document
     (`wf_uno_allowed`). Both kinds: bold, italic, underline,
     strikethrough, clear formatting, select all, undo and redo. A text,
@@ -450,7 +464,14 @@ what editing does and does not do yet). What is built:
     0.30.580), twenty-three more: the six alignments, wrap text, merge
     and centre, five number formats and the two for decimals, rows and
     columns inserted and deleted, AutoSum, the two sorts, selecting a
-    column and a row. Each was sent to LibreOffice 24.2 and watched: it
+    column and a row. A presentation (from 0.53.0), a list of its own of
+    twenty-one: the text's formatting where Impress has the same command
+    (bold, italic, underline, strikethrough, sub- and superscript, the
+    four alignments, bullets, numbering), select all, undo and redo,
+    Impress's clear formatting and its larger and smaller font, and a new,
+    a duplicated and a deleted slide - which the worker does not pass on
+    for the last slide, and the new and the duplicated not for a 256th
+    slide. Each was sent to LibreOffice 24.2 and watched: it
     changes the document or the selection and opens no dialog - a dialog
     in a worker is a window nobody can answer, and the session of
     everybody in the document would wait for it. Left out after that:
@@ -458,7 +479,7 @@ what editing does and does not do yet). What is built:
     (dialogs). Merge and centre asks when a cell but the first has
     content; LibreOffice closes that dialog unanswered and merges
     nothing;
-  - *a value* for one of twelve things: a font or a paragraph style (a
+  - *a value* for one of thirteen things: a font or a paragraph style (a
     name: well-formed UTF-8 of at most 100 bytes without control
     characters), a font size (1 to 999.9), the colour of the letters, of
     the highlight or of a spreadsheet's cells (0 to 16777215, or -1 for
@@ -470,8 +491,12 @@ what editing does and does not do yet). What is built:
     sees the workbook at that moment, so that a place that has moved with
     another editor's change deletes nothing nobody chose, and never the
     last sheet shown -, and a new name for the sheet shown (1 to 31
-    characters, none of `[ ] : * ? / \`). A text takes a text's, a
-    spreadsheet a spreadsheet's. The page says *which* and the
+    characters, none of `[ ] : * ? / \`); a presentation's slide to go to
+    (from 0.53.0), named as a sheet is and gone to only where the slide at
+    that place has that name - by the view's part (`setPart`), not by a
+    command. A text takes a text's, a spreadsheet a spreadsheet's, a
+    presentation its own: the font, the size, the two colours and the
+    slide. The page says *which* and the
     value; the command and its arguments are written by the worker
     (`wf_arg_command`), a name as the inside of a JSON string. No command
     name and no argument name ever comes from a page - that is how
@@ -576,8 +601,8 @@ what editing does and does not do yet). What is built:
   the lock, the session ends for every editor: a save from here would
   replace a change nobody here has seen.
   Every save is a PutFile with the token of the user who saved. In a farm
-  (`ClusterLockDir`) only one server opens a document for editing at a
-  time.
+  only one server opens a document for editing at a time: the host's lock
+  refuses the second (WOPI Lock, 409).
 - **Broadcast** shows the converted PDF. The first presenter to open a
   show drives it; only that session can set the slide. Attendees follow:
   they can read the number of the current slide and cannot set it.
@@ -620,7 +645,7 @@ worker too (README, *The reading view*), and is on by default
   selections again against its own lists.
 - **No lock, no write.** It reads the file with GetFile, as the PDF view
   does, under the same `CheckFileInfo` checks; it takes no WOPI lock and
-  no cluster lock and never calls PutFile. A document whose host forbids
+  never calls PutFile. A document whose host forbids
   printing or copying is refused as before.
 - **Shared only with readers of the same version.** Readers share a
   worker when the host named the same `Version` of the same `WOPISrc` to
@@ -700,6 +725,13 @@ everything above, and:
   document put in with `textContent` - so nothing depends on the policy
   being applied there. The frame it shows the PDF in, where it shows the
   PDF, is of its own origin.
+- **A presentation that is edited** (from 0.53.0) is not a reading view:
+  each editor has a view of their own, as in a text, and the rules for
+  editors above. The pictures of the slides beside the slide are painted
+  by a view of the worker's that no page names and no input reaches
+  (`lokworker.c`, `g_thumb`); the reports of changed areas that view and
+  the load-time view are sent are not taken - they are moved from slide
+  to slide for the painting. One of more than 256 slides is not edited.
 
 ## The service
 
@@ -817,5 +849,5 @@ everything above, and:
   told to trust the old one have to be told again.
 - Sessions live in the memory of the server that created them. Several
   servers behind a load balancer need it to keep a session's requests on
-  that server; a restart ends the sessions. What servers share is the
-  edit lock of a document (`ClusterLockDir`).
+  that server; a restart ends the sessions. Which server edits a document
+  is decided by the host's lock; the servers share no storage.

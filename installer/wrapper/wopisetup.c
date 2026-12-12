@@ -214,9 +214,6 @@ static const field g_fields[] = {
     { L"SIDS", L"SandboxRestrictedSids", L"Restrict the worker token", F_BOOL, 7, 1,
       L"The worker reaches its own job folder and what every local user may read - not the log, "
       L"other jobs, the proof keys or other workers. Keep it on." },
-    { L"CLUSTERDIR", L"ClusterLockDir", L"Cluster lock directory (optional)", F_TEXT, 7, 0,
-      L"A shared folder (a Cluster Shared Volume) for the edit lock of a server farm. Leave it empty "
-      L"on a single server." },
     { L"STARTURLS", L"StartPageUrls", L"Start-page reservations (recorded by the installation)", F_LIST, 7, 0,
       L"The start-page addresses the installation reserved with HTTP.sys, recorded so that it can "
       L"release them again. Leave it empty." },
@@ -229,7 +226,7 @@ static const field g_fields[] = {
 
 static const wchar_t *const g_titles[NPAGES] = {
     L"Open Office Online Server", L"Server addresses", L"WOPI hosts", L"Certificate", L"Features",
-    L"LibreOffice and fonts", L"Limits and logging", L"Sandbox and cluster", L"Ready to install", L"Installing",
+    L"LibreOffice and fonts", L"Limits and logging", L"Sandbox and start page", L"Ready to install", L"Installing",
 };
 static const wchar_t *const g_subtitles[NPAGES] = {
     L"A WOPI server for SharePoint, Exchange and Skype for Business.",
@@ -239,7 +236,7 @@ static const wchar_t *const g_subtitles[NPAGES] = {
     L"What this server offers.",
     L"Where LibreOffice and extra fonts are.",
     L"Resource limits and the log files. A field left empty keeps the current value.",
-    L"How tightly the document worker is confined, and the cluster lock.",
+    L"How tightly the document worker is confined, and the start-page reservations.",
     L"Review and install. The Windows Installer package applies the settings.",
     L"Please wait while the package installs.",
 };

@@ -111,6 +111,21 @@ unsigned int vrt$$zcheck(unsigned int zone, const void *p);   /* tags   */
  * length of a class D string checked against the block it describes */
 unsigned int vrt$$zcheck_len(unsigned int zone, const void *p, uint64_t n);
 
+/* A program error - a descriptor a routine does not take, a required
+ * argument that is missing (vrt$routines.h, "program errors"): reports it
+ * (routine, condition, what is wrong, the descriptor d of form bits, 32 or
+ * 64, or none with 0) and ends the process there. Does not return.
+ * (fatal.c: a source of its own, so that a program that links one of the
+ * routines that call it - the setup wizard links movc.c alone - does not
+ * have to link the zone allocator for it.) */
+#if defined(__GNUC__) || defined(__clang__)
+#  define VRT$NORETURN __attribute__((noreturn))
+#else
+#  define VRT$NORETURN __declspec(noreturn)
+#endif
+VRT$NORETURN void vrt$$fatal(const char *routine, unsigned int condition, const char *why,
+                             const void *d, int bits);
+
 /* ---- ASTs and event flags (ast.c) -------------------------------------- */
 /* AST control block: allocated (and charged against ASTLM) when a service
  * accepts a request, so that delivering the AST later cannot fail */

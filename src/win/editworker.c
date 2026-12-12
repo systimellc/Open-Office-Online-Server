@@ -183,6 +183,8 @@ out:
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if lodir,
 *               profile, in or err are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *               Ends the process.
 *               Opens or creates files (CreateFileW).
 *               Starts, ends or controls processes and jobs
@@ -198,6 +200,8 @@ out:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-11  Bruli       Claude       in NULL: a warm worker (mode warm), its document named later
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -205,11 +209,14 @@ out:
 edit_worker *plat_edit_start(const config *c, const struct dsc$descriptor *lodir, const struct dsc$descriptor *profile,
                              const struct dsc$descriptor *in, struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
     DSC_IN(lodir);
     DSC_IN(profile);
-    DSC_IN(in);
+    DSC_IN_OPT(in);
     DSC_IN(err);
     static const $DESCRIPTOR(k_edit, "edit");
+    static const $DESCRIPTOR(k_warm, "warm");
+    static const $DESCRIPTOR(k_none, "-");
     static const $DESCRIPTOR(k_tmp, "\\tmp");
     static const DESCRIPTOR_W(w_nul_dev, L"NUL");
     static const $DESCRIPTOR(m_pipe, "cannot create the worker pipes");
@@ -252,9 +259,10 @@ edit_worker *plat_edit_start(const config *c, const struct dsc$descriptor *lodir
         str$copy_dx(err, &m_setup);
         goto done;
     }
-    /* "worker" "lodir" "profile" edit "input" */
+    /* "worker" "lodir" "profile" edit "input" - or, for a warm worker,
+     * warm and a placeholder: the input comes with the first frame */
     if (!add_arg(&cmd, &c->worker_path) || !add_arg(&cmd, lodir) || !add_arg(&cmd, profile) ||
-        !add_arg(&cmd, &k_edit) || !add_arg(&cmd, in) || !build_env(lodir, &tmp, &env)) {
+        !add_arg(&cmd, in ? &k_edit : &k_warm) || !add_arg(&cmd, in ? in : &k_none) || !build_env(lodir, &tmp, &env)) {
         str$copy_dx(err, &m_setup);
         goto done;
     }
@@ -605,11 +613,14 @@ int plat_edit_send(edit_worker *w, unsigned char type, const struct dsc64$descri
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if body is not
+*               a valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -617,6 +628,7 @@ int plat_edit_send(edit_worker *w, unsigned char type, const struct dsc64$descri
 int plat_edit_recv(edit_worker *w, unsigned char *type, buf *body, size_t max, unsigned timeout_ms,
                    struct dsc$descriptor *err)
 {
+    BLK_IN(body, buf);
     DSC_IN(err);
     static const $DESCRIPTOR(m_read, "edit worker closed or failed");
     static const $DESCRIPTOR(m_late, "edit worker did not answer in time");

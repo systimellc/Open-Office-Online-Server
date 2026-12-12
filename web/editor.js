@@ -80,6 +80,19 @@
  *                             and the commands that select all, a column,
  *                             a row
  *   POST client?...           the headers, as for the editor
+ *
+ * A presentation that is edited - from 0.53.0 - has a page of its own below
+ * the bar too (web/deck.html, body data-kind="deck"; DECK). It shows one
+ * slide at a time, fitted into the window, the slides as small pictures
+ * beside it, and the frame of the shape that is selected. The slide is the
+ * view's own on the server: the answers say which one it is (part) and
+ * what slides there are (slides), and the page goes to another one by its
+ * place and its name:
+ *   GET  tile?part=<slide>&...  a piece of the slide - or all of a slide,
+ *                             small: the picture beside it
+ *   POST input?vs=<n>         t=a&a=13&b=<place>:<name> (wframe.h,
+ *                             WF_ARG_SLIDE), besides what the editor of a
+ *                             text sends; the mouse drags shapes
  */
 (function () {
   'use strict';
@@ -89,6 +102,7 @@
   var statusEl = $('status'), keys = $('keys'), ribbon = $('ribbon'), pal = $('pal');
   var MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
   var SHEET = document.body.dataset.kind === 'sheet';
+  var DECK = document.body.dataset.kind === 'deck';
   var READ = document.body.dataset.mode === 'read';
   var colhdr = $('colhdr'), rowhdr = $('rowhdr'), grid = $('grid'), nameEl = $('namebox'), fxEl = $('fx');
 
@@ -199,6 +213,17 @@
   var ox = 0, oy = 0;                  /* which of them is at the canvas's corner */
   var ZOOMS = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
   function fitWidth() { return docW ? paper.clientWidth / (docW / 15) : 1; }
+  /* A presentation's slide is shown whole, as PowerPoint shows it: as large
+   * as the window lets it be with a margin around it, and no larger than
+   * the largest zoom. */
+  var MARGIN = 16;
+  function fitSlide() {
+    if (!docW || !docH) return 1;
+    return Math.max(0.05, Math.min((paper.clientWidth - 2 * MARGIN) / (docW / 15),
+                                   (paper.clientHeight - 2 * MARGIN) / (docH / 15)));
+  }
+  /* what "fit" is: the width of the window - for a presentation the slide */
+  function fitZoom() { return DECK ? fitSlide() : fitWidth(); }
   /* fit: z is the width of the window. Then the document must not come
    * out a pixel wider than the window through the rounding - it would
    * scroll sideways by that pixel. */
@@ -208,7 +233,9 @@
     /* what is at the top of the window stays there, and what is in the
      * middle of its width */
     if (pxH) { cy = (paper.scrollTop * S) / pxH; cx = (paper.scrollLeft * S + cv.width / 2) / pxW; }
-    lim = Math.max(ZOOMS[0], Math.min(ZOOMS[ZOOMS.length - 1], z));
+    /* a slide is made as small as the window is (a phone): below the
+     * smallest zoom of the steps */
+    lim = Math.max(DECK ? 0.05 : ZOOMS[0], Math.min(ZOOMS[ZOOMS.length - 1], z));
     tw = Math.max(1, Math.round(TILE * 15 / (lim * S)));
     if (fit && lim === z) tw = Math.max(tw, Math.ceil(TILE * docW / Math.max(1, Math.floor(paper.clientWidth * S))));
     /* another zoom is another grid of tiles; the same zoom again - the
@@ -235,6 +262,8 @@
     var f = fitWidth();
     if (!docW) return;
     if (SHEET) { applyZoom(zoom, false); return; }
+    /* a slide is fitted to the window, until a zoom is chosen */
+    if (DECK) { if (zoomMode !== 'set') applyZoom(fitSlide(), false); return; }
     if (zoomMode === 'fit' || (zoomMode === 'auto' && f < 1)) applyZoom(f, true);
     else if (zoomMode === 'auto') applyZoom(1, false);
   }
@@ -284,6 +313,8 @@
   function centre() {
     /* a grid begins at the left, beside its row headers */
     sheet.style.marginLeft = SHEET ? '0px' : (Math.max(0, Math.floor((paper.clientWidth * S - pxW) / 2)) / S) + 'px';
+    /* a slide stands in the middle of the height too */
+    if (DECK) sheet.style.marginTop = (Math.max(0, Math.floor((paper.clientHeight * S - pxH) / 2)) / S) + 'px';
   }
   /* The canvas is as large as the window onto the document, or as the
    * document where that is smaller. Its size in pixels is a whole number,
@@ -383,12 +414,15 @@
    * of its pixels and - unless it is the number the page named - the
    * pixels. All of it is read before any of it is painted: an answer
    * that is not what it should be changes nothing. Returns whether it
-   * was taken. */
-  var BAND = 32, BANDS = TILE / BAND;
-  function takeTile(t, buf) {
-    var b = new Uint8Array(buf), at = 1, i, len, px, numbers = [], parts = [], c2;
-    if (b.length < 1 || b[0] !== BANDS) return false;
-    for (i = 0; i < BANDS; i++) {
+   * was taken. A tile is w pixels wide and h high: TILE both, or the
+   * size of a slide's picture (DECK), whose last band is as high as what
+   * is left of it (tile.h). */
+  var BAND = 32;
+  function takeTile(t, buf, w, h) {
+    var b = new Uint8Array(buf), at = 1, i, len, px, numbers = [], parts = [], c2, n = Math.ceil(h / BAND), rows;
+    if (b.length < 1 || b[0] !== n) return false;
+    for (i = 0; i < n; i++) {
+      rows = Math.min(BAND, h - i * BAND);
       if (at + 9 > b.length) return false;
       numbers.push(hex8(b, at));
       at += 9;
@@ -402,7 +436,7 @@
       len = (b[at] << 24 | b[at + 1] << 16 | b[at + 2] << 8 | b[at + 3]) >>> 0;
       at += 4;
       if (at + len > b.length) return false;
-      px = unpack(b, at, at + len, TILE * BAND);
+      px = unpack(b, at, at + len, w * rows);
       if (!px) return false;
       parts.push(px);
       at += len;
@@ -410,11 +444,12 @@
     if (at !== b.length) return false;
     if (!t.cv) {
       t.cv = document.createElement('canvas');
-      t.cv.width = t.cv.height = TILE;
+      t.cv.width = w;
+      t.cv.height = h;
     }
     c2 = t.cv.getContext('2d');
-    for (i = 0; i < BANDS; i++)
-      if (parts[i]) c2.putImageData(new ImageData(parts[i], TILE, BAND), 0, i * BAND);
+    for (i = 0; i < n; i++)
+      if (parts[i]) c2.putImageData(new ImageData(parts[i], w, Math.min(BAND, h - i * BAND)), 0, i * BAND);
     t.bands = numbers;
     return true;
   }
@@ -422,12 +457,13 @@
     var sent = t.want, ep = epoch;
     t.busy = true;
     tilesOut++;
-    get('tile?part=0&x=' + t.tx * tileTw + '&y=' + t.ty * tileTw + '&tw=' + tileTw + '&th=' + tileTw +
+    /* a presentation's: the slide this view shows */
+    get('tile?part=' + (DECK ? slide : 0) + '&x=' + t.tx * tileTw + '&y=' + t.ty * tileTw + '&tw=' + tileTw + '&th=' + tileTw +
         '&cw=' + TILE + '&ch=' + TILE + '&z=' + (t.bands ? t.bands.join('') : '0'))
       .then(function (r) { return r && r.ok ? r.arrayBuffer() : null; })
       .then(function (b) {
-        if (ep !== epoch) return;              /* the zoom changed meanwhile: a tile of another grid */
-        if (!b || !takeTile(t, b)) {
+        if (ep !== epoch) return;              /* the zoom (the slide) changed meanwhile: a tile of another grid */
+        if (!b || !takeTile(t, b, TILE, TILE)) {
           /* not an answer the page can use: next time it asks for all of the tile */
           t.bands = null;
           t.tries++;
@@ -445,6 +481,8 @@
          * asked for again, longer every time */
         if (t.tries) t.after = Date.now() + Math.min(3000, 300 * t.tries);
         pumpTiles();
+        /* the pictures of the slides come when the slide has what it needs */
+        if (DECK) pumpThumbs();
       });
   }
   function pumpTiles() {
@@ -503,6 +541,8 @@
    * change the content (fxro: it is longer than it shows, or has a line
    * break) */
   var cell = null, addr = '', fxText = '', fxRO = false;
+  /* of a presentation: the frame of the selected shape {x, y, w, h}, or null */
+  var gsel = null;
   /* a cell is being edited: its text cursor is the cursor */
   function inCell() { return SHEET && cell && !cell.on; }
   /* something to copy: a selection - or in a spreadsheet the cell at the
@@ -575,6 +615,11 @@
       ctx.strokeRect(Math.round(cell.x * ppt) - ox, Math.round(cell.y * ppt) - oy,
                      Math.max(2, Math.round(cell.w * ppt)), Math.max(2, Math.round(cell.h * ppt)));
     }
+    /* a presentation's selected shape: its frame, and a handle at each
+     * corner and in the middle of each side, where LibreOffice has the
+     * ones that make it larger and smaller. The frame is dashed while its
+     * text is edited - the cursor is in it -, as PowerPoint draws it. */
+    if (DECK && gsel && !ended) drawFrame();
     if (cur && cur.on && caretOn && focused && !ended) {
       ctx.fillStyle = '#000';
       ctx.fillRect(Math.round(cur.x * ppt) - ox, Math.round(cur.y * ppt) - oy,
@@ -582,6 +627,23 @@
     }
     if (SHEET) drawHeaders();
     pumpTiles();
+  }
+  function drawFrame() {
+    var x = Math.round(gsel.x * ppt) - ox, y = Math.round(gsel.y * ppt) - oy, i, hx, hy,
+        w = Math.max(1, Math.round(gsel.w * ppt)), h = Math.max(1, Math.round(gsel.h * ppt)), k = Math.round(7 * S);
+    ctx.strokeStyle = '#006d75';
+    ctx.lineWidth = S;
+    if (ctx.setLineDash) ctx.setLineDash(cur && cur.on ? [4 * S, 3 * S] : []);
+    ctx.strokeRect(x + 0.5, y + 0.5, w, h);
+    if (ctx.setLineDash) ctx.setLineDash([]);
+    ctx.fillStyle = '#fff';
+    for (i = 0; i < 9; i++) {
+      if (i === 4) continue;                  /* the middle is no handle */
+      hx = x + Math.round(w * (i % 3) / 2) - (k >> 1);
+      hy = y + Math.round(h * Math.floor(i / 3) / 2) - (k >> 1);
+      ctx.fillRect(hx, hy, k, k);
+      ctx.strokeRect(hx + 0.5, hy + 0.5, k - 1, k - 1);
+    }
   }
   setInterval(function () {
     if (!cur || !cur.on || !focused || ended) return;
@@ -651,8 +713,10 @@
       docW = j.doc[0];
       docH = j.doc[1];
       layout();
-      /* another size is another layout: the pages are asked for again */
+      /* another size is another layout: the pages are asked for again -
+       * and a presentation's pictures of the slides are made anew */
       if (!SHEET) getPages();
+      if (DECK) slidesKey = '';
     }
     /* an answer that was overtaken by a later one says nothing new */
     if (typeof j.gen === 'number' && j.gen >= gen) {
@@ -680,6 +744,10 @@
           showCell(typeof j.addr === 'string' ? j.addr : '', typeof j.fx === 'string' ? j.fx : '', j.fxro === true);
         }
         if (SHEET && Array.isArray(j.sheets) && typeof j.part === 'number') showSheets(j.part, j.sheets);
+        if (DECK) {
+          gsel = Array.isArray(j.gsel) && j.gsel.length === 4 ? {x: j.gsel[0], y: j.gsel[1], w: j.gsel[2], h: j.gsel[3]} : null;
+          if (Array.isArray(j.slides) && typeof j.part === 'number') showSlides(j.part, j.slides);
+        }
         showStates();
         selChanged();
         placeKeys();
@@ -784,7 +852,7 @@
              ArrowLeft: 1026, ArrowRight: 1027, ArrowUp: 1025, ArrowDown: 1024,
              Home: 1028, End: 1029, PageUp: 1030, PageDown: 1031};
   var SHIFT = 0x1000, CTRL = 0x2000;       /* with the keys that move the cursor */
-  var F2 = 769;                            /* a spreadsheet's: edit the cell     */
+  var F2 = 769;                            /* edit the cell, the shape's text    */
   /* Ctrl (Cmd) with one of these does what the buttons do */
   var SHORTCUT = {b: '.uno:Bold', i: '.uno:Italic', u: '.uno:Underline', z: '.uno:Undo', y: '.uno:Redo',
                   a: '.uno:SelectAll', s: 'save'};
@@ -900,6 +968,9 @@
        * next cell - with Shift to the one above and the one to the left,
        * which is also why Shift+Tab does not leave the grid here as it
        * leaves a text; Backspace, see backspace(). */
+      /* A presentation's F2 edits the text of the selected shape, as in
+       * PowerPoint (wframe.c, wf_key_ok) */
+      if (DECK && !ctrl && !e.altKey && !e.shiftKey && e.key === 'F2') { e.preventDefault(); key(F2); return; }
       if (SHEET && !ctrl && !e.altKey) {
         if (e.key === 'F2' && !e.shiftKey) { e.preventDefault(); key(F2); return; }
         if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); key(KEY[e.key] | (e.shiftKey ? SHIFT : 0)); return; }
@@ -1281,7 +1352,7 @@
     choose($('f-style'), st.StyleApply);
     /* the page of the cursor - a reading view has none that moves, and
      * shows the page in the window (showPage) */
-    if (!READ && $('s-page') && st.StatePageNumber !== undefined) $('s-page').textContent = st.StatePageNumber;
+    if (!READ && !DECK && $('s-page') && st.StatePageNumber !== undefined) $('s-page').textContent = st.StatePageNumber;
     if ($('s-words') && st.StateWordCount !== undefined) $('s-words').textContent = st.StateWordCount;
     /* a spreadsheet's status bar: how many rows and columns are selected
      * and, as Excel has it, the average and the sum of the numbers among
@@ -1375,10 +1446,13 @@
     else if (what === 'zoomin') stepZoom(true);
     else if (what === 'zoomout') stepZoom(false);
     else if (what === 'zoom100') { zoomMode = 'set'; applyZoom(1, false); }
-    else if (what === 'fit') { zoomMode = 'fit'; applyZoom(fitWidth(), true); }
+    else if (what === 'fit') { zoomMode = 'fit'; applyZoom(fitZoom(), !DECK); }
     else if (what === 'zoomflip') {
-      /* the number in the status bar: between the width of the window and 100 % */
-      if (zoomMode === 'fit') { zoomMode = 'set'; applyZoom(1, false); } else { zoomMode = 'fit'; applyZoom(fitWidth(), true); }
+      /* the number in the status bar: between the width of the window and
+       * 100 % - a slide fitted to the window (which it is to begin with,
+       * "auto") and 100 % */
+      if (DECK ? zoomMode !== 'set' : zoomMode === 'fit') { zoomMode = 'set'; applyZoom(1, false); }
+      else { zoomMode = 'fit'; applyZoom(fitZoom(), !DECK); }
     }
     else if (what === 'more') {
       row = $('p-home');
@@ -1929,6 +2003,167 @@
     $('b-addsheet').addEventListener('click', function () { addSheet(part); back(); });
   }
 
+  /* ---- a presentation's slides --------------------------------------- */
+  /* The slides beside the slide, as small pictures of them (web/deck.html,
+   * #thumbs), as the server says with the state of the view (sync: part,
+   * slides). A click on one goes to it - by its place and its name, as a
+   * sheet is gone to: with others editing, a place alone may be another
+   * slide's by the time it arrives (wframe.h, WF_ARG_SLIDE). The arrows of
+   * the status bar go to the slide before and after it, as Page Up and
+   * Page Down do (LibreOffice's keys); "New slide", "Duplicate slide" and
+   * "Delete slide" of the ribbon are LibreOffice's commands, and the view
+   * goes to the new slide, or to the one after the deleted one.
+   *
+   * A picture is all of its slide in one small tile, fetched as a tile is,
+   * with the numbers of its bands: what has not changed does not travel.
+   * It is fetched again when the server's count of changes for the slide
+   * has moved (another editor's, or this page's own, typing on it), a
+   * moment after the last move - typing moves it with every key - and when
+   * the slides are others than they were (one was added, deleted, hidden):
+   * then all of them, as their places have moved. One at a time, and only
+   * while the slide in the window has all its tiles: the pictures wait
+   * for what is worked on. */
+  var slide = 0, slides = [], slidesKey = '', thumbs = [], thumbsEl = $('thumbs'), thumbOut = 0, thumbTimer = 0;
+  var THUMB_WAIT = 600;                   /* ms after a change of a slide     */
+  function thumbSize() {
+    var w = 150, h = Math.round(w * docH / docW);
+    if (h > 150) { h = 150; w = Math.round(h * docW / docH); }
+    return {w: w, h: h, cw: Math.max(1, Math.round(w * S)), ch: Math.max(1, Math.round(h * S))};
+  }
+  function slideName(i) { return T(slides[i][1] ? 'js.slide_hidden' : 'js.slide_n', i + 1); }
+  /* the slides as the server says they are now; p: the one of this view */
+  function showSlides(p, list) {
+    var key = JSON.stringify(list.map(function (x) { return [x[0], x[1]]; })), i, t, now = Date.now();
+    if (!list[p]) return;
+    slides = list;
+    if (key !== slidesKey || thumbs.length !== list.length) {
+      slidesKey = key;
+      buildThumbs();
+    } else {
+      for (i = 0; i < thumbs.length; i++) {
+        t = thumbs[i];
+        if (t.chg !== list[i][2]) {
+          t.chg = list[i][2];
+          t.want++;
+          t.after = now + THUMB_WAIT;
+        }
+      }
+    }
+    if (p !== slide) {
+      slide = p;
+      otherSlide();
+    }
+    markThumbs();
+    pumpThumbs();
+  }
+  /* another slide in the window: the tiles are another slide's - the
+   * cursor, the selection and the frame are the view's, and come with
+   * the same answer */
+  function otherSlide() {
+    forgetTiles();
+    layout();
+    paper.scrollTop = 0;
+    needDraw();
+  }
+  function buildThumbs() {
+    var i, z, b, n, c, t;
+    thumbs = [];
+    if (!thumbsEl) return;
+    while (thumbsEl.firstChild) thumbsEl.removeChild(thumbsEl.firstChild);
+    if (!docW || !docH) return;
+    z = thumbSize();
+    for (i = 0; i < slides.length; i++) {
+      b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'thumb';
+      b.setAttribute('data-i', String(i));
+      n = document.createElement('span');
+      n.className = 'n';
+      n.textContent = String(i + 1);
+      c = document.createElement('canvas');
+      c.width = z.cw;
+      c.height = z.ch;
+      c.style.width = z.w + 'px';
+      c.style.height = z.h + 'px';
+      b.appendChild(n);
+      b.appendChild(c);
+      thumbsEl.appendChild(b);
+      t = {i: i, btn: b, cv: c, bands: null, want: 1, got: 0, busy: false, tries: 0, after: 0,
+           chg: slides[i][2], cw: z.cw, ch: z.ch};
+      thumbs.push(t);
+    }
+  }
+  /* which picture is the slide's in the window, which are hidden, the
+   * status bar's "Slide 2 of 7", and what the buttons can do */
+  function markThumbs() {
+    var i, b, on = null;
+    for (i = 0; i < thumbs.length; i++) {
+      b = thumbs[i].btn;
+      b.classList.toggle('on', i === slide);
+      b.classList.toggle('hid', !!slides[i][1]);
+      b.title = slideName(i);
+      b.setAttribute('aria-label', slideName(i));
+      if (i === slide) { b.setAttribute('aria-current', 'true'); on = b; } else b.removeAttribute('aria-current');
+    }
+    if (on && on.scrollIntoView) on.scrollIntoView({block: 'nearest', inline: 'nearest'});
+    if ($('s-page')) $('s-page').textContent = T('js.slide_of', slide + 1, slides.length);
+    if ($('b-delslide')) $('b-delslide').disabled = ended || slides.length < 2;
+    if ($('b-prev')) $('b-prev').disabled = ended || slide <= 0;
+    if ($('b-next')) $('b-next').disabled = ended || slide >= slides.length - 1;
+  }
+  function goSlide(i) {
+    if (ended || !slides[i] || i === slide) return;
+    arg(13, i + ':' + slides[i][0]);
+  }
+  /* the next picture to fetch: the slide's own first, then the nearest to it */
+  function pumpThumbs() {
+    var i, t, best = null, now = Date.now(), later = 0;
+    if (!DECK || ended || !docW || thumbOut || tilesOut) return;
+    for (i = 0; i < thumbs.length; i++) {
+      t = thumbs[i];
+      if (t.busy || t.got === t.want || t.tries > 20) continue;
+      if (t.after > now) { later = later ? Math.min(later, t.after) : t.after; continue; }
+      if (!best || Math.abs(i - slide) < Math.abs(best.i - slide)) best = t;
+    }
+    if (!best && later && !thumbTimer)
+      thumbTimer = setTimeout(function () { thumbTimer = 0; pumpThumbs(); }, later - now + 20);
+    if (best) fetchThumb(best);
+  }
+  function fetchThumb(t) {
+    var sent = t.want, list = thumbs;
+    t.busy = true;
+    thumbOut++;
+    get('tile?part=' + t.i + '&x=0&y=0&tw=' + docW + '&th=' + docH + '&cw=' + t.cw + '&ch=' + t.ch +
+        '&z=' + (t.bands ? t.bands.join('') : '0'))
+      .then(function (r) { return r && r.ok ? r.arrayBuffer() : null; })
+      .then(function (b) {
+        if (list !== thumbs) return;          /* the slides changed meanwhile: another list */
+        if (!b || !takeTile(t, b, t.cw, t.ch)) { t.bands = null; t.tries++; return; }
+        t.got = sent;
+        t.tries = 0;
+      })
+      .catch(function () { t.tries++; })
+      .then(function () {
+        t.busy = false;
+        thumbOut--;
+        if (t.tries) t.after = Date.now() + Math.min(3000, 300 * t.tries);
+        pumpThumbs();
+      });
+  }
+  if (thumbsEl) {
+    /* the keyboard stays with the slide: a click on a picture is not a
+     * place to type */
+    thumbsEl.addEventListener('mousedown', function (e) { if (e.target.closest && e.target.closest('.thumb')) e.preventDefault(); });
+    thumbsEl.addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('.thumb') : null;
+      if (!b) return;
+      goSlide(parseInt(b.getAttribute('data-i'), 10));
+      back();
+    });
+  }
+  if ($('b-prev')) $('b-prev').addEventListener('click', function () { goSlide(slide - 1); back(); });
+  if ($('b-next')) $('b-next').addEventListener('click', function () { goSlide(slide + 1); back(); });
+
   /* ---- a text's pages; a reading view: the page in the window, Print -- */
   /* Where the pages of a text are, the server says (pages), in twips; it
    * is asked again when the document's size changes, which is when
@@ -1942,6 +2177,8 @@
   var pages = [], pagesFor = '';
   function getPages() {
     var k = docW + 'x' + docH;
+    /* a presentation's one page is the slide, at 0,0: it has its border too */
+    if (DECK) { pages = docW ? [0, 0, docW, docH] : []; return; }
     if (SHEET || !docW || k === pagesFor) return;
     pagesFor = k;
     get('pages').then(function (r) { return r && r.ok ? r.json() : null; }).then(function (j) {
@@ -2111,7 +2348,9 @@
     kind: 'js.open_kind',
     /* the LibreOffice of the server draws no workbook (LibreOffice 25.8
      * and later on Windows): the log says what the administrator can do */
-    draw: 'js.open_draw'
+    draw: 'js.open_draw',
+    /* a presentation of more slides than are edited (256) */
+    slides: 'js.open_slides'
   };
   function openDoc() {
     post('load').then(function (r) { return r && r.ok ? r.json() : null; }).then(function (j) {

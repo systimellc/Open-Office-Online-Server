@@ -80,10 +80,10 @@
 #ifndef WOPI_VERSION_H
 #define WOPI_VERSION_H
 
-#define WOPI_VERSION_STR  "0.53.0"
-#define WOPI_VERSION_RC   0,53,0,0
-#define WOPI_BUILD_COMMIT "dev"
-#define WOPI_PRODUCT_CODE "{7EB9DF64-E65F-4C2D-A1D4-3849803D851B}"
+#define WOPI_VERSION_STR  "0.53.1"
+#define WOPI_VERSION_RC   0,53,1,0
+#define WOPI_BUILD_COMMIT "local"
+#define WOPI_PRODUCT_CODE "{81B60D8E-F7D8-4617-9329-9871BD36578D}"
 
 /* the name users see: start page, embed code - and now also the service
  * (OpenOfficeOnlineServer), the registry key

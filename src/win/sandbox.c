@@ -176,19 +176,23 @@ static int env_add(struct dsc$descriptor *env, const struct dsc$descriptor *name
 *       c          config *  const           IN
 *       for_edit   int       -               IN
 *
-* Side effects: Starts, ends or controls processes and jobs (CreateJobObjectW,
+* Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
+*               Starts, ends or controls processes and jobs (CreateJobObjectW,
 *               SetInformationJobObject).
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 HANDLE make_job(const config *c, int for_edit)
 {
+    BLK_IN(c, config);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
     JOBOBJECT_BASIC_UI_RESTRICTIONS ui;
     HANDLE job = CreateJobObjectW(NULL, NULL);
@@ -610,12 +614,15 @@ static DWORD grant_jobdir(const struct dsc$descriptor *jobdir_w, const DWORD *jo
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if jobdir_w or
 *               err are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *               Changes security settings of objects (SetTokenInformation).
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -623,6 +630,7 @@ static DWORD grant_jobdir(const struct dsc$descriptor *jobdir_w, const DWORD *jo
 int sandbox_open(const config *c, const struct dsc$descriptor *jobdir_w, sandbox *sb,
                  struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
     DSC_IN(jobdir_w);
     DSC_IN(err);
     static const $DESCRIPTOR(m_open, "OpenProcessToken");
@@ -972,6 +980,7 @@ static int ui_name(HANDLE obj, struct dsc$descriptor *name)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       The two cases that leave the DACL alone are branches, not jumps to the end
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -986,7 +995,7 @@ static DWORD ui_grant(HANDLE obj, const DWORD *sid, DWORD mask)
     BOOL present = FALSE, dflt = FALSE;
     DWORD have = 1024, need = 0, size, i, rc = ERROR_SUCCESS;
     void *a = NULL;
-    int tries;
+    int tries, granted = 0;
 
     /* a descriptor with a handful of entries fits the first buffer; if
      * not, the function says how much it needs, and is asked once more */
@@ -1005,61 +1014,67 @@ static DWORD ui_grant(HANDLE obj, const DWORD *sid, DWORD mask)
         rc = GetLastError();
         goto done;
     }
-    if (!present || !old) goto done;               /* open to everybody */
-    mem_fill(&info, 0, sizeof info);
-    if (!GetAclInformation(old, &info, sizeof info, AclSizeInformation)) {
-        rc = GetLastError();
-        goto done;
-    }
-    for (i = 0; i < info.AceCount; i++) {
-        ACCESS_ALLOWED_ACE *e;
-        if (!GetAce(old, i, &a)) {
+    /* no DACL: the object is open to everybody, and stays so (the two
+     * cases that leave it alone are in the header) */
+    if (present && old) {
+        mem_fill(&info, 0, sizeof info);
+        if (!GetAclInformation(old, &info, sizeof info, AclSizeInformation)) {
             rc = GetLastError();
             goto done;
         }
-        /* only this kind of entry has its SID where SidStart says, and
-         * one that is merely handed down to new desktops grants nothing
-         * on the object itself */
-        e = (ACCESS_ALLOWED_ACE *) a;
-        if (e->Header.AceType == ACCESS_ALLOWED_ACE_TYPE && !(e->Header.AceFlags & INHERIT_ONLY_ACE) &&
-            EqualSid((PSID) &e->SidStart, (PSID) sid) && (e->Mask & mask) == mask)
-            goto done;                             /* granted before */
-    }
-    /* the entries there are, and one more: header, mask, SID (the
-     * structure's last member is the first four bytes of the SID). All of
-     * it multiples of four, as Windows wants an ACL's size to be. */
-    size = info.AclBytesInUse + (DWORD) (sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD)) + GetLengthSid((PSID) sid);
-    size = (size + 3u) & ~3u;
-    if (size > 0xFFFFu) {                          /* an ACL's size is 16 bits */
-        rc = ERROR_INSUFFICIENT_BUFFER;
-        goto done;
-    }
-    acl = (PACL) zalloc(0, size);
-    if (!acl) {
-        rc = ERROR_NOT_ENOUGH_MEMORY;
-        goto done;
-    }
-    /* the revision of the original: a copied entry may be of a kind that
-     * a lower revision does not know */
-    if (!InitializeAcl(acl, size, old->AclRevision)) {
-        rc = GetLastError();
-        goto done;
-    }
-    for (i = 0; i < info.AceCount; i++) {
-        if (!GetAce(old, i, &a) ||
-            !AddAce(acl, old->AclRevision, MAXDWORD, a, ((ACE_HEADER *) a)->AceSize)) {
-            rc = GetLastError();
-            goto done;
+        for (i = 0; i < info.AceCount && !granted; i++) {
+            ACCESS_ALLOWED_ACE *e;
+            if (!GetAce(old, i, &a)) {
+                rc = GetLastError();
+                goto done;
+            }
+            /* only this kind of entry has its SID where SidStart says, and
+             * one that is merely handed down to new desktops grants nothing
+             * on the object itself */
+            e = (ACCESS_ALLOWED_ACE *) a;
+            granted = e->Header.AceType == ACCESS_ALLOWED_ACE_TYPE && !(e->Header.AceFlags & INHERIT_ONLY_ACE) &&
+                      EqualSid((PSID) &e->SidStart, (PSID) sid) && (e->Mask & mask) == mask;
+        }
+        if (!granted) {
+            /* the entries there are, and one more: header, mask, SID (the
+             * structure's last member is the first four bytes of the SID).
+             * All of it multiples of four, as Windows wants an ACL's size
+             * to be. */
+            size = info.AclBytesInUse + (DWORD) (sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD)) +
+                   GetLengthSid((PSID) sid);
+            size = (size + 3u) & ~3u;
+            if (size > 0xFFFFu) {                  /* an ACL's size is 16 bits */
+                rc = ERROR_INSUFFICIENT_BUFFER;
+                goto done;
+            }
+            acl = (PACL) zalloc(0, size);
+            if (!acl) {
+                rc = ERROR_NOT_ENOUGH_MEMORY;
+                goto done;
+            }
+            /* the revision of the original: a copied entry may be of a kind
+             * that a lower revision does not know */
+            if (!InitializeAcl(acl, size, old->AclRevision)) {
+                rc = GetLastError();
+                goto done;
+            }
+            for (i = 0; i < info.AceCount; i++) {
+                if (!GetAce(old, i, &a) ||
+                    !AddAce(acl, old->AclRevision, MAXDWORD, a, ((ACE_HEADER *) a)->AceSize)) {
+                    rc = GetLastError();
+                    goto done;
+                }
+            }
+            /* flags 0: for this object, not handed down to desktops created
+             * on the window station later. At the end: order matters between
+             * entries that deny and entries that allow, and this one allows
+             * a SID that no entry denies. */
+            if (!AddAccessAllowedAceEx(acl, old->AclRevision, 0, mask, (PSID) sid) ||
+                !InitializeSecurityDescriptor(&nsd, SECURITY_DESCRIPTOR_REVISION) ||
+                !SetSecurityDescriptorDacl(&nsd, TRUE, acl, FALSE) || !SetUserObjectSecurity(obj, &what, &nsd))
+                rc = GetLastError();
         }
     }
-    /* flags 0: for this object, not handed down to desktops created on
-     * the window station later. At the end: order matters between
-     * entries that deny and entries that allow, and this one allows a
-     * SID that no entry denies. */
-    if (!AddAccessAllowedAceEx(acl, old->AclRevision, 0, mask, (PSID) sid) ||
-        !InitializeSecurityDescriptor(&nsd, SECURITY_DESCRIPTOR_REVISION) ||
-        !SetSecurityDescriptorDacl(&nsd, TRUE, acl, FALSE) || !SetUserObjectSecurity(obj, &what, &nsd))
-        rc = GetLastError();
 done:
     if (acl) zfree(0, acl);
     if (sd) zfree(0, sd);
@@ -1203,7 +1218,9 @@ static void ui_warn(const struct dsc$descriptor *what, DWORD rc)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       c          config *  const           IN
 *
-* Side effects: Changes the console, the desktop or windows (CloseDesktop).
+* Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
+*               Changes the console, the desktop or windows (CloseDesktop).
 *               Through plat_log, ui_grant, ui_label_low, ui_warn: changes
 *               g_evsrc, g_logdate and g_logfile; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
@@ -1214,12 +1231,14 @@ static void ui_warn(const struct dsc$descriptor *what, DWORD rc)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void sandbox_prepare_desktop(const config *c)
 {
+    BLK_IN(c, config);
     static const $DESCRIPTOR(m_station, "cannot let the workers use the service's window station; with "
                                         "SandboxRestrictedSids LibreOffice will not start");
     static const $DESCRIPTOR(m_desktop, "cannot let the workers use the service's desktop; with "
@@ -1321,6 +1340,8 @@ void sandbox_prepare_desktop(const config *c)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if profile, in,
 *               out or err are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *               Ends the process.
 *               Starts, ends or controls processes and jobs
 *               (AssignProcessToJobObject, CreateProcessAsUserW, ResumeThread,
@@ -1335,6 +1356,7 @@ void sandbox_prepare_desktop(const config *c)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1342,6 +1364,7 @@ void sandbox_prepare_desktop(const config *c)
 int plat_run_worker(const config *c, const struct dsc$descriptor *profile, const struct dsc$descriptor *in,
                     const struct dsc$descriptor *out, struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
     DSC_IN(profile);
     DSC_IN(in);
     DSC_IN(out);

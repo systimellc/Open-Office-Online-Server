@@ -693,7 +693,7 @@ static void quit(int code)
 static int file_url(struct dsc$descriptor *out, const struct dsc$descriptor *path)
 {
     DSC_IN(out);
-    DSC_IN(path);
+    DSC_IN_OPT(path);
     static const $DESCRIPTOR(k_scheme, "file://");
     static const $DESCRIPTOR(k_slash, "/");
     static const $DESCRIPTOR(hx, "0123456789ABCDEF");
@@ -778,6 +778,7 @@ static int with_nul(struct dsc$descriptor *z, const struct dsc$descriptor *s)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-11  Bruli       Claude       Own conversion (text.c); MultiByteToWideChar is not called any more
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -786,16 +787,9 @@ static int to_utf16(struct dsc$descriptor *w, const struct dsc$descriptor *s)
 {
     DSC_IN(w);
     DSC_IN(s);
-    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s->dsc$a_pointer, (int) s->dsc$w_length, NULL, 0);
-    unsigned short bytes;
-    if (n <= 0 && s->dsc$w_length) return 0;
-    if ((size_t) (n + 1) * sizeof(wchar_t) > DSC_MAX) return 0;
-    bytes = (unsigned short) ((size_t) (n + 1) * sizeof(wchar_t));
-    if (!$VMS_STATUS_SUCCESS(str$get1_dx(&bytes, w))) return 0;
-    if (s->dsc$w_length)
-        MultiByteToWideChar(CP_UTF8, 0, s->dsc$a_pointer, (int) s->dsc$w_length, (wchar_t *) w->dsc$a_pointer, n);
-    ((wchar_t *) w->dsc$a_pointer)[n] = 0;
-    return 1;
+    /* the program's own conversion (text.c, "UTF-8 <-> UTF-16"): no call
+     * into Windows for it, and text that is not UTF-8 is refused */
+    return $VMS_STATUS_SUCCESS(utf8_to_utf16_dx(w, s));
 }
 
 /* Why LibreOffice did not load: the Windows error code of each of the two
@@ -1160,6 +1154,7 @@ static const $DESCRIPTOR(d_hook, "no libreofficekit_hook_2 in the library");
 static const $DESCRIPTOR(d_init, "libreofficekit_hook_2 returned no office");
 static const $DESCRIPTOR(d_old, "LibreOfficeKit is older than the worker needs");
 static const $DESCRIPTOR(d_doc, "document not loaded");
+static const $DESCRIPTOR(d_open, "a warm worker got no document of its job directory (WF_OPEN)");
 static const $DESCRIPTOR(d_export, "export failed");
 static const $DESCRIPTOR(d_version, "LibreOffice");
 
@@ -1169,6 +1164,8 @@ static const $DESCRIPTOR(s_lib, "loading LibreOffice's library");
 static const $DESCRIPTOR(s_lib_done, "library loaded");
 static const $DESCRIPTOR(s_start, "starting LibreOffice");
 static const $DESCRIPTOR(s_start_done, "LibreOffice started");
+static const $DESCRIPTOR(s_wait, "waiting for its document (a warm worker)");
+static const $DESCRIPTOR(s_wait_done, "its document named");
 static const $DESCRIPTOR(s_doc, "loading the document");
 static const $DESCRIPTOR(s_doc_done, "document loaded");
 static const $DESCRIPTOR(s_pdf, "writing the PDF");
@@ -1387,6 +1384,9 @@ typedef enum lo_op {
     LO_PAGES,                       /* doc -> said: the page rectangles            */
     LO_TEXTSEL,                     /* doc, view, n[0..2]: what, x, y              */
     LO_DOCSIZE,                     /* doc -> wide, high                           */
+    LO_THUMB,                       /* doc: a presentation's view for the pictures
+                                       of its slides (g_thumb) -> view            */
+    LO_SETPART,                     /* doc, view, part: the view goes to the slide */
     LO_FREE                         /* office, text: a string LibreOffice returned */
 } lo_op;
 
@@ -1397,7 +1397,14 @@ typedef struct lo_call {
     const char *text, *more;
     int view;
     int n[6];
-    int part;                       /* LO_TILE: the slide to paint, -1: none */
+    int part;                       /* LO_TILE: the slide to paint, -1: none;
+                                       LO_SETPART: the slide to go to        */
+    int alt;                        /* LO_TILE: an editor's view of a
+                                       presentation - the view that paints a
+                                       slide the editor's view is not on
+                                       (g_thumb); -1: none (a reading view's,
+                                       which paints every slide as the part
+                                       it is)                                */
     /* A block of ours that LibreOffice reads or writes, as its descriptor:
      * LO_TILE paints into it (and lo_do checks first that it is as large
      * as the tile's width and height say), LO_PASTE reads it. The address
@@ -1418,6 +1425,12 @@ typedef struct lo_call {
 
 static void edit_cb(int type, const char *payload, void *data);
 static void view_open(void *slot, int id);
+/* What the document is (LOK_DOCTYPE_*, which are the WF_KIND_* numbers),
+ * for LibreOffice's thread: edit_cb reads a presentation's reports
+ * otherwise than the others'. Stored by LO_EDIT_BEGIN before it registers
+ * the first callback, and read with an atomic load - g_kind is the frame
+ * loop's, which sets it after the reports have begun. -1: not known. */
+static int g_cb_kind = -1;
 static void fonts_cb(int type, const char *payload, void *data);
 
 /* A workbook's sheets as one view sees them (wframe.h, WF_SYNCED): which
@@ -1448,21 +1461,23 @@ static void sheets_fill(lo_call *c);
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       p          void *    -               IN/OUT
 *
-* Side effects: Calls LibreOfficeKit (createView, destroyView,
+* Side effects: Changes g_cb_kind.
+*               Calls LibreOfficeKit (createView, destroyView,
 *               documentLoadWithOptions, freeError, getCommandValues,
-*               getDocumentSize, getDocumentType, getError, getPartName,
-*               getPartPageRectangles, getParts, getTextSelection,
+*               getDocumentSize, getDocumentType, getError, getPart,
+*               getPartName, getPartPageRectangles, getParts, getTextSelection,
 *               getVersionInfo, getView, initializeForRendering, paintPartTile,
 *               paintTile, paste, postKeyEvent, postMouseEvent, postUnoCommand,
 *               registerCallback, saveAs, setClientVisibleArea, setClientZoom,
-*               setTextSelection, setView), which changes the document or
-*               LibreOffice's state.
+*               setOptionalFeatures, setPart, setTextSelection, setView), which
+*               changes the document or LibreOffice's state.
 *               Through sheets_fill: changes g_sheets.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-10  Bruli       Claude       Presentations: slides painted by the right view; LO_THUMB, LO_SETPART
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1483,6 +1498,18 @@ static int lo_do(void *p)
         return 1;
     case LO_EDIT_BEGIN:
         c->doc->pClass->initializeForRendering(c->doc, c->text);
+        /* A presentation's reports of changed areas name the slide
+         * ("x, y, w, h, part, mode") once this is set - which LibreOffice
+         * reads whenever it reports, so after the load is not too late
+         * (tried with 24.2). Without it an area says nothing of the slide
+         * it is on (edit_cb). Only for a presentation: the feature is
+         * LibreOffice's own client's, and nobody has looked at what it does
+         * to the reports of a workbook. setOptionalFeatures sets all the
+         * features at once; this worker sets no other. */
+        __atomic_store_n(&g_cb_kind, c->doc->pClass->getDocumentType(c->doc), __ATOMIC_RELEASE);
+        if (__atomic_load_n(&g_cb_kind, __ATOMIC_ACQUIRE) == WF_KIND_SLIDES &&
+            LOK_HAS(c->office, lok_office_class, setOptionalFeatures))
+            c->office->pClass->setOptionalFeatures(c->office, LOK_FEATURE_PART_IN_INVALIDATION_CALLBACK);
         /* registerCallback binds to the current view - the one created at
          * load; it is remembered, because results of commands posted with
          * "tell when done" are delivered only to a view that has a
@@ -1531,6 +1558,22 @@ static int lo_do(void *p)
         if (!c->data || !c->data->dsc64$pq_pointer || c->n[0] <= 0 || c->n[1] <= 0 ||
             (uint64_t) c->n[0] * (uint64_t) c->n[1] * 4u > c->data->dsc64$q_length)
             return 0;
+        /* An editor's slide - one of those there are now: another editor
+         * may have deleted the one the page asked for a moment ago, and
+         * g_parts is only as fresh as the last WF_SYNC - is painted by the
+         * editor's own view where that is on it, so that the text being
+         * typed, which only that view has, is in the picture. Any other
+         * slide - the pictures beside it - by the view that is there for
+         * them (g_thumb), which paintPartTile moves there and back. */
+        if (c->part >= 0 && c->alt >= 0) {
+            if (c->part >= c->doc->pClass->getParts(c->doc)) return 0;
+            if (c->doc->pClass->getPart(c->doc) == c->part) {
+                c->doc->pClass->paintTile(c->doc, (unsigned char *) c->data->dsc64$pq_pointer, c->n[0], c->n[1],
+                                          c->n[2], c->n[3], c->n[4], c->n[5]);
+                return 1;
+            }
+            c->doc->pClass->setView(c->doc, c->alt);
+        }
         if (c->part >= 0)
             c->doc->pClass->paintPartTile(c->doc, (unsigned char *) c->data->dsc64$pq_pointer, c->part, 0, c->n[0],
                                           c->n[1], c->n[2], c->n[3], c->n[4], c->n[5]);
@@ -1591,6 +1634,25 @@ static int lo_do(void *p)
     case LO_DOCSIZE:
         c->doc->pClass->getDocumentSize(c->doc, &c->wide, &c->high);
         return 1;
+    case LO_THUMB:
+        /* as an editor's view (LO_VIEW_NEW), with the load-time view's
+         * callback, whose reports of areas are not taken (edit_cb): the
+         * view is moved from slide to slide, and that changes nothing. A
+         * callback all the same, as every view has one here: paintPartTile
+         * switches the reports of the view it is called on off and on
+         * again, and a view without a callback has not been tried. */
+        c->view = c->doc->pClass->createView(c->doc);
+        if (c->view < 0) return 0;
+        c->doc->pClass->initializeForRendering(c->doc, c->text);
+        c->doc->pClass->registerCallback(c->doc, edit_cb, NULL);
+        return 1;
+    case LO_SETPART:
+        /* only to a slide there is now: another editor may have deleted
+         * the one the page named (WF_ARG_SLIDE checks the name before) */
+        c->doc->pClass->setView(c->doc, c->view);
+        if (c->part < 0 || c->part >= c->doc->pClass->getParts(c->doc)) return 0;
+        if (c->doc->pClass->getPart(c->doc) != c->part) c->doc->pClass->setPart(c->doc, c->part);
+        return 1;
     case LO_FREE:
         /* A string LibreOffice returned is given back to LibreOffice, by
          * the one function it has for that - named for error texts, and
@@ -1627,6 +1689,7 @@ static int lo_do(void *p)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-10  Bruli       Claude       No alternate view to begin with
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1635,6 +1698,7 @@ static void lo_init(lo_call *c, lo_op op, lok_office *office, lok_doc *doc)
 {
     mem_fill(c, 0, sizeof *c);
     c->part = -1;
+    c->alt = -1;
     c->op = op;
     c->office = office;
     c->doc = doc;
@@ -2312,11 +2376,13 @@ static void fonts_ask(lok_office *office, lok_doc *doc)
  * a row - and once more with an "@" in front for a font that can be set
  * vertically */
 typedef struct gdi_list {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     struct dsc$descriptor room;     /* where the names go: g_gdi_names, as a
                                        string of its whole size            */
     size_t n;                       /* how much of it is written           */
     wchar_t last[LF_FACESIZE];
 } gdi_list;
+#define gdi_list_BID BLK$K_GDI_LIST
 static char g_gdi_names[FONTLIST_MAX];
 
 /*
@@ -2344,6 +2410,7 @@ static char g_gdi_names[FONTLIST_MAX];
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       The name by the program's own conversion (text.c), not WideCharToMultiByte
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2352,9 +2419,8 @@ static int CALLBACK gdi_family(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD 
 {
     gdi_list *l = (gdi_list *) lp;
     const wchar_t *name = lf->lfFaceName;
-    char t[LF_FACESIZE * 3];
     unsigned k;
-    int same = 1, m;
+    int same = 1;
     (void) tm;
     (void) type;
     if (name[0] == L'@') return 1;
@@ -2369,16 +2435,24 @@ static int CALLBACK gdi_family(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD 
     for (k = 0; k < LF_FACESIZE - 1 && name[k]; k++) l->last[k] = name[k];
     l->last[k] = 0;
     if (!k) return 1;
-    m = WideCharToMultiByte(CP_UTF8, 0, name, (int) k, t, (int) sizeof t, NULL, NULL);
-    if (m <= 0 || (size_t) m > sizeof t || l->n + (size_t) m + 1 > FONTLIST_MAX) return 1;
     {
-        /* the name and its line feed, stored with dsc_put - which checks
-         * each against the room's length, whatever the test above says */
+        /* The name as UTF-8, by the program's own conversion (text.c,
+         * "UTF-8 <-> UTF-16") - strictly: a family whose name is not UTF-16
+         * (a surrogate without its other half) is left out, where
+         * WideCharToMultiByte put U+FFFD for it.
+         *
+         * The name and its line feed are stored with dsc_put - which checks
+         * each against the room's length, whatever the test before it
+         * says. */
         static const $DESCRIPTOR(k_lf, "\n");
-        struct dsc$descriptor name;
-        if (!$VMS_STATUS_SUCCESS(dsc_view(&name, t, (size_t) m)) || !dsc_put(&l->room, l->n, &name)) return 1;
-        if (!dsc_put(&l->room, l->n + (size_t) m, &k_lf)) return 1;
-        l->n += (size_t) m + 1;
+        $DESCRIPTOR_D(u8);
+        struct dsc64$descriptor units;
+        if ($VMS_STATUS_SUCCESS(dsc64_view(&units, name, (size_t) k * sizeof(wchar_t))) &&
+            $VMS_STATUS_SUCCESS(utf16_to_utf8_dx(&u8, &units, 0)) && u8.dsc$w_length &&
+            l->n + (size_t) u8.dsc$w_length + 1 <= FONTLIST_MAX && dsc_put(&l->room, l->n, &u8) &&
+            dsc_put(&l->room, l->n + u8.dsc$w_length, &k_lf))
+            l->n += (size_t) u8.dsc$w_length + 1;
+        str$free1_dx(&u8);
     }
     return 1;
 }
@@ -2407,6 +2481,7 @@ typedef int (WINAPI *g_enumfonts_fn)(HDC, LPLOGFONTW, FONTENUMPROCW, LPARAM, DWO
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Control blocks (dsc.h): the head made with the block
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2439,6 +2514,7 @@ static void gdilist_write(const struct dsc$descriptor *profile)
     dc = newdc(NULL);                             /* like the screen: every font there is */
     if (!dc) return;
     mem_fill(&l, 0, sizeof l);
+    blk_init(&l.blk, gdi_list_BID, sizeof l);
     if (!$VMS_STATUS_SUCCESS(dsc_view(&l.room, g_gdi_names, sizeof g_gdi_names))) { enddc(dc); return; }
     mem_fill(&lf, 0, sizeof lf);
     lf.lfCharSet = DEFAULT_CHARSET;               /* no name, every script: all families */
@@ -2797,6 +2873,15 @@ static const void *g_rect_who[MAX_RECT];    /* the slot of the view each was
                                        own: WF_SYNC)                       */
 static int g_nrect;
 static int g_all;                   /* the whole document was invalidated  */
+/* A presentation's (from 0.53.0): the slide of each area, as LibreOffice
+ * names it (LOK_FEATURE_PART_IN_INVALIDATION_CALLBACK, LO_EDIT_BEGIN); -1
+ * where it named none. And for every slide a count of the areas reported
+ * for it - the page paints the picture of a slide beside the slide again
+ * when its count has moved (wframe.h, WF_SYNCED). Counted by place: a
+ * slide that is added or deleted moves the places of the ones after it,
+ * and the page then paints all of them again anyway (editor.js). */
+static int g_rect_part[MAX_RECT];
+static uint32_t g_slide_chg[WF_PARTS_MAX];
 /* What the document is (WF_KIND_*, from LibreOffice), how many parts it
  * has - a workbook's sheets - and the first one's name: WF_LOADED. Set
  * once, before the frame loop reads its first frame; read only by it. */
@@ -2810,6 +2895,24 @@ static int g_save_done, g_save_ok;  /* completion of our .uno:SaveAs       */
 static int g_view0;                 /* the load-time view: it holds our
                                        callback registration, so the save
                                        result is delivered for it          */
+/* A presentation's view for the pictures of the slides beside the one an
+ * editor works on (from 0.53.0; -1: none yet). paintPartTile paints a
+ * slide that the current view is not on by moving a view there and back
+ * for the moment of the painting - and not always the current one: it
+ * takes the last view, in the order they were made, that is not editing a
+ * text (LibreOffice 24.2, doc_paintPartTile). Painted from the load-time
+ * view, that was an editor's: the shape the editor had selected was
+ * deselected by the move, and the next arrow key moved nothing (tried).
+ * And setPart on a view of ours, which would leave the editors alone,
+ * takes the focus from the editor who is typing - LibreOffice reports the
+ * cursor as hidden to them (tried). So the pictures are painted from a
+ * view that is the last one made: paintPartTile then paints with a view
+ * that is on the slide already and is not editing a text, where there is
+ * one - nothing is moved -, and else with this view itself, which it
+ * moves there without the focus and back. A new editor's
+ * view comes after it - it is closed then (WF_VIEW) and made again when
+ * the next picture is painted. Never listed in g_views: no page names it. */
+static int g_thumb = -1;
 
 /* The views handed out by WF_VIEW, one per editor. Every frame that names a
  * view is checked against this list: LibreOfficeKit's setView does nothing
@@ -2923,9 +3026,19 @@ typedef struct view_state {
      * hands alone: the frame that brings it again tells LibreOffice
      * nothing new */
     uint32_t zoom_px, zoom_tw;
-    /* the number of the workbook's sheets as this view last saw them
+    /* the number of the workbook's sheets - or of a presentation's slides
+     * and their counts of changes - as this view last saw them
      * (sheets_take): when it is another one, the state has changed */
     uint64_t sheets_hash;
+    /* the view is a reading view's (WF_VIEW_READ): of a presentation, the
+     * one view all its readers share, which paints every slide as the
+     * part it is and is told nothing of slides (WF_TILE, WF_SYNC). Set by
+     * the frame loop after the view is made, read only by it. */
+    int read;
+    /* a presentation's selected shape: its frame, as LibreOffice reports
+     * it (LOKCB_GRAPHIC_SELECTION) - "EMPTY" when none is */
+    int gsel_set;
+    int gsel[4];                         /* x, y, w, h in twips of the slide   */
 } view_state;
 static view_state g_vs[MAX_VIEWS];
 #define NO_STATE 0xFFFFu
@@ -2974,6 +3087,8 @@ static void input_mark(void)
 #define LOKCB_CURSOR            1   /* this view's cursor: "x, y, w, h"               */
 #define LOKCB_SELECTION         2   /* its selection: "x, y, w, h; x, y, w, h", or "" */
 #define LOKCB_CURSOR_VISIBLE    5   /* "true" or "false"                              */
+#define LOKCB_GRAPHIC_SELECTION 6   /* a presentation's selected shape: "x, y, w, h,
+                                       angle, {handles}", or "EMPTY"                  */
 #define LOKCB_STATE             8   /* ".uno:Bold=true", or JSON for some commands    */
 #define LOKCB_DOC_SIZE         13   /* "width, height"                                */
 #define LOKCB_UNO_RESULT       16   /* payload: {"commandName": ..., "success": ...} */
@@ -3337,6 +3452,75 @@ static uint64_t sheets_take(lok_office *office, lok_doc *doc, uint32_t view)
 }
 
 /*
+* Function: chg_hash
+*
+* Description: h, the number for a presentation's slides (sheets_take), carried
+*              on over the counts of changes of its first n slides
+*              (g_slide_chg), by FNV-1a as there. Called with g_rect_lock held:
+*              the counts are written by LibreOffice's reports.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       h          uint64_t  -               IN
+*       n          unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-10  Bruli       Claude       Written for the editing of presentations
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint64_t chg_hash(uint64_t h, unsigned n)
+{
+    unsigned i, k;
+    if (n > WF_PARTS_MAX) n = WF_PARTS_MAX;
+    for (i = 0; i < n; i++)
+        for (k = 0; k < 4; k++) h = (h ^ (unsigned char) (g_slide_chg[i] >> (8 * k))) * 1099511628211ull;
+    return h;
+}
+
+/*
+* Function: rect_mine
+*
+* Description: Is the reported area i one of the view v's (WF_SYNC)? In a text
+*              every area is every view's; in a spreadsheet only those reported
+*              to the view itself - its twips are its own (wframe.h); in a
+*              presentation's editor those of the slide the view is on
+*              (g_sheets.cur, as sheets_take found it for v just before), and
+*              those LibreOffice named no slide for. Called with g_rect_lock
+*              held.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       i          unsigned      -               IN
+*       sheet      int           -               IN
+*       deck       int           -               IN
+*       v          view_state *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-10  Bruli       Claude       Written for the editing of presentations
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int rect_mine(unsigned i, int sheet, int deck, const view_state *v)
+{
+    if (sheet) return g_rect_who[i] == (const void *) v;
+    if (deck) return g_rect_part[i] < 0 || g_rect_part[i] == g_sheets.cur;
+    return 1;
+}
+
+/*
  * A new sheet, made sure of (from 0.30.650). "+" added none on the first
  * Windows server, with LibreOffice 25.2 - and nothing anywhere said so:
  * the page sent the command, the worker passed it on, LibreOffice did
@@ -3682,7 +3866,9 @@ static void outside_clear(const int32_t (*rect)[4], unsigned n, struct dsc64$des
 *              from offset *at on, which is moved past it. The payload is
 *              passed as its descriptor and read against its length - the
 *              cursor is an offset into it, not a pointer that could be moved
-*              past its end.
+*              past its end. A number of more digits than an int holds stays at
+*              999999999: no position LibreOffice reports comes near it, and a
+*              longer row of digits is no reason to overflow.
 *
 * Parameters:
 *
@@ -3697,6 +3883,7 @@ static void outside_clear(const int32_t (*rect)[4], unsigned n, struct dsc64$des
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-10  Bruli       Claude       Saturates instead of overflowing
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3709,7 +3896,12 @@ static int cb_int(const struct dsc64$descriptor *pay, size_t *at)
     int v = 0, neg = 0;
     while (i < n && (s[i] == ' ' || s[i] == ',')) i++;
     if (i < n && s[i] == '-') { neg = 1; i++; }
-    while (i < n && s[i] >= '0' && s[i] <= '9') { v = v * 10 + (s[i] - '0'); i++; }
+    while (i < n && s[i] >= '0' && s[i] <= '9') {
+        /* signed overflow is undefined in C: the value stops growing
+         * before it could happen (the digits are still read past) */
+        v = v < 100000000 ? v * 10 + (s[i] - '0') : 999999999;
+        i++;
+    }
     *at = i;
     return neg ? -v : v;
 }
@@ -3765,6 +3957,7 @@ static view_state *view_slot(uint32_t id)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-10  Bruli       Claude       Presentations: no reading view, no shape selected to begin with
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3784,8 +3977,80 @@ static void view_open(void *slot, int id)
     v->doc_w = v->doc_h = 0;
     v->zoom_px = v->zoom_tw = 0;
     v->sheets_hash = 0;
+    v->read = 0;
+    v->gsel_set = 0;
     v->id = id;
     RECT_UNLOCK();
+}
+
+/*
+* Function: view_read
+*
+* Description: 1 if the view v is a reading view's (WF_VIEW_READ), else 0 -
+*              also for a view that is not known.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       v          uint32_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-10  Bruli       Claude       Written for the editing of presentations
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int view_read(uint32_t v)
+{
+    view_state *slot = view_slot(v);
+    int read;
+    if (!slot) return 0;
+    RECT_LOCK();
+    read = slot->read;
+    RECT_UNLOCK();
+    return read;
+}
+
+/*
+* Function: thumb_view
+*
+* Description: The view that paints the slides of a presentation an editor's
+*              view is not on (g_thumb, which says why there is one): made when
+*              there is none - the first picture, or the first after a new
+*              editor's view was made after it (WF_VIEW). Where LibreOffice
+*              makes none, the load-time view paints them, as it did before
+*              there was this one; it may deselect an editor's shape (see
+*              g_thumb), which is better than no pictures.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       office     lok_office *  -               IN/OUT
+*       doc        lok_doc *     -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-10  Bruli       Claude       Written for the editing of presentations
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int thumb_view(lok_office *office, lok_doc *doc)
+{
+    static const $DESCRIPTOR(k_args, "{}");     /* as an editor's view (edit_loop) */
+    lo_call c;
+    if (g_thumb >= 0) return g_thumb;
+    lo_init(&c, LO_THUMB, office, doc);
+    c.text = dsc_zk(&k_args);
+    if (lo(&c) && c.view >= 0) g_thumb = c.view;
+    return g_thumb >= 0 ? g_thumb : g_view0;
 }
 
 /*
@@ -3822,12 +4087,14 @@ static void view_open(void *slot, int id)
 *       data       void *    -               IN/OUT
 *
 * Side effects: Changes g_all, g_cb_seen, g_doc_h, g_doc_w, g_nrect, g_rect,
-*               g_rect_who, g_save_done and g_save_ok.
+*               g_rect_part, g_rect_who, g_save_done, g_save_ok and
+*               g_slide_chg.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-10  Bruli       Claude       Presentations: each area's slide and count, the selected shape
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3871,21 +4138,49 @@ static void edit_cb(int type, const char *payload, void *data)
         return;
     }
     switch (type) {
-    case LOKCB_INVALIDATE_TILES:
-        /* parse outside the lock: the payload belongs to this call only */
+    case LOKCB_INVALIDATE_TILES: {
+        int part = -1;
+        /* A presentation's areas are taken from the editors' views alone.
+         * The load-time view and the view of the slides' pictures (g_thumb)
+         * are moved from slide to slide by the painting of those pictures,
+         * and what they report of that is no change; every change an
+         * editor makes is reported to the editor's own view - and to every
+         * other view on that slide (seen with 24.2). */
+        int slides = __atomic_load_n(&g_cb_kind, __ATOMIC_ACQUIRE) == WF_KIND_SLIDES;
+        if (slides && !v) return;
+        /* parse outside the lock: the payload belongs to this call only.
+         * "x, y, w, h" - and after them the slide and the mode where
+         * LibreOffice names the part (a presentation's, LO_EDIT_BEGIN):
+         * "x, y, w, h, part, mode", "EMPTY, part, mode" */
         whole = !payload || first == 'E';
-        if (!whole) { x = cb_int(&pay, &at); y = cb_int(&pay, &at); w = cb_int(&pay, &at); h = cb_int(&pay, &at); }
+        if (whole) at = len >= 5 ? 5u : len;      /* past "EMPTY" */
+        else { x = cb_int(&pay, &at); y = cb_int(&pay, &at); w = cb_int(&pay, &at); h = cb_int(&pay, &at); }
+        if (slides) {
+            while (at < len && (p[at] == ' ' || p[at] == ',')) at++;
+            if (at < len && p[at] >= '0' && p[at] <= '9') part = cb_int(&pay, &at);
+        }
         RECT_LOCK();
-        if (whole || g_all || g_nrect >= MAX_RECT) {
+        if (part >= 0 && part < (int) WF_PARTS_MAX) g_slide_chg[part]++;
+        if (slides && part >= 0 && whole && g_nrect < MAX_RECT) {
+            /* all of one slide: an area as large as it - not the whole
+             * document, which is every slide (WF_SYNC) */
+            g_rect[g_nrect][0] = 0; g_rect[g_nrect][1] = 0;
+            g_rect[g_nrect][2] = (int) g_doc_w; g_rect[g_nrect][3] = (int) g_doc_h;
+            g_rect_who[g_nrect] = v;
+            g_rect_part[g_nrect] = part;
+            g_nrect++;
+        } else if (whole || g_all || g_nrect >= MAX_RECT) {
             g_all = 1;                            /* whole document, or too many: repaint all */
         } else {
             g_rect[g_nrect][0] = x; g_rect[g_nrect][1] = y;
             g_rect[g_nrect][2] = w; g_rect[g_nrect][3] = h;
             g_rect_who[g_nrect] = v;
+            g_rect_part[g_nrect] = part;
             g_nrect++;
         }
         RECT_UNLOCK();
         break;
+    }
     case LOKCB_DOC_SIZE:
         /* a spreadsheet says "" after a cell was cleared: nothing to take */
         w = cb_int(&pay, &at); h = cb_int(&pay, &at);
@@ -3943,6 +4238,19 @@ static void edit_cb(int type, const char *payload, void *data)
         RECT_LOCK();
         v->cur[0] = x; v->cur[1] = y; v->cur[2] = w; v->cur[3] = h;
         v->cur_set = 1;
+        v->seq++;
+        RECT_UNLOCK();
+        break;
+    case LOKCB_GRAPHIC_SELECTION:
+        /* "x, y, w, h, angle, {...}" - the frame of the selected shape,
+         * also while its text is edited - or "EMPTY". The angle and the
+         * handles that follow are LibreOffice's own client's; the page
+         * draws the frame and its handles where they are on every shape */
+        if (!v) return;
+        if (first != 'E') { x = cb_int(&pay, &at); y = cb_int(&pay, &at); w = cb_int(&pay, &at); h = cb_int(&pay, &at); }
+        RECT_LOCK();
+        v->gsel_set = first != 'E' && len > 0;
+        if (v->gsel_set) { v->gsel[0] = x; v->gsel[1] = y; v->gsel[2] = w; v->gsel[3] = h; }
         v->seq++;
         RECT_UNLOCK();
         break;
@@ -4211,17 +4519,21 @@ static size_t hdr_skip(const struct dsc64$descriptor *text, size_t i)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if text or key
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int header_list(buf *b, const struct dsc64$descriptor *text, const struct dsc$descriptor *key)
 {
+    BLK_IN(b, buf);
     DSC64_IN(text);
     DSC_IN(key);
     /* the answer's bytes, read in this function with every index against n */
@@ -4558,18 +4870,22 @@ static int frame_read_bulk(unsigned int zone, unsigned char *type, struct dsc64$
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       payload    buf *     const           IN
 *
-* Side effects: Through write_dx: writes files, pipes or devices.
+* Side effects: Stops the process with a stack dump (blk_fatal) if payload is
+*               not a valid buf.
+*               Through write_dx: writes files, pipes or devices.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int frame_write(const buf *payload)
 {
+    BLK_IN(payload, buf);
     unsigned char len4[4];
     struct dsc64$descriptor head;
     uint32_t len = (uint32_t) payload->d.dsc64$q_length;
@@ -4903,8 +5219,8 @@ static int direct_save(lok_office *office, lok_doc *doc, const struct dsc$descri
 *
 * Side effects: Changes dsc_nul, g_all, g_doc_h, g_doc_w, g_drawn,
 *               g_input_pending, g_kind, g_nrect, g_nviews, g_part_name_len,
-*               g_parts, g_save_direct, g_test_nosheet, g_view0, g_views and
-*               g_vs.
+*               g_parts, g_save_direct, g_test_nosheet, g_thumb, g_view0,
+*               g_views and g_vs.
 *               Through direct_save, frame_write, input_mark, pages_take,
 *               reply_err, reply_simple and 5 more: changes g_cb_mark,
 *               g_cb_marked, g_nprect, g_prect, g_prect_h, g_prect_w,
@@ -4914,6 +5230,8 @@ static int direct_save(lok_office *office, lok_doc *doc, const struct dsc$descri
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-10  Bruli       Claude       Presentations: pictures' view, slides, slide to go to, last slide kept
+*   2026-12-12  Bruli       Claude       A pixel channel no longer hides the frame buffer b (check_dsc, control blocks)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4921,6 +5239,9 @@ static int direct_save(lok_office *office, lok_doc *doc, const struct dsc$descri
 static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
 {
     static const $DESCRIPTOR(k_render_args, "{}");
+    static const $DESCRIPTOR(k_delpage, ".uno:DeletePage");
+    static const $DESCRIPTOR(k_newpage, ".uno:InsertPage");
+    static const $DESCRIPTOR(k_duppage, ".uno:DuplicatePage");
     /* the options of a reading view's view: no online spelling (WF_VIEW) */
     static const $DESCRIPTOR(k_read_args, "{\".uno:SpellOnline\":{\"type\":\"boolean\",\"value\":\"false\"}}");
     lo_call c;
@@ -5008,6 +5329,15 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             for (k = 0; k < MAX_VIEWS && !slot; k++)
                 if (g_vs[k].id < 0) slot = &g_vs[k];
             if (g_nviews == MAX_VIEWS || !slot) { if (!reply_err(zone, &e_too_many_views)) return 0; break; }
+            /* The view of a presentation's pictures has to be the last one
+             * made (g_thumb): it is closed before the new view is made, and
+             * made again when the next picture is painted (thumb_view) */
+            if (g_thumb >= 0) {
+                lo_init(&c, LO_VIEW_END, office, doc);
+                c.view = g_thumb;
+                lo(&c);
+                g_thumb = -1;
+            }
             lo_init(&c, LO_VIEW_NEW, office, doc);
             /* From 0.30.620 a byte may come with it: WF_VIEW_READ, a view of
              * the reading view, which underlines no word it cannot spell -
@@ -5016,6 +5346,9 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             c.slot = slot;
             if (!lo(&c)) { if (!reply_err(zone, &e_no_view)) return 0; break; }
             id = c.view;
+            RECT_LOCK();
+            slot->read = pl.dsc64$q_length >= 1 && (pl.dsc64$pq_pointer[0] & WF_VIEW_READ);
+            RECT_UNLOCK();
             g_views[g_nviews++] = id;
             buf_init(&b, zone, 16);
             wf_u8(&b, WF_VIEWID);
@@ -5058,6 +5391,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             struct dsc64$descriptor pixels;
             unsigned char *buf0;
             buf b;
+            int alt = -1;
             /* the service has checked the request; checked again here,
              * so that nothing else that could write to this pipe gets
              * values to LibreOffice that no page would send (wframe.h) */
@@ -5073,12 +5407,17 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             dsc64_init(&pixels);
             if (!px || !$VMS_STATUS_SUCCESS(dsc64_get1(&pixels, px, zone))) { reply_err(zone, &e_tile_memory); break; }
             buf0 = (unsigned char *) pixels.dsc64$pq_pointer;
+            /* an editor's slide, or the picture of one: the view for the
+             * pictures (thumb_view) is made first, outside the call that
+             * paints; a reading view's view paints every slide itself */
+            if (g_kind == WF_KIND_SLIDES && !view_read(view)) alt = thumb_view(office, doc);
             lo_init(&c, LO_TILE, office, doc);
             c.view = (int) view;
             c.data = &pixels;
             c.n[0] = (int) cw; c.n[1] = (int) ch;
             c.n[2] = tx; c.n[3] = ty; c.n[4] = tw; c.n[5] = th;
             if (g_kind == WF_KIND_SLIDES) c.part = (int) part;
+            c.alt = alt;
             lo(&c);
             if (g_kind == WF_KIND_TEXT || g_kind == WF_KIND_SLIDES) {
 #ifdef WOPI_TEST_DEAF
@@ -5109,13 +5448,15 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             {
                 size_t i;
                 for (i = 0; i < px; i += 4) {
-                    unsigned b = buf0[i], g = buf0[i + 1], rr = buf0[i + 2], a = buf0[i + 3];
+                    /* the channels by their own names: "b" is the frame's
+                     * buffer of this case, which a channel named so hid */
+                    unsigned bl = buf0[i], g = buf0[i + 1], rr = buf0[i + 2], a = buf0[i + 3];
                     if (a != 0 && a != 255) {
                         rr = (rr * 255 + a / 2) / a; if (rr > 255) rr = 255;
                         g = (g * 255 + a / 2) / a;   if (g > 255) g = 255;
-                        b = (b * 255 + a / 2) / a;   if (b > 255) b = 255;
+                        bl = (bl * 255 + a / 2) / a; if (bl > 255) bl = 255;
                     }
-                    buf0[i] = (unsigned char) rr; buf0[i + 1] = (unsigned char) g; buf0[i + 2] = (unsigned char) b;
+                    buf0[i] = (unsigned char) rr; buf0[i + 1] = (unsigned char) g; buf0[i + 2] = (unsigned char) bl;
                 }
             }
             buf_init(&b, zone, px + 16);
@@ -5191,6 +5532,31 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             if (!wf_get_str(&r, &cmd) || !view_known(view) || !wf_uno_allowed(g_kind, &cmd)) {
                 if (!reply_err(zone, &e_command_refused)) return 0;
                 break;
+            }
+            /* A presentation keeps a slide: the last one is not deleted.
+             * LibreOffice itself refuses that (its command is disabled with
+             * one slide left); the worker does not count on it - a
+             * presentation without slides is one the service would no longer
+             * open (app.c, doc_start). Taken, and nothing done. */
+            if (g_kind == WF_KIND_SLIDES && str$compare_eql(&cmd, &k_delpage) == 0) {
+                (void) sheets_take(office, doc, view);
+                if (g_sheets.n <= 1) {
+                    if (!reply_simple(zone, WF_ACK)) return 0;
+                    break;
+                }
+            }
+            /* ... and does not grow beyond what the page is told of
+             * (WF_PARTS_MAX, wframe.h): a new or a duplicated slide is not
+             * made there - the service would no longer open the
+             * presentation for editing either (app.c, doc_start). Taken, and
+             * nothing done. (sheets_take says none at all beyond it.) */
+            if (g_kind == WF_KIND_SLIDES &&
+                (str$compare_eql(&cmd, &k_newpage) == 0 || str$compare_eql(&cmd, &k_duppage) == 0)) {
+                (void) sheets_take(office, doc, view);
+                if (g_sheets.n == 0 || g_sheets.n >= WF_PARTS_MAX) {
+                    if (!reply_simple(zone, WF_ACK)) return 0;
+                    break;
+                }
             }
             {
                 $DESCRIPTOR_D(z);
@@ -5280,13 +5646,19 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             view_state *v = wf_ok(&r) && view_known(view) ? view_slot(view) : NULL;
             buf b;
             unsigned i, n;
-            int whole, sheet = g_kind == WF_KIND_SHEET;
+            int whole, sheet = g_kind == WF_KIND_SHEET, deck;
             long sw, sh;
             uint64_t sheets = 0;
             if (!v) { if (!reply_err(zone, &e_unknown_view)) return 0; break; }
+            /* a presentation's editor (a reader's view is told nothing of
+             * slides: its page shows them otherwise, web/slides.js) */
+            deck = g_kind == WF_KIND_SLIDES && !v->read;
             if (wait) settle(wait > WF_SYNC_WAIT_MAX ? WF_SYNC_WAIT_MAX : wait);
-            /* a workbook's sheets, as this view sees them now (wframe.h) */
-            if (sheet) sheets = sheets_take(office, doc, view);
+            /* a workbook's sheets, as this view sees them now (wframe.h) -
+             * and a presentation's slides, of which there may be more or
+             * fewer now: a tile is asked for a slide there is (WF_TILE) */
+            if (sheet || deck) sheets = sheets_take(office, doc, view);
+            if (deck && g_sheets.n) g_parts = g_sheets.n;
             /* A text's size is asked for, and not only taken from what
              * LibreOffice reports. On Windows a text of several pages was
              * shown as one and a half (0.30.600): LibreOffice lays the
@@ -5310,9 +5682,12 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             }
             buf_init(&b, zone, (size_t) MAX_RECT * 16 + (size_t) WF_SEL_MAX * 16 +
                                (size_t) WF_STATES * (WF_STATE_VALUE_MAX + 8) + WF_ADDR_MAX + WF_FX_MAX + 96 +
-                               (size_t) WF_PARTS_MAX * (WF_SHEET_NAME_MAX + 5));
+                               (size_t) WF_PARTS_MAX * (WF_SHEET_NAME_MAX + 9));
             RECT_LOCK();
-            if (sheet && v->sheets_hash != sheets) {
+            /* a slide whose count of changes moved is a change of the
+             * view's state: the page paints its picture again */
+            if (deck) sheets = chg_hash(sheets, g_sheets.n);
+            if ((sheet || deck) && v->sheets_hash != sheets) {
                 v->sheets_hash = sheets;
                 v->seq++;
             }
@@ -5324,8 +5699,11 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
              * The others are dropped all the same: every other page sees
              * the document's generation move and asks for all it shows
              * (app.c, edit_sync). The size: in a spreadsheet the view's
-             * own, once it has been told one. */
-            for (n = 0, i = 0; i < (unsigned) g_nrect; i++) n += !sheet || g_rect_who[i] == v;
+             * own, once it has been told one. A presentation's areas are
+             * those of the slide the view is on (rect_mine): the areas of
+             * the others are their pictures', whose counts of changes the
+             * page is sent below. */
+            for (n = 0, i = 0; i < (unsigned) g_nrect; i++) n += rect_mine(i, sheet, deck, v);
             whole = g_all || (sheet && g_nrect && !n);
             sw = sheet && v->doc_w > 0 ? v->doc_w : g_doc_w;
             sh = sheet && v->doc_h > 0 ? v->doc_h : g_doc_h;
@@ -5339,7 +5717,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                 wf_i32(&b, 0); wf_i32(&b, 0); wf_i32(&b, (int32_t) g_doc_w); wf_i32(&b, (int32_t) g_doc_h);
             } else {
                 for (i = 0; i < (unsigned) g_nrect; i++) {
-                    if (sheet && g_rect_who[i] != v) continue;
+                    if (!rect_mine(i, sheet, deck, v)) continue;
                     wf_i32(&b, g_rect[i][0]); wf_i32(&b, g_rect[i][1]);
                     wf_i32(&b, g_rect[i][2]); wf_i32(&b, g_rect[i][3]);
                 }
@@ -5366,8 +5744,26 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                     dsc_view(&val, v->sval[i], v->slen[i]);
                     wf_str(&b, &val);
                 }
-                /* a spreadsheet's cell (wframe.h) */
-                wf_u8(&b, (unsigned) sheet);
+                /* a spreadsheet's cell, a presentation's slides (wframe.h) -
+                 * as far as there are some to tell: of more than
+                 * WF_PARTS_MAX (sheets_fill takes none of them; New slide
+                 * stops before, Undo may go beyond) the page is told
+                 * nothing new and keeps the slides it has */
+                if (deck && (g_sheets.n == 0 || g_sheets.cur < 0 || (unsigned) g_sheets.cur >= g_sheets.n)) deck = 0;
+                wf_u8(&b, sheet ? 1u : deck ? 2u : 0u);
+                if (deck) {
+                    struct dsc$descriptor t;
+                    wf_u8(&b, (unsigned) v->gsel_set);
+                    wf_i32(&b, v->gsel[0]); wf_i32(&b, v->gsel[1]); wf_i32(&b, v->gsel[2]); wf_i32(&b, v->gsel[3]);
+                    wf_u32(&b, g_sheets.cur >= 0 ? (uint32_t) g_sheets.cur : 0u);
+                    wf_u32(&b, g_sheets.n);
+                    for (i = 0; i < g_sheets.n; i++) {
+                        dsc_view(&t, g_sheets.name[i], g_sheets.len[i]);
+                        wf_str(&b, &t);
+                        wf_u8(&b, g_sheets.hidden[i]);
+                        wf_u32(&b, g_slide_chg[i]);
+                    }
+                }
                 if (sheet) {
                     struct dsc$descriptor t;
                     wf_u8(&b, v->cell_set && !v->cell_hidden);
@@ -5404,8 +5800,38 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             $DESCRIPTOR_D(cmd);
             $DESCRIPTOR_D(args);
             if (!wf_get_str(&r, &value) || !wf_ok(&r) || !view_known(view) ||
-                !wf_arg_command(g_kind, what, &value, &cmd, &args)) {
+                (what == WF_ARG_SLIDE ? !wf_arg_ok(g_kind, what, &value)
+                                      : !wf_arg_command(g_kind, what, &value, &cmd, &args))) {
                 if (!reply_err(zone, &e_command_refused)) return 0;
+                break;
+            }
+            /* A slide to go to (WF_ARG_SLIDE), by its place and its name
+             * as a sheet below: gone to only if the slide at that place has
+             * that name as this view sees the presentation now - another
+             * editor may have added or deleted one meanwhile; the request is
+             * then let go, and the page shows the slides as they are with
+             * its next poll. Hidden slides are gone to as well: an editor
+             * works on them as PowerPoint's does. No command: the view's
+             * part is set (LO_SETPART). */
+            if (what == WF_ARG_SLIDE) {
+                unsigned place = 0;
+                struct dsc$descriptor name, have;
+                int go;
+                (void) wf_sheet_ref(&value, &place, &name);
+                (void) sheets_take(office, doc, view);
+                go = place < g_sheets.n;
+                if (go) {
+                    dsc_view(&have, g_sheets.name[place], g_sheets.len[place]);
+                    go = str$compare_eql(&have, &name) == 0;
+                }
+                if (go) {
+                    input_mark();
+                    lo_init(&c, LO_SETPART, office, doc);
+                    c.view = (int) view;
+                    c.part = (int) place;
+                    lo(&c);
+                }
+                if (!reply_simple(zone, WF_ACK)) return 0;
                 break;
             }
             /* A sheet named by its place and its name (wframe.h): acted on
@@ -5784,11 +6210,82 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
 }
 
 /*
+* Function: warm_open
+*
+* Description: The document of a warm worker (wframe.h, WF_OPEN): reads the one
+*              frame that names it and gives its path into out (class D). The
+*              path is taken only if it names a file of the job directory, the
+*              directory the profile is in - that directory, one separator, a
+*              name without a separator that is neither "." nor "..": the
+*              service puts the document there, and a path anywhere else is no
+*              document of this worker's, whoever sent it. 0 if no frame comes
+*              (the service closed the pipe: a warm worker it does not need any
+*              more), if it is another frame, or if it names another file.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       zone       unsigned int      -               IN
+*       profile    dsc$descriptor *  const           IN
+*       out        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if profile or
+*               out are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: a warm worker waits for its document
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int warm_open(unsigned int zone, const struct dsc$descriptor *profile, struct dsc$descriptor *out)
+{
+    DSC_IN(profile);
+    DSC_IN(out);
+    static const $DESCRIPTOR(k_seps, "/\\");
+    static const $DESCRIPTOR(k_dot, ".");
+    static const $DESCRIPTOR(k_dotdot, "..");
+    unsigned char type = 0;
+    struct dsc64$descriptor pl;
+    struct dsc$descriptor path, dir, head, name;
+    wfrd r;
+    int cut, ok;
+    /* the job directory with its separator: the profile up to the last
+     * separator of either kind (the service's own: \ on Windows, / in the
+     * test build) - dsc_rposition is 1-based, so cut bytes include it. A
+     * separator at the very front would make the root the job directory:
+     * no profile is there, and cut > 1 refuses it */
+    cut = dsc_rposition(profile, '/');
+    if (dsc_rposition(profile, '\\') > cut) cut = dsc_rposition(profile, '\\');
+    dsc_part(&dir, profile, 0, cut > 0 ? (size_t) cut : 0);
+    ok = cut > 1 && frame_read_bulk(zone, &type, &pl, WF_PATH_MAX + 4u) && type == WF_OPEN;
+    if (ok) {
+        wf_read_init(&r, &pl);
+        ok = wf_get_str(&r, &path) && wf_done(&r) && path.dsc$w_length > dir.dsc$w_length;
+    }
+    if (ok) {
+        /* what is left after the directory's length: at least one byte,
+         * as checked above */
+        dsc_part(&head, &path, 0, dir.dsc$w_length);
+        dsc_part(&name, &path, dir.dsc$w_length, (size_t) path.dsc$w_length - dir.dsc$w_length);
+        ok = str$compare_eql(&head, &dir) == 0 && str$find_first_in_set(&name, &k_seps) == 0 &&
+             str$compare_eql(&name, &k_dot) != 0 && str$compare_eql(&name, &k_dotdot) != 0 &&
+             $VMS_STATUS_SUCCESS(str$copy_dx(out, &path));
+    }
+    return ok;
+}
+
+/*
 * Function: run_edit
 *
 * Description: edit mode: lokworker <lodir> <profile> edit <input> - load the
 *              document and serve the edit loop. The input is given as a fourth
 *              path so the same fetched job file the viewer uses is edited.
+*              warm mode, in NULL: lokworker <lodir> <profile> warm - - start
+*              LibreOffice first, then wait for the frame that names the
+*              document (warm_open), and go on as in edit mode.
 *
 * Parameters:
 *
@@ -5801,7 +6298,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
 *               profile or in are not a valid descriptor.
 *               Through diag, diag_lo, diag_load, edit_loop, fonts_take,
 *               load_lo and 2 more: changes dsc_nul, g_all, g_before,
-*               g_cb_mark, g_cb_marked, g_diag, g_doc_h, g_doc_w and 26 more;
+*               g_cb_mark, g_cb_marked, g_diag, g_doc_h, g_doc_w and 27 more;
 *               writes files, pipes or devices; opens or creates files; loads
 *               libraries into the process.
 *
@@ -5809,6 +6306,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-11  Bruli       Claude       in NULL: a warm worker - LibreOffice started, the document from WF_OPEN
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5818,7 +6316,7 @@ static int run_edit(const struct dsc$descriptor *lodir, const struct dsc$descrip
 {
     DSC_IN(lodir);
     DSC_IN(profile);
-    DSC_IN(in);
+    DSC_IN_OPT(in);
     static const $DESCRIPTOR(k_hook, "libreofficekit_hook_2");
     static const $DESCRIPTOR(k_batch, "Batch=true");
     static const $DESCRIPTOR(k_zone, "EDIT");
@@ -5831,10 +6329,11 @@ static int run_edit(const struct dsc$descriptor *lodir, const struct dsc$descrip
     lok_hook2 hook;
     lok_office *office;
     lok_doc *doc;
+    $DESCRIPTOR_D(opened);
     lo_call c;
     unsigned int zone = 0;
-    if (!file_url(&prof_url, profile) || !file_url(&in_url, in)) return WX_ARGS;
-    if (!with_nul(&zdir, lodir) || !with_nul(&zprof, &prof_url) || !with_nul(&zin, &in_url)) return WX_ARGS;
+    if (!file_url(&prof_url, profile)) return WX_ARGS;
+    if (!with_nul(&zdir, lodir) || !with_nul(&zprof, &prof_url)) return WX_ARGS;
     if (!$VMS_STATUS_SUCCESS(lib$create_vm_zone(&zone, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
                                                 &k_zone, NULL, NULL)))
         return WX_INIT;
@@ -5852,6 +6351,15 @@ static int run_edit(const struct dsc$descriptor *lodir, const struct dsc$descrip
     dsc_fault_init();
     loop_attach();
     if (!LOK_HAS(office, lok_office_class, documentLoadWithOptions)) { diag_lo(office, &d_old); return WX_OLD_LO; }
+    /* A warm worker (in is NULL) has done what takes the time of a start
+     * and now waits, unwatched - the wait is the service's, not
+     * LibreOffice's - for the frame that names its document (warm_open). */
+    if (!in) {
+        step(&s_wait, &s_wait_done, 0);
+        if (!warm_open(zone, profile, &opened)) { diag(&d_open, NULL); return WX_ARGS; }
+        in = &opened;
+    }
+    if (!file_url(&in_url, in) || !with_nul(&zin, &in_url)) return WX_ARGS;
     step(&s_doc, &s_doc_done, 1);
     lo_init(&c, LO_LOAD, office, NULL);
     c.text = dsc_z(&zin);
@@ -6499,6 +7007,7 @@ static BOOL CALLBACK win_child(HWND h, LPARAM p)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-11  Bruli       Claude       Own conversion (text.c), lenient; WideCharToMultiByte is not called any more
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6506,12 +7015,17 @@ static BOOL CALLBACK win_child(HWND h, LPARAM p)
 static void add_w(struct dsc$descriptor *out, const wchar_t *w, int n)
 {
     DSC_IN(out);
-    char t[WATCH_TEXT_MAX * 3];
-    struct dsc$descriptor v;
-    int k;
+    $DESCRIPTOR_D(u8);
+    struct dsc64$descriptor units;
     if (n <= 0) return;
-    k = WideCharToMultiByte(CP_UTF8, 0, w, n, t, (int) sizeof t, NULL, NULL);
-    if (k > 0 && $VMS_STATUS_SUCCESS(dsc_view(&v, t, (size_t) k))) str$append(out, &v);
+    /* The program's own conversion (text.c, "UTF-8 <-> UTF-16"), lenient:
+     * this is text for a report, and a title that was cut in the middle of
+     * a surrogate pair still shows what is left of it (U+FFFD for the
+     * half), as it did with WideCharToMultiByte. */
+    if ($VMS_STATUS_SUCCESS(dsc64_view(&units, w, (size_t) n * sizeof(wchar_t))) &&
+        $VMS_STATUS_SUCCESS(utf16_to_utf8_dx(&u8, &units, 1)))
+        str$append(out, &u8);
+    str$free1_dx(&u8);
 }
 
 /*
@@ -6825,6 +7339,8 @@ static void watch_start(void) {}
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if path is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if into is not
+*               a valid buf.
 *               Opens or creates files (CreateFileW, open).
 *               Through with_nul: changes dsc_nul.
 *
@@ -6832,6 +7348,7 @@ static void watch_start(void) {}
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6839,6 +7356,7 @@ static void watch_start(void) {}
 static int file_get64(const struct dsc$descriptor *path, buf *into)
 {
     DSC_IN(path);
+    BLK_IN(into, buf);
     static uint8_t part[65536];       /* one piece; the worker reads one file */
     struct dsc64$descriptor v;
 #ifdef _WIN32
@@ -7053,13 +7571,14 @@ static void one_note(const one_doc_info *info)
 *              entry's number in the notebook's order (decimal), its colour (8
 *              hex digits, ffffffff for none), and its file or folder name,
 *              each separated by one space and the line ended by a newline. The
-*              service orders the notebook's tabs by them (app.c, one_index).
-*              An entry whose name could not be a file's or a folder's - empty,
-*              longer than 255 bytes, with a control character, a slash or a
-*              backslash - is left out: the service matches the names against
-*              the files the host lists, and never uses them as paths. The
-*              index is read here, in the sandboxed worker, for the reason a
-*              section is (run_onenote). Exit codes as run_onenote's.
+*              service orders the notebook's tabs by them (app.c,
+*              nb_index_parse). An entry whose name could not be a file's or a
+*              folder's - empty, longer than 255 bytes, with a control
+*              character, a slash or a backslash - is left out: the service
+*              matches the names against the files the host lists, and never
+*              uses them as paths. The index is read here, in the sandboxed
+*              worker, for the reason a section is (run_onenote). Exit codes as
+*              run_onenote's.
 *
 * Parameters:
 *
@@ -7743,7 +8262,7 @@ static int is_section(const struct dsc$descriptor *s)
 *               Through dsc_set_fatal_output, run, run_edit, run_onenote,
 *               run_onesave, run_onetoc and 1 more: changes dsc_nul, g_all,
 *               g_cb_mark, g_cb_marked, g_doc_h, g_doc_w, g_drawn, g_exe_base
-*               and 31 more; writes files, pipes or devices; opens or creates
+*               and 32 more; writes files, pipes or devices; opens or creates
 *               files; starts threads; loads libraries into the process.
 *
 * Change history:
@@ -7753,6 +8272,7 @@ static int is_section(const struct dsc$descriptor *s)
 *   2026-12-06  Bruli       Claude       A .one section goes to run_onenote
 *   2026-12-06  Bruli       Claude       A .onetoc2 index goes to run_onetoc
 *   2026-12-08  Bruli       Claude       A section to a section is a save (run_onesave)
+*   2026-12-11  Bruli       Claude       Mode warm: a worker that starts LibreOffice before its document is known
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7760,6 +8280,7 @@ static int is_section(const struct dsc$descriptor *s)
 static int main_utf8(int argc, struct dsc$descriptor *argv)
 {
     static const $DESCRIPTOR(k_edit, "edit");
+    static const $DESCRIPTOR(k_warm, "warm");
     static const $DESCRIPTOR(k_err, ".err");
     static const $DESCRIPTOR(k_fonts, ".fonts");
     static const $DESCRIPTOR(k_want, ".want");
@@ -7789,6 +8310,10 @@ static int main_utf8(int argc, struct dsc$descriptor *argv)
 #endif
     if (str$compare_eql(&argv[3], &k_edit) == 0)
         return run_edit(&argv[1], &argv[2], &argv[4]);
+    /* a warm worker: LibreOffice first, its document later (wframe.h,
+     * WF_OPEN); the fifth argument is a placeholder */
+    if (str$compare_eql(&argv[3], &k_warm) == 0)
+        return run_edit(&argv[1], &argv[2], NULL);
     /* a OneNote section is read by this program, not by LibreOffice, which
      * cannot read one; a section to a section is a save of the edits beside
      * the profile (run_onesave) */
@@ -7799,6 +8324,11 @@ static int main_utf8(int argc, struct dsc$descriptor *argv)
 }
 
 #ifdef _WIN32
+/* The longest argument that is looked at, in UTF-16 code units: a command
+ * line holds 32767 characters (CreateProcess), so no argument of one has
+ * more. */
+#define WX_ARG_MAX 32768u
+
 /*
 * Function: wmain
 *
@@ -7814,7 +8344,7 @@ static int main_utf8(int argc, struct dsc$descriptor *argv)
 *       argv       wchar_t **  -               IN/OUT
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
-*               g_before, g_cb_mark, g_cb_marked, g_diag, g_diag_path and 40
+*               g_before, g_cb_mark, g_cb_marked, g_diag, g_diag_path and 41
 *               more; writes files, pipes or devices; opens or creates files;
 *               starts, ends or controls processes and jobs; starts threads;
 *               loads libraries into the process; may end the process.
@@ -7823,6 +8353,7 @@ static int main_utf8(int argc, struct dsc$descriptor *argv)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       Arguments by the program's own conversion (text.c); their length is bounded
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7836,20 +8367,23 @@ int wmain(int argc, wchar_t **argv)
     dsc_fault_init();
     if (argc != 5) quit(WX_ARGS);
     for (i = 0; i < 5; i++) {
-        /* arguments arrive as UTF-16; LibreOffice wants UTF-8 URLs. The
-         * conversion writes into a class D string of the full size (with
-         * the NUL WideCharToMultiByte adds), STR$LEFT keeps the text. */
-        $DESCRIPTOR_D(t);
-        int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, argv[i], -1, NULL, 0, NULL, NULL);
-        int keep = n - 1;
-        unsigned short len;
-        if (n <= 1 || n > (int) DSC_MAX) quit(WX_ARGS);
-        len = (unsigned short) n;
-        if (!$VMS_STATUS_SUCCESS(str$get1_dx(&len, &t))) quit(WX_ARGS);
-        WideCharToMultiByte(CP_UTF8, 0, argv[i], -1, t.dsc$a_pointer, n, NULL, NULL);
+        /* Arguments arrive as UTF-16; LibreOffice wants UTF-8 URLs. The
+         * conversion is the program's own (text.c, "UTF-8 <-> UTF-16"),
+         * strict: an argument that is empty, is not UTF-16 or does not fit
+         * a string ends the worker.
+         *
+         * Where an argument ends is Windows' word - the 0 it put there. It
+         * is looked for no further than a command line can be long (32767
+         * characters, CreateProcess); an argument without an end by then is
+         * none. */
+        struct dsc64$descriptor units;
+        size_t n = 0;
+        while (n < WX_ARG_MAX && argv[i][n]) n++;
         dsc_init(&a[i]);
-        if (!$VMS_STATUS_SUCCESS(str$left(&a[i], &t, &keep))) quit(WX_ARGS);
-        str$free1_dx(&t);
+        if (n == 0 || n == WX_ARG_MAX ||
+            !$VMS_STATUS_SUCCESS(dsc64_view(&units, argv[i], n * sizeof(wchar_t))) ||
+            !$VMS_STATUS_SUCCESS(utf16_to_utf8_dx(&a[i], &units, 0)))
+            quit(WX_ARGS);
     }
     quit(main_utf8(argc, a));
     return 0;
@@ -7869,7 +8403,7 @@ int wmain(int argc, wchar_t **argv)
 *       argv       char **   -               IN/OUT
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
-*               g_before, g_cb_mark, g_cb_marked, g_diag, g_diag_path and 40
+*               g_before, g_cb_mark, g_cb_marked, g_diag, g_diag_path and 41
 *               more; writes files, pipes or devices; opens or creates files;
 *               starts, ends or controls processes and jobs; starts threads;
 *               loads libraries into the process; may end the process.

@@ -34,6 +34,7 @@
 #include "dsc.h"
 
 typedef struct url_t {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     int      https;
     struct dsc$descriptor host;   /* lower case; IPv6 without the brackets   */
     int      host_is_ip;     /* 4 = IPv4 literal, 6 = IPv6 literal, 0 = name */
@@ -44,6 +45,7 @@ typedef struct url_t {
     struct dsc$descriptor origin; /* "https://host[:port]", port only if
                                      explicit and not the scheme's default  */
 } url_t;
+#define url_t_BID BLK$K_URL
 
 /* the parts are class D strings, owned by the url_t                      */
 void url_init(url_t *u);

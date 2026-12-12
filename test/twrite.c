@@ -52,6 +52,9 @@ int main(int argc, char **argv)
     struct dsc$descriptor token, file;
     url_t src;
     cfi f;
+    /* the trace the service gives every WOPI call: the calls take a
+     * control block (dsc.h), not NULL */
+    wopi_trace tr;
     unsigned int zone;
     int status = 0, ok;
     uint64_t flen = 0;
@@ -80,6 +83,12 @@ int main(int argc, char **argv)
 
     token = tv(argv[2]);
     file = tv(argv[3]);
+    /* url_parse frees what the url_t held before it parses: it must hold
+     * empty strings first. (Without this, the free of the uninitialised
+     * strings was refused with a status nobody looked at - since STR$ ends
+     * the process for a descriptor that is no string, the test tool ended
+     * here, and the fault was found.) */
+    url_init(&src);
     { struct dsc$descriptor s = tv(argv[1]);
       if (!url_parse(&src, &s, &err)) { fprintf(stderr, "bad WOPISrc\n"); return 4; } }
     if (!policy_host_allowed(&c, &src)) { fprintf(stderr, "host not allowed\n"); return 5; }
@@ -87,47 +96,49 @@ int main(int argc, char **argv)
 
     /* CheckFileInfo: the write capabilities the host advertises */
     cfi_init(&f);
-    ok = wopi_check_file_info(&c, &src, &token, zone, &f, NULL, &status, &err);
+    wopi_trace_init(&tr);
+    ok = wopi_check_file_info(&c, &src, &token, zone, &f, &tr, &status, &err);
     printf("cfi ok=%d status=%d can_write=%d read_only=%d supports_update=%d supports_locks=%d "
            "supports_get_lock=%d name=%.*s\n",
            ok, status, f.user_can_write, f.read_only, f.supports_update, f.supports_locks, f.supports_get_lock,
            (int) f.base_file_name.dsc$w_length, f.base_file_name.dsc$a_pointer);
 
     /* a fresh file is unlocked */
-    ok = wopi_get_lock(&c, &src, &token, zone, NULL, &status, &cur, &err);
+    ok = wopi_get_lock(&c, &src, &token, zone, &tr, &status, &cur, &err);
     show("getlock0", ok, status, &cur);
 
     /* take the lock, then a second LOCK with the same id is a refresh */
     { struct dsc$descriptor l = tv("LOCK-1");
-      ok = wopi_lock(&c, &src, &token, &l, zone, NULL, &status, &cur, &err); show("lock1", ok, status, &cur);
-      ok = wopi_lock(&c, &src, &token, &l, zone, NULL, &status, &cur, &err); show("lock1_again", ok, status, &cur); }
-    ok = wopi_get_lock(&c, &src, &token, zone, NULL, &status, &cur, &err);
+      ok = wopi_lock(&c, &src, &token, &l, zone, &tr, &status, &cur, &err); show("lock1", ok, status, &cur);
+      ok = wopi_lock(&c, &src, &token, &l, zone, &tr, &status, &cur, &err); show("lock1_again", ok, status, &cur); }
+    ok = wopi_get_lock(&c, &src, &token, zone, &tr, &status, &cur, &err);
     show("getlock1", ok, status, &cur);
 
     /* a different lock id on a locked file: 409, current lock returned */
     { struct dsc$descriptor l = tv("LOCK-X");
-      ok = wopi_lock(&c, &src, &token, &l, zone, NULL, &status, &cur, &err); show("lock_conflict", ok, status, &cur); }
+      ok = wopi_lock(&c, &src, &token, &l, zone, &tr, &status, &cur, &err); show("lock_conflict", ok, status, &cur); }
 
     /* PutFile under the right lock, then under a wrong lock (409) */
     { struct dsc$descriptor l = tv("LOCK-1");
-      ok = wopi_put_file(&c, &src, &token, &l, &file, flen, zone, NULL, &status, &cur, &err);
+      ok = wopi_put_file(&c, &src, &token, &l, &file, flen, zone, &tr, &status, &cur, &err);
       show("put_ok", ok, status, &cur); }
     { struct dsc$descriptor l = tv("LOCK-WRONG");
-      ok = wopi_put_file(&c, &src, &token, &l, &file, flen, zone, NULL, &status, &cur, &err);
+      ok = wopi_put_file(&c, &src, &token, &l, &file, flen, zone, &tr, &status, &cur, &err);
       show("put_conflict", ok, status, &cur); }
 
     /* refresh, then atomically swap the lock id, then unlock */
     { struct dsc$descriptor l = tv("LOCK-1");
-      ok = wopi_refresh_lock(&c, &src, &token, &l, zone, NULL, &status, &cur, &err); show("refresh", ok, status, &cur); }
+      ok = wopi_refresh_lock(&c, &src, &token, &l, zone, &tr, &status, &cur, &err); show("refresh", ok, status, &cur); }
     { struct dsc$descriptor nw = tv("LOCK-3"), od = tv("LOCK-1");
-      ok = wopi_unlock_and_relock(&c, &src, &token, &nw, &od, zone, NULL, &status, &cur, &err);
+      ok = wopi_unlock_and_relock(&c, &src, &token, &nw, &od, zone, &tr, &status, &cur, &err);
       show("relock", ok, status, &cur); }
     { struct dsc$descriptor l = tv("LOCK-3");
-      ok = wopi_unlock(&c, &src, &token, &l, zone, NULL, &status, &cur, &err); show("unlock", ok, status, &cur); }
-    ok = wopi_get_lock(&c, &src, &token, zone, NULL, &status, &cur, &err);
+      ok = wopi_unlock(&c, &src, &token, &l, zone, &tr, &status, &cur, &err); show("unlock", ok, status, &cur); }
+    ok = wopi_get_lock(&c, &src, &token, zone, &tr, &status, &cur, &err);
     show("getlock_end", ok, status, &cur);
 
     cfi_free(&f);
+    wopi_trace_free(&tr);
     url_free(&src);
     str$free1_dx(&err);
     str$free1_dx(&cur);

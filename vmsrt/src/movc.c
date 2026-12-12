@@ -50,17 +50,22 @@
  * this one, so taking the lengths from 64-bit descriptors costs nothing
  * but the type.
  *
- * ONE routine does the work: LIB$MOVC5_64. LIB$MOVC3 and LIB$MOVC5 make
- * 64-bit descriptors of their addresses and lengths and call it, as the
- * helpers vrt$$move and vrt$$fill do. Addresses and lengths are checked in
- * one place, the direction of an overlapping move is decided in one place,
- * and one piece of code moves and fills (move_fill below) - there is no
- * second copy of it that would have to be kept the same. (Before LIB$MOVC5_64
+ * ONE routine does the work: movc_core, the move of LIB$MOVC5_64.
+ * LIB$MOVC5_64 checks the descriptors its caller gives and calls it;
+ * LIB$MOVC3 and LIB$MOVC5 make 64-bit descriptors of their addresses and
+ * lengths and call it, as the helpers vrt$$move and vrt$$fill do.
+ * Addresses and lengths are checked in one place, the direction of an
+ * overlapping move is decided in one place, and one piece of code moves
+ * and fills (move_fill below) - there is no second copy of it that would
+ * have to be kept the same. (A descriptor the caller of LIB$MOVC5_64 got
+ * wrong is a program error and ends the process; an address LIB$MOVC3 or
+ * LIB$MOVC5 was given is an argument, and answered with a status - which
+ * is why the check of the descriptors stands apart.) (Before LIB$MOVC5_64
  * existed, a copy longer than 65535 bytes was cut into LIB$MOVC5 pieces,
  * and with overlapping ranges the ORDER of the pieces decided whether the
  * result was right - a rule every caller that cut had to get right.) What
  * it costs: LIB$MOVC3 and LIB$MOVC5 make two descriptors on their stack
- * for every call and LIB$MOVC5_64 checks them - measured, 3 time-stamp
+ * for every call and movc_core checks them - measured, 3 time-stamp
  * ticks a call as clang compiles it and up to 8 as GCC does (1 to 4
  * nanoseconds), as much as a move of a few bytes takes itself. It is paid
  * for having one routine.
@@ -451,37 +456,40 @@ static void move_fill(unsigned char *d, const unsigned char *s, size_t n, size_t
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-07  Bruli       Claude       New (the descriptors of LIB$MOVC5_64)
+*   2026-12-11  Bruli       Claude       One expression, one exit: the marks, and only then the class
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int sdesc64_ok(const struct dsc64$descriptor *d)
 {
-    if (d->dsc64$w_mbo != 1 || d->dsc64$l_mbmo != -1) return 0;
-    return d->dsc64$b_class == DSC$K_CLASS_S || d->dsc64$b_class == DSC$K_CLASS_Z ||
-           d->dsc64$b_class == DSC$K_CLASS_SD;
+    /* the two marks first: without them the structure is no 64-bit
+     * descriptor, and its class is not read (&& goes no further) */
+    return d->dsc64$w_mbo == 1 && d->dsc64$l_mbmo == -1 &&
+           (d->dsc64$b_class == DSC$K_CLASS_S || d->dsc64$b_class == DSC$K_CLASS_Z ||
+            d->dsc64$b_class == DSC$K_CLASS_SD);
 }
 
 /*
-* Function: lib$movc5_64
+* Function: movc_core
 *
-* Description: LIB$MOVC5_64 source, fill, destination: LIB$MOVC5 for data of
-*              any length, source and destination given as 64-bit descriptors
-*              (their lengths are quadwords). Copies min(source length,
-*              destination length) bytes of the source to the destination, as
-*              if the whole source were read before the first byte is written
-*              (overlap in either direction), and fills the rest of the
-*              destination with the byte fill (0 zeroes it). A source of length
-*              0 is a pure fill. Missing arguments return LIB$_WRONUMARG; a
-*              descriptor without the 64-bit marks, or of a class other than S,
-*              Z or SD, returns LIB$_INVSTRDES; a null address with a length,
-*              or a range that runs past the end of the address space, returns
-*              SS$_ACCVIO (OpenVMS would take that access violation); a
-*              destination longer than the address space can hold (a 32-bit
-*              build) returns LIB$_INVARG. Nothing is written when a status
-*              other than SS$_NORMAL is returned. Every copy and fill of VMSRT
-*              ends here: LIB$MOVC3, LIB$MOVC5, vrt$$move and vrt$$fill call
-*              this routine, and it alone calls move_fill.
+* Description: The copy and the fill of LIB$MOVC5_64 for descriptors that are
+*              64-bit descriptors of class S, Z or SD (the callers saw to
+*              that): copies min(source length, destination length) bytes of
+*              the source to the destination, as if the whole source were read
+*              before the first byte is written (overlap in either direction),
+*              and fills the rest of the destination with the byte fill. A null
+*              address with a length, or a range that runs past the end of the
+*              address space, returns SS$_ACCVIO (OpenVMS would take that
+*              access violation); a destination longer than the address space
+*              can hold (a 32-bit build) returns LIB$_INVARG. Nothing is
+*              written when a status other than SS$_NORMAL is returned.
+*
+*              LIB$MOVC3, LIB$MOVC5 and the helpers below call this core with
+*              descriptors they made of an address and a length: what is wrong
+*              with those is an argument the caller gave, answered with a
+*              status as before. LIB$MOVC5_64 checks the descriptors its caller
+*              gave first - what is wrong with them ends the process.
 *
 * Parameters:
 *
@@ -497,19 +505,18 @@ static int sdesc64_ok(const struct dsc64$descriptor *d)
 *   Date        Designer    Coder        What was changed
 *   2026-12-07  Bruli       Claude       New (MOVC5 for data longer than a word)
 *   2026-12-11  Bruli       Claude       Moves and fills through move_fill; leaves early for errors only
+*   2026-12-11  Bruli       Claude       The core of LIB$MOVC5_64, apart from its check of the caller's descriptors
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-unsigned int lib$movc5_64(const struct dsc64$descriptor *source, const char *fill,
-                          const struct dsc64$descriptor *destination)
+static unsigned int movc_core(const struct dsc64$descriptor *source, const char *fill,
+                              const struct dsc64$descriptor *destination)
 {
     const unsigned char *s;
     unsigned char *d;
     uint64_t sl, dl, n;
     uintptr_t du, su;
-    if (!source || !fill || !destination) return LIB$_WRONUMARG;
-    if (!sdesc64_ok(source) || !sdesc64_ok(destination)) return LIB$_INVSTRDES;
     /* the destination descriptor is const: its bytes are written, not the
      * descriptor itself, as with MOVC5's destination address */
     sl = source->dsc64$q_length;
@@ -546,6 +553,93 @@ unsigned int lib$movc5_64(const struct dsc64$descriptor *source, const char *fil
         move_fill(d, s, (size_t) n, (size_t) (dl - n), (unsigned char) *fill);
     }
     return SS$_NORMAL;
+}
+
+/*
+* Function: desc64_check
+*
+* Description: Whether d, given to LIB$MOVC5_64, is a 64-bit descriptor of a
+*              string of bytes: the two marks (MBO 1, MBMO -1), class S, Z or
+*              SD, no length without a pointer, no range past the end of the
+*              address space. What is not is a program error and ends the
+*              process (vrt$$fatal) - the data type is not looked at: the
+*              routine moves bytes, of any type.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       d          dsc64$descriptor *  const           IN
+*
+* Side effects: Through vrt$$fatal: changes g_fatal_entered; may end the
+*               process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: a descriptor LIB$MOVC5_64 does not take ends the process
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void desc64_check(const struct dsc64$descriptor *d)
+{
+    static const char k_rtn[] = "LIB$MOVC5_64";
+    uint64_t len = d->dsc64$q_length;
+    if (!sdesc64_ok(d))
+        vrt$$fatal(k_rtn, LIB$_INVSTRDES, "no 64-bit string descriptor: the marks MBO 1 and MBMO -1, class S, Z or SD",
+                   d, 64);
+    if (len && !d->dsc64$pq_pointer) vrt$$fatal(k_rtn, SS$_ACCVIO, "a length without a pointer", d, 64);
+    if (len && len - 1 > (uint64_t) (UINTPTR_MAX - (uintptr_t) d->dsc64$pq_pointer))
+        vrt$$fatal(k_rtn, SS$_ACCVIO, "a string that would reach past the end of the address space", d, 64);
+}
+
+/*
+* Function: lib$movc5_64
+*
+* Description: LIB$MOVC5_64 source, fill, destination: LIB$MOVC5 for data of
+*              any length, source and destination given as 64-bit descriptors
+*              (their lengths are quadwords). Copies min(source length,
+*              destination length) bytes of the source to the destination, as
+*              if the whole source were read before the first byte is written
+*              (overlap in either direction), and fills the rest of the
+*              destination with the byte fill (0 zeroes it). A source of length
+*              0 is a pure fill. A missing argument returns LIB$_WRONUMARG, as
+*              the LIB$ routines of OpenVMS do. A descriptor that is there but
+*              is no 64-bit descriptor of class S, Z or SD, has a length
+*              without a pointer or reaches past the end of the address space
+*              is a program error: it ends the process (desc64_check,
+*              vrt$$fatal). A destination longer than the address space can
+*              hold (a 32-bit build) returns LIB$_INVARG, and nothing is
+*              written. Every copy and fill of VMSRT ends in movc_core, which
+*              alone calls move_fill.
+*
+* Parameters:
+*
+*       Parameter    Datatype            const/volatile  Input/Output/Both
+*       source       dsc64$descriptor *  const           IN
+*       fill         char *              const           IN
+*       destination  dsc64$descriptor *  const           IN
+*
+* Side effects: Through desc64_check: changes g_fatal_entered; may end the
+*               process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-07  Bruli       Claude       New (MOVC5 for data longer than a word)
+*   2026-12-11  Bruli       Claude       Moves and fills through move_fill; leaves early for errors only
+*   2026-12-11  Bruli       Claude       A descriptor it does not take ends the process; the move is movc_core
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int lib$movc5_64(const struct dsc64$descriptor *source, const char *fill,
+                          const struct dsc64$descriptor *destination)
+{
+    if (!source || !fill || !destination) return LIB$_WRONUMARG;
+    desc64_check(source);
+    desc64_check(destination);
+    return movc_core(source, fill, destination);
 }
 
 /*
@@ -626,7 +720,7 @@ unsigned int lib$movc5(const unsigned short *source_length, const void *source,
     /* a word length is a quadword length: nothing is cut or checked here */
     view64(&s, source, *source_length);
     view64(&d, destination, *destination_length);
-    return lib$movc5_64(&s, fill, &d);
+    return movc_core(&s, fill, &d);
 }
 
 /*
@@ -669,7 +763,7 @@ unsigned int lib$movc3(const unsigned short *length, const void *source,
     if (!length) return LIB$_WRONUMARG;
     view64(&s, source, *length);
     view64(&d, destination, *length);
-    return lib$movc5_64(&s, &nofill, &d);
+    return movc_core(&s, &nofill, &d);
 }
 
 /* ---- internal helpers for lengths of any size ---------------------- */
@@ -677,7 +771,7 @@ unsigned int lib$movc3(const unsigned short *length, const void *source,
  * Zone blocks and arrays can be larger than 65535 bytes. The helpers below
  * used to split such work into word-sized LIB$MOVC5 calls and order the
  * pieces themselves; now each describes its memory with 64-bit descriptors
- * and makes one LIB$MOVC5_64 call, which keeps the overlap rule in
+ * and makes one movc_core call, which keeps the overlap rule in
  * move_fill() alone. The status is not looked at: the callers move within
  * blocks they own, and the only refusals - a null address, a range past
  * the end of the address space - write nothing, which is what these
@@ -704,6 +798,7 @@ unsigned int lib$movc3(const unsigned short *length, const void *source,
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-07  Bruli       Claude       One LIB$MOVC5_64 call with 64-bit descriptors, not 65535-byte pieces
+*   2026-12-11  Bruli       Claude       Nothing to move is a branch, not an early return
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -712,12 +807,14 @@ void vrt$$move(void *dst, const void *src, size_t n)
 {
     static const char nofill = 0;
     struct dsc64$descriptor s, d;
-    if (n == 0 || (uintptr_t) dst == (uintptr_t) src) return;
-    /* source and destination of the same length: a plain copy, nothing
-     * filled */
-    view64(&s, src, (uint64_t) n);
-    view64(&d, dst, (uint64_t) n);
-    (void) lib$movc5_64(&s, &nofill, &d);
+    /* no bytes, or a block onto itself: there is nothing to move */
+    if (n != 0 && (uintptr_t) dst != (uintptr_t) src) {
+        /* source and destination of the same length: a plain copy, nothing
+         * filled */
+        view64(&s, src, (uint64_t) n);
+        view64(&d, dst, (uint64_t) n);
+        (void) movc_core(&s, &nofill, &d);
+    }
 }
 
 /*
@@ -740,6 +837,7 @@ void vrt$$move(void *dst, const void *src, size_t n)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-07  Bruli       Claude       One LIB$MOVC5_64 call with 64-bit descriptors, not 65535-byte pieces
+*   2026-12-11  Bruli       Claude       Nothing to fill is a branch, not an early return
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -748,11 +846,13 @@ void vrt$$fill(void *dst, unsigned char c, size_t n)
 {
     struct dsc64$descriptor none, d;
     const char f = (char) c;
-    if (n == 0) return;
-    /* a source of length 0: MOVC5's pure fill, as VAX code cleared memory */
-    view64(&none, NULL, 0);
-    view64(&d, dst, (uint64_t) n);
-    (void) lib$movc5_64(&none, &f, &d);
+    if (n != 0) {
+        /* a source of length 0: MOVC5's pure fill, as VAX code cleared
+         * memory */
+        view64(&none, NULL, 0);
+        view64(&d, dst, (uint64_t) n);
+        (void) movc_core(&none, &f, &d);
+    }
 }
 
 /*
@@ -776,6 +876,7 @@ void vrt$$fill(void *dst, unsigned char c, size_t n)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-11  Bruli       Claude       New (block instructions or C loops: which a build has)
+*   2026-12-11  Bruli       Claude       One return, whichever way the file was compiled
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -783,10 +884,11 @@ void vrt$$fill(void *dst, unsigned char c, size_t n)
 int vrt$$movc_asm(void)
 {
 #ifdef MOVC_X64
-    return 1;
+    int block_instructions = 1;
 #else
-    return 0;
+    int block_instructions = 0;
 #endif
+    return block_instructions;
 }
 
 /*
@@ -808,6 +910,7 @@ int vrt$$movc_asm(void)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       The loop ends by its condition; one result, one exit
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -815,10 +918,13 @@ int vrt$$movc_asm(void)
 int vrt$$bcmp(const void *a, const void *b, size_t n)
 {
     const unsigned char *p = (const unsigned char *) a, *q = (const unsigned char *) b;
-    size_t i;
-    for (i = 0; i < n; i++)
-        if (p[i] != q[i]) return p[i] < q[i] ? -1 : 1;
-    return 0;
+    size_t i = 0;
+    int order = 0;
+    /* to the first byte that differs: it decides. None: the blocks are
+     * equal. */
+    while (i < n && p[i] == q[i]) i++;
+    if (i < n) order = p[i] < q[i] ? -1 : 1;
+    return order;
 }
 
 /*
@@ -839,6 +945,7 @@ int vrt$$bcmp(const void *a, const void *b, size_t n)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       The loop ends by its condition; one exit
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -846,10 +953,10 @@ int vrt$$bcmp(const void *a, const void *b, size_t n)
 const void *vrt$$bfind(const void *s, int c, size_t n)
 {
     const unsigned char *p = (const unsigned char *) s;
-    size_t i;
-    for (i = 0; i < n; i++)
-        if (p[i] == (unsigned char) c) return p + i;
-    return NULL;
+    size_t i = 0;
+    /* to the first byte that is c, or to the end */
+    while (i < n && p[i] != (unsigned char) c) i++;
+    return i < n ? p + i : NULL;
 }
 
 /*
@@ -930,17 +1037,22 @@ int vrt$$streq(const char *a, const char *b)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       The loop ends by its condition; one result, one exit
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int vrt$$contains(const char *s, const char *w)
 {
-    size_t n = vrt$$strlen(w), m = vrt$$strlen(s), i;
-    if (n == 0) return 1;
-    for (i = 0; i + n <= m; i++)
-        if (vrt$$bcmp(s + i, w, n) == 0) return 1;
-    return 0;
+    size_t n = vrt$$strlen(w), m = vrt$$strlen(s), i = 0;
+    int found = 0;
+    /* at every place where w still fits, until it is found there - the
+     * empty string at the first one, where nothing can differ */
+    while (!found && i + n <= m) {
+        found = vrt$$bcmp(s + i, w, n) == 0;
+        i++;
+    }
+    return found;
 }
 
 VRT$UPPER(lib$movc3, LIB$MOVC3);

@@ -150,11 +150,14 @@ static const struct dsc$descriptor *app_name(int app)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if name, ext,
 *               base or endpoint are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -162,6 +165,7 @@ static const struct dsc$descriptor *app_name(int app)
 static int action_x(buf *b, const struct dsc$descriptor *name, const struct dsc$descriptor *ext, int dflt,
                     const struct dsc$descriptor *base, const struct dsc$descriptor *endpoint, int embed, int writes)
 {
+    BLK_IN(b, buf);
     DSC_IN(name);
     DSC_IN(ext);
     DSC_IN(base);
@@ -201,11 +205,14 @@ static int action_x(buf *b, const struct dsc$descriptor *name, const struct dsc$
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if name, ext,
 *               base or endpoint are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -213,6 +220,7 @@ static int action_x(buf *b, const struct dsc$descriptor *name, const struct dsc$
 static int action(buf *b, const struct dsc$descriptor *name, const struct dsc$descriptor *ext, int dflt,
                   const struct dsc$descriptor *base, const struct dsc$descriptor *endpoint, int embed)
 {
+    BLK_IN(b, buf);
     DSC_IN(name);
     DSC_IN(ext);
     DSC_IN(base);
@@ -254,11 +262,14 @@ static int action(buf *b, const struct dsc$descriptor *name, const struct dsc$de
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if name,
 *               target, base or q are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -267,6 +278,7 @@ static int one_action(buf *b, const struct dsc$descriptor *name, const struct ds
                       int use_parent, int dflt, int writes, const struct dsc$descriptor *base,
                       const struct dsc$descriptor *q)
 {
+    BLK_IN(b, buf);
     DSC_IN(name);
     DSC_IN_OPT(target);
     DSC_IN(base);
@@ -316,18 +328,24 @@ static int one_action(buf *b, const struct dsc$descriptor *name, const struct ds
 *       base       url_t *   const           IN
 *       c          config *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf, base is not a valid url_t or c is not a valid
+*               config.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int onenote_app(buf *b, const url_t *base, const config *c)
 {
+    BLK_IN(b, buf);
+    BLK_IN(base, url_t);
+    BLK_IN(c, config);
     static const $DESCRIPTOR(onenote, "OneNote");
     static const $DESCRIPTOR(a_edit, "edit");
     static const $DESCRIPTOR(a_open, "open");
@@ -377,18 +395,25 @@ static int onenote_app(buf *b, const url_t *base, const config *c)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if zname is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf, base is not a valid url_t or c is not a valid
+*               config.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int zone_block(buf *b, const struct dsc$descriptor *zname, const url_t *base, const config *c)
 {
+    BLK_IN(b, buf);
     DSC_IN(zname);
+    BLK_IN(base, url_t);
+    BLK_IN(c, config);
     static const $DESCRIPTOR(a_edit, "edit");
     static const $DESCRIPTOR(a_present, "present");
     static const $DESCRIPTOR(a_attend, "attend");
@@ -441,18 +466,22 @@ static int zone_block(buf *b, const struct dsc$descriptor *zname, const url_t *b
 *       c          config *      const           IN
 *       zone       unsigned int  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf or c is not a valid config.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int discovery_build(buf *out, const config *c, unsigned int zone)
 {
+    BLK_IN(out, buf);
+    BLK_IN(c, config);
     $DESCRIPTOR_D(v);
     $DESCRIPTOR_D(m);
     $DESCRIPTOR_D(e);

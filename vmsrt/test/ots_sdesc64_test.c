@@ -40,6 +40,9 @@ int main(void)
 
     /* OTS$MOVE3 edge cases */
     assert(ots$move3(0, a, b) == SS$_NORMAL);   /* zero length = no-op    */
+    /* ... and nothing to move means the addresses are not looked at: no
+     * access violation for a NULL that would not have been used */
+    assert(ots$move3(0, NULL, NULL) == SS$_NORMAL);
     assert(!OK(ots$move3(-1, a, b)));           /* negative length error  */
     assert(!OK(ots$move3(5, NULL, b)));         /* bad source address     */
 
@@ -56,6 +59,10 @@ int main(void)
         assert(memcmp(dst, "abcd", 4) == 0);
         /* pure fill (source length 0) */
         assert(OK(ots$move5(0, NULL, &pad, 5, dst)));
+        /* a destination of no bytes: nothing is moved or filled, and the
+         * addresses are not looked at */
+        assert(ots$move5(0, NULL, &pad, 0, NULL) == SS$_NORMAL);
+        assert(ots$move5(5, NULL, &pad, 0, NULL) == SS$_NORMAL);
         assert(memcmp(dst, ".....", 5) == 0);
         printf("OTS$MOVE5: pad, truncate and pure-fill all correct\n");
     }
@@ -85,24 +92,15 @@ int main(void)
         assert(dt == 1 && len == n && ptr == (void *) buf);
         /* descriptor-type is optional: NULL must be accepted */
         assert(OK(str$analyze_sdesc_64(&d64, &len, &ptr, NULL)));
-        /* a null pointer reads as an empty string */
+        /* a null pointer with the length 0 reads as an empty string */
         d64 = mk64(NULL, 0);
         assert(OK(str$analyze_sdesc_64(&d64, &len, &ptr, NULL)) && len == 0 && ptr != NULL);
-        /* memory that does not carry the two marks is not read as a 64-bit
-         * descriptor, and neither is a class this routine does not read */
-        d64 = mk64(buf, n);
-        d64.dsc64$l_mbmo = 0;
-        assert(str$analyze_sdesc_64(&d64, &len, &ptr, NULL) == STR$_ILLSTRCLA);
-        d64 = mk64(buf, n);
-        d64.dsc64$w_mbo = 2;
-        assert(str$analyze_sdesc_64(&d64, &len, &ptr, NULL) == STR$_ILLSTRCLA);
-        d64 = mk64(buf, n);
-        d64.dsc64$b_class = DSC$K_CLASS_D;
-        assert(str$analyze_sdesc_64(&d64, &len, &ptr, NULL) == STR$_ILLSTRCLA);
-        assert(str$analyze_sdesc_64(NULL, &len, &ptr, NULL) == STR$_ILLSTRCLA);
+        /* Memory without the two marks, a class this routine does not read,
+         * no descriptor: program errors, which end the process with a
+         * report - the core test runs them in a child (vrt_core_test.c,
+         * test_program_errors). */
         free(buf);
-        printf("STR$ANALYZE_SDESC_64: 64-bit (dt=1, len=%llu); marks and class verified\n",
-               (unsigned long long) n);
+        printf("STR$ANALYZE_SDESC_64: 64-bit (dt=1, len=%llu)\n", (unsigned long long) n);
     }
 
     /* ---- a 32-bit descriptor is read as one, whatever its padding holds --

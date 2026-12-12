@@ -48,12 +48,14 @@
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Control blocks (dsc.h): the head made with the block
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void buf_init(buf *b, unsigned int zone, size_t max)
 {
+    blk_init(&b->blk, buf_BID, sizeof *b);
     dsc64_init(&b->d);
     b->cap = 0;
     b->max = max ? max : BUF_DEFAULT_MAX;
@@ -77,18 +79,21 @@ void buf_init(buf *b, unsigned int zone, size_t max)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       b          buf *     -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void release(buf *b)
 {
+    BLK_IN(b, buf);
     if (b->d.dsc64$pq_pointer) {
         void *p = b->d.dsc64$pq_pointer;
         uint64_t n = b->cap;
@@ -108,18 +113,21 @@ static void release(buf *b)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       b          buf *     -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void buf_free(buf *b)
 {
+    BLK_IN(b, buf);
     release(b);
     buf_init(b, b->zone, (size_t) b->max);
 }
@@ -139,18 +147,21 @@ void buf_free(buf *b)
 *       b          buf *     -               IN/OUT
 *       need       uint64_t  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int grow(buf *b, uint64_t need)
 {
+    BLK_IN(b, buf);
     uint64_t cap = b->cap ? b->cap : 256;
     void *np = NULL;
     if (need > b->max) return 0;
@@ -183,18 +194,21 @@ static int grow(buf *b, uint64_t need)
 *       p          char *    const           IN
 *       n          uint64_t  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int add(buf *b, const char *p, uint64_t n)
 {
+    BLK_IN(b, buf);
     uint64_t len = b->d.dsc64$q_length;
     if (b->failed) return 0;
     if (n > b->max - len) { b->failed = 1; return 0; }
@@ -222,17 +236,21 @@ static int add(buf *b, const char *p, uint64_t n)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int buf_append(buf *b, const struct dsc$descriptor *s)
 {
+    BLK_IN(b, buf);
     DSC_IN_OPT(s);
     unsigned short n = 0;
     char *p = NULL;
@@ -255,17 +273,21 @@ int buf_append(buf *b, const struct dsc$descriptor *s)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int buf_append64(buf *b, const struct dsc64$descriptor *s)
 {
+    BLK_IN(b, buf);
     DSC64_IN(s);
     const char *base = b->d.dsc64$pq_pointer;
     uint64_t len = b->d.dsc64$q_length, n = s->dsc64$pq_pointer ? s->dsc64$q_length : 0;
@@ -301,18 +323,21 @@ int buf_append64(buf *b, const struct dsc64$descriptor *s)
 *       b          buf *     -               IN/OUT
 *       v          uint64_t  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int buf_append_u64(buf *b, uint64_t v)
 {
+    BLK_IN(b, buf);
     $DESCRIPTOR_D(t);
     int ok = $VMS_STATUS_SUCCESS(dsc_append_u64(&t, v)) && buf_append(b, &t);
     str$free1_dx(&t);
@@ -334,17 +359,21 @@ int buf_append_u64(buf *b, uint64_t v)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int buf_append_esc(buf *b, const struct dsc$descriptor *s)
 {
+    BLK_IN(b, buf);
     DSC_IN(s);
     $DESCRIPTOR_D(e);
     int ok = $VMS_STATUS_SUCCESS(xml_esc_append(&e, s)) && buf_append(b, &e);

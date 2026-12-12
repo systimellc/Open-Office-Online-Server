@@ -23,7 +23,6 @@
  * and the UTF-16 descriptors of winutil.h
  */
 #include "winutil.h"
-#include "cluster.h"
 #include "text.h"
 #include "font.h"
 #include <bcrypt.h>
@@ -123,6 +122,7 @@ unsigned int dsc_get_w(struct dsc$descriptor *w, size_t n)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-11  Bruli       Claude       Own conversion (text.c); MultiByteToWideChar is not called any more
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -131,21 +131,13 @@ unsigned int dsc_to_w(struct dsc$descriptor *w, const struct dsc$descriptor *s)
 {
     DSC_IN(w);
     DSC_IN(s);
-    int n = 0;
-    unsigned int st;
-    if (s->dsc$w_length) {
-        /* MB_ERR_INVALID_CHARS: invalid UTF-8 fails instead of becoming
-         * U+FFFD, so no two different byte strings name the same file */
-        n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s->dsc$a_pointer, (int) s->dsc$w_length, NULL, 0);
-        if (n <= 0) return SS$_BADPARAM;
-    }
-    /* n characters and the NUL, written into the STR$ allocation */
-    st = dsc_get_w(w, (size_t) n + 1);
-    if (!$VMS_STATUS_SUCCESS(st)) return st;
-    if (n && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s->dsc$a_pointer, (int) s->dsc$w_length, WBUF(w),
-                                 n) != n)
-        return SS$_BADPARAM;
-    return SS$_NORMAL;
+    /* The program's own conversion (text.c, "UTF-8 <-> UTF-16"), not
+     * MultiByteToWideChar: every path and every name that goes to Windows
+     * passes here, much of it text from the network, and turning it into
+     * UTF-16 needs no call into the system. Strict, as that call was with
+     * MB_ERR_INVALID_CHARS: invalid UTF-8 fails instead of becoming U+FFFD,
+     * so no two different byte strings name the same file. */
+    return utf8_to_utf16_dx(w, s);
 }
 
 /*
@@ -169,6 +161,7 @@ unsigned int dsc_to_w(struct dsc$descriptor *w, const struct dsc$descriptor *s)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-11  Bruli       Claude       Own conversion (text.c); WideCharToMultiByte is not called any more
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -176,23 +169,17 @@ unsigned int dsc_to_w(struct dsc$descriptor *w, const struct dsc$descriptor *s)
 unsigned int dsc_from_w(struct dsc$descriptor *out, const wchar_t *w, int len)
 {
     DSC_IN(out);
-    $DESCRIPTOR_D(t);
-    int n;
-    unsigned short bytes;
+    struct dsc64$descriptor units;
     unsigned int st;
     if (len < 0) len = (int) w_len(w);
     if (len == 0) return str$free1_dx(out);
-    n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, w, len, NULL, 0, NULL, NULL);
-    if (n <= 0) return SS$_BADPARAM;
-    if ((unsigned) n > DSC_MAX) return STR$_STRTOOLON;
-    /* converted straight into a class D string of the exact length */
-    bytes = (unsigned short) n;
-    st = str$get1_dx(&bytes, &t);
+    /* The program's own conversion (text.c, "UTF-8 <-> UTF-16"), not
+     * WideCharToMultiByte: what Windows hands over is taken as bytes and
+     * checked while it is converted - a surrogate without its other half is
+     * refused (SS$_BADPARAM), as it was with WC_ERR_INVALID_CHARS. */
+    st = dsc64_view(&units, w, (size_t) len * sizeof(wchar_t));
     if (!$VMS_STATUS_SUCCESS(st)) return st;
-    WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, w, len, t.dsc$a_pointer, n, NULL, NULL);
-    st = str$copy_dx(out, &t);
-    str$free1_dx(&t);
-    return st;
+    return utf16_to_utf8_dx(out, &units, 0);
 }
 
 /*
@@ -1254,6 +1241,8 @@ static int label_low(const struct dsc$descriptor *dir)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if path is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *               Creates, moves or deletes files and directories
 *               (CreateDirectoryW).
 *               Through label_low, plat_mkdir: changes security settings of
@@ -1263,12 +1252,14 @@ static int label_low(const struct dsc$descriptor *dir)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int plat_mkdir_job(const config *c, struct dsc$descriptor *path)
 {
+    BLK_IN(c, config);
     DSC_IN(path);
     static const $DESCRIPTOR(k_jobs, "\\jobs");
     static const $DESCRIPTOR(k_bs, "\\");
@@ -1563,12 +1554,15 @@ static void remove_w(const struct dsc$descriptor *p)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if path is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if into is not
+*               a valid buf.
 *               Through open_plain_file: opens or creates files.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1576,6 +1570,7 @@ static void remove_w(const struct dsc$descriptor *p)
 int plat_read_file(const struct dsc$descriptor *path, buf *into, uint64_t max)
 {
     DSC_IN(path);
+    BLK_IN(into, buf);
     unsigned char part[8192];
     struct dsc64$descriptor v;
     uint64_t got = 0;
@@ -1614,12 +1609,15 @@ int plat_read_file(const struct dsc$descriptor *path, buf *into, uint64_t max)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if tag is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if into is not
+*               a valid buf.
 *               Loads libraries into the process (LoadLibraryExW).
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1627,6 +1625,7 @@ int plat_read_file(const struct dsc$descriptor *path, buf *into, uint64_t max)
 int plat_ui_load(const struct dsc$descriptor *tag, unsigned int count, buf *into)
 {
     DSC_IN(tag);
+    BLK_IN(into, buf);
     static const $DESCRIPTOR(k_lang, "lang\\");
     static const $DESCRIPTOR(k_dll, "\\wopiui.dll");
     $DESCRIPTOR_D(w);
@@ -1754,6 +1753,7 @@ void plat_remove_tree(const struct dsc$descriptor *path)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-11  Bruli       Claude       The cases of an entry are branches; no jumps to the end of the loop
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1785,32 +1785,32 @@ int plat_fonts_copy(const struct dsc$descriptor *from, const struct dsc$descript
         struct dsc$descriptor head_d;   /* the block the file's first bytes go into */
         uint64_t size = ((uint64_t) fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
         int ok = 0;
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-        if (!$VMS_STATUS_SUCCESS(dsc_from_w(&name, fd.cFileName, -1))) goto next;
-        /* A link, a file this account may not read - a font file that was
-         * moved here from a user's profile has kept the rights it had
-         * there - or one that is no font by its first bytes: not taken,
-         * and counted if its name says "font", so that the log can say
-         * why a font that was put here is not there. */
-        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
-            !$VMS_STATUS_SUCCESS(str$concat(&src, from, &k_bs, &name, DSC_END)) ||
-            !$VMS_STATUS_SUCCESS(dsc_view(&head_d, head, sizeof head)) ||
-            !plat_read_head(&src, &head_d) || font_sfnt_kind(&head_d) == FONT_NONE) {
-            found->refused += font_file_name(&name) ? 1u : 0u;
-            goto next;
+        /* a folder is not looked into; an entry whose name cannot be had is
+         * passed over */
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+            $VMS_STATUS_SUCCESS(dsc_from_w(&name, fd.cFileName, -1))) {
+            /* A link, a file this account may not read - a font file that
+             * was moved here from a user's profile has kept the rights it
+             * had there - or one that is no font by its first bytes: not
+             * taken, and counted if its name says "font", so that the log
+             * can say why a font that was put here is not there. */
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+                !$VMS_STATUS_SUCCESS(str$concat(&src, from, &k_bs, &name, DSC_END)) ||
+                !$VMS_STATUS_SUCCESS(dsc_view(&head_d, head, sizeof head)) ||
+                !plat_read_head(&src, &head_d) || font_sfnt_kind(&head_d) == FONT_NONE) {
+                found->refused += font_file_name(&name) ? 1u : 0u;
+            } else if (found->files >= max_files || size > max_bytes - found->bytes) {
+                found->more = 1;
+            } else {
+                ok = !to || ($VMS_STATUS_SUCCESS(str$concat(&dst, to, &k_bs, &name, DSC_END)) &&
+                             $VMS_STATUS_SUCCESS(dsc_to_w(&wsrc, &src)) &&
+                             $VMS_STATUS_SUCCESS(dsc_to_w(&wdst, &dst)) && CopyFileW(W(&wsrc), W(&wdst), TRUE));
+                if (ok) {
+                    found->files++;
+                    found->bytes += size;
+                }
+            }
         }
-        if (found->files >= max_files || size > max_bytes - found->bytes) {
-            found->more = 1;
-            goto next;
-        }
-        ok = !to || ($VMS_STATUS_SUCCESS(str$concat(&dst, to, &k_bs, &name, DSC_END)) &&
-                     $VMS_STATUS_SUCCESS(dsc_to_w(&wsrc, &src)) && $VMS_STATUS_SUCCESS(dsc_to_w(&wdst, &dst)) &&
-                     CopyFileW(W(&wsrc), W(&wdst), TRUE));
-        if (ok) {
-            found->files++;
-            found->bytes += size;
-        }
-    next:
         str$free1_dx(&name);
         str$free1_dx(&src);
         str$free1_dx(&dst);
@@ -1863,105 +1863,3 @@ void out_dsc(const struct dsc$descriptor *s)
     }
 }
 
-/* ---- cluster edit lock: an exclusive lock on a shared file ------------ *
- * The file lives on shared storage (a Cluster Shared Volume or an SMB
- * share named by ClusterLockDir) so every server in the farm contends for
- * the same byte range. LOCKFILE_FAIL_IMMEDIATELY makes a held lock an
- * instant refusal rather than a wait. A Failover Cluster or $ENQ backend
- * could replace this behind the same two calls (plat.h).                   */
-struct clock_hold { HANDLE h; };   /* INVALID_HANDLE_VALUE: single-node sentinel */
-
-/*
-* Function: plat_clock_acquire
-*
-* Description: Takes the cluster-wide lock name: an exclusive lock on a file in
-*              ClusterLockDir (cluster.h), held until plat_clock_release.
-*              Without a ClusterLockDir the hold is granted at once. The hold,
-*              or NULL with the reason in err (the file cannot be opened,
-*              another server holds the lock, no memory).
-*
-* Parameters:
-*
-*       Parameter  Datatype          const/volatile  Input/Output/Both
-*       c          config *          const           IN
-*       name       dsc$descriptor *  const           IN
-*       err        dsc$descriptor *  -               IN/OUT
-*
-* Side effects: Stops the process with a stack dump (dsc_fatal) if name or err
-*               are not a valid descriptor.
-*               Opens or creates files (CreateFileW).
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-clock_hold *plat_clock_acquire(const config *c, const struct dsc$descriptor *name, struct dsc$descriptor *err)
-{
-    DSC_IN(name);
-    DSC_IN(err);
-    static const $DESCRIPTOR(m_open, "cannot open the cluster lock file");
-    static const $DESCRIPTOR(m_held, "the document is being edited on another server");
-    clock_hold *w = (clock_hold *) zalloc(0, sizeof *w);
-    $DESCRIPTOR_D(path);
-    $DESCRIPTOR_D(wpath);
-    OVERLAPPED ov;
-    if (!w) return NULL;
-    w->h = INVALID_HANDLE_VALUE;
-    if (!cluster_lock_path(c, name, &path)) return w;         /* single node: granted */
-    if (!$VMS_STATUS_SUCCESS(dsc_to_w(&wpath, &path))) { str$copy_dx(err, &m_open); goto fail; }
-    w->h = CreateFileW(W(&wpath), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-                       OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (w->h == INVALID_HANDLE_VALUE) { win_error(err, &m_open, GetLastError()); goto fail; }
-    mem_fill(&ov, 0, sizeof ov);
-    if (!LockFileEx(w->h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov)) {
-        str$copy_dx(err, &m_held);
-        CloseHandle(w->h);
-        goto fail;
-    }
-    str$free1_dx(&path);
-    str$free1_dx(&wpath);
-    return w;
-fail:
-    str$free1_dx(&path);
-    str$free1_dx(&wpath);
-    zfree(0, w);
-    return NULL;
-}
-
-/*
-* Function: plat_clock_release
-*
-* Description: gives the cluster-wide lock back: unlocked explicitly and then
-*              closed - closing alone releases it too, but only when Windows
-*              gets round to it
-*
-* Parameters:
-*
-*       Parameter  Datatype      const/volatile  Input/Output/Both
-*       w          clock_hold *  -               IN/OUT
-*
-* Side effects: Can give the memory of w back (it is empty then).
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-void plat_clock_release(clock_hold *w)
-{
-    if (!w) return;
-    if (w->h != INVALID_HANDLE_VALUE) {
-        OVERLAPPED ov;
-        mem_fill(&ov, 0, sizeof ov);
-        UnlockFileEx(w->h, 0, 1, 0, &ov);
-        CloseHandle(w->h);
-    }
-    zfree(0, w);
-}

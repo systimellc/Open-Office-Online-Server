@@ -33,7 +33,7 @@
  * wire either.
  * ChaCha20-Poly1305 needs no hardware support and no tables (so no
  * cache-timing side channel), its RFC has test vectors for every part
- * (test/vrt_farm_test.c checks them), and it is small enough to be read in
+ * (test/farm_test.c checks them), and it is small enough to be read in
  * full. The same code runs on Windows and Linux: one implementation to
  * review instead of two system libraries with different interfaces.
  *

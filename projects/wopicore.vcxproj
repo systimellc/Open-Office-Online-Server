@@ -39,7 +39,6 @@
     <ClCompile Include="..\src\common\app.c" />
     <ClCompile Include="..\src\common\buf.c" />
     <ClCompile Include="..\src\common\config.c" />
-    <ClCompile Include="..\src\common\cluster.c" />
     <ClCompile Include="..\src\common\discovery.c" />
     <ClCompile Include="..\src\common\dsc.c" />
     <ClCompile Include="..\src\common\font.c" />
@@ -60,7 +59,6 @@
     <ClInclude Include="..\src\common\buf.h" />
     <ClInclude Include="..\src\common\brand_assets.h" />
     <ClInclude Include="..\src\common\config.h" />
-    <ClInclude Include="..\src\common\cluster.h" />
     <ClInclude Include="..\src\common\discovery.h" />
     <ClInclude Include="..\src\common\dsc.h" />
     <ClInclude Include="..\src\common\font.h" />

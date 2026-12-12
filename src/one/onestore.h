@@ -65,6 +65,7 @@ typedef struct {
  * at offsets it has checked against one_len(), which are the two halves of
  * that one descriptor. */
 typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     struct dsc64$descriptor file;  /* the whole file image (a view: borrowed) */
     int            is_toc;         /* 1 for .onetoc2, 0 for a .one section   */
     uint8_t        guid_file[16];  /* Header.guidFile - this file's identity */
@@ -73,6 +74,7 @@ typedef struct {
     one_fcr        transact_log;   /* Header.fcrTransactionLog               */
     one_fcr        hashed_list;    /* Header.fcrHashedChunkList (optional)   */
 } onestore;
+#define onestore_BID BLK$K_ONESTORE
 
 /* A decoded FileNode header ([MS-ONESTORE] 2.4.3). The 32-bit on-disk header
  * packs six fields; we unpack them so callers read fields, not bit masks.
@@ -212,18 +214,21 @@ void onestore_view(onestore *s, const struct dsc64$descriptor *file);
 *       Parameter  Datatype    const/volatile  Input/Output/Both
 *       s          onestore *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static inline const uint8_t *one_bytes(const onestore *s)
 {
+    BLK_IN(s, onestore);
     return (const uint8_t *) s->file.dsc64$pq_pointer;
 }
 /*
@@ -237,18 +242,21 @@ static inline const uint8_t *one_bytes(const onestore *s)
 *       Parameter  Datatype    const/volatile  Input/Output/Both
 *       s          onestore *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static inline size_t one_len(const onestore *s)
 {
+    BLK_IN(s, onestore);
     return s->file.dsc64$pq_pointer ? (size_t) s->file.dsc64$q_length : 0;
 }
 

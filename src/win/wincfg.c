@@ -93,6 +93,8 @@ const DESCRIPTOR_W(rv_editing, L"EnableEditing");
 const DESCRIPTOR_W(rv_edit_timeout, L"EditTimeoutSec");
 const DESCRIPTOR_W(rv_fonts_dir, L"FontsDir");
 const DESCRIPTOR_W(rv_font_aliases, L"FontAliases");
+/* not read any more (the farm edit lock of a shared folder, before 0.53.0):
+ * named only so that install can delete a value an earlier version left */
 const DESCRIPTOR_W(rv_cluster_dir, L"ClusterLockDir");
 const DESCRIPTOR_W(rv_broadcast, L"EnableBroadcast");
 /* announce the OneNote app in discovery (discovery.c, onenote_app); 0 unless
@@ -102,6 +104,8 @@ const DESCRIPTOR_W(rv_onenote, L"EnableOneNote");
  * the installer is told otherwise (install --onenote-editing=1, setup.c) */
 const DESCRIPTOR_W(rv_onenote_edit, L"EnableOneNoteEditing");
 const DESCRIPTOR_W(rv_reading, L"ReadingViewDocuments");
+const DESCRIPTOR_W(rv_warm, L"WarmWorkers");
+const DESCRIPTOR_W(rv_warm_pct, L"WarmWorkersPercent");
 const DESCRIPTOR_W(rv_lo_book_dir, L"WorkbookLibreOfficeProgramDir");
 
 /*
@@ -230,6 +234,7 @@ static void reg_flag(HKEY k, const struct dsc$descriptor *name, int *out)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-11  Bruli       Claude       The first n by STR$LEN_EXTR: the manual says what a length of 0 gives
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -237,11 +242,15 @@ static void reg_flag(HKEY k, const struct dsc$descriptor *name, int *out)
 void strip_slash(struct dsc$descriptor *d)
 {
     DSC_IN(d);
+    static const int k_first = 1;              /* STR$ positions count from 1 */
     int n = d->dsc$w_length;
     while (n > 0 && (d->dsc$a_pointer[n - 1] == '\\' || d->dsc$a_pointer[n - 1] == '/')) n--;
-    /* STR$LEFT copies before it stores, so source and destination may be
-     * the same string */
-    if (n != d->dsc$w_length) str$left(d, d, &n);
+    /* The first n characters. STR$LEN_EXTR copies before it stores, so
+     * source and destination may be the same string. STR$LEN_EXTR and not
+     * STR$LEFT, because n may be 0 (a path of slashes only): for a length
+     * of 0 the OpenVMS manual says what is copied, the null string; for an
+     * end position of 0 it has a status and no word about what is copied. */
+    if (n != d->dsc$w_length) str$len_extr(d, d, &k_first, &n);
 }
 
 /*
@@ -258,17 +267,22 @@ void strip_slash(struct dsc$descriptor *d)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       ClusterLockDir not read any more
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int win_load_config(config *c, struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
     DSC_IN(err);
     static const $DESCRIPTOR(m_key, "configuration key HKLM\\SOFTWARE\\Systime\\Open Office Online Server missing");
     static const DESCRIPTOR_W(w_lo_key, L"SOFTWARE\\LibreOffice\\UNO\\InstallPath");
@@ -306,13 +320,14 @@ int win_load_config(config *c, struct dsc$descriptor *err)
     reg_flag(k, &rv_onenote, &c->onenote);
     reg_flag(k, &rv_onenote_edit, &c->onenote_edit);
     reg_dw(k, &rv_reading, &c->reading_docs);
+    reg_dw(k, &rv_warm, &c->warm_min);
+    reg_dw(k, &rv_warm_pct, &c->warm_pct);
     reg_get_str(k, &rv_lo_dir, &c->lo_program_dir);
     reg_get_str(k, &rv_lo_book_dir, &c->lo_book_dir);
     reg_get_str(k, &rv_data_dir, &c->data_dir);
     reg_get_str(k, &rv_log_dir, &c->log_dir);   /* empty: win_log_open uses <data_dir>\logs */
     reg_get_str(k, &rv_fonts_dir, &c->fonts_dir);
     reg_get_str(k, &rv_font_aliases, &c->font_aliases);
-    reg_get_str(k, &rv_cluster_dir, &c->cluster_dir);
     RegCloseKey(k);
 
     if (!c->lo_program_dir.dsc$w_length) {

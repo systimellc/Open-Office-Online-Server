@@ -131,6 +131,7 @@ typedef struct {
  * live until that zone is reset or freed. */
 typedef struct one_node one_node;
 struct one_node {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     one_kind   kind;
     one_rect   pos;
 
@@ -202,6 +203,7 @@ struct one_node {
                                             * zone (LIB$GET_VM_64)            */
     unsigned int   edits;                  /* ONE_EDIT_* bitmask              */
 };
+#define one_node_BID BLK$K_ONE_NODE
 
 /* one_node.src_decl_id of an object read from the server packaging, which
  * has no FileNode. A FileNodeID is ten bits ([MS-ONESTORE] 2.4.3), so this

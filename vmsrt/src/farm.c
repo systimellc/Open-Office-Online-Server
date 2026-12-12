@@ -562,8 +562,9 @@ typedef struct {
 *       None
 *
 * Side effects: Changes g_dm.
-*               Through vrt$$named_zone: changes g_default_once, g_named,
-*               g_reg, g_strzone_once and g_zones; may end the process.
+*               Through vrt$$named_zone: changes g_default_once,
+*               g_fatal_entered, g_named, g_reg, g_strzone_once and g_zones;
+*               may end the process.
 *
 * Change history:
 *
@@ -2905,8 +2906,8 @@ void vrt$$farm_tick(vrt$$farm *f, uint64_t now)
 *       out        vrt$$farm **  -               OUT
 *
 * Side effects: Through vrt$$zalloc, zone_get: changes g_default_once, g_dm,
-*               g_named, g_reg, g_strzone_once, g_zones and t_zstatus; may end
-*               the process.
+*               g_fatal_entered, g_named, g_reg, g_strzone_once, g_zones and
+*               t_zstatus; may end the process.
 *
 * Change history:
 *
@@ -2980,8 +2981,8 @@ void vrt$$farm_free(vrt$$farm *f)
 *
 * Side effects: Changes g_dm.
 *               Through vrt$$farm_free, vrt$$farm_new: changes g_default_once,
-*               g_named, g_reg, g_strzone_once, g_zones and t_zstatus; may end
-*               the process.
+*               g_fatal_entered, g_named, g_reg, g_strzone_once, g_zones and
+*               t_zstatus; may end the process.
 *
 * Change history:
 *
@@ -3181,8 +3182,8 @@ static long dsc_text(const struct dsc$descriptor *d, char *out, size_t cap)
 *       t          char *            const           IN
 *       n          size_t            -               IN
 *
-* Side effects: Through str$copy_r: changes g_default_once, g_reg,
-*               g_strzone_once and t_zstatus; may end the process.
+* Side effects: Through str$copy_r: changes g_default_once, g_fatal_entered,
+*               g_reg, g_strzone_once and t_zstatus; may end the process.
 *
 * Change history:
 *
@@ -3219,8 +3220,8 @@ static unsigned int put_text(struct dsc$descriptor *d, const char *t, size_t n)
 *       password   dsc$descriptor *  -               IN/OUT
 *
 * Side effects: Through put_text, vrt$$zalloc, vrt$$zfree, zone_get: changes
-*               g_default_once, g_dm, g_named, g_reg, g_strzone_once, g_zones
-*               and t_zstatus; may end the process.
+*               g_default_once, g_dm, g_fatal_entered, g_named, g_reg,
+*               g_strzone_once, g_zones and t_zstatus; may end the process.
 *
 * Change history:
 *
@@ -3308,8 +3309,8 @@ unsigned int vrt$farm_create(const struct dsc$descriptor *node, const struct dsc
 *
 * Side effects: Through put_text, vrt$$farm_key, vrt$$net_join, vrt$$zalloc,
 *               vrt$$zfree, zone_get: changes buf, g_default_once, g_dm,
-*               g_named, g_net_once, g_reg, g_strzone_once, g_zones and 1 more;
-*               sends on the network; may end the process.
+*               g_fatal_entered, g_named, g_net_once, g_reg, g_strzone_once and
+*               2 more; sends on the network; may end the process.
 *
 * Change history:
 *
@@ -3395,8 +3396,8 @@ unsigned int vrt$farm_join(const struct dsc$descriptor *node, const struct dsc$d
 *       password   dsc$descriptor *  const           IN
 *
 * Side effects: Through vrt$$farm_key, vrt$$net_join, vrt$$zalloc, vrt$$zfree,
-*               zone_get: changes buf, g_default_once, g_dm, g_named,
-*               g_net_once, g_reg, g_strzone_once, g_zones and 1 more; sends on
+*               zone_get: changes buf, g_default_once, g_dm, g_fatal_entered,
+*               g_named, g_net_once, g_reg, g_strzone_once and 2 more; sends on
 *               the network; may end the process.
 *
 * Change history:
@@ -3491,9 +3492,9 @@ unsigned int vrt$farm_leave(const struct dsc$descriptor *node, const struct dsc$
 * Side effects: Changes g_dm.
 *               Through vrt$$farm_free, vrt$$farm_new, vrt$$farm_run,
 *               vrt$$farm_stop_node, vrt$$zalloc, vrt$$zfree and 1 more:
-*               changes buf, g_default_once, g_named, g_net_once, g_reg,
-*               g_strzone_once, g_zones and t_zstatus; sends on the network;
-*               may end the process.
+*               changes buf, g_default_once, g_fatal_entered, g_named,
+*               g_net_once, g_reg, g_strzone_once, g_zones and 1 more; sends on
+*               the network; may end the process.
 *
 * Change history:
 *
@@ -3670,8 +3671,8 @@ static size_t show_text(vrt$$farm *f, char *t, size_t cap)
 *       text       dsc$descriptor *  -               IN/OUT
 *
 * Side effects: Through put_text, vrt$$farm_default, vrt$$zalloc, vrt$$zfree:
-*               changes g_default_once, g_dm, g_named, g_reg, g_strzone_once,
-*               g_zones and t_zstatus; may end the process.
+*               changes g_default_once, g_dm, g_fatal_entered, g_named, g_reg,
+*               g_strzone_once, g_zones and t_zstatus; may end the process.
 *
 * Change history:
 *
@@ -3721,8 +3722,8 @@ unsigned int vrt$farm_show(struct dsc$descriptor *text)
 *
 * Side effects: Through put_text, vrt$$farm_key, vrt$$net_join, vrt$$zalloc,
 *               vrt$$zfree, zone_get: changes buf, g_default_once, g_dm,
-*               g_named, g_net_once, g_reg, g_strzone_once, g_zones and 1 more;
-*               sends on the network; may end the process.
+*               g_fatal_entered, g_named, g_net_once, g_reg, g_strzone_once and
+*               2 more; sends on the network; may end the process.
 *
 * Change history:
 *
@@ -3803,8 +3804,8 @@ unsigned int vrt$farm_query(const struct dsc$descriptor *node, const struct dsc$
 *       astprm     vms_arg_t    -               IN
 *
 * Side effects: Through vrt$$farm_default: changes g_default_once, g_dm,
-*               g_named, g_reg, g_strzone_once, g_zones and t_zstatus; may end
-*               the process.
+*               g_fatal_entered, g_named, g_reg, g_strzone_once, g_zones and
+*               t_zstatus; may end the process.
 *
 * Change history:
 *

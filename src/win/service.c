@@ -226,19 +226,23 @@ static void event_msg(int level, const struct dsc$descriptor *msg, const struct 
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       c          config *  const           IN
 *
-* Side effects: Through plat_mkdir, plat_remove_tree: changes w_nul; creates,
+* Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
+*               Through plat_mkdir, plat_remove_tree: changes w_nul; creates,
 *               moves or deletes files and directories.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void clean_jobs(const config *c)
 {
+    BLK_IN(c, config);
     static const $DESCRIPTOR(k_jobs, "\\jobs");
     $DESCRIPTOR_D(j);
     if ($VMS_STATUS_SUCCESS(str$concat(&j, &c->data_dir, &k_jobs, DSC_END))) {
@@ -495,14 +499,15 @@ static DWORD WINAPI selftest_main(LPVOID arg)
 *               Starts threads (CreateThread).
 *               Signals events or other threads (SetEvent).
 *               Through app_start, app_stop, app_tick, clean_jobs,
-*               config_finish, event_msg and 17 more: changes g_anon_max,
-*               g_data, g_disc, g_disc_mtx, g_docs_mtx, g_docs_ready,
-*               g_edit_busy, g_edit_doc_max and 43 more; writes files, pipes or
+*               config_finish, event_msg and 17 more: changes dsc_nul,
+*               g_anon_max, g_data, g_disc, g_disc_mtx, g_docs_mtx,
+*               g_docs_ready, g_edit_busy and 51 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
-*               or creates files; changes services or the service status;
-*               changes the HTTP.sys configuration; changes security settings
-*               of objects; writes the Event Log; changes the console, the
-*               desktop or windows; loads libraries into the process.
+*               or creates files; starts, ends or controls processes and jobs;
+*               changes services or the service status; changes the HTTP.sys
+*               configuration; changes security settings of objects; writes the
+*               Event Log; changes the console, the desktop or windows; loads
+*               libraries into the process; may end the process.
 *
 * Change history:
 *
@@ -703,14 +708,15 @@ static DWORD WINAPI ctrl(DWORD code, DWORD type, LPVOID data, LPVOID ctx)
 * Side effects: Changes g_ssh and g_stop.
 *               Changes services or the service status
 *               (RegisterServiceCtrlHandlerExW).
-*               Through report, run_server: changes g_anon_max, g_cfg, g_data,
-*               g_disc, g_disc_mtx, g_docs_mtx, g_docs_ready, g_edit_busy and
-*               46 more; writes files, pipes or devices; creates, moves or
-*               deletes files and directories; opens or creates files; starts
-*               threads; changes the HTTP.sys configuration; changes security
-*               settings of objects; writes the Event Log; changes the console,
-*               the desktop or windows; signals events or other threads; loads
-*               libraries into the process.
+*               Through report, run_server: changes dsc_nul, g_anon_max, g_cfg,
+*               g_data, g_disc, g_disc_mtx, g_docs_mtx, g_docs_ready and 54
+*               more; writes files, pipes or devices; creates, moves or deletes
+*               files and directories; opens or creates files; starts, ends or
+*               controls processes and jobs; starts threads; changes the
+*               HTTP.sys configuration; changes security settings of objects;
+*               writes the Event Log; changes the console, the desktop or
+*               windows; signals events or other threads; loads libraries into
+*               the process; may end the process.
 *
 * Change history:
 *
@@ -848,15 +854,16 @@ static void usage(void)
 *               Changes the console, the desktop or windows
 *               (SetConsoleCtrlHandler).
 *               Through run_server, setup_farm, setup_install, setup_rotate,
-*               setup_selftest, setup_start and 3 more: changes buf,
-*               g_anon_max, g_cfg, g_data, g_disc, g_disc_mtx, g_docs_mtx,
-*               g_docs_ready and 48 more; writes files, pipes or devices;
-*               creates, moves or deletes files and directories; opens or
-*               creates files; changes the registry; starts threads; changes
-*               the HTTP.sys configuration; changes certificate stores or keys;
-*               changes security settings of objects; writes the Event Log;
-*               signals events or other threads; changes the firewall; loads
-*               libraries into the process.
+*               setup_selftest, setup_start and 3 more: changes buf, dsc_nul,
+*               g_anon_max, g_cfg, g_data, g_disc, g_disc_mtx, g_docs_mtx and
+*               56 more; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; changes
+*               the registry; starts, ends or controls processes and jobs;
+*               starts threads; changes the HTTP.sys configuration; changes
+*               certificate stores or keys; changes security settings of
+*               objects; writes the Event Log; signals events or other threads;
+*               changes the firewall; loads libraries into the process; may end
+*               the process.
 *
 * Change history:
 *

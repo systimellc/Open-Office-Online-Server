@@ -52,12 +52,14 @@ enum { WOPI_ITSELF = 0, WOPI_CONTENTS = 1, WOPI_CHILDREN = 2 };
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       The control block head first (dsc.h, "control blocks")
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void cfi_init(cfi *f)
 {
+    blk_init(&f->blk, cfi_BID, sizeof *f);
     dsc_init(&f->base_file_name);
     dsc_init(&f->version);
     dsc_init(&f->owner_id);
@@ -91,18 +93,21 @@ void cfi_init(cfi *f)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       f          cfi *     -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if f is not a
+*               valid cfi.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void cfi_free(cfi *f)
 {
+    BLK_IN(f, cfi);
     str$free1_dx(&f->base_file_name);
     str$free1_dx(&f->version);
     str$free1_dx(&f->owner_id);
@@ -131,12 +136,14 @@ void cfi_free(cfi *f)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       The control block head first (dsc.h, "control blocks")
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void wopi_trace_init(wopi_trace *t)
 {
+    blk_init(&t->blk, wopi_trace_BID, sizeof *t);
     dsc_init(&t->corr);
     dsc_init(&t->host_error);
     dsc_init(&t->host_machine);
@@ -157,18 +164,21 @@ void wopi_trace_init(wopi_trace *t)
 *       Parameter  Datatype      const/volatile  Input/Output/Both
 *       t          wopi_trace *  -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if t is not a
+*               valid wopi_trace.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void wopi_trace_free(wopi_trace *t)
 {
+    BLK_IN(t, wopi_trace);
     str$free1_dx(&t->corr);
     str$free1_dx(&t->host_error);
     str$free1_dx(&t->host_machine);
@@ -234,11 +244,14 @@ static int about_signature(const struct dsc$descriptor *host_error)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if line is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if t is not a
+*               valid wopi_trace.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -246,6 +259,7 @@ static int about_signature(const struct dsc$descriptor *host_error)
 void wopi_trace_append(struct dsc$descriptor *line, const wopi_trace *t)
 {
     DSC_IN(line);
+    BLK_IN(t, wopi_trace);
     static const $DESCRIPTOR(k_says, "; host says: ");
     static const $DESCRIPTOR(k_by, "; answered by ");
     static const $DESCRIPTOR(k_lock, "; lock refused because: ");
@@ -358,12 +372,15 @@ int wopi_corr_new(struct dsc$descriptor *out)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if out or token
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if src is not a
+*               valid url_t.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       /children for EnumerateChildren
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -372,6 +389,7 @@ static unsigned int request_url(struct dsc$descriptor *out, const url_t *src, co
                                 int contents, size_t *shown)
 {
     DSC_IN(out);
+    BLK_IN(src, url_t);
     DSC_IN(token);
     static const $DESCRIPTOR(k_contents, "/contents");
     static const $DESCRIPTOR(k_children, "/children");
@@ -439,11 +457,14 @@ static unsigned int request_url(struct dsc$descriptor *out, const url_t *src, co
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if full or
 *               token are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if t is not a
+*               valid wopi_trace.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -451,6 +472,7 @@ static unsigned int request_url(struct dsc$descriptor *out, const url_t *src, co
 static void signed_note(wopi_trace *t, const struct dsc$descriptor *full, size_t shown,
                         const struct dsc$descriptor *token, uint64_t ticks)
 {
+    BLK_IN_OPT(t, wopi_trace);
     DSC_IN(full);
     DSC_IN(token);
     static const $DESCRIPTOR(k_what, "; the host checks this server's signature with the public key it read from "
@@ -507,17 +529,21 @@ typedef struct wopi_extra {
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if name or
 *               value are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if g is not a
+*               valid http_get.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int add_hdr(http_get *g, const struct dsc$descriptor *name, const struct dsc$descriptor *value)
 {
+    BLK_IN(g, http_get);
     DSC_IN(name);
     DSC_IN(value);
     if (g->nh == HTTP_MAX_XHDR) return 0;
@@ -541,17 +567,21 @@ static int add_hdr(http_get *g, const struct dsc$descriptor *name, const struct 
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if name or dst
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if g is not a
+*               valid http_get.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int add_want(http_get *g, const struct dsc$descriptor *name, struct dsc$descriptor *dst)
 {
+    BLK_IN(g, http_get);
     DSC_IN(name);
     DSC_IN(dst);
     if (g->nwant == HTTP_MAX_WANT) return 0;
@@ -584,6 +614,9 @@ static int add_want(http_get *g, const struct dsc$descriptor *name, struct dsc$d
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if token, file
 *               or err are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config, src is not a valid url_t, body is not a valid buf
+*               or t is not a valid wopi_trace.
 *               Through plat_http_get: writes files, pipes or devices; opens or
 *               creates files; sends on the network.
 *
@@ -593,6 +626,7 @@ static int add_want(http_get *g, const struct dsc$descriptor *name, struct dsc$d
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       MaxExpectedSize for contents only
 *   2026-12-06  Bruli       Claude       X-WOPI-RelativeTarget (wopi_extra.relative)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -601,8 +635,12 @@ static int call(const config *c, const url_t *src, const struct dsc$descriptor *
                 const wopi_extra *x, unsigned int zone, size_t max, buf *body,
                 const struct dsc$descriptor *file, wopi_trace *t, int *status, struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
+    BLK_IN(src, url_t);
     DSC_IN(token);
+    BLK_IN_OPT(body, buf);
     DSC_IN_OPT(file);
+    BLK_IN_OPT(t, wopi_trace);
     DSC_IN(err);
     static const $DESCRIPTOR(h_proof, "X-WOPI-Proof");
     static const $DESCRIPTOR(h_proof_old, "X-WOPI-ProofOld");
@@ -766,6 +804,9 @@ done:
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if token,
 *               override, lock, oldlock, cur or err are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config, src is not a valid url_t or t is not a valid
+*               wopi_trace.
 *               Through call: writes files, pipes or devices; opens or creates
 *               files; sends on the network.
 *
@@ -773,6 +814,7 @@ done:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -782,10 +824,13 @@ static int lock_op(const config *c, const url_t *src, const struct dsc$descripto
                    const struct dsc$descriptor *oldlock, unsigned int zone, wopi_trace *t, int *status,
                    struct dsc$descriptor *cur, struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
+    BLK_IN(src, url_t);
     DSC_IN(token);
     DSC_IN(override);
     DSC_IN_OPT(lock);
     DSC_IN_OPT(oldlock);
+    BLK_IN(t, wopi_trace);
     DSC_IN(cur);
     DSC_IN(err);
     wopi_extra x;
@@ -833,6 +878,9 @@ static int lock_op(const config *c, const url_t *src, const struct dsc$descripto
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if token, lock,
 *               cur or err are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config, src is not a valid url_t or t is not a valid
+*               wopi_trace.
 *               Through lock_op: writes files, pipes or devices; opens or
 *               creates files; sends on the network.
 *
@@ -840,6 +888,7 @@ static int lock_op(const config *c, const url_t *src, const struct dsc$descripto
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -848,8 +897,11 @@ int wopi_lock(const config *c, const url_t *src, const struct dsc$descriptor *to
               const struct dsc$descriptor *lock, unsigned int zone, wopi_trace *t, int *status,
               struct dsc$descriptor *cur, struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
+    BLK_IN(src, url_t);
     DSC_IN(token);
     DSC_IN(lock);
+    BLK_IN(t, wopi_trace);
     DSC_IN(cur);
     DSC_IN(err);
     static const $DESCRIPTOR(o_lock, "LOCK");
@@ -879,6 +931,9 @@ int wopi_lock(const config *c, const url_t *src, const struct dsc$descriptor *to
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if token, lock,
 *               cur or err are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config, src is not a valid url_t or t is not a valid
+*               wopi_trace.
 *               Through lock_op: writes files, pipes or devices; opens or
 *               creates files; sends on the network.
 *
@@ -886,6 +941,7 @@ int wopi_lock(const config *c, const url_t *src, const struct dsc$descriptor *to
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -894,8 +950,11 @@ int wopi_refresh_lock(const config *c, const url_t *src, const struct dsc$descri
                       const struct dsc$descriptor *lock, unsigned int zone, wopi_trace *t, int *status,
                       struct dsc$descriptor *cur, struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
+    BLK_IN(src, url_t);
     DSC_IN(token);
     DSC_IN(lock);
+    BLK_IN(t, wopi_trace);
     DSC_IN(cur);
     DSC_IN(err);
     static const $DESCRIPTOR(o_refresh, "REFRESH_LOCK");
@@ -925,6 +984,9 @@ int wopi_refresh_lock(const config *c, const url_t *src, const struct dsc$descri
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if token, lock,
 *               cur or err are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config, src is not a valid url_t or t is not a valid
+*               wopi_trace.
 *               Through lock_op: writes files, pipes or devices; opens or
 *               creates files; sends on the network.
 *
@@ -932,6 +994,7 @@ int wopi_refresh_lock(const config *c, const url_t *src, const struct dsc$descri
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -940,8 +1003,11 @@ int wopi_unlock(const config *c, const url_t *src, const struct dsc$descriptor *
                 const struct dsc$descriptor *lock, unsigned int zone, wopi_trace *t, int *status,
                 struct dsc$descriptor *cur, struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
+    BLK_IN(src, url_t);
     DSC_IN(token);
     DSC_IN(lock);
+    BLK_IN(t, wopi_trace);
     DSC_IN(cur);
     DSC_IN(err);
     static const $DESCRIPTOR(o_unlock, "UNLOCK");
@@ -970,6 +1036,9 @@ int wopi_unlock(const config *c, const url_t *src, const struct dsc$descriptor *
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if token,
 *               newlock, oldlock, cur or err are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config, src is not a valid url_t or t is not a valid
+*               wopi_trace.
 *               Through lock_op: writes files, pipes or devices; opens or
 *               creates files; sends on the network.
 *
@@ -977,6 +1046,7 @@ int wopi_unlock(const config *c, const url_t *src, const struct dsc$descriptor *
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -986,9 +1056,12 @@ int wopi_unlock_and_relock(const config *c, const url_t *src, const struct dsc$d
                            unsigned int zone, wopi_trace *t, int *status, struct dsc$descriptor *cur,
                            struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
+    BLK_IN(src, url_t);
     DSC_IN(token);
     DSC_IN(newlock);
     DSC_IN(oldlock);
+    BLK_IN(t, wopi_trace);
     DSC_IN(cur);
     DSC_IN(err);
     static const $DESCRIPTOR(o_lock, "LOCK");
@@ -1015,6 +1088,9 @@ int wopi_unlock_and_relock(const config *c, const url_t *src, const struct dsc$d
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if token, cur
 *               or err are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config, src is not a valid url_t or t is not a valid
+*               wopi_trace.
 *               Through lock_op: writes files, pipes or devices; opens or
 *               creates files; sends on the network.
 *
@@ -1022,6 +1098,7 @@ int wopi_unlock_and_relock(const config *c, const url_t *src, const struct dsc$d
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1029,7 +1106,10 @@ int wopi_unlock_and_relock(const config *c, const url_t *src, const struct dsc$d
 int wopi_get_lock(const config *c, const url_t *src, const struct dsc$descriptor *token, unsigned int zone,
                   wopi_trace *t, int *status, struct dsc$descriptor *cur, struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
+    BLK_IN(src, url_t);
     DSC_IN(token);
+    BLK_IN(t, wopi_trace);
     DSC_IN(cur);
     DSC_IN(err);
     static const $DESCRIPTOR(o_get, "GET_LOCK");
@@ -1059,6 +1139,9 @@ int wopi_get_lock(const config *c, const url_t *src, const struct dsc$descriptor
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if token, lock,
 *               file, cur or err are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config, src is not a valid url_t or t is not a valid
+*               wopi_trace.
 *               Through call: writes files, pipes or devices; opens or creates
 *               files; sends on the network.
 *
@@ -1066,6 +1149,7 @@ int wopi_get_lock(const config *c, const url_t *src, const struct dsc$descriptor
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1075,9 +1159,12 @@ int wopi_put_file(const config *c, const url_t *src, const struct dsc$descriptor
                   unsigned int zone, wopi_trace *t, int *status, struct dsc$descriptor *cur,
                   struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
+    BLK_IN(src, url_t);
     DSC_IN(token);
     DSC_IN(lock);
     DSC_IN(file);
+    BLK_IN(t, wopi_trace);
     DSC_IN(cur);
     DSC_IN(err);
     static const $DESCRIPTOR(o_put, "PUT");
@@ -1103,24 +1190,29 @@ int wopi_put_file(const config *c, const url_t *src, const struct dsc$descriptor
 * Parameters:
 *
 *       Parameter  Datatype          const/volatile  Input/Output/Both
-*       f          cfi *             -               OUT
+*       f          cfi *             -               IN/OUT
 *       dst        dsc$descriptor *  -               IN/OUT
 *       v          json_val *        const           IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if dst is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if f is not a
+*               valid cfi or v is not a valid json_val.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int set_once(cfi *f, struct dsc$descriptor *dst, const json_val *v)
 {
+    BLK_IN(f, cfi);
     DSC_IN(dst);
+    BLK_IN(v, json_val);
     if (dst->dsc$w_length) { f->dup = 1; return 0; }
     if (v->type != J_STR) return 1;         /* wrong type: treated as absent */
     return $VMS_STATUS_SUCCESS(str$copy_dx(dst, &v->str));
@@ -1137,17 +1229,21 @@ static int set_once(cfi *f, struct dsc$descriptor *dst, const json_val *v)
 *       Parameter  Datatype    const/volatile  Input/Output/Both
 *       v          json_val *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if v is not a
+*               valid json_val.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int bool_of(const json_val *v) { return v->type == J_TRUE; }
+static int bool_of(const json_val *v) {
+    BLK_IN(v, json_val);
+     return v->type == J_TRUE; }
 
 /*
 * Function: key_is
@@ -1196,11 +1292,14 @@ static int key_is(const struct dsc$descriptor *key, const struct dsc$descriptor 
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if key is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if v is not a
+*               valid json_val.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1208,6 +1307,7 @@ static int key_is(const struct dsc$descriptor *key, const struct dsc$descriptor 
 static int cfi_member(void *ctx, const struct dsc$descriptor *key, const json_val *v)
 {
     DSC_IN(key);
+    BLK_IN(v, json_val);
     static const $DESCRIPTOR(k_base, "BaseFileName");
     static const $DESCRIPTOR(k_version, "Version");
     static const $DESCRIPTOR(k_owner, "OwnerId");
@@ -1287,6 +1387,9 @@ static int cfi_member(void *ctx, const struct dsc$descriptor *key, const json_va
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if token or err
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config, src is not a valid url_t, f is not a valid cfi or
+*               t is not a valid wopi_trace.
 *               Through call: writes files, pipes or devices; opens or creates
 *               files; sends on the network.
 *
@@ -1294,6 +1397,7 @@ static int cfi_member(void *ctx, const struct dsc$descriptor *key, const json_va
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1301,7 +1405,11 @@ static int cfi_member(void *ctx, const struct dsc$descriptor *key, const json_va
 int wopi_check_file_info(const config *c, const url_t *src, const struct dsc$descriptor *token,
                          unsigned int zone, cfi *f, wopi_trace *t, int *status, struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
+    BLK_IN(src, url_t);
     DSC_IN(token);
+    BLK_IN(f, cfi);
+    BLK_IN(t, wopi_trace);
     DSC_IN(err);
     static const $DESCRIPTOR(m_status, "unexpected status");
     static const $DESCRIPTOR(m_dup, "CheckFileInfo has duplicate members");
@@ -1353,6 +1461,9 @@ done:
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if token, file
 *               or err are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config, src is not a valid url_t or t is not a valid
+*               wopi_trace.
 *               Through call: writes files, pipes or devices; opens or creates
 *               files; sends on the network.
 *
@@ -1360,6 +1471,7 @@ done:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1368,8 +1480,11 @@ int wopi_get_file(const config *c, const url_t *src, const struct dsc$descriptor
                   const struct dsc$descriptor *file, unsigned int zone, wopi_trace *t, int *status,
                   struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
+    BLK_IN(src, url_t);
     DSC_IN(token);
     DSC_IN(file);
+    BLK_IN(t, wopi_trace);
     DSC_IN(err);
     static const $DESCRIPTOR(m_status, "unexpected status");
     if (!call(c, src, token, 1, NULL, zone, (size_t) max, NULL, file, t, status, err)) return 0;
@@ -1395,11 +1510,14 @@ int wopi_get_file(const config *c, const url_t *src, const struct dsc$descriptor
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if key is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if v is not a
+*               valid json_val.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1407,6 +1525,7 @@ int wopi_get_file(const config *c, const url_t *src, const struct dsc$descriptor
 static int folder_member(void *ctx, const struct dsc$descriptor *key, const json_val *v)
 {
     DSC_IN(key);
+    BLK_IN(v, json_val);
     static const $DESCRIPTOR(k_name, "FolderName");
     struct dsc$descriptor *name = (struct dsc$descriptor *) ctx;
     if (v->type == J_STR && str$compare_eql(key, &k_name) == 0)
@@ -1437,6 +1556,9 @@ static int folder_member(void *ctx, const struct dsc$descriptor *key, const json
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if token, name
 *               or err are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config, src is not a valid url_t or t is not a valid
+*               wopi_trace.
 *               Can give the memory of name back (it is empty then).
 *               Through call: writes files, pipes or devices; opens or creates
 *               files; sends on the network.
@@ -1445,6 +1567,7 @@ static int folder_member(void *ctx, const struct dsc$descriptor *key, const json
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1453,8 +1576,11 @@ int wopi_check_folder_info(const config *c, const url_t *src, const struct dsc$d
                            unsigned int zone, struct dsc$descriptor *name, wopi_trace *t, int *status,
                            struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
+    BLK_IN(src, url_t);
     DSC_IN(token);
     DSC_IN(name);
+    BLK_IN(t, wopi_trace);
     DSC_IN(err);
     static const $DESCRIPTOR(m_status, "unexpected status");
     static const $DESCRIPTOR(m_json, "CheckFolderInfo is not valid JSON");
@@ -1486,6 +1612,7 @@ done:
  * reports members, not elements: a child is complete when the next one
  * begins, or the list ends) */
 typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     wopi_child_cb cb;
     void         *ctx;
     uint32_t      index;          /* the child being collected           */
@@ -1493,6 +1620,7 @@ typedef struct {
     int           stopped;        /* cb said stop                         */
     struct dsc$descriptor name, url;
 } child_acc;
+#define child_acc_BID BLK$K_CHILD_ACC
 
 /*
 * Function: child_flush
@@ -1506,19 +1634,23 @@ typedef struct {
 *       Parameter  Datatype     const/volatile  Input/Output/Both
 *       a          child_acc *  -               IN/OUT
 *
-* Side effects: Calls a->cb, which the caller passed: what that does is the
+* Side effects: Stops the process with a stack dump (blk_fatal) if a is not a
+*               valid child_acc.
+*               Calls a->cb, which the caller passed: what that does is the
 *               caller's.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int child_flush(child_acc *a)
 {
+    BLK_IN(a, child_acc);
     int go = 1;
     if (a->have && a->name.dsc$w_length && a->url.dsc$w_length) go = a->cb(a->ctx, &a->name, &a->url);
     str$free1_dx(&a->name);
@@ -1543,11 +1675,14 @@ static int child_flush(child_acc *a)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if key is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if v is not a
+*               valid json_val.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1555,6 +1690,7 @@ static int child_flush(child_acc *a)
 static int child_member(void *ctx, uint32_t index, const struct dsc$descriptor *key, const json_val *v)
 {
     DSC_IN(key);
+    BLK_IN(v, json_val);
     static const $DESCRIPTOR(k_name, "Name");
     static const $DESCRIPTOR(k_url, "Url");
     child_acc *a = (child_acc *) ctx;
@@ -1709,6 +1845,9 @@ done:
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if token,
 *               relative or err are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config, src is not a valid url_t or t is not a valid
+*               wopi_trace.
 *               Through call: writes files, pipes or devices; opens or creates
 *               files; sends on the network.
 *
@@ -1717,6 +1856,8 @@ done:
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       A folder below src by its path (relative)
+*   2026-12-12  Bruli       Claude       Control blocks (dsc.h): the head made with the block
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1725,8 +1866,11 @@ int wopi_children(const config *c, const url_t *src, const struct dsc$descriptor
                   const struct dsc$descriptor *relative, unsigned int zone, wopi_child_cb cb, void *ctx,
                   wopi_trace *t, int *status, struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
+    BLK_IN(src, url_t);
     DSC_IN(token);
     DSC_IN_OPT(relative);
+    BLK_IN(t, wopi_trace);
     DSC_IN(err);
     static const $DESCRIPTOR(m_status, "unexpected status");
     static const $DESCRIPTOR(m_json, "EnumerateChildren is not valid JSON");
@@ -1741,6 +1885,7 @@ int wopi_children(const config *c, const url_t *src, const struct dsc$descriptor
     wopi_extra x;
     $DESCRIPTOR_D(rel7);
     int ok = 0, k;
+    blk_init(&a.blk, child_acc_BID, sizeof a);
     a.cb = cb;
     a.ctx = ctx;
     a.index = 0;

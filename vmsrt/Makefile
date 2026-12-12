@@ -31,13 +31,13 @@ override CFLAGS += -fPIC -pthread
 CPPFLAGS = -Iinclude -Isrc
 LDLIBS   = -ldlm -lpthread
 
-SRCS = src/movc.c src/ots.c src/vm_zone.c src/descrip.c src/str.c src/ast.c src/enq.c src/cmode.c
+SRCS = src/movc.c src/ots.c src/vm_zone.c src/fatal.c src/descrip.c src/str.c src/ast.c src/enq.c src/cmode.c
 OBJS = $(SRCS:.c=.o)
 
 # Core: zones, descriptors, STR$ -- no lock manager, no threads, no libdlm.
 # For processes that already use libdlm_lt themselves (dlmbt, nginx):
 # libvmsrt.so links the threaded libdlm, and both must not share a process.
-CORE_SRCS = src/movc.c src/ots.c src/vm_zone.c src/descrip.c src/str.c
+CORE_SRCS = src/movc.c src/ots.c src/vm_zone.c src/fatal.c src/descrip.c src/str.c
 CORE_OBJS = $(CORE_SRCS:.c=.o)
 
 # The farm: connection manager, circuits, lock manager. With VRT_FARM_DLM,
@@ -101,8 +101,14 @@ check-syms: $(SYMS_OBJS)
 	echo "check-syms: no C library memory/string functions referenced"
 
 # ---- tests: DLM mock instead of libdlm, with sanitizers -------------------
+# -fno-sanitize-recover: what the undefined-behaviour sanitizer finds ends
+# the test with a failure, as an address error always did. Without it a
+# finding is a line among a thousand lines of output and the test passes -
+# which is how a word read through a pointer to an odd address (str.c,
+# class VS) went unseen: the result was right on x86-64, and nothing failed.
+SANITIZE  = -fsanitize=address,undefined -fno-sanitize-recover=undefined
 TESTFLAGS = -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -pthread \
-            -fsanitize=address,undefined -fno-omit-frame-pointer
+            $(SANITIZE) -fno-omit-frame-pointer
 test/vrt_test: test/vrt_test.c test/dlm_mock.c $(SRCS) src/vrt_int.h src/vrt_plat.h include/*.h
 	$(CC) $(TESTFLAGS) -Iinclude -Isrc -Itest/mock -o $@ \
 	    test/vrt_test.c test/dlm_mock.c $(SRCS)
@@ -145,10 +151,10 @@ test/vrt_core_test_winsim: test/vrt_core_test.c $(CORE_SRCS) test/winsim/windows
 # optimised: what a compiler leaves in a descriptor's padding differs
 # between the two, and the test must pass with either.
 test/ots_sdesc64_test_O0: test/ots_sdesc64_test.c $(CORE_SRCS) src/vrt_int.h src/vrt_plat.h include/*.h
-	$(CC) -std=gnu11 -O0 -g -Wall -fsanitize=address,undefined -fno-builtin -pthread -Iinclude -Isrc -o $@ \
+	$(CC) -std=gnu11 -O0 -g -Wall $(SANITIZE) -fno-builtin -pthread -Iinclude -Isrc -o $@ \
 	    test/ots_sdesc64_test.c $(CORE_SRCS)
 test/ots_sdesc64_test_O2: test/ots_sdesc64_test.c $(CORE_SRCS) src/vrt_int.h src/vrt_plat.h include/*.h
-	$(CC) -std=gnu11 -O2 -g -Wall -fsanitize=address,undefined -fno-builtin -pthread -Iinclude -Isrc -o $@ \
+	$(CC) -std=gnu11 -O2 -g -Wall $(SANITIZE) -fno-builtin -pthread -Iinclude -Isrc -o $@ \
 	    test/ots_sdesc64_test.c $(CORE_SRCS)
 
 # The farm. farm_test: several nodes in one process on loopback ports -

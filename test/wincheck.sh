@@ -33,6 +33,10 @@
 #      are in the Windows objects, and every function that has one saves
 #      RSI and RDI, which on Windows belong to its caller
 #      (check_block_regs.py);
+#   2c. the calls into the operating system: every function outside the tree
+#      that the release objects (-O2) refer to is in os_calls.txt, with the
+#      objects that call it, and nothing is in the list that is not called
+#      (check_oscalls.py; README, "Calls into the operating system");
 #   3. link check: with those objects, each program is put together the way
 #      its Visual Studio project would do it - its own sources, and from
 #      the libraries it references what a symbol asks for
@@ -68,7 +72,7 @@ CF="--target=x86_64-w64-windows-gnu -std=c11 -fms-extensions -DWIN32_LEAN_AND_ME
 # src/one: the OneNote library, which the worker links (its OneNote view)
 ONE="$ROOT/src/one/onestore.c $ROOT/src/one/onepkg.c $ROOT/src/one/onemodel.c $ROOT/src/one/onerev.c $ROOT/src/one/onehtml.c $ROOT/src/one/onetoc.c"
 SRC="$ROOT/src/win/*.c $ROOT/src/worker/lokworker.c $ROOT/src/common/*.c $ONE
-     $ROOT/vmsrt/src/movc.c $ROOT/vmsrt/src/vm_zone.c $ROOT/vmsrt/src/str.c $ROOT/vmsrt/src/descrip.c
+     $ROOT/vmsrt/src/movc.c $ROOT/vmsrt/src/vm_zone.c $ROOT/vmsrt/src/fatal.c $ROOT/vmsrt/src/str.c $ROOT/vmsrt/src/descrip.c
      $ROOT/vmsrt/src/farm.c $ROOT/vmsrt/src/farm_lock.c $ROOT/vmsrt/src/farm_net.c $ROOT/vmsrt/src/farm_crypto.c"
 fail=0
 for f in $SRC; do
@@ -127,6 +131,12 @@ python3 -I "$HERE/check_block_regs.py" --objdump "$OBJDUMP" "$T/obj/O2/movc.o" "
 sed 's/^check_block_regs: /wincheck: /' "$T/regs.txt"
 sed 's/^check_calls: /wincheck: /' "$T/calls_O2.txt"
 echo "wincheck: no C library memory/string functions in the Windows objects (-O2, -O0)"
+# The release objects against the list of what may be called outside the
+# tree. The functions the worker looks up by name leave no symbol; they are
+# read from its source.
+python3 -I "$HERE/check_oscalls.py" --nm "$NM" --by-name "$ROOT/src/worker/lokworker.c" \
+    --list "$HERE/os_calls.txt" "$T"/obj/O2/*.o > "$T/oscalls.txt" || { cat "$T/oscalls.txt"; exit 1; }
+sed 's/^check_oscalls: /wincheck: /' "$T/oscalls.txt"
 python3 -I "$HERE/check_projects.py" --objects "$T/obj/O2" --nm "$NM" > "$T/projects.txt" || { cat "$T/projects.txt"; exit 1; }
 grep ' links: ' "$T/projects.txt" | sed 's/^  ok   /wincheck: /'
 exit $fail

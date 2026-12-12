@@ -357,6 +357,7 @@ static int hexval(char c)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-11  Bruli       Claude       The real length by STR$LEN_EXTR: the manual says what a length of 0 gives
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -367,8 +368,15 @@ unsigned int url_dec(struct dsc$descriptor *out, const struct dsc$descriptor *in
     DSC_IN(in);
     /* The result is never longer than the input: it is written into a
      * class D string of the input's length (STR$GET1_DX) and then copied
-     * to out at its real length with STR$LEFT - one allocation for the
-     * whole string, and out stays untouched when the input is malformed. */
+     * to out at its real length with STR$LEN_EXTR - one allocation for the
+     * whole string, and out stays untouched when the input is malformed.
+     *
+     * STR$LEN_EXTR and not STR$LEFT, because the real length may be 0
+     * (nothing was there to decode). For a length of 0 the OpenVMS manual
+     * says what is copied: the null string. An end position of 0 is a
+     * range that is none; for that the manual has a status
+     * (STR$_ILLSTRSPE) and no word about what is copied. */
+    static const int k_first = 1;              /* STR$ positions count from 1 */
     $DESCRIPTOR_D(tmp);
     const char *s = in->dsc$a_pointer;
     size_t i, n = in->dsc$w_length;
@@ -393,7 +401,7 @@ unsigned int url_dec(struct dsc$descriptor *out, const struct dsc$descriptor *in
         }
         tmp.dsc$a_pointer[k++] = c;
     }
-    st = str$left(out, &tmp, &k);
+    st = str$len_extr(out, &tmp, &k_first, &k);
     str$free1_dx(&tmp);
     return st;
 bad:
@@ -743,6 +751,362 @@ int utf8_valid_dx64(const struct dsc64$descriptor *s)
 {
     DSC64_IN(s);
     return valid_run((const unsigned char *) s->dsc64$pq_pointer, s->dsc64$pq_pointer ? (size_t) s->dsc64$q_length : 0);
+}
+
+/* ---- UTF-8 <-> UTF-16 ---------------------------------------------------- */
+
+/*
+ * Inside the program text is UTF-8; Windows takes it and hands it back as
+ * UTF-16. The two conversions were Windows' own - MultiByteToWideChar and
+ * WideCharToMultiByte, a call into the operating system for every file
+ * name, registry value and header, and with text that often comes from the
+ * network. They are made here instead: it is arithmetic on bytes, and what
+ * the program can do itself it does not ask the system for (README, "Calls
+ * into the operating system").
+ *
+ * Both are strict, as the calls were with MB_ERR_INVALID_CHARS and
+ * WC_ERR_INVALID_CHARS. UTF-8 that is not well-formed (utf8_seq: an
+ * overlong form, a surrogate, a value above U+10FFFF, a sequence cut off)
+ * is refused, so that no two different byte strings name the same file.
+ * A surrogate without its other half is refused too - unless the caller
+ * asks for U+FFFD in its place, for text that is only shown (the title of
+ * a window in a report).
+ *
+ * A UTF-16 text is handled as its bytes: two for a code unit, the low byte
+ * first. That is the order on every machine Windows runs on; and read and
+ * written a byte at a time, the text needs no alignment (README, "Coding
+ * standards", rule 12).
+ */
+
+/*
+* Function: utf8_cp
+*
+* Description: The character (its Unicode scalar value) of the UTF-8 sequence
+*              that begins at p, where n bytes are, into *cp. Returns the
+*              number of bytes it takes, 1 to 4 - or 0, and *cp untouched, if
+*              no well-formed sequence begins there (utf8_seq).
+*
+* Parameters:
+*
+*       Parameter  Datatype         const/volatile  Input/Output/Both
+*       p          unsigned char *  const           IN
+*       n          size_t           -               IN
+*       cp         unsigned *       -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: UTF-8 to UTF-16 without a call into Windows
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t utf8_cp(const unsigned char *p, size_t n, unsigned *cp)
+{
+    size_t k = utf8_seq(p, n), j;
+    if (k) {
+        /* the first byte's own bits: all 7 of a single byte, else what is
+         * left below the length marks - 5, 4 or 3 bits for 2, 3 or 4 bytes;
+         * then 6 bits of every byte that follows */
+        *cp = k == 1 ? p[0] : p[0] & (0xFFu >> (k + 1));
+        for (j = 1; j < k; j++) *cp = (*cp << 6) | (p[j] & 0x3Fu);
+    }
+    return k;
+}
+
+/*
+* Function: u16_store
+*
+* Description: Writes the code unit v into the two bytes at two, the low byte
+*              first. That the two bytes are the caller's is the caller's to
+*              see to.
+*
+* Parameters:
+*
+*       Parameter  Datatype         const/volatile  Input/Output/Both
+*       two        unsigned char *  -               OUT
+*       v          unsigned         -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: UTF-8 to UTF-16 without a call into Windows
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void u16_store(unsigned char *two, unsigned v)
+{
+    two[0] = (unsigned char) (v & 0xFFu);
+    two[1] = (unsigned char) ((v >> 8) & 0xFFu);
+}
+
+/*
+* Function: utf8_to_utf16_dx
+*
+* Description: The UTF-8 string s as UTF-16 in w16 (class D): two bytes for a
+*              code unit, the low byte first, and one more unit at the end that
+*              is 0
+*              - the form Windows takes. SS$_BADPARAM if s is not well-formed UTF-8
+*              (utf8_seq), and w16 is as it was; STR$_STRTOOLON if the text
+*              with its end does not fit a string (32766 units and the end do);
+*              else the STR$ status of making the string. w16 and s must not be
+*              the same string.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       w16        dsc$descriptor *  -               IN/OUT
+*       s          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if w16 or s are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: UTF-8 to UTF-16 without a call into Windows
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int utf8_to_utf16_dx(struct dsc$descriptor *w16, const struct dsc$descriptor *s)
+{
+    DSC_IN(w16);
+    DSC_IN(s);
+    const unsigned char *p = (const unsigned char *) s->dsc$a_pointer;
+    unsigned char *q;
+    size_t n = s->dsc$w_length, i, k, units = 0, at = 0, room;
+    unsigned cp = 0;
+    unsigned short bytes;
+    unsigned int st;
+    /* first what it takes: a character above U+FFFF is two code units (a
+     * surrogate pair), every other is one */
+    for (i = 0; i < n; i += k) {
+        k = utf8_cp(p + i, n - i, &cp);
+        if (k == 0) return SS$_BADPARAM;
+        units += cp >= 0x10000u ? 2 : 1;
+    }
+    if ((units + 1) * 2 > DSC_MAX) return STR$_STRTOOLON;
+    bytes = (unsigned short) ((units + 1) * 2);
+    st = str$get1_dx(&bytes, w16);
+    if (!$VMS_STATUS_SUCCESS(st)) return st;
+    q = (unsigned char *) w16->dsc$a_pointer;
+    room = w16->dsc$w_length / 2;               /* in units; the last one is the end's */
+    /* Then the units. The text is read a second time, and every sequence
+     * and every place written to is checked again as if it had not been
+     * seen: should the bytes have changed in between - they are another
+     * thread's, then, and that is a fault of the program - the conversion
+     * ends with an error instead of writing behind the string. */
+    for (i = 0; i < n && $VMS_STATUS_SUCCESS(st); i += k) {
+        k = utf8_cp(p + i, n - i, &cp);
+        if (k == 0 || at + (cp >= 0x10000u ? 2 : 1) >= room) {
+            st = SS$_BADPARAM;
+            k = 1;
+        } else if (cp >= 0x10000u) {
+            /* above the 16 bits of a unit: 20 bits, ten in each half of a
+             * surrogate pair, the high half first */
+            cp -= 0x10000u;
+            u16_store(q + 2 * at, 0xD800u | (cp >> 10));
+            u16_store(q + 2 * at + 2, 0xDC00u | (cp & 0x3FFu));
+            at += 2;
+        } else {
+            u16_store(q + 2 * at, cp);
+            at += 1;
+        }
+    }
+    if ($VMS_STATUS_SUCCESS(st) && at != units) st = SS$_BADPARAM;
+    if ($VMS_STATUS_SUCCESS(st)) u16_store(q + 2 * at, 0);      /* the end */
+    return st;
+}
+
+/*
+* Function: utf16_cp
+*
+* Description: The character that begins at p in a UTF-16 text - two bytes for
+*              a code unit, the low byte first; units of them are there, at
+*              least one
+*              - into *cp. Returns the number of units it takes: 1, or 2 for a
+*              surrogate pair. A surrogate without its other half is, with
+*              lenient, the character U+FFFD in one unit; without lenient the
+*              return is 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype         const/volatile  Input/Output/Both
+*       p          unsigned char *  const           IN
+*       units      uint64_t         -               IN
+*       lenient    int              -               IN
+*       cp         unsigned *       -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: UTF-16 to UTF-8 without a call into Windows
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned utf16_cp(const unsigned char *p, uint64_t units, int lenient, unsigned *cp)
+{
+    unsigned u = (unsigned) p[0] | ((unsigned) p[1] << 8), v = 0, taken = 1;
+    *cp = u;
+    if (u >= 0xD800u && u <= 0xDFFFu) {
+        /* a pair is a high half (D800-DBFF) with a low half (DC00-DFFF)
+         * right behind it; anything else of that range stands alone */
+        if (u <= 0xDBFFu && units > 1) v = (unsigned) p[2] | ((unsigned) p[3] << 8);
+        if (v >= 0xDC00u && v <= 0xDFFFu) {
+            *cp = 0x10000u + ((u - 0xD800u) << 10) + (v - 0xDC00u);
+            taken = 2;
+        } else {
+            *cp = 0xFFFDu;
+            taken = lenient ? 1 : 0;
+        }
+    }
+    return taken;
+}
+
+/*
+* Function: utf8_len
+*
+* Description: The number of bytes the character cp takes in UTF-8: 1 to 4.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       cp         unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: UTF-16 to UTF-8 without a call into Windows
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t utf8_len(unsigned cp)
+{
+    return cp < 0x80u ? 1 : cp < 0x800u ? 2 : cp < 0x10000u ? 3 : 4;
+}
+
+/*
+* Function: utf8_store
+*
+* Description: Writes the character cp as UTF-8 at q. That the utf8_len(cp)
+*              bytes there are the caller's is the caller's to see to.
+*
+* Parameters:
+*
+*       Parameter  Datatype         const/volatile  Input/Output/Both
+*       q          unsigned char *  -               OUT
+*       cp         unsigned         -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: UTF-16 to UTF-8 without a call into Windows
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void utf8_store(unsigned char *q, unsigned cp)
+{
+    /* the bytes of a character: its length marks in the first, six bits in
+     * each that follows, the highest bits first */
+    static const unsigned char marks[5] = { 0, 0x00, 0xC0, 0xE0, 0xF0 };
+    size_t k = utf8_len(cp), j;
+    for (j = k - 1; j > 0; j--) {
+        q[j] = (unsigned char) (0x80u | (cp & 0x3Fu));
+        cp >>= 6;
+    }
+    q[0] = (unsigned char) (marks[k] | cp);
+}
+
+/*
+* Function: utf16_to_utf8_dx
+*
+* Description: The UTF-16 text w16 - its bytes, two for a code unit, the low
+*              byte first; an end unit of 0 is not looked for, a 0 is a
+*              character like another - as UTF-8 in out. A text of no units
+*              makes out empty. SS$_BADPARAM if the bytes are an odd number, or
+*              if a surrogate stands without its other half and lenient is 0;
+*              with lenient it becomes U+FFFD. STR$_STRTOOLON if the UTF-8 does
+*              not fit a string; else the STR$ status of making it. out is
+*              unchanged unless the status is a success.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       out        dsc$descriptor *    -               IN/OUT
+*       w16        dsc64$descriptor *  const           IN
+*       lenient    int                 -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out or w16
+*               are not a valid descriptor.
+*               Can give the memory of out back (it is empty then).
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: UTF-16 to UTF-8 without a call into Windows
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int utf16_to_utf8_dx(struct dsc$descriptor *out, const struct dsc64$descriptor *w16, int lenient)
+{
+    DSC_IN(out);
+    DSC64_IN(w16);
+    $DESCRIPTOR_D(t);
+    const unsigned char *p = (const unsigned char *) w16->dsc64$pq_pointer;
+    unsigned char *q;
+    uint64_t units = p ? w16->dsc64$q_length / 2 : 0, i;
+    size_t need = 0, at = 0, room;
+    unsigned cp = 0, taken;
+    unsigned short bytes;
+    unsigned int st;
+    if (p && (w16->dsc64$q_length & 1)) return SS$_BADPARAM;      /* half a code unit at the end */
+    /* first what it takes */
+    for (i = 0; i < units; i += taken) {
+        taken = utf16_cp(p + 2 * i, units - i, lenient, &cp);
+        if (taken == 0) return SS$_BADPARAM;
+        need += utf8_len(cp);
+        if (need > DSC_MAX) return STR$_STRTOOLON;
+    }
+    if (need == 0) return str$free1_dx(out);
+    /* Then the bytes, into a string of exactly that length. As in
+     * utf8_to_utf16_dx, the second reading trusts nothing the first one
+     * saw: a unit that has changed in between ends the conversion with an
+     * error, and no byte is written behind the string. */
+    bytes = (unsigned short) need;
+    st = str$get1_dx(&bytes, &t);
+    if (!$VMS_STATUS_SUCCESS(st)) return st;
+    q = (unsigned char *) t.dsc$a_pointer;
+    room = t.dsc$w_length;                      /* what the string holds, not what was asked for */
+    for (i = 0; i < units && $VMS_STATUS_SUCCESS(st); i += taken) {
+        taken = utf16_cp(p + 2 * i, units - i, lenient, &cp);
+        if (taken == 0 || at + utf8_len(cp) > room) {
+            st = SS$_BADPARAM;
+            taken = 1;
+        } else {
+            utf8_store(q + at, cp);
+            at += utf8_len(cp);
+        }
+    }
+    if ($VMS_STATUS_SUCCESS(st) && at != need) st = SS$_BADPARAM;
+    if ($VMS_STATUS_SUCCESS(st)) st = str$copy_dx(out, &t);
+    str$free1_dx(&t);
+    return st;
 }
 
 /* ---- X-Forwarded-For ---------------------------------------------------- */

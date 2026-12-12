@@ -43,6 +43,7 @@ enum { M_GET = 1, M_HEAD, M_POST, M_OTHER };
 
 typedef struct rq rq;
 struct rq {
+    blk_head              blk;    /* block id, length (dsc.h, "control blocks") */
     unsigned int          zone;
     /* ---- request (filled by the platform) ----------------------------- */
     int                   method;
@@ -94,6 +95,7 @@ struct rq {
      * rq_lang has read the request's Accept-Language */
     int                   lang;
 };
+#define rq_BID BLK$K_RQ
 
 void rq_begin(rq *r, unsigned int zone);
 void rq_end(rq *r);                     /* frees all strings of the request */
@@ -108,6 +110,13 @@ void rq_hdr(rq *r, const struct dsc$descriptor *name, const struct dsc$descripto
 
 /* a new vmsrt zone for request memory (one per request thread)          */
 unsigned int app_new_zone(const struct dsc$descriptor *name);
+
+/* Warm workers (app.c, "warm workers"): how many to keep started for a
+ * LibreOffice with docs documents open, at least min and pct percent of
+ * docs, rounded up; 0 if min and pct are both 0. At most APP_WARM_MAX
+ * (WarmWorkers is checked against the same number, config.c).           */
+#define APP_WARM_MAX 64u
+unsigned app_warm_size(unsigned docs, unsigned min, unsigned pct);
 
 int  app_start(config *c, struct dsc$descriptor *err);
 void app_stop(void);

@@ -30,6 +30,7 @@
 
 /* the CheckFileInfo members the server uses; strings are class D */
 typedef struct cfi {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     struct dsc$descriptor base_file_name;
     struct dsc$descriptor version;
     struct dsc$descriptor owner_id;
@@ -59,6 +60,7 @@ typedef struct cfi {
     int     supports_get_lock;     /* SupportsGetLock (GetLock)            */
     int     dup;                   /* a member we read appeared twice      */
 } cfi;
+#define cfi_BID BLK$K_CFI
 
 void cfi_init(cfi *f);
 void cfi_free(cfi *f);
@@ -88,6 +90,7 @@ void cfi_free(cfi *f);
  * stamp; never the token itself.
  */
 typedef struct wopi_trace {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     struct dsc$descriptor corr;          /* all six: class D               */
     struct dsc$descriptor host_error;
     struct dsc$descriptor host_machine;
@@ -101,6 +104,7 @@ typedef struct wopi_trace {
      * this id they are found at once instead of by their time. */
     struct dsc$descriptor host_corr;
 } wopi_trace;
+#define wopi_trace_BID BLK$K_WOPI_TRACE
 void wopi_trace_init(wopi_trace *t);
 void wopi_trace_free(wopi_trace *t);
 /* appends "; host says: ...; answered by ...; lock refused because ...;

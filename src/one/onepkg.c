@@ -161,6 +161,7 @@ typedef struct {
 typedef struct { one_xguid key; size_t refs; size_t cells; } pobj;
 
 typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     struct dsc64$descriptor file; /* the image: a view of the caller's      */
     const uint8_t *d;            /* its bytes and its length, as onestore's
                                   * one_bytes / one_len give them: every read
@@ -190,6 +191,7 @@ typedef struct {
     one_pkg_stats st;                   /* what the read met (onepkg.h)      */
     const struct dsc$descriptor *why;   /* the first reason a step failed    */
 } pk;
+#define pk_BID BLK$K_PK
 
 /* the first failure's reason is kept: the step that saw the problem knows
  * best what it was, and the steps that fail because of it would only say
@@ -218,18 +220,21 @@ typedef struct { size_t at, end; int bad; } cur;
 *       at         size_t    -               IN
 *       end        size_t    -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void cur_init(const pk *p, cur *c, size_t at, size_t end)
 {
+    BLK_IN(p, pk);
     c->end = end < p->n ? end : p->n;
     c->at = at;
     c->bad = at > c->end;
@@ -248,18 +253,21 @@ static void cur_init(const pk *p, cur *c, size_t at, size_t end)
 *       c          cur *     -               IN/OUT
 *       k          unsigned  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static uint64_t c_le(const pk *p, cur *c, unsigned k)
 {
+    BLK_IN(p, pk);
     uint64_t v = 0;
     unsigned i;
     if (c->bad || c->end - c->at < k) { c->bad = 1; return 0; }
@@ -282,18 +290,21 @@ static uint64_t c_le(const pk *p, cur *c, unsigned k)
 *       out        uint8_t *  -               OUT
 *       k          size_t     -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void c_bytes(const pk *p, cur *c, uint8_t *out, size_t k)
 {
+    BLK_IN(p, pk);
     if (c->bad || c->end - c->at < k) { c->bad = 1; mem_fill(out, 0, k); return; }
     mem_move(out, p->d + c->at, k);
     c->at += k;
@@ -315,18 +326,21 @@ static void c_bytes(const pk *p, cur *c, uint8_t *out, size_t k)
 *       p          pk *      const           IN
 *       c          cur *     -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static uint64_t c_cu64(const pk *p, cur *c)
 {
+    BLK_IN(p, pk);
     unsigned b, k;
     if (c->bad || c->at >= c->end) { c->bad = 1; return 0; }
     b = p->d[c->at];
@@ -356,18 +370,21 @@ static uint64_t c_cu64(const pk *p, cur *c)
 *       c          cur *        -               IN/OUT
 *       g          one_xguid *  -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void c_xguid(const pk *p, cur *c, one_xguid *g)
 {
+    BLK_IN(p, pk);
     unsigned b;
     mem_fill(g, 0, sizeof *g);
     if (c->bad || c->at >= c->end) { c->bad = 1; return; }
@@ -394,18 +411,21 @@ static void c_xguid(const pk *p, cur *c, one_xguid *g)
 *       p          pk *      const           IN
 *       c          cur *     -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void c_serial(const pk *p, cur *c)
 {
+    BLK_IN(p, pk);
     unsigned b;
     if (c->bad || c->at >= c->end) { c->bad = 1; return; }
     b = p->d[c->at];
@@ -428,18 +448,21 @@ static void c_serial(const pk *p, cur *c)
 *       c          cur *     -               IN/OUT
 *       x          cellid *  -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void c_cell(const pk *p, cur *c, cellid *x)
 {
+    BLK_IN(p, pk);
     c_xguid(p, c, &x->a);
     c_xguid(p, c, &x->b);
 }
@@ -459,18 +482,21 @@ static void c_cell(const pk *p, cur *c, cellid *x)
 *       p          pk *      const           IN
 *       c          cur *     -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static size_t c_count(const pk *p, cur *c)
 {
+    BLK_IN(p, pk);
     uint64_t k = c_cu64(p, c);
     if (c->bad || k > (uint64_t) (c->end - c->at)) { c->bad = 1; return 0; }
     return (size_t) k;
@@ -574,18 +600,22 @@ static int xnull(const one_xguid *g)
 *       n          size_t    -               IN
 *       size       size_t    -               IN
 *
-* Side effects: Can give the memory of arr back (it is empty then).
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
+*               Can give the memory of arr back (it is empty then).
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void *grow(const pk *p, void *arr, size_t *cap, size_t n, size_t size)
 {
+    BLK_IN(p, pk);
     void *na;
     size_t nc;
     if (n < *cap) return arr;
@@ -633,19 +663,22 @@ typedef struct {
 *       off        size_t    -               IN
 *       h          soh *     -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-08  Bruli       Claude       The header's own offset kept (for the writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int soh_read(const pk *p, size_t off, soh *h)
 {
+    BLK_IN(p, pk);
     cur c;
     uint64_t v, len = 0;
     mem_fill(h, 0, sizeof *h);
@@ -704,18 +737,21 @@ static int soh_read(const pk *p, size_t off, soh *h)
 *       depth      unsigned  -               IN
 *       next       size_t *  -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int so_skip(const pk *p, const soh *h, unsigned depth, size_t *next)
 {
+    BLK_IN(p, pk);
     size_t pos;
     if (!h->compound) { *next = h->at + h->len; return 1; }
     if (depth >= NEST_MAX) return 0;
@@ -756,19 +792,23 @@ typedef int (*so_fn)(pk *p, const soh *h, void *ctx);
 *       ctx        void *    -               IN/OUT
 *       after      size_t *  -               OUT
 *
-* Side effects: Calls fn, which the caller passed: what that does is the
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
+*               Calls fn, which the caller passed: what that does is the
 *               caller's.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int so_each(pk *p, size_t pos, uint32_t end_type, so_fn fn, void *ctx, size_t *after)
 {
+    BLK_IN(p, pk);
     for (;;) {
         soh h;
         if (!soh_read(p, pos, &h)) { PK_WHY(p, "packaging: a stream object is malformed or runs past the file"); return 0; }
@@ -800,18 +840,21 @@ static int so_each(pk *p, size_t pos, uint32_t end_type, so_fn fn, void *ctx, si
 *       h          soh *     const           IN
 *       ctx        void *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int index_map(pk *p, const soh *h, void *ctx)
 {
+    BLK_IN(p, pk);
     cur c;
     (void) ctx;
     cur_init(p, &c, h->at, h->at + h->len);
@@ -855,18 +898,21 @@ static int index_map(pk *p, const soh *h, void *ctx)
 *       h          soh *     const           IN
 *       ctx        void *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int manifest_part(pk *p, const soh *h, void *ctx)
 {
+    BLK_IN(p, pk);
     cur c;
     (void) ctx;
     cur_init(p, &c, h->at, h->at + h->len);
@@ -906,19 +952,22 @@ static int manifest_part(pk *p, const soh *h, void *ctx)
 *       h          soh *     const           IN
 *       ctx        void *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-08  Bruli       Claude       Only the storage index Packaging Start names is read
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int index_elem(pk *p, const soh *h, void *ctx)
 {
+    BLK_IN(p, pk);
     cur c;
     delem e;
     uint64_t t;
@@ -968,18 +1017,21 @@ static int index_elem(pk *p, const soh *h, void *ctx)
 *       id         one_xguid *  const           IN
 *       type       uint32_t     -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static const delem *find_elem(const pk *p, const one_xguid *id, uint32_t type)
 {
+    BLK_IN(p, pk);
     size_t i;
     for (i = 0; i < p->nel; i++)
         if (p->el[i].type == type && xeq(&p->el[i].id, id)) return &p->el[i];
@@ -1004,18 +1056,21 @@ typedef struct { one_xguid id, base; int seen; } rhead;
 *       h          soh *     const           IN
 *       ctx        void *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int rev_head_part(pk *p, const soh *h, void *ctx)
 {
+    BLK_IN(p, pk);
     rhead *r = (rhead *) ctx;
     cur c;
     if (h->type != SO_RM) return 1;
@@ -1040,18 +1095,21 @@ static int rev_head_part(pk *p, const soh *h, void *ctx)
 *       e          delem *   const           IN
 *       r          rhead *   -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int rev_head(pk *p, const delem *e, rhead *r)
 {
+    BLK_IN(p, pk);
     mem_fill(r, 0, sizeof *r);
     if (!so_each(p, e->body, SO_DATA_ELEMENT, rev_head_part, r, (size_t *) 0)) return 0;
     if (!r->seen) { PK_WHY(p, "packaging: a revision manifest has no revision"); return 0; }
@@ -1072,18 +1130,21 @@ static int rev_head(pk *p, const delem *e, rhead *r)
 *       p          pk *         -               IN/OUT
 *       rev        one_xguid *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static const delem *find_rev(pk *p, const one_xguid *rev)
 {
+    BLK_IN(p, pk);
     size_t i;
     for (i = 0; i < p->nrm; i++)
         if (xeq(&p->rm[i].rev, rev)) {
@@ -1119,19 +1180,22 @@ static const delem *find_rev(pk *p, const one_xguid *rev)
 *       h          soh *     const           IN
 *       ctx        void *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-08  Bruli       Claude       Its stream object's range kept (for the writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int group_decl(pk *p, const soh *h, void *ctx)
 {
+    BLK_IN(p, pk);
     cur c;
     gdecl g;
     void *t;
@@ -1170,18 +1234,21 @@ static int group_decl(pk *p, const soh *h, void *ctx)
 *       p          pk *      const           IN
 *       c          cur *     -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void skip_xguids(const pk *p, cur *c)
 {
+    BLK_IN(p, pk);
     size_t k = c_count(p, c), i;
     for (i = 0; i < k && !c->bad; i++) {
         one_xguid g;
@@ -1200,18 +1267,21 @@ static void skip_xguids(const pk *p, cur *c)
 *       p          pk *      const           IN
 *       c          cur *     -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void skip_cells(const pk *p, cur *c)
 {
+    BLK_IN(p, pk);
     size_t k = c_count(p, c), i;
     for (i = 0; i < k && !c->bad; i++) {
         cellid x;
@@ -1235,19 +1305,22 @@ static void skip_cells(const pk *p, cur *c)
 *       h          soh *     const           IN
 *       ctx        void *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-08  Bruli       Claude       Its stream object's range and the arrays' end kept (for the writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int group_datum(pk *p, const soh *h, void *ctx)
 {
+    BLK_IN(p, pk);
     cur c;
     gdata g;
     void *t;
@@ -1298,18 +1371,21 @@ static int group_datum(pk *p, const soh *h, void *ctx)
 *       h          soh *     const           IN
 *       ctx        void *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int group_part(pk *p, const soh *h, void *ctx)
 {
+    BLK_IN(p, pk);
     (void) ctx;
     if (h->type == SO_DECLS && h->compound)
         return so_each(p, h->at + h->len, SO_DECLS, group_decl, (void *) 0, (size_t *) 0);
@@ -1331,19 +1407,22 @@ static int group_part(pk *p, const soh *h, void *ctx)
 *       h          soh *     const           IN
 *       ctx        void *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-06  Bruli       Claude       Binary Item length stripped (as SharePoint writes it)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int blob_part(pk *p, const soh *h, void *ctx)
 {
+    BLK_IN(p, pk);
     one_fcr *f = (one_fcr *) ctx;
     cur c;
     uint64_t k;
@@ -1390,18 +1469,21 @@ typedef struct {
 *       h          soh *     const           IN
 *       ctx        void *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int frag_part(pk *p, const soh *h, void *ctx)
 {
+    BLK_IN(p, pk);
     frag *f = (frag *) ctx;
     cur c;
     if (h->type != SO_FRAGMENT || h->compound) return 1;
@@ -1440,18 +1522,21 @@ static int frag_part(pk *p, const soh *h, void *ctx)
 *       out        dsc64$descriptor *  -               OUT
 *       found      int *               -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int piece_blob(pk *p, const one_xguid *id, struct dsc64$descriptor *out, int *found)
 {
+    BLK_IN(p, pk);
     uint8_t *buf = (uint8_t *) 0;
     uint64_t total = 0, covered = 0;
     size_t i;
@@ -1488,6 +1573,7 @@ static int piece_blob(pk *p, const one_xguid *id, struct dsc64$descriptor *out, 
 
     /* the whole, read with a reader of its own over the block */
     mem_fill(&q, 0, sizeof q);
+    blk_init(&q.blk, pk_BID, sizeof q);
     q.d = buf;
     q.n = (size_t) total;
     q.zone = p->zone;
@@ -1535,18 +1621,21 @@ bad:
 *       out        dsc64$descriptor *  -               OUT
 *       pieced     int *               -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int find_blob(pk *p, const one_xguid *id, struct dsc64$descriptor *out, int *pieced)
 {
+    BLK_IN(p, pk);
     const delem *b;
     one_fcr f;
     int found = 0;
@@ -1584,18 +1673,21 @@ static int find_blob(pk *p, const one_xguid *id, struct dsc64$descriptor *out, i
 *       blob       int          -               IN
 *       kind       uint32_t     -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static size_t find_part(const pk *p, const one_xguid *key, uint64_t part, int blob, uint32_t kind)
 {
+    BLK_IN(p, pk);
     size_t i;
     for (i = 0; i < p->ngd; i++)
         if (p->gd[i].part == part && (int) p->gd[i].blob == blob && p->gv[i].kind == kind &&
@@ -1620,18 +1712,21 @@ static size_t find_part(const pk *p, const one_xguid *key, uint64_t part, int bl
 *       end        size_t    -               IN
 *       count      size_t *  -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int decode_refs(pk *p, size_t at, size_t end, size_t *count)
 {
+    BLK_IN(p, pk);
     cur c;
     size_t k, i, m = 0;
     *count = 0;
@@ -1673,18 +1768,21 @@ static int decode_refs(pk *p, size_t at, size_t end, size_t *count)
 *       end        size_t    -               IN
 *       count      size_t *  -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the pages a page series names)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int decode_cells(pk *p, size_t at, size_t end, size_t *count)
 {
+    BLK_IN(p, pk);
     cur c;
     size_t k, i, m = 0;
     *count = 0;
@@ -1722,18 +1820,21 @@ static int decode_cells(pk *p, size_t at, size_t end, size_t *count)
 *       p          pk *      -               IN/OUT
 *       x          cellid *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int enqueue_cell(pk *p, const cellid *x)
 {
+    BLK_IN(p, pk);
     size_t i;
     void *t;
     if (xnull(&x->b)) return 1;
@@ -1765,7 +1866,8 @@ static int enqueue_cell(pk *p, const cellid *x)
 *       p          pk *      -               IN/OUT
 *       i          size_t    -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
@@ -1773,12 +1875,14 @@ static int enqueue_cell(pk *p, const cellid *x)
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-06  Bruli       Claude       BLOB by either identity, or from fragments
 *   2026-12-06  Bruli       Claude       The object spaces it references handed on
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int emit_object(pk *p, size_t i)
 {
+    BLK_IN(p, pk);
     const gdecl *dcl = &p->gd[i];
     const gdata *dat = &p->gv[i];
     one_pkg_object o;
@@ -1788,6 +1892,7 @@ static int emit_object(pk *p, size_t i)
     j = find_part(p, &dcl->key, PART_JCID, 0, SO_OBJ_DATA);
     if (j == (size_t) -1 || p->gv[j].len < 4) return 1;
     mem_fill(&o, 0, sizeof o);
+    blk_init(&o.blk, one_pkg_object_BID, sizeof o);
     mem_move(&o.key, &dcl->key, sizeof o.key);
     o.jcid = (uint32_t) p->d[p->gv[j].data] | ((uint32_t) p->d[p->gv[j].data + 1] << 8) |
              ((uint32_t) p->d[p->gv[j].data + 2] << 16) | ((uint32_t) p->d[p->gv[j].data + 3] << 24);
@@ -1862,21 +1967,24 @@ static int emit_object(pk *p, size_t i)
 * Parameters:
 *
 *       Parameter  Datatype  const/volatile  Input/Output/Both
-*       p          pk *      -               OUT
+*       p          pk *      -               IN/OUT
 *       e          delem *   const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int read_group(pk *p, const delem *e)
 {
+    BLK_IN(p, pk);
     size_t i;
     p->ngd = 0;
     p->ngv = 0;
@@ -1909,18 +2017,21 @@ static int read_group(pk *p, const delem *e)
 *       h          soh *     const           IN
 *       ctx        void *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int rev_body_part(pk *p, const soh *h, void *ctx)
 {
+    BLK_IN(p, pk);
     cur c;
     (void) ctx;
     cur_init(p, &c, h->at, h->at + h->len);
@@ -1960,18 +2071,21 @@ static int rev_body_part(pk *p, const soh *h, void *ctx)
 *       h          soh *     const           IN
 *       ctx        void *    -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int cur_part(pk *p, const soh *h, void *ctx)
 {
+    BLK_IN(p, pk);
     cur c;
     if (h->type != SO_CM_CURRENT) return 1;
     cur_init(p, &c, h->at, h->at + h->len);
@@ -1999,18 +2113,21 @@ static int cur_part(pk *p, const soh *h, void *ctx)
 *       start      size_t           -               IN
 *       seen       unsigned char *  -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int walk_from(pk *p, size_t start, unsigned char *seen)
 {
+    BLK_IN(p, pk);
     size_t nstk = 0;
     void *t = grow(p, p->stk, &p->capstk, nstk, sizeof(size_t));
     if (!t) { PK_WHY(p, "out of memory"); return 0; }
@@ -2061,18 +2178,21 @@ static int walk_from(pk *p, size_t start, unsigned char *seen)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       p          pk *      -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int order_cells(pk *p)
 {
+    BLK_IN(p, pk);
     unsigned char *seen;
     size_t i;
     int ok = 1;
@@ -2108,19 +2228,22 @@ static int order_cells(pk *p)
 *       p          pk *      -               IN/OUT
 *       x          cellid *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-06  Bruli       Claude       Default context first (SharePoint keeps versions)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int read_cell(pk *p, const cellid *x)
 {
+    BLK_IN(p, pk);
     size_t i, k, nchain = 0;
     const delem *cm, **chain;
     one_xguid rev;
@@ -2296,6 +2419,7 @@ typedef struct {
 } wspace;
 
 typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     pk       p;                  /* the source, parsed as the reader parses it */
     const one_pkg_edit *ed;      /* the edits (the caller's)                   */
     size_t   ned;
@@ -2316,6 +2440,7 @@ typedef struct {
     size_t   len;                /* the image so far                           */
     unsigned int st;             /* ONE_S_OK, or the first failure             */
 } pkw;
+#define pkw_BID BLK$K_PKW
 
 /* the first failure's status and reason are kept (PK_WHY keeps the first
  * reason, so a reason a reading step gave survives the more general one
@@ -2339,18 +2464,21 @@ typedef struct {
 *       h          soh *     const           IN
 *       ctx        void *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int w_elem(pk *p, const soh *h, void *ctx)
 {
+    BLK_IN(p, pk);
     pkw *w = (pkw *) ctx;
     welem e;
     void *a;
@@ -2402,18 +2530,21 @@ static int w_elem(pk *p, const soh *h, void *ctx)
 *       h          soh *     const           IN
 *       ctx        void *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int w_map(pk *p, const soh *h, void *ctx)
 {
+    BLK_IN(p, pk);
     pkw *w = (pkw *) ctx;
     wmap m;
     void *a;
@@ -2457,18 +2588,21 @@ static int w_map(pk *p, const soh *h, void *ctx)
 *       sp         size_t    -               IN
 *       e          delem *   const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int w_group(pkw *w, size_t sp, const delem *e)
 {
+    BLK_IN(w, pkw);
     pk *p = &w->p;
     size_t i, j, k;
     p->ngd = 0;
@@ -2553,18 +2687,21 @@ typedef struct { pkw *w; size_t sp; } wctx;
 *       h          soh *     const           IN
 *       ctx        void *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int w_rev_part(pk *p, const soh *h, void *ctx)
 {
+    BLK_IN(p, pk);
     const wctx *x = (const wctx *) ctx;
     one_xguid g;
     const delem *e;
@@ -2599,18 +2736,21 @@ static int w_rev_part(pk *p, const soh *h, void *ctx)
 *       w          pkw *     -               IN/OUT
 *       k          size_t    -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int w_space(pkw *w, size_t k)
 {
+    BLK_IN(w, pkw);
     pk *p = &w->p;
     wspace *s = &w->sp[k];
     const delem *cm, **chain;
@@ -2677,17 +2817,21 @@ static int w_space(pkw *w, size_t k)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if src is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void w_dx(pkw *w, const struct dsc64$descriptor *src)
 {
+    BLK_IN(w, pkw);
     DSC64_IN(src);
     size_t n = src->dsc64$pq_pointer ? (size_t) src->dsc64$q_length : 0;
     if (w->st != ONE_S_OK) return;
@@ -2712,18 +2856,21 @@ static void w_dx(pkw *w, const struct dsc64$descriptor *src)
 *       b          uint8_t *  const           IN
 *       n          size_t     -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void w_bytes(pkw *w, const uint8_t *b, size_t n)
 {
+    BLK_IN(w, pkw);
     struct dsc64$descriptor v;
     dsc64_view(&v, b, n);
     w_dx(w, &v);
@@ -2744,18 +2891,21 @@ static void w_bytes(pkw *w, const uint8_t *b, size_t n)
 *       off        size_t    -               IN
 *       n          size_t    -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void w_src(pkw *w, size_t off, size_t n)
 {
+    BLK_IN(w, pkw);
     struct dsc64$descriptor v;
     dsc64_part(&v, &w->p.file, (uint64_t) off, (uint64_t) n);
     if (v.dsc64$q_length != (uint64_t) n) { W_FAIL(w, ONE_E_CORRUPT, "a copied piece lies outside the source image"); return; }
@@ -2807,18 +2957,21 @@ static size_t sz_cu64(uint64_t v)
 *       w          pkw *     -               IN/OUT
 *       v          uint64_t  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void w_cu64(pkw *w, uint64_t v)
 {
+    BLK_IN(w, pkw);
     uint8_t b[9];
     size_t k = sz_cu64(v), i;
     if (k == 9) {
@@ -2876,18 +3029,21 @@ static size_t sz_xguid(const one_xguid *g)
 *       w          pkw *        -               IN/OUT
 *       g          one_xguid *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void w_xguid(pkw *w, const one_xguid *g)
 {
+    BLK_IN(w, pkw);
     uint8_t b[5];
     uint32_t v;
     size_t k;
@@ -2920,18 +3076,21 @@ static void w_xguid(pkw *w, const one_xguid *g)
 *       x          one_xguid *  -               OUT
 *       n          uint32_t     -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void xg_of(const pkw *w, one_xguid *x, uint32_t n)
 {
+    BLK_IN(w, pkw);
     mem_move(x->guid, w->gid, 16);
     x->n = n;
 }
@@ -2948,18 +3107,21 @@ static void xg_of(const pkw *w, one_xguid *x, uint32_t n)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       w          pkw *     const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static size_t sz_serial(const pkw *w)
 {
+    BLK_IN(w, pkw);
     return w->serials ? 25u : 1u;
 }
 
@@ -2975,18 +3137,21 @@ static size_t sz_serial(const pkw *w)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       w          pkw *     -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void w_serial(pkw *w)
 {
+    BLK_IN(w, pkw);
     uint8_t b[9];
     size_t i;
     if (!w->serials) { b[0] = 0; w_bytes(w, b, 1); return; }
@@ -3015,18 +3180,21 @@ static void w_serial(pkw *w)
 *       compound   int       -               IN
 *       len        size_t    -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void w_start(pkw *w, uint32_t type, int compound, size_t len)
 {
+    BLK_IN(w, pkw);
     uint8_t b[4];
     uint32_t v, c = compound ? 1u : 0u;
     if (type <= 0x3Fu && len <= 127u) {
@@ -3054,18 +3222,21 @@ static void w_start(pkw *w, uint32_t type, int compound, size_t len)
 *       w          pkw *     -               IN/OUT
 *       type       uint32_t  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void w_end(pkw *w, uint32_t type)
 {
+    BLK_IN(w, pkw);
     uint8_t b[2];
     uint32_t v;
     if (type <= 0x3Fu) { b[0] = (uint8_t) ((type << 2) | 1u); w_bytes(w, b, 1); return; }
@@ -3089,18 +3260,21 @@ static void w_end(pkw *w, uint32_t type)
 *       n          uint32_t  -               IN
 *       type       uint32_t  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void w_elem_start(pkw *w, uint32_t n, uint32_t type)
 {
+    BLK_IN(w, pkw);
     one_xguid id;
     xg_of(w, &id, n);
     w_start(w, SO_DATA_ELEMENT, 1, sz_xguid(&id) + sz_serial(w) + sz_cu64(type));
@@ -3127,18 +3301,21 @@ static void w_elem_start(pkw *w, uint32_t n, uint32_t type)
 *       w          pkw *     -               IN/OUT
 *       k          size_t    -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void w_group_out(pkw *w, size_t k)
 {
+    BLK_IN(w, pkw);
     size_t j, i, plen;
     w_elem_start(w, w->sp[k].n_group, DE_OBJECT_GROUP);
     w_start(w, SO_DECLS, 1, 0);
@@ -3192,20 +3369,23 @@ static void w_group_out(pkw *w, size_t k)
 * Parameters:
 *
 *       Parameter  Datatype  const/volatile  Input/Output/Both
-*       w          pkw *     -               OUT
+*       w          pkw *     -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void w_emit(pkw *w)
 {
+    BLK_IN(w, pkw);
     one_xguid si, x, y;
     size_t i, k;
 
@@ -3388,6 +3568,7 @@ int one_pkg_read(unsigned int zone, const struct dsc64$descriptor *file, const o
     if (!one_pkg_is(file)) { ONE_WHY(why, "not a OneNote file in the server packaging"); return 0; }
     if (!sink || !sink->space || !sink->object) { ONE_WHY(why, "no reader to hand the objects to"); return 0; }
     mem_fill(&p, 0, sizeof p);
+    blk_init(&p.blk, pk_BID, sizeof p);
     dsc64_part(&p.file, file, 0, file->dsc64$q_length);
     p.d = (const uint8_t *) p.file.dsc64$pq_pointer;
     /* a size_t holds any length that can be in memory */
@@ -3517,6 +3698,8 @@ unsigned int one_pkg_append(unsigned int zone, const struct dsc64$descriptor *fi
     if (!one_pkg_is(file)) { ONE_WHY(why, "not a OneNote file in the server packaging"); return ONE_E_BADARG; }
 
     mem_fill(&w, 0, sizeof w);
+    blk_init(&w.blk, pkw_BID, sizeof w);
+    blk_init(&w.p.blk, pk_BID, sizeof w.p);
     dsc64_init(&w.out);
     w.st = ONE_S_OK;
     dsc64_part(&w.p.file, file, 0, file->dsc64$q_length);

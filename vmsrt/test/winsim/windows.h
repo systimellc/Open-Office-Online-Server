@@ -140,6 +140,10 @@ HANDLE WINAPI CreateThread(void *attr, SIZE_T stack, LPTHREAD_START_ROUTINE fn, 
 DWORD  WINAPI WaitForSingleObject(HANDLE h, DWORD ms);
 BOOL   WINAPI CloseHandle(HANDLE h);
 
+/* errhandlingapi.h: the end of the process after a program error (the
+ * record and the context are not used by VMSRT, which passes NULL) */
+void   WINAPI RaiseFailFastException(void *pExceptionRecord, void *pContextRecord, DWORD dwFlags);
+
 /* ---- emulation bookkeeping (not Windows API) --------------------------- */
 int winsim_errors(void);         /* calls that broke a documented rule      */
 int winsim_reservations(void);   /* VirtualAlloc reservations still alive   */

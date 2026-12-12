@@ -28,6 +28,7 @@
 #define _GNU_SOURCE
 #endif
 #include "dsc.h"
+#include "vrt$routines.h"
 
 /* const: the byte is never written - STR$ only reads a source */
 const $DESCRIPTOR(dsc_nul, "\0");
@@ -1372,6 +1373,7 @@ void dsc_set_fatal_output(dsc_fatal_fn out)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       Class D asked of VRT$STR_CHECK: STR$ itself now ends the process for a bad one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1383,12 +1385,12 @@ int dsc_ok(const struct dsc$descriptor *d)
     case DSC$K_CLASS_S:
         if (!d->dsc$a_pointer) return d->dsc$w_length == 0;
         return (uintptr_t) d->dsc$a_pointer + d->dsc$w_length >= (uintptr_t) d->dsc$a_pointer;
-    case DSC$K_CLASS_D: {
-        unsigned short n = 0;
-        char *p = NULL;
-        if (!d->dsc$a_pointer) return d->dsc$w_length == 0;
-        return $VMS_STATUS_SUCCESS(str$analyze_sdesc(d, &n, &p)) && n == d->dsc$w_length;
-    }
+    case DSC$K_CLASS_D:
+        /* a block of STR$'s zone, intact, of exactly the descriptor's
+         * length - or no pointer and the length 0. VRT$STR_CHECK answers
+         * with a status; the STR$ routines themselves would end the process
+         * for a bad one, and this function is asked whether it is bad. */
+        return $VMS_STATUS_SUCCESS(vrt$str_check(d));
     default:
         return 0;
     }
@@ -1473,39 +1475,32 @@ static void append_x64(struct dsc$descriptor *out, uint64_t v)
 static void fatal_line(const struct dsc$descriptor *line);
 DSC_NOINLINE static void stack_lines(void);
 DSC_NORETURN static void stop_process(void);
+static volatile int g_fatal_entered;   /* a fault while one is reported stops at once */
 
 /*
-* Function: dsc_fatal
+* Function: fatal_fields
 *
-* Description: The report is built in class D strings: STR$ is what is at hand,
-*              and if memory is so damaged that it fails, the constant first
-*              line is still written. A second entry (a fault while reporting
-*              one - the output's own descriptor, say) does not report again:
-*              it stops at once.
+* Description: The line of a fault report that shows the descriptor d as it is,
+*              read as the form bits says (32 or 64), or that it is NULL.
 *
 * Parameters:
 *
-*       Parameter  Datatype          const/volatile  Input/Output/Both
-*       where      dsc$descriptor *  const           IN
-*       d          void *            const           IN
-*       bits       int               -               IN
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       d          void *    const           IN
+*       bits       int       -               IN
 *
-* Side effects: Through fatal_line, stack_lines, stop_process: writes files,
-*               pipes or devices; starts, ends or controls processes and jobs;
-*               may end the process.
+* Side effects: Through fatal_line: writes files, pipes or devices.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       New: the descriptor's line, apart from dsc_fatal (vrt_fatal writes it too)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-void dsc_fatal(const struct dsc$descriptor *where, const void *d, int bits)
+static void fatal_fields(const void *d, int bits)
 {
-    static volatile int entered;
-    static const $DESCRIPTOR(k_head, "%DSC-F-BADDSC, invalid descriptor at ");
     static const $DESCRIPTOR(k_null, "-DSC-I-FIELDS, the descriptor pointer is NULL");
     static const $DESCRIPTOR(k_f32, "-DSC-I-FIELDS, expected a 32-bit descriptor: length ");
     static const $DESCRIPTOR(k_f64, "-DSC-I-FIELDS, expected a 64-bit descriptor: mbo ");
@@ -1515,11 +1510,6 @@ void dsc_fatal(const struct dsc$descriptor *where, const void *d, int bits)
     static const $DESCRIPTOR(k_class, ", class ");
     static const $DESCRIPTOR(k_ptr, ", pointer ");
     $DESCRIPTOR_D(line);
-    if (entered) stop_process();
-    entered = 1;
-    str$concat(&line, &k_head, where, DSC_END);
-    fatal_line(line.dsc$w_length ? &line : &k_head);
-    str$free1_dx(&line);
     if (!d) {
         fatal_line(&k_null);
     } else if (bits == 64) {
@@ -1550,6 +1540,234 @@ void dsc_fatal(const struct dsc$descriptor *where, const void *d, int bits)
         fatal_line(&line);
     }
     str$free1_dx(&line);
+}
+
+/*
+* Function: dsc_fatal
+*
+* Description: The report is built in class D strings: STR$ is what is at hand,
+*              and if memory is so damaged that it fails, the constant first
+*              line is still written. A second entry (a fault while reporting
+*              one - the output's own descriptor, say) does not report again:
+*              it stops at once.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       where      dsc$descriptor *  const           IN
+*       d          void *            const           IN
+*       bits       int               -               IN
+*
+* Side effects: Changes g_fatal_entered.
+*               Through fatal_fields, fatal_line, stack_lines, stop_process:
+*               writes files, pipes or devices; starts, ends or controls
+*               processes and jobs; may end the process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       The fields line apart (fatal_fields), shared with vrt_fatal; one entered flag
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+void dsc_fatal(const struct dsc$descriptor *where, const void *d, int bits)
+{
+    static const $DESCRIPTOR(k_head, "%DSC-F-BADDSC, invalid descriptor at ");
+    $DESCRIPTOR_D(line);
+    if (g_fatal_entered) stop_process();
+    g_fatal_entered = 1;
+    str$concat(&line, &k_head, where, DSC_END);
+    fatal_line(line.dsc$w_length ? &line : &k_head);
+    str$free1_dx(&line);
+    fatal_fields(d, bits);
+    stack_lines();
+    stop_process();
+}
+
+/*
+* Function: blk_init
+*
+* Description: Makes h the head of a new control block (dsc.h, "control
+*              blocks"): its block id bid, its block length bln - sizeof the
+*              structure - and the half that must be zero. Called first by the
+*              block's _init routine.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       h          blk_head *    -               OUT
+*       bid        unsigned int  -               IN
+*       bln        size_t        -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New: the head of a control block (FAB$B_BID, FAB$B_BLN)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+void blk_init(blk_head *h, unsigned int bid, size_t bln)
+{
+    blk_head v;
+    v.bid = (uint16_t) bid;
+    v.mbz = 0;
+    v.bln = (uint32_t) bln;
+    /* byte by byte, as every write through a pointer whose alignment is
+     * not this function's to know (README, coding standards) */
+    mem_move(h, &v, sizeof v);
+}
+
+/*
+* Function: blk_ok
+*
+* Description: Whether h is the head of a control block of id bid and length
+*              bln: all three fields as blk_init writes them. A NULL h is no
+*              block. The head is read into a copy byte by byte - h is what is
+*              being checked, so nothing about it, its alignment included, is
+*              taken for granted.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       h          blk_head *    const           IN
+*       bid        unsigned int  -               IN
+*       bln        size_t        -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New: the check of a control block's head
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int blk_ok(const blk_head *h, unsigned int bid, size_t bln)
+{
+    blk_head v;
+    int ok = 0;
+    if (h) {
+        mem_move(&v, h, sizeof v);
+        ok = v.bid == bid && v.mbz == 0 && v.bln == bln;
+    }
+    return ok;
+}
+
+/*
+* Function: blk_fatal
+*
+* Description: The report of a control block whose head is wrong, and the end
+*              of the process (dsc.h, "control blocks"): "%DSC-F-BADBLK" with
+*              the place of the check, a line with what the head holds and what
+*              it should hold - or that the pointer is NULL -, the call stack,
+*              and the stop. As dsc_fatal: a second entry stops at once.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       where      dsc$descriptor *  const           IN
+*       h          blk_head *        const           IN
+*       bid        unsigned int      -               IN
+*       bln        size_t            -               IN
+*
+* Side effects: Changes g_fatal_entered.
+*               Through fatal_line, stack_lines, stop_process: writes files,
+*               pipes or devices; starts, ends or controls processes and jobs;
+*               may end the process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New: a control block that is not what it claims ends the process
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+void blk_fatal(const struct dsc$descriptor *where, const blk_head *h, unsigned int bid, size_t bln)
+{
+    static const $DESCRIPTOR(k_head, "%DSC-F-BADBLK, invalid control block at ");
+    static const $DESCRIPTOR(k_null, "-DSC-I-FIELDS, the block pointer is NULL");
+    static const $DESCRIPTOR(k_bid, "-DSC-I-FIELDS, block id ");
+    static const $DESCRIPTOR(k_mbz, ", mbz ");
+    static const $DESCRIPTOR(k_bln, ", block length ");
+    static const $DESCRIPTOR(k_want, " - expected block id ");
+    static const $DESCRIPTOR(k_want_bln, ", mbz 0, block length ");
+    $DESCRIPTOR_D(line);
+    blk_head v;
+    if (g_fatal_entered) stop_process();
+    g_fatal_entered = 1;
+    str$concat(&line, &k_head, where, DSC_END);
+    fatal_line(line.dsc$w_length ? &line : &k_head);
+    if (h) {
+        mem_move(&v, h, sizeof v);
+        str$copy_dx(&line, &k_bid);
+        dsc_append_u64(&line, v.bid);
+        str$append(&line, &k_mbz);
+        dsc_append_u64(&line, v.mbz);
+        str$append(&line, &k_bln);
+        dsc_append_u64(&line, v.bln);
+        str$append(&line, &k_want);
+        dsc_append_u64(&line, bid);
+        str$append(&line, &k_want_bln);
+        dsc_append_u64(&line, (uint64_t) bln);
+        fatal_line(&line);
+    } else {
+        fatal_line(&k_null);
+    }
+    str$free1_dx(&line);
+    stack_lines();
+    stop_process();
+}
+
+/*
+* Function: vrt_fatal
+*
+* Description: The report of a program error VMSRT found (vrt$routines.h,
+*              "program errors": a descriptor a STR$, LIB$MOVC5_64 or array
+*              routine does not take, a missing argument): set as VMSRT's fatal
+*              handler by dsc_fault_init, so that it goes where every fault
+*              report of this program goes - the service's log, a worker's note
+*              - and not only to the standard error stream a service does not
+*              have. first is VMSRT's first line ("%STR-F-ILLSTRCLA, illegal
+*              string class - STR$COPY_DX: ..."), d the descriptor and bits its
+*              form (32, 64; 0 when the error is no descriptor). The fields and
+*              the call stack follow as in dsc_fatal, and the process stops.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       first      dsc$descriptor *  const           IN
+*       d          void *            const           IN
+*       bits       int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if first is not
+*               a valid descriptor.
+*               Changes g_fatal_entered.
+*               Through fatal_fields, fatal_line, stack_lines, stop_process:
+*               writes files, pipes or devices; starts, ends or controls
+*               processes and jobs; may end the process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: VMSRT's program errors in this program's own fault report
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void vrt_fatal(const struct dsc$descriptor *first, const void *d, int bits)
+{
+    DSC_IN(first);
+    if (g_fatal_entered) stop_process();
+    g_fatal_entered = 1;
+    fatal_line(first);
+    if (bits != 0) fatal_fields(d, bits);
     stack_lines();
     stop_process();
 }
@@ -2052,7 +2270,8 @@ static LONG WINAPI fault_filter(EXCEPTION_POINTERS *e)
 * Description: Sets the report of a segmentation fault (fault_filter) as the
 *              process's unhandled-exception filter. Again after a library that
 *              sets its own (LibreOffice) is started: the last one set is the
-*              one Windows calls.
+*              one Windows calls. Sets vrt_fatal as VMSRT's report of the
+*              program errors it finds.
 *
 * Parameters:
 *
@@ -2064,6 +2283,7 @@ static LONG WINAPI fault_filter(EXCEPTION_POINTERS *e)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (the report of a segmentation fault)
+*   2026-12-11  Bruli       Claude       Also sets vrt_fatal as VMSRT's report of program errors
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2071,6 +2291,8 @@ static LONG WINAPI fault_filter(EXCEPTION_POINTERS *e)
 void dsc_fault_init(void)
 {
     SetUnhandledExceptionFilter(fault_filter);
+    /* VMSRT's program errors into this program's report as well */
+    vrt$set_fatal_handler(vrt_fatal);
 }
 
 /*
@@ -2400,7 +2622,8 @@ static void fault_signal(int sig, siginfo_t *si, void *uc)
 * Description: Sets the report of a segmentation fault (fault_signal) for
 *              SIGSEGV and SIGBUS. Again after a library that sets its own
 *              (LibreOffice) is started: the last one set is the one the kernel
-*              calls.
+*              calls. Sets vrt_fatal as VMSRT's report of the program errors it
+*              finds.
 *
 * Parameters:
 *
@@ -2412,6 +2635,7 @@ static void fault_signal(int sig, siginfo_t *si, void *uc)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (the report of a segmentation fault)
+*   2026-12-11  Bruli       Claude       Also sets vrt_fatal as VMSRT's report of program errors
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2425,6 +2649,8 @@ void dsc_fault_init(void)
     sigemptyset(&sa.sa_mask);
     sigaction(SIGSEGV, &sa, NULL);
     sigaction(SIGBUS, &sa, NULL);
+    /* VMSRT's program errors into this program's report as well */
+    vrt$set_fatal_handler(vrt_fatal);
 }
 
 /*

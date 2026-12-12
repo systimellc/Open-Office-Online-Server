@@ -29,7 +29,8 @@
  *   WOPI_EDIT_MEM_MB, WOPI_LOCK_REFRESH_S, WOPI_AUTOSAVE_S,
  *   WOPI_VIEWER_HOSTS, WOPI_VIEWER_HTTP (Online Viewers),
  *   WOPI_TEST_UNC_ROOT (posix_plat.c: where \\server\share\... is read),
- *   WOPI_TICK_MS (how often app_tick() runs; the service: once a minute)
+ *   WOPI_TICK_MS (how often app_tick() runs; the service: once a minute),
+ *   WOPI_WARM, WOPI_WARM_PCT (WarmWorkers, WarmWorkersPercent; 0 here)
  *
  * SIGTERM or SIGINT stops it the way a stop control stops the service -
  * see "stopping" below. It then reports what the product code has not
@@ -341,6 +342,11 @@ int main(void)
     env_ds(&c.fonts_dir, "WOPI_FONTS_DIR");
     env_ds(&c.font_aliases, "WOPI_FONT_ALIASES");
     c.allow_http = (int) env_u("WOPI_ALLOW_HTTP", 0);
+    /* no warm workers unless a test asks for them: every server of e2e.py
+     * would otherwise start three LibreOffices - warm_checks asks for them,
+     * and "make check-warm" for every server */
+    c.warm_min = env_u("WOPI_WARM", 0);
+    c.warm_pct = env_u("WOPI_WARM_PCT", 0);
     c.allow_loopback = (int) env_u("WOPI_ALLOW_LOOPBACK", 0);
     /* this platform has no sandbox; the two switches are read so that the
      * warnings app_start() logs for them can be tested */
@@ -354,7 +360,6 @@ int main(void)
     /* off unless a test asks: the tests of the PDF view expect a PDF */
     c.reading_docs = (unsigned) env_u("WOPI_READING", 0);
     c.edit_timeout_s = (unsigned) env_u("WOPI_EDIT_TIMEOUT_S", 60);
-    env_ds(&c.cluster_dir, "WOPI_CLUSTER_DIR");
     c.max_file_mb = env_u("WOPI_MAX_FILE_MB", 100);
     c.conv_timeout_s = env_u("WOPI_TIMEOUT_S", 120);
     c.max_sessions = env_u("WOPI_MAX_SESSIONS", 500);

@@ -101,6 +101,20 @@ unsigned int json_text_append(struct dsc$descriptor *out, const struct dsc$descr
 int utf8_valid_dx(const struct dsc$descriptor *s);
 int utf8_valid_dx64(const struct dsc64$descriptor *s);
 
+/* UTF-8 <-> UTF-16 by the program itself: no MultiByteToWideChar and no
+ * WideCharToMultiByte (text.c, "UTF-8 <-> UTF-16", says why). A UTF-16 text
+ * is its bytes - two for a code unit, the low byte first.
+ *
+ * utf8_to_utf16_dx: s as UTF-16 with a code unit of 0 at its end, in the
+ * class D string w16 - what Windows takes (winutil.h, W()). SS$_BADPARAM if
+ * s is not well-formed UTF-8, STR$_STRTOOLON beyond 32766 units.
+ *
+ * utf16_to_utf8_dx: the UTF-16 bytes w16 (no end unit is looked for) as
+ * UTF-8 in out. A surrogate without its other half: SS$_BADPARAM - or, with
+ * lenient, U+FFFD in its place. STR$_STRTOOLON beyond 65535 bytes of UTF-8. */
+unsigned int utf8_to_utf16_dx(struct dsc$descriptor *w16, const struct dsc$descriptor *s);
+unsigned int utf16_to_utf8_dx(struct dsc$descriptor *out, const struct dsc64$descriptor *w16, int lenient);
+
 /*
  * The clients an X-Forwarded-For header names, for the log.
  *

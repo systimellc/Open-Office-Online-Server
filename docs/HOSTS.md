@@ -65,8 +65,9 @@ other formats stay PDFs. Nothing has to be bound again for it: the actions
 are the same. With
 `EnableEditing` set, discovery also lists `edit` - for `.docx`, `.docm` and `.odt`,
 and from 0.30.580 on for `.xlsx` and `.ods` (with all their sheets from
-0.30.590 on; 0.30.580 edited a workbook of one sheet), the formats editing
-is offered for; with `EnableBroadcast`
+0.30.590 on; 0.30.580 edited a workbook of one sheet), and from 0.53.0 on
+for `.pptx` and `.odp`, the formats editing is offered for; with
+`EnableBroadcast`
 set, PowerPoint also lists `present` and `attend`. SharePoint reads
 discovery when the binding is made: after turning either on, and after an
 upgrade from a build that listed fewer actions (the first builds listed
@@ -85,7 +86,9 @@ Whether SharePoint has the `edit` action:
 Get-SPWOPIBinding -Action edit | Select Application, Extension
 ```
 
-lists `Word` with `docx`, `docm` and `odt` when it has (`docm` from 0.30.540 on). Then a document opened by
+lists `Word` with `docx`, `docm` and `odt` when it has (`docm` from 0.30.540 on), `Excel` with `xlsx`
+and `ods`, and - from 0.53.0 on - `PowerPoint` with `pptx` and `odp`; an upgrade to 0.53.0 needs the
+binding made again, as above, for SharePoint to offer the editing of presentations. Then a document opened by
 a click - for viewing - carries **Edit in browser** in its bar, which
 leads to SharePoint's edit page (`HostEditUrl`), and the document
 library's menu offers editing in the browser as well. Without the binding

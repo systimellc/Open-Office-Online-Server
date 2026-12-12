@@ -1,0 +1,409 @@
+# os_calls.txt - every function outside this source tree that the Windows
+# programs call, and the objects that call it.
+#
+# Every call into the operating system is a way in for whatever is wrong or
+# hostile on the other side of it. So there are as few of them as the
+# programs can do with; each one is here, under what it is for; and none is
+# added unseen: test/check_oscalls.py, which wincheck.sh runs, compares this
+# list with the objects - function by function, object by object - and fails
+# on a difference in either direction (README, "Calls into the operating
+# system").
+#
+# The objects are the service's (src/win, src/common), the worker's
+# (src/worker, src/one, and what it takes of src/common) and vmsrt's (its
+# core and the farm), compiled for Windows. "lokworker(by-name)" marks a
+# function the worker looks up by its name at run time (lokworker.c, sym) in
+# a library that LibreOffice has brought into the process.
+#
+# A line is a function and the objects that call it; the comment of a section
+# says what its functions are for. The aim is a shorter list: when nothing
+# calls a function any more, the check says so, and its line goes.
+
+# ---- compiler --------------------------------------------------------------
+# Not calls the source makes: what the compiler puts into an object by itself - the
+# probe of a large stack frame, the handler of __try/__except, the index of thread-local
+# storage.
+___chkstk_ms                                 app farm_net lokworker onehtml onemodel setup winplat
+__C_specific_handler                         lokworker
+_tls_index                                   vm_zone
+
+# ---- http.sys --------------------------------------------------------------
+# The HTTP Server API: the service listens through http.sys, which also does TLS.
+# httpsys.c serves; setup.c binds the certificate to the port.
+HttpAddUrlToUrlGroup                         httpsys
+HttpCloseRequestQueue                        httpsys
+HttpCloseServerSession                       httpsys
+HttpCloseUrlGroup                            httpsys
+HttpCreateRequestQueue                       httpsys
+HttpCreateServerSession                      httpsys
+HttpCreateUrlGroup                           httpsys
+HttpDeleteServiceConfiguration               setup
+HttpInitialize                               httpsys setup
+HttpQueryServiceConfiguration                setup
+HttpReceiveHttpRequest                       httpsys
+HttpReceiveRequestEntityBody                 httpsys
+HttpSendHttpResponse                         httpsys
+HttpSetRequestQueueProperty                  httpsys
+HttpSetServiceConfiguration                  setup
+HttpSetUrlGroupProperty                      httpsys
+HttpShutdownRequestQueue                     httpsys
+HttpTerminate                                httpsys setup
+
+# ---- WinHTTP ---------------------------------------------------------------
+# The client side: requests to the WOPI host (httpclient.c), TLS by Windows.
+WinHttpAddRequestHeaders                     httpclient
+WinHttpCloseHandle                           httpclient
+WinHttpConnect                               httpclient
+WinHttpOpen                                  httpclient
+WinHttpOpenRequest                           httpclient
+WinHttpQueryHeaders                          httpclient
+WinHttpQueryOption                           httpclient
+WinHttpReadData                              httpclient
+WinHttpReceiveResponse                       httpclient
+WinHttpSendRequest                           httpclient
+WinHttpSetOption                             httpclient
+WinHttpSetTimeouts                           httpclient
+WinHttpWriteData                             httpclient
+
+# ---- sockets ---------------------------------------------------------------
+# Winsock: the farm talks to its other nodes over TCP (vmsrt farm_net.c); httpclient.c
+# resolves a host itself to check its addresses before WinHTTP connects.
+accept                                       farm_net
+bind                                         farm_net
+closesocket                                  farm_net
+connect                                      farm_net
+freeaddrinfo                                 farm_net
+FreeAddrInfoW                                httpclient
+getaddrinfo                                  farm_net
+GetAddrInfoW                                 httpclient
+getsockname                                  farm_net
+getsockopt                                   farm_net
+ioctlsocket                                  farm_net
+listen                                       farm_net
+recv                                         farm_net
+send                                         farm_net
+setsockopt                                   farm_net
+socket                                       farm_net
+WSACleanup                                   httpclient
+WSAGetLastError                              farm_net
+WSAPoll                                      farm_net
+WSAStartup                                   farm_net httpclient
+
+# ---- crypto ----------------------------------------------------------------
+# CNG: hashes and random numbers (BCrypt), and the proof key - made, kept and used to
+# sign inside the key storage provider, never in the program's memory (NCrypt). DPAPI
+# (CryptProtectData) keeps the farm's password in the registry.
+BCryptCloseAlgorithmProvider                 proofkeys winplat
+BCryptCreateHash                             proofkeys winplat
+BCryptDestroyHash                            proofkeys winplat
+BCryptFinishHash                             proofkeys winplat
+BCryptGenRandom                              farm farm_net vm_zone winplat
+BCryptHashData                               proofkeys winplat
+BCryptOpenAlgorithmProvider                  proofkeys winplat
+CryptProtectData                             winfarm
+CryptUnprotectData                           winfarm
+NCryptCreatePersistedKey                     proofkeys setup
+NCryptDeleteKey                              proofkeys setup
+NCryptExportKey                              proofkeys
+NCryptFinalizeKey                            proofkeys setup
+NCryptFreeObject                             proofkeys setup
+NCryptOpenKey                                proofkeys setup
+NCryptOpenStorageProvider                    proofkeys setup
+NCryptSetProperty                            proofkeys setup
+NCryptSignHash                               proofkeys
+
+# ---- certificates ----------------------------------------------------------
+# The certificate store: setup makes or finds the server certificate and binds it.
+CertAddCertificateContextToStore             setup
+CertAddEncodedCertificateToStore             setup
+CertCloseStore                               setup
+CertCreateSelfSignCertificate                setup
+CertDeleteCertificateFromStore               setup
+CertFindCertificateInStore                   setup
+CertFreeCertificateContext                   setup
+CertGetCertificateContextProperty            setup
+CertOpenStore                                setup
+CertSetCertificateContextProperty            setup
+CertStrToNameW                               setup
+CryptEncodeObjectEx                          setup
+
+# ---- registry --------------------------------------------------------------
+# The registry: the configuration (wincfg.c, winfarm.c), written by setup.
+RegCloseKey                                  setup wincfg winfarm
+RegCreateKeyExW                              setup winfarm
+RegDeleteKeyExW                              setup winfarm
+RegDeleteValueW                              setup winfarm
+RegEnumValueW                                setup
+RegGetValueW                                 proofkeys setup wincfg winfarm
+RegOpenKeyExW                                setup wincfg winfarm
+RegQueryInfoKeyW                             setup
+RegQueryValueExW                             setup
+RegSetKeySecurity                            winfarm
+RegSetKeyValueW                              proofkeys
+RegSetValueExW                               setup winfarm
+
+# ---- services --------------------------------------------------------------
+# The service control manager: running as a service (service.c); installing, starting
+# and stopping it (setup.c).
+ChangeServiceConfig2W                        setup
+ChangeServiceConfigW                         setup
+CloseServiceHandle                           setup
+ControlService                               setup
+CreateServiceW                               setup
+DeleteService                                setup
+OpenSCManagerW                               setup
+OpenServiceW                                 setup
+QueryServiceStatus                           setup
+RegisterServiceCtrlHandlerExW                service
+SetConsoleCtrlHandler                        service
+SetServiceStatus                             service
+StartServiceCtrlDispatcherW                  service
+StartServiceW                                setup
+
+# ---- sandbox ---------------------------------------------------------------
+# The worker's sandbox: a restricted token, a job object, a window station and a desktop
+# of its own, and the access rights that go with them (sandbox.c, with setup.c and
+# winplat.c for the rights on directories, keys and the registry).
+AddAccessAllowedAceEx                        sandbox
+AddAce                                       sandbox
+AssignProcessToJobObject                     editworker sandbox
+CloseDesktop                                 sandbox
+CloseWindowStation                           sandbox
+ConvertSidToStringSidW                       setup
+ConvertStringSecurityDescriptorToSecurityDescriptorW proofkeys sandbox setup winfarm winplat
+CopySid                                      sandbox
+CreateJobObjectW                             sandbox
+CreateRestrictedToken                        sandbox
+CreateWellKnownSid                           sandbox
+EqualSid                                     sandbox
+GetAce                                       sandbox
+GetAclInformation                            sandbox
+GetLengthSid                                 sandbox
+GetProcessWindowStation                      sandbox
+GetSecurityDescriptorDacl                    sandbox setup
+GetSecurityDescriptorSacl                    sandbox setup winplat
+GetSidSubAuthority                           sandbox
+GetThreadDesktop                             sandbox
+GetTokenInformation                          sandbox
+GetUserObjectInformationW                    sandbox
+GetUserObjectSecurity                        sandbox
+InitializeAcl                                sandbox
+InitializeSecurityDescriptor                 sandbox
+InitializeSid                                sandbox
+LookupAccountNameW                           setup
+OpenDesktopW                                 sandbox
+OpenProcessToken                             sandbox
+OpenWindowStationW                           sandbox
+SetInformationJobObject                      sandbox
+SetKernelObjectSecurity                      sandbox
+SetNamedSecurityInfoW                        sandbox setup winplat
+SetSecurityDescriptorDacl                    sandbox
+SetSecurityInfo                              sandbox
+SetTokenInformation                          sandbox
+SetUserObjectSecurity                        sandbox
+TerminateJobObject                           editworker sandbox
+
+# ---- processes -------------------------------------------------------------
+# Processes: the service starts a worker for a document and ends it; a worker ends
+# itself. A fault report ends the process with RaiseFailFastException (a crash dump):
+# the product's (dsc) and VMSRT's report of a program error (fatal, vrt$$fatal) -
+# fatal's abort is the fallback behind it, vm_zone's the end of a zone found damaged.
+_exit                                        lokworker
+abort                                        fatal vm_zone
+CreateProcessAsUserW                         editworker sandbox
+DeleteProcThreadAttributeList                editworker sandbox
+DuplicateHandle                              lokworker
+GetCurrentProcess                            dsc farm lokworker sandbox
+GetCurrentProcessId                          lokworker
+GetExitCodeProcess                           sandbox
+InitializeProcThreadAttributeList            editworker sandbox
+RaiseFailFastException                       dsc fatal
+ResumeThread                                 editworker lokworker sandbox
+SetHandleInformation                         editworker
+TerminateProcess                             dsc editworker farm lokworker sandbox
+UpdateProcThreadAttribute                    editworker sandbox
+
+# ---- threads ---------------------------------------------------------------
+# Threads, locks and waiting.
+AcquireSRWLockExclusive                      farm farm_lock farm_net lokworker proofkeys vm_zone winplat
+CreateEventW                                 lokworker service
+CreateThread                                 dsc farm_lock farm_net httpsys lokworker service
+CreateWaitableTimerExW                       editworker lokworker
+GetCurrentThread                             lokworker
+GetCurrentThreadId                           dsc lokworker sandbox
+InitializeConditionVariable                  farm
+InitializeSRWLock                            farm vm_zone winplat
+InitOnceExecuteOnce                          farm_net str vm_zone
+ReleaseSRWLockExclusive                      farm farm_lock farm_net lokworker proofkeys vm_zone winplat
+SetEvent                                     lokworker service
+SetWaitableTimer                             editworker lokworker
+Sleep                                        dsc editworker farm_net httpsys lokworker setup
+SleepConditionVariableSRW                    farm_lock farm_net
+SwitchToThread                               editworker
+TryAcquireSRWLockExclusive                   winplat
+WaitForMultipleObjects                       sandbox service
+WaitForSingleObject                          editworker httpsys lokworker sandbox service
+WakeAllConditionVariable                     farm farm_lock farm_net
+WakeConditionVariable                        farm_lock
+
+# ---- memory ----------------------------------------------------------------
+# Memory: the zones of vmsrt take theirs from VirtualAlloc, with guard pages around it.
+# LocalFree and CoTaskMemFree give back what Windows allocated for an answer.
+CoTaskMemFree                                setup wincfg
+GetSystemInfo                                vm_zone
+LocalFree                                    proofkeys sandbox setup winfarm winplat
+VirtualAlloc                                 vm_zone
+VirtualFree                                  vm_zone
+VirtualQuery                                 lokworker vm_zone
+
+# ---- files -----------------------------------------------------------------
+# Files, directories and pipes.
+CancelIoEx                                   httpsys
+CloseHandle                                  dsc editworker farm_lock farm_net httpclient httpsys lokworker sandbox service setup uncread winplat
+CopyFileW                                    setup winplat
+CreateDirectoryW                             winplat
+CreateFileW                                  editworker httpclient lokworker setup uncread winplat
+CreatePipe                                   editworker
+DeleteFileW                                  service winplat
+DeviceIoControl                              setup
+FindClose                                    lokworker setup winplat
+FindFirstFileExW                             winplat
+FindFirstFileW                               lokworker setup
+FindNextFileW                                lokworker setup winplat
+GetFileAttributesExW                         setup
+GetFileAttributesW                           lokworker winplat
+GetFileInformationByHandle                   winplat
+GetFileInformationByHandleEx                 uncread
+GetFileSizeEx                                httpsys uncread winplat
+GetFileType                                  uncread winplat
+GetStdHandle                                 dsc lokworker setup winplat
+GetVolumeInformationByHandleW                setup
+MoveFileExW                                  service winplat
+PeekNamedPipe                                editworker
+ReadFile                                     editworker httpclient lokworker setup uncread winplat
+RemoveDirectoryW                             winplat
+SetFileAttributesW                           winplat
+SHCreateDirectoryExW                         setup
+WriteConsoleW                                winplat
+WriteFile                                    dsc editworker httpclient lokworker setup uncread winplat
+
+# ---- places ----------------------------------------------------------------
+# Where things are: the program's own path, the Windows directory, the folders for
+# data and fonts, the computer's name.
+FOLDERID_Fonts                               setup
+FOLDERID_ProgramData                         setup wincfg
+GetComputerNameExW                           setup
+GetModuleFileNameW                           dsc setup wincfg winplat
+GetSystemWindowsDirectoryW                   editworker sandbox setup
+SHGetKnownFolderPath                         setup wincfg
+
+# ---- time ------------------------------------------------------------------
+# Clocks and the calendar.
+_time64                                      vm_zone
+FileTimeToSystemTime                         setup winplat
+GetLocalTime                                 winplat
+GetSystemTime                                winplat
+GetSystemTimeAsFileTime                      setup
+GetSystemTimePreciseAsFileTime               winplat
+GetTickCount64                               farm farm_lock farm_net lokworker winplat
+QueryPerformanceCounter                      editworker lokworker
+QueryPerformanceFrequency                    editworker lokworker
+SystemTimeToFileTime                         winplat
+
+# ---- text ------------------------------------------------------------------
+# Text: the program path in a firewall rule compared with the worker's, ignoring case
+# as Windows does for file names (setup.c). The conversion between UTF-8 and UTF-16
+# is the programs' own (text.c).
+CompareStringOrdinal                         setup
+
+# ---- libraries -------------------------------------------------------------
+# Libraries: the worker loads LibreOffice from LibreOffice's own directory, and what it
+# loads of Windows itself from the system directory and nowhere else; it finds
+# functions by name (GetProcAddress: the section "LibreOffice by name"). The service
+# opens the library of a language as data - no code of it runs - for its texts.
+AddDllDirectory                              lokworker
+FreeLibrary                                  winplat
+GetModuleHandleExW                           dsc
+GetModuleHandleW                             lokworker
+GetProcAddress                               lokworker
+LoadLibraryExW                               lokworker winplat
+LoadStringW                                  winplat
+SetDefaultDllDirectories                     lokworker
+
+# ---- faults ----------------------------------------------------------------
+# The report of a fault or of a worker that hangs: the stack of a thread, walked by the
+# program (dsc.c, lokworker.c).
+CreateToolhelp32Snapshot                     lokworker
+GetProcessIdOfThread                         lokworker
+GetThreadContext                             lokworker
+OpenThread                                   lokworker
+ReadProcessMemory                            lokworker
+RtlCaptureStackBackTrace                     dsc
+RtlLookupFunctionEntry                       dsc lokworker
+RtlVirtualUnwind                             dsc lokworker
+SetUnhandledExceptionFilter                  dsc
+SuspendThread                                lokworker
+Thread32First                                lokworker
+Thread32Next                                 lokworker
+
+# ---- event log -------------------------------------------------------------
+# The Windows Event Log.
+RegisterEventSourceW                         winplat
+ReportEventW                                 winplat
+
+# ---- errors ----------------------------------------------------------------
+# The error of the last call.
+_errno                                       farm_lock vm_zone
+GetLastError                                 editworker httpclient httpsys lokworker sandbox setup uncread winplat
+SetLastError                                 httpclient setup
+
+# ---- fonts -----------------------------------------------------------------
+# Fonts: setup installs the ones an administrator supplies and tells the session.
+AddFontResourceW                             setup
+SendMessageTimeoutW                          setup
+
+# ---- COM -------------------------------------------------------------------
+# COM, for the one thing that has no other interface: the firewall rules setup makes.
+CoCreateInstance                             setup
+CoInitializeEx                               setup
+CoUninitialize                               setup
+SysAllocString                               setup
+SysFreeString                                setup
+
+# ---- LibreOffice by name ---------------------------------------------------
+# Looked up by name at run time (lokworker.c, sym): LibreOfficeKit's entry, and
+# functions of user32 and GDI - libraries the worker does not link to; LibreOffice
+# brings them into the process (GDI comes earlier, from the system directory, when
+# there are fonts to hand over: fonts_take). They serve the window of
+# LibreOffice's main loop, to have calls made on its thread (loop_attach); the
+# windows of a LibreOffice that waits for an answer (watch_windows); the fonts
+# Windows has, and the ones the service supplies for this process alone.
+AddFontResourceExW                           lokworker(by-name)
+CallWindowProcW                              lokworker(by-name)
+CreateCompatibleDC                           lokworker(by-name)
+DeleteDC                                     lokworker(by-name)
+EnumChildWindows                             lokworker(by-name)
+EnumFontFamiliesExW                          lokworker(by-name)
+EnumWindows                                  lokworker(by-name)
+FindWindowExW                                lokworker(by-name)
+GetClassNameW                                lokworker(by-name)
+GetWindowLongPtrW                            lokworker(by-name)
+GetWindowThreadProcessId                     lokworker(by-name)
+InternalGetWindowText                        lokworker(by-name)
+IsWindowVisible                              lokworker(by-name)
+libreofficekit_hook_2                        lokworker(by-name)
+MsgWaitForMultipleObjects                    lokworker(by-name)
+PeekMessageW                                 lokworker(by-name)
+PostMessageW                                 lokworker(by-name)
+SetWindowLongPtrW                            lokworker(by-name)
+
+# ---- C runtime -------------------------------------------------------------
+# The C runtime, in vmsrt only (the product's own objects call none of it but _exit:
+# check_calls.py): the text of a diagnostic message - fatal's is the report of a
+# program error -, and the environment variables that switch the checks of the zones.
+__acrt_iob_func                              farm farm_lock fatal vm_zone
+fflush                                       farm
+fprintf                                      farm farm_lock fatal vm_zone
+getenv                                       vm_zone
+snprintf                                     farm vm_zone
+vsnprintf                                    vm_zone

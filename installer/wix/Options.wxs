@@ -115,7 +115,7 @@
       <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg">Installed AND PATCH</Publish>
       <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg">1</Publish>
       <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog" Value="OptAddressesDlg">LicenseAccepted = "1"</Publish>
-      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="OptClusterDlg" Order="1">NOT Installed</Publish>
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="OptStartDlg" Order="1">NOT Installed</Publish>
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2">Installed AND NOT PATCH</Publish>
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2">Installed AND PATCH</Publish>
       <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg">1</Publish>
@@ -377,7 +377,7 @@
           <Publish Property="MITIGATIONS" Value="0" Order="4">NOT CB_MITIGATIONS</Publish>
           <Publish Property="SIDS" Value="1" Order="5">CB_SIDS</Publish>
           <Publish Property="SIDS" Value="0" Order="6">NOT CB_SIDS</Publish>
-          <Publish Event="NewDialog" Value="OptClusterDlg" Order="7">1</Publish>
+          <Publish Event="NewDialog" Value="OptStartDlg" Order="7">1</Publish>
         </Control>
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
           <Publish Event="NewDialog" Value="OptLogsDlg">1</Publish>
@@ -387,16 +387,13 @@
         </Control>
       </Dialog>
 
-      <Dialog Id="OptClusterDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
-        <Control Id="CLUSTERDIRLabel" Type="Text" X="20" Y="52" Width="330" Height="10" NoPrefix="yes" Text="Cluster lock folder (optional):" />
-        <Control Id="CLUSTERDIR" Type="Edit" X="20" Y="63" Width="330" Height="15" Property="CLUSTERDIR" Text="{1024}" />
-        <Control Id="CLUSTERDIRHelp" Type="Text" X="20" Y="80" Width="330" Height="17" NoPrefix="yes" Text="A shared folder (a Cluster Shared Volume) for the edit lock of a server farm. Leave it empty on a single server." />
-        <Control Id="STARTURLSLabel" Type="Text" X="20" Y="101" Width="330" Height="10" NoPrefix="yes" Text="Start-page reservations (recorded by the installation):" />
-        <Control Id="STARTURLS" Type="Edit" X="20" Y="112" Width="330" Height="15" Property="STARTURLS" Text="{1024}" />
-        <Control Id="STARTURLSHelp" Type="Text" X="20" Y="129" Width="330" Height="17" NoPrefix="yes" Text="The start-page addresses the installation reserved with HTTP.sys, recorded so that it can release them again. Leave it empty." />
-        <Control Id="ListNote" Type="Text" X="20" Y="150" Width="330" Height="33" NoPrefix="yes" Text="Lists: entries are separated by semicolons (;). Not by blanks: a blank can be part of an entry (the font name Times New Roman). Not by colons: a colon is part of an address (https://, a port as in :8443, an IPv6 address)." />
+      <Dialog Id="OptStartDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="STARTURLSLabel" Type="Text" X="20" Y="52" Width="330" Height="10" NoPrefix="yes" Text="Start-page reservations (recorded by the installation):" />
+        <Control Id="STARTURLS" Type="Edit" X="20" Y="63" Width="330" Height="15" Property="STARTURLS" Text="{1024}" />
+        <Control Id="STARTURLSHelp" Type="Text" X="20" Y="80" Width="330" Height="17" NoPrefix="yes" Text="The start-page addresses the installation reserved with HTTP.sys, recorded so that it can release them again. Leave it empty." />
+        <Control Id="ListNote" Type="Text" X="20" Y="101" Width="330" Height="33" NoPrefix="yes" Text="Lists: entries are separated by semicolons (;). Not by blanks: a blank can be part of an entry (the font name Times New Roman). Not by colons: a colon is part of an address (https://, a port as in :8443, an IPv6 address)." />
         <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Empty: keep what is set; on a first installation, the default." />
-        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Cluster and start page" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Start page" />
         <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />

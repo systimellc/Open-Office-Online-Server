@@ -44,7 +44,6 @@ static const unsigned char *twf_bytes(wfrd *r, size_t n)
 }
 #include "tile.h"
 #include "font.h"
-#include "cluster.h"
 #include "app.h"
 #include "uitext.h"
 #include "plat.h"
@@ -246,15 +245,13 @@ static void t_ds64(void)
           "dsc64_eq: the same bytes in two places are equal, a longer string is not, two empty ones are");
     {
         /* STR$ANALYZE_SDESC_64 is the one vmsrt routine that reads the
-         * 64-bit form, and it verifies what it is given */
+         * 64-bit form, and it verifies what it is given: one without the
+         * marks ends the process (t_dsc_valid, "program errors") */
         uint64_t n64 = 0;
         void *p64 = NULL;
-        struct dsc64$descriptor bad;
-        dsc64_part(&bad, &k_lit, 0, 6);
-        bad.dsc64$l_mbmo = 0;
         CHECK($VMS_STATUS_SUCCESS(str$analyze_sdesc_64(&k_lit, &n64, &p64, NULL)) && n64 == 20 &&
-              p64 == (void *) k_lit.dsc64$pq_pointer && str$analyze_sdesc_64(&bad, &n64, &p64, NULL) == STR$_ILLSTRCLA,
-              "STR$ANALYZE_SDESC_64: a 64-bit descriptor's length and address; one without the marks is refused");
+                  p64 == (void *) k_lit.dsc64$pq_pointer,
+              "STR$ANALYZE_SDESC_64: a 64-bit descriptor's length and address");
     }
     {
         /* The form of a descriptor is said by its type, not read out of it.
@@ -386,6 +383,11 @@ static void t_text(void)
     CHECK(!$VMS_STATUS_SUCCESS(url_dec(&o, &v, 0)), "truncated escape refused");
     v = tv("a%00b");
     CHECK(!$VMS_STATUS_SUCCESS(url_dec(&o, &v, 0)), "encoded NUL refused");
+    v = tv("");
+    tset(&o, "x");
+    CHECK(url_dec(&o, &v, 0) == SS$_NORMAL && tis(&o, ""), "decoding nothing gives nothing, and SS$_NORMAL");
+    v = tv("%41");
+    CHECK(url_dec(&o, &v, 0) == SS$_NORMAL && tis(&o, "A"), "one escape is one character");
     v = tv("x=1&WOPISrc=http%3A%2F%2Fh%2Fw&&y=2");
     CHECK(param_get(&v, &n_wopisrc, 0, &o) == 1 && tis(&o, "http://h/w"), "param lookup, case-insensitive name");
     v = tv("WOPISrc=a&wopisrc=b");
@@ -457,6 +459,22 @@ static int up(const char *z, url_t *u)
     if (!r) url_free(u);
     str$free1_dx(&why);
     return r;
+}
+
+/* the size of the pool of warm workers (app.c, app_warm_size): at least the
+ * minimum, the share of the open documents rounded up, never more than the
+ * pool holds, none when both are 0 */
+static void t_warm_size(void)
+{
+    printf("== warm workers: how many\n");
+    CHECK(app_warm_size(0, 3, 10) == 3 && app_warm_size(30, 3, 10) == 3 && app_warm_size(31, 3, 10) == 4 &&
+              app_warm_size(100, 3, 10) == 10 && app_warm_size(256, 3, 10) == 26,
+          "the defaults: three, and one for every ten documents beyond thirty (rounded up)");
+    CHECK(app_warm_size(1, 0, 10) == 1 && app_warm_size(3, 1, 50) == 2 && app_warm_size(0, 0, 10) == 0,
+          "a share alone: one document is reason for one; half of three is two");
+    CHECK(app_warm_size(1000, 3, 10) == APP_WARM_MAX && app_warm_size(10, 200, 0) == APP_WARM_MAX,
+          "never more than the pool holds (APP_WARM_MAX)");
+    CHECK(app_warm_size(50, 0, 0) == 0, "WarmWorkers 0 and WarmWorkersPercent 0: none");
 }
 
 static void t_url(void)
@@ -754,8 +772,9 @@ static void t_policy(void)
     CHECK(wf_key_ok(WF_KIND_SHEET, 0, 0, WF_KEY_F2) && !wf_key_ok(WF_KIND_TEXT, 0, 0, WF_KEY_F2) &&
           !wf_key_ok(WF_KIND_SHEET, 0, 0, 768) && !wf_key_ok(WF_KIND_SHEET, 0, 0, 793) && !wf_key_ok(WF_KIND_TEXT, 0, 0, 779) &&
           !wf_key_ok(WF_KIND_SHEET, 0, 0, WF_KEY_F2 | WF_KEY_SHIFT) && wf_key_ok(WF_KIND_TEXT, 0, 0, 767) &&
-          wf_key_ok(WF_KIND_TEXT, 0, 0, 794) && !wf_key_ok(WF_KIND_SLIDES, 0, 0, WF_KEY_F2),
-          "of the function keys only F2 in a spreadsheet passes - it edits the cell");
+          wf_key_ok(WF_KIND_TEXT, 0, 0, 794) && wf_key_ok(WF_KIND_SLIDES, 0, 0, WF_KEY_F2) &&
+          !wf_key_ok(WF_KIND_SLIDES, 0, 0, 768) && !wf_key_ok(WF_KIND_SLIDES, 0, 0, WF_KEY_F2 | WF_KEY_SHIFT),
+          "of the function keys only F2 passes, in a spreadsheet and a presentation - it edits the cell, the shape's text");
     CHECK(wf_client_ok(512, 7680, 0, 0, 20000, 9000) && wf_client_ok(256, 480, 100, 200, 1, 1) &&
           !wf_client_ok(256, 480, 100, 200, 0, 1) && !wf_client_ok(256, 480, 100, 200, 1, 0) &&
           !wf_client_ok(512, 479, 0, 0, 1, 1) && !wf_client_ok(512, 768001, 0, 0, 1, 1) && !wf_client_ok(0, 15, 0, 0, 1, 1) &&
@@ -820,11 +839,16 @@ static void t_policy(void)
         CHECK(x && o && str$compare_eql(x, &f_xlsx) == 0 && str$compare_eql(o, &f_ods) == 0 && wf_editable(&xlsx) &&
               wf_editable(&ods) && !wf_editable(&xlsm) && !wf_save_filter(&xlsm),
               "xlsx and ods are saved with Calc's filters and are offered for editing (of one sheet); xlsm is not");
-        CHECK(wf_save_filter(&odp) && !wf_editable(&odp),
-              "presentations could be saved, and are not offered: the editor shows one slide");
+        static const $DESCRIPTOR(pptx, "pptx"); static const $DESCRIPTOR(pptm, "pptm"); static const $DESCRIPTOR(ppt, "ppt");
+        static const $DESCRIPTOR(f_pptx, "Impress MS PowerPoint 2007 XML"); static const $DESCRIPTOR(f_odp, "impress8");
+        const struct dsc$descriptor *px = wf_save_filter(&pptx), *op = wf_save_filter(&odp);
+        CHECK(px && op && str$compare_eql(px, &f_pptx) == 0 && str$compare_eql(op, &f_odp) == 0 && wf_editable(&pptx) &&
+              wf_editable(&odp) && !wf_editable(&pptm) && !wf_save_filter(&pptm) && !wf_editable(&ppt),
+              "pptx and odp are saved with Impress's filters and are offered for editing (from 0.53.0); pptm and ppt are not");
         CHECK(wf_ext_kind(&docx) == WF_KIND_TEXT && wf_ext_kind(&docm) == WF_KIND_TEXT && wf_ext_kind(&odt) == WF_KIND_TEXT &&
-              wf_ext_kind(&xlsx) == WF_KIND_SHEET && wf_ext_kind(&ods) == WF_KIND_SHEET && wf_ext_kind(&odp) == -1 &&
-              wf_ext_kind(&rtf) == -1 && wf_ext_kind(&none) == -1,
+              wf_ext_kind(&xlsx) == WF_KIND_SHEET && wf_ext_kind(&ods) == WF_KIND_SHEET && wf_ext_kind(&odp) == WF_KIND_SLIDES &&
+              wf_ext_kind(&pptx) == WF_KIND_SLIDES && wf_ext_kind(&ppt) == -1 && wf_ext_kind(&rtf) == -1 &&
+              wf_ext_kind(&none) == -1,
               "a format is edited as the kind of document LibreOffice has to find in it");
         CHECK(!wf_save_filter(&rtf) && !wf_save_filter(&doc) && !wf_save_filter(&pdf) &&
               !wf_editable(&rtf) && !wf_editable(&doc) && !wf_editable(&pdf) &&
@@ -1083,6 +1107,14 @@ static void t_editor(void)
           !wf_key_edits(WF_KIND_SHEET, 0, WF_KEY_F2) && !wf_key_edits(WF_KIND_SHEET, 0, 1027) &&
           wf_key_edits(WF_KIND_TEXT, 0, 1280 | WF_KEY_SHIFT),
           "in a spreadsheet Return, Tab and F2 move or edit and change nothing; typing and deleting do");
+    CHECK(wf_key_edits(WF_KIND_SLIDES, 'a', 0) && wf_key_edits(WF_KIND_SLIDES, 0, 1024) && wf_key_edits(WF_KIND_SLIDES, 0, 1027) &&
+          wf_key_edits(WF_KIND_SLIDES, 0, 1025 | WF_KEY_SHIFT) && wf_key_edits(WF_KIND_SLIDES, 0, 1286) &&
+          wf_key_edits(WF_KIND_SLIDES, 0, 1283) && wf_key_edits(WF_KIND_SLIDES, 0, 1280) &&
+          !wf_key_edits(WF_KIND_SLIDES, 0, 1030) && !wf_key_edits(WF_KIND_SLIDES, 0, 1031) &&
+          !wf_key_edits(WF_KIND_SLIDES, 0, 1028) && !wf_key_edits(WF_KIND_SLIDES, 0, 1029 | WF_KEY_CTRL) &&
+          !wf_key_edits(WF_KIND_SLIDES, 0, 1281) && !wf_key_edits(WF_KIND_SLIDES, 0, 1282) &&
+          !wf_key_edits(WF_KIND_SLIDES, 0, 1282 | WF_KEY_SHIFT) && !wf_key_edits(WF_KIND_SLIDES, 0, WF_KEY_F2),
+          "in a presentation the arrows move a selected shape and count; going to another slide or shape, F2 and Escape do not");
     v = tv(".uno:SelectAll");
     ok = !wf_uno_edits(&v) && wf_uno_allowed(WF_KIND_TEXT, &v) && wf_uno_allowed(WF_KIND_SHEET, &v);
     v = tv(".uno:SelectColumn");
@@ -1112,11 +1144,33 @@ static void t_editor(void)
             ".uno:BackgroundColor", ".uno:NumberFormatThousands", ".uno:MergeCells", ".uno:InsertObjectChart",
             ".uno:DataFilterAutoFilter", ".uno:ModifiedStatus" };
         ok = 1;
+        static const char *const slides[] = { ".uno:Bold", ".uno:Italic", ".uno:Underline", ".uno:Undo", ".uno:Redo",
+            ".uno:Strikeout", ".uno:SelectAll", ".uno:SuperScript", ".uno:SubScript", ".uno:LeftPara", ".uno:CenterPara",
+            ".uno:RightPara", ".uno:JustifyPara", ".uno:DefaultBullet", ".uno:DefaultNumbering", ".uno:SetDefault",
+            ".uno:Grow", ".uno:Shrink", ".uno:InsertPage", ".uno:DuplicatePage", ".uno:DeletePage" };
+        static const char *const not_slides[] = { ".uno:ResetAttributes", ".uno:IncrementIndent", ".uno:InsertPagebreak",
+            ".uno:AlignLeft", ".uno:InsertRowsBefore", ".uno:SelectColumn", ".uno:InsertSlide", ".uno:DeleteSlide",
+            ".uno:Presentation", ".uno:InsertPage ", ".uno:insertpage", ".uno:SetDefault=x", ".uno:SlideSorter",
+            ".uno:ModifiedStatus" };
         for (i = 0; i < (int) (sizeof both / sizeof both[0]); i++) {
             v = tv(both[i]);
-            ok = ok && wf_uno_allowed(WF_KIND_TEXT, &v) && wf_uno_allowed(WF_KIND_SHEET, &v) && !wf_uno_allowed(WF_KIND_SLIDES, &v);
+            ok = ok && wf_uno_allowed(WF_KIND_TEXT, &v) && wf_uno_allowed(WF_KIND_SHEET, &v) &&
+                 !wf_uno_allowed(WF_KIND_DRAWING, &v) && !wf_uno_allowed(WF_KIND_OTHER, &v);
         }
-        CHECK(ok, "the commands of both ribbons are allowed in texts and in spreadsheets, and in nothing else");
+        CHECK(ok, "the commands of both ribbons are allowed in texts and in spreadsheets, and not in drawings or others");
+        for (i = 0; i < (int) (sizeof slides / sizeof slides[0]); i++) {
+            v = tv(slides[i]);
+            ok = ok && wf_uno_allowed(WF_KIND_SLIDES, &v);
+        }
+        for (i = 0; i < (int) (sizeof not_slides / sizeof not_slides[0]); i++) {
+            v = tv(not_slides[i]);
+            ok = ok && !wf_uno_allowed(WF_KIND_SLIDES, &v);
+        }
+        v = tv(".uno:InsertPage");
+        ok = ok && wf_uno_edits(&v) && !wf_uno_allowed(WF_KIND_TEXT, &v) && !wf_uno_allowed(WF_KIND_SHEET, &v);
+        v = tv(".uno:Grow");
+        CHECK(ok && !wf_uno_allowed(WF_KIND_TEXT, &v),
+              "a presentation's ribbon has its own list: the text's formatting, Impress's own and the slides' commands - and no other");
         for (i = 0; i < (int) (sizeof text / sizeof text[0]); i++) {
             v = tv(text[i]);
             ok = ok && wf_uno_allowed(WF_KIND_TEXT, &v) && !wf_uno_allowed(WF_KIND_SHEET, &v);
@@ -1210,7 +1264,8 @@ static void t_editor(void)
     v = tv("12");
     ok = ok && wf_arg_ok(WF_KIND_SHEET, WF_ARG_SIZE, &v) && wf_arg_ok(WF_KIND_SHEET, WF_ARG_COLOR, &v) &&
          !wf_arg_ok(WF_KIND_SHEET, WF_ARG_HIGHLIGHT, &v) && !wf_arg_ok(WF_KIND_TEXT, WF_ARG_FILL, &v) &&
-         !wf_arg_ok(WF_KIND_SLIDES, WF_ARG_SIZE, &v);
+         wf_arg_ok(WF_KIND_SLIDES, WF_ARG_SIZE, &v) && wf_arg_ok(WF_KIND_SLIDES, WF_ARG_HIGHLIGHT, &v) &&
+         !wf_arg_ok(WF_KIND_SLIDES, WF_ARG_FILL, &v) && !wf_arg_ok(WF_KIND_DRAWING, WF_ARG_SIZE, &v);
     v = tv("Heading");
     ok = ok && !wf_arg_ok(WF_KIND_SHEET, WF_ARG_STYLE, &v) && !wf_arg_ok(WF_KIND_TEXT, WF_ARG_CELL, &v) &&
          wf_arg_ok(WF_KIND_SHEET, WF_ARG_CELL, &v);
@@ -1290,6 +1345,17 @@ static void t_editor(void)
         CHECK(ok && !wf_arg_ok(WF_KIND_TEXT, WF_ARG_SHEET, &v) && !wf_arg_ok(WF_KIND_TEXT, WF_ARG_SHEET_DEL, &v),
               "a sheet is gone to, added after, deleted by LibreOffice's number for its place - from 1 - and renamed; "
               "only in a spreadsheet");
+        /* a presentation's slide (from 0.53.0): named as a sheet is, and
+         * gone to by the worker's setPart - there is no command for it */
+        v = tv("2:Slide 3");
+        ok = wf_arg_ok(WF_KIND_SLIDES, WF_ARG_SLIDE, &v) && !wf_arg_command(WF_KIND_SLIDES, WF_ARG_SLIDE, &v, &cmd, &args) &&
+             !wf_arg_ok(WF_KIND_SHEET, WF_ARG_SLIDE, &v) && !wf_arg_ok(WF_KIND_TEXT, WF_ARG_SLIDE, &v) &&
+             !wf_arg_ok(WF_KIND_SLIDES, WF_ARG_SHEET, &v) && !wf_arg_ok(WF_KIND_SLIDES, WF_ARG_STYLE, &v);
+        v = tv("256:Slide 257");
+        ok = ok && !wf_arg_ok(WF_KIND_SLIDES, WF_ARG_SLIDE, &v);
+        v = tv("Slide 3");
+        CHECK(ok && !wf_arg_ok(WF_KIND_SLIDES, WF_ARG_SLIDE, &v),
+              "a slide is gone to by its place and its name, only in a presentation, and by no command of LibreOffice's");
     }
     /* text pasted into cells: a table of the worker's own making */
     {
@@ -1589,26 +1655,6 @@ static void t_font(void)
         CHECK(got == FONT_PAIRS_MAX && n == FONT_PAIRS_MAX, "of forty pairs the first thirty-two are LibreOffice's");
         str$free1_dx(&many);
     }
-}
-
-static void t_cluster(void)
-{
-    config c;
-    struct dsc$descriptor a = tv("http://host/wopi/files/1"), b = tv("http://host/wopi/files/2");
-    $DESCRIPTOR_D(path);
-    printf("== cluster lock naming\n");
-    CHECK(cluster_hash(&a) != cluster_hash(&b), "different documents hash differently");
-    CHECK(cluster_hash(&a) == cluster_hash(&a), "the hash is stable");
-    config_init(&c);
-    CHECK(cluster_lock_path(&c, &a, &path) == 0, "no ClusterLockDir: single node, no lock path");
-    tset(&c.cluster_dir, "/mnt/csv/wopi");
-    CHECK(cluster_lock_path(&c, &a, &path) && path.dsc$w_length > 20, "with ClusterLockDir: a lock path is built");
-    { struct dsc$descriptor ext = tv(".lock");
-      int at = path.dsc$w_length >= 5 ? (int) (path.dsc$w_length - 5) : 0;
-      struct dsc$descriptor tail; dsc_part(&tail, &path, (size_t) at, 5);
-      CHECK(str$compare_eql(&tail, &ext) == 0, "the lock path ends in .lock"); }
-    config_free(&c);
-    str$free1_dx(&path);
 }
 
 /* version.h carries the version twice, as a string and as four numbers
@@ -2152,6 +2198,39 @@ static void bad_null(void)
     (void) utf8_valid_dx(NULL);
 }
 
+/* VMSRT's program errors (vrt$routines.h): a class D string whose length
+ * is not its block's, given to STR$COPY_DX and STR$FREE1_DX, and memory
+ * without the 64-bit marks given to STR$ANALYZE_SDESC_64. With
+ * dsc_fault_init they go into this program's own report (vrt_fatal). */
+static void vrt_forged(int free_it)
+{
+    $DESCRIPTOR_D(dyn);
+    $DESCRIPTOR_D(dst);
+    struct dsc$descriptor forged;
+    dsc_fault_init();
+    if (tset(&dyn, "abcdef")) {
+        forged = dyn;
+        forged.dsc$w_length = 3;
+        if (free_it) str$free1_dx(&forged);
+        else str$copy_dx(&dst, &forged);
+    }
+}
+
+static void vrt_forged_copy(void) { vrt_forged(0); }
+static void vrt_forged_free(void) { vrt_forged(1); }
+
+static void vrt_no_marks(void)
+{
+    static const char k[] = "abcdef";
+    struct dsc64$descriptor d;
+    uint64_t n = 0;
+    void *p = NULL;
+    dsc_fault_init();
+    dsc64_view(&d, k, 6);
+    d.dsc64$l_mbmo = 0;
+    (void) str$analyze_sdesc_64(&d, &n, &p, NULL);
+}
+
 static void bad_64(void)
 {
     struct dsc64$descriptor d;
@@ -2159,6 +2238,67 @@ static void bad_64(void)
     dsc64_view(&d, k, 3);
     d.dsc64$l_mbmo = 0;
     (void) utf8_valid_dx64(&d);
+}
+
+/* control blocks (dsc.h): a block nobody made, a block of another type, no
+ * block at all - each handed to a routine that checks its head */
+static void blk_never_made(void)
+{
+    url_t u;
+    mem_fill(&u, 0xFE, sizeof u);      /* the test builds' pattern for a local nobody set */
+    url_free(&u);
+}
+
+static void blk_other_type(void)
+{
+    url_t u;
+    url_init(&u);
+    buf_free((buf *) (void *) &u);     /* a url_t where a buf belongs */
+}
+
+static void blk_none(void)
+{
+    url_free((url_t *) 0);
+}
+
+static void t_blk(void)
+{
+    char report[8192];
+    url_t u;
+    buf b;
+    blk_head h;
+    int sig;
+    printf("== control blocks (dsc.h): the head of a block, checked\n");
+    url_init(&u);
+    buf_init(&b, 0, 0);
+    CHECK(blk_ok(&u.blk, url_t_BID, sizeof u) && blk_ok(&b.blk, buf_BID, sizeof b),
+          "a block that was made has its id and its length");
+    CHECK(!blk_ok(&u.blk, buf_BID, sizeof u) && !blk_ok(&u.blk, url_t_BID, sizeof u + 1) && !blk_ok(NULL, url_t_BID, 8),
+          "another id, another length, or no block: refused");
+    blk_init(&h, url_t_BID, sizeof u);
+    h.mbz = 1;
+    CHECK(!blk_ok(&h, url_t_BID, sizeof u), "the half that must be zero is not: refused");
+    mem_fill(&h, 0, sizeof h);
+    CHECK(!blk_ok(&h, url_t_BID, 0) && !blk_ok(&h, buf_BID, 0) && BLK$K_URL != 0,
+          "a head of zeros is no block of any type (no id is 0)");
+    url_free(&u);
+    buf_free(&b);
+    dsc_set_fatal_output(NULL);
+    sig = fault_child(blk_never_made, report, sizeof report);
+    CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "%DSC-F-BADBLK, invalid control block at ") != NULL &&
+              strstr(report, "url.c:") != NULL && strstr(report, ": u\n") != NULL,
+          "a url_t nobody made, freed: the process stops, and the report names the place and the parameter");
+    CHECK(strstr(report, "-DSC-I-FIELDS, block id 65278, mbz 65278, block length 4278124286 - expected block id ") !=
+              NULL && strstr(report, "-DSC-I-FRAME, #") != NULL,
+          "... with what the head holds, what it should hold, and the stack");
+    if (getenv("UNIT_SHOW_REPORT")) printf("%s", report);
+    sig = fault_child(blk_other_type, report, sizeof report);
+    CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "buf.c:") != NULL &&
+              strstr(report, "block id 1,") != NULL,
+          "a block of another type: stopped, and the report shows the other type's id");
+    sig = fault_child(blk_none, report, sizeof report);
+    CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "the block pointer is NULL") != NULL,
+          "no block where one is required: stopped and reported as such");
 }
 
 /* A segmentation fault: reported with its stack, then the process ends by
@@ -2201,6 +2341,19 @@ static void guard_read(void) { g_probe_write = 0; guard_probe(); }
 
 /* a fault output that never comes back - as one would that waits for a
  * lock the faulting thread holds */
+/* A report that hangs is not tested under ThreadSanitizer (make
+ * check-tsan): it holds back a signal that arrives while a signal handler
+ * of the program runs, until the handler returns - and the report that
+ * hangs never returns, so the alarm that ends it would wait for ever, and
+ * the test with it. The plain build (make check) tests it. */
+#if defined(__SANITIZE_THREAD__)
+#define UNIT_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define UNIT_TSAN 1
+#endif
+#endif
+#ifndef UNIT_TSAN
 static void stuck_output(const struct dsc$descriptor *line)
 {
     (void) line;
@@ -2213,6 +2366,7 @@ static void stuck_report(void)
     dsc_set_fatal_output(stuck_output);
     *(volatile int *) (uintptr_t) 16 = 1;
 }
+#endif
 
 static void t_segv_report(void)
 {
@@ -2249,8 +2403,13 @@ static void t_segv_report(void)
     snprintf(want, sizeof want, "read from %.18s, instruction at ", at ? at + 9 : "?");
     CHECK(sig == SIGSEGV && at && strstr(report, want) != NULL,
           "a read running into it: the same, reported as a read - the guard allows no access at all");
+    /* not under ThreadSanitizer (UNIT_TSAN, above) */
+#ifdef UNIT_TSAN
+    printf("  --   a report that hangs ends the process by SIGALRM: not under ThreadSanitizer (see unit.c)\n");
+#else
     sig = fault_child(stuck_report, report, sizeof report);
     CHECK(sig == SIGALRM, "a report that hangs (its output waits for ever) still ends the process, by SIGALRM");
+#endif
 }
 
 static void t_dsccheck(void)
@@ -2288,12 +2447,7 @@ static void t_dsccheck(void)
     forged.dsc$w_length = 6;
     forged.dsc$a_pointer = dyn.dsc$a_pointer + 1;
     CHECK(!dsc_ok(&forged), "class D whose pointer is not a block of STR$: invalid");
-    forged = dyn;
-    forged.dsc$w_length = 3;
-    CHECK(str$free1_dx(&forged) == LIB$_BADBLOSIZ && dsc_ok(&dyn),
-          "STR$FREE1_DX refuses a class D string of the wrong length and leaves the block alone");
-    CHECK(str$copy_dx(&dst, &forged) == LIB$_BADBLOSIZ && dst.dsc$w_length == 0,
-          "STR$ refuses to read a class D source of the wrong length");
+    CHECK(dsc_ok(&dyn), "and asking dsc_ok left the string alone");
     str$free1_dx(&dyn);
     str$free1_dx(&dst);
 
@@ -2328,6 +2482,28 @@ static void t_dsccheck(void)
     sig = fault_child(bad_64, report, sizeof report);
     CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "expected a 64-bit descriptor") != NULL,
           "a damaged 64-bit descriptor: stopped and reported with its marks");
+
+    /* what VMSRT finds itself - a descriptor STR$ is given that is no string
+     * it reads - is a program error there too, and comes into this
+     * program's report (vrt_fatal): VMSRT's first line, the fields, the
+     * stack, and the process stops as on any fault */
+    sig = fault_child(vrt_forged_copy, report, sizeof report);
+    CHECK((sig == SIGILL || sig == SIGTRAP) &&
+              strstr(report, "%LIB-F-BADBLOSIZ, bad block size - STR$COPY_DX: a dynamic string whose length is not "
+                             "the size of its block\n") != NULL &&
+              strstr(report, "-DSC-I-FIELDS, expected a 32-bit descriptor: length 3, dtype 14, class 2") != NULL &&
+              strstr(report, "-DSC-I-FRAME, #") != NULL && strstr(report, "-VRT-I-") == NULL,
+          "STR$COPY_DX of a class D string of the wrong length: stopped, in this program's report");
+    if (getenv("UNIT_SHOW_REPORT")) printf("%s", report);
+    sig = fault_child(vrt_forged_free, report, sizeof report);
+    CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "%LIB-F-BADBLOSIZ, bad block size - STR$FREE1_DX") != NULL,
+          "STR$FREE1_DX of it: stopped, not freed");
+    sig = fault_child(vrt_no_marks, report, sizeof report);
+    CHECK((sig == SIGILL || sig == SIGTRAP) &&
+              strstr(report, "%LIB-F-INVSTRDES, invalid string descriptor - STR$ANALYZE_SDESC_64: no 64-bit "
+                             "descriptor") != NULL &&
+              strstr(report, "-DSC-I-FIELDS, expected a 64-bit descriptor: mbo 1, mbmo 0x0000000000000000") != NULL,
+          "STR$ANALYZE_SDESC_64 of memory without the marks: stopped, with the descriptor in its 64-bit form");
 }
 
 /* json_elements: what EnumerateChildren is read with */
@@ -2388,6 +2564,181 @@ static void t_onenote_host(void)
     CHECK(policy_wopisrc_kind(&p) == 0, "\"folders\" not after a wopi segment is nothing");
 }
 
+/* ---- UTF-8 <-> UTF-16 by the program itself (text.c) ---------------------- */
+
+/* The reference: the two encodings of a character written the plainest way,
+ * straight from their definitions - what the product's converters are
+ * compared with, for every character there is. */
+static size_t ref_utf8(unsigned cp, unsigned char *o)
+{
+    if (cp < 0x80) { o[0] = (unsigned char) cp; return 1; }
+    if (cp < 0x800) {
+        o[0] = (unsigned char) (0xC0 | (cp >> 6));
+        o[1] = (unsigned char) (0x80 | (cp & 0x3F));
+        return 2;
+    }
+    if (cp < 0x10000) {
+        o[0] = (unsigned char) (0xE0 | (cp >> 12));
+        o[1] = (unsigned char) (0x80 | ((cp >> 6) & 0x3F));
+        o[2] = (unsigned char) (0x80 | (cp & 0x3F));
+        return 3;
+    }
+    o[0] = (unsigned char) (0xF0 | (cp >> 18));
+    o[1] = (unsigned char) (0x80 | ((cp >> 12) & 0x3F));
+    o[2] = (unsigned char) (0x80 | ((cp >> 6) & 0x3F));
+    o[3] = (unsigned char) (0x80 | (cp & 0x3F));
+    return 4;
+}
+
+static size_t ref_utf16(unsigned cp, unsigned char *o)
+{
+    unsigned hi, lo;
+    if (cp < 0x10000) { o[0] = (unsigned char) (cp & 0xFF); o[1] = (unsigned char) (cp >> 8); return 2; }
+    cp -= 0x10000;
+    hi = 0xD800 | (cp >> 10);
+    lo = 0xDC00 | (cp & 0x3FF);
+    o[0] = (unsigned char) (hi & 0xFF); o[1] = (unsigned char) (hi >> 8);
+    o[2] = (unsigned char) (lo & 0xFF); o[3] = (unsigned char) (lo >> 8);
+    return 4;
+}
+
+static void t_utf16(void)
+{
+    /* 4096 characters at a time: at most 16384 bytes in either encoding.
+     * The UTF-16 stands one byte into its array, at an odd address: the
+     * converters read it a byte at a time, and the sanitizer would report a
+     * 16-bit load there. */
+    static unsigned char u8[4 * 4096], u16raw[4 * 4096 + 2];
+    unsigned char *u16 = u16raw + 1;
+    static const $DESCRIPTOR(k_keep, "keep");
+    $DESCRIPTOR_D(w);
+    $DESCRIPTOR_D(back);
+    struct dsc$descriptor s;
+    struct dsc64$descriptor v;
+    unsigned base, cp, bad8 = 0, bad16 = 0;
+    size_t n8, n16, i;
+    unsigned int st;
+
+    printf("== UTF-8 <-> UTF-16 by the program itself\n");
+    for (base = 0; base < 0x110000; base += 4096) {
+        n8 = n16 = 0;
+        for (cp = base; cp < base + 4096; cp++) {
+            if (cp >= 0xD800 && cp <= 0xDFFF) continue;         /* no characters: the halves of a pair */
+            n8 += ref_utf8(cp, u8 + n8);
+            n16 += ref_utf16(cp, u16 + n16);
+        }
+        dsc_view(&s, u8, n8);
+        st = utf8_to_utf16_dx(&w, &s);
+        if (!$VMS_STATUS_SUCCESS(st) || w.dsc$w_length != n16 + 2 || memcmp(w.dsc$a_pointer, u16, n16) != 0 ||
+            w.dsc$a_pointer[n16] != 0 || w.dsc$a_pointer[n16 + 1] != 0)
+            bad8++;
+        dsc64_view(&v, u16, n16);
+        st = utf16_to_utf8_dx(&back, &v, 0);
+        if (!$VMS_STATUS_SUCCESS(st) || back.dsc$w_length != n8 || memcmp(back.dsc$a_pointer, u8, n8) != 0) bad16++;
+    }
+    CHECK(bad8 == 0, "utf8_to_utf16_dx: each of the 1 112 064 characters becomes the code units of the reference, "
+                     "with a unit of 0 at the end");
+    CHECK(bad16 == 0, "utf16_to_utf8_dx: ... and each comes back as the bytes it was (the UTF-16 at an odd address)");
+
+    {
+        /* what is not UTF-8 is refused, and the destination keeps what it had */
+        static const char *const no[] = {
+            "\xC0\x80", "\xC1\xBF", "\xE0\x80\x80", "\xE0\x9F\xBF", "\xF0\x80\x80\x80", "\xF0\x8F\xBF\xBF",
+            /* (the six above: overlong forms) */
+            "\xED\xA0\x80", "\xED\xBF\xBF",                                      /* a surrogate, encoded */
+            "\xF4\x90\x80\x80", "\xF5\x80\x80\x80", "\xFE", "\xFF",              /* beyond U+10FFFF */
+            "\x80", "\xBF", "a\x80z",                                            /* a continuation byte alone */
+            "\xC3", "\xE2\x82", "\xF0\x9F\x98", "ab\xC3",                        /* cut off by the end */
+            "\xC3\x28", "\xE2\x28\xA1", "\xF0\x9F\x28\x80",                      /* cut off by another character */
+        };
+        unsigned refused = 0, kept = 0;
+        for (i = 0; i < sizeof no / sizeof no[0]; i++) {
+            str$copy_dx(&w, &k_keep);
+            dsc_view(&s, no[i], strlen(no[i]));
+            refused += utf8_to_utf16_dx(&w, &s) == SS$_BADPARAM;
+            kept += str$compare_eql(&w, &k_keep) == 0;
+        }
+        CHECK(refused == sizeof no / sizeof no[0] && kept == refused,
+              "utf8_to_utf16_dx: overlong forms, surrogates, values beyond U+10FFFF and sequences cut off are refused "
+              "(SS$_BADPARAM), the destination unchanged");
+    }
+    {
+        /* surrogates without their other half: refused, or U+FFFD where the
+         * caller asks for it */
+        static const unsigned char lone_hi[] = { 0x00, 0xD8 }, lone_lo[] = { 0x00, 0xDC },
+            hi_then_a[] = { 0x00, 0xD8, 0x41, 0x00 }, lo_then_hi[] = { 0x00, 0xDC, 0x00, 0xD8 },
+            a_then_hi[] = { 0x41, 0x00, 0x3D, 0xD8 }, pair[] = { 0x3D, 0xD8, 0x00, 0xDE }, odd[] = { 0x41, 0x00, 0x42 },
+            /* a high half and behind it a unit that is no low half: another
+             * high half, and a character from above the surrogates (U+E000,
+             * U+FFFF) - "anything from DC00 up" is not a low half */
+            hi_then_hi[] = { 0x00, 0xD8, 0x00, 0xD8 }, hi_then_e000[] = { 0x3D, 0xD8, 0x00, 0xE0 },
+            hi_then_ffff[] = { 0xFF, 0xDB, 0xFF, 0xFF };
+        static const struct { const unsigned char *p; size_t n; const char *lenient; } c[] = {
+            { lone_hi, sizeof lone_hi, "\xEF\xBF\xBD" }, { lone_lo, sizeof lone_lo, "\xEF\xBF\xBD" },
+            { hi_then_a, sizeof hi_then_a, "\xEF\xBF\xBD" "A" },
+            { lo_then_hi, sizeof lo_then_hi, "\xEF\xBF\xBD\xEF\xBF\xBD" },
+            { a_then_hi, sizeof a_then_hi, "A\xEF\xBF\xBD" },
+            { hi_then_hi, sizeof hi_then_hi, "\xEF\xBF\xBD\xEF\xBF\xBD" },
+            { hi_then_e000, sizeof hi_then_e000, "\xEF\xBF\xBD\xEE\x80\x80" },
+            { hi_then_ffff, sizeof hi_then_ffff, "\xEF\xBF\xBD\xEF\xBF\xBF" },
+        };
+        unsigned strict = 0, lenient = 0, kept = 0;
+        for (i = 0; i < sizeof c / sizeof c[0]; i++) {
+            str$copy_dx(&back, &k_keep);
+            dsc64_view(&v, c[i].p, c[i].n);
+            strict += utf16_to_utf8_dx(&back, &v, 0) == SS$_BADPARAM;
+            kept += str$compare_eql(&back, &k_keep) == 0;
+            lenient += $VMS_STATUS_SUCCESS(utf16_to_utf8_dx(&back, &v, 1)) &&
+                       back.dsc$w_length == strlen(c[i].lenient) &&
+                       memcmp(back.dsc$a_pointer, c[i].lenient, back.dsc$w_length) == 0;
+        }
+        CHECK(strict == sizeof c / sizeof c[0] && kept == strict,
+              "utf16_to_utf8_dx: a surrogate without its other half is refused (SS$_BADPARAM), the destination "
+              "unchanged");
+        CHECK(lenient == sizeof c / sizeof c[0], "... and with lenient it is U+FFFD, the characters around it kept");
+        dsc64_view(&v, pair, sizeof pair);
+        CHECK($VMS_STATUS_SUCCESS(utf16_to_utf8_dx(&back, &v, 0)) && back.dsc$w_length == 4 &&
+              memcmp(back.dsc$a_pointer, "\xF0\x9F\x98\x80", 4) == 0,
+              "a pair is one character of four bytes (U+1F600)");
+        dsc64_view(&v, odd, sizeof odd);
+        CHECK(utf16_to_utf8_dx(&back, &v, 0) == SS$_BADPARAM && utf16_to_utf8_dx(&back, &v, 1) == SS$_BADPARAM,
+              "an odd number of bytes is no UTF-16, lenient or not");
+    }
+    {
+        /* the ends: nothing, and what a string holds at most */
+        static unsigned char big[2 * 40000];
+        static char as[32767];
+        dsc_view(&s, "", 0);
+        CHECK($VMS_STATUS_SUCCESS(utf8_to_utf16_dx(&w, &s)) && w.dsc$w_length == 2 && w.dsc$a_pointer[0] == 0 &&
+              w.dsc$a_pointer[1] == 0, "an empty string is the one unit of 0");
+        str$copy_dx(&back, &k_keep);
+        dsc64_view(&v, big, 0);
+        CHECK($VMS_STATUS_SUCCESS(utf16_to_utf8_dx(&back, &v, 0)) && back.dsc$w_length == 0,
+              "no units: an empty string");
+        memset(as, 'a', sizeof as);
+        dsc_view(&s, as, 32766);
+        st = utf8_to_utf16_dx(&w, &s);
+        dsc_view(&s, as, 32767);
+        CHECK($VMS_STATUS_SUCCESS(st) && w.dsc$w_length == 65534 && utf8_to_utf16_dx(&w, &s) == STR$_STRTOOLON,
+              "32766 units and the end fit a string; one more does not (STR$_STRTOOLON)");
+        /* U+0800 is three bytes of UTF-8: 21845 of them are 65535 bytes */
+        for (i = 0; i < 40000; i++) { big[2 * i] = 0x00; big[2 * i + 1] = 0x08; }
+        dsc64_view(&v, big, 2 * 21845);
+        st = utf16_to_utf8_dx(&back, &v, 0);
+        dsc64_view(&v, big, 2 * 21846);
+        CHECK($VMS_STATUS_SUCCESS(st) && back.dsc$w_length == 65535 && utf16_to_utf8_dx(&back, &v, 0) == STR$_STRTOOLON,
+              "65535 bytes of UTF-8 fit a string; three more do not (STR$_STRTOOLON)");
+        /* a source longer than a string can be: 80000 bytes of UTF-16 that are 40000 of UTF-8 */
+        for (i = 0; i < 40000; i++) { big[2 * i] = 'x'; big[2 * i + 1] = 0; }
+        dsc64_view(&v, big, sizeof big);
+        CHECK($VMS_STATUS_SUCCESS(utf16_to_utf8_dx(&back, &v, 0)) && back.dsc$w_length == 40000 &&
+              back.dsc$a_pointer[0] == 'x' && back.dsc$a_pointer[39999] == 'x',
+              "UTF-16 of more bytes than a string holds is converted when its UTF-8 fits");
+    }
+    str$free1_dx(&w);
+    str$free1_dx(&back);
+}
+
 int main(void)
 {
     /* The runtime checks the trailer of every block of a zone, but by
@@ -2400,19 +2751,21 @@ int main(void)
     setenv("VRT_VM_CHECK", "full,abort", 0);
     t_ds();
     t_ds64();
+    t_utf16();
     t_dsccheck();
     t_segv_report();
     t_text();
     t_json();
     t_onenote_host();
     t_url();
+    t_warm_size();
+    t_blk();
     t_policy();
     t_proof();
     t_viewer();
     t_wframe();
     t_editor();
     t_font();
-    t_cluster();
     t_version();
     t_http_get();
     t_sessions();

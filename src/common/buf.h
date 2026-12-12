@@ -50,12 +50,14 @@
 #include "dsc.h"
 
 typedef struct buf {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     struct dsc64$descriptor d;  /* what the buffer holds now                */
     uint64_t       cap;         /* bytes of the block (LIB$GET_VM_64)       */
     uint64_t       max;         /* hard limit; 0 = 256 MiB                  */
     unsigned int   zone;
     int            failed;      /* sticky: once an append failed, all do    */
 } buf;
+#define buf_BID BLK$K_BUF
 
 void buf_init(buf *b, unsigned int zone, size_t max);
 void buf_free(buf *b);
@@ -63,7 +65,7 @@ void buf_free(buf *b);
 int  buf_append(buf *b, const struct dsc$descriptor *s);        /* string  */
 int  buf_append64(buf *b, const struct dsc64$descriptor *s);    /* data    */
 int  buf_append_u64(buf *b, uint64_t v);                        /* decimal */
-/* XML/HTML escaped text (see xml_esc in text.h for the rules)            */
+/* XML/HTML escaped text (see xml_esc_append in text.h for the rules)     */
 int  buf_append_esc(buf *b, const struct dsc$descriptor *s);
 
 #endif

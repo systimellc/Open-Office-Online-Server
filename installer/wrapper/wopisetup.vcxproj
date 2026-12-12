@@ -131,6 +131,13 @@
     <ClCompile Include="..\..\vmsrt\src\movc.c">
       <AdditionalOptions>/clang:-fno-builtin %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
+    <!-- what movc.c calls for a descriptor LIB$MOVC5_64 does not take: the
+         report of a program error and the end of the process (vrt$$fatal;
+         a source of its own for this reason - the wizard links nothing else
+         of VMSRT). -->
+    <ClCompile Include="..\..\vmsrt\src\fatal.c">
+      <AdditionalOptions>/clang:-fno-builtin %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="wopisetup.rc" />

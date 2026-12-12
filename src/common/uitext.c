@@ -708,7 +708,9 @@ void ui_pick(ui_choice *c, const struct dsc$descriptor *accept)
             if (!$VMS_STATUS_SUCCESS(str$element(&part, &k, &k_semi, &item))) break;
             if (!$VMS_STATUS_SUCCESS(str$trim(&param, &part, &plen))) break;
             /* a view from the first character that is no blank (STR$
-             * position, 1-based; 0 if there is none) */
+             * position, 1-based; 0 if all are blanks - and 1 for a string
+             * of no characters, as the OpenVMS manual has it: the view is
+             * empty either way) */
             at = str$find_first_not_in_set(&param, &k_blanks);
             dsc_part(&value, &param, at > 0 ? (size_t) (at - 1) : param.dsc$w_length, param.dsc$w_length);
             /* "q=" in either case: parameter names are case-insensitive
@@ -862,11 +864,14 @@ static int ui_arg(const struct dsc$descriptor *t, unsigned short off)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if a1, a2 or a3
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -874,6 +879,7 @@ static int ui_arg(const struct dsc$descriptor *t, unsigned short off)
 int ui_put(buf *b, int lang, unsigned id, const struct dsc$descriptor *a1, const struct dsc$descriptor *a2,
            const struct dsc$descriptor *a3)
 {
+    BLK_IN(b, buf);
     DSC_IN_OPT(a1);
     DSC_IN_OPT(a2);
     DSC_IN_OPT(a3);
@@ -981,17 +987,21 @@ unsigned int ui_fmt(struct dsc$descriptor *out, int lang, unsigned id, const str
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if tmpl is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int ui_expand(buf *b, int lang, const struct dsc64$descriptor *tmpl)
 {
+    BLK_IN(b, buf);
     DSC64_IN(tmpl);
     static const $DESCRIPTOR(k_open, "{{");
     static const $DESCRIPTOR(k_close, "}}");
@@ -1061,17 +1071,21 @@ int ui_expand(buf *b, int lang, const struct dsc64$descriptor *tmpl)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if prefix is
 *               not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int ui_json(buf *b, int lang, const struct dsc$descriptor *prefix)
 {
+    BLK_IN(b, buf);
     DSC_IN(prefix);
     static const $DESCRIPTOR(k_open, "{");
     static const $DESCRIPTOR(k_close, "}");

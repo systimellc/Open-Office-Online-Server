@@ -794,7 +794,8 @@ edit_worker *plat_edit_start(const config *c, const struct dsc$descriptor *lodir
 {
     int inp[2], outp[2];
     edit_worker *w = calloc(1, sizeof *w);
-    char *wk = z(&c->worker_path), *lo = z(lodir), *p = z(profile), *i = z(in);
+    /* in NULL: a warm worker, whose document comes with its first frame */
+    char *wk = z(&c->worker_path), *lo = z(lodir), *p = z(profile), *i = in ? z(in) : strdup("-");
     /* O_CLOEXEC: the service's ends must not leak into workers started
      * later; the child's dup2 to 0/1 clears the flag on its own copies */
     if (!w || !wk || !lo || !p || !i || pipe2(inp, O_CLOEXEC) || pipe2(outp, O_CLOEXEC)) {
@@ -808,7 +809,7 @@ edit_worker *plat_edit_start(const config *c, const struct dsc$descriptor *lodir
         dup2(outp[1], 1);
         close(inp[0]); close(inp[1]); close(outp[0]); close(outp[1]);
         worker_limits(c, 1);
-        execl(wk, wk, lo, p, "edit", i, (char *) NULL);
+        execl(wk, wk, lo, p, in ? "edit" : "warm", i, (char *) NULL);
         _exit(127);
     }
     close(inp[0]);
@@ -917,39 +918,4 @@ void plat_edit_stop(edit_worker *w)
         waitpid(w->pid, &st, 0);        /* ... so this returns promptly    */
     }
     free(w);
-}
-
-/* ---- cluster edit lock (test build): a flock on a shared file --------- */
-#include "cluster.h"
-#include <sys/file.h>
-struct clock_hold { int fd; };   /* fd == -1: single-node sentinel (granted) */
-
-clock_hold *plat_clock_acquire(const config *c, const struct dsc$descriptor *name, struct dsc$descriptor *err)
-{
-    clock_hold *h = calloc(1, sizeof *h);
-    $DESCRIPTOR_D(path);
-    char *p = NULL;
-    if (!h) { tset(err, "out of memory"); return NULL; }
-    h->fd = -1;
-    if (!cluster_lock_path(c, name, &path)) return h;   /* single node: granted */
-    p = z(&path);
-    str$free1_dx(&path);
-    if (!p) { tset(err, "out of memory"); free(h); return NULL; }
-    h->fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    free(p);
-    if (h->fd < 0) { tset(err, "cannot open the cluster lock file"); free(h); return NULL; }
-    if (flock(h->fd, LOCK_EX | LOCK_NB) != 0) {
-        tset(err, "the document is being edited on another server");
-        close(h->fd);
-        free(h);
-        return NULL;
-    }
-    return h;
-}
-
-void plat_clock_release(clock_hold *h)
-{
-    if (!h) return;
-    if (h->fd >= 0) { flock(h->fd, LOCK_UN); close(h->fd); }
-    free(h);
 }

@@ -792,6 +792,22 @@ def main():
                             "(%d own objects, %d taken from %s)%s"
                   % (name, len(p.sources), len(pulled), " and ".join(libs),
                      lost and " - MISSING: " + ", ".join("%s (in %s.c)" % x for x in lost[:8]) or ""))
+        # The wizard (installer/wrapper) is a program of its own: it links
+        # its own source and the VMSRT sources its project names, and no
+        # library of the tree. What those VMSRT sources need of the tree has
+        # to be among them. It was not: movc.c's LIB$MOVC5_64 calls
+        # vrt$$fatal for a descriptor it does not take, which was in
+        # vm_zone.c - the wizard did not link until the report had a source
+        # of its own (fatal.c). Its own source is type-checked only, and
+        # calls nothing of the tree but LIB$MOVC5_64.
+        wiz_objs = sorted(set(objname(e.get("Include").replace("\\", "/")) for e in wiz.iter(NS + "ClCompile")
+                              if "vmsrt" in (e.get("Include") or "")))
+        have = set().union(*(defined.get(o, set()) for o in wiz_objs)) if wiz_objs else set()
+        need = set().union(*(undefined.get(o, set()) for o in wiz_objs)) if wiz_objs else set()
+        lost = sorted((s, home[s]) for s in need - have if s in home)
+        check(wiz_objs and all(o in defined for o in wiz_objs) and not lost,
+              "wopisetup links: what the VMSRT sources it compiles (%s) need of the tree is among them%s"
+              % (", ".join(wiz_objs), lost and " - MISSING: " + ", ".join("%s (in %s.c)" % x for x in lost[:8]) or ""))
 
     print("\n%d checks, %d failed" % (checks, fails))
     sys.exit(1 if fails else 0)

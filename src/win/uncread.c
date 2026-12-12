@@ -104,6 +104,8 @@ static int open_error(DWORD e)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if unc, dst or
 *               err are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *               Writes files, pipes or devices (WriteFile).
 *               Opens or creates files (CreateFileW).
 *
@@ -111,6 +113,7 @@ static int open_error(DWORD e)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -118,6 +121,7 @@ static int open_error(DWORD e)
 int plat_unc_read(const config *c, const struct dsc$descriptor *unc, uint64_t max,
                   const struct dsc$descriptor *dst, struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
     DSC_IN(unc);
     DSC_IN(dst);
     DSC_IN(err);

@@ -38,7 +38,7 @@ SAN     ?= -fsanitize=address,undefined -fno-omit-frame-pointer
 INC      = -I../src/common -I../src/worker -I../src/one -I../vmsrt/include -I../vmsrt/src
 B        = build
 
-VMSRT    = ../vmsrt/src/movc.c ../vmsrt/src/vm_zone.c ../vmsrt/src/descrip.c ../vmsrt/src/str.c
+VMSRT    = ../vmsrt/src/movc.c ../vmsrt/src/vm_zone.c ../vmsrt/src/fatal.c ../vmsrt/src/descrip.c ../vmsrt/src/str.c
 COMMON   = $(wildcard ../src/common/*.c)
 # OneNote reader + object model (pass one/two). Product code: pure vmsrt, no
 # libc - checked by check-syms alongside src/common and src/worker. onemodel
@@ -76,7 +76,7 @@ $(B)/movc_san.o: ../vmsrt/src/movc.c | $(B)
 $(B)/movc.o: ../vmsrt/src/movc.c | $(B)
 	$(CC) $(CFLAGS) $(NOBUILTIN) $(INC) -c -o $@ $<
 
-VMSRT_REST = ../vmsrt/src/vm_zone.c ../vmsrt/src/descrip.c ../vmsrt/src/str.c
+VMSRT_REST = ../vmsrt/src/vm_zone.c ../vmsrt/src/fatal.c ../vmsrt/src/descrip.c ../vmsrt/src/str.c
 
 $(B)/testsrv: $(COMMON) posix_plat.c testsrv.c $(VMSRT_REST) $(B)/movc_san.o ../src/common/*.h | $(B)
 	$(CC) $(PROD) $(SAN) $(INC) -pthread -o $@ $(COMMON) posix_plat.c testsrv.c $(VMSRT_REST) $(B)/movc_san.o
@@ -296,6 +296,13 @@ check-syms: | $(B)
 # function of ours takes a C string without being listed there with the
 # reason (dsc.h, "a string's bytes, without handing out its pointer").
 #
+# check_jumps.py: the jumps (README, "Coding standards", rule 17). It reads
+# the sources of src/ and vmsrt and fails where a goto leads to a label
+# above it, and where a label is left that no goto leads to; in the sources
+# that have been brought to the whole rule (its list STRICT) also on a
+# continue, on a break out of a loop, and on an early return that has not
+# been counted.
+#
 # check_projects.py: the Visual Studio projects against the sources - a
 # source file the Makefile compiles and no project names is found here
 # instead of by the linker on Windows.
@@ -332,6 +339,7 @@ check: all check-syms check-pe check-loop check-one-pkg
 	CC="$(CC)" python3 -I check_stamp.py
 	python3 -I check_projects.py
 	python3 -I check_dsc.py
+	python3 -I check_jumps.py
 	python3 -I ../tools/fnheader.py --check
 	python3 -I e2e.py
 
@@ -345,6 +353,13 @@ check-tsan:
 	$(MAKE) --no-print-directory B=$(TSAN_B) SAN="-fsanitize=thread -fno-omit-frame-pointer" all
 	./$(TSAN_B)/unit
 	WOPI_TEST_BUILD=$(CURDIR)/$(TSAN_B) python3 -I e2e.py
+
+# The end-to-end tests with warm workers in every server, as a service has
+# them by default (README, "Warm workers"): every document of the run is
+# opened by a LibreOffice that was started before it was asked for. The
+# ordinary run has them in warm_checks only. About as long as e2e.py.
+check-warm:
+	WOPI_WARM=3 WOPI_WARM_PCT=10 python3 -I e2e.py
 
 # The fuzz targets (fuzz/fuzz.h says what they are for). Each target is
 # built from all of the product code, with AddressSanitizer and
@@ -390,12 +405,13 @@ FUZZ_BASE  = -std=gnu11 -O1 -g $(WARN) -fno-builtin -fsanitize=address,undefined
 FUZZ_FLAGS = $(FUZZ_BASE) $(FUZZ_COV)
 FUZZ_SRC   = $(COMMON) posix_plat.c $(VMSRT) $(ONE)
 # Coverage is recorded where it tells the search something: in the product
-# code and the STR$ routines. Not in the byte loops of movc.c and in the
-# allocator, which run the same way whatever the input says, and not in
+# code and the STR$ routines. Not in the byte loops of movc.c, in the
+# allocator, which run the same way whatever the input says, and in the
+# report of a program error (fatal.c), which ends the process, and not in
 # the targets themselves - their second implementations would count every
 # finding twice and cost as much again. Each recorded block is a call into
 # the driver.
-FUZZ_NOCOV = movc vm_zone
+FUZZ_NOCOV = movc vm_zone fatal
 
 $(FB):
 	mkdir -p $(FB)
@@ -428,9 +444,9 @@ fuzz: $(foreach t,$(FUZZ_TARGETS),$(FB)/fuzz_$(t))
 	    if [ $$rc -ne 0 ]; then echo "fuzz $$t: FAILED - see $(FB)/$$t.log"; tail -40 $(FB)/$$t.log; exit 1; fi; \
 	done
 
-check-all: check check-tsan fuzz
+check-all: check check-tsan check-warm fuzz
 
 clean:
 	rm -rf $(B) $(TSAN_B)
 
-.PHONY: all one-tools check check-one check-one-pkg check-syms check-pe check-loop check-tsan check-all fuzz clean
+.PHONY: all one-tools check check-one check-one-pkg check-syms check-pe check-loop check-tsan check-warm check-all fuzz clean

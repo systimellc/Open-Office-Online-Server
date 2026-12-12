@@ -36,6 +36,7 @@ set(VMSRT_CORE_SOURCES
     src/movc.c
     src/ots.c
     src/vm_zone.c
+    src/fatal.c
     src/descrip.c
     src/str.c)
 

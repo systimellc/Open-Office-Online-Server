@@ -35,7 +35,7 @@ static const $DESCRIPTOR(k_br, "<br>");
 /* A page's place in the view: "{{@}}-<n>", n from 1 in the section's
  * order. {{@}} stands for the section, which the worker does not know (it
  * has only the file); the service puts "s<i>" in its place before it fills
- * in the texts (app.c, onenote_section). Text from the section cannot hold
+ * in the texts (app.c, one_place). Text from the section cannot hold
  * the marker - esc_braces writes a brace of it as &#123; - so every one is
  * this file's. */
 static const $DESCRIPTOR(k_page_id, "{{@}}-");
@@ -152,17 +152,21 @@ static uint64_t shown_len(const struct dsc64$descriptor *t)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int esc_braces(buf *out, const struct dsc$descriptor *s)
 {
+    BLK_IN(out, buf);
     DSC_IN(s);
     static const $DESCRIPTOR(k_brace, "&#123;");
     unsigned short i, from = 0;
@@ -198,17 +202,21 @@ static int esc_braces(buf *out, const struct dsc$descriptor *s)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if t is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int esc_part(buf *out, const struct dsc64$descriptor *t, uint64_t off, uint64_t len)
 {
+    BLK_IN(out, buf);
     DSC64_IN(t);
     const uint8_t *p = (const uint8_t *) t->dsc64$pq_pointer;
     struct dsc$descriptor piece;
@@ -245,17 +253,21 @@ static int esc_part(buf *out, const struct dsc64$descriptor *t, uint64_t off, ui
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if t is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int text_append(buf *out, const struct dsc64$descriptor *t, uint64_t n)
 {
+    BLK_IN(out, buf);
     DSC64_IN(t);
     const uint8_t *p = (const uint8_t *) t->dsc64$pq_pointer;
     uint64_t i, from = 0;
@@ -289,18 +301,21 @@ static int text_append(buf *out, const struct dsc64$descriptor *t, uint64_t n)
 *       out        buf *       -               IN/OUT
 *       n          one_node *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int key_attr(buf *out, const one_node *n)
 {
+    BLK_IN(out, buf);
     static const $DESCRIPTOR(k_attr, " data-k=\"");
     static const $DESCRIPTOR(k_dot, ".");
     static const $DESCRIPTOR(k_q, "\"");
@@ -334,17 +349,21 @@ static int key_attr(buf *out, const one_node *n)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if d is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int b64_data(buf *out, const struct dsc64$descriptor *d)
 {
+    BLK_IN(out, buf);
     DSC64_IN(d);
     static const $DESCRIPTOR(k_abc, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
     const char *abc = k_abc.dsc$a_pointer;
@@ -543,18 +562,21 @@ static int ink_lost(const one_node *n, int depth)
 *       y0         int64_t     -               IN
 *       depth      int         -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int ink_lines(buf *out, const one_node *n, int64_t x0, int64_t y0, int depth)
 {
+    BLK_IN(out, buf);
     static const $DESCRIPTOR(k_line, "<polyline points=\"");
     static const $DESCRIPTOR(k_comma, ",");
     static const $DESCRIPTOR(k_space, " ");
@@ -632,18 +654,21 @@ static int ink_lines(buf *out, const one_node *n, int64_t x0, int64_t y0, int de
 *       n          one_node *  const           IN
 *       placed     int         -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int ink_svg(buf *out, const one_node *n, int placed)
 {
+    BLK_IN(out, buf);
     static const $DESCRIPTOR(k_svg, "<svg class=\"ink\" viewBox=\"0 0 ");
     static const $DESCRIPTOR(k_space, " ");
     static const $DESCRIPTOR(k_style, "\" preserveAspectRatio=\"none\" style=\"");
@@ -703,19 +728,22 @@ static int ink_svg(buf *out, const one_node *n, int placed)
 *       n          one_node *  const           IN
 *       depth      int         -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       Ink drawn; sizes in half-inches
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int items(buf *out, const one_node *n, int depth)
 {
+    BLK_IN(out, buf);
     static const $DESCRIPTOR(k_p, "<p");
     static const $DESCRIPTOR(k_gt, ">");
     static const $DESCRIPTOR(k_p_end, "</p>\n");
@@ -840,19 +868,22 @@ static int has_picture(const one_node *n, int depth)
 *       first      int *       -               IN/OUT
 *       depth      int         -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       Each run a span (the gap is the style's)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int title_rest(buf *out, const one_node *n, const one_node *heading, int *first, int depth)
 {
+    BLK_IN(out, buf);
     static const $DESCRIPTOR(k_when, "<p class=\"when\"><span>");
     static const $DESCRIPTOR(k_next, "</span><span>");
     const one_node *c;
@@ -939,18 +970,21 @@ static int ink_shown(const one_node *n)
 *       x          float     -               IN
 *       y          float     -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the page as a canvas)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int place(buf *out, float x, float y)
 {
+    BLK_IN(out, buf);
     static const $DESCRIPTOR(k_margin, "margin:");
     static const $DESCRIPTOR(k_px_0, "px 0 0 ");
     static const $DESCRIPTOR(k_px, "px");
@@ -987,7 +1021,8 @@ static int place(buf *out, float x, float y)
 *       page       one_node *  const           IN
 *       n          size_t      -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
 *
 * Change history:
 *
@@ -995,12 +1030,14 @@ static int place(buf *out, float x, float y)
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       Its place in the view (id)
 *   2026-12-06  Bruli       Claude       Laid out as OneNote does: placed elements, ink
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int page_html(buf *out, const one_node *page, size_t n)
 {
+    BLK_IN(out, buf);
     static const $DESCRIPTOR(k_art, "<article class=\"page\" id=\"");
     static const $DESCRIPTOR(k_art_cv, "\"><div class=\"cv\">\n<div class=\"ttl\" style=\"");
     static const $DESCRIPTOR(k_ttl_h3, "\"><h3");
@@ -1102,7 +1139,8 @@ static int page_html(buf *out, const one_node *page, size_t n)
 *       doc        one_doc *  const           IN
 *       out        buf *      -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
 *
 * Change history:
 *
@@ -1110,14 +1148,16 @@ static int page_html(buf *out, const one_node *page, size_t n)
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       A page list and one page at a time (as OneNote Online)
 *   2026-12-06  Bruli       Claude       The section's colour first; a subpage's level
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int one_html_pages(const one_doc *doc, buf *out)
 {
+    BLK_IN(out, buf);
     /* the section's colour first, as a line the service reads (app.c,
-     * one_colour_line) - it draws the section's tab, which the worker does
+     * nb_section) - it draws the section's tab, which the worker does
      * not write, in it; then the list */
     static const $DESCRIPTOR(k_colour, "<!--colour ");
     static const $DESCRIPTOR(k_colour_end, "-->\n");

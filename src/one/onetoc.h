@@ -37,6 +37,7 @@
  * class S views of UTF-8 in the document's zone; they live until the zone is
  * reset or freed. */
 typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     struct dsc$descriptor filename;  /* "Unknown Register.one" (as stored)    */
     struct dsc$descriptor name;      /* display name: filename without .one    */
     uint32_t order;                  /* sort key within the notebook           */
@@ -48,6 +49,7 @@ typedef struct {
     int      group;                  /* a section group: the entry names a
                                       * folder (its name does not end in .one) */
 } one_register;
+#define one_register_BID BLK$K_ONE_REGISTER
 
 typedef struct one_toc one_toc;
 

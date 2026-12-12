@@ -132,6 +132,7 @@ int one_txlog_count(const onestore *s, uint32_t list_id, uint32_t *count);
  * current declaration - its identity, type and reference count stay what they
  * are - and points it at pset instead of the property set it has now. */
 typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     size_t         decl_off;  /* image offset of the FileNode that declares the
                                * object in the current revision
                                * (ObjectDeclaration2RefCountFND or its Large
@@ -146,6 +147,7 @@ typedef struct {
                                * (a view; its length is padded to a multiple
                                * of 8)                                       */
 } one_rev_obj;
+#define one_rev_obj_BID BLK$K_ONE_REV_OBJ
 
 /* The most root objects a revision carries over. A page revision has two or
  * three (content, page metadata, revision metadata - roles 1, 2 and 4). */

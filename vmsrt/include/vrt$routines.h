@@ -87,6 +87,41 @@ unsigned int vrt$zone_stats(const unsigned int *zone_id,
                             uint64_t *bytes_mapped, uint64_t *bytes_in_use,
                             uint64_t *blocks_in_use);
 
+/* ---- program errors ------------------------------------------------ */
+/* A descriptor that is not what a routine takes - a class or a data type
+ * it does not read, a length without a pointer, a dynamic string whose
+ * block is damaged or is not STR$'s, a varying string longer than its
+ * maximum - and a required argument that is missing are not errors of the
+ * data a program works on. They are errors of the PROGRAM: no status would
+ * make it right, and going on would act on memory nobody can vouch for.
+ * So VMSRT does not answer them with a status. It writes a report and ENDS
+ * THE PROCESS, where the error is found, so that the call stack and a dump
+ * show the code to be fixed. (On OpenVMS these conditions are signalled;
+ * with no handler the image ends with a traceback.)
+ *
+ * The report: a first line in the form of an OpenVMS message - the
+ * condition, its text, the routine, what is wrong ("%STR-F-ILLSTRCLA,
+ * illegal string class - STR$COPY_DX: the class is no string class") -,
+ * the fields of the descriptor, and the call stack. By default it goes to
+ * the standard error stream, and the process ends with abort (Linux: a
+ * core dump where they are enabled) or RaiseFailFastException (Windows:
+ * Windows Error Reporting, a crash dump where one is configured).
+ *
+ * A program that has a report of its own - a service that writes a log -
+ * sets it here. The handler gets the first line, the descriptor (NULL if
+ * the error is no descriptor) and its form (32 or 64; 0 when there is no
+ * descriptor to show). It writes the report and ends the process; it must
+ * not return - if it does, VMSRT ends the process all the same. NULL sets
+ * the default back.                                                      */
+typedef void (*vrt$fatal_handler)(const struct dsc$descriptor *first_line,
+                                  const void *descriptor, int bits);
+void         vrt$set_fatal_handler(vrt$fatal_handler handler);
+/* Whether the STR$ routines can read the string d describes: SS$_NORMAL,
+ * or the condition they would end the process with. This routine itself
+ * never ends the process: it is for a program that checks a descriptor
+ * before it uses it and reports a bad one in its own way.               */
+unsigned int vrt$str_check(const struct dsc$descriptor *d);
+
 /* ---- access modes ------------------------------------------------- */
 unsigned int vrt$get_mode(void);          /* PSL$C_KERNEL .. PSL$C_USER  */
 unsigned int vrt$arg_count(void);         /* args of current $CMxxx call */
@@ -97,7 +132,7 @@ uint64_t     vrt$get_privs(int which);
 unsigned int vrt$set_astlm(unsigned int limit, unsigned int *previous);
 
 /* ---- lock manager ------------------------------------------------- */
-/* Lockspace name (default VMSRT or env VRT$LOCKSPACE); before 1st $ENQ */
+/* Lockspace name (default VMSRT or env VRT_LOCKSPACE); before 1st $ENQ */
 unsigned int vrt$set_lockspace(const struct dsc$descriptor *name);
 
 /* ---- the farm: an OpenVMS Cluster of servers that share nothing -------
@@ -159,6 +194,8 @@ unsigned int vrt$farm_watch(vrt$ast_rtn astadr, vms_arg_t astprm);
 #define VRT$ZONE_CHECK_NX  vrt$zone_check_nx
 #define VRT$ZONE_STATS     vrt$zone_stats
 #define VRT$VM_CHECK       vrt$vm_check
+#define VRT$SET_FATAL_HANDLER vrt$set_fatal_handler
+#define VRT$STR_CHECK      vrt$str_check
 #define VRT$GET_MODE       vrt$get_mode
 #define VRT$ARG_COUNT      vrt$arg_count
 #define VRT$LAST_FAULT     vrt$last_fault

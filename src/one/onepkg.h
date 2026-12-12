@@ -67,6 +67,7 @@ typedef struct {
 /* One object of the current state of an object space, as the package
  * declares it. The pointers live until the callback returns. */
 typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     one_xguid        key;    /* the object's identity                        */
     uint32_t         jcid;   /* its JCID ([MS-ONESTORE] 2.6.14)              */
     one_fcr          pset;   /* its ObjectSpaceObjectPropSet in the image    */
@@ -85,6 +86,7 @@ typedef struct {
                               * together from them, which lives as long as
                               * the zone; empty when there are none          */
 } one_pkg_object;
+#define one_pkg_object_BID BLK$K_ONE_PKG_OBJ
 
 /* What a read met, for the log: a package that reads but shows less than it
  * holds (a picture without its bytes) says here where the bytes went. */
@@ -148,11 +150,13 @@ int one_pkg_read(unsigned int zone, const struct dsc64$descriptor *file, const o
  * same order, as the old set: the object's Extended GUID array, Cell ID
  * array and reference counts are carried over unchanged. */
 typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     one_xguid osid;
     one_xguid key;
     one_fcr   pset_old;
     struct dsc64$descriptor pset;   /* a view; copied into the new image     */
 } one_pkg_edit;
+#define one_pkg_edit_BID BLK$K_ONE_PKG_EDIT
 
 /* Write the section image file (a .one in the server packaging) with the
  * nedits edits saved: one new revision per object space they name, all in

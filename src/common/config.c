@@ -26,8 +26,11 @@
 #include "plat.h"   /* plat_log_set_level / plat_log_set_keep_days: the logging
                      * level and retention are pushed to the platform logger */
 
-/* the initializer $DESCRIPTOR uses, for the elements of a table */
-#define EXT(lit, app) { { sizeof(lit) - 1, DSC$K_DTYPE_T, DSC$K_CLASS_S, (char *) (lit) }, (app) }
+/* the initializer of an element of the table: its control block head, as
+ * blk_init would write it (a constant table has no _init routine), and the
+ * initializer $DESCRIPTOR uses */
+#define EXT(lit, app) { { ext_entry_BID, 0, sizeof(ext_entry) },                       \
+                        { sizeof(lit) - 1, DSC$K_DTYPE_T, DSC$K_CLASS_S, (char *) (lit) }, (app) }
 
 /* The formats LibreOffice imports faithfully enough for viewing; the same
  * set Office Online Server offers for its viewers (Word, Excel,
@@ -71,12 +74,15 @@ static const $DESCRIPTOR(k_rbr, "]");
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       No cluster directory (ClusterLockDir removed)
+*   2026-12-12  Bruli       Claude       The control block head first (dsc.h, "control blocks")
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void config_init(config *c)
 {
+    blk_init(&c->blk, config_BID, sizeof *c);
     dsc_init(&c->external_url);
     dsc_init(&c->internal_url);
     dsc_init(&c->allowed_hosts);
@@ -102,6 +108,14 @@ void config_init(config *c)
     /* sixteen LibreOffices of some 200 MB each, at most: what a server
      * that edits has to spare, and the PDF view for whoever comes after */
     c->reading_docs = 16;
+    /* Three LibreOffices kept started, and one for every ten documents
+     * open beyond thirty: what the first open after a quiet while and the
+     * opens of a busy hour need, so that a user waits for the document and
+     * not for LibreOffice. Each holds the memory of a LibreOffice that has
+     * no document yet - 90 MB on the Linux test machine (e2e.py,
+     * warm_checks) - until it is taken (README, "Warm workers"). */
+    c->warm_min = 3;
+    c->warm_pct = 10;
     c->edit_timeout_s = 60;
     c->lock_refresh_s = 600;
     c->autosave_s = 60;
@@ -113,7 +127,6 @@ void config_init(config *c)
     dsc_init(&c->worker_path);
     dsc_init(&c->fonts_dir);
     dsc_init(&c->font_aliases);
-    dsc_init(&c->cluster_dir);
     url_init(&c->ext);
     url_init(&c->intl);
     c->nallowed = 0;
@@ -134,18 +147,22 @@ void config_init(config *c)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       c          config *  -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       No cluster directory (ClusterLockDir removed)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void config_free(config *c)
 {
+    BLK_IN(c, config);
     int i;
     str$free1_dx(&c->external_url);
     str$free1_dx(&c->internal_url);
@@ -158,7 +175,6 @@ void config_free(config *c)
     str$free1_dx(&c->worker_path);
     str$free1_dx(&c->fonts_dir);
     str$free1_dx(&c->font_aliases);
-    str$free1_dx(&c->cluster_dir);
     url_free(&c->ext);
     url_free(&c->intl);
     for (i = 0; i < c->nallowed; i++) str$free1_dx(&c->allowed[i]);
@@ -222,17 +238,21 @@ static int err_set(struct dsc$descriptor *err, const struct dsc$descriptor *msg,
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if raw or err
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if u is not a
+*               valid url_t.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int check_base(url_t *u, const struct dsc$descriptor *raw, struct dsc$descriptor *err, int need_https)
 {
+    BLK_IN(u, url_t);
     DSC_IN(raw);
     DSC_IN(err);
     static const $DESCRIPTOR(m_invalid, "ExternalUrl/InternalUrl is not a valid URL");
@@ -408,6 +428,8 @@ static unsigned int add_ancestors(struct dsc$descriptor *out, const struct dsc$d
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *               Through plat_log_set_keep_days, plat_log_set_level: changes
 *               g_log_keep and g_log_level.
 *
@@ -415,12 +437,14 @@ static unsigned int add_ancestors(struct dsc$descriptor *out, const struct dsc$d
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int config_finish(config *c, struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
     DSC_IN(err);
     static const $DESCRIPTOR(m_noext, "ExternalUrl is not set");
     static const $DESCRIPTOR(m_port, "Port is out of range");
@@ -432,6 +456,8 @@ int config_finish(config *c, struct dsc$descriptor *err)
     static const $DESCRIPTOR(m_mem, "WorkerMemoryMB must be at least 256");
     static const $DESCRIPTOR(m_emem, "EditWorkerMemoryMB must be at least 256");
     static const $DESCRIPTOR(m_reading, "ReadingViewDocuments must be 0..256");
+    static const $DESCRIPTOR(m_warm, "WarmWorkers must be 0..64");
+    static const $DESCRIPTOR(m_warm_pct, "WarmWorkersPercent must be 0..100");
     static const $DESCRIPTOR(m_lo, "LibreOffice program directory not found");
     static const $DESCRIPTOR(m_data, "data directory not set");
     static const $DESCRIPTOR(m_worker, "worker path not set");
@@ -459,6 +485,9 @@ int config_finish(config *c, struct dsc$descriptor *err)
     /* the documents the service has open share 256 places (app.c,
      * MAX_DOCS) with those that are edited */
     if (c->reading_docs > 256) return err_set(err, &m_reading, NULL);
+    /* 64: the pool's room for each LibreOffice (app.c, APP_WARM_MAX) */
+    if (c->warm_min > 64) return err_set(err, &m_warm, NULL);
+    if (c->warm_pct > 100) return err_set(err, &m_warm_pct, NULL);
     if (!c->lo_program_dir.dsc$w_length) return err_set(err, &m_lo, NULL);
     if (!c->data_dir.dsc$w_length) return err_set(err, &m_data, NULL);
     if (!c->worker_path.dsc$w_length) return err_set(err, &m_worker, NULL);
@@ -570,18 +599,22 @@ static int host_in(const struct dsc$descriptor *list, const int *list_ip, int n,
 *       c          config *  const           IN
 *       u          url_t *   const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config or u is not a valid url_t.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int policy_host_allowed(const config *c, const url_t *u)
 {
+    BLK_IN(c, config);
+    BLK_IN(u, url_t);
     if (!u->https && !c->allow_http) return 0;
     return host_in(c->allowed, c->allowed_ip, c->nallowed, &u->host, u->host_is_ip);
 }
@@ -809,17 +842,21 @@ int policy_wopisrc_path(const struct dsc$descriptor *path)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if host is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int policy_viewer_host(const config *c, const struct dsc$descriptor *host, int host_is_ip)
 {
+    BLK_IN(c, config);
     DSC_IN(host);
     return c->nviewer > 0 && host_in(c->viewer, c->viewer_ip, c->nviewer, host, host_is_ip);
 }
@@ -973,18 +1010,21 @@ int policy_log_dir(const struct dsc$descriptor *dir)
 *       c          config *         const           IN
 *       a          unsigned char *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int ip4_allowed(const config *c, const unsigned char *a)
 {
+    BLK_IN(c, config);
     if (a[0] == 0) return 0;                                  /* 0.0.0.0/8      */
     if (a[0] == 127) return c->allow_loopback;                /* loopback       */
     if (a[0] == 169 && a[1] == 254) return 0;                 /* link-local     */
@@ -1015,18 +1055,21 @@ static int ip4_allowed(const config *c, const unsigned char *a)
 *       family     int              -               IN
 *       a          unsigned char *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int policy_ip_allowed(const config *c, int family, const unsigned char *a)
 {
+    BLK_IN(c, config);
     static const unsigned char mapped[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF };
     static const unsigned char nat64[12] = { 0, 0x64, 0xFF, 0x9B, 0, 0, 0, 0, 0, 0, 0, 0 };
     int i;

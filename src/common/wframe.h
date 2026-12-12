@@ -65,6 +65,8 @@ enum {
     WF_TEXTSEL='H',   /* u32 view, u8 what, i32 x, i32 y: the
                          text selection, without the mouse    -> WF_ACK (below)       */
     WF_QUIT  = 'Q',   /* (no payload): exit                   -> (none)               */
+    WF_OPEN  = 'O',   /* str input-path: the document of a warm
+                         worker, its first frame (below)      -> (none)               */
 
     WF_LOADED   = 'l', /* u32 width, u32 height (document size, twips);
                           from 0.30.580 also u8 kind (WF_KIND_*), u32
@@ -93,6 +95,20 @@ enum {
 };
 
 /*
+ * A warm worker (lokworker <lodir> <profile> warm -) loads LibreOffice's
+ * library and starts LibreOffice with its profile - what takes the time of
+ * a worker's start - before any document is known, and then waits. Its
+ * first frame is WF_OPEN, the path of the document; it loads that, and
+ * from then on it is an edit worker like one started with its document:
+ * WF_LOAD comes next and is answered with WF_LOADED (README, "Warm
+ * workers"). The path is taken only if it names a file of the worker's job
+ * directory - the directory its profile is in: that directory, one path
+ * separator and a name without one, neither "." nor "..". At most
+ * WF_PATH_MAX bytes.
+ */
+#define WF_PATH_MAX 4096u
+
+/*
  * What a document is, as LibreOfficeKit's getDocumentType says
  * (LOK_DOCTYPE_*, the same numbers). The worker reports it with
  * WF_LOADED, and from then on the service and the worker check every
@@ -103,8 +119,9 @@ enum {
  * do - the point of the lists is that somebody has.
  *
  * wf_ext_kind: the kind a format is edited as - WF_KIND_TEXT for the
- * text formats, WF_KIND_SHEET for the workbooks - or -1 if documents of
- * that format are not edited. The service compares it with what the
+ * text formats, WF_KIND_SHEET for the workbooks, WF_KIND_SLIDES for the
+ * presentations (from 0.53.0) - or -1 if documents of that format are not
+ * edited. The service compares it with what the
  * worker found: LibreOffice decides by the content and not by the name,
  * and a text named .xlsx would otherwise be opened with the ribbon of a
  * spreadsheet and saved with the filter of one.
@@ -116,6 +133,12 @@ enum {
  * are). WF_PART_NAME_MAX: bytes of the first sheet's name that WF_LOADED
  * passes on; WF_SHEET_NAME_MAX: bytes of each sheet's name that WF_SYNCED
  * passes on - Excel allows 31 characters, LibreOffice more.
+ *
+ * A presentation is edited from 0.53.0, a slide at a time: each editor's
+ * view shows one slide (WF_SYNCED says which), the page shows the slides
+ * beside it, and a slide is gone to by its place and its name
+ * (WF_ARG_SLIDE) - as a sheet is. One of more than WF_PARTS_MAX slides is
+ * not edited (its reading view shows it all the same).
  */
 enum { WF_KIND_TEXT = 0, WF_KIND_SHEET = 1, WF_KIND_SLIDES = 2, WF_KIND_DRAWING = 3, WF_KIND_OTHER = 4 };
 /* WF_VIEW's byte, from 0.30.620 (an older service sends none): the view is
@@ -169,6 +192,26 @@ int      wf_ext_kind(const struct dsc$descriptor *ext);
  *                                                 their order (at most
  *                                                 WF_PARTS_MAX, a name cut
  *                                                 at WF_SHEET_NAME_MAX bytes)
+ *                                                 2: a presentation's (from
+ *                                                 0.53.0), and then
+ *                     u8  shape                   1: a shape is selected,
+ *                     i32 x, y, w, h              and this is its frame,
+ *                                                 twips of the slide
+ *                     u32 part                    the view's slide, from 0
+ *                     u32 n, n * (str name, u8 hidden, u32 changes)
+ *                                                 the slides, as a
+ *                                                 workbook's sheets above,
+ *                                                 and for each a count of
+ *                                                 the changes LibreOffice
+ *                                                 reported for it: where it
+ *                                                 moved, the page paints the
+ *                                                 slide's picture beside the
+ *                                                 slide again
+ *
+ * A presentation's areas are those of the view's slide: LibreOffice names
+ * the slide of every area it reports (lokworker.c, edit_cb), and an area
+ * of another slide is no area of what this view shows - it moves that
+ * slide's count of changes instead.
  *
  * The sheets are asked of LibreOffice for every WF_SYNC of a workbook -
  * another editor may have added one, renamed or deleted one, and nothing
@@ -281,7 +324,12 @@ enum {
     WF_ARG_SHEET = 9,       /* go to the sheet                                */
     WF_ARG_SHEET_NEW = 10,  /* a new sheet after it; LibreOffice names it     */
     WF_ARG_SHEET_NAME = 11, /* the view's sheet's new name (wf_sheet_name_ok) */
-    WF_ARG_SHEET_DEL = 12   /* delete the sheet - not the last one shown      */
+    WF_ARG_SHEET_DEL = 12,  /* delete the sheet - not the last one shown      */
+    /* a presentation's, from 0.53.0: the slide this view shows, named as a
+     * sheet is ("2:Slide 3", wf_sheet_ref) and gone to only if the slide
+     * at that place still has that name. Not a command: the worker sets
+     * the view's part (setPart), and wf_arg_command makes none. */
+    WF_ARG_SLIDE = 13
     /* WF_ARG_SHEET_NEW is answered WF_ACK and a byte 1 (from 0.30.650)
      * where LibreOffice added no sheet, by any of three ways
      * (lokworker.c, sheets_grew); a WF_ACK alone where it did */
@@ -395,10 +443,12 @@ int wf_str(buf *b, const struct dsc$descriptor *s);   /* u32 len + bytes  */
 
 /* ---- reader: a cursor over a payload (the type byte already taken) ---- */
 typedef struct wfrd {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     struct dsc64$descriptor src;   /* the payload being read (a view)     */
     uint64_t pos;                  /* the next byte, as an offset into it */
     int bad;                 /* set once a read runs past the end         */
 } wfrd;
+#define wfrd_BID BLK$K_WFRD
 
 void     wf_read_init(wfrd *r, const struct dsc64$descriptor *payload);
 unsigned wf_get_u8(wfrd *r);
@@ -447,7 +497,14 @@ int      wf_uno_allowed(unsigned kind, const struct dsc$descriptor *cmd);
  * change something after all: a selection dragged with it is moved, and
  * so is what the corner of the cell cursor is dragged over (filled). The
  * page does not send those drags (editor.js); a page that did would have
- * the change shown and saved with the next one. */
+ * the change shown and saved with the next one.
+ *
+ * A presentation's mouse changes the document: a shape is dragged
+ * elsewhere, a handle of its frame makes it larger. The service counts a
+ * release of the button after a move with it down as a change (app.c,
+ * h_edit_input) - which is also how a selection is drawn over the text of
+ * a shape: that is then saved once more than it had to be. Its arrow keys
+ * move a selected shape (wf_key_edits counts them). */
 int      wf_key_edits(unsigned kind, uint64_t ch, uint64_t code);
 int      wf_uno_edits(const struct dsc$descriptor *cmd);
 
@@ -514,12 +571,13 @@ int      wf_read_arg_ok(unsigned kind, uint64_t what);
  * decision for 0.30); the README says so.
  *
  * wf_editable: is editing offered for the extension? Not for everything
- * the worker can save: the editor shows one part of a document, so of a
- * presentation only the first slide could be worked on - offered are the
- * text formats and, from 0.30.580, the workbooks (.xlsx and .ods), whose
- * editing is refused when they have more than one sheet (WF_LOADED).
- * Not the macro-enabled workbook (.xlsm) yet: what LibreOffice keeps of
- * its macros has not been checked as it was for .docm.
+ * the worker can save: offered are the text formats, from 0.30.580 the
+ * workbooks (.xlsx and .ods) with their sheets, and from 0.53.0 the
+ * presentations (.pptx and .odp) with their slides - the editor shows a
+ * slide at a time and the slides beside it. Not the macro-enabled
+ * workbook (.xlsm) and presentation (.pptm) yet: what LibreOffice keeps of
+ * their macros has not been checked as it was for .docm; nor the binary
+ * formats (.ppt), whose round trip nobody has tested.
  */
 const struct dsc$descriptor *wf_save_filter(const struct dsc$descriptor *ext);
 int      wf_editable(const struct dsc$descriptor *ext);

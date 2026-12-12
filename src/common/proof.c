@@ -38,18 +38,21 @@
 *       b          buf *     -               IN/OUT
 *       v          uint32_t  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int be32(buf *b, uint32_t v)
 {
+    BLK_IN(b, buf);
     unsigned char t[4];
     struct dsc$descriptor four;
     t[0] = (unsigned char) (v >> 24);
@@ -80,17 +83,21 @@ static int be32(buf *b, uint32_t v)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if token or url
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int proof_data(buf *out, const struct dsc$descriptor *token, const struct dsc$descriptor *url, uint64_t ticks)
 {
+    BLK_IN(out, buf);
     DSC_IN(token);
     DSC_IN(url);
     $DESCRIPTOR_D(up);

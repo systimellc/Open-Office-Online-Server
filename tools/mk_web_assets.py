@@ -22,9 +22,9 @@ The page of an editor is three files of its own - what it shows
 (web/editor.html, the part of the page below its bar; web/sheet.html
 instead for a spreadsheet, web/reader.html for the reading view of a
 text, web/sheetread.html for that of a workbook), how that looks
-(web/editor.css) and what it does (web/editor.js). A presentation's
-page has its own part and script
-(web/slides.html, web/slides.js), and the OneNote view's section
+(web/editor.css) and what it does (web/editor.js); web/deck.html for a
+presentation that is edited. A presentation's reading view has its own
+part and script (web/slides.html, web/slides.js), and the OneNote view's section
 pages, where it edits, a script (web/onenote.js). They are written and
 read as what they are, in web/, and the server carries them in its
 program: this script writes them into a header, as arrays of bytes, and
@@ -59,6 +59,7 @@ ASSETS = (
     ("web_reader_html", "reader.html", "the same for the reading view of a text: no editing, Print, the page in the window"),
     ("web_sheetread_html", "sheetread.html", "the same for the reading view of a workbook: the grid, the tabs, Copy, Print"),
     ("web_slides_html", "slides.html", "the same for a presentation, read or shown in a meeting: the slides, the arrows"),
+    ("web_deck_html", "deck.html", "the same for a presentation that is edited: its ribbon, the slides beside the slide"),
     ("web_editor_css", "editor.css", "the style sheet of the editor's page"),
     ("web_editor_js", "editor.js", "the script of the editor's page"),
     ("web_slides_js", "slides.js", "the script of a presentation's page (ECMAScript 5, for Skype for Business)"),

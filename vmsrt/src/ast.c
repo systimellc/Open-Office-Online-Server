@@ -293,8 +293,9 @@ static void *ast_thread(void *arg)
 *
 * Side effects: Changes g_astlm and g_zone.
 *               Starts threads (pthread_create).
-*               Through vrt$$named_zone: changes g_default_once, g_named,
-*               g_reg, g_strzone_once and g_zones; may end the process.
+*               Through vrt$$named_zone: changes g_default_once,
+*               g_fatal_entered, g_named, g_reg, g_strzone_once and g_zones;
+*               may end the process.
 *
 * Change history:
 *

@@ -75,7 +75,9 @@ void sess_set_free_hook(sess_free_fn fn)
 *       Parameter  Datatype   const/volatile  Input/Output/Both
 *       s          session *  -               IN/OUT
 *
-* Side effects: Can give the memory of s back (it is empty then).
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Can give the memory of s back (it is empty then).
 *               Through plat_remove_tree: changes w_nul; creates, moves or
 *               deletes files and directories.
 *
@@ -84,12 +86,15 @@ void sess_set_free_hook(sess_free_fn fn)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       A OneNote view's notebook goes through the hook
+*   2026-12-12  Bruli       Claude       Its control block head zeroed before the memory goes back
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void free_session(session *s)
 {
+    BLK_IN_OPT(s, session);
     /* an edit session first releases its host lock and stops its worker
      * (the hook) - a reading view its view, and the worker when it was the
      * last reader, a OneNote view its notebook; then the ordinary teardown
@@ -116,6 +121,9 @@ static void free_session(session *s)
     plat_mutex_free(&s->work);
     plat_mutex_free(&s->load);
     mem_fill(s->id, 0, SID_LEN);
+    /* no block any more: a pointer to it that somebody kept finds a head
+     * of zeros at the next check, whatever the zone does with the memory */
+    mem_fill(&s->blk, 0, sizeof s->blk);
     zfree(g_zone, s);
 }
 
@@ -134,19 +142,23 @@ static void free_session(session *s)
 *       c          config *      const           IN
 *       zone       unsigned int  -               IN
 *
-* Side effects: Changes g_anon_max, g_evicted, g_idle_ms, g_slot, g_started and
+* Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
+*               Changes g_anon_max, g_evicted, g_idle_ms, g_slot, g_started and
 *               g_zone.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int sess_start(const config *c, unsigned int zone)
 {
+    BLK_IN(c, config);
     size_t bytes;
     g_zone = zone;
     g_max = c->max_sessions;
@@ -218,18 +230,21 @@ void sess_stop(void)
 *       wall       uint64_t   -               IN
 *       mono       uint64_t   -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int expired(const session *s, uint64_t wall, uint64_t mono)
 {
+    BLK_IN(s, session);
     if (wall >= s->expires_ms || mono - s->last >= g_idle_ms) return 1;
     return s->anon && !s->used && mono - s->created >= ANON_FIRST_USE_MS;
 }
@@ -333,6 +348,7 @@ static session *anon_victim(unsigned *slot)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       A session is a control block (dsc.h): its head made with it
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -358,6 +374,7 @@ session *sess_new(int anon)
     s = (session *) zalloc(g_zone, sizeof *s);
     if (!s) { str$free1_dx(&id); return NULL; }
     mem_fill(s, 0, sizeof *s);
+    blk_init(&s->blk, session_BID, sizeof *s);
     /* the id is SID_LEN characters - checked above - and the slot keeps it
      * as a fixed field, compared in sess_get without an allocation */
     dsc_copy_out(s->id, SID_LEN, &id);
@@ -514,19 +531,23 @@ session *sess_get(const struct dsc$descriptor *id)
 *       Parameter  Datatype   const/volatile  Input/Output/Both
 *       s          session *  -               IN/OUT
 *
-* Side effects: Through free_session: changes w_nul; creates, moves or deletes
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Through free_session: changes w_nul; creates, moves or deletes
 *               files and directories.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void sess_put(session *s)
 {
+    BLK_IN_OPT(s, session);
     int last;
     if (!s) return;
     plat_lock(&g_mtx);

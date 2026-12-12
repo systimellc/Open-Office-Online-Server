@@ -41,12 +41,14 @@
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       The control block head first (dsc.h, "control blocks")
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void url_init(url_t *u)
 {
+    blk_init(&u->blk, url_t_BID, sizeof *u);
     u->https = 0;
     dsc_init(&u->host);
     u->host_is_ip = 0;
@@ -68,18 +70,21 @@ void url_init(url_t *u)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       u          url_t *   -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if u is not a
+*               valid url_t.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void url_free(url_t *u)
 {
+    BLK_IN(u, url_t);
     str$free1_dx(&u->host);
     str$free1_dx(&u->path);
     str$free1_dx(&u->query);
@@ -299,17 +304,21 @@ static int valid_ipv6(const struct dsc$descriptor *h)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if s or why are
 *               not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if u is not a
+*               valid url_t.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int url_parse(url_t *u, const struct dsc$descriptor *s, struct dsc$descriptor *why)
 {
+    BLK_IN(u, url_t);
     DSC_IN(s);
     DSC_IN(why);
     static const $DESCRIPTOR(r_chars, "URL contains space, control or non-ASCII characters");
@@ -452,11 +461,14 @@ int url_parse(url_t *u, const struct dsc$descriptor *s, struct dsc$descriptor *w
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if u is not a
+*               valid url_t.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -464,6 +476,7 @@ int url_parse(url_t *u, const struct dsc$descriptor *s, struct dsc$descriptor *w
 unsigned int url_full(struct dsc$descriptor *out, const url_t *u)
 {
     DSC_IN(out);
+    BLK_IN(u, url_t);
     static const $DESCRIPTOR(k_qm, "?");
     if (u->query.dsc$w_length)
         return str$concat(out, &u->origin, &u->path, &k_qm, &u->query, DSC_END);

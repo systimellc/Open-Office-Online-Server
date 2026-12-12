@@ -684,8 +684,8 @@ static void receive_failed(unsigned thread, ULONG rc, ULONG *last, unsigned *rep
 *       arg        LPVOID    -               IN
 *
 * Side effects: Through app_handle, receive_failed, send_response,
-*               simple_error: changes dsc_nul, g_disc_mtx, g_docs_mtx,
-*               g_edit_busy, g_evicted, g_evsrc, g_gate_mtx, g_logdate and 8
+*               simple_error: changes dsc_nul, g_disc_mtx, g_docs_lo,
+*               g_docs_mtx, g_edit_busy, g_evicted, g_evsrc, g_gate_mtx and 14
 *               more; writes files, pipes or devices; creates, moves or deletes
 *               files and directories; opens or creates files; starts, ends or
 *               controls processes and jobs; sends on the network; changes
@@ -853,12 +853,15 @@ static DWORD WINAPI worker(LPVOID arg)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if path or err
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config or host is not a valid url_t.
 *               Changes the HTTP.sys configuration (HttpAddUrlToUrlGroup).
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -866,6 +869,8 @@ static DWORD WINAPI worker(LPVOID arg)
 static int add_prefix(const config *c, const url_t *host, const struct dsc$descriptor *path,
                       struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
+    BLK_IN_OPT(host, url_t);
     DSC_IN(path);
     DSC_IN(err);
     static const $DESCRIPTOR(k_https, "https://");
@@ -912,6 +917,8 @@ static int add_prefix(const config *c, const url_t *host, const struct dsc$descr
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *               Changes g_group, g_init, g_nthreads, g_queue, g_sess and
 *               g_threads.
 *               Starts threads (CreateThread).
@@ -927,12 +934,14 @@ static int add_prefix(const config *c, const url_t *host, const struct dsc$descr
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int httpsys_start(const config *c, struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
     DSC_IN(err);
     static const $DESCRIPTOR(m_init, "HttpInitialize");
     static const $DESCRIPTOR(m_queue, "cannot create the HTTP.sys request queue");

@@ -470,8 +470,9 @@ static uint32_t map_flags(unsigned int f)
 *       None
 *
 * Side effects: Changes g_ls, g_ls_status, g_sync_usec and g_zone.
-*               Through vrt$$named_zone: changes g_default_once, g_named,
-*               g_reg, g_strzone_once and g_zones; may end the process.
+*               Through vrt$$named_zone: changes g_default_once,
+*               g_fatal_entered, g_named, g_reg, g_strzone_once and g_zones;
+*               may end the process.
 *
 * Change history:
 *
@@ -522,13 +523,14 @@ static void ls_init(void)
 *       name       dsc$descriptor *  const           IN
 *
 * Side effects: Changes g_lsname.
-*               Through str$analyze_sdesc: changes g_default_once, g_reg and
-*               g_strzone_once; may end the process.
+*               Through str$analyze_sdesc: changes g_default_once,
+*               g_fatal_entered, g_reg and g_strzone_once; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       A name descriptor STR$ does not read ends the process (was SS$_BADPARAM)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -537,7 +539,10 @@ unsigned int vrt$set_lockspace(const struct dsc$descriptor *name)
 {
     unsigned short len;
     char *p;
-    if (!VRT$OK(str$analyze_sdesc(name, &len, &p))) return SS$_BADPARAM;
+    /* a descriptor STR$ does not read is a program error: it ends the
+     * process there (vrt$routines.h, "program errors"), so what comes back
+     * is a name that was read */
+    (void) str$analyze_sdesc(name, &len, &p);
     if (len == 0 || len > DLM_LOCKSPACE_LEN) return SS$_IVBUFLEN;
     if (g_ls) return SS$_BADCONTEXT;           /* already open           */
     vrt$$move(g_lsname, p, len);
@@ -797,13 +802,14 @@ static void blk_ast(void *arg)
 * Side effects: Signals events or other threads (pthread_cond_broadcast).
 *               Through bast_release, lk_register, str$analyze_sdesc,
 *               sys$clref, sys$setef, vl_free and 3 more: changes g_astcnt,
-*               g_default_once, g_ef, g_reg, g_strzone_once, g_tab, g_tail and
-*               t_zstatus; may end the process.
+*               g_default_once, g_ef, g_fatal_entered, g_reg, g_strzone_once,
+*               g_tab, g_tail and 1 more; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       A resource name STR$ does not read ends the process (was SS$_BADPARAM)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -908,10 +914,11 @@ static unsigned int enq_req(int wait, unsigned int efn, unsigned int lkmode,
         size_t n;
 
         if (!resnam) { pthread_mutex_unlock(&g_lm); return SS$_ACCVIO; }
-        if (!VRT$OK(str$analyze_sdesc(resnam, &rl, &rn))) {
-            pthread_mutex_unlock(&g_lm);
-            return SS$_BADPARAM;
-        }
+        /* A resource name that is no string STR$ reads is a program error
+         * and ends the process there, with the lock manager's mutex held -
+         * nothing in the report takes it (vrt$routines.h, "program
+         * errors"). What comes back is a name that was read. */
+        (void) str$analyze_sdesc(resnam, &rl, &rn);
         if (rl < 1 || rl > LCK$K_RESNAMLEN) { pthread_mutex_unlock(&g_lm); return SS$_IVBUFLEN; }
         if ((flags & LCK$M_SYSTEM) && !vrt$$has_priv(PRV$V_SYSLCK)) {
             pthread_mutex_unlock(&g_lm);
@@ -1120,9 +1127,9 @@ static unsigned int enq_req(int wait, unsigned int efn, unsigned int lkmode,
 *       rsdm_id    unsigned int      -               IN
 *
 * Side effects: Through enq_req, vrt$$acb_alloc, vrt$$acb_release: changes
-*               g_astcnt, g_default_once, g_ef, g_reg, g_strzone_once, g_tab,
-*               g_tail and t_zstatus; signals events or other threads; may end
-*               the process.
+*               g_astcnt, g_default_once, g_ef, g_fatal_entered, g_reg,
+*               g_strzone_once, g_tab, g_tail and 1 more; signals events or
+*               other threads; may end the process.
 *
 * Change history:
 *
@@ -1191,8 +1198,8 @@ static unsigned int enq_common(int wait, unsigned int efn, unsigned int lkmode,
 *       rsdm_id    unsigned int      -               IN
 *
 * Side effects: Through enq_common: changes g_astcnt, g_default_once, g_ef,
-*               g_reg, g_strzone_once, g_tab, g_tail and t_zstatus; signals
-*               events or other threads; may end the process.
+*               g_fatal_entered, g_reg, g_strzone_once, g_tab, g_tail and 1
+*               more; signals events or other threads; may end the process.
 *
 * Change history:
 *
@@ -1234,8 +1241,8 @@ unsigned int sys$enq(unsigned int efn, unsigned int lkmode, struct _lksb *lksb,
 *       rsdm_id    unsigned int      -               IN
 *
 * Side effects: Through enq_common: changes g_astcnt, g_default_once, g_ef,
-*               g_reg, g_strzone_once, g_tab, g_tail and t_zstatus; signals
-*               events or other threads; may end the process.
+*               g_fatal_entered, g_reg, g_strzone_once, g_tab, g_tail and 1
+*               more; signals events or other threads; may end the process.
 *
 * Change history:
 *

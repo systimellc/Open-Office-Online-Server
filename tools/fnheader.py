@@ -24,7 +24,14 @@
 #   checks        DSC_IN / DSC64_IN at the head of every product function for
 #                 each descriptor it reads (IN or IN/OUT); an OUT descriptor -
 #                 one the function makes, into an uninitialised variable of
-#                 the caller - is not checked: it has nothing to be valid yet
+#                 the caller - is not checked: it has nothing to be valid yet.
+#                 BLK_IN / BLK_IN_OPT for each control block it is given
+#                 (dsc.h, "control blocks": a structure whose first member is
+#                 a blk_head), except where the function makes the block:
+#                 its first use of the parameter - after a mem_fill of the
+#                 whole block, if there is one - is blk_init(&p->blk, ...),
+#                 or passes it to a function that makes it (to a fixed
+#                 point). In parameter order, descriptors and blocks alike
 #
 # --write regenerates the derived parts and keeps what was written by hand;
 # --check fails (exit 1) if --write would change a file, and so finds a
@@ -92,7 +99,8 @@ SKIP = {'src/common/web_assets.h', 'src/common/brand_assets.h', 'src/common/self
 # being reported (dsc.c, dsc_fatal and the report of a segmentation fault -
 # its lines built in place by the fl_ functions; the outputs of winplat.c
 # and lokworker.c)
-NO_CHECK = {'dsc_ok', 'dsc64_ok', 'dsc_fatal', 'fatal_line', 'frame_line', 'stderr_line', 'append_x64',
+NO_CHECK = {'dsc_ok', 'dsc64_ok', 'dsc_fatal', 'blk_ok', 'blk_fatal',
+            'fatal_line', 'frame_line', 'stderr_line', 'append_x64',
             'stack_lines', 'fatal_to_log', 'fatal_to_note', 'log_put',
             'fl_text', 'fl_hex', 'fl_dec', 'fl_out', 'fault_head', 'addr_where', 'fault_filter', 'fault_signal'}
 
@@ -293,6 +301,48 @@ def pointee_const(p):
     parts = base.split('*')
     seg = parts[-2] if len(parts) >= 3 else parts[0]
     return bool(re.search(r'\bconst\b', seg))
+
+
+def control_blocks():
+    """the names of the types that are control blocks: a typedef'd structure
+    whose first member is "blk_head blk;" (dsc.h, "control blocks"),
+    anywhere in the product's sources"""
+    out = set()
+    for d in PRODUCT_DIRS:
+        for name in sorted(os.listdir(os.path.join(ROOT, d))):
+            if not name.endswith(('.c', '.h')):
+                continue
+            text = mask(open(os.path.join(ROOT, d, name), encoding='utf-8', errors='replace').read())
+            for mm in re.finditer(r'\btypedef\s+struct\s*[\w$]*\s*\{\s*blk_head\s+blk\s*;', text):
+                depth, j = 0, text.index('{', mm.start())
+                while j < len(text):
+                    if text[j] == '{':
+                        depth += 1
+                    elif text[j] == '}':
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    j += 1
+                tail = re.match(r'\}\s*([A-Za-z_]\w*)\s*;', text[j:])
+                if tail:
+                    out.add(tail.group(1))
+    return out
+
+
+CONTROL_BLOCKS = set()          # filled by main(), from control_blocks()
+
+
+def blk_kind(p):
+    """the type of a parameter that is one control block by reference, or
+    None"""
+    t = ' '.join(p.split())
+    if '**' in t or '[' in t:
+        return None
+    mm = re.search(r'(?:^|\s)(?:const\s+)?(?:struct\s+)?([A-Za-z_]\w*)\s*\*\s*(?:const\s+)?\w+$', t)
+    return mm.group(1) if mm and mm.group(1) in CONTROL_BLOCKS else None
+
+
+CHECK_MACROS = r'(?:DSC64_IN_OPT|DSC64_IN|DSC_IN_OPT|DSC_IN|BLK_IN_OPT|BLK_IN)'
 
 
 def dsc_kind(p):
@@ -524,8 +574,8 @@ INIT_CALLS = {'mem_fill': {0}, 'mem_move': {0}, 'dsc64_get': {0}, 'dsc_copy_out'
 FREE_ARG = {'str$free1_dx': 0, 'dsc64_free1': 0, 'buf_free': 0, 'dsc_wipe': 0, 'zfree': 1, 'lib$free_vm': 1,
             'lib$free_vm_64': 1}
 # macros that only read what they are given (winutil.h, dsc.h, stsdef.h)
-READ_MACROS = {'sizeof', 'W', 'WZ', 'DSC_IN', 'DSC_IN_OPT', 'DSC64_IN', 'DSC64_IN_OPT', '$VMS_STATUS_SUCCESS',
-               'ARRAY_SIZE', 'offsetof'}
+READ_MACROS = {'sizeof', 'W', 'WZ', 'DSC_IN', 'DSC_IN_OPT', 'DSC64_IN', 'DSC64_IN_OPT', 'BLK_IN', 'BLK_IN_OPT',
+               '$VMS_STATUS_SUCCESS', 'ARRAY_SIZE', 'offsetof'}
 STOP_PROCESS = re.compile(r'^(TerminateProcess|ExitProcess|_exit|exit|RaiseFailFastException|abort)$')
 
 # vmsrt routines whose pointer parameters are written (the others are read),
@@ -634,23 +684,98 @@ class Project:
                             if j < len(c.params) and j not in nullable[c]:
                                 nullable[c].add(j)
                                 changed = True
-        # the descriptor checks this function must have
+        # the control blocks each function makes (to a fixed point): those
+        # are not checked by it - they are not blocks yet when it is called
+        makes = {fn: set() for fn in self.all}
+        changed = True
+        while changed:
+            changed = False
+            for fn in self.all:
+                for k, p in enumerate(fn.params):
+                    if k not in makes[fn] and blk_kind(p) and self.makes_block(fn, fn.names[k], makes):
+                        makes[fn].add(k)
+                        changed = True
+        # control block parameters that are arrays of blocks: indexed or
+        # stepped through in the body, or handed on to a function that takes
+        # them as an array (to a fixed point). Each element is made and
+        # checked where it is used; a check of the first one would check one
+        # the function may be about to make
+        arrays = {fn: set() for fn in self.all}
         for fn in self.all:
-            fn.checks = []
+            for k, p in enumerate(fn.params):
+                nm = fn.names[k]
+                if blk_kind(p) and (re.search(r'\b' + re.escape(nm) + r'\s*\[', fn.body) or
+                                    re.search(r'\b' + re.escape(nm) + r'\s*\+', fn.body)):
+                    arrays[fn].add(k)
+        changed = True
+        while changed:
+            changed = False
+            for fn in self.all:
+                for k, p in enumerate(fn.params):
+                    if k in arrays[fn] or not blk_kind(p):
+                        continue
+                    nm = fn.names[k]
+                    for callee, args, off in fn.calls:
+                        hit = [j for j, a in enumerate(args) if re.match(r'^\(?\s*' + re.escape(nm) + r'\s*\)?$',
+                                                                        a.strip())]
+                        if any(j in arrays.get(c, ()) for c in self.resolve(fn, callee) for j in hit):
+                            arrays[fn].add(k)
+                            changed = True
+                            break
+        # the checks this function must have: descriptors and control blocks,
+        # in the order of the parameters
+        for fn in self.all:
+            fn.checks, fn.bchecks, fn.check_lines = [], [], []
             if self.library(fn) == 'vmsrt' or fn.name in NO_CHECK or fn.file.startswith('installer/'):
                 continue
             for k, p in enumerate(fn.params):
+                nm = fn.names[k]
+                btype = blk_kind(p)
+                if btype:
+                    if k in arrays[fn]:
+                        continue    # an array of blocks (above)
+                    if k not in makes[fn]:
+                        macro = 'BLK_IN' + ('_OPT' if k in nullable[fn] else '')
+                        fn.bchecks.append((macro, nm, btype))
+                        fn.check_lines.append('%s(%s, %s);' % (macro, nm, btype))
+                    continue
                 kind = dsc_kind(p)
                 if not kind or fn.direction[k] == 'OUT':
                     continue
-                nm = fn.names[k]
                 if re.search(r'\b' + re.escape(nm) + r'\s*\[', fn.body) or re.search(r'\b' + re.escape(nm) + r'\s*\+',
                                                                                      fn.body):
                     continue        # an array of descriptors, not one
                 opt = k in nullable[fn]
                 macro = ('DSC64_IN' if kind == 64 else 'DSC_IN') + ('_OPT' if opt else '')
                 fn.checks.append((macro, nm))
+                fn.check_lines.append('%s(%s);' % (macro, nm))
         self.effects()
+
+    def makes_block(self, fn, nm, makes):
+        """does fn make the control block nm points to? Its first use of nm
+        - not a NULL test, not a check, not a mem_fill of the whole block -
+        is blk_init(&nm->blk, ...), or hands nm to a function that makes
+        it"""
+        body = fn.body
+        for at in self.uses(fn, nm):
+            pre = body[max(0, at - 24):at]
+            post = body[at:at + 48]
+            if re.search(CHECK_MACROS + r'\(\s*$', pre):
+                continue
+            if re.search(r'\bmem_fill\s*\(\s*$', pre) or re.search(r'\bsizeof\s*\(?\s*\*?\s*$', pre):
+                continue
+            if re.search(r'\bblk_init\s*\(\s*&\s*\(?\s*$', pre) and \
+                    re.match(re.escape(nm) + r'\s*\)?\s*->\s*blk\b', post):
+                return True
+            for callee, args, off in fn.calls:
+                if not (off <= at < off + len(callee) + 2 + sum(len(x) + 2 for x in args)):
+                    continue
+                for j, a in enumerate(args):
+                    if re.match(r'^\(?\s*' + re.escape(nm) + r'\s*\)?$', a.strip()):
+                        if any(j in makes.get(c, ()) for c in self.resolve(fn, callee)):
+                            return True
+            return False
+        return False
 
     def uses(self, fn, nm):
         """offsets of the uses of nm that are not NULL tests"""
@@ -800,6 +925,9 @@ class Project:
                 nms = [nm for _, nm in fn.checks]
                 fn.effect_lines.append('Stops the process with a stack dump (dsc_fatal) if ' + join_or(nms) +
                                        (' is' if len(nms) == 1 else ' are') + ' not a valid descriptor.')
+            if fn.bchecks:
+                what = ['%s is not a valid %s' % (nm, t) for _, nm, t in fn.bchecks]
+                fn.effect_lines.append('Stops the process with a stack dump (blk_fatal) if ' + join_or(what) + '.')
             if d['stop']:
                 fn.effect_lines.append('Ends the process.')
             if d['globals']:
@@ -1108,8 +1236,18 @@ def generate(project, descriptions, protos, missing):
                 missing.append((key, fn))
                 desc = ['(no description)']
             if hist is None:
-                what = 'Header added' + ('; descriptor parameters checked' if fn.checks else '')
+                what = 'Header added' + ('; descriptor parameters checked' if fn.check_lines else '')
                 hist = [hist_line(TODAY, DESIGNER, CODER, what)]
+            else:
+                # A control block check this script adds to a function that
+                # has a header is a change of the function like any other
+                # (coding standard 3): its history says so, once - the next
+                # run finds the check there and adds nothing
+                body_now = text[fn.body_open:fn.body_close + 1]
+                have_b = set(re.findall(r'^[ \t]*(BLK_IN(?:_OPT)?\(\w+, \w+\));', body_now, re.M))
+                want_b = set(c.rstrip(';') for c in fn.check_lines if c.startswith('BLK_IN'))
+                if want_b - have_b:
+                    hist.append(hist_line(TODAY, DESIGNER, CODER, 'Its control block parameters checked (BLK_IN)'))
             for h in hist:
                 if not HIST_LINE.match(h):
                     BAD_HIST.append('%s: %s' % (key, h))
@@ -1117,10 +1255,10 @@ def generate(project, descriptions, protos, missing):
             edits.append((start, fn.head_off, hdr))
             # the checks at the head of the body
             body_text = text[fn.body_open:fn.body_close + 1]
-            have = re.findall(r'^\s*(DSC64_IN_OPT|DSC64_IN|DSC_IN_OPT|DSC_IN)\((\w+)\);[ \t]*\n', body_text[1:], re.M)
-            want = ['%s(%s);' % c for c in fn.checks]
+            want = fn.check_lines
             # existing checks: the run of check lines right after the brace
-            m2 = re.match(r'\{\n((?:[ \t]*DSC(?:64)?_IN(?:_OPT)?\(\w+\);[ \t]*\n)*)', body_text)
+            m2 = re.match(r'\{\n((?:[ \t]*(?:DSC(?:64)?_IN(?:_OPT)?\(\w+\)|BLK_IN(?:_OPT)?\(\w+, \w+\));[ \t]*\n)*)',
+                          body_text)
             run = m2.group(1) if m2 else ''
             ind = '    '
             new_run = ''.join(ind + w + '\n' for w in want)
@@ -1158,6 +1296,7 @@ def main():
         sys.exit('fnheader: --coder: 1 to %d characters (the column of the change history)' % CODER_W)
     globals()['DESIGNER'] = a.designer
     globals()['CODER'] = a.coder
+    CONTROL_BLOCKS.update(control_blocks())
     project = Project(rel_files())
     project.analyse()
     descriptions = json.load(open(a.descriptions)) if a.descriptions else {}
@@ -1168,7 +1307,7 @@ def main():
         json.dump({k: '' for k, _ in missing}, open(a.missing, 'w'), indent=1)
     if a.report:
         n = sum(len(project.fns[f]) for f in project.files)
-        ch = sum(len(fn.checks) for fn in project.all)
+        ch = sum(len(fn.check_lines) for fn in project.all)
         print('fnheader: %d functions, %d descriptor checks, %d without a description' % (n, ch, len(missing)))
     changed = [f for f in project.files if new[f] != project.text[f]]
     if a.write:

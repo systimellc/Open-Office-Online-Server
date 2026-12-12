@@ -200,51 +200,65 @@ static void set_aflags(void *d, unsigned char b)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       One exit: the size in a variable
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static size_t elem_bytes(const void *d)
 {
+    size_t bytes = HDR(d)->dsc$w_length;
     if (HDR(d)->dsc$b_dtype == DSC$K_DTYPE_P)        /* packed decimal   */
-        return (size_t) HDR(d)->dsc$w_length / 2 + 1;
-    return HDR(d)->dsc$w_length;
+        bytes = (size_t) HDR(d)->dsc$w_length / 2 + 1;
+    return bytes;
 }
 
 /*
 * Function: check
 *
-* Description: SS$_NORMAL if d is an array descriptor this module can work
-*              with: class A or NCA, 1 to DSC$K_MAX_DIMCT dimensions, with
-*              multipliers (FL_COEFF - addresses are computed from them) and
-*              not an aligned bit string (SS$_UNSUPPORTED); SS$_ACCVIO for
-*              NULL, SS$_BADPARAM otherwise.
+* Description: SS$_NORMAL if d, given to the routine named routine, is an array
+*              descriptor this module can work with: class A or NCA, 1 to
+*              DSC$K_MAX_DIMCT dimensions, with multipliers (FL_COEFF -
+*              addresses are computed from them; SS$_BADPARAM without) and not
+*              an aligned bit string (SS$_UNSUPPORTED). No descriptor, another
+*              class or another number of dimensions is a program error and
+*              ends the process (vrt$$fatal).
 *
 * Parameters:
 *
 *       Parameter  Datatype  const/volatile  Input/Output/Both
+*       routine    char *    const           IN
 *       d          void *    const           IN
 *
-* Side effects: None.
+* Side effects: Through vrt$$fatal: changes g_fatal_entered; may end the
+*               process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       What no array descriptor can be ends the process, in the routine named
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static unsigned int check(const void *d)
+static unsigned int check(const char *routine, const void *d)
 {
-    if (!d) return SS$_ACCVIO;
-    if (HDR(d)->dsc$b_class != DSC$K_CLASS_A &&
-        HDR(d)->dsc$b_class != DSC$K_CLASS_NCA) return SS$_BADPARAM;
+    unsigned int s = SS$_NORMAL;
+    /* What no array descriptor can be is a program error - no descriptor,
+     * a class that is no array class, a number of dimensions outside 1 to
+     * DSC$K_MAX_DIMCT: it ends the process (vrt$routines.h, "program
+     * errors"). What an array descriptor may be but this module does not
+     * work with - no multipliers, an aligned bit string - is answered with
+     * a status, as it always was. */
+    if (!d) vrt$$fatal(routine, SS$_ACCVIO, "no descriptor: the pointer to it is NULL", d, 0);
+    if (HDR(d)->dsc$b_class != DSC$K_CLASS_A && HDR(d)->dsc$b_class != DSC$K_CLASS_NCA)
+        vrt$$fatal(routine, SS$_BADPARAM, "the class is no array class (A, NCA)", d, 32);
     if (HDR(d)->dsc$b_dimct < 1 || HDR(d)->dsc$b_dimct > DSC$K_MAX_DIMCT)
-        return SS$_BADPARAM;
-    if (!(aflags(d) & DSC$M_FL_COEFF)) return SS$_BADPARAM;
-    if (HDR(d)->dsc$b_dtype == DSC$K_DTYPE_V) return SS$_UNSUPPORTED;
-    return SS$_NORMAL;
+        vrt$$fatal(routine, SS$_BADPARAM, "the number of dimensions is not 1 to 255", d, 32);
+    if (!(aflags(d) & DSC$M_FL_COEFF)) s = SS$_BADPARAM;
+    else if (HDR(d)->dsc$b_dtype == DSC$K_DTYPE_V) s = SS$_UNSUPPORTED;
+    return s;
 }
 
 /*
@@ -275,6 +289,7 @@ static unsigned int check(const void *d)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       The three layouts are three branches; no early return
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -285,9 +300,7 @@ static void strides(const void *d, int64_t *st)
     const int *c = coefp(d);
     if (HDR(d)->dsc$b_class == DSC$K_CLASS_NCA) {
         for (k = 0; k < n; k++) st[k] = c[k];
-        return;
-    }
-    if (aflags(d) & DSC$M_FL_COLUMN) {
+    } else if (aflags(d) & DSC$M_FL_COLUMN) {
         st[0] = (int64_t) elem_bytes(d);
         for (k = 1; k < n; k++) st[k] = st[k - 1] * c[k - 1];
     } else {
@@ -409,12 +422,13 @@ unsigned int vrt$array_init(void *desc, unsigned int class_code,
 *       lower_bound  int *         -               OUT
 *       upper_bound  int *         -               OUT
 *
-* Side effects: None.
+* Side effects: Through check: changes g_fatal_entered; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       A descriptor that is no array descriptor ends the process (check)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -422,7 +436,7 @@ unsigned int vrt$array_init(void *desc, unsigned int class_code,
 unsigned int vrt$array_bounds(const void *desc, unsigned int dim,
                               int *lower_bound, int *upper_bound)
 {
-    unsigned int s = check(desc);
+    unsigned int s = check("VRT$ARRAY_BOUNDS", desc);
     if (!VRT$OK(s)) return s;
     if (dim < 1 || dim > HDR(desc)->dsc$b_dimct) return SS$_BADPARAM;
     if (!(aflags(desc) & DSC$M_FL_BOUNDS)) return SS$_UNSUPPORTED;
@@ -446,19 +460,20 @@ unsigned int vrt$array_bounds(const void *desc, unsigned int dim,
 *       desc       void *      const           IN
 *       count      uint64_t *  -               OUT
 *
-* Side effects: None.
+* Side effects: Through check: changes g_fatal_entered; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       A descriptor that is no array descriptor ends the process (check)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 unsigned int vrt$array_count(const void *desc, uint64_t *count)
 {
-    unsigned int s = check(desc), k;
+    unsigned int s = check("VRT$ARRAY_COUNT", desc), k;
     uint64_t n = 1;
     if (!VRT$OK(s)) return s;
     if (!(aflags(desc) & DSC$M_FL_BOUNDS)) return SS$_UNSUPPORTED;
@@ -486,19 +501,20 @@ unsigned int vrt$array_count(const void *desc, uint64_t *count)
 *       sub        int *     const           IN
 *       addr       char **   -               OUT
 *
-* Side effects: None.
+* Side effects: Through check: changes g_fatal_entered; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       A descriptor that is no array descriptor ends the process (check)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 unsigned int vrt$array_elem(const void *desc, const int *sub, char **addr)
 {
-    unsigned int s = check(desc), k, n;
+    unsigned int s = check("VRT$ARRAY_ELEM", desc), k, n;
     int64_t st[DSC$K_MAX_DIMCT], off = 0;
     if (!VRT$OK(s)) return s;
     if (!sub || !addr) return SS$_ACCVIO;
@@ -520,6 +536,49 @@ unsigned int vrt$array_elem(const void *desc, const int *sub, char **addr)
  * laid-out arrays.
  */
 /*
+* Function: odo_next
+*
+* Description: next subscript tuple, last dimension fastest; 0 after the last
+*              one
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       d          void *    const           IN
+*       sub        int *     -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       The loop ends by its condition, one exit; stands before vrt$array_iterate
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int odo_next(const void *d, int *sub)
+{
+    unsigned int k = HDR(d)->dsc$b_dimct;
+    int stepped = 0;
+    /* Like an odometer, from the last subscript: one that is below its
+     * upper bound moves on by one, and that is the step. One that is at
+     * its upper bound goes back to its lower bound, and the subscript
+     * before it is looked at. When all have gone back, there was no next
+     * tuple. */
+    while (!stepped && k-- > 0) {
+        if (sub[k] < boundp(d)[2 * k + 1]) {
+            sub[k]++;
+            stepped = 1;
+        } else {
+            sub[k] = boundp(d)[2 * k];
+        }
+    }
+    return stepped;
+}
+
+/*
 * Function: vrt$array_iterate
 *
 * Description: odometer over all subscripts, first dimension varies slowest
@@ -533,38 +592,39 @@ unsigned int vrt$array_elem(const void *desc, const int *sub, char **addr)
 *
 * Side effects: Calls cb, which the caller passed: what that does is the
 *               caller's.
+*               Through check: changes g_fatal_entered; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       The walk ends by its condition and steps with odo_next; no break
+*   2026-12-11  Bruli       Claude       A descriptor that is no array descriptor ends the process (check)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 unsigned int vrt$array_iterate(const void *desc, vrt$array_cb cb, void *arg)
 {
-    unsigned int s = check(desc), n, k;
+    unsigned int s = check("VRT$ARRAY_ITERATE", desc), n, k;
     int sub[DSC$K_MAX_DIMCT];
     int64_t st[DSC$K_MAX_DIMCT];
+    int more = 1;
     if (!VRT$OK(s)) return s;
     if (!cb) return SS$_ACCVIO;
     if (!(aflags(desc) & DSC$M_FL_BOUNDS)) return SS$_UNSUPPORTED;
     n = HDR(desc)->dsc$b_dimct;
     strides(desc, st);
     for (k = 0; k < n; k++) sub[k] = boundp(desc)[2 * k];
-    for (;;) {
+    /* every element in turn (odo_next), as long as the callback succeeds:
+     * its first failure ends the walk and is the result */
+    while (more && VRT$OK(s)) {
         int64_t off = 0;
         for (k = 0; k < n; k++) off += (int64_t) sub[k] * st[k];
         s = cb((char *) ((uintptr_t) *a0p(desc) + (uintptr_t) off), sub, arg);
-        if (!VRT$OK(s)) return s;
-        for (k = n; k-- > 0;) {
-            if (sub[k] < boundp(desc)[2 * k + 1]) { sub[k]++; break; }
-            sub[k] = boundp(desc)[2 * k];
-        }
-        if (k == (unsigned int) -1) break;
+        if (VRT$OK(s)) more = odo_next(desc, sub);
     }
-    return SS$_NORMAL;
+    return VRT$OK(s) ? SS$_NORMAL : s;
 }
 
 /*
@@ -587,12 +647,13 @@ unsigned int vrt$array_iterate(const void *desc, vrt$array_cb cb, void *arg)
 *       hi         int *     const           IN
 *       step       int *     const           IN
 *
-* Side effects: None.
+* Side effects: Through check: changes g_fatal_entered; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       A descriptor that is no array descriptor ends the process (check)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -601,7 +662,7 @@ unsigned int vrt$array_section(void *nca, const void *src, const int *lo,
                                const int *hi, const int *step)
 {
     struct dsc$descriptor_a *d = (struct dsc$descriptor_a *) nca;
-    unsigned int s = check(src), n, k;
+    unsigned int s = check("VRT$ARRAY_SECTION", src), n, k;
     int64_t st[DSC$K_MAX_DIMCT], start = 0, a0off = 0;
     uint64_t total;
     int *c, *b;
@@ -682,38 +743,6 @@ static void extent(const void *d, const int64_t *st, uintptr_t *lo, uintptr_t *h
 }
 
 /*
-* Function: odo_next
-*
-* Description: next subscript tuple, last dimension fastest; 0 after the last
-*              one
-*
-* Parameters:
-*
-*       Parameter  Datatype  const/volatile  Input/Output/Both
-*       d          void *    const           IN
-*       sub        int *     -               IN/OUT
-*
-* Side effects: None.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static int odo_next(const void *d, int *sub)
-{
-    unsigned int k;
-    for (k = HDR(d)->dsc$b_dimct; k-- > 0;) {
-        if (sub[k] < boundp(d)[2 * k + 1]) { sub[k]++; return 1; }
-        sub[k] = boundp(d)[2 * k];
-    }
-    return 0;
-}
-
-/*
 * Function: elem_at
 *
 * Description: The address of the element with the zero-based subscripts sub of
@@ -763,13 +792,14 @@ static char *elem_at(const void *d, const int *sub, const int64_t *st)
 *       dst        void *    -               IN/OUT
 *       src        void *    const           IN
 *
-* Side effects: Through lib$free_vm_64, lib$get_vm_64: changes g_default_once
-*               and g_reg; may end the process.
+* Side effects: Through lib$free_vm_64, lib$get_vm_64, vrt$array_count: changes
+*               g_default_once, g_fatal_entered and g_reg; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       Overlapping or not are two branches; success has one exit
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -805,12 +835,12 @@ unsigned int vrt$array_copy(void *dst, const void *src)
         for (i = 0; i < cs; i++, odo_next(dst, sd))
             vrt$$move(elem_at(dst, sd, std), tmp + i * len, len);
         lib$free_vm_64(&tbytes, &tmp, NULL);
-        return SS$_NORMAL;
-    }
-    for (i = 0; i < cs; i++) {
-        vrt$$move(elem_at(dst, sd, std), elem_at(src, ss, sts), len);
-        odo_next(dst, sd);
-        odo_next(src, ss);
+    } else {
+        for (i = 0; i < cs; i++) {
+            vrt$$move(elem_at(dst, sd, std), elem_at(src, ss, sts), len);
+            odo_next(dst, sd);
+            odo_next(src, ss);
+        }
     }
     return SS$_NORMAL;
 }
@@ -887,13 +917,15 @@ unsigned int vrt$array_alloc(const unsigned int *zone_id, unsigned int dtype,
 *       d          dsc$descriptor_a *  -               IN/OUT
 *
 * Side effects: Can give the memory of d back (it is empty then).
-*               Through lib$free_vm_64: changes g_default_once and g_reg; may
-*               end the process.
+*               Through check, lib$free_vm_64, vrt$$fatal: changes
+*               g_default_once, g_fatal_entered and g_reg; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       A descriptor that is no array descriptor ends the process (check)
+*   2026-12-11  Bruli       Claude       An array VRT$ARRAY_ALLOC did not make ends the process (was LIB$_BADBLOADR)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -901,13 +933,15 @@ unsigned int vrt$array_alloc(const unsigned int *zone_id, unsigned int dtype,
 unsigned int vrt$array_free(const unsigned int *zone_id,
                             struct dsc$descriptor_a *d)
 {
-    unsigned int s = check(d);
+    unsigned int s = check("VRT$ARRAY_FREE", d);
     uint64_t total;
     if (!VRT$OK(s)) return s;
     /* only a descriptor made by vrt$array_alloc() has its data right behind
-     * it; anything else would make us free a block we did not allocate */
+     * it; anything else would make us free a block we did not allocate - a
+     * descriptor this routine does not take, a program error that ends the
+     * process (vrt$routines.h, "program errors") */
     if (d->dsc$a_pointer != (char *) d + VRT$ALIGN_UP(DSC$K_A_SIZE(d->dsc$b_dimct), 16))
-        return LIB$_BADBLOADR;           /* not from vrt$array_alloc    */
+        vrt$$fatal("VRT$ARRAY_FREE", LIB$_BADBLOADR, "an array that VRT$ARRAY_ALLOC did not make", d, 32);
     total = VRT$ALIGN_UP(DSC$K_A_SIZE(d->dsc$b_dimct), 16) + d->dsc$l_arsize;
     return lib$free_vm_64(&total, &d, zone_id);
 }

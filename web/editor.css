@@ -225,6 +225,32 @@ body.slides main#stage:fullscreen{background:#000}
 /* an attendee follows the presenter: nothing to click */
 body.attendee #bar .nav{display:none}
 
+/* ---- a presentation that is edited (body data-kind="deck", web/deck.html,
+   from 0.53.0): the slides as small pictures on the left, as in the reading
+   view above, and the slide in the rest of the window - in the middle of
+   it, where the script puts it (editor.js, centre). A hidden slide's
+   picture is paler and its number struck through, as PowerPoint shows
+   one. The pointer is an arrow: a click selects a shape, a click into its
+   text puts the cursor there. */
+body.edit[data-kind=deck] #deck{flex:1;min-height:0;display:flex}
+body.edit[data-kind=deck] #thumbs{flex:none;width:190px;overflow-x:hidden;overflow-y:auto;position:relative;
+background:#f3f2f1;border-right:1px solid #d2d0ce;padding:10px 0 2px}
+body.edit[data-kind=deck] #thumbs .thumb{display:block;position:relative;margin:0 0 10px 28px;padding:2px;
+background:none;border:2px solid transparent;border-radius:2px;cursor:pointer}
+body.edit[data-kind=deck] #thumbs .thumb.on{border-color:#008c95}
+body.edit[data-kind=deck] #thumbs .thumb:focus-visible{outline:2px solid #006d75;outline-offset:1px}
+body.edit[data-kind=deck] #thumbs .thumb .n{position:absolute;left:-24px;top:0;width:18px;text-align:right;
+font-size:12px;color:#605e5c}
+body.edit[data-kind=deck] #thumbs .thumb.on .n{color:#006d75;font-weight:600}
+body.edit[data-kind=deck] #thumbs .thumb.hid .n{text-decoration:line-through}
+body.edit[data-kind=deck] #thumbs .thumb.hid canvas{opacity:.45}
+body.edit[data-kind=deck] #thumbs canvas{display:block;background:#fff;box-shadow:0 0 0 1px #c8c6c4}
+/* no room kept for a scroll bar: a slide fitted into the window has none,
+   and the room would push it off the middle */
+body.edit[data-kind=deck] main#paper{min-width:0;cursor:default;scrollbar-gutter:auto}
+/* a phone held upright has no room for the pictures beside the slide */
+@media (max-width:600px){body.edit[data-kind=deck] #thumbs{display:none}}
+
 /* ---- a pointer that can be over something without pressing it: what it is
    over is shown. Not for a finger - there the last thing touched would
    stay marked. */

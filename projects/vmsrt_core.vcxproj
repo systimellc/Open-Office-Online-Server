@@ -42,6 +42,7 @@
   <ItemGroup>
     <ClCompile Include="..\vmsrt\src\movc.c" />
     <ClCompile Include="..\vmsrt\src\vm_zone.c" />
+    <ClCompile Include="..\vmsrt\src\fatal.c" />
     <ClCompile Include="..\vmsrt\src\descrip.c" />
     <ClCompile Include="..\vmsrt\src\str.c" />
     <ClCompile Include="..\vmsrt\src\farm.c" />

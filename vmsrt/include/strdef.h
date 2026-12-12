@@ -25,7 +25,11 @@
 #define __STRDEF_LOADED 1
 
 #define STR$_FACILITY   36
-#define STR$_NORMAL     0x00000001
+/* facility 36 (STR), message 0 with the facility bit, severity success -
+ * as LIB$_NORMAL is 0x00158001 for facility 21. (It read 1, which is the
+ * value of SS$_NORMAL, the system's own.) A success is tested by its low
+ * bit, not by its value: $VMS_STATUS_SUCCESS(s), (s & 1). */
+#define STR$_NORMAL     0x00248001
 #define STR$_FATINTERR  0x00248044
 #define STR$_DIVBY_ZER  0x0024804C
 #define STR$_ILLSTRCLA  0x00248054

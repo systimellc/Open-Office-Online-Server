@@ -38,6 +38,7 @@
 #define MAX_ALLOWED_HOSTS 64
 
 typedef struct config {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     /* ---- raw values ---------------------------------------------------- */
     struct dsc$descriptor external_url;  /* base URL clients use, e.g.
                                             https://oos.contoso.com          */
@@ -106,6 +107,13 @@ typedef struct config {
                                      LibreOffice of its own for as long as
                                      somebody reads it; 0: a view of a text
                                      is a PDF, as for the other formats    */
+    unsigned warm_min;            /* warm workers (app.c, "warm workers"):
+                                     LibreOffices started before a document
+                                     needs them - at least this many of each
+                                     LibreOffice in use (WarmWorkers) ...   */
+    unsigned warm_pct;            /* ... and this share, in percent, of the
+                                     documents open with it
+                                     (WarmWorkersPercent). Both 0: none.   */
     unsigned edit_timeout_s;      /* max wait for an interactive edit-worker
                                      reply; a load may take 3x, a save 300 s */
     unsigned autosave_s;          /* a changed document is saved to its host
@@ -136,7 +144,6 @@ typedef struct config {
     struct dsc$descriptor worker_path;     /* full path of lokworker(.exe)   */
     struct dsc$descriptor fonts_dir;       /* font files for every worker    */
     struct dsc$descriptor font_aliases;    /* "From=To; ...": other fonts    */
-    struct dsc$descriptor cluster_dir;     /* shared dir for the farm lock   */
 
     /* ---- derived by config_finish() ----------------------------------- */
     url_t    ext;
@@ -152,6 +159,7 @@ typedef struct config {
     struct dsc$descriptor viewer_ancestors; /* frame_ancestors + the viewer
                                                hosts                         */
 } config;
+#define config_BID BLK$K_CONFIG
 
 void config_init(config *c);      /* defaults, empty strings                 */
 void config_free(config *c);
@@ -236,9 +244,11 @@ enum { APP_NONE, APP_WORD, APP_EXCEL, APP_POWERPOINT, APP_PDF, APP_ONENOTE };
 int  policy_app_for(const struct dsc$descriptor *filename, struct dsc$descriptor *ext);
 
 typedef struct ext_entry {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     struct dsc$descriptor ext;    /* class S constant, lower case          */
     int                   app;
 } ext_entry;
+#define ext_entry_BID BLK$K_EXT_ENTRY
 extern const ext_entry policy_exts[];
 extern const unsigned  policy_nexts;
 

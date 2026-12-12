@@ -105,10 +105,18 @@ typedef struct { uint32_t index; uint8_t guid[16]; } gident;
  * packaging the bytes are an Object Data BLOB, held as a view (bytes): of
  * the image, or of a block of the zone put together from fragments
  * (onepkg.h) - raw is set and blob is not used. */
-typedef struct { uint8_t guid[16]; one_fcr blob; unsigned char raw; struct dsc64$descriptor bytes; } filedata;
+typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
+    uint8_t  guid[16];
+    one_fcr  blob;
+    unsigned char raw;
+    struct dsc64$descriptor bytes;
+} filedata;
+#define filedata_BID BLK$K_FILEDATA
 
 /* a build-time object: everything phase one learns about one object */
 typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     eguid    key;
     uint32_t jcid;
     /* decoded UTF-8: a 64-bit string in the document's zone (LIB$GET_VM_64).
@@ -166,6 +174,7 @@ typedef struct {
     uint8_t  entity[16];
     int      has_entity;
 } bobj;
+#define bobj_BID BLK$K_BOBJ
 
 /* bobj.ink_has: which of the ink values the file gave */
 #define INK_HAS_W      0x01u
@@ -251,6 +260,7 @@ typedef struct {
 } builder;
 
 struct one_doc {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     unsigned int zone;
     one_node   **pages;
     size_t       npage;
@@ -265,6 +275,7 @@ struct one_doc {
     uint32_t       colour;   /* the section's colour, ONE_NO_COLOUR if none     */
     one_doc_info   info;     /* what the reading met                            */
 };
+#define one_doc_BID BLK$K_ONE_DOC
 
 /* ---- small readers (explicit byte loops, like the rest of the tree) ------ */
 
@@ -533,6 +544,7 @@ static bobj *obj_slot(builder *b)
     {
         bobj *o = &b->objs[b->nobj++];
         mem_fill(o, 0, sizeof *o);
+        blk_init(&o->blk, bobj_BID, sizeof *o);
         /* zero bytes are not an empty 64-bit descriptor (its two marks):
          * the text is made a valid empty one before anything can read it */
         dsc64_init(&o->text);
@@ -591,13 +603,15 @@ static const filedata *find_fd(const builder *b, const uint8_t guid[16])
 *       out        dsc64$descriptor *  -               OUT
 *       mime       dsc$descriptor **   const           OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore or fd is not a valid filedata.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Raw bytes (server packaging)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -605,6 +619,8 @@ static const filedata *find_fd(const builder *b, const uint8_t guid[16])
 static int filedata_bytes(const onestore *s, const filedata *fd, struct dsc64$descriptor *out,
                           const struct dsc$descriptor **mime)
 {
+    BLK_IN_OPT(s, onestore);
+    BLK_IN(fd, filedata);
     /* the MIME type is one of three constants, handed out by address */
     static const $DESCRIPTOR(k_png, "image/png");
     static const $DESCRIPTOR(k_jpeg, "image/jpeg");
@@ -770,23 +786,27 @@ static unsigned u16_next(const struct dsc64$descriptor *value, size_t *i)
 *
 *       Parameter  Datatype            const/volatile  Input/Output/Both
 *       b          builder *           -               IN/OUT
-*       o          bobj *              -               OUT
+*       o          bobj *              -               IN/OUT
 *       value      dsc64$descriptor *  const           IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if o is not a
+*               valid bobj.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       Text as a 64-bit string (no 65535-byte limit)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void set_text(builder *b, bobj *o, const struct dsc64$descriptor *value)
 {
+    BLK_IN(o, bobj);
     DSC64_IN(value);
     uint64_t len = value->dsc64$pq_pointer ? value->dsc64$q_length : 0;
     uint64_t out = 0, p = 0;
@@ -860,23 +880,27 @@ static const uint16_t W1252[32] = {
 *
 *       Parameter  Datatype            const/volatile  Input/Output/Both
 *       b          builder *           -               IN/OUT
-*       o          bobj *              -               OUT
+*       o          bobj *              -               IN/OUT
 *       value      dsc64$descriptor *  const           IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if o is not a
+*               valid bobj.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (pages made in a browser)
 *   2026-12-08  Bruli       Claude       The code page table shared with enc_w1252
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void set_text_ascii(builder *b, bobj *o, const struct dsc64$descriptor *value)
 {
+    BLK_IN(o, bobj);
     DSC64_IN(value);
     const uint16_t *w1252 = W1252;
     const uint8_t *in = (const uint8_t *) value->dsc64$pq_pointer;
@@ -932,22 +956,26 @@ typedef struct { builder *b; bobj *o; } capctx;
 * Parameters:
 *
 *       Parameter  Datatype            const/volatile  Input/Output/Both
-*       o          bobj *              -               OUT
+*       o          bobj *              -               IN/OUT
 *       v          dsc64$descriptor *  const           IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if v is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if o is not a
+*               valid bobj.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void ink_dims(bobj *o, const struct dsc64$descriptor *v)
 {
+    BLK_IN(o, bobj);
     DSC64_IN(v);
     const uint8_t *d = (const uint8_t *) v->dsc64$pq_pointer;
     size_t len = d ? (size_t) v->dsc64$q_length : 0;
@@ -1168,6 +1196,7 @@ static bobj *claim_slot(builder *b, const eguid *key)
     if (o->kids) zfree(b->zone, o->kids);
     if (o->spaces) zfree(b->zone, o->spaces);
     mem_fill(o, 0, sizeof *o);
+    blk_init(&o->blk, bobj_BID, sizeof *o);
     /* as in obj_slot: zero bytes are not an empty 64-bit descriptor, and a
      * redeclared object without a text property would otherwise carry them
      * into its node (new_node copies text) */
@@ -1328,18 +1357,21 @@ static int is_rev_start(uint16_t id)
 *       node       one_filenode *  const           IN
 *       user       void *          -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int revscan_cb(const onestore *s, const one_filenode *node, void *user)
 {
+    BLK_IN(s, onestore);
     builder *b = (builder *) user;
     const uint8_t *f = one_bytes(s) + node->fnd_off;
 
@@ -1511,18 +1543,21 @@ static void take_revlist(builder *b, one_fcr list)
 *       node       one_filenode *  const           IN
 *       user       void *          -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int revref_cb(const onestore *s, const one_filenode *node, void *user)
 {
+    BLK_IN(s, onestore);
     (void) s;
     if (node->id == ONE_FND_REVISION_MANIFEST_LIST_REF) ((builder *) user)->last_revref = node->fnd_off;
     return 1;
@@ -1547,7 +1582,8 @@ static int revref_cb(const onestore *s, const one_filenode *node, void *user)
 *       node       one_filenode *  const           IN
 *       user       void *          -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
@@ -1555,12 +1591,14 @@ static int revref_cb(const onestore *s, const one_filenode *node, void *user)
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Read-only object declarations read too
 *   2026-12-06  Bruli       Claude       An object space's identity noted
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int build_cb(const onestore *s, const one_filenode *node, void *user)
 {
+    BLK_IN(s, onestore);
     builder *b = (builder *) user;
     const uint8_t *d = one_bytes(s);
 
@@ -1611,6 +1649,7 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
         size_t used = 0;
         one_fcr blob = one_fnd_ref(s, node, &used);
         if (used + 16 <= node->fnd_len && b->nfd < b->capfd) {
+            blk_init(&b->fd[b->nfd].blk, filedata_BID, sizeof b->fd[b->nfd]);
             mem_move(b->fd[b->nfd].guid, d + node->fnd_off + used, 16);
             b->fd[b->nfd].blob = blob;
             b->fd[b->nfd].raw = 0;
@@ -1775,7 +1814,8 @@ static int pkg_space(void *user, const one_xguid *osid)
 *       user       void *            -               IN/OUT
 *       po         one_pkg_object *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if po is not a
+*               valid one_pkg_object.
 *
 * Change history:
 *
@@ -1784,12 +1824,14 @@ static int pkg_space(void *user, const one_xguid *osid)
 *   2026-12-06  Bruli       Claude       Bytes as a view; a picture without its GUID
 *   2026-12-06  Bruli       Claude       The object spaces it references kept
 *   2026-12-08  Bruli       Claude       Marked as declared in a package (ONE_DECL_PKG)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int pkg_object(void *user, const one_pkg_object *po)
 {
+    BLK_IN(po, one_pkg_object);
     builder *b = (builder *) user;
     eguid key;
     bobj *o;
@@ -1843,6 +1885,7 @@ static int pkg_object(void *user, const one_pkg_object *po)
             o->img[15] ^= (uint8_t) (key.n >> 24);
             o->has_img = 1;
         }
+        blk_init(&b->fd[b->nfd].blk, filedata_BID, sizeof b->fd[b->nfd]);
         mem_move(b->fd[b->nfd].guid, o->img, 16);
         b->fd[b->nfd].blob.stp = 0;
         b->fd[b->nfd].blob.cb = 0;
@@ -1906,7 +1949,8 @@ static one_kind map_kind(uint32_t jcid)
 *       b          builder *  -               IN/OUT
 *       o          bobj *     -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if o is not a
+*               valid bobj.
 *
 * Change history:
 *
@@ -1914,15 +1958,18 @@ static one_kind map_kind(uint32_t jcid)
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Text is 64-bit
 *   2026-12-08  Bruli       Claude       src_text_ascii carried over
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static one_node *new_node(builder *b, bobj *o)
 {
+    BLK_IN(o, bobj);
     one_node *n = (one_node *) zalloc(b->zone, sizeof *n);
     if (!n) { b->oom = 1; return (one_node *) 0; }
     mem_fill(n, 0, sizeof *n);
+    blk_init(&n->blk, one_node_BID, sizeof *n);
     /* the three 64-bit strings of a node are valid, empty descriptors from
      * the start (zero bytes are not: the 64-bit form has its two marks) */
     dsc64_init(&n->image);
@@ -2083,18 +2130,21 @@ static int32_t ink_coord(double v)
 *       o          bobj *      const           IN
 *       n          one_node *  -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if o is not a
+*               valid bobj.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void ink_stroke(builder *b, const bobj *o, one_node *n)
 {
+    BLK_IN(o, bobj);
     const int64_t lim = (int64_t) 1 << 40;
     one_stroke *st = &n->stroke;
     const bobj *pen = (const bobj *) 0;
@@ -2440,6 +2490,7 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
     seen = (unsigned char *) zalloc(zone, b.nobj ? b.nobj : 1);
     if (!doc || !seen) { ONE_WHY(why, "out of memory"); return (one_doc *) 0; }
     mem_fill(doc, 0, sizeof *doc);
+    blk_init(&doc->blk, one_doc_BID, sizeof *doc);
     doc->zone = zone;
     doc->npage = 0;
     /* borrowed; must outlive the document, as the image/ink views and the
@@ -3421,12 +3472,15 @@ static one_node *title_run(one_node *page)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if newtext is
 *               not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-08  Bruli       Claude       pad8: the packaging's sets are not padded
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3436,6 +3490,7 @@ static int rewrite_pset(one_doc *doc, const onestore *s, one_fcr pset,
                         const one_node *n, int pad8, struct dsc64$descriptor *out,
                         unsigned int *st, const struct dsc$descriptor **why)
 {
+    BLK_IN(s, onestore);
     DSC64_IN(newtext);
     size_t base = (size_t) pset.stp, content = 0, toff = 0, told = 0, tnew = 0, newlen, padded;
     struct dsc64$descriptor part;   /* a piece of the source set, or of out */
@@ -3522,6 +3577,7 @@ static int rewrite_pset(one_doc *doc, const onestore *s, one_fcr pset,
 }
 
 typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     uint32_t space;
     eguid    key;                   /* the object's identity                */
     one_fcr  group;
@@ -3529,6 +3585,7 @@ typedef struct {
     one_fcr  old;                   /* its current property set             */
     struct dsc64$descriptor pset;   /* the new property set: zone memory */
 } pend;
+#define pend_BID BLK$K_PEND
 
 /*
 * Function: queue_title_metas
@@ -3558,7 +3615,8 @@ typedef struct {
 *       npq        size_t *           -               IN/OUT
 *       why        dsc$descriptor **  const           IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
@@ -3566,6 +3624,7 @@ typedef struct {
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-08  Bruli       Claude       Queued objects told apart by identity; the old set kept
 *   2026-12-08  Bruli       Claude       A one-byte title's cached copies written as UTF-16
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3573,6 +3632,7 @@ typedef struct {
 static unsigned int queue_title_metas(one_doc *doc, const onestore *s, const one_node *run,
                                       pend *pq, size_t *npq, const struct dsc$descriptor **why)
 {
+    BLK_IN(s, onestore);
     const bmeta *own = (const bmeta *) 0;
     size_t i, j, body;
     uint8_t two[2];                 /* a string's last UTF-16 unit, read out */
@@ -3643,6 +3703,7 @@ static unsigned int queue_title_metas(one_doc *doc, const onestore *s, const one
             if (made) dsc64_free1(&u16, doc->zone);
             return st != ONE_S_OK ? st : ONE_E_CORRUPT;
         }
+        blk_init(&pq[*npq].blk, pend_BID, sizeof pq[*npq]);
         pq[*npq].space    = m->space;
         mem_move(&pq[*npq].key, &m->key, sizeof pq[*npq].key);
         pq[*npq].group    = m->group;
@@ -3697,6 +3758,7 @@ static unsigned int queue_title_metas(one_doc *doc, const onestore *s, const one
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-08  Bruli       Claude       A packaged section saved in the packaging
+*   2026-12-11  Bruli       Claude       The two writers are two branches; no jump over the second one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3770,6 +3832,7 @@ unsigned int one_doc_save(one_doc *doc, one_rand_fn rnd, struct dsc64$descriptor
         if (!rewrite_pset(doc, &s, n->src_pset, text ? n->src_text_off : 0, n->src_text_len,
                           &n->edit_text, n, !doc->info.packaged, &ps, &st, why))
             goto done;
+        blk_init(&pq[npq].blk, pend_BID, sizeof pq[npq]);
         pq[npq].space    = n->src_space;
         mem_move(pq[npq].key.guid, n->oid_guid, 16);
         pq[npq].key.n    = n->oid_n;
@@ -3801,6 +3864,7 @@ unsigned int one_doc_save(one_doc *doc, one_rand_fn rnd, struct dsc64$descriptor
                 goto done;
             }
             bs = &doc->spaces[pq[k].space - 1];
+            blk_init(&pe[k].blk, one_pkg_edit_BID, sizeof pe[k]);
             mem_move(pe[k].osid.guid, bs->osid.guid, 16);
             pe[k].osid.n = bs->osid.n;
             mem_move(pe[k].key.guid, pq[k].key.guid, 16);
@@ -3810,36 +3874,36 @@ unsigned int one_doc_save(one_doc *doc, one_rand_fn rnd, struct dsc64$descriptor
             dsc64_part(&pe[k].pset, &pq[k].pset, 0, pq[k].pset.dsc64$q_length);
         }
         st = one_pkg_append(doc->zone, &doc->src, pe, npq, rnd, out, why);
-        goto done;
-    }
-
-    /* One revision per object space that has something queued. The objects
-     * of a space are laid out next to each other in objs, so each space's
-     * entry for the writer is a plain sub-array. */
-    for (i = 1; i <= doc->nspace; i++) {
-        const bspace *bs = &doc->spaces[i - 1];
-        size_t first = nfill;
-        for (k = 0; k < npq; k++) {
-            if (pq[k].space != i) continue;
-            objs[nfill].decl_off = pq[k].decl_off;
-            objs[nfill].group    = pq[k].group;
-            /* the writer reads the set through a view; pq keeps the string
-             * and frees it at "done" */
-            dsc64_part(&objs[nfill].pset, &pq[k].pset, 0, pq[k].pset.dsc64$q_length);
-            nfill++;
+    } else {
+        /* One revision per object space that has something queued. The objects
+         * of a space are laid out next to each other in objs, so each space's
+         * entry for the writer is a plain sub-array. */
+        for (i = 1; i <= doc->nspace; i++) {
+            const bspace *bs = &doc->spaces[i - 1];
+            size_t first = nfill;
+            for (k = 0; k < npq; k++) {
+                if (pq[k].space != i) continue;
+                blk_init(&objs[nfill].blk, one_rev_obj_BID, sizeof objs[nfill]);
+                objs[nfill].decl_off = pq[k].decl_off;
+                objs[nfill].group    = pq[k].group;
+                /* the writer reads the set through a view; pq keeps the string
+                 * and frees it at "done" */
+                dsc64_part(&objs[nfill].pset, &pq[k].pset, 0, pq[k].pset.dsc64$q_length);
+                nfill++;
+            }
+            if (nfill == first) continue;                  /* nothing in this space */
+            mem_fill(&sps[nsp], 0, sizeof sps[nsp]);
+            sps[nsp].revlist = bs->revlist;
+            mem_move(sps[nsp].rid_cur, bs->rid, 20);
+            mem_move(sps[nsp].roots, bs->roots, sizeof bs->roots);
+            sps[nsp].nroots  = bs->nroots;
+            sps[nsp].objs    = &objs[first];
+            sps[nsp].nobjs   = nfill - first;
+            nsp++;
         }
-        if (nfill == first) continue;                  /* nothing in this space */
-        mem_fill(&sps[nsp], 0, sizeof sps[nsp]);
-        sps[nsp].revlist = bs->revlist;
-        mem_move(sps[nsp].rid_cur, bs->rid, 20);
-        mem_move(sps[nsp].roots, bs->roots, sizeof bs->roots);
-        sps[nsp].nroots  = bs->nroots;
-        sps[nsp].objs    = &objs[first];
-        sps[nsp].nobjs   = nfill - first;
-        nsp++;
-    }
 
-    st = one_rev_append(doc->zone, &s, sps, nsp, rnd, out, why);
+        st = one_rev_append(doc->zone, &s, sps, nsp, rnd, out, why);
+    }
 done:
     /* the new property sets were copied into the image (or never used) */
     if (pq) for (k = 0; k < npq; k++) dsc64_free1(&pq[k].pset, doc->zone);

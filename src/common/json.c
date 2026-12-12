@@ -290,20 +290,23 @@ static int string(jp *j, struct dsc$descriptor *out)
 *
 *       Parameter  Datatype    const/volatile  Input/Output/Both
 *       j          jp *        -               IN/OUT
-*       v          json_val *  -               OUT
+*       v          json_val *  -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if v is not a
+*               valid json_val.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int number(jp *j, json_val *v)
 {
+    BLK_IN_OPT(v, json_val);
     int neg = 0, integral = 1, ok = 1;
     uint64_t mag = 0;
     if (j->i < j->n && j->p[j->i] == '-') { neg = 1; j->i++; }
@@ -381,6 +384,37 @@ static int lit(jp *j, const struct dsc$descriptor *w)
     return 1;
 }
 
+/*
+* Function: json_val_init
+*
+* Description: Makes v an empty value (J_NULL, no string, no number) with its
+*              control block head (dsc.h, "control blocks"), before the parser
+*              fills it.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       v          json_val *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New: a json_val is a control block, made in one place
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void json_val_init(json_val *v)
+{
+    blk_init(&v->blk, json_val_BID, sizeof *v);
+    v->type = J_NULL;
+    dsc_init(&v->str);
+    v->num = 0;
+    v->is_int = 0;
+}
+
 static int value(jp *j, int depth, json_val *v);
 
 /*
@@ -407,6 +441,7 @@ static int value(jp *j, int depth, json_val *v);
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its value made by json_val_init, a control block
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -427,10 +462,7 @@ static int object(jp *j, int depth, json_cb cb, void *ctx)
         if (j->i >= j->n || j->p[j->i] != ':') { str$free1_dx(&key); return 0; }
         j->i++;
         ws(j);
-        dsc_init(&v.str);
-        v.type = J_NULL;
-        v.is_int = 0;
-        v.num = 0;
+        json_val_init(&v);
         ok = value(j, depth, cb ? &v : NULL);
         if (ok && cb) ok = cb(ctx, &key, &v);
         str$free1_dx(&key);
@@ -500,18 +532,21 @@ static int array(jp *j, int depth)
 *       depth      int         -               IN
 *       v          json_val *  -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if v is not a
+*               valid json_val.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int value(jp *j, int depth, json_val *v)
 {
+    BLK_IN_OPT(v, json_val);
     static const $DESCRIPTOR(k_true, "true");
     static const $DESCRIPTOR(k_false, "false");
     static const $DESCRIPTOR(k_null, "null");
@@ -614,11 +649,14 @@ typedef struct {
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if key is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if v is not a
+*               valid json_val.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (EnumerateChildren)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -626,6 +664,7 @@ typedef struct {
 static int elem_member(void *c, const struct dsc$descriptor *key, const json_val *v)
 {
     DSC_IN(key);
+    BLK_IN(v, json_val);
     elem_ctx *e = (elem_ctx *) c;
     return e->cb(e->ctx, e->index, key, v);
 }

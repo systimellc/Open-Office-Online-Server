@@ -98,7 +98,6 @@
     <Property Id="WORKBOOKLODIR" Secure="yes" />
     <Property Id="FONTSDIR" Secure="yes" />
     <Property Id="FONTALIASES" Secure="yes" />
-    <Property Id="CLUSTERDIR" Secure="yes" />
     <Property Id="STARTURLS" Secure="yes" />
     <Property Id="READING" Secure="yes" />
     <Property Id="MAXFILEMB" Secure="yes" />
@@ -208,7 +207,7 @@
          with the options setup.c knows, with the wizard's fields and with
          the fields of the settings pages (Options.wxs). -->
     <CustomAction Id="SetRunInstall" Property="RunInstall" Execute="immediate"
-      Value="&quot;[#fil_wopisvc]&quot; install --external-url=[EXTERNALURL] --internal-url=[INTERNALURL] --allowed-hosts=[ALLOWEDHOSTS] --viewer-hosts=[ONLINEVIEWERHOSTS] --viewer-http=[VIEWERHTTP] --port=[PORT] --cert=[CERTHASH] --cert-host=[CERTHOST] --editing=[EDITING] --broadcast=[BROADCAST] --onenote=[ONENOTE] --onenote-editing=[ONENOTEEDIT] --reading-view-documents=[READING] --libreoffice-dir=[LODIR] --workbook-libreoffice-dir=[WORKBOOKLODIR] --fonts=[FONTSDIR] --font-aliases=[FONTALIASES] --max-file-mb=[MAXFILEMB] --max-sessions=[MAXSESSIONS] --edit-worker-memory-mb=[EDITMEM] --edit-timeout-sec=[EDITTIMEOUT] --cluster-dir=[CLUSTERDIR] --start-page-urls=[STARTURLS] --sandbox-low-integrity=[LOWIL] --sandbox-mitigations=[MITIGATIONS] --sandbox-restricted-sids=[SIDS] --log-dir=[LOGDIR] --log-retention-days=[LOGRETENTIONDAYS]" />
+      Value="&quot;[#fil_wopisvc]&quot; install --external-url=[EXTERNALURL] --internal-url=[INTERNALURL] --allowed-hosts=[ALLOWEDHOSTS] --viewer-hosts=[ONLINEVIEWERHOSTS] --viewer-http=[VIEWERHTTP] --port=[PORT] --cert=[CERTHASH] --cert-host=[CERTHOST] --editing=[EDITING] --broadcast=[BROADCAST] --onenote=[ONENOTE] --onenote-editing=[ONENOTEEDIT] --reading-view-documents=[READING] --libreoffice-dir=[LODIR] --workbook-libreoffice-dir=[WORKBOOKLODIR] --fonts=[FONTSDIR] --font-aliases=[FONTALIASES] --max-file-mb=[MAXFILEMB] --max-sessions=[MAXSESSIONS] --edit-worker-memory-mb=[EDITMEM] --edit-timeout-sec=[EDITTIMEOUT] --start-page-urls=[STARTURLS] --sandbox-low-integrity=[LOWIL] --sandbox-mitigations=[MITIGATIONS] --sandbox-restricted-sids=[SIDS] --log-dir=[LOGDIR] --log-retention-days=[LOGRETENTIONDAYS]" />
     <CustomAction Id="RunInstall" BinaryKey="WixCA" DllEntry="CAQuietExec64"
                   Execute="deferred" Impersonate="no" Return="check" />
 

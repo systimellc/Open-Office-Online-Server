@@ -103,6 +103,7 @@ static const $DESCRIPTOR64_A(a_sheet_html, web_sheet_html);
 static const $DESCRIPTOR64_A(a_reader_html, web_reader_html);
 static const $DESCRIPTOR64_A(a_sheetread_html, web_sheetread_html);
 static const $DESCRIPTOR64_A(a_slides_html, web_slides_html);
+static const $DESCRIPTOR64_A(a_deck_html, web_deck_html);
 static const $DESCRIPTOR64_A(a_editor_css, web_editor_css);
 static const $DESCRIPTOR64_A(a_editor_js, web_editor_js);
 static const $DESCRIPTOR64_A(a_slides_js, web_slides_js);
@@ -165,7 +166,9 @@ static unsigned   g_edit_busy, g_edit_max, g_edit_doc_max;
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       c          config *  const           IN
 *
-* Side effects: Changes g_edit_busy, g_edit_doc_max, g_edit_max, g_gate_mtx,
+* Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
+*               Changes g_edit_busy, g_edit_doc_max, g_edit_max, g_gate_mtx,
 *               g_gate_ready, g_slow, g_slow_anon, g_slow_anon_max, g_slow_max
 *               and g_turned_away.
 *
@@ -173,12 +176,14 @@ static unsigned   g_edit_busy, g_edit_max, g_edit_doc_max;
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void gate_init(const config *c)
 {
+    BLK_IN(c, config);
     if (!g_gate_ready) { plat_mutex_init(&g_gate_mtx); g_gate_ready = 1; }
     g_slow_max = c->threads > 4 ? c->threads - 2 : c->threads > 1 ? c->threads - 1 : 1;
     g_slow_anon_max = g_slow_max > 1 ? g_slow_max / 2 : 1;
@@ -279,18 +284,22 @@ static void gate_leave(int anon)
 *       Parameter  Datatype   const/volatile  Input/Output/Both
 *       s          session *  -               IN/OUT
 *
-* Side effects: Changes g_gate_mtx.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Changes g_gate_mtx.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int sess_settled(session *s)
 {
+    BLK_IN(s, session);
     int v;
     plat_lock(&g_gate_mtx);
     v = s->settled;
@@ -308,20 +317,24 @@ static int sess_settled(session *s)
 * Parameters:
 *
 *       Parameter  Datatype   const/volatile  Input/Output/Both
-*       s          session *  -               OUT
+*       s          session *  -               IN/OUT
 *
-* Side effects: Changes g_gate_mtx.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Changes g_gate_mtx.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void sess_settle(session *s)
 {
+    BLK_IN(s, session);
     plat_lock(&g_gate_mtx);
     s->settled = 1;
     plat_unlock(&g_gate_mtx);
@@ -397,6 +410,7 @@ static const $DESCRIPTOR(k_path_sep, PLAT_SEP);
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Control blocks (dsc.h): the head made with the block
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -404,6 +418,7 @@ static const $DESCRIPTOR(k_path_sep, PLAT_SEP);
 void rq_begin(rq *r, unsigned int zone)
 {
     int i;
+    blk_init(&r->blk, rq_BID, sizeof *r);
     r->zone = zone;
     r->status = 500;
     dsc_init(&r->ctype);
@@ -777,18 +792,21 @@ static void html_headers_anc(rq *r, const struct dsc$descriptor *anc)
 *       Parameter  Datatype   const/volatile  Input/Output/Both
 *       s          session *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static const struct dsc$descriptor *ancestors_for(const session *s)
 {
+    BLK_IN(s, session);
     return s->kind == SK_WOPI ? &g_cfg->frame_ancestors : &g_cfg->viewer_ancestors;
 }
 
@@ -926,11 +944,14 @@ static void start_headers(rq *r)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if title or cls
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -938,6 +959,7 @@ static void start_headers(rq *r)
 static void page_head(buf *b, int lang, const struct dsc$descriptor *title, const struct dsc$descriptor *cls,
                       int script)
 {
+    BLK_IN(b, buf);
     DSC_IN(title);
     DSC_IN(cls);
     static const $DESCRIPTOR(h_open, "<!DOCTYPE html>\n<html lang=\"");
@@ -984,17 +1006,21 @@ static void page_head(buf *b, int lang, const struct dsc$descriptor *title, cons
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if ref is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void page_ref(buf *b, int lang, const struct dsc$descriptor *ref)
 {
+    BLK_IN(b, buf);
     DSC_IN(ref);
     static const $DESCRIPTOR(p_a, "<p class=\"ref\">");
     static const $DESCRIPTOR(p_b, "</p>");
@@ -1348,6 +1374,8 @@ static void log_ref(rq *r, int level, const struct dsc$descriptor *what, const s
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if what or
 *               reason are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if src is not a
+*               valid url_t or t is not a valid wopi_trace.
 *               Through plat_log: changes g_evsrc, g_logdate and g_logfile;
 *               writes files, pipes or devices; creates, moves or deletes files
 *               and directories; opens or creates files; writes the Event Log.
@@ -1356,6 +1384,7 @@ static void log_ref(rq *r, int level, const struct dsc$descriptor *what, const s
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1365,6 +1394,8 @@ static void log_wopi(int level, const struct dsc$descriptor *what, const struct 
 {
     DSC_IN(what);
     DSC_IN_OPT(reason);
+    BLK_IN(src, url_t);
+    BLK_IN(t, wopi_trace);
     static const $DESCRIPTOR(k_http, " (HTTP ");
     static const $DESCRIPTOR(k_none, " (no answer");
     static const $DESCRIPTOR(k_from, " from ");
@@ -1410,18 +1441,22 @@ static void log_wopi(int level, const struct dsc$descriptor *what, const struct 
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if ext or out
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if f is not a
+*               valid cfi.
 *               Can give the memory of out back (it is empty then).
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void edit_refusal(const cfi *f, const struct dsc$descriptor *ext, int lang, struct dsc$descriptor *out)
 {
+    BLK_IN(f, cfi);
     DSC_IN(ext);
     DSC_IN(out);
     static const $DESCRIPTOR(k_sep2, "; ");
@@ -1456,17 +1491,21 @@ static void edit_refusal(const cfi *f, const struct dsc$descriptor *ext, int lan
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if line is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if f is not a
+*               valid cfi.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void edit_caps(const cfi *f, struct dsc$descriptor *line)
 {
+    BLK_IN(f, cfi);
     DSC_IN(line);
     static const $DESCRIPTOR(k_w, " (UserCanWrite=");
     static const $DESCRIPTOR(k_ro, " ReadOnly=");
@@ -1651,7 +1690,8 @@ static int form_content_type(rq *r)
 *       r          rq *       -               IN/OUT
 *       s          session *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
 *
 * Change history:
 *
@@ -1659,12 +1699,14 @@ static int form_content_type(rq *r)
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       OneNote: the frame shows view.html
 *   2026-12-08  Bruli       Claude       A OneNote view that edits says so
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void frame_page(rq *r, const session *s)
 {
+    BLK_IN(s, session);
     static const $DESCRIPTOR(cls_frame, "frame");
     static const $DESCRIPTOR(cls_embed, "frame embed");
     static const $DESCRIPTOR(f_header, "<header>" BAR_LOGO "<span class=\"doc\">");
@@ -1782,6 +1824,10 @@ static void frame_page(rq *r, const session *s)
 *              (web/sheetread.html: a ribbon with Copy, the zoom and Print, the
 *              formula bar to look at, the grid, the sheets' tabs without "+").
 *
+*              A presentation that is edited (from 0.53.0) has a part of its
+*              own (web/deck.html: the ribbon, the slides beside the slide, the
+*              status bar) and data-kind="deck"; editor.js shows it.
+*
 *              A presentation's reading view (s->slides, from 0.30.640) has the
 *              same bar, and below it the presentation's part (web/slides.html:
 *              the slides, the slide, the arrows) with its own script
@@ -1795,18 +1841,22 @@ static void frame_page(rq *r, const session *s)
 *       r          rq *       -               IN/OUT
 *       s          session *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-10  Bruli       Claude       Presentations: their own page (web/deck.html)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void edit_frame_page(rq *r, const session *s)
 {
+    BLK_IN(s, session);
     static const $DESCRIPTOR(e_body, "<header>" BAR_LOGO "<span class=\"doc\">");
     static const $DESCRIPTOR(e_span, "</span>");
     /* what is saved, and Save: in the bar, where they are seen whichever
@@ -1852,6 +1902,7 @@ static void edit_frame_page(rq *r, const session *s)
     static const $DESCRIPTOR(h_slides, "\" data-kind=\"slides");
     static const $DESCRIPTOR(h_data, "\" data-product=\"" WOPI_PRODUCT_NAME " " WOPI_VERSION_STR "\" data-sid=\"");
     static const $DESCRIPTOR(h_sheet, "\" data-kind=\"sheet");
+    static const $DESCRIPTOR(h_deck, "\" data-kind=\"deck");
     static const $DESCRIPTOR(h_read, "\" data-mode=\"read");
     static const $DESCRIPTOR(h_body_end, "\">\n");
     /* the reading view's bar */
@@ -1869,6 +1920,7 @@ static void edit_frame_page(rq *r, const session *s)
     int lang = rq_lang(r);
     struct dsc$descriptor sid;
     int sheet = s->book || (!s->reading && wf_ext_kind(&s->ext) == WF_KIND_SHEET);
+    int deck = !s->reading && wf_ext_kind(&s->ext) == WF_KIND_SLIDES;
     dsc_view(&sid, s->id, SID_LEN);
     r->status = 200;
     edit_headers_anc(r, ancestors_for(s));
@@ -1884,6 +1936,7 @@ static void edit_frame_page(rq *r, const session *s)
     buf_append(b, &h_data);
     buf_append(b, &sid);                 /* [A-Za-z0-9_-]: safe unescaped */
     if (sheet) buf_append(b, &h_sheet);
+    if (deck) buf_append(b, &h_deck);
     if (s->slides) buf_append(b, &h_slides);
     if (s->reading) buf_append(b, &h_read);
     buf_append(b, &h_body_end);
@@ -1939,6 +1992,7 @@ static void edit_frame_page(rq *r, const session *s)
     else if (s->book) ui_expand(b, lang, &a_sheetread_html);
     else if (s->reading) ui_expand(b, lang, &a_reader_html);
     else if (sheet) ui_expand(b, lang, &a_sheet_html);
+    else if (deck) ui_expand(b, lang, &a_deck_html);
     else ui_expand(b, lang, &a_editor_html);
     buf_append(b, &e_texts);
     ui_json(b, lang, &e_js_prefix);
@@ -2524,18 +2578,21 @@ static void h_onenote(rq *r)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       b          buf *     -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void add_formats(buf *b)
 {
+    BLK_IN(b, buf);
     static const $DESCRIPTOR(word, "Word");
     static const $DESCRIPTOR(excel, "Excel");
     static const $DESCRIPTOR(powerpoint, "PowerPoint");
@@ -2619,17 +2676,21 @@ static void trim_address(struct dsc$descriptor *v, const struct dsc$descriptor *
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if field is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void copy_button(buf *b, int lang, const struct dsc$descriptor *field)
 {
+    BLK_IN(b, buf);
     DSC_IN(field);
     static const $DESCRIPTOR(x_open, "<button type=\"button\" class=\"copy\" data-copy=\"");
     static const $DESCRIPTOR(x_hidden, "\" hidden>");
@@ -2660,6 +2721,7 @@ static void copy_button(buf *b, int lang, const struct dsc$descriptor *field)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       Viewer off and the form are two branches; no jump to the foot
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2761,79 +2823,77 @@ static void h_start(rq *r)
         buf_append(b, &x_lead_note);
         ui_put(b, lang, UI_START_OFF_NOTE, NULL, NULL, NULL);
         buf_append(b, &x_p_end);
-        goto foot;
-    }
+    } else {
+        buf_append(b, &x_h1);
+        ui_put(b, lang, UI_START_HEADING, NULL, NULL, NULL);
+        buf_append(b, &x_h1_lead);
+        ui_put(b, lang, UI_START_LEAD, NULL, NULL, NULL);
+        buf_append(b, &x_form);
+        ui_put(b, lang, UI_START_ADDRESS_LABEL, NULL, NULL, NULL);
+        buf_append(b, &x_input);
+        buf_append_esc(b, &typed);
+        buf_append(b, &x_submit);
+        ui_put(b, lang, UI_START_CREATE, NULL, NULL, NULL);
+        buf_append(b, &x_form_end);
 
-    buf_append(b, &x_h1);
-    ui_put(b, lang, UI_START_HEADING, NULL, NULL, NULL);
-    buf_append(b, &x_h1_lead);
-    ui_put(b, lang, UI_START_LEAD, NULL, NULL, NULL);
-    buf_append(b, &x_form);
-    ui_put(b, lang, UI_START_ADDRESS_LABEL, NULL, NULL, NULL);
-    buf_append(b, &x_input);
-    buf_append_esc(b, &typed);
-    buf_append(b, &x_submit);
-    ui_put(b, lang, UI_START_CREATE, NULL, NULL, NULL);
-    buf_append(b, &x_form_end);
+        if (have && rc != V_OK) {
+            buf_append(b, &x_error);
+            ui_put(b, lang, viewer_reason(rc), NULL, NULL, NULL);
+            buf_append(b, &x_error_end);
+        } else if (have) {
+            if (!$VMS_STATUS_SUCCESS(viewer_link(link, g_cfg, src, 0)) ||
+                !$VMS_STATUS_SUCCESS(viewer_embed_code(code, g_cfg, lang, src, &v.filename))) {
+                r->oom = 1;
+                goto done;
+            }
+            buf_append(b, &x_res_link);
+            ui_put(b, lang, UI_START_RESULT_LINK_HEADING, NULL, NULL, NULL);
+            buf_append(b, &x_res_link_input);
+            ui_put(b, lang, UI_START_RESULT_LINK_LABEL, NULL, NULL, NULL);
+            buf_append(b, &x_value);
+            buf_append_esc(b, link);
+            buf_append(b, &x_attr_end);
+            copy_button(b, lang, &f_link);
+            buf_append(b, &x_test);
+            buf_append_esc(b, link);
+            buf_append(b, &x_test_end);
+            ui_put(b, lang, UI_START_RESULT_TEST, NULL, NULL, NULL);
+            buf_append(b, &x_res_code);
+            ui_put(b, lang, UI_START_RESULT_CODE_HEADING, NULL, NULL, NULL);
+            buf_append(b, &x_res_code_area);
+            ui_put(b, lang, UI_START_RESULT_CODE_LABEL, NULL, NULL, NULL);
+            buf_append(b, &x_attr_end);
+            buf_append_esc(b, code);
+            buf_append(b, &x_code_end);
+            copy_button(b, lang, &f_code);
+            buf_append(b, &x_res_end);
+        }
 
-    if (have && rc != V_OK) {
-        buf_append(b, &x_error);
-        ui_put(b, lang, viewer_reason(rc), NULL, NULL, NULL);
-        buf_append(b, &x_error_end);
-    } else if (have) {
-        if (!$VMS_STATUS_SUCCESS(viewer_link(link, g_cfg, src, 0)) ||
-            !$VMS_STATUS_SUCCESS(viewer_embed_code(code, g_cfg, lang, src, &v.filename))) {
+        if (!$VMS_STATUS_SUCCESS(viewer_link(link, g_cfg, &ex_path, 0)) ||
+            !$VMS_STATUS_SUCCESS(viewer_embed_code(code, g_cfg, lang, &ex_path, &ex_name))) {
             r->oom = 1;
             goto done;
         }
-        buf_append(b, &x_res_link);
-        ui_put(b, lang, UI_START_RESULT_LINK_HEADING, NULL, NULL, NULL);
-        buf_append(b, &x_res_link_input);
+        buf_append(b, &x_manual);
+        ui_put(b, lang, UI_START_MANUAL_HEADING, NULL, NULL, NULL);
+        buf_append(b, &x_h2_p);
+        ui_put(b, lang, UI_START_MANUAL_INTRO_HTML, &ex_path, NULL, NULL);
+        buf_append(b, &x_ex_link);
         ui_put(b, lang, UI_START_RESULT_LINK_LABEL, NULL, NULL, NULL);
-        buf_append(b, &x_value);
+        buf_append(b, &x_dt_dd);
         buf_append_esc(b, link);
-        buf_append(b, &x_attr_end);
-        copy_button(b, lang, &f_link);
-        buf_append(b, &x_test);
-        buf_append_esc(b, link);
-        buf_append(b, &x_test_end);
-        ui_put(b, lang, UI_START_RESULT_TEST, NULL, NULL, NULL);
-        buf_append(b, &x_res_code);
-        ui_put(b, lang, UI_START_RESULT_CODE_HEADING, NULL, NULL, NULL);
-        buf_append(b, &x_res_code_area);
+        buf_append(b, &x_ex_code);
         ui_put(b, lang, UI_START_RESULT_CODE_LABEL, NULL, NULL, NULL);
-        buf_append(b, &x_attr_end);
+        buf_append(b, &x_dt_dd);
         buf_append_esc(b, code);
-        buf_append(b, &x_code_end);
-        copy_button(b, lang, &f_code);
-        buf_append(b, &x_res_end);
+        buf_append(b, &x_types);
+        ui_put(b, lang, UI_START_TYPES_HEADING, NULL, NULL, NULL);
+        buf_append(b, &x_h2_end);
+        add_formats(b);
+        buf_append(b, &x_note);
+        ui_put(b, lang, UI_START_NOTE, NULL, NULL, NULL);
+        buf_append(b, &x_note_end);
     }
-
-    if (!$VMS_STATUS_SUCCESS(viewer_link(link, g_cfg, &ex_path, 0)) ||
-        !$VMS_STATUS_SUCCESS(viewer_embed_code(code, g_cfg, lang, &ex_path, &ex_name))) {
-        r->oom = 1;
-        goto done;
-    }
-    buf_append(b, &x_manual);
-    ui_put(b, lang, UI_START_MANUAL_HEADING, NULL, NULL, NULL);
-    buf_append(b, &x_h2_p);
-    ui_put(b, lang, UI_START_MANUAL_INTRO_HTML, &ex_path, NULL, NULL);
-    buf_append(b, &x_ex_link);
-    ui_put(b, lang, UI_START_RESULT_LINK_LABEL, NULL, NULL, NULL);
-    buf_append(b, &x_dt_dd);
-    buf_append_esc(b, link);
-    buf_append(b, &x_ex_code);
-    ui_put(b, lang, UI_START_RESULT_CODE_LABEL, NULL, NULL, NULL);
-    buf_append(b, &x_dt_dd);
-    buf_append_esc(b, code);
-    buf_append(b, &x_types);
-    ui_put(b, lang, UI_START_TYPES_HEADING, NULL, NULL, NULL);
-    buf_append(b, &x_h2_end);
-    add_formats(b);
-    buf_append(b, &x_note);
-    ui_put(b, lang, UI_START_NOTE, NULL, NULL, NULL);
-    buf_append(b, &x_note_end);
-foot:
     buf_append(b, &x_footer);
     ui_put(b, lang, UI_START_FOOTER_RENDERED, NULL, NULL, NULL);
     buf_append(b, &x_footer_link);
@@ -3138,6 +3198,8 @@ done:
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if in or msg
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
 *               Through fetch_url, log_ref, log_wopi, plat_unc_read,
 *               wopi_get_file: changes g_evsrc, g_logdate and g_logfile; writes
 *               files, pipes or devices; creates, moves or deletes files and
@@ -3148,12 +3210,14 @@ done:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int fetch(rq *r, session *s, const struct dsc$descriptor *in, int lang, struct dsc$descriptor *msg)
 {
+    BLK_IN(s, session);
     DSC_IN(in);
     DSC_IN(msg);
     static const $DESCRIPTOR(l_getfile, "GetFile failed");
@@ -3494,17 +3558,21 @@ static void worker_forget(const struct dsc$descriptor *prof)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if dir is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int app_fonts_dir(const config *c, struct dsc$descriptor *dir)
 {
+    BLK_IN(c, config);
     DSC_IN(dir);
     static const $DESCRIPTOR(k_fonts, "fonts");
     if (c->fonts_dir.dsc$w_length) return $VMS_STATUS_SUCCESS(str$copy_dx(dir, &c->fonts_dir));
@@ -3533,6 +3601,8 @@ int app_fonts_dir(const config *c, struct dsc$descriptor *dir)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if prof is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *               Through plat_fonts_copy, plat_mkdir: creates, moves or deletes
 *               files and directories; opens or creates files.
 *
@@ -3540,12 +3610,14 @@ int app_fonts_dir(const config *c, struct dsc$descriptor *dir)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void fonts_give(const config *c, const struct dsc$descriptor *prof)
 {
+    BLK_IN(c, config);
     DSC_IN(prof);
     static const $DESCRIPTOR(k_user, "user");
     static const $DESCRIPTOR(k_fonts, "fonts");
@@ -3584,6 +3656,8 @@ static void fonts_give(const config *c, const struct dsc$descriptor *prof)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if report is
 *               not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *               Can give the memory of report back (it is empty then).
 *               Through plat_fonts_copy, plat_mkdir: creates, moves or deletes
 *               files and directories; opens or creates files.
@@ -3592,12 +3666,14 @@ static void fonts_give(const config *c, const struct dsc$descriptor *prof)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void app_fonts(const config *c, struct dsc$descriptor *report)
 {
+    BLK_IN(c, config);
     DSC_IN(report);
     static const $DESCRIPTOR(m_lead, "fonts: ");
     static const $DESCRIPTOR(m_none, "fonts: no font files in ");
@@ -3667,18 +3743,22 @@ void app_fonts(const config *c, struct dsc$descriptor *report)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if report is
 *               not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *               Can give the memory of report back (it is empty then).
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void app_font_aliases(const config *c, struct dsc$descriptor *report)
 {
+    BLK_IN(c, config);
     DSC_IN(report);
     static const $DESCRIPTOR(m_lead, "fonts: ");
     static const $DESCRIPTOR(m_one, " font name is drawn with another font (FontAliases): \"");
@@ -3766,10 +3846,42 @@ static const $DESCRIPTOR(k_note_list, ".fontlist");
 static const $DESCRIPTOR(k_note_gdi, ".gdilist");
 
 typedef struct fontlists {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     struct dsc$descriptor lo;       /* class D: what LibreOffice has, a line per name */
     struct dsc$descriptor os;       /* class D: what Windows offers the process       */
     unsigned lo_n, os_n;            /* names in each                                  */
 } fontlists;
+#define fontlists_BID BLK$K_FONTLISTS
+
+/*
+* Function: fontlists_init
+*
+* Description: Makes l two empty lists, with its control block head (dsc.h,
+*              "control blocks").
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       l          fontlists *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New: fontlists is a control block, made in one place
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void fontlists_init(fontlists *l)
+{
+    blk_init(&l->blk, fontlists_BID, sizeof *l);
+    dsc_init(&l->lo);
+    dsc_init(&l->os);
+    l->lo_n = 0;
+    l->os_n = 0;
+}
 
 /*
 * Function: fontlist_want
@@ -3902,6 +4014,8 @@ static unsigned fontlist_read(const struct dsc$descriptor *prof, const struct ds
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if line is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config or l is not a valid fontlists.
 *               Can give the memory of line back (it is empty then).
 *               Through plat_mkdir, plat_remove_tree: changes w_nul; creates,
 *               moves or deletes files and directories.
@@ -3910,12 +4024,15 @@ static unsigned fontlist_read(const struct dsc$descriptor *prof, const struct ds
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void fontlist_keep(const config *c, const fontlists *l, struct dsc$descriptor *line)
 {
+    BLK_IN(c, config);
+    BLK_IN(l, fontlists);
     DSC_IN(line);
     static const $DESCRIPTOR(k_logs, "logs");
     static const $DESCRIPTOR(k_file, "fonts.txt");
@@ -4060,10 +4177,12 @@ static const selftest_doc selftest_docs[APP_SELFTEST_DOCS] = {
 *       doc        selftest_doc *    const           IN
 *       why        dsc$descriptor *  -               IN/OUT
 *       ms         uint64_t *        -               OUT
-*       lists      fontlists *       -               OUT
+*       lists      fontlists *       -               IN/OUT
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if why is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config or lists is not a valid fontlists.
 *               Can give the memory of why back (it is empty then).
 *               Through fontlist_read, fonts_give, is_pdf, lo_profile_write,
 *               plat_mkdir_job, plat_remove_tree and 2 more: changes dsc_nul,
@@ -4077,6 +4196,7 @@ static const selftest_doc selftest_docs[APP_SELFTEST_DOCS] = {
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4084,7 +4204,9 @@ static const selftest_doc selftest_docs[APP_SELFTEST_DOCS] = {
 static int selftest_run(const config *c, const selftest_doc *doc, struct dsc$descriptor *why, uint64_t *ms,
                         fontlists *lists)
 {
+    BLK_IN(c, config);
     DSC_IN(why);
+    BLK_IN_OPT(lists, fontlists);
     static const $DESCRIPTOR(k_profile, "profile");
     static const $DESCRIPTOR(k_out, "out.pdf");
     static const $DESCRIPTOR(m_jobdir, "cannot create a job directory under DataDir");
@@ -4235,6 +4357,8 @@ static void sb_names(struct dsc$descriptor *line, int set)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if why is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *               Through selftest_run: changes dsc_nul, g_evsrc, g_logdate,
 *               g_logfile and w_nul; writes files, pipes or devices; creates,
 *               moves or deletes files and directories; opens or creates files;
@@ -4245,12 +4369,14 @@ static void sb_names(struct dsc$descriptor *line, int set)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int selftest_try(const config *c, const selftest_doc *doc, int set, struct dsc$descriptor *why)
 {
+    BLK_IN(c, config);
     DSC_IN(why);
     config t;
     uint64_t ms = 0;
@@ -4400,6 +4526,8 @@ static void sb_result(struct dsc$descriptor *line, int set, int ok, const struct
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if report or
 *               fonts are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *               Changes g_selftest_failed.
 *               Through fontlist_keep, selftest_run, selftest_try: changes
 *               dsc_nul, g_evsrc, g_logdate, g_logfile and w_nul; writes files,
@@ -4412,12 +4540,15 @@ static void sb_result(struct dsc$descriptor *line, int set, int ok, const struct
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Control blocks (dsc.h): fontlists made by fontlists_init
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int app_selftest(const config *c, struct dsc$descriptor *report, struct dsc$descriptor *fonts)
 {
+    BLK_IN(c, config);
     DSC_IN(report);
     DSC_IN(fonts);
     static const $DESCRIPTOR(m_ok, "self-test passed: inside the sandbox LibreOffice converted ");
@@ -4452,8 +4583,7 @@ int app_selftest(const config *c, struct dsc$descriptor *report, struct dsc$desc
     unsigned done;
     int on, i, ok, first, good = 0, best = 0, cut = 0;
 
-    dsc_init(&lists.lo);
-    dsc_init(&lists.os);
+    fontlists_init(&lists);
     lists.lo_n = lists.os_n = 0;
     on = (c->sandbox_sids ? SB_SIDS : 0) | (c->sandbox_mitigations ? SB_MITIG : 0) |
          (c->sandbox_lowil ? SB_LOWIL : 0);
@@ -4643,6 +4773,7 @@ enum { NB_GONE_UNLISTED, NB_GONE_NOTFOUND, NB_GONE_EMPTY, NB_GONE_SAME, NB_GONE_
 
 /* a section or a section group of the notebook, in the order of the tabs */
 typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     struct dsc$descriptor name;   /* the file's or the folder's name, as listed */
     struct dsc$descriptor url;    /* a section's address, with the token the
                                    * host gave for it: wiped when freed. Empty
@@ -4656,8 +4787,10 @@ typedef struct {
     uint8_t  group;               /* 1 a section group                        */
     uint8_t  state;               /* a section's NB_*                         */
 } nb_node;
+#define nb_node_BID BLK$K_NB_NODE
 
 typedef struct notebook {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     nb_node  node[NB_NODES_MAX];
     unsigned n;
     unsigned more;                /* sections left out by the bounds         */
@@ -4670,22 +4803,27 @@ typedef struct notebook {
                                    * is the session's, with the session's
                                    * token                                   */
 } notebook;
+#define notebook_BID BLK$K_NOTEBOOK
 
 /* one folder's listing */
 typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     struct dsc$descriptor name[NB_LIST_MAX];
     struct dsc$descriptor url[NB_LIST_MAX];
     unsigned char kind[NB_LIST_MAX];
     unsigned n, more;
 } nb_list;
+#define nb_list_BID BLK$K_NB_LIST
 
 /* an entry of a folder's index, as the worker wrote it; name is a view into
  * the worker's list */
 typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     struct dsc$descriptor name;
     uint32_t order, colour;
     unsigned char group;
 } nb_ix;
+#define nb_ix_BID BLK$K_NB_IX
 
 /* what the walk through the folders carries */
 typedef struct {
@@ -4716,18 +4854,22 @@ typedef struct {
 *       Parameter  Datatype    const/volatile  Input/Output/Both
 *       nb         notebook *  -               IN/OUT
 *
-* Side effects: Can give the memory of nb back (it is empty then).
+* Side effects: Stops the process with a stack dump (blk_fatal) if nb is not a
+*               valid notebook.
+*               Can give the memory of nb back (it is empty then).
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups, a section read when chosen)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void nb_free(notebook *nb)
 {
+    BLK_IN_OPT(nb, notebook);
     unsigned i;
     if (!nb) return;
     for (i = 0; i < NB_NODES_MAX; i++) {
@@ -4755,6 +4897,7 @@ static void nb_free(notebook *nb)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups, a section read when chosen)
+*   2026-12-12  Bruli       Claude       Control blocks (dsc.h): the head made with the block
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4765,7 +4908,9 @@ static notebook *nb_new(void)
     unsigned i;
     if (!nb) return (notebook *) 0;
     mem_fill(nb, 0, sizeof *nb);
+    blk_init(&nb->blk, notebook_BID, sizeof *nb);
     for (i = 0; i < NB_NODES_MAX; i++) {
+        blk_init(&nb->node[i].blk, nb_node_BID, sizeof nb->node[i]);
         dsc_init(&nb->node[i].name);
         dsc_init(&nb->node[i].url);
     }
@@ -4785,18 +4930,21 @@ static notebook *nb_new(void)
 *       nb         notebook *  -               IN/OUT
 *       n          unsigned    -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if nb is not a
+*               valid notebook.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void nb_truncate(notebook *nb, unsigned n)
 {
+    BLK_IN(nb, notebook);
     while (nb->n > n) {
         nb_node *e = &nb->node[--nb->n];
         dsc_wipe(&e->url);
@@ -4900,18 +5048,22 @@ static int nb_child(void *ctx, const struct dsc$descriptor *name, const struct d
 *       r          rq *       -               IN/OUT
 *       l          nb_list *  -               IN/OUT
 *
-* Side effects: Can give the memory of l back (it is empty then).
+* Side effects: Stops the process with a stack dump (blk_fatal) if l is not a
+*               valid nb_list.
+*               Can give the memory of l back (it is empty then).
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void nb_list_free(rq *r, nb_list *l)
 {
+    BLK_IN_OPT(l, nb_list);
     unsigned i;
     if (!l) return;
     for (i = 0; i < NB_LIST_MAX; i++) {
@@ -4939,6 +5091,7 @@ static void nb_list_free(rq *r, nb_list *l)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups)
+*   2026-12-12  Bruli       Claude       Control blocks (dsc.h): the head made with the block
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4949,6 +5102,7 @@ static nb_list *nb_list_new(rq *r)
     unsigned i;
     if (!l) return (nb_list *) 0;
     mem_fill(l, 0, sizeof *l);
+    blk_init(&l->blk, nb_list_BID, sizeof *l);
     for (i = 0; i < NB_LIST_MAX; i++) {
         dsc_init(&l->name[i]);
         dsc_init(&l->url[i]);
@@ -4983,12 +5137,15 @@ static nb_list *nb_list_new(rq *r)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if url,
 *               folder_tok, tok or why are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if folder is
+*               not a valid url_t or out is not a valid url_t.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       A folder's address too (kind)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4996,8 +5153,10 @@ static nb_list *nb_list_new(rq *r)
 static int child_src(const url_t *folder, const struct dsc$descriptor *url, const struct dsc$descriptor *folder_tok,
                      int kind, url_t *out, struct dsc$descriptor *tok, struct dsc$descriptor *why)
 {
+    BLK_IN(folder, url_t);
     DSC_IN(url);
     DSC_IN(folder_tok);
+    BLK_IN(out, url_t);
     DSC_IN(tok);
     DSC_IN(why);
     static const $DESCRIPTOR(p_token, "access_token");
@@ -5068,17 +5227,21 @@ done:
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int section_heading(buf *b, const struct dsc$descriptor *name)
 {
+    BLK_IN(b, buf);
     DSC_IN_OPT(name);
     struct dsc$descriptor stem;
     dsc_part(&stem, name, 0, is_section_name(name) ? name->dsc$w_length - 4u : name->dsc$w_length);
@@ -5105,17 +5268,21 @@ static int section_heading(buf *b, const struct dsc$descriptor *name)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if src is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if dst is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the view as OneNote Online's)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int one_place(buf *dst, const struct dsc64$descriptor *src, unsigned i)
 {
+    BLK_IN(dst, buf);
     DSC64_IN(src);
     static const $DESCRIPTOR(k_mark, "{{@}}");
     static const $DESCRIPTOR(k_s, "s");
@@ -5145,7 +5312,7 @@ static int one_place(buf *dst, const struct dsc64$descriptor *src, unsigned i)
 *
 *       Parameter  Datatype            const/volatile  Input/Output/Both
 *       list       dsc64$descriptor *  const           IN
-*       ix         nb_ix *             -               OUT
+*       ix         nb_ix *             -               IN/OUT
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if list is not
 *               a valid descriptor.
@@ -5154,6 +5321,7 @@ static int one_place(buf *dst, const struct dsc64$descriptor *src, unsigned i)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the order of a folder's sections)
+*   2026-12-12  Bruli       Claude       Control blocks (dsc.h): the head made with the block
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5196,6 +5364,7 @@ static unsigned nb_index_parse(const struct dsc64$descriptor *list, nb_ix *ix)
         /* the name: what is left of the line, 1 to 255 bytes */
         if (ok && (e - p == 0 || e - p > 255)) ok = 0;
         if (ok) {
+            blk_init(&ix[got].blk, nb_ix_BID, sizeof ix[got]);
             ix[got].group = d[at] == 'G';
             ix[got].order = order;
             ix[got].colour = colour;
@@ -5223,10 +5392,12 @@ static unsigned nb_index_parse(const struct dsc64$descriptor *list, nb_ix *ix)
 *       c          nb_ctx *   -               IN/OUT
 *       l          nb_list *  const           IN
 *       at         unsigned   -               IN
-*       ix         nb_ix *    -               OUT
+*       ix         nb_ix *    -               IN/OUT
 *       keep       buf *      -               IN/OUT
 *
-* Side effects: Through log_ref, log_wopi, plat_read_file, plat_remove_tree,
+* Side effects: Stops the process with a stack dump (blk_fatal) if l is not a
+*               valid nb_list or keep is not a valid buf.
+*               Through log_ref, log_wopi, plat_read_file, plat_remove_tree,
 *               plat_run_worker, wopi_get_file and 2 more: changes dsc_nul,
 *               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
@@ -5238,12 +5409,15 @@ static unsigned nb_index_parse(const struct dsc64$descriptor *list, nb_ix *ix)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the order of a folder's sections)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static unsigned nb_index(nb_ctx *c, const nb_list *l, unsigned at, nb_ix *ix, buf *keep)
 {
+    BLK_IN(l, nb_list);
+    BLK_IN(keep, buf);
     static const $DESCRIPTOR(l_skip, "OneNote: index skipped");
     static const $DESCRIPTOR(l_getfile, "GetFile failed");
     static const $DESCRIPTOR(l_failed, "OneNote: index not read");
@@ -5333,11 +5507,14 @@ done:
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if name or url
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if nb is not a
+*               valid notebook.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5345,6 +5522,7 @@ done:
 static unsigned nb_add(notebook *nb, const struct dsc$descriptor *name, const struct dsc$descriptor *url,
                        uint32_t order, uint32_t colour, unsigned parent, unsigned depth)
 {
+    BLK_IN(nb, notebook);
     DSC_IN(name);
     DSC_IN_OPT(url);
     nb_node *e;
@@ -5383,18 +5561,22 @@ static unsigned nb_add(notebook *nb, const struct dsc$descriptor *name, const st
 *       l          nb_list *  const           IN
 *       root       nb_list *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if l is not a
+*               valid nb_list or root is not a valid nb_list.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups listed by their path)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int nb_same_list(const nb_list *l, const nb_list *root)
 {
+    BLK_IN(l, nb_list);
+    BLK_IN_OPT(root, nb_list);
     unsigned i;
     if (!root || l->n != root->n) return 0;
     for (i = 0; i < l->n; i++)
@@ -5468,6 +5650,8 @@ static int nb_name_cmp(const struct dsc$descriptor *a, const struct dsc$descript
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if tok or path
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if folder is
+*               not a valid url_t.
 *               Through log_ref, log_wopi, nb_index, wopi_children: changes
 *               dsc_nul, g_evsrc, g_logdate, g_logfile and w_nul; writes files,
 *               pipes or devices; creates, moves or deletes files and
@@ -5480,6 +5664,7 @@ static int nb_name_cmp(const struct dsc$descriptor *a, const struct dsc$descript
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups)
 *   2026-12-07  Bruli       Claude       A group only the index names: shown only if the host has it
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5487,6 +5672,7 @@ static int nb_name_cmp(const struct dsc$descriptor *a, const struct dsc$descript
 static int nb_folder(nb_ctx *c, const url_t *folder, const struct dsc$descriptor *tok,
                      const struct dsc$descriptor *path, unsigned depth, unsigned parent)
 {
+    BLK_IN_OPT(folder, url_t);
     DSC_IN_OPT(tok);
     DSC_IN(path);
     static const $DESCRIPTOR(l_children, "EnumerateChildren failed");
@@ -5722,7 +5908,9 @@ done:
 *       k          unsigned      -               IN
 *       tr         wopi_trace *  -               IN/OUT
 *
-* Side effects: Through log_ref, log_wopi, plat_read_file, plat_remove_tree,
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session or tr is not a valid wopi_trace.
+*               Through log_ref, log_wopi, plat_read_file, plat_remove_tree,
 *               plat_run_worker, wopi_get_file and 2 more: changes dsc_nul,
 *               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
@@ -5737,12 +5925,15 @@ done:
 *   2026-12-06  Bruli       Claude       The worker's note logged for a shown section
 *   2026-12-06  Bruli       Claude       The section's pages placed (one_place)
 *   2026-12-06  Bruli       Claude       Read when chosen; its page kept, its colour taken
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void nb_section(rq *r, session *s, unsigned k, wopi_trace *tr)
 {
+    BLK_IN(s, session);
+    BLK_IN(tr, wopi_trace);
     static const $DESCRIPTOR(l_child, "OneNote: section skipped");
     static const $DESCRIPTOR(l_getfile, "GetFile failed");
     static const $DESCRIPTOR(l_failed, "OneNote: section not shown");
@@ -6049,18 +6240,21 @@ static void nb_tint_of(uint32_t ref, nb_tint *t)
 *       b          buf *     -               IN/OUT
 *       rgb        uint32_t  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (sections in their colours)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int buf_append_rgb(buf *b, uint32_t rgb)
 {
+    BLK_IN(b, buf);
     static const $DESCRIPTOR(k_hexd, "0123456789abcdef");
     char t[7];
     struct dsc$descriptor v;
@@ -6089,18 +6283,22 @@ static int buf_append_rgb(buf *b, uint32_t rgb)
 *       nb         notebook *  const           IN
 *       cur        unsigned    -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf or nb is not a valid notebook.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups, a section read when chosen)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int nb_tabs(buf *b, const notebook *nb, unsigned cur)
 {
+    BLK_IN(b, buf);
+    BLK_IN(nb, notebook);
     static const $DESCRIPTOR(k_g_open, "<details class=\"g\" open><summary class=\"d");
     static const $DESCRIPTOR(k_g, "<details class=\"g\"><summary class=\"d");
     static const $DESCRIPTOR(k_g_mid, "\">");
@@ -6165,9 +6363,11 @@ static int nb_tabs(buf *b, const notebook *nb, unsigned cur)
 *
 *       Parameter  Datatype   const/volatile  Input/Output/Both
 *       r          rq *       -               IN/OUT
-*       s          session *  -               OUT
+*       s          session *  -               IN/OUT
 *
-* Side effects: Through log_ref, nb_folder, plat_mkdir_job: changes dsc_nul,
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Through log_ref, nb_folder, plat_mkdir_job: changes dsc_nul,
 *               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
@@ -6182,12 +6382,14 @@ static int nb_tabs(buf *b, const notebook *nb, unsigned cur)
 *   2026-12-06  Bruli       Claude       Measured against OneNote Online: colours, sizes, canvas
 *   2026-12-06  Bruli       Claude       Section groups; a section read when it is chosen
 *   2026-12-07  Bruli       Claude       The log says why each group the index names was left out
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void convert_onenote(rq *r, session *s)
 {
+    BLK_IN(s, session);
     static const $DESCRIPTOR(l_jobdir, "cannot create job directory");
     static const $DESCRIPTOR(l_ready, "OneNote view ready: ");
     static const $DESCRIPTOR(k_sections, " sections, ");
@@ -6332,7 +6534,9 @@ done:
 *       s          session *  -               IN/OUT
 *       want       long       -               IN
 *
-* Side effects: Through gate_enter, gate_leave, nb_section, plat_read_file:
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Through gate_enter, gate_leave, nb_section, plat_read_file:
 *               changes dsc_nul, g_evsrc, g_gate_mtx, g_logdate, g_logfile,
 *               g_slow, g_slow_anon, g_turned_away and 1 more; writes files,
 *               pipes or devices; creates, moves or deletes files and
@@ -6346,12 +6550,14 @@ done:
 *   2026-12-06  Bruli       Claude       New (section groups, a section read when chosen)
 *   2026-12-07  Bruli       Claude       OneNote Online's band over the lists, inactive; lists in 10 pt
 *   2026-12-08  Bruli       Claude       Where the view edits: its script, texts and the session it sends to
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void onenote_document(rq *r, session *s, long want)
 {
+    BLK_IN(s, session);
     static const $DESCRIPTOR(ct_html, "text/html; charset=utf-8");
     static const $DESCRIPTOR(csp_one, "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox; "
                                       "frame-ancestors 'self' ");
@@ -6729,7 +6935,9 @@ static long section_doc(const struct dsc$descriptor *tail)
 *       r          rq *       -               IN/OUT
 *       s          session *  -               IN/OUT
 *
-* Side effects: Through convert_onenote, fetch, fonts_give, is_pdf,
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Through convert_onenote, fetch, fonts_give, is_pdf,
 *               lo_profile_write, log_ref and 8 more: changes dsc_nul, g_evsrc,
 *               g_logdate, g_logfile and w_nul; writes files, pipes or devices;
 *               creates, moves or deletes files and directories; opens or
@@ -6742,12 +6950,14 @@ static long section_doc(const struct dsc$descriptor *tail)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       OneNote views go to convert_onenote
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void convert(rq *r, session *s)
 {
+    BLK_IN(s, session);
     static const $DESCRIPTOR(l_jobdir, "cannot create job directory");
     static const $DESCRIPTOR(l_magic, "content does not match the file extension");
     static const $DESCRIPTOR(l_profile, "cannot write LibreOffice profile");
@@ -6899,18 +7109,21 @@ static void release_session(void *arg)
 *       r          rq *       -               IN/OUT
 *       s          session *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void disposition(rq *r, const session *s)
 {
+    BLK_IN(s, session);
     static const $DESCRIPTOR(hn_disp, "Content-Disposition");
     static const $DESCRIPTOR(k_inline, "inline; filename=\"");
     static const $DESCRIPTOR(k_star, ".pdf\"; filename*=UTF-8''");
@@ -7085,6 +7298,7 @@ static const $DESCRIPTOR(l_read_open, "reading view not opened, the PDF view is 
 #define EDIT_MAX (64u * 1024u * 1024u)
 
 typedef struct editdoc {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     int        used;                 /* slot in use                         */
     int        ready;                /* worker started and document loaded  */
     int        refs;                 /* sessions attached                   */
@@ -7098,13 +7312,15 @@ typedef struct editdoc {
     int        book;                 /* ... a workbook (session.h)          */
     long       view0;                /* the view of a presentation's readers,
                                         one for all of them (doc_attach)    */
+    int        lo;                   /* its LibreOffice: 0 LibreOfficeProgram-
+                                        Dir, 1 WorkbookLibreOfficeProgramDir
+                                        (doc_lo); counted in g_docs_lo      */
     unsigned   parts;                /* a presentation's slides             */
     struct dsc$descriptor lock;      /* shared host lock id                 */
     struct dsc$descriptor ext;       /* file extension (save format)        */
     struct dsc$descriptor jobdir;    /* <data>/jobs/<rand>                  */
     struct dsc$descriptor savefile;  /* <jobdir>/out.<ext>                  */
     edit_worker *worker;
-    clock_hold *clock;               /* the cluster lock (server farm)      */
     int        doc_w, doc_h;         /* document size (twips)               */
     unsigned   kind;                 /* WF_KIND_*: what LibreOffice found, which
                                         is what the extension promised
@@ -7137,10 +7353,11 @@ typedef struct editdoc {
     int        retired;              /* no longer offered to new editors (it
                                         failed or is closing); the slot lives
                                         on until refs and busy are both 0  */
-    int        releasing;            /* its host and cluster locks are being
-                                        released right now (no lock held)  */
+    int        releasing;            /* its host lock is being released
+                                        right now (no lock held)           */
     plat_mutex mtx;                  /* serialises worker access + fields   */
 } editdoc;
+#define editdoc_BID BLK$K_EDITDOC
 
 static editdoc    g_docs[MAX_DOCS];
 static plat_mutex g_docs_mtx;
@@ -7241,6 +7458,8 @@ static unsigned rpc_timeout_ms(int kind)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if pl or err
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc.
 *               Through log_detail, plat_edit_send, plat_edit_stop,
 *               worker_says: changes g_evsrc, g_logdate, g_logfile and w_nul;
 *               writes files, pipes or devices; creates, moves or deletes files
@@ -7251,6 +7470,7 @@ static unsigned rpc_timeout_ms(int kind)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7258,6 +7478,7 @@ static unsigned rpc_timeout_ms(int kind)
 static int worker_call(editdoc *d, unsigned int zone, unsigned char type, const struct dsc64$descriptor *pl,
                        unsigned char *rtype, buf *body, int kind, struct dsc$descriptor *err)
 {
+    BLK_IN(d, editdoc);
     DSC64_IN(pl);
     DSC_IN(err);
     buf_init(body, zone, EDIT_MAX);
@@ -7311,6 +7532,8 @@ static const $DESCRIPTOR64(k_no_payload, "");
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if pl is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc.
 *               Through worker_call: changes g_evsrc, g_logdate, g_logfile and
 *               w_nul; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; starts,
@@ -7320,6 +7543,7 @@ static const $DESCRIPTOR64(k_no_payload, "");
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7327,6 +7551,7 @@ static const $DESCRIPTOR64(k_no_payload, "");
 static int worker_rpc(rq *r, editdoc *d, unsigned char type, const struct dsc64$descriptor *pl, unsigned char *rtype,
                       buf *body, int kind)
 {
+    BLK_IN(d, editdoc);
     DSC64_IN(pl);
     return worker_call(d, r->zone, type, pl, rtype, body, kind, rq_dsc(r));
 }
@@ -7343,7 +7568,9 @@ static int worker_rpc(rq *r, editdoc *d, unsigned char type, const struct dsc64$
 *       r          rq *       -               IN/OUT
 *       d          editdoc *  -               IN/OUT
 *
-* Side effects: Through worker_rpc: changes g_evsrc, g_logdate, g_logfile and
+* Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc.
+*               Through worker_rpc: changes g_evsrc, g_logdate, g_logfile and
 *               w_nul; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; starts,
 *               ends or controls processes and jobs; writes the Event Log.
@@ -7352,12 +7579,14 @@ static int worker_rpc(rq *r, editdoc *d, unsigned char type, const struct dsc64$
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static long doc_new_view(rq *r, editdoc *d)
 {
+    BLK_IN(d, editdoc);
     /* a reading view's view underlines no misspelt word (WF_VIEW_READ) */
     static const unsigned char read_flag[1] = { WF_VIEW_READ };
     static const $DESCRIPTOR64_A(k_read_flag, read_flag);
@@ -7420,7 +7649,9 @@ static int           g_lock_key_ok;
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       c          config *  const           IN
 *
-* Side effects: Changes g_lock_key_ok.
+* Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
+*               Changes g_lock_key_ok.
 *               Through plat_file_size, plat_log, plat_read_head: changes
 *               g_evsrc, g_logdate and g_logfile; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
@@ -7430,12 +7661,14 @@ static int           g_lock_key_ok;
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void lock_key_load(const config *c)
 {
+    BLK_IN(c, config);
     static const $DESCRIPTOR(k_name, "lock.key");
     static const $DESCRIPTOR(m_new, "lock.key could not be written: lock ids will not survive a restart of this "
                                     "server (documents open at a restart stay locked on their host for up to 30 "
@@ -7653,7 +7886,9 @@ static int onesave_key_ok(const struct dsc$descriptor *k)
 *       r          rq *       -               IN/OUT
 *       s          session *  -               IN/OUT
 *
-* Side effects: Through gate_enter, gate_leave, log_ref, log_wopi,
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Through gate_enter, gate_leave, log_ref, log_wopi,
 *               plat_file_size, plat_read_file and 10 more: changes dsc_nul,
 *               g_evsrc, g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
 *               g_turned_away and 1 more; writes files, pipes or devices;
@@ -7666,12 +7901,14 @@ static int onesave_key_ok(const struct dsc$descriptor *k)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void h_onenote_save(rq *r, session *s)
 {
+    BLK_IN(s, session);
     static const $DESCRIPTOR(j_ok, "{\"ok\":true}");
     static const $DESCRIPTOR(j_conflict, "{\"ok\":false,\"why\":\"conflict\"}");
     static const $DESCRIPTOR(j_refused, "{\"ok\":false,\"why\":\"refused\"}");
@@ -7951,9 +8188,588 @@ out:
 /* OPEN_SHEETS: a workbook of more sheets than are edited (WF_PARTS_MAX,
  * wframe.h); OPEN_KIND: LibreOffice found something other than what the
  * extension promised - a text named .xlsx; OPEN_DRAW: the LibreOffice of
- * the server does not draw workbooks (lokworker.c, sheet_drawn) */
-enum { OPEN_FAILED, OPEN_AGAIN, OPEN_LOCKED, OPEN_LOCKED_HERE, OPEN_REFUSED, OPEN_FULL, OPEN_FARM, OPEN_SHEETS,
-       OPEN_KIND, OPEN_DRAW };
+ * the server does not draw workbooks (lokworker.c, sheet_drawn);
+ * OPEN_SLIDES (from 0.53.0): a presentation of more slides than are
+ * edited (WF_PARTS_MAX) */
+enum { OPEN_FAILED, OPEN_AGAIN, OPEN_LOCKED, OPEN_LOCKED_HERE, OPEN_REFUSED, OPEN_FULL, OPEN_SHEETS,
+       OPEN_KIND, OPEN_DRAW, OPEN_SLIDES };
+
+/* ---- warm workers ------------------------------------------------------ */
+
+/*
+ * WARM WORKERS. Most of what a user waits for when a document opens in the
+ * editor or the reading view is LibreOffice starting: the worker's
+ * process, LibreOffice's library loaded, LibreOffice started with its
+ * profile - seconds, before the document is even looked at. A warm worker
+ * has done that before anybody asked (lokworker "warm"; wframe.h,
+ * WF_OPEN): it was started with a job directory and a profile of its own,
+ * and waits for the frame that names its document. doc_start takes one,
+ * fetches the document into its job directory and names it, and
+ * LibreOffice loads it at once. Then another is started in its place:
+ * creating the process is quick, and its LibreOffice starts in that
+ * process while this document loads.
+ *
+ * How many: for each LibreOffice in use - LibreOfficeProgramDir, and
+ * WorkbookLibreOfficeProgramDir where it is set (doc_lo) - WarmWorkers-
+ * Percent of the documents open with it, rounded up, and at least
+ * WarmWorkers (app_warm_size); none where neither editing nor the reading
+ * view needs a LibreOffice of the service's. The pool is filled at the
+ * start and once a minute (app_tick) - which also ends what is beyond the
+ * number when documents have closed, and replaces a warm worker older than
+ * WARM_AGE_MS: it has the fonts and the profile of the hour it was started
+ * in. An open adds one, whether it took a warm worker or found none: the
+ * one it used, or the one it lacked. One and no more, because the user
+ * whose document opens waits for it - the process is created and given
+ * its profile and fonts while the document loads, and that is all the
+ * open can hide. Where the documents call for more (a share of them that
+ * grew), the next opens and the next minute add them.
+ *
+ * What a warm worker is not: shared. Each serves one document and goes
+ * with it, as a worker started for the document would; it runs in the
+ * same sandbox (plat_edit_start), and its job directory is its own from
+ * the start - nothing of one document reaches another.
+ *
+ * A warm worker can end while it waits (LibreOffice did not start, the
+ * system ended it): warm_take passes it by and takes the next. One that
+ * ends between that look and its first frame fails its document's open as
+ * a worker started for the document would; the next open takes another.
+ */
+#define WARM_AGE_MS (60u * 60u * 1000u)
+
+static void dsc_move(struct dsc$descriptor *to, struct dsc$descriptor *from);   /* below */
+
+typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
+    edit_worker          *worker;
+    struct dsc$descriptor jobdir;    /* class D: <data>/jobs/<rand>, with its profile */
+    uint64_t              born_ms;   /* plat_mono_ms when it was started             */
+} warm_one;
+#define warm_one_BID BLK$K_WARM_ONE
+
+/*
+* Function: warm_one_init
+*
+* Description: Makes one an empty place in the pool: no worker, no job
+*              directory, with its control block head (dsc.h, "control
+*              blocks").
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       one        warm_one *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New: warm_one is a control block, made in one place
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void warm_one_init(warm_one *one)
+{
+    blk_init(&one->blk, warm_one_BID, sizeof *one);
+    one->worker = NULL;
+    dsc_init(&one->jobdir);
+    one->born_ms = 0;
+}
+
+static warm_one   g_warm[2][APP_WARM_MAX];  /* [doc_lo], the oldest first           */
+static unsigned   g_nwarm[2];
+static unsigned   g_warm_coming[2];         /* being started now, outside the lock   */
+static int        g_warm_failing[2];        /* the last start failed: said once      */
+static int        g_warm_closed;            /* app_stop: no warm worker any more     */
+static int        g_warm_ready;             /* g_warm_mtx made (app_start)           */
+static plat_mutex g_warm_mtx;
+/* The documents open with each LibreOffice: changed under g_docs_mtx when a
+ * slot is taken and given back, read by the pool without that lock - which
+ * doc_start may not take, as it holds a document's lock (the order is
+ * table, then document). Atomic both ways. */
+static int        g_docs_lo[2];
+
+/*
+* Function: app_warm_size
+*
+* Description: How many warm workers to keep started for a LibreOffice with
+*              docs documents open: pct percent of docs, rounded up - one
+*              document is reason for one - and at least min; at most
+*              APP_WARM_MAX. 0 if min and pct are both 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       docs       unsigned  -               IN
+*       min        unsigned  -               IN
+*       pct        unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: the size of the pool of warm workers
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned app_warm_size(unsigned docs, unsigned min, unsigned pct)
+{
+    unsigned n = 0;
+    if (min || pct) {
+        n = (unsigned) (((uint64_t) docs * pct + 99u) / 100u);
+        if (n < min) n = min;
+        if (n > APP_WARM_MAX) n = APP_WARM_MAX;
+    }
+    return n;
+}
+
+/*
+* Function: doc_lo
+*
+* Description: The LibreOffice a document is opened with: 1 for
+*              WorkbookLibreOfficeProgramDir where that is set and the document
+*              is a workbook or a presentation - by the extension ext, and by
+*              what the reading view says it is (slides, book: every format of
+*              Excel's, .xls and .csv too) -, else 0 for LibreOfficeProgramDir.
+*              doc_start says why.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       ext        dsc$descriptor *  const           IN
+*       slides     int               -               IN
+*       book       int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if ext is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: the choice doc_start made inline, for the warm workers too
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int doc_lo(const struct dsc$descriptor *ext, int slides, int book)
+{
+    DSC_IN(ext);
+    int sheet_or_slides = wf_ext_kind(ext) == WF_KIND_SHEET || wf_ext_kind(ext) == WF_KIND_SLIDES || slides || book;
+    return sheet_or_slides && g_cfg->lo_book_dir.dsc$w_length ? 1 : 0;
+}
+
+/*
+* Function: lo_dir
+*
+* Description: The program directory of LibreOffice lo (doc_lo).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       lo         int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: the directory of a LibreOffice by its number
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static const struct dsc$descriptor *lo_dir(int lo)
+{
+    return lo ? &g_cfg->lo_book_dir : &g_cfg->lo_program_dir;
+}
+
+/*
+* Function: warm_target
+*
+* Description: How many warm workers LibreOffice lo is to have now
+*              (app_warm_size of the documents open with it); 0 where it is not
+*              used - the second where WorkbookLibreOfficeProgramDir is not
+*              set, both where neither editing nor the reading view starts a
+*              LibreOffice of the service's.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       lo         int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: the size of the pool of warm workers now
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned warm_target(int lo)
+{
+    int used = (g_cfg->editing || g_cfg->reading_docs) && (lo == 0 || g_cfg->lo_book_dir.dsc$w_length);
+    unsigned docs = (unsigned) __atomic_load_n(&g_docs_lo[lo], __ATOMIC_RELAXED);
+    return used ? app_warm_size(docs, g_cfg->warm_min, g_cfg->warm_pct) : 0;
+}
+
+/*
+* Function: warm_end
+*
+* Description: Ends the warm worker one: its process, and its job directory
+*              with the profile LibreOffice was started with.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       one        warm_one *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if one is not a
+*               valid warm_one.
+*               Through plat_edit_stop, plat_remove_tree: changes w_nul;
+*               creates, moves or deletes files and directories; starts, ends
+*               or controls processes and jobs.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: a warm worker that is not needed or died
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void warm_end(warm_one *one)
+{
+    BLK_IN(one, warm_one);
+    if (one->worker) plat_edit_stop(one->worker);
+    one->worker = NULL;
+    if (one->jobdir.dsc$w_length) plat_remove_tree(&one->jobdir);
+    str$free1_dx(&one->jobdir);
+}
+
+/*
+* Function: warm_spawn
+*
+* Description: Starts a warm worker of LibreOffice lo: a job directory into
+*              jobdir (class D), its profile written and given the fonts as for
+*              a document (doc_start), and the worker started without a
+*              document (plat_edit_start). The worker, or NULL with the reason
+*              in err and nothing left behind.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       lo         int               -               IN
+*       jobdir     dsc$descriptor *  -               IN/OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if jobdir or
+*               err are not a valid descriptor.
+*               Can give the memory of jobdir back (it is empty then).
+*               Through fonts_give, lo_profile_write, plat_edit_start,
+*               plat_mkdir_job, plat_remove_tree: changes dsc_nul, g_evsrc,
+*               g_logdate, g_logfile and w_nul; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; starts, ends or controls processes and jobs;
+*               changes security settings of objects; writes the Event Log; may
+*               end the process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: a warm worker is started
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static edit_worker *warm_spawn(int lo, struct dsc$descriptor *jobdir, struct dsc$descriptor *err)
+{
+    DSC_IN(jobdir);
+    DSC_IN(err);
+    static const $DESCRIPTOR(k_profile, "profile");
+    static const $DESCRIPTOR(m_prep, "its job directory or profile could not be made");
+    $DESCRIPTOR_D(prof);
+    edit_worker *w = NULL;
+    int made = plat_mkdir_job(g_cfg, jobdir);
+    if (made && $VMS_STATUS_SUCCESS(str$concat(&prof, jobdir, &k_path_sep, &k_profile, DSC_END)) &&
+        lo_profile_write(&prof, &g_cfg->font_aliases)) {
+        fonts_give(g_cfg, &prof);
+        w = plat_edit_start(g_cfg, lo_dir(lo), &prof, NULL, err);
+    } else {
+        str$copy_dx(err, &m_prep);
+    }
+    if (!w && made) plat_remove_tree(jobdir);
+    if (!w) str$free1_dx(jobdir);
+    str$free1_dx(&prof);
+    return w;
+}
+
+/*
+* Function: warm_fill
+*
+* Description: Starts as many warm workers of LibreOffice lo as it lacks
+*              (warm_target, counting those being started by other threads),
+*              most at the most: the start and the minute fill the pool, an
+*              open adds one (doc_start). The processes are started here,
+*              outside the lock; LibreOffice starts in each of them on its own.
+*              A start that fails ends the filling - the next open or the next
+*              minute tries again - and is said in the log once until one
+*              succeeds again.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       lo         int       -               IN
+*       most       unsigned  -               IN
+*
+* Side effects: Changes g_nwarm, g_warm, g_warm_coming, g_warm_failing and
+*               g_warm_mtx.
+*               Through log_detail, warm_end, warm_spawn: changes dsc_nul,
+*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               changes security settings of objects; writes the Event Log; may
+*               end the process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: the pool of warm workers is filled
+*   2026-12-12  Bruli       Claude       Control blocks (dsc.h): the head made with the block
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void warm_fill(int lo, unsigned most)
+{
+    static const $DESCRIPTOR(l_warm, "a warm worker could not be started, documents start their own: ");
+    unsigned want = 0, i = 0;
+    int failed = 0;
+    if (!g_warm_ready) return;
+    plat_lock(&g_warm_mtx);
+    if (!g_warm_closed) {
+        unsigned have = g_nwarm[lo] + g_warm_coming[lo], target = warm_target(lo);
+        want = target > have ? target - have : 0;
+        if (want > most) want = most;
+        g_warm_coming[lo] += want;
+    }
+    plat_unlock(&g_warm_mtx);
+    while (i < want && !failed) {
+        $DESCRIPTOR_D(err);
+        warm_one one;
+        int say = 0;
+        warm_one_init(&one);
+        one.worker = warm_spawn(lo, &one.jobdir, &err);
+        one.born_ms = plat_mono_ms();
+        failed = one.worker == NULL;
+        plat_lock(&g_warm_mtx);
+        g_warm_coming[lo]--;
+        /* into the pool - unless the service is stopping meanwhile (or,
+         * which cannot be, the pool is full): then it is ended below */
+        if (one.worker && !g_warm_closed && g_nwarm[lo] < APP_WARM_MAX) {
+            mem_move(&g_warm[lo][g_nwarm[lo]], &one, sizeof one);
+            g_nwarm[lo]++;
+            one.worker = NULL;
+            dsc_init(&one.jobdir);
+            g_warm_failing[lo] = 0;
+        }
+        if (failed) {
+            say = !g_warm_failing[lo];
+            g_warm_failing[lo] = 1;
+            g_warm_coming[lo] -= want - i - 1;   /* the ones not tried any more */
+        }
+        plat_unlock(&g_warm_mtx);
+        warm_end(&one);
+        if (say) log_detail(LOG_WARN, &l_warm, &err);
+        str$free1_dx(&err);
+        i++;
+    }
+}
+
+/*
+* Function: warm_take
+*
+* Description: A warm worker of LibreOffice lo for a document, the oldest - the
+*              one most likely to have LibreOffice started already -, with its
+*              job directory into jobdir (class D, empty before); NULL if there
+*              is none. One that has ended while it waited is passed by and
+*              ended.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       lo         int               -               IN
+*       jobdir     dsc$descriptor *  -               OUT
+*
+* Side effects: Changes g_nwarm, g_warm and g_warm_mtx.
+*               Through warm_end: changes w_nul; creates, moves or deletes
+*               files and directories; starts, ends or controls processes and
+*               jobs.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: a document takes a warm worker
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static edit_worker *warm_take(int lo, struct dsc$descriptor *jobdir)
+{
+    warm_one dead[APP_WARM_MAX];
+    unsigned ndead = 0, i;
+    edit_worker *w = NULL;
+    if (!g_warm_ready) return NULL;
+    plat_lock(&g_warm_mtx);
+    while (!w && g_nwarm[lo] > 0) {
+        warm_one one;
+        mem_move(&one, &g_warm[lo][0], sizeof one);
+        g_nwarm[lo]--;
+        mem_move(&g_warm[lo][0], &g_warm[lo][1], g_nwarm[lo] * sizeof one);
+        if (plat_edit_alive(one.worker)) {
+            w = one.worker;
+            dsc_move(jobdir, &one.jobdir);
+        } else {
+            mem_move(&dead[ndead++], &one, sizeof one);
+        }
+    }
+    plat_unlock(&g_warm_mtx);
+    for (i = 0; i < ndead; i++) warm_end(&dead[i]);
+    return w;
+}
+
+/*
+* Function: warm_trim
+*
+* Description: Once a minute (app_tick), for LibreOffice lo: ends the warm
+*              workers that have ended by themselves, that are older than
+*              WARM_AGE_MS, and - the newest - those beyond the number the open
+*              documents call for now; then fills the pool again (warm_fill),
+*              which replaces the old ones.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       lo         int       -               IN
+*
+* Side effects: Changes g_nwarm, g_warm and g_warm_mtx.
+*               Through warm_end, warm_fill: changes dsc_nul, g_evsrc,
+*               g_logdate, g_logfile, g_warm_coming, g_warm_failing and w_nul;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; starts, ends or
+*               controls processes and jobs; changes security settings of
+*               objects; writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: the pool follows the documents, and nothing in it grows old
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void warm_trim(int lo)
+{
+    warm_one gone[APP_WARM_MAX];
+    unsigned ngone = 0, kept = 0, i, target;
+    uint64_t now = plat_mono_ms();
+    if (!g_warm_ready) return;
+    plat_lock(&g_warm_mtx);
+    target = warm_target(lo);
+    for (i = 0; i < g_nwarm[lo]; i++) {
+        warm_one *o = &g_warm[lo][i];
+        if (now - o->born_ms > WARM_AGE_MS || !plat_edit_alive(o->worker)) mem_move(&gone[ngone++], o, sizeof *o);
+        else mem_move(&g_warm[lo][kept++], o, sizeof *o);
+    }
+    g_nwarm[lo] = kept;
+    while (g_nwarm[lo] > target) mem_move(&gone[ngone++], &g_warm[lo][--g_nwarm[lo]], sizeof gone[0]);
+    plat_unlock(&g_warm_mtx);
+    for (i = 0; i < ngone; i++) warm_end(&gone[i]);
+    warm_fill(lo, APP_WARM_MAX);
+}
+
+/*
+* Function: warm_stop_all
+*
+* Description: The service stops (app_stop): every warm worker ends, and no new
+*              one is taken into the pool - one being started meanwhile is
+*              ended by warm_fill.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_nwarm, g_warm_closed and g_warm_mtx.
+*               Through warm_end: changes w_nul; creates, moves or deletes
+*               files and directories; starts, ends or controls processes and
+*               jobs.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: the warm workers end with the service
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void warm_stop_all(void)
+{
+    warm_one gone[2 * APP_WARM_MAX];
+    unsigned ngone = 0, i;
+    int lo;
+    if (!g_warm_ready) return;
+    plat_lock(&g_warm_mtx);
+    g_warm_closed = 1;
+    for (lo = 0; lo < 2; lo++) {
+        for (i = 0; i < g_nwarm[lo]; i++) mem_move(&gone[ngone++], &g_warm[lo][i], sizeof gone[0]);
+        g_nwarm[lo] = 0;
+    }
+    plat_unlock(&g_warm_mtx);
+    for (i = 0; i < ngone; i++) warm_end(&gone[i]);
+}
+
+/*
+* Function: warm_name_doc
+*
+* Description: Names the document in to the warm worker w: its first frame,
+*              WF_OPEN with the path (wframe.h). 1 if it was sent.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       w          edit_worker *     -               IN/OUT
+*       in         dsc$descriptor *  const           IN
+*       zone       unsigned int      -               IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if in or err
+*               are not a valid descriptor.
+*               Through plat_edit_send: writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: a warm worker is given its document
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int warm_name_doc(edit_worker *w, const struct dsc$descriptor *in, unsigned int zone,
+                         struct dsc$descriptor *err)
+{
+    DSC_IN(in);
+    DSC_IN(err);
+    buf b;
+    int ok;
+    buf_init(&b, zone, WF_PATH_MAX + 16u);
+    ok = wf_str(&b, in) && !b.failed && plat_edit_send(w, WF_OPEN, &b.d, err);
+    buf_free(&b);
+    return ok;
+}
 
 /*
 * Function: doc_start
@@ -7975,24 +8791,33 @@ enum { OPEN_FAILED, OPEN_AGAIN, OPEN_LOCKED, OPEN_LOCKED_HERE, OPEN_REFUSED, OPE
 *       s          session *  -               IN/OUT
 *       why        int *      -               OUT
 *
-* Side effects: Through fetch, fonts_give, lo_profile_write, log_ref, log_wopi,
-*               magic_ok and 4 more: changes dsc_nul, g_evsrc, g_logdate,
-*               g_logfile and w_nul; writes files, pipes or devices; creates,
-*               moves or deletes files and directories; opens or creates files;
-*               starts, ends or controls processes and jobs; sends on the
-*               network; changes security settings of objects; writes the Event
-*               Log; may end the process.
+* Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc or s is not a valid session.
+*               Through fetch, fonts_give, lo_profile_write, log_ref, log_wopi,
+*               magic_ok and 7 more: changes dsc_nul, g_evsrc, g_logdate,
+*               g_logfile, g_nwarm, g_warm, g_warm_coming, g_warm_failing and 2
+*               more; writes files, pipes or devices; creates, moves or deletes
+*               files and directories; opens or creates files; starts, ends or
+*               controls processes and jobs; sends on the network; changes
+*               security settings of objects; writes the Event Log; may end the
+*               process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-10  Bruli       Claude       Presentations: the workbooks' LibreOffice, up to WF_PARTS_MAX slides
+*   2026-12-11  Bruli       Claude       Taking the lock is a branch of its own; no jump over it for a reading view
+*   2026-12-11  Bruli       Claude       A warm worker where there is one (warm_take, WF_OPEN); the pool refilled
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int doc_start(rq *r, editdoc *d, session *s, int *why)
 {
+    BLK_IN(d, editdoc);
+    BLK_IN(s, session);
     static const $DESCRIPTOR(k_in, "in.");
     static const $DESCRIPTOR(k_out, "out.");
     static const $DESCRIPTOR(k_profile, "profile");
@@ -8020,44 +8845,50 @@ static int doc_start(rq *r, editdoc *d, session *s, int *why)
      * is the file as GetFile gives it - the version CheckFileInfo named
      * (doc_key). Somebody who edits the document meanwhile is not kept
      * from it; whoever reads it sees the version they opened. */
-    if (d->reading) goto locked;
-    /* the lock id: this server's own for this document (lock_id) */
-    if (!lock_id(lockid, &s->src)) { str$copy_dx(&s->edit_error, m_prep); goto out; }
-    str$copy_dx(&tr.corr, rq_ref(r));
-    if (!wopi_lock(g_cfg, &src, &s->token, lockid, r->zone, &tr, &st, cur, err) || (st != 200 && st != 409)) {
-        /* no answer, or one that is neither "locked" nor "someone else has
-         * it": the status and the host's reason belong in the log - a lock
-         * the library refuses used to leave no trace here at all */
-        log_wopi(LOG_WARN, &l_lock, err, st, &src, &tr);
-        str$copy_dx(&s->edit_error, &m_lockfail);
-        *why = OPEN_REFUSED;
-        goto out;
+    if (!d->reading) {
+        /* the lock id: this server's own for this document (lock_id) */
+        if (!lock_id(lockid, &s->src)) { str$copy_dx(&s->edit_error, m_prep); goto out; }
+        str$copy_dx(&tr.corr, rq_ref(r));
+        if (!wopi_lock(g_cfg, &src, &s->token, lockid, r->zone, &tr, &st, cur, err) || (st != 200 && st != 409)) {
+            /* no answer, or one that is neither "locked" nor "someone else has
+             * it": the status and the host's reason belong in the log - a lock
+             * the library refuses used to leave no trace here at all */
+            log_wopi(LOG_WARN, &l_lock, err, st, &src, &tr);
+            str$copy_dx(&s->edit_error, &m_lockfail);
+            *why = OPEN_REFUSED;
+            goto out;
+        }
+        if (st == 409) {
+            /* Somebody has the document. If the lock on it has the form of
+             * this product's lock ids, it is being edited in the browser -
+             * through another address of the library (a document is known
+             * here by its WOPISrc, and the same file under two addresses is
+             * two documents), or on another server. The page says so.
+             *
+             * That is all that is done with it. To join that session - the
+             * lock would tell which - looks like the obvious thing and is not
+             * safe: a lock id is nothing a host keeps from those who may only
+             * read a document, and whoever knows it can put it on a file of
+             * his own and open that one here. He would be let into the
+             * editing of the other document without the right to change it. */
+            static const $DESCRIPTOR(k_ours, "oos-");
+            struct dsc$descriptor head;
+            dsc_part(&head, cur, 0, k_ours.dsc$w_length);
+            *why = head.dsc$w_length == k_ours.dsc$w_length && str$compare_eql(&head, &k_ours) == 0
+                       ? OPEN_LOCKED_HERE : OPEN_LOCKED;
+            str$copy_dx(&s->edit_error, &m_locked);
+            goto out;
+        }
+        if (!$VMS_STATUS_SUCCESS(str$copy_dx(&d->lock, lockid))) { r->oom = 1; goto out; }
     }
-    if (st == 409) {
-        /* Somebody has the document. If the lock on it has the form of
-         * this product's lock ids, it is being edited in the browser -
-         * through another address of the library (a document is known
-         * here by its WOPISrc, and the same file under two addresses is
-         * two documents), or on another server. The page says so.
-         *
-         * That is all that is done with it. To join that session - the
-         * lock would tell which - looks like the obvious thing and is not
-         * safe: a lock id is nothing a host keeps from those who may only
-         * read a document, and whoever knows it can put it on a file of
-         * his own and open that one here. He would be let into the
-         * editing of the other document without the right to change it. */
-        static const $DESCRIPTOR(k_ours, "oos-");
-        struct dsc$descriptor head;
-        dsc_part(&head, cur, 0, k_ours.dsc$w_length);
-        *why = head.dsc$w_length == k_ours.dsc$w_length && str$compare_eql(&head, &k_ours) == 0
-                   ? OPEN_LOCKED_HERE : OPEN_LOCKED;
-        str$copy_dx(&s->edit_error, &m_locked);
-        goto out;
-    }
-    if (!$VMS_STATUS_SUCCESS(str$copy_dx(&d->lock, lockid))) { r->oom = 1; goto out; }
-locked:
     if (!$VMS_STATUS_SUCCESS(str$copy_dx(&d->ext, &s->ext))) { r->oom = 1; goto out; }
-    if (!plat_mkdir_job(g_cfg, &d->jobdir) ||
+    /* A warm worker if there is one: LibreOffice started already, with a
+     * job directory and a profile of its own, waiting to be named the
+     * document (README, "Warm workers"). The document goes into its job
+     * directory; otherwise a job directory is made for a worker started
+     * below. */
+    d->worker = warm_take(d->lo, &d->jobdir);
+    if ((!d->worker && !plat_mkdir_job(g_cfg, &d->jobdir)) ||
         !$VMS_STATUS_SUCCESS(str$concat(in, &d->jobdir, &k_path_sep, &k_in, &d->ext, DSC_END)) ||
         !$VMS_STATUS_SUCCESS(str$concat(prof, &d->jobdir, &k_path_sep, &k_profile, DSC_END)) ||
         !$VMS_STATUS_SUCCESS(str$concat(&d->savefile, &d->jobdir, &k_path_sep, &k_out, &d->ext, DSC_END))) {
@@ -8071,8 +8902,20 @@ locked:
         str$copy_dx(&s->edit_error, m_prep);
         goto out;
     }
-    if (!lo_profile_write(prof, &g_cfg->font_aliases)) { str$copy_dx(&s->edit_error, m_prep); goto out; }
-    fonts_give(g_cfg, prof);
+    if (d->worker) {
+        /* its profile was written and given the fonts when it was started
+         * (warm_spawn); now it is named the document, which it loads at
+         * once - and another warm worker is started while it does: one,
+         * the one this document used (warm_fill says why no more) */
+        if (!warm_name_doc(d->worker, in, r->zone, err)) {
+            log_ref(r, LOG_ERROR, &l_worker, err);
+            str$copy_dx(&s->edit_error, m_prep);
+            goto out;
+        }
+        warm_fill(d->lo, 1);
+    }
+    if (!d->worker && !lo_profile_write(prof, &g_cfg->font_aliases)) { str$copy_dx(&s->edit_error, m_prep); goto out; }
+    if (!d->worker) fonts_give(g_cfg, prof);
     /* A workbook is edited by the LibreOffice of WorkbookLibreOfficeProgramDir
      * where that is set: LibreOffice 25.8 and later on Windows draw no
      * workbook (lokworker.c, sheet_drawn), and an administrator may keep
@@ -8082,12 +8925,17 @@ locked:
      * 0.30.640: how LibreOffice 25.8 and later paint a slide on Windows
      * has not been seen, and the LibreOffice that draws workbooks is
      * known to draw. And from 0.30.650 the workbooks of the reading view,
-     * of every format of Excel's (.xls, .csv: no kind by the extension). */
-    d->worker = plat_edit_start(g_cfg, (wf_ext_kind(&d->ext) == WF_KIND_SHEET || d->slides || d->book) &&
-                                           g_cfg->lo_book_dir.dsc$w_length
-                                           ? &g_cfg->lo_book_dir : &g_cfg->lo_program_dir,
-                                prof, in, err);
-    if (!d->worker) { log_ref(r, LOG_ERROR, &l_worker, err); str$copy_dx(&s->edit_error, m_prep); goto out; }
+     * of every format of Excel's (.xls, .csv: no kind by the extension).
+     * And from 0.53.0 the presentations that are edited, for the reason
+     * of the ones that are read. The choice is doc_lo's, made when the
+     * slot was taken (d->lo): the warm worker above was one of it. */
+    if (!d->worker) {
+        d->worker = plat_edit_start(g_cfg, lo_dir(d->lo), prof, in, err);
+        if (!d->worker) { log_ref(r, LOG_ERROR, &l_worker, err); str$copy_dx(&s->edit_error, m_prep); goto out; }
+        /* none was warm: one is started for the next document, while
+         * this one's LibreOffice starts */
+        warm_fill(d->lo, 1);
+    }
     if (!worker_rpc(r, d, WF_LOAD, &k_no_payload, &rt, &body, RPC_LOAD) || rt != WF_LOADED) {
         str$copy_dx(&s->edit_error, m_prep); goto out;
     }
@@ -8134,6 +8982,9 @@ locked:
         unsigned drawn = 1;
         static const $DESCRIPTOR(m_sheets1, "The workbook has ");
         static const $DESCRIPTOR(m_sheets2, " sheets; editing in the browser is available for workbooks of up to 256 sheets.");
+        static const $DESCRIPTOR(m_slides1, "The presentation has ");
+        static const $DESCRIPTOR(m_slides2, " slides; editing in the browser is available for presentations of up to 256 "
+                                            "slides.");
         wfrd rd;
         unsigned kind = WF_KIND_TEXT, parts = 1;
         struct dsc$descriptor name;
@@ -8183,6 +9034,16 @@ locked:
             str$copy_dx(&s->edit_error, m_prep);
             goto out;
         }
+        /* ... and is edited up to WF_PARTS_MAX slides, as many as the
+         * worker passes on (wframe.h, WF_SYNCED); its reading view shows
+         * more */
+        if (kind == WF_KIND_SLIDES && !d->reading && parts > WF_PARTS_MAX) {
+            str$copy_dx(&s->edit_error, &m_slides1);
+            dsc_append_u64(&s->edit_error, parts);
+            str$append(&s->edit_error, &m_slides2);
+            *why = OPEN_SLIDES;
+            goto out;
+        }
         d->parts = parts;
         d->kind = kind;
         if (kind == WF_KIND_SHEET && name.dsc$w_length <= WF_PART_NAME_MAX &&
@@ -8212,7 +9073,7 @@ out:
  * refs, busy, retired and releasing change only under g_docs_mtx.
  *
  * What a document holds outside this process - the worker, the host lock,
- * the cluster lock, the job directory - is moved out of the slot under
+ * the job directory - is moved out of the slot under
  * g_docs_mtx and released after it (res_release): killing a process and a
  * WOPI Unlock round-trip must not stall every other document's open and
  * close. While that runs the slot is "releasing", and an open of the same
@@ -8220,17 +9081,18 @@ out:
  * still being given back.                                                   */
 
 typedef struct doc_res {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     edit_worker *worker;
-    clock_hold  *clock;
     struct dsc$descriptor lock;      /* host lock id, empty if none          */
     struct dsc$descriptor jobdir;    /* empty if it stays with the slot      */
 } doc_res;
+#define doc_res_BID BLK$K_DOC_RES
 
 /*
 * Function: res_init
 *
 * Description: Makes x a set of document resources that holds nothing: no
-*              worker, no clock, no lock and no job directory.
+*              worker, no lock and no job directory.
 *
 * Parameters:
 *
@@ -8243,14 +9105,16 @@ typedef struct doc_res {
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       No farm edit lock of a shared folder any more (ClusterLockDir)
+*   2026-12-12  Bruli       Claude       Control blocks (dsc.h): the head made with the block
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void res_init(doc_res *x)
 {
+    blk_init(&x->blk, doc_res_BID, sizeof *x);
     x->worker = NULL;
-    x->clock = NULL;
     dsc_init(&x->lock);
     dsc_init(&x->jobdir);
 }
@@ -8301,6 +9165,8 @@ static void dsc_move(struct dsc$descriptor *to, struct dsc$descriptor *from)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if lock is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
 *               Through log_wopi, wopi_unlock: changes g_evsrc, g_logdate and
 *               g_logfile; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; sends on
@@ -8310,12 +9176,14 @@ static void dsc_move(struct dsc$descriptor *to, struct dsc$descriptor *from)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void host_unlock(session *s, const struct dsc$descriptor *lock)
 {
+    BLK_IN_OPT(s, session);
     DSC_IN(lock);
     static const $DESCRIPTOR(l_unlock, "WOPI unlock failed");
     url_t src;
@@ -8344,12 +9212,9 @@ static void host_unlock(session *s, const struct dsc$descriptor *lock)
 *
 * Description: release what was moved out of a slot, with no lock held. The
 *              worker is killed and reaped first: on Windows a dying process
-*              may still hold files in the job directory. The host lock goes
-*              before the cluster lock, so that another server of the farm,
-*              which waits for the cluster lock, never finds the host lock
-*              still taken. Without a session (nothing was locked yet) or
-*              during shutdown the host unlock is skipped; the lock then
-*              expires.
+*              may still hold files in the job directory. Without a session
+*              (nothing was locked yet) or during shutdown the host unlock is
+*              skipped; the lock then expires.
 *
 * Parameters:
 *
@@ -8357,7 +9222,9 @@ static void host_unlock(session *s, const struct dsc$descriptor *lock)
 *       x          doc_res *  -               IN/OUT
 *       s          session *  -               IN/OUT
 *
-* Side effects: Through host_unlock, plat_edit_stop, plat_remove_tree: changes
+* Side effects: Stops the process with a stack dump (blk_fatal) if x is not a
+*               valid doc_res or s is not a valid session.
+*               Through host_unlock, plat_edit_stop, plat_remove_tree: changes
 *               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
@@ -8367,15 +9234,18 @@ static void host_unlock(session *s, const struct dsc$descriptor *lock)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       The farm edit lock of a shared folder (ClusterLockDir) removed
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void res_release(doc_res *x, session *s)
 {
+    BLK_IN(x, doc_res);
+    BLK_IN_OPT(s, session);
     if (x->worker) { plat_edit_stop(x->worker); x->worker = NULL; }
     if (x->lock.dsc$w_length && s && !g_shutting_down) host_unlock(s, &x->lock);
-    if (x->clock) { plat_clock_release(x->clock); x->clock = NULL; }
     if (x->jobdir.dsc$w_length) plat_remove_tree(&x->jobdir);
     str$free1_dx(&x->lock);
     str$free1_dx(&x->jobdir);
@@ -8394,12 +9264,14 @@ static void res_release(doc_res *x, session *s)
 * Parameters:
 *
 *       Parameter  Datatype   const/volatile  Input/Output/Both
-*       d          editdoc *  -               OUT
+*       d          editdoc *  -               IN/OUT
 *       s          session *  -               IN/OUT
 *       unref      int        -               IN
 *       unpin      int        -               IN
 *
-* Side effects: Changes g_docs_mtx.
+* Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc or s is not a valid session.
+*               Changes g_docs_lo and g_docs_mtx.
 *               Through res_release: changes g_evsrc, g_logdate, g_logfile and
 *               w_nul; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; starts,
@@ -8410,12 +9282,16 @@ static void res_release(doc_res *x, session *s)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       The document is counted off its LibreOffice (warm workers)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void doc_drop(editdoc *d, session *s, int unref, int unpin)
 {
+    BLK_IN(d, editdoc);
+    BLK_IN(s, session);
     doc_res x;
     int last;
     res_init(&x);
@@ -8429,7 +9305,6 @@ static void doc_drop(editdoc *d, session *s, int unref, int unpin)
         d->retired = 1;
         d->releasing = 1;
         x.worker = d->worker; d->worker = NULL;
-        x.clock = d->clock; d->clock = NULL;
         dsc_move(&x.lock, &d->lock);
         dsc_move(&x.jobdir, &d->jobdir);
     }
@@ -8445,6 +9320,7 @@ static void doc_drop(editdoc *d, session *s, int unref, int unpin)
     plat_mutex_free(&d->mtx);
     d->used = d->ready = d->dead = d->retired = d->releasing = 0;
     d->gen = 0;
+    __atomic_sub_fetch(&g_docs_lo[d->lo], 1, __ATOMIC_RELAXED);   /* (warm_target) */
     plat_unlock(&g_docs_mtx);
 }
 
@@ -8453,12 +9329,12 @@ static void doc_drop(editdoc *d, session *s, int unref, int unpin)
 *
 * Description: The worker of d failed (worker_call or the liveness check marked
 *              it dead). Retire the document for every editor: no new editor is
-*              attached to it, the host and cluster locks are released now - so
-*              the user can open the document again at once, with a fresh
-*              worker - and every request of every editor is answered "ended"
-*              (edit_ended) until they leave. The job directory stays until the
-*              last editor has left (doc_drop). Called with no lock held, by a
-*              request that holds a pin or a reference on d; idempotent.
+*              attached to it, the host lock is released now - so the user can
+*              open the document again at once, with a fresh worker - and every
+*              request of every editor is answered "ended" (edit_ended) until
+*              they leave. The job directory stays until the last editor has
+*              left (doc_drop). Called with no lock held, by a request that
+*              holds a pin or a reference on d; idempotent.
 *
 * Parameters:
 *
@@ -8466,7 +9342,9 @@ static void doc_drop(editdoc *d, session *s, int unref, int unpin)
 *       d          editdoc *  -               IN/OUT
 *       s          session *  -               IN/OUT
 *
-* Side effects: Changes g_docs_mtx.
+* Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc or s is not a valid session.
+*               Changes g_docs_mtx.
 *               Through res_release: changes g_evsrc, g_logdate, g_logfile and
 *               w_nul; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; starts,
@@ -8477,12 +9355,16 @@ static void doc_drop(editdoc *d, session *s, int unref, int unpin)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       The farm edit lock of a shared folder (ClusterLockDir) removed
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void doc_fail(editdoc *d, session *s)
 {
+    BLK_IN(d, editdoc);
+    BLK_IN(s, session);
     doc_res x;
     int mine = 0;
     res_init(&x);
@@ -8493,7 +9375,6 @@ static void doc_fail(editdoc *d, session *s)
         d->retired = 1;
         d->releasing = 1;
         x.worker = d->worker; d->worker = NULL;   /* normally gone already */
-        x.clock = d->clock; d->clock = NULL;
         dsc_move(&x.lock, &d->lock);
     }
     plat_unlock(&d->mtx);
@@ -8542,17 +9423,21 @@ static void doc_fail(editdoc *d, session *s)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if key is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int doc_key(const session *s, struct dsc$descriptor *key)
 {
+    BLK_IN(s, session);
     DSC_IN(key);
     static const $DESCRIPTOR(k_read, "read ");
     static const $DESCRIPTOR(k_blank, " ");
@@ -8571,41 +9456,59 @@ static int doc_key(const session *s, struct dsc$descriptor *key)
 }
 
 /*
-* Function: doc_attach
+* Function: doc_attach_once
 *
-* Description: attach the session to the document for its WOPISrc - a reading
-*              view to the one of its version (doc_key) -, creating and
-*              starting the document if it is the first editor; gives the
-*              session its own view. s->edit_error is set on failure. If the
-*              open document turns out to have a dead worker, it is retired and
-*              the attach is tried once more, which starts a fresh worker.
+* Description: One try of doc_attach: attaches the session to the document with
+*              the key key - creating and starting the document if this is its
+*              first editor - and gives the session its own view. 1 if it is
+*              attached. 0 if not: s->edit_error and *why say why, unless the
+*              document was open and could not be used - its worker dead, or
+*              its opening by the first editor failed while this session
+*              waited. It has been retired then, and with again given, *again
+*              is set to 1 and nothing else is said: the caller tries once
+*              more, which starts a fresh worker. Without again (NULL) that
+*              case is a failure like any other.
 *
 * Parameters:
 *
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       r          rq *       -               IN/OUT
-*       s          session *  -               IN/OUT
-*       why        int *      -               IN/OUT
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       s          session *         -               IN/OUT
+*       why        int *             -               OUT
+*       key        dsc$descriptor *  const           IN
+*       again      int *             -               OUT
 *
-* Side effects: Changes g_docs_mtx.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if key is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Changes g_docs_lo and g_docs_mtx.
 *               Through doc_drop, doc_fail, doc_new_view, doc_start,
-*               log_detail, plat_clock_acquire and 1 more: changes dsc_nul,
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
-*               devices; creates, moves or deletes files and directories; opens
-*               or creates files; starts, ends or controls processes and jobs;
-*               sends on the network; changes security settings of objects;
-*               writes the Event Log; may end the process.
+*               log_detail, plat_log: changes dsc_nul, g_evsrc, g_logdate,
+*               g_logfile, g_nwarm, g_warm, g_warm_coming, g_warm_failing and 2
+*               more; writes files, pipes or devices; creates, moves or deletes
+*               files and directories; opens or creates files; starts, ends or
+*               controls processes and jobs; sends on the network; changes
+*               security settings of objects; writes the Event Log; may end the
+*               process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-10  Bruli       Claude       Presentations: one of too many slides is said as information
+*   2026-12-11  Bruli       Claude       Was doc_attach; the second try is the caller's, not a jump back
+*   2026-12-12  Bruli       Claude       The farm edit lock of a shared folder (ClusterLockDir) removed
+*   2026-12-12  Bruli       Claude       Control blocks (dsc.h): the head made with the block
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int doc_attach(rq *r, session *s, int *why)
+static int doc_attach_once(rq *r, session *s, int *why, const struct dsc$descriptor *key, int *again)
 {
+    BLK_IN(s, session);
+    DSC_IN(key);
     static const $DESCRIPTOR(m_prepare_edit, "The document could not be opened for editing.");
     static const $DESCRIPTOR(m_prepare_read, "The document could not be opened for reading.");
     static const $DESCRIPTOR(m_closing, "The document is still being closed. Please try again in a moment.");
@@ -8613,18 +9516,11 @@ static int doc_attach(rq *r, session *s, int *why)
                                           "reading view already");
     static const $DESCRIPTOR(m_all_full, "all places for open documents are taken");
     const struct dsc$descriptor *m_prep = s->reading ? &m_prepare_read : &m_prepare_edit;
-    struct dsc$descriptor *key = rq_dsc(r);
-    int i, free_slot, closing, tries = 0, dead, wdead;
-    unsigned nread;
-    editdoc *d;
+    int i, free_slot = -1, closing = 0, dead, wdead;
+    unsigned nread = 0;
+    editdoc *d = NULL;
     long view;
 
-    if (!doc_key(s, key)) return 0;                     /* out of memory */
-again:
-    free_slot = -1;
-    closing = 0;
-    nread = 0;
-    d = NULL;
     plat_lock(&g_docs_mtx);
     if (s->edit_attached || s->edit_attaching) {
         /* attached already (load is idempotent), or a second concurrent load
@@ -8677,6 +9573,7 @@ again:
         }
         d = &g_docs[free_slot];
         mem_fill(d, 0, sizeof *d);
+        blk_init(&d->blk, editdoc_BID, sizeof *d);
         dsc_init(&d->key); dsc_init(&d->lock); dsc_init(&d->ext);
         dsc_init(&d->jobdir); dsc_init(&d->savefile); dsc_init(&d->version); dsc_init(&d->sheet);
         d->used = 1;
@@ -8685,17 +9582,21 @@ again:
         d->slides = s->reading && s->slides;
         d->book = s->reading && s->book;
         d->view0 = -1;
+        d->lo = doc_lo(&s->ext, d->slides, d->book);
         plat_mutex_init(&d->mtx);
         if (!$VMS_STATUS_SUCCESS(str$copy_dx(&d->key, key))) {
             d->used = 0; plat_mutex_free(&d->mtx); plat_unlock(&g_docs_mtx); r->oom = 1; return 0;
         }
+        /* one more document of its LibreOffice: what the pool of warm
+         * workers is sized by (warm_target) */
+        __atomic_add_fetch(&g_docs_lo[d->lo], 1, __ATOMIC_RELAXED);
         /* The document's own lock is taken before the table's is given up,
          * and the open runs under it alone. Whoever finds the slot from
          * here on - a second editor of the same document - waits for the
          * open at d->mtx; everybody else is not held up at all.
          *
-         * The whole open used to run under the table lock: cluster lock,
-         * WOPI Lock, download, LibreOffice start, load. Every tile, key
+         * The whole open used to run under the table lock: WOPI Lock,
+         * download, LibreOffice start, load. Every tile, key
          * and poll of every other document needs the table lock for a
          * moment (edit_doc_get), so all of them stood still for as long
          * as one document took to open - 2.5 s for a poll that takes a
@@ -8703,19 +9604,13 @@ again:
         plat_lock(&d->mtx);
         s->edit_attaching = 1;          /* a second load of this session is refused meanwhile */
         plat_unlock(&g_docs_mtx);
-        /* the cluster lock first: in a farm, a second server refuses the
-         * edit here before any host round-trip. A reading view takes none:
-         * every server of a farm may show a text to whoever reads it. */
+        /* Between the servers of a farm the host's lock decides who edits
+         * a document (doc_start, WOPI Lock: a second server gets 409). The
+         * lock file on a shared folder that used to stand before it
+         * (ClusterLockDir) went with 0.53.0: the farm shares nothing. */
         view = -1;
-        {
-            struct dsc$descriptor *cerr = rq_dsc(r);
-            if (!d->reading) d->clock = plat_clock_acquire(g_cfg, &s->src, cerr);
-            if (!d->reading && !d->clock) {
-                str$copy_dx(&s->edit_error, cerr->dsc$w_length ? cerr : m_prep);
-                *why = OPEN_FARM;
-            } else if (!doc_start(r, d, s, why)) ;           /* doc_start set s->edit_error and *why */
-            else if ((view = doc_new_view(r, d)) < 0) str$copy_dx(&s->edit_error, m_prep);
-        }
+        if (!doc_start(r, d, s, why)) ;                      /* doc_start set s->edit_error and *why */
+        else if ((view = doc_new_view(r, d)) < 0) str$copy_dx(&s->edit_error, m_prep);
         if (view >= 0) {
             if (d->slides) d->view0 = view;
             d->ready = 1;               /* under d->mtx: what a waiting second editor looks at */
@@ -8726,16 +9621,16 @@ again:
         if (view < 0) {
             /* No new editor attaches to the half-started document; one who
              * was waiting at d->mtx finds it not ready and leaves. What
-             * was taken - the cluster lock, the host lock, the worker, the
-             * job directory - goes back when the last of them has dropped
-             * its reference (doc_drop). */
+             * was taken - the host lock, the worker, the job directory -
+             * goes back when the last of them has dropped its reference
+             * (doc_drop). */
             d->retired = 1;
             plat_unlock(&g_docs_mtx);
-            if (*why == OPEN_SHEETS) {
-                /* not a failure of anything: a workbook that is not
-                 * edited. Said, with the file's name, as information - an
-                 * administrator asked why a workbook is not edited finds it
-                 * by the name. */
+            if (*why == OPEN_SHEETS || *why == OPEN_SLIDES) {
+                /* not a failure of anything: a workbook (a presentation)
+                 * that is not edited. Said, with the file's name, as
+                 * information - an administrator asked why a workbook is
+                 * not edited finds it by the name. */
                 static const $DESCRIPTOR(l_sheets, "not edited in the browser: ");
                 $DESCRIPTOR_D(line);
                 str$concat(&line, &l_sheets, &s->filename, &k_sep, &s->edit_error, DSC_END);
@@ -8781,7 +9676,10 @@ again:
         s->edit_attaching = 0;
         plat_unlock(&g_docs_mtx);
         doc_drop(d, s, 1, 0);
-        if (dead && tries++ == 0) goto again;   /* once: a fresh worker */
+        if (dead && again) {
+            *again = 1;                    /* the caller's second try: a fresh worker */
+            return 0;
+        }
         str$copy_dx(&s->edit_error, m_prep);
         return 0;
     }
@@ -8792,6 +9690,58 @@ again:
     s->edit_attaching = 0;
     plat_unlock(&g_docs_mtx);
     return 1;
+}
+
+/*
+* Function: doc_attach
+*
+* Description: attach the session to the document for its WOPISrc - a reading
+*              view to the one of its version (doc_key) -, creating and
+*              starting the document if it is the first editor; gives the
+*              session its own view. s->edit_error is set on failure. If the
+*              open document turns out to have a dead worker, it is retired and
+*              the attach is tried once more, which starts a fresh worker.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*       why        int *      -               OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Through doc_attach_once: changes dsc_nul, g_docs_lo,
+*               g_docs_mtx, g_evsrc, g_logdate, g_logfile, g_nwarm, g_warm and
+*               4 more; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; sends on the network;
+*               changes security settings of objects; writes the Event Log; may
+*               end the process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       Two tries (doc_attach_once) in place of a jump back to the start
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int doc_attach(rq *r, session *s, int *why)
+{
+    BLK_IN(s, session);
+    struct dsc$descriptor *key = rq_dsc(r);
+    int again = 0, ok;
+    if (!doc_key(s, key)) return 0;                     /* out of memory */
+    ok = doc_attach_once(r, s, why, key, &again);
+    /* The document was open and could not be used: its worker was dead, or
+     * the first editor's opening of it failed while this session waited
+     * for it. It has been retired, and this session opens the document for
+     * itself - once. */
+    if (!ok && again) ok = doc_attach_once(r, s, why, key, NULL);
+    return ok;
 }
 
 /*
@@ -8819,18 +9769,22 @@ again:
 *       ended      int *      -               OUT
 *       full       int *      -               OUT
 *
-* Side effects: Changes g_docs_mtx and g_edit_busy.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Changes g_docs_mtx and g_edit_busy.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static editdoc *edit_doc_get(session *s, int *ended, int *full)
 {
+    BLK_IN(s, session);
     editdoc *d = NULL;
     plat_lock(&g_docs_mtx);
     if (s->edit_attached && s->edit_doc) {
@@ -8880,7 +9834,9 @@ static int doc_save(editdoc *d, session *s, unsigned int zone, const struct dsc$
 *       Parameter  Datatype   const/volatile  Input/Output/Both
 *       s          session *  -               IN/OUT
 *
-* Side effects: Through plat_log: changes g_evsrc, g_logdate and g_logfile;
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Through plat_log: changes g_evsrc, g_logdate and g_logfile;
 *               writes files, pipes or devices; creates, moves or deletes files
 *               and directories; opens or creates files; writes the Event Log.
 *
@@ -8888,12 +9844,14 @@ static int doc_save(editdoc *d, session *s, unsigned int zone, const struct dsc$
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void edit_summary(session *s)
 {
+    BLK_IN(s, session);
     static const $DESCRIPTOR(k_ended, "editing ended: ");
     static const $DESCRIPTOR(k_read_ended, "reading ended: ");
     static const $DESCRIPTOR(k_comma, ", ");
@@ -8945,17 +9903,21 @@ static void edit_summary(session *s)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if tail is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int edit_routine(rq *r, session *s, const struct dsc$descriptor *tail)
 {
+    BLK_IN(s, session);
     DSC_IN(tail);
     static const $DESCRIPTOR(t_events, "/events");
     static const $DESCRIPTOR(t_client, "/client");
@@ -8994,24 +9956,28 @@ static int edit_routine(rq *r, session *s, const struct dsc$descriptor *tail)
 *       Parameter  Datatype   const/volatile  Input/Output/Both
 *       s          session *  -               IN/OUT
 *
-* Side effects: Changes g_docs_mtx.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Changes g_docs_mtx.
 *               Through doc_drop, doc_fail, doc_save, edit_summary,
-*               worker_call: changes g_evsrc, g_logdate, g_logfile and w_nul;
-*               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files; starts, ends or
-*               controls processes and jobs; sends on the network; writes the
-*               Event Log.
+*               worker_call: changes g_docs_lo, g_evsrc, g_logdate, g_logfile
+*               and w_nul; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; sends on the network;
+*               writes the Event Log.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void app_edit_free(session *s)
 {
+    BLK_IN(s, session);
     editdoc *d;
     unsigned view;
     int dead, last = 0;
@@ -9076,6 +10042,8 @@ static void app_edit_free(session *s)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if corr or out
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session or src is not a valid url_t.
 *               Can give the memory of out back (it is empty then).
 *               Through wopi_check_file_info: writes files, pipes or devices;
 *               opens or creates files; sends on the network.
@@ -9084,6 +10052,7 @@ static void app_edit_free(session *s)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9091,6 +10060,8 @@ static void app_edit_free(session *s)
 static void host_version(session *s, const url_t *src, unsigned int zone, const struct dsc$descriptor *corr,
                          struct dsc$descriptor *out)
 {
+    BLK_IN(s, session);
+    BLK_IN(src, url_t);
     DSC_IN_OPT(corr);
     DSC_IN(out);
     cfi f;
@@ -9135,6 +10106,8 @@ static void host_version(session *s, const url_t *src, unsigned int zone, const 
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if corr is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc or s is not a valid session.
 *               Through host_version, log_ref_corr, log_wopi, plat_file_size,
 *               wopi_put_file, worker_call: changes g_evsrc, g_logdate,
 *               g_logfile and w_nul; writes files, pipes or devices; creates,
@@ -9146,12 +10119,15 @@ static void host_version(session *s, const url_t *src, unsigned int zone, const 
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int doc_save(editdoc *d, session *s, unsigned int zone, const struct dsc$descriptor *corr, int *why)
 {
+    BLK_IN(d, editdoc);
+    BLK_IN(s, session);
     DSC_IN_OPT(corr);
     static const $DESCRIPTOR(l_put, "PutFile failed");
     /* a save that went wrong before the host was asked: said in the log,
@@ -9253,7 +10229,9 @@ static int doc_save(editdoc *d, session *s, unsigned int zone, const struct dsc$
 *       d          editdoc *  -               IN/OUT
 *       s          session *  -               IN/OUT
 *
-* Side effects: Through doc_save: changes g_evsrc, g_logdate, g_logfile and
+* Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc or s is not a valid session.
+*               Through doc_save: changes g_evsrc, g_logdate, g_logfile and
 *               w_nul; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; starts,
 *               ends or controls processes and jobs; sends on the network;
@@ -9263,12 +10241,15 @@ static int doc_save(editdoc *d, session *s, unsigned int zone, const struct dsc$
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void doc_autosave(rq *r, editdoc *d, session *s)
 {
+    BLK_IN(d, editdoc);
+    BLK_IN(s, session);
     uint64_t now = plat_mono_ms();
     if (!d->dirty || d->dead || !d->lock.dsc$w_length || now < d->autosave_due_ms) return;
     /* whatever comes of it: the next try is a full interval away */
@@ -9320,7 +10301,9 @@ static void doc_autosave(rq *r, editdoc *d, session *s)
 *       d          editdoc *  -               IN/OUT
 *       s          session *  -               IN/OUT
 *
-* Side effects: Through host_version, log_ref, log_wopi, wopi_lock,
+* Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc or s is not a valid session.
+*               Through host_version, log_ref, log_wopi, wopi_lock,
 *               wopi_refresh_lock: changes g_evsrc, g_logdate and g_logfile;
 *               writes files, pipes or devices; creates, moves or deletes files
 *               and directories; opens or creates files; sends on the network;
@@ -9330,12 +10313,16 @@ static void doc_autosave(rq *r, editdoc *d, session *s)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       Refreshed, refused and lost are branches; a jump is left for a failure only
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void doc_keepalive(rq *r, editdoc *d, session *s)
 {
+    BLK_IN(d, editdoc);
+    BLK_IN(s, session);
     static const $DESCRIPTOR(l_refresh, "WOPI lock refresh failed");
     static const $DESCRIPTOR(l_relock, "WOPI lock");
     static const $DESCRIPTOR(m_retaken, "the host had dropped the lock of a document that is open for editing; taken "
@@ -9348,7 +10335,7 @@ static void doc_keepalive(rq *r, editdoc *d, session *s)
     uint64_t now = plat_mono_ms();
     url_t src;
     wopi_trace tr;
-    int st = 0, lost = 0;
+    int st = 0, lost = 0, retaken = 0;
     struct dsc$descriptor *cur = rq_dsc(r), *err = rq_dsc(r), *ver = rq_dsc(r);
     if (!d->lock.dsc$w_length || d->dead || now < d->refresh_due_ms) return;
     /* whatever happens next, not before a minute has passed */
@@ -9358,45 +10345,51 @@ static void doc_keepalive(rq *r, editdoc *d, session *s)
     str$copy_dx(&tr.corr, rq_ref(r));
     if (!url_parse(&src, &s->src, err)) goto out;
     if (!wopi_refresh_lock(g_cfg, &src, &s->token, &d->lock, r->zone, &tr, &st, cur, err) || st != 409) {
+        /* refreshed: the next time when the configuration says. Not
+         * refreshed, and not because of another lock: again in a minute. */
         if (st == 200) d->refresh_due_ms = now + (uint64_t) g_cfg->lock_refresh_s * 1000u;
         else log_wopi(LOG_WARN, &l_refresh, err, st, &src, &tr);
-        goto out;
-    }
-    if (str$compare_eql(cur, &d->lock) == 0) {
+    } else if (str$compare_eql(cur, &d->lock) == 0) {
         /* a refusal that names our own lock says nothing we can act on */
         log_wopi(LOG_WARN, &l_refresh, err, st, &src, &tr);
-        goto out;
-    }
-    if (cur->dsc$w_length == 0) {
-        /* no lock on the file: ours again, if the host gives it */
-        if (!wopi_lock(g_cfg, &src, &s->token, &d->lock, r->zone, &tr, &st, cur, err) || (st != 200 && st != 409)) {
-            log_wopi(LOG_WARN, &l_relock, err, st, &src, &tr);
-            goto out;                            /* tried again in a minute */
-        }
-        if (st == 200) {
-            host_version(s, &src, r->zone, rq_ref(r), ver);
-            if (d->version.dsc$w_length && str$compare_eql(ver, &d->version) == 0) {
-                log_ref(r, LOG_WARN, &l_relock, &m_retaken);
-                d->refresh_due_ms = now + (uint64_t) g_cfg->lock_refresh_s * 1000u;
-                goto out;
+    } else {
+        /* The host has another lock on the file, or none. Editing ends
+         * here - unless there is none, the host gives ours back, and the
+         * file is still the one that was opened. */
+        if (cur->dsc$w_length == 0) {
+            /* no lock on the file: ours again, if the host gives it */
+            if (!wopi_lock(g_cfg, &src, &s->token, &d->lock, r->zone, &tr, &st, cur, err) ||
+                (st != 200 && st != 409)) {
+                log_wopi(LOG_WARN, &l_relock, err, st, &src, &tr);
+                goto out;                        /* tried again in a minute */
             }
-            {
-                struct dsc$descriptor *m = rq_dsc(r);
-                str$concat(m, &m_changed, &d->version, &m_changed_to, ver, &m_changed_end, DSC_END);
-                log_ref(r, LOG_ERROR, &l_relock, m);
+            if (st == 200) {
+                host_version(s, &src, r->zone, rq_ref(r), ver);
+                retaken = d->version.dsc$w_length && str$compare_eql(ver, &d->version) == 0;
+                if (retaken) {
+                    log_ref(r, LOG_WARN, &l_relock, &m_retaken);
+                    d->refresh_due_ms = now + (uint64_t) g_cfg->lock_refresh_s * 1000u;
+                } else {
+                    struct dsc$descriptor *m = rq_dsc(r);
+                    str$concat(m, &m_changed, &d->version, &m_changed_to, ver, &m_changed_end, DSC_END);
+                    log_ref(r, LOG_ERROR, &l_relock, m);
+                    lost = 1;                    /* our lock: doc_fail gives it back */
+                }
             }
-            lost = 1;                            /* our lock: doc_fail gives it back */
+        }
+        if (!retaken) {
+            if (!lost) {
+                /* somebody else's lock, now or after ours ran out: nothing
+                 * of ours is on the host any more, and nothing is to be
+                 * unlocked */
+                log_ref(r, LOG_ERROR, &l_relock, &m_taken);
+                str$free1_dx(&d->lock);
+            }
+            d->host_lost = 1;
+            d->dead = 1;
+            d->gen++;
         }
     }
-    if (!lost) {
-        /* somebody else's lock, now or after ours ran out: nothing of
-         * ours is on the host any more, and nothing is to be unlocked */
-        log_ref(r, LOG_ERROR, &l_relock, &m_taken);
-        str$free1_dx(&d->lock);
-    }
-    d->host_lost = 1;
-    d->dead = 1;
-    d->gen++;
 out:
     wopi_trace_free(&tr);
     url_free(&src);
@@ -9448,18 +10441,21 @@ static void edit_json(rq *r, int status, const struct dsc$descriptor *body)
 *       r          rq *       -               OUT
 *       d          editdoc *  -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void edit_ended(rq *r, editdoc *d)
 {
+    BLK_IN(d, editdoc);
     static const $DESCRIPTOR(j_a, "{\"ok\":false,\"ended\":true,\"saved\":");
     static const $DESCRIPTOR(j_never, "-1");
     static const $DESCRIPTOR(j_host, ",\"why\":\"host\"");
@@ -9497,7 +10493,9 @@ static void edit_ended(rq *r, editdoc *d)
 *       d          editdoc *  -               IN/OUT
 *       dead       int        -               IN
 *
-* Side effects: Through doc_fail: changes g_docs_mtx, g_evsrc, g_logdate,
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session or d is not a valid editdoc.
+*               Through doc_fail: changes g_docs_mtx, g_evsrc, g_logdate,
 *               g_logfile and w_nul; writes files, pipes or devices; creates,
 *               moves or deletes files and directories; opens or creates files;
 *               starts, ends or controls processes and jobs; sends on the
@@ -9507,12 +10505,15 @@ static void edit_ended(rq *r, editdoc *d)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int edit_check_dead(rq *r, session *s, editdoc *d, int dead)
 {
+    BLK_IN(s, session);
+    BLK_IN(d, editdoc);
     if (!dead) return 0;
     doc_fail(d, s);
     edit_ended(r, d);
@@ -9531,34 +10532,40 @@ static int edit_check_dead(rq *r, session *s, editdoc *d, int dead)
 *       r          rq *       -               IN/OUT
 *       s          session *  -               IN/OUT
 *
-* Side effects: Through doc_attach, doc_drop, edit_doc_get: changes dsc_nul,
-*               g_docs_mtx, g_edit_busy, g_evsrc, g_logdate, g_logfile and
-*               w_nul; writes files, pipes or devices; creates, moves or
-*               deletes files and directories; opens or creates files; starts,
-*               ends or controls processes and jobs; sends on the network;
-*               changes security settings of objects; writes the Event Log; may
-*               end the process.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Through doc_attach, doc_drop, edit_doc_get: changes dsc_nul,
+*               g_docs_lo, g_docs_mtx, g_edit_busy, g_evsrc, g_logdate,
+*               g_logfile, g_nwarm and 5 more; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; starts, ends or controls processes and jobs;
+*               sends on the network; changes security settings of objects;
+*               writes the Event Log; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-10  Bruli       Claude       Presentations: one of too many slides
+*   2026-12-12  Bruli       Claude       No "farm" reason: the edit lock of a shared folder is gone (ClusterLockDir)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void h_edit_load(rq *r, session *s)
 {
+    BLK_IN(s, session);
     static const $DESCRIPTOR(j_fail, "{\"ok\":false}");
     static const $DESCRIPTOR(j_again, "{\"ok\":false,\"again\":true}");
     static const $DESCRIPTOR(j_locked, "{\"ok\":false,\"why\":\"locked\"}");
     static const $DESCRIPTOR(j_here, "{\"ok\":false,\"why\":\"here\"}");
     static const $DESCRIPTOR(j_refused, "{\"ok\":false,\"why\":\"refused\"}");
     static const $DESCRIPTOR(j_full, "{\"ok\":false,\"why\":\"full\"}");
-    static const $DESCRIPTOR(j_farm, "{\"ok\":false,\"why\":\"farm\"}");
     static const $DESCRIPTOR(j_sheets, "{\"ok\":false,\"why\":\"sheets\"}");
     static const $DESCRIPTOR(j_kind, "{\"ok\":false,\"why\":\"kind\"}");
     static const $DESCRIPTOR(j_draw, "{\"ok\":false,\"why\":\"draw\"}");
+    static const $DESCRIPTOR(j_slides_why, "{\"ok\":false,\"why\":\"slides\"}");
     static const $DESCRIPTOR(j_a, "{\"ok\":true,\"w\":");
     static const $DESCRIPTOR(j_b, ",\"h\":");
     static const $DESCRIPTOR(j_c, ",\"view\":");
@@ -9583,9 +10590,9 @@ static void h_edit_load(rq *r, session *s)
     if (!ok) {
         edit_json(r, 200, why == OPEN_AGAIN ? &j_again : why == OPEN_LOCKED ? &j_locked :
                           why == OPEN_LOCKED_HERE ? &j_here : why == OPEN_REFUSED ? &j_refused :
-                          why == OPEN_FULL ? &j_full : why == OPEN_FARM ? &j_farm :
+                          why == OPEN_FULL ? &j_full :
                           why == OPEN_SHEETS ? &j_sheets : why == OPEN_KIND ? &j_kind :
-                          why == OPEN_DRAW ? &j_draw : &j_fail);
+                          why == OPEN_DRAW ? &j_draw : why == OPEN_SLIDES ? &j_slides_why : &j_fail);
         return;
     }
     d = edit_doc_get(s, &ended, NULL);
@@ -9680,7 +10687,9 @@ static unsigned tile_numbers(const struct dsc$descriptor *v, uint64_t *has)
 *       s          session *  -               IN/OUT
 *       d          editdoc *  -               IN/OUT
 *
-* Side effects: Through edit_check_dead, worker_rpc: changes g_docs_mtx,
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session or d is not a valid editdoc.
+*               Through edit_check_dead, worker_rpc: changes g_docs_mtx,
 *               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
@@ -9690,12 +10699,15 @@ static unsigned tile_numbers(const struct dsc$descriptor *v, uint64_t *has)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void h_edit_tile(rq *r, session *s, editdoc *d)
 {
+    BLK_IN(s, session);
+    BLK_IN(d, editdoc);
     static const $DESCRIPTOR(p_part, "part");
     static const $DESCRIPTOR(p_x, "x"); static const $DESCRIPTOR(p_y, "y");
     static const $DESCRIPTOR(p_tw, "tw"); static const $DESCRIPTOR(p_th, "th");
@@ -9778,7 +10790,10 @@ static void h_edit_tile(rq *r, session *s, editdoc *d)
 *              within their bounds (wframe.h). Anything else would only reach
 *              LibreOffice's own bindings - shortcuts and Ctrl+click actions
 *              nobody has reviewed for a shared server. *edits is set if the
-*              event can change the document (wframe.h).
+*              event can change the document (wframe.h). *mouse is what a mouse
+*              event is (0 pressed, 1 released, 2 moved), -1 for any other: a
+*              presentation's mouse can move a shape, which h_edit_input sees
+*              from the row of them.
 *
 *              A reading view (reading) sends less, and what it sends selects
 *              text and does nothing else (wframe.h, "The reading view"): the
@@ -9803,22 +10818,29 @@ static void h_edit_tile(rq *r, session *s, editdoc *d)
 *       t          dsc$descriptor *  -               IN/OUT
 *       v          dsc$descriptor *  -               IN/OUT
 *       edits      int *             -               OUT
+*       mouse      int *             -               OUT
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if form, t or v
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if pl is not a
+*               valid buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-10  Bruli       Claude       Presentations: the mouse's event, a slide to go to is no change
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int input_event(const struct dsc$descriptor *form, unsigned kind, int reading, unsigned view, buf *pl,
-                       unsigned char *type, struct dsc$descriptor *t, struct dsc$descriptor *v, int *edits)
+                       unsigned char *type, struct dsc$descriptor *t, struct dsc$descriptor *v, int *edits,
+                       int *mouse)
 {
     DSC_IN(form);
+    BLK_IN(pl, buf);
     DSC_IN(t);
     DSC_IN(v);
     static const $DESCRIPTOR(p_t, "t");
@@ -9861,6 +10883,7 @@ static int input_event(const struct dsc$descriptor *form, unsigned kind, int rea
         if (param_get(form, &p_e, 1, v) == 1) dsc_to_u64(v, &btn);
         if (param_get(form, &p_f, 1, v) == 1) dsc_to_u64(v, &mod);
         if (!wf_mouse_ok(mt, x, y, cnt, btn, mod)) return 0;
+        *mouse = (int) mt;
         wf_u8(pl, (unsigned) mt); wf_i32(pl, (int32_t) x); wf_i32(pl, (int32_t) y);
         wf_i32(pl, (int32_t) cnt); wf_i32(pl, (int32_t) btn); wf_i32(pl, (int32_t) mod);
         *type = WF_MOUSE;
@@ -9883,9 +10906,9 @@ static int input_event(const struct dsc$descriptor *form, unsigned kind, int rea
         if (param_get(form, &p_b, 1, v) != 1 || !wf_arg_ok(kind, what, v)) return 0;
         wf_u8(pl, (unsigned) what);
         wf_str(pl, v);
-        /* every value changes the document, but where to go - a cell or
-         * a sheet */
-        if (what != WF_ARG_GOTO && what != WF_ARG_SHEET) *edits = 1;
+        /* every value changes the document, but where to go - a cell, a
+         * sheet or a slide */
+        if (what != WF_ARG_GOTO && what != WF_ARG_SHEET && what != WF_ARG_SLIDE) *edits = 1;
         *type = WF_ARG;
     } else {
         return 0;
@@ -9905,6 +10928,10 @@ static int input_event(const struct dsc$descriptor *form, unsigned kind, int rea
  *   "cur":[shown,x,y,w,h]    the cursor
  *   "sel":[x,y,w,h, ...]     the selection
  *   "st":{"Bold":"true",...} the states of the commands
+ *   "cell", "addr", "fx", "fxro", "part", "sheets"
+ *                            a spreadsheet's cell and sheets
+ *   "gsel":[x,y,w,h], "part", "slides"
+ *                            a presentation's selected shape and slides
  *
  * Called with the document's lock held. wait_ms: how long the worker may
  * wait for LibreOffice to have applied what was just sent. *changed: an
@@ -9930,18 +10957,22 @@ static int input_event(const struct dsc$descriptor *form, unsigned kind, int rea
 *       out        buf *     -               IN/OUT
 *       rd         wfrd *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf or rd is not a valid wfrd.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void sync_twips(buf *out, wfrd *rd)
 {
+    BLK_IN(out, buf);
+    BLK_IN(rd, wfrd);
     int32_t v = wf_get_i32(rd);
     buf_append_u64(out, v > 0 ? (uint64_t) v : 0u);
 }
@@ -9971,7 +11002,10 @@ static void sync_twips(buf *out, wfrd *rd)
 *       out          buf *      -               IN/OUT
 *       changed      int *      -               OUT
 *
-* Side effects: Through log_ref, worker_rpc: changes g_evsrc, g_logdate,
+* Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc, s is not a valid session or out is not a valid
+*               buf.
+*               Through log_ref, worker_rpc: changes g_evsrc, g_logdate,
 *               g_logfile and w_nul; writes files, pipes or devices; creates,
 *               moves or deletes files and directories; opens or creates files;
 *               starts, ends or controls processes and jobs; writes the Event
@@ -9981,6 +11015,8 @@ static void sync_twips(buf *out, wfrd *rd)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-10  Bruli       Claude       Presentations: the slides and the selected shape
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9988,6 +11024,9 @@ static void sync_twips(buf *out, wfrd *rd)
 static int edit_sync(rq *r, editdoc *d, session *s, unsigned wait_ms, uint64_t have, int all_if_none, buf *out,
                      int *changed)
 {
+    BLK_IN(d, editdoc);
+    BLK_IN(s, session);
+    BLK_IN(out, buf);
     static const $DESCRIPTOR(l_unsaid, "LibreOffice reported no changed area after a change in ");
     static const $DESCRIPTOR(l_unsaid2, "; from now on every change has the editors paint again all they show "
                                         "(the parts that are the same cost a few bytes)");
@@ -10005,6 +11044,7 @@ static int edit_sync(rq *r, editdoc *d, session *s, unsigned wait_ms, uint64_t h
     buf pl, body;
     wfrd rd;
     uint32_t i, n, k;
+    unsigned blk;
     *changed = 0;
     buf_init(&pl, r->zone, 16);
     wf_u32(&pl, s->edit_view);
@@ -10113,8 +11153,63 @@ static int edit_sync(rq *r, editdoc *d, session *s, unsigned wait_ms, uint64_t h
          * line - or another control. Changed there, the content would go
          * back cut, or with a "?" for every line break. Text from the
          * document, through json_text_append like the states. A worker
-         * before 0.30.580 sends nothing here. */
-        if (!wf_done(&rd) && wf_get_u8(&rd)) {
+         * before 0.30.580 sends nothing here; one from 0.53.0 sends 2 for
+         * a presentation's slides instead (below). */
+        blk = wf_done(&rd) ? 0u : wf_get_u8(&rd);
+        if (blk == 2u) {
+            /* A presentation's (wframe.h): "gsel":[x,y,w,h], the frame of
+             * the selected shape - none where none is -, "part", the
+             * view's slide from 0, and "slides":[["Slide 1",0,7],...] -
+             * each slide's name, whether it is hidden, and its count of
+             * changes, by which the page sees which of its pictures to
+             * paint again. The names are the document's text, as a
+             * workbook's sheets'. */
+            static const $DESCRIPTOR(j_gsel, ",\"gsel\":[");
+            static const $DESCRIPTOR(j_part, "],\"part\":");
+            static const $DESCRIPTOR(j_part0, ",\"part\":");
+            static const $DESCRIPTOR(j_slides, ",\"slides\":[");
+            static const $DESCRIPTOR(j_open, "[\"");
+            static const $DESCRIPTOR(j_mid2, "\",");
+            static const $DESCRIPTOR(j_close, "]");
+            $DESCRIPTOR_D(esc);
+            uint32_t part, ns;
+            unsigned shape = wf_get_u8(&rd);
+            if (shape) {
+                buf_append(out, &j_gsel);
+                for (i = 0; i < 4 && !rd.bad; i++) {
+                    if (i) buf_append(out, &j_comma);
+                    sync_twips(out, &rd);
+                }
+                buf_append(out, &j_part);
+            } else {
+                for (i = 0; i < 4 && !rd.bad; i++) (void) wf_get_i32(&rd);
+                buf_append(out, &j_part0);
+            }
+            part = wf_get_u32(&rd);
+            ns = wf_get_u32(&rd);
+            if (rd.bad || ns > WF_PARTS_MAX || part >= (ns ? ns : 1u)) return 0;
+            buf_append_u64(out, part);
+            buf_append(out, &j_slides);
+            for (i = 0; i < ns; i++) {
+                struct dsc$descriptor name;
+                if (!wf_get_str(&rd, &name) || name.dsc$w_length > WF_SHEET_NAME_MAX ||
+                    !$VMS_STATUS_SUCCESS(json_text_append(&esc, &name, WF_SHEET_NAME_MAX))) {
+                    str$free1_dx(&esc);
+                    return 0;
+                }
+                if (i) buf_append(out, &j_comma);
+                buf_append(out, &j_open);
+                buf_append(out, &esc);
+                buf_append(out, &j_mid2);
+                buf_append_u64(out, wf_get_u8(&rd) ? 1u : 0u);
+                buf_append(out, &j_comma);
+                buf_append_u64(out, wf_get_u32(&rd));
+                buf_append(out, &j_close);
+                str$free1_dx(&esc);
+            }
+            buf_append(out, &j_close);
+        }
+        if (blk == 1u) {
             static const $DESCRIPTOR(j_cell, ",\"cell\":[");
             static const $DESCRIPTOR(j_addr, "],\"addr\":\"");
             static const $DESCRIPTOR(j_fx, "\",\"fx\":\"");
@@ -10228,18 +11323,21 @@ static uint64_t edit_have(rq *r)
 *       Parameter  Datatype   const/volatile  Input/Output/Both
 *       d          editdoc *  -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void edit_dirty(editdoc *d)
 {
+    BLK_IN(d, editdoc);
     if (!d->dirty) {
         /* the first unsaved change starts the clock of the next save
          * (doc_autosave) */
@@ -10285,7 +11383,9 @@ static void edit_dirty(editdoc *d)
 *       s          session *  -               IN/OUT
 *       d          editdoc *  -               IN/OUT
 *
-* Side effects: Through doc_keepalive, edit_check_dead, edit_sync, log_ref,
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session or d is not a valid editdoc.
+*               Through doc_keepalive, edit_check_dead, edit_sync, log_ref,
 *               worker_rpc: changes g_docs_mtx, g_evsrc, g_logdate, g_logfile
 *               and w_nul; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; starts,
@@ -10296,12 +11396,16 @@ static void edit_dirty(editdoc *d)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-10  Bruli       Claude       Presentations: a drag with the mouse counts as a change
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void h_edit_input(rq *r, session *s, editdoc *d)
 {
+    BLK_IN(s, session);
+    BLK_IN(d, editdoc);
     static const $DESCRIPTOR(j_head, "{");
     static const $DESCRIPTOR(j_was, ",\"was\":");
     static const $DESCRIPTOR(j_gen, ",\"gen\":");
@@ -10310,6 +11414,7 @@ static void h_edit_input(rq *r, session *s, editdoc *d)
     struct dsc$descriptor form, line, *t = rq_dsc(r), *v = rq_dsc(r);
     uint64_t gen_was = 0, gen_now = 0, have = edit_have(r);
     unsigned char types[INPUT_MAX_EVENTS], edits[INPUT_MAX_EVENTS];
+    signed char mice[INPUT_MAX_EVENTS];
     buf pls[INPUT_MAX_EVENTS], json;
     size_t a, e;
     int ne = 0, k, bad = 0, dirty = 0;
@@ -10324,11 +11429,13 @@ static void h_edit_input(rq *r, session *s, editdoc *d)
         if (ne == INPUT_MAX_EVENTS) { bad = 1; break; }
         dsc_part(&line, &form, a, e - a);
         {
-            int can_change = 0;
+            int can_change = 0, mouse = -1;
             buf_init(&pls[ne], r->zone, 4096);
-            if (!input_event(&line, d->kind, d->reading, s->edit_view, &pls[ne], &types[ne], t, v, &can_change))
+            if (!input_event(&line, d->kind, d->reading, s->edit_view, &pls[ne], &types[ne], t, v, &can_change,
+                             &mouse))
                 bad = 1;
             edits[ne] = (unsigned char) can_change;
+            mice[ne] = (signed char) mouse;
         }
         ne++;
     }
@@ -10360,6 +11467,25 @@ static void h_edit_input(rq *r, session *s, editdoc *d)
                 struct dsc$descriptor *why = rq_dsc(r);
                 str$concat(why, &s->filename, &l_nosheet2, DSC_END);
                 log_ref(r, LOG_WARN, &l_nosheet, why);
+            }
+            /* A presentation's mouse: a press, a move with the button
+             * down and the release may have dragged a shape elsewhere, or
+             * made it larger by a handle, or drawn a selection over some
+             * text, which the service cannot tell apart; the release counts
+             * as a change
+             * (the document may be saved once more than it had to be). A
+             * click, and a double click that edits a shape's text, change
+             * nothing. In a text and a spreadsheet the mouse is not counted:
+             * their pages send no drag that changes something (wframe.h).
+             * The press may have come in an earlier request: the state is
+             * the session's. */
+            if (ok && d->kind == WF_KIND_SLIDES && mice[k] >= 0) {
+                if (mice[k] == 0) s->edit_drag = 1;
+                else if (mice[k] == 2) s->edit_drag = s->edit_drag ? 2 : 0;
+                else {
+                    if (s->edit_drag == 2) edits[k] = 1;
+                    s->edit_drag = 0;
+                }
             }
             /* unsaved from here on, whatever becomes of the events after
              * this one and of the answer (see above) - a reading view's
@@ -10427,7 +11553,9 @@ static void h_edit_input(rq *r, session *s, editdoc *d)
 *       s          session *  -               IN/OUT
 *       d          editdoc *  -               IN/OUT
 *
-* Side effects: Through doc_keepalive, edit_check_dead, edit_sync, worker_rpc:
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session or d is not a valid editdoc.
+*               Through doc_keepalive, edit_check_dead, edit_sync, worker_rpc:
 *               changes g_docs_mtx, g_evsrc, g_logdate, g_logfile and w_nul;
 *               writes files, pipes or devices; creates, moves or deletes files
 *               and directories; opens or creates files; starts, ends or
@@ -10438,12 +11566,15 @@ static void h_edit_input(rq *r, session *s, editdoc *d)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void h_edit_paste(rq *r, session *s, editdoc *d)
 {
+    BLK_IN(s, session);
+    BLK_IN(d, editdoc);
     static const $DESCRIPTOR(j_head, "{");
     static const $DESCRIPTOR(j_was, ",\"was\":");
     static const $DESCRIPTOR(j_gen, ",\"gen\":");
@@ -10512,7 +11643,9 @@ static void h_edit_paste(rq *r, session *s, editdoc *d)
 *       s          session *  -               IN/OUT
 *       d          editdoc *  -               IN/OUT
 *
-* Side effects: Through edit_check_dead, worker_rpc: changes g_docs_mtx,
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session or d is not a valid editdoc.
+*               Through edit_check_dead, worker_rpc: changes g_docs_mtx,
 *               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
@@ -10522,12 +11655,15 @@ static void h_edit_paste(rq *r, session *s, editdoc *d)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void h_edit_seltext(rq *r, session *s, editdoc *d)
 {
+    BLK_IN(s, session);
+    BLK_IN(d, editdoc);
     static const $DESCRIPTOR(ct_text, "text/plain; charset=utf-8");
     unsigned char rtype = 0;
     struct dsc64$descriptor text;    /* the selection, a view into body */
@@ -10642,18 +11778,22 @@ static void edit_names(rq *r, const struct dsc$descriptor *list)
 *       out        buf *     -               IN/OUT
 *       rd         wfrd *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf or rd is not a valid wfrd.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int hdr_json(buf *out, wfrd *rd)
 {
+    BLK_IN(out, buf);
+    BLK_IN(rd, wfrd);
     static const $DESCRIPTOR(j_comma, ",");
     static const $DESCRIPTOR(j_q, "\"");
     uint32_t first = wf_get_u32(rd), n, i;
@@ -10699,7 +11839,9 @@ static int hdr_json(buf *out, wfrd *rd)
 *       s          session *  -               IN/OUT
 *       d          editdoc *  -               IN/OUT
 *
-* Side effects: Through edit_check_dead, worker_rpc: changes g_docs_mtx,
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session or d is not a valid editdoc.
+*               Through edit_check_dead, worker_rpc: changes g_docs_mtx,
 *               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
@@ -10709,12 +11851,15 @@ static int hdr_json(buf *out, wfrd *rd)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void h_edit_client(rq *r, session *s, editdoc *d)
 {
+    BLK_IN(s, session);
+    BLK_IN(d, editdoc);
     static const $DESCRIPTOR(p_tpx, "tpx"); static const $DESCRIPTOR(p_ttw, "ttw");
     static const $DESCRIPTOR(p_x, "x"); static const $DESCRIPTOR(p_y, "y");
     static const $DESCRIPTOR(p_w, "w"); static const $DESCRIPTOR(p_h, "h");
@@ -10786,7 +11931,9 @@ static void h_edit_client(rq *r, session *s, editdoc *d)
 *       s          session *  -               IN/OUT
 *       d          editdoc *  -               IN/OUT
 *
-* Side effects: Through edit_check_dead, worker_rpc: changes g_docs_mtx,
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session or d is not a valid editdoc.
+*               Through edit_check_dead, worker_rpc: changes g_docs_mtx,
 *               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
@@ -10796,12 +11943,15 @@ static void h_edit_client(rq *r, session *s, editdoc *d)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void h_edit_lists(rq *r, session *s, editdoc *d)
 {
+    BLK_IN(s, session);
+    BLK_IN(d, editdoc);
     static const $DESCRIPTOR(j_fonts, "{\"fonts\":[");
     static const $DESCRIPTOR(j_styles, "],\"styles\":[");
     static const $DESCRIPTOR(j_end, "]}");
@@ -10849,7 +11999,9 @@ static void h_edit_lists(rq *r, session *s, editdoc *d)
 *       s          session *  -               IN/OUT
 *       d          editdoc *  -               IN/OUT
 *
-* Side effects: Through edit_check_dead, worker_rpc: changes g_docs_mtx,
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session or d is not a valid editdoc.
+*               Through edit_check_dead, worker_rpc: changes g_docs_mtx,
 *               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
@@ -10859,12 +12011,15 @@ static void h_edit_lists(rq *r, session *s, editdoc *d)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void h_read_pages(rq *r, session *s, editdoc *d)
 {
+    BLK_IN(s, session);
+    BLK_IN(d, editdoc);
     static const $DESCRIPTOR(j_a, "{\"p\":[");
     static const $DESCRIPTOR(j_comma, ",");
     static const $DESCRIPTOR(j_end, "]}");
@@ -10922,7 +12077,9 @@ static void h_read_pages(rq *r, session *s, editdoc *d)
 *       s          session *  -               IN/OUT
 *       d          editdoc *  -               IN/OUT
 *
-* Side effects: Through doc_autosave, doc_keepalive, edit_check_dead,
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session or d is not a valid editdoc.
+*               Through doc_autosave, doc_keepalive, edit_check_dead,
 *               edit_sync, log_detail, plat_edit_stop: changes g_docs_mtx,
 *               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
@@ -10933,12 +12090,15 @@ static void h_read_pages(rq *r, session *s, editdoc *d)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void h_edit_events(rq *r, session *s, editdoc *d)
 {
+    BLK_IN(s, session);
+    BLK_IN(d, editdoc);
     static const $DESCRIPTOR(j_a, "{\"gen\":");
     static const $DESCRIPTOR(j_was, ",\"was\":");
     static const $DESCRIPTOR(j_unsaved, ",\"unsaved\":true");
@@ -11007,7 +12167,9 @@ static void h_edit_events(rq *r, session *s, editdoc *d)
 *       s          session *  -               IN/OUT
 *       d          editdoc *  -               IN/OUT
 *
-* Side effects: Through doc_save, edit_check_dead: changes g_docs_mtx, g_evsrc,
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session or d is not a valid editdoc.
+*               Through doc_save, edit_check_dead: changes g_docs_mtx, g_evsrc,
 *               g_logdate, g_logfile and w_nul; writes files, pipes or devices;
 *               creates, moves or deletes files and directories; opens or
 *               creates files; starts, ends or controls processes and jobs;
@@ -11017,12 +12179,15 @@ static void h_edit_events(rq *r, session *s, editdoc *d)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void h_edit_save(rq *r, session *s, editdoc *d)
 {
+    BLK_IN(s, session);
+    BLK_IN(d, editdoc);
     static const $DESCRIPTOR(j_ok, "{\"ok\":true}");
     static const $DESCRIPTOR(j_write, "{\"ok\":false,\"why\":\"write\"}");
     static const $DESCRIPTOR(j_conflict, "{\"ok\":false,\"why\":\"conflict\"}");
@@ -11054,22 +12219,27 @@ static void show_detach(session *s);
 *       r          rq *       -               OUT
 *       s          session *  -               IN/OUT
 *
-* Side effects: Through app_edit_free, show_detach: changes g_docs_mtx,
-*               g_evsrc, g_logdate, g_logfile, g_shows_mtx and w_nul; writes
-*               files, pipes or devices; creates, moves or deletes files and
-*               directories; opens or creates files; starts, ends or controls
-*               processes and jobs; sends on the network; writes the Event Log.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Through app_edit_free, show_detach: changes g_docs_lo,
+*               g_docs_mtx, g_evsrc, g_logdate, g_logfile, g_shows_mtx and
+*               w_nul; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; sends on the network;
+*               writes the Event Log.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void h_edit_close(rq *r, session *s)
 {
+    BLK_IN(s, session);
     static const $DESCRIPTOR(j_ok, "{\"ok\":true}");
     app_edit_free(s);
     /* a meeting's page that is left leaves its show as well (from
@@ -11093,25 +12263,29 @@ static void h_edit_close(rq *r, session *s)
 *       s          session *                             -               IN/OUT
 *       fn         void (*)(rq *, session *, editdoc *)  -               IN
 *
-* Side effects: Changes g_docs_mtx and g_edit_busy.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Changes g_docs_mtx and g_edit_busy.
 *               Calls fn, which the caller passed: what that does is the
 *               caller's.
-*               Through doc_drop, edit_doc_get: changes g_evsrc, g_logdate,
-*               g_logfile and w_nul; writes files, pipes or devices; creates,
-*               moves or deletes files and directories; opens or creates files;
-*               starts, ends or controls processes and jobs; sends on the
-*               network; writes the Event Log.
+*               Through doc_drop, edit_doc_get: changes g_docs_lo, g_evsrc,
+*               g_logdate, g_logfile and w_nul; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; starts, ends or controls processes and jobs;
+*               sends on the network; writes the Event Log.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void edit_call(rq *r, session *s, void (*fn)(rq *, session *, editdoc *))
 {
+    BLK_IN(s, session);
     static const $DESCRIPTOR(j_busy, "{\"ok\":false,\"busy\":true}");
     static const $DESCRIPTOR(hn_retry, "Retry-After");
     static const $DESCRIPTOR(hv_retry, "1");
@@ -11145,6 +12319,7 @@ static void edit_call(rq *r, session *s, void (*fn)(rq *, session *, editdoc *))
  * here, per show (keyed by WOPISrc).                                       */
 
 typedef struct bshow {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     int        used;
     int        refs;
     struct dsc$descriptor key;       /* WOPISrc                             */
@@ -11154,6 +12329,7 @@ typedef struct bshow {
     uint64_t   gen;                  /* bumped when the slide changes        */
     plat_mutex mtx;
 } bshow;
+#define bshow_BID BLK$K_BSHOW
 
 static bshow      g_shows[MAX_DOCS];
 static plat_mutex g_shows_mtx;
@@ -11175,18 +12351,23 @@ static int        g_shows_ready;
 *       r          rq *       -               IN/OUT
 *       s          session *  -               IN/OUT
 *
-* Side effects: Changes g_shows_mtx and g_shows_ready.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Changes g_shows_mtx and g_shows_ready.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Control blocks (dsc.h): the head made with the block
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int show_join(rq *r, session *s)
 {
+    BLK_IN(s, session);
     int i, free_slot = -1;
     bshow *sh = NULL;
     (void) r;
@@ -11200,6 +12381,7 @@ static int show_join(rq *r, session *s)
         if (free_slot < 0) { plat_unlock(&g_shows_mtx); return 0; }
         sh = &g_shows[free_slot];
         mem_fill(sh, 0, sizeof *sh);
+        blk_init(&sh->blk, bshow_BID, sizeof *sh);
         dsc_init(&sh->key);
         if (!$VMS_STATUS_SUCCESS(str$copy_dx(&sh->key, &s->src))) { plat_unlock(&g_shows_mtx); return 0; }
         sh->used = 1;
@@ -11235,18 +12417,22 @@ static int show_join(rq *r, session *s)
 *       Parameter  Datatype   const/volatile  Input/Output/Both
 *       s          session *  -               IN/OUT
 *
-* Side effects: Changes g_shows_mtx.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Changes g_shows_mtx.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void show_detach(session *s)
 {
+    BLK_IN(s, session);
     bshow *sh = (bshow *) s->show;
     if (!s->show_joined || !sh) return;
     s->show_joined = 0;
@@ -11277,23 +12463,28 @@ static void show_detach(session *s)
 *       Parameter  Datatype   const/volatile  Input/Output/Both
 *       s          session *  -               IN/OUT
 *
-* Side effects: Through app_edit_free, show_detach: changes g_docs_mtx,
-*               g_evsrc, g_logdate, g_logfile, g_shows_mtx and w_nul; writes
-*               files, pipes or devices; creates, moves or deletes files and
-*               directories; opens or creates files; starts, ends or controls
-*               processes and jobs; sends on the network; writes the Event Log.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Through app_edit_free, show_detach: changes g_docs_lo,
+*               g_docs_mtx, g_evsrc, g_logdate, g_logfile, g_shows_mtx and
+*               w_nul; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; sends on the network;
+*               writes the Event Log.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       A OneNote view's notebook freed
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void app_session_free(session *s)
 {
+    BLK_IN(s, session);
     app_edit_free(s);
     show_detach(s);
     /* a OneNote view's notebook, its sections' tokens wiped (nb_free) */
@@ -11313,18 +12504,21 @@ static void app_session_free(session *s)
 *       Parameter  Datatype   const/volatile  Input/Output/Both
 *       s          session *  -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static bshow *show_of(session *s)
 {
+    BLK_IN(s, session);
     bshow *sh = (bshow *) s->show;
     if (!s->show_joined || !sh || !sh->used) return NULL;
     if (str$compare_eql(&sh->key, &s->src) != 0) return NULL;
@@ -11342,18 +12536,21 @@ static bshow *show_of(session *s)
 *       r          rq *       -               IN/OUT
 *       s          session *  -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void h_bcast_slide(rq *r, session *s)
 {
+    BLK_IN(s, session);
     static const $DESCRIPTOR(p_n, "n");
     static const $DESCRIPTOR(j_ok, "{\"ok\":true}");
     static const $DESCRIPTOR(j_no, "{\"ok\":false}");
@@ -11387,18 +12584,21 @@ static void h_bcast_slide(rq *r, session *s)
 *       r          rq *       -               OUT
 *       s          session *  -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void h_bcast_state(rq *r, session *s)
 {
+    BLK_IN(s, session);
     static const $DESCRIPTOR(j_a, "{\"slide\":");
     static const $DESCRIPTOR(j_b, ",\"gen\":");
     static const $DESCRIPTOR(j_pres_t, ",\"presenter\":true}");
@@ -11446,18 +12646,21 @@ static void h_bcast_state(rq *r, session *s)
 *       r          rq *       -               IN/OUT
 *       s          session *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void broadcast_frame_page(rq *r, const session *s)
 {
+    BLK_IN(s, session);
     static const $DESCRIPTOR(hn_xua, "X-UA-Compatible");
     static const $DESCRIPTOR(hv_edge, "IE=edge");
     static const $DESCRIPTOR(h_open, "<!DOCTYPE html>\n<html lang=\"");
@@ -11994,12 +13197,12 @@ static int path_is_ci(const struct dsc$descriptor *p, const struct dsc$descripto
 *               caller's.
 *               Through edit_call, h_attend, h_discovery, h_document, h_edit,
 *               h_edit_close and 8 more: changes dsc_nul, g_disc_mtx,
-*               g_docs_mtx, g_edit_busy, g_evicted, g_evsrc, g_gate_mtx,
-*               g_logdate and 8 more; writes files, pipes or devices; creates,
-*               moves or deletes files and directories; opens or creates files;
-*               starts, ends or controls processes and jobs; sends on the
-*               network; changes security settings of objects; writes the Event
-*               Log; may end the process.
+*               g_docs_lo, g_docs_mtx, g_edit_busy, g_evicted, g_evsrc,
+*               g_gate_mtx and 14 more; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; starts, ends or controls processes and jobs;
+*               sends on the network; changes security settings of objects;
+*               writes the Event Log; may end the process.
 *
 * Change history:
 *
@@ -12264,7 +13467,9 @@ void app_handle(rq *r)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       c          config *  const           IN
 *
-* Side effects: Through plat_log: changes g_evsrc, g_logdate and g_logfile;
+* Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
+*               Through plat_log: changes g_evsrc, g_logdate and g_logfile;
 *               writes files, pipes or devices; creates, moves or deletes files
 *               and directories; opens or creates files; writes the Event Log.
 *
@@ -12272,12 +13477,14 @@ void app_handle(rq *r)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void warn_weakened(const config *c)
 {
+    BLK_IN(c, config);
     static const $DESCRIPTOR(m_http, "AllowHttp is set: ExternalUrl and WOPI hosts may use plain http, so access "
                                      "tokens and documents can cross the network unencrypted. This is a test "
                                      "switch; remove the value on a production server.");
@@ -12317,26 +13524,32 @@ static void warn_weakened(const config *c)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
 *               valid descriptor.
-*               Changes g_cfg, g_disc, g_disc_mtx, g_shows_mtx, g_shows_ready
-*               and g_zone.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
+*               Changes g_cfg, g_disc, g_disc_mtx, g_shows_mtx, g_shows_ready,
+*               g_warm_mtx, g_warm_ready and g_zone.
 *               Through build_discovery, docs_init, gate_init, lock_key_load,
-*               plat_log, sess_set_free_hook and 3 more: changes g_anon_max,
-*               g_data, g_docs_mtx, g_docs_ready, g_edit_busy, g_edit_doc_max,
-*               g_edit_max, g_evicted and 19 more; writes files, pipes or
+*               plat_log, sess_set_free_hook and 4 more: changes dsc_nul,
+*               g_anon_max, g_data, g_docs_mtx, g_docs_ready, g_edit_busy,
+*               g_edit_doc_max, g_edit_max and 25 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
-*               or creates files; writes the Event Log; loads libraries into
-*               the process.
+*               or creates files; starts, ends or controls processes and jobs;
+*               changes security settings of objects; writes the Event Log;
+*               loads libraries into the process; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-11  Bruli       Claude       The pool of warm workers made and filled
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int app_start(config *c, struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
     DSC_IN(err);
     static const $DESCRIPTOR(zone_name, "WOPI$GLOBAL");
     static const $DESCRIPTOR(m_zone, "cannot create the global memory zone");
@@ -12377,6 +13590,14 @@ int app_start(config *c, struct dsc$descriptor *err)
         str$copy_dx(err, &m_discovery);
         return 0;
     }
+    /* the warm workers: their lock made while the service is single-
+     * threaded, and the first ones started - their LibreOffices start
+     * while the service takes its first requests (README, "Warm
+     * workers") */
+    plat_mutex_init(&g_warm_mtx);
+    g_warm_ready = 1;
+    warm_fill(0, APP_WARM_MAX);
+    warm_fill(1, APP_WARM_MAX);
     return 1;
 }
 
@@ -12392,15 +13613,19 @@ int app_start(config *c, struct dsc$descriptor *err)
 *       None
 *
 * Side effects: Changes g_gate_mtx and g_turned_away.
-*               Through plat_log, sess_sweep, sess_take_evicted: changes
-*               g_evicted, g_evsrc, g_logdate, g_logfile, g_slot and w_nul;
-*               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files; writes the Event Log.
+*               Through plat_log, sess_sweep, sess_take_evicted, warm_trim:
+*               changes dsc_nul, g_evicted, g_evsrc, g_logdate, g_logfile,
+*               g_nwarm, g_slot, g_warm and 4 more; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               changes security settings of objects; writes the Event Log; may
+*               end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       The pool of warm workers trimmed, renewed and filled
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -12415,6 +13640,9 @@ void app_tick(void)
                                           "half of them for the Online Viewers)");
     unsigned n;
     sess_sweep();
+    /* the warm workers follow the documents open now, and are renewed */
+    warm_trim(0);
+    warm_trim(1);
     /* the same for the gate: how often it was closed tells whether Threads
      * is small for this server's load, or somebody is leaning on it */
     plat_lock(&g_gate_mtx);
@@ -12457,14 +13685,16 @@ void app_tick(void)
 *       None
 *
 * Side effects: Changes g_disc and g_shutting_down.
-*               Through sess_stop, ui_done: changes g_data, g_have, g_slot,
-*               g_started, g_text and w_nul; creates, moves or deletes files
-*               and directories.
+*               Through sess_stop, ui_done, warm_stop_all: changes g_data,
+*               g_have, g_nwarm, g_slot, g_started, g_text, g_warm_closed,
+*               g_warm_mtx and 1 more; creates, moves or deletes files and
+*               directories; starts, ends or controls processes and jobs.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       The warm workers end with the service
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -12475,6 +13705,7 @@ void app_stop(void)
      * unlock (the process is ending; the lock expires on the host) */
     g_shutting_down = 1;
     sess_stop();
+    warm_stop_all();
     buf_free(&g_disc);
     /* the texts of the other languages: no request reads them any more */
     ui_done();

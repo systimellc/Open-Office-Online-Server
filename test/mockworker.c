@@ -381,6 +381,13 @@ int main(void)
             free(r);
             break;
         }
+        case 'O':                                     /* a warm worker's document */
+            /* The frame that names the document of a warm worker
+             * (wframe.h, WF_OPEN), started as "warm -": no answer, as
+             * lokworker gives none - the mock has no document to load, so
+             * the path is not looked at; what lokworker checks in it,
+             * e2e.py's warm_checks tests against lokworker itself. */
+            break;
         case 'Q':
             free(pl);
             return 0;

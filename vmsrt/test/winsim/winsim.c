@@ -434,3 +434,13 @@ BOOL WINAPI CloseHandle(HANDLE h)
     free(s);
     return TRUE;
 }
+
+/* The process ends at once, no handler of the program runs: abort, as the
+ * POSIX build ends - a test of a program error sees SIGABRT on both. A
+ * record or a context is never given by VMSRT; one would break the rule
+ * the emulation checks: VMSRT has no exception of its own to hand on. */
+void WINAPI RaiseFailFastException(void *pExceptionRecord, void *pContextRecord, DWORD dwFlags)
+{
+    if (pExceptionRecord || pContextRecord || dwFlags) rule("RaiseFailFastException without record, context or flags");
+    abort();
+}

@@ -152,10 +152,14 @@ at most 65535 bytes, and with overlapping ranges the order of those pieces
 decided whether the result was right; that rule now lives in one place,
 `move_fill` in `movc.c`. Comparisons and searches are plain byte loops
 there.
-What still comes from the C library is formatting, not copying: numbers
-into text and diagnostic messages (`snprintf`, `vsnprintf`, `fprintf`),
-and `getenv`/`strtol` for the few environment settings. A `$FAO`-based
-replacement belongs to the SYS$ stage.
+What still comes from the C library is formatting and reading text, not
+copying: numbers into text and diagnostic messages (`snprintf`,
+`vsnprintf`, `fprintf`, and `fflush` for the last line a farm node writes
+before it ends), `getenv` with `strtol`/`strtoul` for the few environment
+settings, the lines of `/proc/self/maps` that `VRT$ZONE_CHECK_NX` reads on
+Linux (`fopen`, `fgets`, `sscanf`, `rewind`, `fclose`), and `abort` for a
+damaged block under `VRT_VM_CHECK=abort`. A `$FAO`-based replacement
+belongs to the SYS$ stage.
 
 `movc.c` is compiled with `-fno-builtin` (and, with GCC,
 `-fno-tree-loop-distribute-patterns`). Without it, both GCC and clang
@@ -233,12 +237,61 @@ allocated:
 - **`LIB$SHOW_VM_ZONE`:** lists damaged blocks.
 - **`VRT$VM_CHECK`:** checks a single block on request.
 - **STR$ routines:** check every dynamic string (CLASS_D) before reading,
-  changing or freeing it.
+  changing or freeing it; a damaged one ends the process with a report
+  (`LIB$_BADTAGVAL`, see [Program errors](#program-errors)).
 - **Environment variable `VRT_VM_CHECK`:** `full` checks the whole zone on
   every `LIB$GET_VM`/`LIB$FREE_VM`; `abort` ends the process at the first
   damage with `%VRT-F-BADTAGVAL` (for development).
 
 An overrun by a single byte is detected (there is a test for it).
+
+## Program errors
+
+A descriptor that is not what a routine takes - a class or a data type it
+does not read, a length without a pointer, a dynamic string whose block is
+damaged or is not STR$'s, a varying string longer than its maximum - and a
+required argument that is missing are errors of the **program**, not of the
+data it works on. No status would make the result right, and going on would
+act on memory nobody can vouch for. So VMSRT does not answer them with a
+status: it writes a report and **ends the process** where the error is
+found, so that the call stack and a dump show the code to be fixed. (On
+OpenVMS these conditions are signalled; with no handler the image ends with
+a traceback.)
+
+Where: every STR$ routine, `LIB$MOVC5_64` (a descriptor that is no 64-bit
+string descriptor; a missing argument is still `LIB$_WRONUMARG`, as LIB$
+returns it on OpenVMS) and the `VRT$ARRAY_*` routines (no descriptor, a
+class that is no array class, a number of dimensions outside 1 to 255, a
+descriptor `VRT$ARRAY_FREE` did not allocate). An address `LIB$MOVC3` or
+`LIB$MOVC5` is given is an argument and still answered with a status, and
+so is everything about the data.
+
+The report (`vrt$$fatal`, `fatal.c` - a source of its own, which needs no
+other source of VMSRT, so that a program that links only `movc.c` for
+`LIB$MOVC5_64` has it too):
+
+```
+%STR-F-ILLSTRCLA, illegal string class - STR$COPY_DX: the class is no string class
+-VRT-I-FIELDS, length 3, dtype 14, class 99, pointer 0x56498A06DE40
+-VRT-I-FRAME, #0 0x5628942C7BE7 libvmsrt.so+0x58BE7 (str$copy_dx+0x47)
+...
+```
+
+The first line is in the form of an OpenVMS message: condition, text,
+routine, what is wrong. Then the descriptor's fields and the call stack
+(Linux: module, offset and the symbol where there is one; Windows says the
+stack is in the crash dump). It goes to the standard error stream, and the
+process ends with `abort` (Linux: a core dump where enabled) or
+`RaiseFailFastException` (Windows: Windows Error Reporting, a crash dump
+where one is configured). A program with a report of its own - a service
+that writes a log - sets it with `VRT$SET_FATAL_HANDLER`; the handler gets
+the first line, the descriptor and its form, and must not return (if it
+does, VMSRT ends the process all the same). The WOPI server sets its own,
+so these reports go into its log with its stack dump.
+
+`VRT$STR_CHECK` answers whether STR$ can read a string, as a status and
+without ending the process - for a program that checks its descriptors
+itself and reports a bad one in its own way.
 
 ## Descriptors
 
@@ -263,8 +316,10 @@ initialisation `{len, dtype, class, ptr}` work as usual.
 
 ## STR$
 
-Supports S, Z, SD, D and VS (destination) and A with DTYPE_T (source).
-Dynamic strings live in `STR$STRING_ZONE`. `STR$UPCASE` and
+Supports S, Z, SD, D and VS (destination) and A, one-dimensional with
+elements of one byte (source); the data type is text (`DSC$K_DTYPE_T`, for
+a varying string also `DSC$K_DTYPE_VT`). Dynamic strings live in
+`STR$STRING_ZONE`. `STR$UPCASE` and
 `STR$CASE_BLIND_COMPARE` follow the DEC Multinational Character Set, as the
 manual specifies for `STR$UPCASE`; umlauts and accented letters sit where
 they are in ISO Latin-1. Unlike Latin-1, 0xF7 (MCS: œ) becomes 0xD7, and
@@ -274,10 +329,76 @@ If VMSRT finds a damaged neighbouring block while it allocates a string,
 STR$ reports that finding (for example `LIB$_BADTAGVAL`) and not
 `STR$_INSVIRMEM`, so a lack of memory and damage stay distinguishable.
 
+What the routines do follows the *OpenVMS RTL String Manipulation (STR$)
+Manual*: what they copy, what they answer for strings of no length, and the
+alternate success they return when a position lies outside the string
+(`STR$_ILLSTRPOS`), when a range is none or a length too long
+(`STR$_ILLSTRSPE`) and when a length is negative (`STR$_NEGSTRLEN`). The
+tests say which statements of the manual they check ("manual:"); the
+examples the manual prints are among them.
+
+**A descriptor that is no string STR$ reads or writes ends the process**,
+in every routine, and so does a required argument that is missing: they are
+errors of the program, not of its data (see [Program errors](#program-errors)).
+That is: a class that is no string class (`STR$_ILLSTRCLA`), a data type
+that is not text (`LIB$_INVSTRDES`), a length without a pointer or a string
+past the end of the address space (`SS$_ACCVIO`), a dynamic string whose
+block is damaged or is not STR$'s or whose length is not its block's
+(`LIB$_BADTAGVAL`, `LIB$_BADBLOADR`, `LIB$_BADBLOSIZ`), a varying string
+whose current length is above its maximum when it is read (`LIB$_INVSTRDES`
+- the manual: it must not exceed it), an array that is not one-dimensional
+with one-byte elements (`LIB$_INVSTRDES`), no descriptor (`SS$_ACCVIO`), a
+missing required argument (`STR$_WRONUMARG`). On OpenVMS these conditions
+are signalled. The class NCA, and an array as a destination, are string
+classes of OpenVMS that VMSRT does not have yet; they end the process as
+well, with a report that says so (`SS$_UNSUPPORTED`). `VRT$STR_CHECK` gives
+the same answer as a status, without ending the process.
+
 Differences from OpenVMS:
-- Errors are returned as condition values, not signalled.
+- **The errors of the data are returned, not signalled, because VMSRT has
+  no condition handling yet.** OpenVMS also signals no memory
+  (`STR$_INSVIRMEM`) and a string that is too long (`STR$_STRTOOLON`); here
+  they are returned. Successes and warnings are returned as on OpenVMS.
+  Test a status by its low bit (`$VMS_STATUS_SUCCESS`), not by its value.
+- `STR$ANALYZE_SDESC` and `STR$ANALYZE_SDESC_64` return a condition value
+  (always `SS$_NORMAL`: a descriptor they do not read ends the process). On
+  OpenVMS their function value is the length. `STR$ANALYZE_SDESC_64` reads
+  64-bit descriptors only.
+- A dynamic string is checked before it is read (see above); OpenVMS reads
+  it as it is.
+- No NCA arrays, no arrays as destinations (see above). `STR$APPEND` and
+  `STR$PREFIX` write to every class that can be written; on OpenVMS the
+  destination must be dynamic or varying.
 - `STR$CONCAT` expects a list terminated by `NULL`, because C has no argument
-  count.
+  count, and has no limit of 254 strings.
+- Not there: the arithmetic on decimal strings (`STR$ADD`, `STR$MUL`,
+  `STR$DIVIDE`, `STR$RECIP`, `STR$ROUND`), `STR$COMPARE_MULTI`,
+  `STR$FIND_FIRST_SUBSTRING`, the other `_64` routines and the JSB entry
+  points.
+
+What the manual leaves open. VMSRT decides these as follows; they are the
+places to hold against an OpenVMS system:
+- An end position that is less than the start position: `STR$POS_EXTR` and
+  `STR$LEFT` copy the null string. The manual has the status for it
+  (`STR$_ILLSTRSPE`) and says that default values were used, not which.
+- Two alternate successes apply at once: `STR$_NEGSTRLEN` comes before
+  `STR$_ILLSTRSPE`, and that before `STR$_ILLSTRPOS`.
+- A start position behind the string (the null string is copied) has no
+  status of its own. `STR$POS_EXTR` returns `STR$_ILLSTRPOS` for the end
+  position that is then behind the string as well, `STR$LEN_EXTR`
+  `STR$_ILLSTRSPE` for a length above 0, `STR$RIGHT` `SS$_NORMAL`.
+- `STR$LEFT` is done as `STR$POS_EXTR` with the start position 1: an end
+  position below 1 returns `STR$_ILLSTRSPE`. The manual explains that status
+  for `STR$LEFT` in other words than for `STR$POS_EXTR`.
+- `STR$REPLACE` returns `STR$_ILLSTRSPE` for an end position that is less
+  than the start position, and for nothing else; the manual names a second
+  reason, a substring too long for the string, without a case for it. With
+  a start position behind the string, the replacement follows the whole
+  string.
+- `STR$FIND_FIRST_NOT_IN_SET` with a string and a set of no characters
+  answers 0.
+- `STR$POSITION` takes a start position below 1 as 1; with one behind the
+  string, a substring that has characters is not found (0).
 
 ## ASTs and event flags
 
@@ -479,6 +600,7 @@ few places:
 | zone name in `/proc/<pid>/maps` | no names for private memory on Windows; `LIB$SHOW_VM_ZONE` still shows them | `vm_zone.c` |
 | `VRT$ZONE_CHECK_NX` reads `/proc/self/maps`: areas and control block `rw-p`, ending where a `---p` guard begins | `VirtualQuery`: areas and control block committed exactly `PAGE_READWRITE`, guard reserved and uncommitted *in the same reservation* | `vm_zone.c` |
 | `getrandom` (zone keys) | `BCryptGenRandom` with the system-preferred RNG | `vm_zone.c` |
+| a program error: the call stack in the report (`_Unwind_Backtrace`, `dladdr`), then `abort` | the stack in the crash dump; `RaiseFailFastException` | `fatal.c` |
 | `pthread_mutex_t`, `pthread_once`, `__thread` | `SRWLOCK` (exclusive), `InitOnceExecuteOnce`, `__declspec(thread)` | `vrt_plat.h` |
 | upper-case aliases with `__attribute__((alias))` | the same with clang-cl (COFF supports it); `/alternatename` with cl.exe | `vrt_int.h` |
 
@@ -524,13 +646,19 @@ make check-syms # no C library memory/string functions in any object
 
 | Test | What it checks |
 |---|---|
-| `test/vrt_test` (plain and ASan/UBSan) | the whole Linux library against a DLM mock: 160 checks |
-| `test/vrt_test_farm` (ASan/UBSan) | the same 160 checks with the farm's lock manager in place of the mock |
+| `test/vrt_test` (plain and ASan/UBSan) | the whole Linux library against a DLM mock: 176 checks. Among them: each STR$ routine that returns a value, given a descriptor that is no string, and a dynamic string overrun by one byte, each in a child process that must end by `abort` |
+| `test/vrt_test_farm` (ASan/UBSan) | the same 176 checks with the farm's lock manager in place of the mock |
 | `test/farm_test` (ASan/UBSan) | the farm with several nodes in one process (about a minute) |
-| `test/vrt_core_test` (ASan/UBSan) | the portable core test, the same file CTest runs on Windows: MOVC (88 209 overlap cases against a reference; every way `move_fill` can go - each distance from 72 bytes below the source to 72 above with each length up to 80, blocks up to 70 000 bytes at the distances that decide, all 256 fill bytes, all 256 alignments; moves and fills that end at the last byte in front of a guard page), moves beyond 65535 bytes, zones, STR$, six threads, and the guard pages (a write and a read past a zone's area, a write past `LIB$GET_VM_PAGE` pages, a `LIB$MOVC5_64` fill and a move that run past a zone's area, each in a child process that must end by the fault). With the sanitizers `movc.c` is its C loops alone |
+| `test/vrt_core_test` (ASan/UBSan) | the portable core test, the same file CTest runs on Windows: MOVC (88 209 overlap cases against a reference; every way `move_fill` can go - each distance from 72 bytes below the source to 72 above with each length up to 80, blocks up to 70 000 bytes at the distances that decide, all 256 fill bytes, all 256 alignments; moves and fills that end at the last byte in front of a guard page), moves beyond 65535 bytes, zones, STR$, six threads, and the guard pages (a write and a read past a zone's area, a write past `LIB$GET_VM_PAGE` pages, a `LIB$MOVC5_64` fill and a move that run past a zone's area, each in a child process that must end by the fault). With the sanitizers `movc.c` is its C loops alone; STR$ with a varying string (class VS) at an odd address, whose length word is read and written as two bytes; what the STR$ routines and the byte routines answer, case by case, held against the OpenVMS manual and its examples - the sign of a comparison, the place of an empty substring, strings of no length, positions outside the string and the alternate success for each, a pattern with something left over; and the program errors: 26 kinds of bad descriptor and missing argument, each in a child process that must end by `abort` with the report that names it, and a handler of the program that gets the report |
 | `test/vrt_core_test_lib`, `test/vrt_core_test_O0` | the same test without a sanitizer, so that long blocks go through `REP MOVSB` and `REP STOSB` as they do in the library: linked with `libvmsrt_core.a` as it is built, and with everything compiled unoptimised |
 | `test/vrt_core_test_winsim` | the same test with the **Windows code paths**, compiled with `-D_WIN32` against `test/winsim/`, a strict emulation of the Win32 calls the core uses |
 | `check-syms` | `nm -u` of every object: no `mem*`, `str*`, `malloc`/`free` |
+
+The sanitizer builds are compiled with `-fno-sanitize-recover=undefined`:
+what the undefined-behaviour sanitizer finds ends the test with a failure,
+as an address error does. Without it a finding is one line among a
+thousand and the test passes - a word read through a pointer to an odd
+address gives the right result on x86-64, and nothing failed.
 
 The emulation in `test/winsim/` exists because the Windows branches would
 otherwise only be compiled, never executed, on Linux. It follows the
@@ -575,6 +703,37 @@ header/trailer detection, damaged list links and the access-mode rules.
 - Fix: `STR$RIGHT` returned `STR$_ILLSTRPOS` for every call, because the
   implicit end position was passed as 0x7FFFFFFF instead of the source
   length. Now only a start position below 1 yields that status.
+
+## STR$ brought in line with the manual (after 0.4.0)
+
+The STR$ routines were held against the *OpenVMS RTL String Manipulation
+(STR$) Manual*. Where they answered differently they were changed, and
+program errors end the process now. A program written against the earlier
+answers has to know these:
+
+| Routine and case | Was | Is |
+|---|---|---|
+| Every STR$ routine: a descriptor that is no string it reads or writes, a missing required argument | a status (`STR$_ILLSTRCLA`, `LIB$_BADBLOADR`, `SS$_ACCVIO`, `STR$_WRONUMARG` ...) | the process ends with a report (see [Program errors](#program-errors)) |
+| `STR$COMPARE`, `STR$CASE_BLIND_COMPARE`: such a string | 0, "equal" | the process ends |
+| `STR$COMPARE_EQL`: such a string | 1 | the process ends |
+| `STR$POSITION`, `STR$FIND_FIRST_IN_SET`, `STR$FIND_FIRST_NOT_IN_SET`: such a string | 0 | the process ends |
+| A data type other than text; an array that is not one-dimensional with one-byte elements | read | the process ends |
+| A varying string read whose current length is above its maximum | read as its maximum | the process ends |
+| A class S string with a length and no pointer; a varying string without its length word | read as the empty string | the process ends |
+| `LIB$MOVC5_64`: a descriptor that is no 64-bit string descriptor, a length without a pointer, a range past the end of the address space | `LIB$_INVSTRDES`, `SS$_ACCVIO` | the process ends; a source longer than the address space is no longer cut |
+| `VRT$ARRAY_*`: no descriptor, no array class, 0 or more than 255 dimensions; `VRT$ARRAY_FREE` of an array it did not allocate | `SS$_ACCVIO`, `SS$_BADPARAM`, `LIB$_BADBLOADR` | the process ends |
+| `STR$_NORMAL` | 1 (the value of `SS$_NORMAL`) | `0x00248001`, facility 36 |
+| `STR$POSITION`: a substring of no length | the start position, however large | the smaller of the start position and the length + 1 |
+| `STR$FIND_FIRST_NOT_IN_SET`: a set of no characters | 1 | 0 |
+| `STR$FIND_FIRST_NOT_IN_SET`: a string of no characters | 0 | 1 |
+| `STR$POS_EXTR`, `STR$LEFT`: an end position less than the start position | no status of its own | `STR$_ILLSTRSPE` |
+| `STR$LEN_EXTR`: a length that reaches behind the string | `STR$_ILLSTRPOS` | `STR$_ILLSTRSPE` |
+| `STR$LEN_EXTR`: a start position below 1 | what lies in the string of start to start + length - 1 | length characters from position 1 |
+| `STR$REPLACE`: an end position less than the start position | the replacement put in at the start position, nothing taken out, no status of its own | the part of the source between the two positions is there twice, `STR$_ILLSTRSPE` |
+| `STR$TRIM`: resultant-length | the trimmed length - also when the string was cut, and when nothing was stored | the destination's size when the string was cut; not written when nothing was stored |
+
+Not changed and still different from OpenVMS: see "Differences from
+OpenVMS" and "What the manual leaves open" under [STR$](#str).
 
 ## Next stages
 

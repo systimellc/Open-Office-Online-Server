@@ -320,19 +320,23 @@ typedef void (*tx_visit)(uint32_t src, uint32_t sw, void *user);
 *       visit      tx_visit      -               IN
 *       user       void *        -               IN/OUT
 *
-* Side effects: Calls visit, which the caller passed: what that does is the
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
+*               Calls visit, which the caller passed: what that does is the
 *               caller's.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int tx_walk(const onestore *s, one_txinfo *out, tx_visit visit, void *user)
 {
+    BLK_IN_OPT(s, onestore);
     const uint8_t *d = one_bytes(s);
     uint64_t stp;
     uint32_t cb, ctx, seen = 0, bad = 0, maxid = 0, nfrag = 0;
@@ -418,18 +422,21 @@ static int tx_walk(const onestore *s, one_txinfo *out, tx_visit visit, void *use
 *       s          onestore *    const           IN
 *       out        one_txinfo *  -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int one_txlog_info(const onestore *s, one_txinfo *out)
 {
+    BLK_IN_OPT(s, onestore);
     return tx_walk(s, out, (tx_visit) 0, (void *) 0);
 }
 
@@ -484,18 +491,21 @@ static void count_visit(uint32_t src, uint32_t sw, void *user)
 *       list_id    uint32_t    -               IN
 *       count      uint32_t *  -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int one_txlog_count(const onestore *s, uint32_t list_id, uint32_t *count)
 {
+    BLK_IN_OPT(s, onestore);
     one_txinfo tx;
     countq q;
     q.id = list_id; q.count = 0; q.found = 0;
@@ -523,6 +533,7 @@ int one_txlog_count(const onestore *s, uint32_t list_id, uint32_t *count)
  * first one sets st and its message, later puts become no-ops - so the
  * emission code reads as straight-line stores without a check after each. */
 typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     const onestore *s;
     struct dsc64$descriptor out; /* the new image, in the writing pass        */
     int         writing;        /* 0 while sizing                              */
@@ -537,6 +548,7 @@ typedef struct {
     /* the next unused FileNodeListID */
     uint32_t    next_list_id;
 } img;
+#define img_BID BLK$K_IMG
 
 /*
 * Function: fail
@@ -554,17 +566,21 @@ typedef struct {
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if msg is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void fail(img *m, unsigned int st, const struct dsc$descriptor *msg)
 {
+    BLK_IN(m, img);
     DSC_IN(msg);
     if (m->st != ONE_S_OK) return;      /* keep the first reason */
     m->st = st;
@@ -596,17 +612,21 @@ static void fail(img *m, unsigned int st, const struct dsc$descriptor *msg)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if src is not a
 *               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void put_dx(img *m, size_t *at, const struct dsc64$descriptor *src)
 {
+    BLK_IN(m, img);
     DSC64_IN(src);
     size_t n = src->dsc64$pq_pointer ? (size_t) src->dsc64$q_length : 0;
     if (m->st != ONE_S_OK) return;
@@ -634,18 +654,21 @@ static void put_dx(img *m, size_t *at, const struct dsc64$descriptor *src)
 *       p          uint8_t *  const           IN
 *       n          size_t     -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void put(img *m, size_t *at, const uint8_t *p, size_t n)
 {
+    BLK_IN(m, img);
     struct dsc64$descriptor v;
     dsc64_view(&v, p, n);
     put_dx(m, at, &v);
@@ -668,18 +691,21 @@ static void put(img *m, size_t *at, const uint8_t *p, size_t n)
 *       off        size_t    -               IN
 *       n          size_t    -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void put_src(img *m, size_t *at, size_t off, size_t n)
 {
+    BLK_IN(m, img);
     struct dsc64$descriptor v;
     dsc64_part(&v, &m->s->file, off, n);
     if (v.dsc64$q_length != n) {
@@ -702,18 +728,21 @@ static void put_src(img *m, size_t *at, size_t off, size_t n)
 *       at         size_t *  -               IN/OUT
 *       n          size_t    -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void put_zero(img *m, size_t *at, size_t n)
 {
+    BLK_IN(m, img);
     if (m->st != ONE_S_OK) return;
     if (m->writing) {
         /* the n bytes as a part of the image: shorter than n if they do not
@@ -739,17 +768,21 @@ static void put_zero(img *m, size_t *at, size_t n)
 *       at         size_t *  -               IN/OUT
 *       v          uint32_t  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void put_u8(img *m, size_t *at, uint32_t v)  { uint8_t b[1]; b[0] = (uint8_t) v; put(m, at, b, 1); }
+static void put_u8(img *m, size_t *at, uint32_t v)  {
+    BLK_IN(m, img);
+     uint8_t b[1]; b[0] = (uint8_t) v; put(m, at, b, 1); }
 /*
 * Function: put_u16
 *
@@ -763,17 +796,21 @@ static void put_u8(img *m, size_t *at, uint32_t v)  { uint8_t b[1]; b[0] = (uint
 *       at         size_t *  -               IN/OUT
 *       v          uint32_t  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void put_u16(img *m, size_t *at, uint32_t v) { uint8_t b[2]; st_u16(b, v); put(m, at, b, 2); }
+static void put_u16(img *m, size_t *at, uint32_t v) {
+    BLK_IN(m, img);
+     uint8_t b[2]; st_u16(b, v); put(m, at, b, 2); }
 /*
 * Function: put_u32
 *
@@ -787,17 +824,21 @@ static void put_u16(img *m, size_t *at, uint32_t v) { uint8_t b[2]; st_u16(b, v)
 *       at         size_t *  -               IN/OUT
 *       v          uint32_t  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void put_u32(img *m, size_t *at, uint32_t v) { uint8_t b[4]; st_u32(b, v); put(m, at, b, 4); }
+static void put_u32(img *m, size_t *at, uint32_t v) {
+    BLK_IN(m, img);
+     uint8_t b[4]; st_u32(b, v); put(m, at, b, 4); }
 /*
 * Function: put_u64
 *
@@ -811,17 +852,21 @@ static void put_u32(img *m, size_t *at, uint32_t v) { uint8_t b[4]; st_u32(b, v)
 *       at         size_t *  -               IN/OUT
 *       v          uint64_t  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void put_u64(img *m, size_t *at, uint64_t v) { uint8_t b[8]; st_u64(b, v); put(m, at, b, 8); }
+static void put_u64(img *m, size_t *at, uint64_t v) {
+    BLK_IN(m, img);
+     uint8_t b[8]; st_u64(b, v); put(m, at, b, 8); }
 
 /*
 * Function: fresh_guid
@@ -843,19 +888,23 @@ static void put_u64(img *m, size_t *at, uint64_t v) { uint8_t b[8]; st_u64(b, v)
 *       m          img *        -               IN/OUT
 *       g          uint8_t[16]  -               OUT
 *
-* Side effects: Calls m->rnd, which the caller passed: what that does is the
+* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
+*               Calls m->rnd, which the caller passed: what that does is the
 *               caller's.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void fresh_guid(img *m, uint8_t g[16])
 {
+    BLK_IN(m, img);
     struct dsc$descriptor room;     /* the 16 bytes, as the generator takes them */
     mem_fill(g, 0, 16);
     if (!m->writing || m->st != ONE_S_OK) return;
@@ -877,18 +926,21 @@ static void fresh_guid(img *m, uint8_t g[16])
 *       m          img *        -               IN/OUT
 *       eg         uint8_t[20]  -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void fresh_eguid(img *m, uint8_t eg[20])
 {
+    BLK_IN(m, img);
     fresh_guid(m, eg);
     st_u32(eg + 16, 1);
 }
@@ -991,18 +1043,21 @@ static size_t ref_form(uint64_t stp, uint64_t cb, int pack8, uint32_t *stpf, uin
 *       stpf       uint32_t  -               IN
 *       cbf        uint32_t  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void put_ref(img *m, size_t *at, uint64_t stp, uint64_t cb, uint32_t stpf, uint32_t cbf)
 {
+    BLK_IN(m, img);
     if (stpf) put_u32(m, at, (uint32_t) stp); else put_u64(m, at, stp);
     if (cbf)  put_u8(m, at, (uint32_t) (cb / 8u)); else put_u32(m, at, (uint32_t) cb);
 }
@@ -1033,18 +1088,21 @@ static void put_ref(img *m, size_t *at, uint64_t stp, uint64_t cb, uint32_t stpf
 *       src        uint32_t  -               IN
 *       sw         uint32_t  -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void tx_put(img *m, uint32_t src, uint32_t sw)
 {
+    BLK_IN(m, img);
     uint8_t e[ONE_TX_ENTRY_SZ];
     if (m->tx_at == m->tx_slots_end) {
         size_t frag = m->end, at = m->tx_slots_end, z = frag;
@@ -1098,18 +1156,21 @@ typedef struct {
 *       t          listtail *         -               OUT
 *       why        dsc$descriptor **  const           OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static unsigned int list_tail(const onestore *s, one_fcr first, listtail *t, const struct dsc$descriptor **why)
 {
+    BLK_IN_OPT(s, onestore);
     const uint8_t *d = one_bytes(s);
     one_fcr frag = first;
     uint32_t n = 0, guard = 0;
@@ -1185,18 +1246,21 @@ static unsigned int list_tail(const onestore *s, one_fcr first, listtail *t, con
 *       s          onestore *  const           IN
 *       from_log   uint32_t    -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static uint32_t max_list_id(const onestore *s, uint32_t from_log)
 {
+    BLK_IN_OPT(s, onestore);
     const uint8_t *d = one_bytes(s);
     uint32_t max = from_log;
     size_t i;
@@ -1262,18 +1326,21 @@ typedef struct {
 *       node       one_filenode *  const           IN
 *       user       void *          -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int grp_cb(const onestore *s, const one_filenode *node, void *user)
 {
+    BLK_IN(s, onestore);
     grpctx *c = (grpctx *) user;
     img *m = c->m;
     const uint8_t *d = one_bytes(s);
@@ -1413,18 +1480,21 @@ static int grp_cb(const onestore *s, const one_filenode *node, void *user)
 *       pset_stp   uint64_t *       -               IN/OUT
 *       g          grp_out *        -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void emit_group(img *m, const one_rev_space *sp, one_fcr group, uint64_t *pset_stp, grp_out *g)
 {
+    BLK_IN(m, img);
     grpctx c;
     size_t k, at, start, want = 0, pad;
     const struct dsc$descriptor *e = (const struct dsc$descriptor *) 0;
@@ -1605,18 +1675,21 @@ static uint32_t manifest_nodes(const one_rev_space *sp, size_t ng)
 *       g          grp_out *        const           IN
 *       ng         size_t           -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void emit_manifest(img *m, size_t *at, const one_rev_space *sp, const grp_out *g, size_t ng)
 {
+    BLK_IN(m, img);
     uint8_t rid[20];
     size_t i;
 
@@ -1691,18 +1764,21 @@ static void emit_manifest(img *m, size_t *at, const one_rev_space *sp, const grp
 *       pset_stp   uint64_t *       -               IN/OUT
 *       g          grp_out *        -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void emit_space(img *m, const one_rev_space *sp, const listtail *t, uint64_t *pset_stp, grp_out *g)
 {
+    BLK_IN(m, img);
     size_t k, j, ng = 0, msize, room, at;
 
     /* one new group per distinct source group, in the order the objects name
@@ -1786,12 +1862,14 @@ static void emit_space(img *m, const one_rev_space *sp, const listtail *t, uint6
 *       tx         one_txinfo *     const           IN
 *       first_id   uint32_t         -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1799,6 +1877,7 @@ static void emit_space(img *m, const one_rev_space *sp, const listtail *t, uint6
 static void emit_all(img *m, const one_rev_space *sp, size_t nsp, const listtail *tails,
                      uint64_t *pset_stp, grp_out *g, const one_txinfo *tx, uint32_t first_id)
 {
+    BLK_IN(m, img);
     const uint8_t *d = one_bytes(m->s);
     uint8_t ver[16];
     size_t i, at;
@@ -1870,12 +1949,14 @@ static void emit_all(img *m, const one_rev_space *sp, size_t nsp, const listtail
 *       out        dsc64$descriptor *  -               OUT
 *       why        dsc$descriptor **   const           IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1884,6 +1965,7 @@ unsigned int one_rev_append(unsigned int zone, const onestore *s,
                             const one_rev_space *sp, size_t nsp, one_rand_fn rnd,
                             struct dsc64$descriptor *out, const struct dsc$descriptor **why)
 {
+    BLK_IN_OPT(s, onestore);
     one_txinfo tx;
     listtail *tails;
     uint64_t *pset_stp;
@@ -1950,6 +2032,7 @@ unsigned int one_rev_append(unsigned int zone, const onestore *s,
 
     /* pass one: measure */
     mem_fill(&m, 0, sizeof m);
+    blk_init(&m.blk, img_BID, sizeof m);
     dsc64_init(&m.out);         /* a valid, empty descriptor until pass two */
     m.s = s; m.st = ONE_S_OK; m.why = why; m.rnd = rnd;
     emit_all(&m, sp, nsp, tails, pset_stp, g, &tx, first_id);

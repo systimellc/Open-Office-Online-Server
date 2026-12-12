@@ -604,8 +604,9 @@ static int bool_opt(HKEY k, const struct dsc$descriptor *name, const struct dsc$
  * package: the Visual Studio setup project has been retired.)               */
 
 typedef struct opts {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     struct dsc$descriptor external_url, internal_url, allowed_hosts, cert, port, viewer_hosts, viewer_http;
-    struct dsc$descriptor editing, broadcast, onenote, onenote_edit, fonts, font_aliases, cluster;
+    struct dsc$descriptor editing, broadcast, onenote, onenote_edit, fonts, font_aliases;
     /* from 0.30.670: the rest of the registry settings, so the installer
      * (WiX) can set every one of them from its dialogs - each is written
      * only when it is given, so a field left at its default does not
@@ -615,6 +616,7 @@ typedef struct opts {
     struct dsc$descriptor lowil, mitigations, sids;
     struct dsc$descriptor log_dir, log_keep;   /* where logs live; days kept */
 } opts;
+#define opts_BID BLK$K_OPTS
 
 /*
 * Function: opts_init
@@ -633,17 +635,20 @@ typedef struct opts {
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       No cluster directory
+*   2026-12-12  Bruli       Claude       The control block head first (dsc.h, "control blocks")
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void opts_init(opts *o)
 {
+    blk_init(&o->blk, opts_BID, sizeof *o);
     dsc_init(&o->external_url); dsc_init(&o->internal_url); dsc_init(&o->allowed_hosts); dsc_init(&o->cert);
     dsc_init(&o->port);
     dsc_init(&o->viewer_hosts); dsc_init(&o->viewer_http);
     dsc_init(&o->editing); dsc_init(&o->broadcast); dsc_init(&o->onenote); dsc_init(&o->onenote_edit);
-    dsc_init(&o->fonts); dsc_init(&o->font_aliases); dsc_init(&o->cluster);
+    dsc_init(&o->fonts); dsc_init(&o->font_aliases);
     dsc_init(&o->reading); dsc_init(&o->lo_dir); dsc_init(&o->lo_book_dir); dsc_init(&o->start_urls);
     dsc_init(&o->cert_host);
     dsc_init(&o->max_file_mb); dsc_init(&o->max_sessions); dsc_init(&o->edit_mem); dsc_init(&o->edit_timeout);
@@ -662,24 +667,28 @@ static void opts_init(opts *o)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       o          opts *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if o is not a
+*               valid opts.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       No cluster directory
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void opts_free(opts *o)
 {
+    BLK_IN(o, opts);
     str$free1_dx(&o->external_url); str$free1_dx(&o->internal_url); str$free1_dx(&o->allowed_hosts);
     str$free1_dx(&o->cert);
     str$free1_dx(&o->port); str$free1_dx(&o->viewer_hosts); str$free1_dx(&o->viewer_http);
     str$free1_dx(&o->editing); str$free1_dx(&o->broadcast); str$free1_dx(&o->onenote);
     str$free1_dx(&o->onenote_edit);
-    str$free1_dx(&o->fonts); str$free1_dx(&o->font_aliases); str$free1_dx(&o->cluster);
+    str$free1_dx(&o->fonts); str$free1_dx(&o->font_aliases);
     str$free1_dx(&o->reading); str$free1_dx(&o->lo_dir); str$free1_dx(&o->lo_book_dir); str$free1_dx(&o->start_urls);
     str$free1_dx(&o->cert_host);
     str$free1_dx(&o->max_file_mb); str$free1_dx(&o->max_sessions); str$free1_dx(&o->edit_mem); str$free1_dx(&o->edit_timeout);
@@ -734,8 +743,8 @@ static int unreplaced_property(const struct dsc$descriptor *v)
 * Description: Reads the options of "wopisvc install" (argc arguments at argv)
 *              into o: each "--key=value" for the known keys (external-url,
 *              internal-url, allowed-hosts, cert, port, the viewer, editing,
-*              broadcast, OneNote, fonts, cluster, reading view, LibreOffice,
-*              start page, limit and log settings); arguments without "--" that
+*              broadcast, OneNote, fonts, reading view, LibreOffice, start
+*              page, limit and log settings); arguments without "--" that
 *              follow are joined to the value with blanks (a value with blanks
 *              that arrived in pieces). An option given twice takes the later
 *              value. 1, or 0 with a message for an argument that is not valid
@@ -749,18 +758,23 @@ static int unreplaced_property(const struct dsc$descriptor *v)
 *       argv       wchar_t **  -               IN/OUT
 *       o          opts *      -               IN/OUT
 *
-* Side effects: Through say, say2: writes files, pipes or devices.
+* Side effects: Stops the process with a stack dump (blk_fatal) if o is not a
+*               valid opts.
+*               Through say, say2: writes files, pipes or devices.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       No --cluster-dir any more: the farm edit lock of a shared folder is gone
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int parse_opts(int argc, wchar_t **argv, opts *o)
 {
+    BLK_IN(o, opts);
     static const $DESCRIPTOR(k_dashes, "--");
     static const $DESCRIPTOR(k_eq, "=");
     static const $DESCRIPTOR(k_blank, " ");
@@ -777,7 +791,6 @@ static int parse_opts(int argc, wchar_t **argv, opts *o)
     static const $DESCRIPTOR(o_onenote_edit, "onenote-editing");
     static const $DESCRIPTOR(o_fonts, "fonts");
     static const $DESCRIPTOR(o_aliases, "font-aliases");
-    static const $DESCRIPTOR(o_cluster, "cluster-dir");
     static const $DESCRIPTOR(o_reading, "reading-view-documents");
     static const $DESCRIPTOR(o_lodir, "libreoffice-dir");
     static const $DESCRIPTOR(o_booklodir, "workbook-libreoffice-dir");
@@ -826,7 +839,6 @@ static int parse_opts(int argc, wchar_t **argv, opts *o)
             else if (str$compare_eql(&key, &o_onenote_edit) == 0) cur = &o->onenote_edit;
             else if (str$compare_eql(&key, &o_fonts) == 0) cur = &o->fonts;
             else if (str$compare_eql(&key, &o_aliases) == 0) cur = &o->font_aliases;
-            else if (str$compare_eql(&key, &o_cluster) == 0) cur = &o->cluster;
             else if (str$compare_eql(&key, &o_reading) == 0) cur = &o->reading;
             else if (str$compare_eql(&key, &o_lodir) == 0) cur = &o->lo_dir;
             else if (str$compare_eql(&key, &o_booklodir) == 0) cur = &o->lo_book_dir;
@@ -1767,6 +1779,66 @@ static void root_acls(HKEY k, unsigned port, int https, const struct dsc$descrip
 }
 
 /*
+* Function: net_port_put
+*
+* Description: Stores the port number port in the port field of a socket
+*              address: its two bytes in network byte order, the high byte
+*              first.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       field      USHORT *  -               IN/OUT
+*       port       unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: a port's byte order without a call into the socket library (htons)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void net_port_put(USHORT *field, unsigned port)
+{
+    /* written as the bytes they are, whatever the byte order of the
+     * machine: a byte order is arithmetic, and no reason for a call into
+     * the system (README, "Calls into the operating system") */
+    unsigned char *b = (unsigned char *) field;
+    b[0] = (unsigned char) ((port >> 8) & 0xFFu);
+    b[1] = (unsigned char) (port & 0xFFu);
+}
+
+/*
+* Function: net_port_get
+*
+* Description: The port number in the port field of a socket address, whose two
+*              bytes are in network byte order (the high byte first).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       field      USHORT *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-11  Bruli       Claude       New: a port's byte order without a call into the socket library (ntohs)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned net_port_get(const USHORT *field)
+{
+    const unsigned char *b = (const unsigned char *) field;
+    return ((unsigned) b[0] << 8) | b[1];
+}
+
+/*
 * Function: sni_key
 *
 * Description: The key of an SNI binding of HTTP.sys for host_w and port: the
@@ -1788,6 +1860,7 @@ static void root_acls(HKEY k, unsigned port, int https, const struct dsc$descrip
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-11  Bruli       Claude       The port stored by net_port_put; htons is not called any more
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1800,7 +1873,7 @@ static void sni_key(HTTP_SERVICE_CONFIG_SSL_SNI_KEY *k, SOCKADDR_IN *sa, unsigne
      * the IPv4 wildcard */
     mem_fill(sa, 0, sizeof *sa);
     sa->sin_family = AF_INET;
-    sa->sin_port = htons((u_short) port);
+    net_port_put(&sa->sin_port, port);
     mem_fill(k, 0, sizeof *k);
     mem_move(&k->IpPort, sa, sizeof *sa);
     k->Host = WBUF(host_w);
@@ -2506,6 +2579,7 @@ static int font_file_ok(const struct dsc$descriptor *path_w)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-11  Bruli       Claude       The cases of an entry are branches; no jumps to the end of the loop
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2556,29 +2630,31 @@ static void install_fonts(const struct dsc$descriptor *dir)
             $DESCRIPTOR_D(wsrc);
             $DESCRIPTOR_D(dest);
             $DESCRIPTOR_D(wdest);
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) goto cont;
-            if (!$VMS_STATUS_SUCCESS(dsc_from_w(&name, fd.cFileName, -1))) goto cont;
-            if (!$VMS_STATUS_SUCCESS(str$concat(&src, dir, &k_sep, &name, DSC_END)) ||
-                !$VMS_STATUS_SUCCESS(dsc_to_w(&wsrc, &src)))
-                goto cont;
-            if (!font_file_ok(&wsrc)) { say2(&m_skip, &name); goto cont; }
-            if ($VMS_STATUS_SUCCESS(str$concat(&dest, &destdir, &k_sep, &name, DSC_END)) &&
-                $VMS_STATUS_SUCCESS(dsc_to_w(&wdest, &dest)) && CopyFileW(W(&wsrc), W(&wdest), FALSE)) {
-                AddFontResourceW(W(&wdest));
-                /* registry value "<file> (Open Office Online Server)" = filename, so the
-                 * font is loaded again at every boot */
-                if (fk) {
-                    $DESCRIPTOR_D(vn);
-                    $DESCRIPTOR_D(wvn);
-                    if ($VMS_STATUS_SUCCESS(str$concat(&vn, &name, &k_marker, DSC_END)) &&
-                        $VMS_STATUS_SUCCESS(dsc_to_w(&wvn, &vn)))
-                        RegSetValueExW(fk, W(&wvn), 0, REG_SZ, (const BYTE *) fd.cFileName,
-                                       (DWORD) ((w_len(fd.cFileName) + 1) * sizeof(wchar_t)));
-                    str$free1_dx(&vn); str$free1_dx(&wvn);
+            /* a folder is not looked into; an entry whose name or path
+             * cannot be had is passed over */
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+                $VMS_STATUS_SUCCESS(dsc_from_w(&name, fd.cFileName, -1)) &&
+                $VMS_STATUS_SUCCESS(str$concat(&src, dir, &k_sep, &name, DSC_END)) &&
+                $VMS_STATUS_SUCCESS(dsc_to_w(&wsrc, &src))) {
+                if (!font_file_ok(&wsrc)) {
+                    say2(&m_skip, &name);
+                } else if ($VMS_STATUS_SUCCESS(str$concat(&dest, &destdir, &k_sep, &name, DSC_END)) &&
+                           $VMS_STATUS_SUCCESS(dsc_to_w(&wdest, &dest)) && CopyFileW(W(&wsrc), W(&wdest), FALSE)) {
+                    AddFontResourceW(W(&wdest));
+                    /* registry value "<file> (Open Office Online Server)" =
+                     * filename, so the font is loaded again at every boot */
+                    if (fk) {
+                        $DESCRIPTOR_D(vn);
+                        $DESCRIPTOR_D(wvn);
+                        if ($VMS_STATUS_SUCCESS(str$concat(&vn, &name, &k_marker, DSC_END)) &&
+                            $VMS_STATUS_SUCCESS(dsc_to_w(&wvn, &vn)))
+                            RegSetValueExW(fk, W(&wvn), 0, REG_SZ, (const BYTE *) fd.cFileName,
+                                           (DWORD) ((w_len(fd.cFileName) + 1) * sizeof(wchar_t)));
+                        str$free1_dx(&vn); str$free1_dx(&wvn);
+                    }
+                    n++;
                 }
-                n++;
             }
-        cont:
             str$free1_dx(&name); str$free1_dx(&src); str$free1_dx(&wsrc);
             str$free1_dx(&dest); str$free1_dx(&wdest);
         } while (FindNextFileW(find, &fd));
@@ -2706,6 +2782,7 @@ static void install_font_aliases(const struct dsc$descriptor *aliases, int add)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-11  Bruli       Claude       An entry without a file name is a branch; no jump to the end of the loop
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2767,25 +2844,27 @@ void setup_fonts_session(struct dsc$descriptor *report)
         /* a string in the registry need not end in a NUL; there is room
          * for one behind what was read */
         WBUF(&wfile)[nb / sizeof(wchar_t)] = 0;
-        if (!$VMS_STATUS_SUCCESS(dsc_from_wd(&file, &wfile, -1)) || !file.dsc$w_length) goto next;
-        /* a file that is elsewhere is listed with its path */
-        own_path = str$find_first_in_set(&file, &k_pathchars) != 0;
-        if (own_path ? $VMS_STATUS_SUCCESS(str$copy_dx(&path, &file))
-                     : $VMS_STATUS_SUCCESS(str$concat(&path, &dir, &k_sep, &file, DSC_END)))
-            ok = $VMS_STATUS_SUCCESS(dsc_to_w(&wpath, &path)) && AddFontResourceW(W(&wpath)) > 0;
-        if (ok) {
-            loaded++;
-        } else {
-            /* a file that is gone, or not a font Windows takes: the list
-             * has such entries on many machines, and the start of Windows
-             * skips them the same way */
-            if (failed < FONTS_SESSION_NAMED) {
-                if (bad.dsc$w_length) str$append(&bad, &k_comma);
-                str$append(&bad, &file);
+        /* an entry that names no file, or whose file name cannot be had, is
+         * passed over */
+        if ($VMS_STATUS_SUCCESS(dsc_from_wd(&file, &wfile, -1)) && file.dsc$w_length) {
+            /* a file that is elsewhere is listed with its path */
+            own_path = str$find_first_in_set(&file, &k_pathchars) != 0;
+            if (own_path ? $VMS_STATUS_SUCCESS(str$copy_dx(&path, &file))
+                         : $VMS_STATUS_SUCCESS(str$concat(&path, &dir, &k_sep, &file, DSC_END)))
+                ok = $VMS_STATUS_SUCCESS(dsc_to_w(&wpath, &path)) && AddFontResourceW(W(&wpath)) > 0;
+            if (ok) {
+                loaded++;
+            } else {
+                /* a file that is gone, or not a font Windows takes: the
+                 * list has such entries on many machines, and the start of
+                 * Windows skips them the same way */
+                if (failed < FONTS_SESSION_NAMED) {
+                    if (bad.dsc$w_length) str$append(&bad, &k_comma);
+                    str$append(&bad, &file);
+                }
+                failed++;
             }
-            failed++;
         }
-    next:
         str$free1_dx(&file);
         str$free1_dx(&path);
         str$free1_dx(&wpath);
@@ -2835,18 +2914,22 @@ out:
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       c          config *  const           IN
 *
-* Side effects: Through say: writes files, pipes or devices.
+* Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
+*               Through say: writes files, pipes or devices.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void fonts_user_note(const config *c)
 {
+    BLK_IN(c, config);
     static const $DESCRIPTOR(m_lead, "fonts: ");
     static const $DESCRIPTOR(m_one, " font is installed only for the user who runs this command, and the service "
                                     "does not have it: ");
@@ -3198,6 +3281,7 @@ static int cert_ending(const unsigned char hash[20], unsigned days, struct dsc$d
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-11  Bruli       Claude       The ports read by net_port_get; ntohs is not called any more
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3241,8 +3325,9 @@ static int tls_bound(const struct dsc$descriptor *host, unsigned port)
         if (rc != NO_ERROR) break;
         a = set->KeyDesc.pIpPort;
         if (!a) continue;
-        if (a->sa_family == AF_INET && ntohs(((const SOCKADDR_IN *) a)->sin_port) == port) bound = 1;
-        else if (a->sa_family == AF_INET6 && ntohs(((const SOCKADDR_IN6 *) a)->sin6_port) == port) bound = 1;
+        if (a->sa_family == AF_INET && net_port_get(&((const SOCKADDR_IN *) a)->sin_port) == port) bound = 1;
+        else if (a->sa_family == AF_INET6 && net_port_get(&((const SOCKADDR_IN6 *) a)->sin6_port) == port)
+            bound = 1;
     }
     return bound;
 }
@@ -3816,18 +3901,21 @@ static void selfsigned_retrust(const unsigned char hash[20])
 *       argc       int         -               IN
 *       argv       wchar_t **  -               IN/OUT
 *
-* Side effects: Through bool_opt, dflt_dw, eventlog_source, firewall,
+* Side effects: Changes the registry (RegDeleteValueW).
+*               Through bool_opt, dflt_dw, eventlog_source, firewall,
 *               http_cfg_begin, http_cfg_end and 24 more: changes buf and
 *               g_ilog; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; changes
-*               the registry; changes services or the service status; changes
-*               the HTTP.sys configuration; changes certificate stores or keys;
-*               changes security settings of objects; changes the firewall.
+*               services or the service status; changes the HTTP.sys
+*               configuration; changes certificate stores or keys; changes
+*               security settings of objects; changes the firewall.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       WarmWorkers and WarmWorkersPercent written with their defaults
+*   2026-12-12  Bruli       Claude       ClusterLockDir no longer written; a value an earlier version left is deleted
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3985,7 +4073,6 @@ int setup_install(int argc, wchar_t **argv)
     if (o.broadcast.dsc$w_length) set_dw(k, &rv_broadcast, str$compare_eql(&o.broadcast, &k_one) == 0);
     if (o.fonts.dsc$w_length) set_str(k, &rv_fonts_dir, &o.fonts);
     if (o.font_aliases.dsc$w_length) set_str(k, &rv_font_aliases, &o.font_aliases);
-    if (o.cluster.dsc$w_length) set_str(k, &rv_cluster_dir, &o.cluster);
     /* the rest of the settings the installer can set (0.30.670): dirs and
      * lists as strings, counts and limits as numbers, sandbox switches as
      * 0/1 - each written only when given (num_opt/bool_opt), so a default
@@ -4035,6 +4122,16 @@ int setup_install(int argc, wchar_t **argv)
     /* written so that it can be found and changed: the reading view of
      * texts, 0 for the PDF view of earlier versions (README) */
     dflt_dw(k, &rv_reading, 16);
+    /* the warm workers (app.c, README "Warm workers"): written with their
+     * defaults for the same reason - the memory of the LibreOffices that
+     * wait is the administrator's to give back, and he has to find where */
+    dflt_dw(k, &rv_warm, 3);
+    dflt_dw(k, &rv_warm_pct, 10);
+    /* ClusterLockDir, which a version before 0.53.0 may have written: the
+     * edit lock of a farm on a shared folder. The farm shares nothing, and
+     * no version reads the value any more; left behind, it would only
+     * have an administrator look for a setting that does nothing. */
+    RegDeleteValueW(k, W(&rv_cluster_dir));
     dflt_dw(k, &rv_lowil, 1);
     dflt_dw(k, &rv_mitigations, 1);
     dflt_dw(k, &rv_sids, 1);
@@ -5235,6 +5332,7 @@ static void farm_purge(void)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-10  Bruli       Claude       New (the farm)
+*   2026-12-11  Bruli       Claude       Leave: another node removed, or this one - two branches, no jump between
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5420,25 +5518,26 @@ int setup_farm(int argc, wchar_t **argv)
         }
         st = vrt$farm_leave(self ? &node : &machine, &cfg, &pwd);
         if (!self) {
+            /* another node was taken out: this server stays what it is */
             if ($VMS_STATUS_SUCCESS(st)) {
                 say2(&m_removed, &machine);
                 rc = 0;
             } else {
                 farm_why(&m_remove, st);
             }
-            goto done;
-        }
-        if (!$VMS_STATUS_SUCCESS(st)) {
-            farm_why(&m_leave, st);
-            if (!force) goto done;
-            say2(&m_forgot, &node);
         } else {
-            say(&m_left);
+            if (!$VMS_STATUS_SUCCESS(st)) {
+                farm_why(&m_leave, st);
+                if (!force) goto done;
+                say2(&m_forgot, &node);
+            } else {
+                say(&m_left);
+            }
+            farm_reg_clear();
+            farm_firewall(0, FARM_PORT, &err);
+            farm_restart();
+            rc = 0;
         }
-        farm_reg_clear();
-        farm_firewall(0, FARM_PORT, &err);
-        farm_restart();
-        rc = 0;
     } else if (str$compare_eql(&cmd, &c_show) == 0) {
         if (!in_farm) {
             say(&m_not_in);

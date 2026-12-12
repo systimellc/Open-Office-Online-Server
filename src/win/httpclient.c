@@ -155,18 +155,21 @@ void httpclient_stop(void)
 *       c          config *    const           IN
 *       sa         sockaddr *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int sockaddr_ok(const config *c, const struct sockaddr *sa)
 {
+    BLK_IN(c, config);
     if (sa->sa_family == AF_INET)
         return policy_ip_allowed(c, 4, (const unsigned char *) &((const struct sockaddr_in *) sa)->sin_addr);
     if (sa->sa_family == AF_INET6)
@@ -190,17 +193,21 @@ static int sockaddr_ok(const config *c, const struct sockaddr *sa)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if host_w or
 *               err are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int win_resolve_ok(const config *c, const struct dsc$descriptor *host_w, struct dsc$descriptor *err)
 {
+    BLK_IN(c, config);
     DSC_IN(host_w);
     DSC_IN(err);
     static const $DESCRIPTOR(m_resolve, "host name does not resolve");
@@ -243,7 +250,9 @@ int win_resolve_ok(const config *c, const struct dsc$descriptor *host_w, struct 
 *       c          config *    const           IN
 *       g          http_get *  -               IN/OUT
 *
-* Side effects: Writes files, pipes or devices (WriteFile).
+* Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config or g is not a valid http_get.
+*               Writes files, pipes or devices (WriteFile).
 *               Opens or creates files (CreateFileW).
 *               Sends on the network (WinHttpReceiveResponse,
 *               WinHttpSendRequest, WinHttpWriteData).
@@ -252,12 +261,16 @@ int win_resolve_ok(const config *c, const struct dsc$descriptor *host_w, struct 
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-11  Bruli       Claude       Reading the body is a branch of its own; no jump over it for other statuses
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int plat_http_get(const config *c, http_get *g)
 {
+    BLK_IN(c, config);
+    BLK_IN(g, http_get);
     static const $DESCRIPTOR(m_started, "HTTP client not started");
     static const $DESCRIPTOR(m_plain, "plain HTTP not allowed");
     static const $DESCRIPTOR(m_large, "request too large");
@@ -431,48 +444,50 @@ int plat_http_get(const config *c, http_get *g)
         }
         str$free1_dx(&wwant);
     }
-    if (g->status != 200) { ok = 1; goto done; }   /* the caller reads the status */
-
-    if (g->file) {
-        if ($VMS_STATUS_SUCCESS(dsc_to_w(&fw, g->file)))
-            file = CreateFileW(W(&fw), GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (file == INVALID_HANDLE_VALUE) { win_error(&g->err, &m_jobfile, GetLastError()); goto done; }
-    }
-    if (!chunk.dsc64$pq_pointer && !$VMS_STATUS_SUCCESS(dsc64_get1(&chunk, CHUNK, 0))) goto done;
-    for (;;) {
-        DWORD got = 0;
-        /* Each step of a transfer has a time limit (WinHttpSetTimeouts),
-         * the transfer as a whole has none: a remote side that sends a
-         * little every minute keeps it alive for as long as the size limit
-         * allows. A stopping service does not wait for that. */
-        if (plat_stopping()) { str$copy_dx(&g->err, &m_stopping); goto done; }
-        if (!WinHttpReadData(req, chunk.dsc64$pq_pointer, (DWORD) chunk.dsc64$q_length, &got)) {
-            win_error(&g->err, &m_read, GetLastError());
-            goto done;
+    /* The body is read of an answer of 200 only. Any other answer is taken
+     * as it is: the caller reads the status, and the call has succeeded. */
+    if (g->status == 200) {
+        if (g->file) {
+            if ($VMS_STATUS_SUCCESS(dsc_to_w(&fw, g->file)))
+                file = CreateFileW(W(&fw), GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (file == INVALID_HANDLE_VALUE) { win_error(&g->err, &m_jobfile, GetLastError()); goto done; }
         }
-        if (got == 0) break;
-        /* WinHTTP's count is its claim; more than the buffer holds would be
-         * a fault of its own, and nothing is taken from such a read */
-        if (got > chunk.dsc64$q_length) { str$copy_dx(&g->err, &m_memory); goto done; }
-        total += got;
-        /* the limit is enforced while reading: Content-Length is the
-         * host's claim, the bytes are the fact */
-        if (total > g->max_body) { str$copy_dx(&g->err, &m_limit); goto done; }
-        if (g->body) {
-            /* what was read: the first "got" bytes of the chunk, as a part
-             * of it (clamped to it by dsc64_part) */
-            struct dsc64$descriptor piece;
-            dsc64_part(&piece, &chunk, 0, got);
-            if (!buf_append64(g->body, &piece)) { str$copy_dx(&g->err, &m_memory); goto done; }
-        } else if (file != INVALID_HANDLE_VALUE) {
-            DWORD w = 0;
-            if (!WriteFile(file, chunk.dsc64$pq_pointer, got, &w, NULL) || w != got) {
-                win_error(&g->err, &m_write, GetLastError());
+        if (!chunk.dsc64$pq_pointer && !$VMS_STATUS_SUCCESS(dsc64_get1(&chunk, CHUNK, 0))) goto done;
+        for (;;) {
+            DWORD got = 0;
+            /* Each step of a transfer has a time limit (WinHttpSetTimeouts),
+             * the transfer as a whole has none: a remote side that sends a
+             * little every minute keeps it alive for as long as the size limit
+             * allows. A stopping service does not wait for that. */
+            if (plat_stopping()) { str$copy_dx(&g->err, &m_stopping); goto done; }
+            if (!WinHttpReadData(req, chunk.dsc64$pq_pointer, (DWORD) chunk.dsc64$q_length, &got)) {
+                win_error(&g->err, &m_read, GetLastError());
                 goto done;
             }
+            if (got == 0) break;
+            /* WinHTTP's count is its claim; more than the buffer holds would be
+             * a fault of its own, and nothing is taken from such a read */
+            if (got > chunk.dsc64$q_length) { str$copy_dx(&g->err, &m_memory); goto done; }
+            total += got;
+            /* the limit is enforced while reading: Content-Length is the
+             * host's claim, the bytes are the fact */
+            if (total > g->max_body) { str$copy_dx(&g->err, &m_limit); goto done; }
+            if (g->body) {
+                /* what was read: the first "got" bytes of the chunk, as a part
+                 * of it (clamped to it by dsc64_part) */
+                struct dsc64$descriptor piece;
+                dsc64_part(&piece, &chunk, 0, got);
+                if (!buf_append64(g->body, &piece)) { str$copy_dx(&g->err, &m_memory); goto done; }
+            } else if (file != INVALID_HANDLE_VALUE) {
+                DWORD w = 0;
+                if (!WriteFile(file, chunk.dsc64$pq_pointer, got, &w, NULL) || w != got) {
+                    win_error(&g->err, &m_write, GetLastError());
+                    goto done;
+                }
+            }
         }
+        g->body_len = total;
     }
-    g->body_len = total;
     ok = 1;
 done:
     dsc64_free1(&chunk, 0);

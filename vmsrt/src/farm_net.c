@@ -448,6 +448,7 @@ static sock_t listen_on(const char *addr)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-10  Bruli       Claude       New (the farm's circuits)
+*   2026-12-11  Bruli       Claude       The loopback address written as its bytes; htonl is not called any more
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -460,7 +461,11 @@ static sock_t wake_socket(void)
     if (s == BADSOCK) return BADSOCK;
     vrt$$fill(&a, 0, sizeof a);
     a.sin_family = AF_INET;
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    /* 127.0.0.1 in network byte order, written as the four bytes it is (the
+     * two in the middle are 0 from the fill above): a byte order is
+     * arithmetic, and no reason for a call into the socket library */
+    ((unsigned char *) &a.sin_addr)[0] = 127;
+    ((unsigned char *) &a.sin_addr)[3] = 1;
     a.sin_port = 0;
     if (bind(s, (struct sockaddr *) &a, sizeof a) != 0 || getsockname(s, (struct sockaddr *) &a, &al) != 0 ||
         connect(s, (struct sockaddr *) &a, sizeof a) != 0 || !sock_nonblock(s, 0)) {
@@ -1918,9 +1923,9 @@ static size_t recv_frame(sock_t s, unsigned char *buf, size_t cap, uint64_t dead
 *
 * Side effects: Changes g_net_once.
 *               Through derive_keys, dial, send_all, vrt$$named_zone,
-*               vrt$$zalloc, vrt$$zfree: changes buf, g_default_once, g_named,
-*               g_reg, g_strzone_once, g_zones and t_zstatus; sends on the
-*               network; may end the process.
+*               vrt$$zalloc, vrt$$zfree: changes buf, g_default_once,
+*               g_fatal_entered, g_named, g_reg, g_strzone_once, g_zones and
+*               t_zstatus; sends on the network; may end the process.
 *
 * Change history:
 *

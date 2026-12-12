@@ -22,9 +22,23 @@
  * str$routines.h - STR$ string routines on descriptors (VMSRT)
  *
  * Supported string classes: S, Z (fixed), D (dynamic, allocated in the
- * named zone STR$STRING_ZONE), VS (varying), SD, and arrays of DTYPE_T
- * (A/NCA, contiguous) as read-only sources. Positions are 1-based.
- * Unlike OpenVMS, errors are returned as condition values, not signalled.
+ * named zone STR$STRING_ZONE), VS (varying), SD, and arrays (class A, one
+ * dimension, elements of one byte) as read-only sources; the data type is
+ * text (DSC$K_DTYPE_T, for a varying string also DSC$K_DTYPE_VT).
+ * Positions are 1-based.
+ *
+ * What the routines do follows the OpenVMS RTL String Manipulation (STR$)
+ * Manual. A descriptor that is no string these routines read or write, and
+ * a required argument that is missing, are errors of the PROGRAM: every
+ * routine ends the process with a report for them (vrt$routines.h,
+ * "program errors") - OpenVMS signals them, and with no handler the image
+ * ends. What a routine returns is about the data: SS$_NORMAL, the
+ * alternate successes and warnings of the manual (STR$_TRU,
+ * STR$_ILLSTRPOS, STR$_NOELEM ...), and the errors OpenVMS signals that are
+ * no program error - no memory (STR$_INSVIRMEM), a string that is too long
+ * (STR$_STRTOOLON): VMSRT has no condition handling yet, and returns them.
+ * Test a status by its low bit ($VMS_STATUS_SUCCESS), not by its value.
+ * The README has the list of differences ("STR$").
  *
  * Descriptor width: every routine here takes 32-bit descriptors. The
  * 64-bit (DSC64$) form is read by STR$ANALYZE_SDESC_64 alone, whose
@@ -80,6 +94,8 @@ unsigned int str$pos_extr(struct dsc$descriptor *destination,
 unsigned int str$len_extr(struct dsc$descriptor *destination,
                           const struct dsc$descriptor *source,
                           const int *start_position, const int *longword_length);
+/* The six routines declared int return a value, not a condition value -
+ * which is why no error could be returned by them at all. */
 int          str$position(const struct dsc$descriptor *source,
                           const struct dsc$descriptor *substring,
                           const int *start_position);

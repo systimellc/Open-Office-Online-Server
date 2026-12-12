@@ -43,12 +43,14 @@
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       The control block head first (dsc.h, "control blocks")
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void vsrc_init(vsrc *v)
 {
+    blk_init(&v->blk, vsrc_BID, sizeof *v);
     v->kind = 0;
     dsc_init(&v->server);
     v->server_ip = 0;
@@ -68,18 +70,21 @@ void vsrc_init(vsrc *v)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       v          vsrc *    -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if v is not a
+*               valid vsrc.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void vsrc_free(vsrc *v)
 {
+    BLK_IN(v, vsrc);
     str$free1_dx(&v->server);
     str$free1_dx(&v->filename);
     str$free1_dx(&v->ext);
@@ -457,18 +462,23 @@ static int url_name_ok(const struct dsc$descriptor *name)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if src or why
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config or v is not a valid vsrc.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int url_source(const config *c, const struct dsc$descriptor *src, vsrc *v, struct dsc$descriptor *why)
 {
+    BLK_IN(c, config);
     DSC_IN(src);
+    BLK_IN(v, vsrc);
     DSC_IN(why);
     static const $DESCRIPTOR(r_http, "plain http not allowed");
     static const $DESCRIPTOR(r_name, "the URL does not end in a usable file name");
@@ -595,18 +605,23 @@ unsigned int viewer_normalize(struct dsc$descriptor *out, const struct dsc$descr
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if src or why
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config or v is not a valid vsrc.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int viewer_check(const config *c, const struct dsc$descriptor *src, vsrc *v, struct dsc$descriptor *why)
 {
+    BLK_IN(c, config);
     DSC_IN(src);
+    BLK_IN(v, vsrc);
     DSC_IN(why);
     static const $DESCRIPTOR(r_len, "address empty or too long");
     static const $DESCRIPTOR(k_unc, "\\\\");
@@ -684,11 +699,14 @@ unsigned viewer_reason(int rc)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if out or src
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -697,6 +715,7 @@ unsigned int viewer_link(struct dsc$descriptor *out, const config *c, const stru
                          int embed)
 {
     DSC_IN(out);
+    BLK_IN(c, config);
     DSC_IN(src);
     static const $DESCRIPTOR(k_view, "/op/view.aspx?src=");
     static const $DESCRIPTOR(k_embed, "/op/embed.aspx?src=");
@@ -727,11 +746,14 @@ unsigned int viewer_link(struct dsc$descriptor *out, const config *c, const stru
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if out, src or
 *               title are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -740,6 +762,7 @@ unsigned int viewer_embed_code(struct dsc$descriptor *out, const config *c, int 
                                const struct dsc$descriptor *title)
 {
     DSC_IN(out);
+    BLK_IN(c, config);
     DSC_IN(src);
     DSC_IN(title);
     static const $DESCRIPTOR(k_open, "<iframe src=\"");

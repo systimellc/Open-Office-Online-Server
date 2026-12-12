@@ -260,6 +260,7 @@ static one_register *reg_slot(tbuilder *b)
     {
         one_register *r = &b->regs[b->nreg++];   /* take the slot and count it */
         mem_fill(r, 0, sizeof *r);
+        blk_init(&r->blk, one_register_BID, sizeof *r);
         return r;
     }
 }
@@ -312,7 +313,8 @@ static int have_guid(const tbuilder *b, const uint8_t g[16])
 *       node       one_filenode *  const           IN
 *       user       void *          -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
@@ -320,12 +322,14 @@ static int have_guid(const tbuilder *b, const uint8_t g[16])
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Says whether an entry is a section group
 *   2026-12-06  Bruli       Claude       An entry without a colour has none, not black
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int build_cb(const onestore *s, const one_filenode *node, void *user)
 {
+    BLK_IN(s, onestore);
     tbuilder *b = (tbuilder *) user;
     if (node->id == 0x02D || node->id == 0x02E || node->id == 0x0A4 || node->id == 0x0A5) {
         size_t used = 0;
@@ -336,6 +340,7 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
                 one_register tmp;
                 capctx cx;
                 mem_fill(&tmp, 0, sizeof tmp);
+                blk_init(&tmp.blk, one_register_BID, sizeof tmp);
                 tmp.colour = TOC_NO_COLOUR;      /* until the entry gives one */
                 cx.b = b; cx.r = &tmp;
                 one_propset_parse(s, pset, cap_cb, &cx, (const struct dsc$descriptor **) 0);
@@ -478,18 +483,21 @@ static int pkg_space_cb(void *user, const one_xguid *osid)
 *       user       void *            -               IN/OUT
 *       po         one_pkg_object *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if po is not a
+*               valid one_pkg_object.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (an index as SharePoint keeps it)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int pkg_object_cb(void *user, const one_pkg_object *po)
 {
+    BLK_IN(po, one_pkg_object);
     tbuilder *b = (tbuilder *) user;
     one_register tmp;
     capctx cx;
@@ -498,6 +506,7 @@ static int pkg_object_cb(void *user, const one_pkg_object *po)
      * index 1 in it, as the desktop form's declarations say (build_cb) */
     if ((po->jcid & 0xFFFFu) != JCID_TOC_REGISTER) return 1;
     mem_fill(&tmp, 0, sizeof tmp);
+    blk_init(&tmp.blk, one_register_BID, sizeof tmp);
     tmp.colour = TOC_NO_COLOUR;                  /* until the entry gives one */
     cx.b = b;
     cx.r = &tmp;

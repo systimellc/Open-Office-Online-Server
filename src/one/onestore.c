@@ -173,18 +173,21 @@ static const uint8_t GUID_PACKAGED[16] = {
 *       s          onestore *  const           IN
 *       off        size_t      -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static one_fcr read_fcr64x32(const onestore *s, size_t off)
 {
+    BLK_IN(s, onestore);
     const uint8_t *d = one_bytes(s);
     one_fcr r;
     r.stp = ld_u64(d + off);
@@ -205,18 +208,21 @@ static one_fcr read_fcr64x32(const onestore *s, size_t off)
 *       s          onestore *  const           IN
 *       fcr        one_fcr     -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int one_fcr_is_real(const onestore *s, one_fcr fcr)
 {
+    BLK_IN_OPT(s, onestore);
     /* fcrZero (0/0) and fcrNil (stp all ones) are "nothing"; a real chunk
      * must also lie wholly inside the image */
     if (fcr.stp == 0 && fcr.cb == 0) return 0;
@@ -278,6 +284,7 @@ int onestore_open(onestore *s, const struct dsc64$descriptor *file, const struct
     DSC64_IN_OPT(file);
     const uint8_t *d;
     size_t n;
+    blk_init(&s->blk, onestore_BID, sizeof *s);
     /* the container keeps a view of the caller's image: the same memory,
      * described once more so the caller's descriptor need not outlive the
      * call */
@@ -351,6 +358,7 @@ void onestore_view(onestore *s, const struct dsc64$descriptor *file)
 {
     DSC64_IN_OPT(file);
     mem_fill(s, 0, sizeof *s);
+    blk_init(&s->blk, onestore_BID, sizeof *s);
     dsc64_part(&s->file, file, 0, file->dsc64$q_length);
 }
 
@@ -371,18 +379,21 @@ void onestore_view(onestore *s, const struct dsc64$descriptor *file)
 *       area_end   size_t          -               IN
 *       node       one_filenode *  -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int decode_node(const onestore *s, size_t off, size_t area_end, one_filenode *node)
 {
+    BLK_IN_OPT(s, onestore);
     const uint8_t *d = one_bytes(s);
     uint32_t h;
     if (off + 4 > area_end) return 0;
@@ -421,18 +432,21 @@ static int decode_node(const onestore *s, size_t off, size_t area_end, one_filen
 *       area_end   size_t          -               IN
 *       node       one_filenode *  -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int one_node_decode(const onestore *s, size_t off, size_t area_end, one_filenode *node)
 {
+    BLK_IN_OPT(s, onestore);
     /* the area itself must lie in the image: decode_node trusts area_end, and
      * this entry point is called with offsets the writer computed */
     if (area_end > one_len(s) || off > area_end) return 0;
@@ -462,13 +476,16 @@ int one_node_decode(const onestore *s, size_t off, size_t area_end, one_filenode
 *       user       void *             -               IN/OUT
 *       why        dsc$descriptor **  const           OUT
 *
-* Side effects: Calls cb, which the caller passed: what that does is the
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
+*               Calls cb, which the caller passed: what that does is the
 *               caller's.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -476,6 +493,7 @@ int one_node_decode(const onestore *s, size_t off, size_t area_end, one_filenode
 int onestore_walk(const onestore *s, one_fcr first, one_node_cb cb, void *user,
                   const struct dsc$descriptor **why)
 {
+    BLK_IN(s, onestore);
     one_fcr frag = first;
     uint32_t guard = 0;
 
@@ -517,7 +535,7 @@ int onestore_walk(const onestore *s, one_fcr first, one_node_cb cb, void *user,
         }
 
         next = read_fcr64x32(s, start + total - FRAG_NEXT - FRAG_FOOT);
-        frag = next;   /* is_real() on the next loop stops the walk at fcrNil */
+        frag = next;   /* one_fcr_is_real() on the next loop stops the walk at fcrNil */
     }
     return 1;
 }
@@ -529,7 +547,7 @@ int onestore_walk(const onestore *s, one_fcr first, one_node_cb cb, void *user,
 *              to be multiplied by 8 ("compressed") are encoded by the 2-bit
 *              StpFormat/CbFormat fields ([MS-ONESTORE] 2.4.3). A stp whose
 *              stored value is all-ones in its width is fcrNil, so it is mapped
-*              to UINT64_MAX and rejected by is_real.
+*              to UINT64_MAX and rejected by one_fcr_is_real.
 *
 * Parameters:
 *
@@ -541,18 +559,21 @@ int onestore_walk(const onestore *s, one_fcr first, one_node_cb cb, void *user,
 *       out        uint64_t *  -               OUT
 *       used       size_t *    -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int rd_stp(const onestore *s, size_t off, size_t avail, int fmt, uint64_t *out, size_t *used)
 {
+    BLK_IN(s, onestore);
     const uint8_t *d = one_bytes(s);
     switch (fmt) {
     case 0: if (avail < 8) return 0; *out = ld_u64(d + off);              *used = 8; break;
@@ -582,18 +603,21 @@ static int rd_stp(const onestore *s, size_t off, size_t avail, int fmt, uint64_t
 *       out        uint64_t *  -               OUT
 *       used       size_t *    -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int rd_cb(const onestore *s, size_t off, size_t avail, int fmt, uint64_t *out, size_t *used)
 {
+    BLK_IN(s, onestore);
     const uint8_t *d = one_bytes(s);
     switch (fmt) {
     case 0: if (avail < 4) return 0; *out = ld_u32(d + off);     *used = 4; break;
@@ -629,18 +653,21 @@ static int rd_cb(const onestore *s, size_t off, size_t avail, int fmt, uint64_t 
 *       node       one_filenode *  const           IN
 *       consumed   size_t *        -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 one_fcr one_fnd_ref(const onestore *s, const one_filenode *node, size_t *consumed)
 {
+    BLK_IN(s, onestore);
     /* Set the fields, don't aggregate-initialise: "one_fcr r = {0,0}" is
      * lowered by clang at -O0 to a memset() call - a C library memory
      * function the product must not use (dsc.h "Memory"). Two stores of a
@@ -688,13 +715,16 @@ one_fcr one_fnd_ref(const onestore *s, const one_filenode *node, size_t *consume
 *       consumed   size_t *           -               OUT
 *       why        dsc$descriptor **  const           IN/OUT
 *
-* Side effects: Calls cb, which the caller passed: what that does is the
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
+*               Calls cb, which the caller passed: what that does is the
 *               caller's.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -702,6 +732,7 @@ one_fcr one_fnd_ref(const onestore *s, const one_filenode *node, size_t *consume
 static int parse_props(const onestore *s, size_t off, size_t end, one_prop_cb cb, void *user,
                        int depth, size_t *consumed, const struct dsc$descriptor **why)
 {
+    BLK_IN(s, onestore);
     const uint8_t *d = one_bytes(s);
     size_t start = off, prids_off;
     uint32_t i, cprops;
@@ -799,18 +830,21 @@ oob:
 *       ext           int *       -               OUT
 *       osids_absent  int *       -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int skip_ref_stream(const onestore *s, size_t *off, size_t end, int *ext, int *osids_absent)
 {
+    BLK_IN_OPT(s, onestore);
     uint32_t h, count;
     if (*off + 4 > end) return 0;
     h = ld_u32(one_bytes(s) + *off);
@@ -841,12 +875,14 @@ static int skip_ref_stream(const onestore *s, size_t *off, size_t end, int *ext,
 *       content_end  size_t *           -               OUT
 *       why          dsc$descriptor **  const           IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -854,6 +890,7 @@ static int skip_ref_stream(const onestore *s, size_t *off, size_t end, int *ext,
 static int sweep_propset(const onestore *s, one_fcr pset, one_prop_cb cb, void *user,
                          size_t *content_end, const struct dsc$descriptor **why)
 {
+    BLK_IN(s, onestore);
     size_t off, end, used = 0;
     int ext = 0, osids_absent = 1, ext2 = 0;
 
@@ -894,12 +931,14 @@ static int sweep_propset(const onestore *s, one_fcr pset, one_prop_cb cb, void *
 *       user       void *             -               IN/OUT
 *       why        dsc$descriptor **  const           IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -907,6 +946,7 @@ static int sweep_propset(const onestore *s, one_fcr pset, one_prop_cb cb, void *
 int one_propset_parse(const onestore *s, one_fcr pset, one_prop_cb cb, void *user,
                       const struct dsc$descriptor **why)
 {
+    BLK_IN(s, onestore);
     return sweep_propset(s, pset, cb, user, (size_t *) 0, why);
 }
 
@@ -938,12 +978,14 @@ int one_propset_parse(const onestore *s, one_fcr pset, one_prop_cb cb, void *use
 *       content    size_t *           -               OUT
 *       why        dsc$descriptor **  const           IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -951,6 +993,7 @@ int one_propset_parse(const onestore *s, one_fcr pset, one_prop_cb cb, void *use
 int one_propset_extent(const onestore *s, one_fcr pset, size_t *content,
                        const struct dsc$descriptor **why)
 {
+    BLK_IN(s, onestore);
     size_t content_end = 0, end, i;
     /* no callback: every value is sized, none is looked at. A callback that
      * returns 0 would stop the sweep early and leave the extent short, which
@@ -990,12 +1033,14 @@ int one_propset_extent(const onestore *s, one_fcr pset, size_t *content,
 *       count      size_t *           -               OUT
 *       why        dsc$descriptor **  const           OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1003,6 +1048,7 @@ int one_propset_extent(const onestore *s, one_fcr pset, size_t *content,
 int one_propset_oids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
                      size_t *count, const struct dsc$descriptor **why)
 {
+    BLK_IN_OPT(s, onestore);
     size_t off, end, i;
     uint32_t h, cnt;
     *count = 0;
@@ -1044,12 +1090,14 @@ int one_propset_oids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
 *       count      size_t *           -               OUT
 *       why        dsc$descriptor **  const           OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the pages a page series names)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1057,6 +1105,7 @@ int one_propset_oids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
 int one_propset_osids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
                       size_t *count, const struct dsc$descriptor **why)
 {
+    BLK_IN_OPT(s, onestore);
     size_t off, end, i;
     uint32_t h, cnt;
     int osids_absent = 1;

@@ -233,7 +233,9 @@ int dsc_to_u64(const struct dsc$descriptor *s, uint64_t *v);
  *     pointer; where it wants a C string, the pointer is that of a string
  *     known to end in a NUL: a $DESCRIPTOR constant (a C literal ends in
  *     one, outside the counted length), or a copy made with dsc_nul
- *     (STR$CONCAT(&z, s, &dsc_nul, DSC_END)) or to_utf16 / win_wide. */
+ *     (STR$CONCAT(&z, s, &dsc_nul, DSC_END)), or the UTF-16 copy that
+ *     to_utf16 (lokworker.c) and dsc_to_w (winplat.c) make, which ends in
+ *     a 16-bit NUL. */
 
 /* Overwrite the bytes of s with zeros - for a secret (an access token, a
  * URL that carries one) before its memory goes back to STR$, which does not
@@ -531,5 +533,125 @@ void dsc_fault_init(void);
 #define DSC_IN_OPT(d)    do { if ((d) && !dsc_ok(d)) DSC__FAIL(d, 32); } while (0)
 #define DSC64_IN(d)      do { if (!dsc64_ok(d)) DSC__FAIL(d, 64); } while (0)
 #define DSC64_IN_OPT(d)  do { if ((d) && !dsc64_ok(d)) DSC__FAIL(d, 64); } while (0)
+
+/* ---- control blocks ------------------------------------------------------
+ *
+ * A descriptor is valid from the line that declares it: $DESCRIPTOR_D
+ * makes an empty class D string there. A structure that holds descriptors
+ * is not - C gives a local variable no value until somebody assigns one -
+ * and until its _init routine has run, its descriptors are whatever the
+ * stack held. A routine that frees or fills such a structure before that
+ * hands STR$ garbage (test/twrite.c did: STR$FREE1_DX of a url_t nobody
+ * had initialised, found by the STR$ checks only because the garbage
+ * happened not to be a class D descriptor).
+ *
+ * OpenVMS has the answer in RMS: the FAB, the RAB, the NAM are control
+ * blocks that begin with their block id (FAB$B_BID) and their block length
+ * (FAB$B_BLN), set by the FAB's initialiser (cc$rms_fab, $FAB), and every
+ * RMS service looks at both before it touches the block - a block that is
+ * not what it claims is refused (RMS$_FAB, RMS$_BLN) before anything is
+ * read through it. Here a structure that holds descriptors or other
+ * control blocks is a control block in the same way:
+ *
+ *   - its first member is a blk_head: the block id (one of BLK$K_... below,
+ *     the same for every block of that type) and the block length (sizeof
+ *     the structure);
+ *   - its _init routine sets the head first (blk_init), before the
+ *     descriptors it holds are made empty;
+ *   - every routine it is passed to checks the head before anything else
+ *     (BLK_IN, BLK_IN_OPT - written at the head of each function by
+ *     tools/fnheader.py, as DSC_IN is; an _init routine, which makes the
+ *     block, is the one that does not check, and an array of blocks is
+ *     checked element by element where an element is used);
+ *   - a local variable of such a type goes through its _init routine
+ *     before any other statement uses it (test/check_dsc.py);
+ *   - a block that is given back has its head zeroed first (free_session),
+ *     so that a pointer to it that somebody kept fails the next check.
+ *
+ * A head that is wrong is a program error, as an illegal descriptor class
+ * is (README, coding standard 15): the block was never initialised, has
+ * been overwritten, or is a block of another type, and nothing the routine
+ * could do with it would be right. blk_fatal writes "%DSC-F-BADBLK" with
+ * what the head holds and what it should hold, and the call stack, and
+ * stops the process (dsc_fatal says how). OpenVMS returns RMS$_FAB to a
+ * program that can still decide; here there is no such program - the
+ * caller is this one, and the error is in its code.
+ *
+ * Why the length too: an id alone is two bytes that stack garbage matches
+ * once in 65536; with the "must be zero" half and the length, which only
+ * a block of exactly that type has, eight bytes have to agree - and the
+ * test builds' pattern for uninitialised memory (0xFE...) never makes the
+ * zero half. */
+typedef struct blk_head {
+    uint16_t bid;            /* block id, BLK$K_<type>                 */
+    uint16_t mbz;            /* must be zero                           */
+    uint32_t bln;            /* block length: sizeof the structure     */
+} blk_head;
+
+/* The block ids, one for each type of control block. In one list so that
+ * no two types share one; each type's header names its own as <type>_BID,
+ * which the macros below find by the type's name. Never 0: a head of
+ * zeros - a static block nobody initialised - is no block. */
+enum {
+    BLK$K_URL = 1,       /* url_t        url.h        */
+    BLK$K_CONFIG,        /* config       config.h     */
+    BLK$K_EXT_ENTRY,     /* ext_entry    config.h     */
+    BLK$K_HTTP_GET,      /* http_get     plat.h       */
+    BLK$K_CFI,           /* cfi          wopi.h       */
+    BLK$K_WOPI_TRACE,    /* wopi_trace   wopi.h       */
+    BLK$K_CHILD_ACC,     /* child_acc    wopi.c       */
+    BLK$K_JSON_VAL,      /* json_val     json.h       */
+    BLK$K_SESSION,       /* session      session.h    */
+    BLK$K_VSRC,          /* vsrc         viewer.h     */
+    BLK$K_EDITDOC,       /* editdoc      app.c        */
+    BLK$K_DOC_RES,       /* doc_res      app.c        */
+    BLK$K_WARM_ONE,      /* warm_one     app.c        */
+    BLK$K_FONTLISTS,     /* fontlists    app.c        */
+    BLK$K_NB_NODE,       /* nb_node      app.c        */
+    BLK$K_NB_LIST,       /* nb_list      app.c        */
+    BLK$K_NB_IX,         /* nb_ix        app.c        */
+    BLK$K_BSHOW,         /* bshow        app.c        */
+    BLK$K_ONE_REGISTER,  /* one_register onetoc.h     */
+    BLK$K_GDI_LIST,      /* gdi_list     lokworker.c  */
+    BLK$K_OPTS,          /* opts         setup.c      */
+    BLK$K_BUF,           /* buf          buf.h        */
+    BLK$K_WFRD,          /* wfrd         wframe.h     */
+    BLK$K_RQ,            /* rq           app.h        */
+    BLK$K_NOTEBOOK,      /* notebook     app.c        */
+    BLK$K_ONESTORE,      /* onestore     onestore.h   */
+    BLK$K_ONE_PKG_EDIT,  /* one_pkg_edit onepkg.h     */
+    BLK$K_ONE_PKG_OBJ,   /* one_pkg_object onepkg.h   */
+    BLK$K_ONE_REV_OBJ,   /* one_rev_obj  onerev.h     */
+    BLK$K_ONE_NODE,      /* one_node     onemodel.h   */
+    BLK$K_ONE_DOC,       /* one_doc      onemodel.c   */
+    BLK$K_BOBJ,          /* bobj         onemodel.c   */
+    BLK$K_FILEDATA,      /* filedata     onemodel.c   */
+    BLK$K_PEND,          /* pend         onemodel.c   */
+    BLK$K_IMG,           /* img          onerev.c     */
+    BLK$K_PK,            /* pk           onepkg.c     */
+    BLK$K_PKW            /* pkw          onepkg.c     */
+};
+
+/* the head of a new block: what it is and how long; mbz zero */
+void blk_init(blk_head *h, unsigned int bid, size_t bln);
+/* 1 if h is the head of a block of id bid and length bln */
+int blk_ok(const blk_head *h, unsigned int bid, size_t bln);
+/* The report and the end of the process (see above). where: "file:line:
+ * parameter", a constant the macros make; h: the head as it was passed;
+ * bid, bln: what it should have held. Does not return. */
+DSC_NORETURN void blk_fatal(const struct dsc$descriptor *where, const blk_head *h, unsigned int bid, size_t bln);
+
+#define BLK__FAIL(b, type)                                                                \
+    do {                                                                                  \
+        static const $DESCRIPTOR(blk__where, __FILE__ ":" DSC__LINE(__LINE__) ": " #b);   \
+        blk_fatal(&blk__where, (b) ? &(b)->blk : (const blk_head *) 0, type##_BID,       \
+                  sizeof(type));                                                          \
+    } while (0)
+
+/* b: a pointer to a block of the named type - BLK_IN(u, url_t) */
+#define BLK_IN(b, type)      do { if (!(b) || !blk_ok(&(b)->blk, type##_BID, sizeof(type))) BLK__FAIL(b, type); } \
+                             while (0)
+#define BLK_IN_OPT(b, type)  do { if ((b) && !blk_ok(&(b)->blk, type##_BID, sizeof(type))) BLK__FAIL(b, type); } \
+                             while (0)
 
 #endif
