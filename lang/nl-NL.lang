@@ -118,6 +118,7 @@ doc.fetch.failed = Het document kan niet worden geladen van zijn adres.
 one.prepare = Het notitieblok kan niet worden voorbereid.
 one.list = De documentbibliotheek kon de secties van het notitieblok niet weergeven.
 one.none = Dit notitieblok heeft geen secties die kunnen worden weergegeven.
+one.empty_edit = Dit notitieblok heeft nog geen secties. Voeg de eerste toe met + Sectie boven de lijst.
 one.section_bad = Deze sectie kan niet worden weergegeven.
 one.sections_more = Niet weergegeven secties: {1} (een notitieblok toont er maximaal {2}).
 one.untitled = Pagina zonder titel
@@ -208,6 +209,14 @@ js.one.refused = Niet opgeslagen: deze alinea kan deze wijziging nog niet aannem
 js.one.locked = Niet opgeslagen: iemand anders heeft de sectie vergrendeld.
 js.one.denied = Niet opgeslagen: u mag deze sectie niet wijzigen.
 js.one.failed = Niet opgeslagen: de server kon de wijziging niet opslaan.
+js.one.newsection = Nieuwe sectie
+js.one.creating = De sectie wordt gemaakt…
+js.one.created = Sectie gemaakt. Open het notitieblok opnieuw om haar te zien.
+js.one.newname = De naam van een sectie mag geen " * : < > ? / \ | # % bevatten en mag niet beginnen of eindigen met een spatie of een punt.
+js.one.newexists = Niet gemaakt: het notitieblok heeft al een sectie met die naam.
+js.one.newdenied = Niet gemaakt: u mag geen secties aan dit notitieblok toevoegen.
+js.one.newunsupported = Niet gemaakt: deze documentbibliotheek kan via deze server geen secties toevoegen.
+js.one.newfailed = Niet gemaakt: de server kon de sectie niet maken.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Opdrachten

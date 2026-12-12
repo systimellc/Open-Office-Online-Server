@@ -153,7 +153,7 @@ static int peek(DWORD64 at, void *to, size_t n)
          * everything behind the module happens to be readable */
         size_t off = at - g_base < g_size ? (size_t) (at - g_base) : g_size;
         size_t have = g_size - off < n ? g_size - off : n;
-        memset(to, 0, n);
+        mem_fill(to, 0, n);
         memcpy(to, g_img + off, have);
         return 1;
     }
@@ -197,12 +197,12 @@ static void read_exports(const char *path)
     export cur;
     int open = 0;
     if (!f) die("cannot open the list of exports");
-    memset(&cur, 0, sizeof cur);
+    mem_fill(&cur, 0, sizeof cur);
     while (fgets(line, sizeof line, f)) {
         char *p = line + strspn(line, " \t");
         p[strcspn(p, "\r\n")] = 0;
         if (!strncmp(p, "Export {", 8)) {
-            memset(&cur, 0, sizeof cur);
+            mem_fill(&cur, 0, sizeof cur);
             open = 1;
         } else if (open && !strncmp(p, "Name:", 5)) {
             p += 5;
@@ -501,12 +501,12 @@ static void d_self(IMAGE_EXPORT_DIRECTORY *ed, DWORD dir_rva)
 static void d_zero(IMAGE_EXPORT_DIRECTORY *ed, DWORD dir_rva)
 {
     (void) dir_rva;
-    memset(ed, 0, sizeof *ed);
+    mem_fill(ed, 0, sizeof *ed);
 }
 static void d_ones(IMAGE_EXPORT_DIRECTORY *ed, DWORD dir_rva)
 {
     (void) dir_rva;
-    memset(ed, 0xFF, sizeof *ed);
+    mem_fill(ed, 0xFF, sizeof *ed);
 }
 
 static void damaged(const uint8_t *good)

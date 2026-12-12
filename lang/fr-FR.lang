@@ -118,6 +118,7 @@ doc.fetch.failed = Le document n’a pas pu être chargé depuis son adresse.
 one.prepare = Le bloc-notes n’a pas pu être préparé.
 one.list = La bibliothèque de documents n’a pas pu lister les sections du bloc-notes.
 one.none = Ce bloc-notes n’a aucune section qui puisse être affichée.
+one.empty_edit = Ce bloc-notes n’a encore aucune section. Ajoutez la première avec + Section au-dessus de la liste.
 one.section_bad = Cette section n’a pas pu être affichée.
 one.sections_more = Sections non affichées : {1} (un bloc-notes en affiche au plus {2}).
 one.untitled = Page sans titre
@@ -208,6 +209,14 @@ js.one.refused = Non enregistré : ce paragraphe ne peut pas encore accepter ce
 js.one.locked = Non enregistré : quelqu’un d’autre a verrouillé la section.
 js.one.denied = Non enregistré : vous n’êtes pas autorisé à modifier cette section.
 js.one.failed = Non enregistré : le serveur n’a pas pu enregistrer la modification.
+js.one.newsection = Nouvelle section
+js.one.creating = Création de la section…
+js.one.created = Section créée. Rouvrez le bloc-notes pour la voir.
+js.one.newname = Le nom d’une section ne peut pas contenir " * : < > ? / \ | # % ni commencer ou se terminer par une espace ou un point.
+js.one.newexists = Non créé : le bloc-notes a déjà une section de ce nom.
+js.one.newdenied = Non créé : vous n’êtes pas autorisé à ajouter des sections à ce bloc-notes.
+js.one.newunsupported = Non créé : cette bibliothèque de documents ne peut pas ajouter de sections par ce serveur.
+js.one.newfailed = Non créé : le serveur n’a pas pu créer la section.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Commandes

@@ -118,6 +118,7 @@ doc.fetch.failed = No s'ha pogut carregar el document des de la seva adreça.
 one.prepare = No s'ha pogut preparar el bloc de notes.
 one.list = La biblioteca de documents no ha pogut enumerar les seccions del bloc de notes.
 one.none = Aquest bloc de notes no té seccions que es puguin mostrar.
+one.empty_edit = Aquest bloc de notes encara no té seccions. Afegiu-ne la primera amb + Secció a sobre de la llista.
 one.section_bad = No s'ha pogut mostrar aquesta secció.
 one.sections_more = Seccions no mostrades: {1} (un bloc de notes en mostra com a màxim {2}).
 one.untitled = Pàgina sense títol
@@ -208,6 +209,14 @@ js.one.refused = No desat: aquest paràgraf encara no admet aquest canvi.
 js.one.locked = No desat: una altra persona ha bloquejat la secció.
 js.one.denied = No desat: no teniu permís per canviar aquesta secció.
 js.one.failed = No desat: el servidor no ha pogut desar el canvi.
+js.one.newsection = Secció nova
+js.one.creating = S'està creant la secció…
+js.one.created = S'ha creat la secció. Torneu a obrir el bloc de notes per veure-la.
+js.one.newname = El nom d'una secció no pot contenir " * : < > ? / \ | # % ni començar o acabar amb un espai o un punt.
+js.one.newexists = No creat: el bloc de notes ja té una secció amb aquest nom.
+js.one.newdenied = No creat: no teniu permís per afegir seccions a aquest bloc de notes.
+js.one.newunsupported = No creat: aquesta biblioteca de documents no pot afegir seccions mitjançant aquest servidor.
+js.one.newfailed = No creat: el servidor no ha pogut crear la secció.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Ordres

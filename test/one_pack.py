@@ -490,6 +490,389 @@ class Packer:
         out += end(0x7A)
         return out
 
+# ---- the same section through cobalt (MS-FSSHTTP) ------------------------------
+
+# the signature of an answer ([MS-FSSHTTPB] 2.2.3), as its bytes are stored
+RESPONSE_SIG = bytes.fromhex("9dcf29f33994069b")
+# Error Type GUIDs of a Response Error (2.2.3.2) and the stream object type
+# of each kind's code
+COBALT_ERRORS = {
+    "cell": (uuid.UUID("5A66A756-87CE-4290-A38B-C61C5BA05A67").bytes_le, 0x066),
+    "protocol": (uuid.UUID("7AFEAEBF-033D-4828-9C31-3977AFE58249").bytes_le, 0x04B),
+    "win32": (uuid.UUID("32C39011-6E39-46C4-AB78-DB41929D679E").bytes_le, 0x049),
+    "hresult": (uuid.UUID("8454C8F2-E401-405A-A198-A10B6991B56E").bytes_le, 0x052),
+}
+
+def cobalt_error(kind_code):
+    """a Response Error ([MS-FSSHTTPB] 2.2.3.2): its kind (of COBALT_ERRORS)
+    and its code"""
+    guid, typ = COBALT_ERRORS[kind_code[0]]
+    return (start(0x4D, guid, compound=True, wide=True) + start(typ, struct.pack("<I", kind_code[1]), wide=True) +
+            end(0x4D, wide=True))
+
+def cobalt_answer(pkg, partial=False, error=None, sub_error=None, request=(1, 2), package=True):
+    """What a host answers to the cobalt Query Changes the server sends for a
+    whole section ([MS-FSSHTTPB] 2.2.3), made from the same section in the
+    packaging: its storage index's Extended GUID (Packaging Start's) in the
+    Query Changes answer, and its data element package as it is. error or
+    sub_error (a kind of COBALT_ERRORS and a code) make the whole answer or
+    the sub-response report an error instead; partial sets Partial; request
+    is the Request ID and Type the sub-response answers; package=False
+    leaves the data elements out."""
+    hdr = struct.unpack_from("<I", pkg, 68)[0]
+    assert hdr & 3 == 2 and (hdr >> 3) & 0x3FFF == 0x7A, "not a packaging made here"
+    n = hdr >> 17
+    own = pkg[72:72 + n]
+    # the data element package: its start, its elements and its end - found
+    # by walking it, for a file from SharePoint has bytes after the
+    # packaging's end (zeros, up to a size of its own)
+    kind, typ, m, comp, j = _hdr(pkg, 72 + n)
+    assert (kind, typ, comp) == ("start", 0x15, 1), "no data element package"
+    _, stop = _objects(pkg, j + m)
+    stop += len(end(0x15))
+    sid, elements = own[:-16], pkg[72 + n:stop]
+    err = cobalt_error
+    out = struct.pack("<HH", 12, 11) + RESPONSE_SIG
+    if error:
+        return out + start(0x62, b"\x01", compound=True, wide=True) + err(error) + end(0x62, wide=True)
+    out += start(0x62, b"\x00", compound=True, wide=True)
+    if package:
+        out += elements
+    out += start(0x41, cu64(request[0]) + cu64(request[1]) + (b"\x01" if sub_error else b"\x00"), compound=True,
+                 wide=True)
+    if sub_error:
+        out += err(sub_error)
+    else:
+        out += start(0x5F, sid + bytes([1 if partial else 0]), wide=True)
+        out += start(0x10, b"", compound=True) + end(0x10)
+    return out + end(0x41, wide=True) + end(0x62, wide=True)
+
+# ---- what a cobalt host does with a Put Changes ------------------------------
+#
+# The test host keeps a section in the packaging and applies a Put Changes to
+# it as [MS-FSSHTTPB] 2.2.2.1.4 and its example (4.3) describe it: the
+# expected storage index must be in the request's package (else Cell Error
+# 16) and must be the host's current one (else Cell Error 12, coherency
+# failure - here compared whole: the identity and every byte); then the new
+# data elements are added and the request's storage index - which holds only
+# the mappings that change - is merged into the current one, mapping by
+# mapping (a cell's by its Cell ID, a revision's by its identity), and the
+# result is the section's storage index from then on. What the server reads
+# back after its save is that section.
+
+def _cu64(b, i):
+    """a compact unsigned 64-bit integer at i (2.2.1.1): (value, next)"""
+    x = b[i]
+    if x == 0:
+        return 0, i + 1
+    n = 1
+    while n < 8 and not (x >> (n - 1)) & 1:
+        n += 1
+    if n == 8:
+        return int.from_bytes(b[i + 1:i + 9], "little"), i + 9
+    return int.from_bytes(b[i:i + n], "little") >> n, i + n
+
+def _xguid(b, i):
+    """an Extended GUID at i (2.2.1.7): (its bytes, next)"""
+    x = b[i]
+    if x == 0:
+        n = 1
+    elif x & 7 == 4:
+        n = 17
+    elif x & 0x3F == 0x20:
+        n = 18
+    elif x & 0x7F == 0x40:
+        n = 19
+    elif x == 0x80:
+        n = 21
+    else:
+        raise ValueError("not an Extended GUID at %d" % i)
+    return bytes(b[i:i + n]), i + n
+
+def _hdr(b, i):
+    """a stream object header at i (2.2.1.5): (kind, type, length, compound,
+    next) - kind "start" or "end"; a start's next is its own data"""
+    x = b[i]
+    if x & 3 == 0:
+        v = int.from_bytes(b[i:i + 2], "little")
+        return "start", (v >> 3) & 0x3F, v >> 9, (v >> 2) & 1, i + 2
+    if x & 3 == 2:
+        v = int.from_bytes(b[i:i + 4], "little")
+        n, j = v >> 17, i + 4
+        if n == 32767:
+            n, j = _cu64(b, j)
+        return "start", (v >> 3) & 0x3FFF, n, (v >> 2) & 1, j
+    if x & 3 == 1:
+        return "end", x >> 2, 0, 0, i + 1
+    v = int.from_bytes(b[i:i + 2], "little")
+    return "end", v >> 2, 0, 0, i + 2
+
+def _skip(b, i):
+    """where the stream object at i ends - a compound one with all it holds"""
+    kind, typ, n, comp, j = _hdr(b, i)
+    if kind != "start":
+        raise ValueError("an end where a start was expected at %d" % i)
+    if not comp:
+        return j + n
+    j += n
+    while True:
+        k2, t2, _, _, j2 = _hdr(b, j)
+        if k2 == "end":
+            if t2 != typ:
+                raise ValueError("end of 0x%x closes 0x%x at %d" % (t2, typ, j))
+            return j2
+        j = _skip(b, j)
+
+def _objects(b, j):
+    """the stream objects from j to the end header that closes them: (their
+    bytes, where that end header is)"""
+    out = []
+    while True:
+        if _hdr(b, j)[0] == "end":
+            return out, j
+        e = _skip(b, j)
+        out.append(bytes(b[j:e]))
+        j = e
+
+def _elem(raw):
+    """a data element's own fields (2.2.1.12.1): (identity, type, where its
+    body begins)"""
+    _, _, n, _, j = _hdr(raw, 0)
+    gid, k = _xguid(raw, j)
+    k += 25 if raw[k] == 0x80 else 1
+    t, k = _cu64(raw, k)
+    return gid, t, j + n
+
+def _packaging(pkg):
+    """a packaging made here: (its storage index's Extended GUID, its cell
+    schema, its data elements)"""
+    hdr = struct.unpack_from("<I", pkg, 68)[0]
+    assert hdr & 3 == 2 and (hdr >> 3) & 0x3FFF == 0x7A, "not a packaging made here"
+    n = hdr >> 17
+    own = pkg[72:72 + n]
+    _, typ, ln, _, j = _hdr(pkg, 72 + n)
+    assert typ == 0x15
+    elems, _ = _objects(pkg, j + ln)
+    return own[:-16], own[-16:], elems
+
+def _mappings(raw):
+    """a storage index's mappings (2.2.1.12.2), in order: (key, its bytes) -
+    a cell mapping keyed by its Cell ID, a revision mapping by its revision"""
+    _, _, j = _elem(raw)
+    out = []
+    for m in _objects(raw, j)[0]:
+        _, typ, n, _, k = _hdr(m, 0)
+        if typ == 0x0E:
+            _, p = _xguid(m, k)
+            _, p = _xguid(m, p)
+            key = ("cell", m[k:p])
+        elif typ == 0x0D:
+            _, p = _xguid(m, k)
+            key = ("revision", m[k:p])
+        elif typ == 0x11:
+            key = ("manifest",)
+        else:
+            key = ("other", m)
+        out.append((key, m))
+    return out
+
+def _put_request(request):
+    """A Put Changes request (after the 50 bytes of versions, signature,
+    Request Start and User Agent, which the caller checks), taken apart:
+    (the storage index it names, the expected one - b"\\x00" for none -,
+    its flags, the data elements of its package), or None for a request
+    this host cannot read"""
+    try:
+        kind, typ, n, comp, j = _hdr(request, 50)
+        rid, p = _cu64(request, j)
+        rtype, p = _cu64(request, p)
+        if (kind, typ, comp, rid, rtype) != ("start", 0x42, 1, 1, 5):
+            return None
+        kind, typ, n, comp, j = _hdr(request, j + n)
+        if (kind, typ) != ("start", 0x5A):
+            return None
+        new_si, p = _xguid(request, j)
+        exp_si, p = _xguid(request, p)
+        if p + 1 != j + n:
+            return None
+        flags = request[p]
+        kind, typ, _, _, i = _hdr(request, j + n)
+        if (kind, typ) != ("end", 0x42):
+            return None
+        kind, typ, n, comp, j = _hdr(request, i)
+        if (kind, typ, comp) != ("start", 0x15, 1):
+            return None
+        sent, at = _objects(request, j + n)
+        if _hdr(request, at)[:2] != ("end", 0x15) or request[at + 1:] != end(0x40):
+            return None
+    except (ValueError, IndexError):
+        return None
+    return new_si, exp_si, flags, sent
+
+def cobalt_apply(pkg, request):
+    """A Put Changes request applied as a host applies it ([MS-FSSHTTPB]
+    2.2.2.1.4) to the section pkg - None where the file does not exist yet:
+    ("applied", the section the host then has), or ("coherency" |
+    "expected" | "bad", pkg) - Cell Error 12, Cell Error 16, or a request
+    this host cannot read. With an expected storage index, its mappings must
+    be the host's current ones; with none and flag A (Imply Null Expected if
+    No Mapping), no key may have a mapping yet - so a file that exists is a
+    coherency failure, and one that does not is made of what the package
+    holds (a new section, onepkg.c, one_pkg_new_section)."""
+    parsed = _put_request(request)
+    if parsed is None:
+        return "bad", pkg
+    new_si, exp_si, flags, sent = parsed
+    delta = [e for e in sent if _elem(e)[:2] == (new_si, 1)]
+    if len(delta) != 1:
+        return "bad", pkg
+    if exp_si == b"\x00":
+        if not flags & 1:
+            return "bad", pkg      # a change without any check: not made here
+        if pkg is not None:
+            return "coherency", pkg
+        if not [e for e in sent if _elem(e)[1] == 2]:
+            return "bad", pkg      # no storage manifest: not a file
+        guid = hashlib.md5(b"created " + new_si).digest()
+        out = GUID_ONE + guid + ZERO + PKG_FORMAT + bytes(4)
+        out += start(0x7A, new_si + SCHEMA_ONE, compound=True, wide=True)
+        out += start(0x15, b"\x00", compound=True) + b"".join(sent) + end(0x15)
+        return "applied", out + end(0x7A)
+    if pkg is None:
+        return "expected", pkg
+    sid, schema, elems = _packaging(pkg)
+    current = [e for e in elems if _elem(e)[:2] == (sid, 1)]
+    expected = [e for e in sent if _elem(e)[:2] == (exp_si, 1)]
+    if not expected:
+        return "expected", pkg
+    if exp_si != sid or expected[0] != current[0]:
+        return "coherency", pkg
+    if new_si == sid:
+        return "bad", pkg
+    merged = _mappings(current[0])
+    for key, m in _mappings(delta[0]):
+        at = [k for k, (k2, _) in enumerate(merged) if k2 == key]
+        if at:
+            merged[at[0]] = (key, m)
+        else:
+            merged.append((key, m))
+    index = delta[0][:_elem(delta[0])[2]] + b"".join(m for _, m in merged) + end(0x01)
+    have = set(_elem(e)[0] for e in elems)
+    added = [e for e in sent if e is not expected[0] and e is not delta[0] and _elem(e)[0] not in have]
+    kept = [e for e in elems if e is not current[0]]
+    out = pkg[:68] + start(0x7A, new_si + schema, compound=True, wide=True)
+    out += start(0x15, b"\x00", compound=True) + b"".join(kept + added + [index]) + end(0x15)
+    return "applied", out + end(0x7A)
+
+def cobalt_put_answer(sub_error=None):
+    """What a host answers to a Put Changes (2.2.3.1.3): its Put Changes
+    Response and an empty knowledge, or sub_error (a kind of COBALT_ERRORS
+    and a code) in the sub-response"""
+    out = struct.pack("<HH", 12, 11) + RESPONSE_SIG + start(0x62, b"\x00", compound=True, wide=True)
+    out += start(0x41, cu64(1) + cu64(5) + (b"\x01" if sub_error else b"\x00"), compound=True, wide=True)
+    if sub_error:
+        out += cobalt_error(sub_error)
+    else:
+        out += start(0x87, b"", wide=True) + start(0x10, b"", compound=True) + end(0x10)
+    return out + end(0x41, wide=True) + end(0x62, wide=True)
+
+# ---- the XML of MS-FSSHTTP around it --------------------------------------------
+#
+# MS-WOPI: the body of a cobalt request is "content that conforms to the Body
+# element specified in [MS-FSSHTTP] section 2.2.2.1", and the answer's the
+# Body element of 2.2.2.2. The binary above travels inside: base64 text in
+# SubRequestData and SubResponseData (as the examples of [MS-FSSHTTP] 4 carry
+# it), or, in an answer, a MIME part that an xop:Include names. The server
+# writes the request (wopi.c, wopi_cobalt_body) and reads the answer in any
+# of three forms (src/one/fsshttp.c); the mock host reads the one and writes
+# the others with these.
+
+FSSHTTP_NS = "http://schemas.microsoft.com/sharepoint/soap/"
+SOAP_NS = "http://schemas.xmlsoap.org/soap/envelope/"
+XOP_NS = "http://www.w3.org/2004/08/xop/include"
+
+def fsshttp_request(body):
+    """The binary request in a cobalt request's body: (binary, fields) - the
+    fields being the correlation id, the Url and the BinaryDataSize as sent -
+    or (None, why) where the body is not the Body element's content the
+    server writes: a RequestVersion of version 2.0, a RequestCollection with a
+    CorrelationId, one Request with a Url and a RequestToken, one Cell
+    SubRequest whose SubRequestData holds base64 of BinaryDataSize bytes"""
+    import base64, re, xml.etree.ElementTree as ET
+    try:
+        root = ET.fromstring(b"<Body>" + body + b"</Body>")
+    except ET.ParseError as e:
+        return None, "not XML: %s" % e
+    q = lambda n: "{%s}%s" % (FSSHTTP_NS, n)
+    kids = list(root)
+    if [k.tag for k in kids] != [q("RequestVersion"), q("RequestCollection")]:
+        return None, "not RequestVersion and RequestCollection: %r" % [k.tag for k in kids]
+    ver, coll = kids
+    if ver.get("Version") != "2" or ver.get("MinorVersion") != "0":
+        return None, "version %r.%r" % (ver.get("Version"), ver.get("MinorVersion"))
+    corr = coll.get("CorrelationId") or ""
+    if not re.fullmatch(r"\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}", corr):
+        return None, "CorrelationId %r" % corr
+    reqs = list(coll)
+    if len(reqs) != 1 or reqs[0].tag != q("Request") or not reqs[0].get("Url") or not reqs[0].get("RequestToken"):
+        return None, "not one Request with Url and RequestToken"
+    if not reqs[0].get("Url").startswith("/"):
+        return None, "Url %r is not a path without scheme and host" % reqs[0].get("Url")
+    subs = list(reqs[0])
+    if len(subs) != 1 or subs[0].tag != q("SubRequest") or subs[0].get("Type") != "Cell" or \
+            not subs[0].get("SubRequestToken"):
+        return None, "not one Cell SubRequest with a SubRequestToken"
+    data = list(subs[0])
+    if len(data) != 1 or data[0].tag != q("SubRequestData"):
+        return None, "no SubRequestData"
+    try:
+        binary = base64.b64decode(data[0].text or "", validate=True)
+    except ValueError as e:
+        return None, "SubRequestData not base64: %s" % e
+    size = data[0].get("BinaryDataSize")
+    if size != str(len(binary)):
+        return None, "BinaryDataSize %r for %d bytes" % (size, len(binary))
+    return binary, {"corr": corr, "url": reqs[0].get("Url"), "size": size}
+
+def fsshttp_answer(binary, form="body", error=None, url="http://host/wopi/files/x"):
+    """A host's answer around a binary response: form "body" (the Body
+    element's content, as MS-WOPI says), "envelope" (the same in a SOAP
+    envelope), "xop" (the envelope as the first part of a MIME multipart body
+    whose second part is the binary, named by an xop:Include - with its cid
+    written with %HH escapes, as RFC 2392 allows), or "fault" (a SOAP fault
+    whose detail's ErrorCode is error). With error and another form, the
+    sub-response carries that ErrorCode and no data."""
+    import base64
+    from xml.sax.saxutils import quoteattr
+    if form == "fault":
+        return ('<s:Envelope xmlns:s="%s"><s:Body><s:Fault><faultcode>s:Server</faultcode>'
+                '<faultstring>refused</faultstring><detail><ErrorCode xmlns="%s">%s</ErrorCode>'
+                '</detail></s:Fault></s:Body></s:Envelope>' % (SOAP_NS, FSSHTTP_NS, error)).encode()
+    cid = "http://tempuri.org/1/6390"
+    if error:
+        sub = '<SubResponse SubRequestToken="1" ErrorCode=%s HResult="2147500037"/>' % quoteattr(error)
+    elif form == "xop":
+        sub = ('<SubResponse SubRequestToken="1" ErrorCode="Success" HResult="0"><SubResponseData>'
+               '<xop:Include href="cid:%s" xmlns:xop="%s"/></SubResponseData></SubResponse>'
+               % (cid.replace(":", "%3A").replace("/", "%2F"), XOP_NS))
+    else:
+        sub = ('<SubResponse SubRequestToken="1" ErrorCode="Success" HResult="0"><SubResponseData>%s'
+               '</SubResponseData></SubResponse>' % base64.b64encode(binary).decode())
+    xml = ('<ResponseVersion Version="2" MinorVersion="0" xmlns="%s"/><ResponseCollection WebUrl=%s '
+           'WebUrlIsEncoded="false" xmlns="%s"><Response Url=%s UrlIsEncoded="false" RequestToken="1" '
+           'HealthScore="0">%s</Response></ResponseCollection>'
+           % (FSSHTTP_NS, quoteattr(url), FSSHTTP_NS, quoteattr(url), sub)).encode()
+    if form == "body":
+        return xml
+    env = ('<s:Envelope xmlns:s="%s"><s:Body>' % SOAP_NS).encode() + xml + b"</s:Body></s:Envelope>"
+    if form == "envelope":
+        return env
+    bound = b"--uuid:2a4b6c8d-0e1f-4a3b-8c5d-6e7f8a9b0c1d+id=1"
+    return (bound + b"\r\nContent-ID: <http://tempuri.org/0>\r\nContent-Transfer-Encoding: 8bit\r\n"
+            b"Content-Type: application/xop+xml;charset=utf-8;type=\"text/xml\"\r\n\r\n" + env + b"\r\n" +
+            bound + b"\r\nContent-ID: <" + cid.encode() + b">\r\nContent-Transfer-Encoding: binary\r\n"
+            b"Content-Type: application/octet-stream\r\n\r\n" + binary + b"\r\n" + bound + b"--\r\n")
+
 # ---- a section of its own (--sample) ---------------------------------------------
 
 # JCIDs ([MS-ONE] 2.1.13) and properties ([MS-ONE] 2.1.12) of the objects

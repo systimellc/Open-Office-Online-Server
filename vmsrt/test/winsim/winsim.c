@@ -39,6 +39,7 @@
 #define _DEFAULT_SOURCE
 #include "windows.h"
 #include "bcrypt.h"
+#include "vrt_int.h"      /* vrt$$fill: VMSRT's fill, not the C library's memset */
 
 #include <sys/mman.h>
 #include <sys/random.h>
@@ -98,7 +99,7 @@ void  WINAPI SetLastError(DWORD e) { t_lasterr = e; }
 
 void WINAPI GetSystemInfo(LPSYSTEM_INFO si)
 {
-    memset(si, 0, sizeof *si);
+    vrt$$fill(si, 0, sizeof *si);
     si->dwPageSize = (DWORD) page();
     si->dwAllocationGranularity = (DWORD) GRANULARITY;
     si->dwNumberOfProcessors = (DWORD) sysconf(_SC_NPROCESSORS_ONLN);
@@ -261,7 +262,7 @@ SIZE_T WINAPI VirtualQuery(LPCVOID addr, PMEMORY_BASIC_INFORMATION mbi, SIZE_T l
         SetLastError(24 /* ERROR_BAD_LENGTH */);
         return 0;
     }
-    memset(mbi, 0, sizeof *mbi);
+    vrt$$fill(mbi, 0, sizeof *mbi);
     mbi->BaseAddress = pg;
     pthread_mutex_lock(&g_m);
     r = res_of(pg);

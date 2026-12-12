@@ -118,6 +118,7 @@ doc.fetch.failed = Ezin izan da dokumentua kargatu bere helbidetik.
 one.prepare = Ezin izan da koadernoa prestatu.
 one.list = Dokumentu-liburutegiak ezin izan ditu koadernoaren atalak zerrendatu.
 one.none = Koaderno honek ez du erakuts daitekeen atalik.
+one.empty_edit = Koaderno honek ez du atalik oraindik. Gehitu lehenengoa zerrendaren gaineko + Atala botoiarekin.
 one.section_bad = Ezin izan da atal hau erakutsi.
 one.sections_more = Erakutsi gabeko atalak: {1} (koaderno batek gehienez {2} erakusten ditu).
 one.untitled = Izenik gabeko orria
@@ -208,6 +209,14 @@ js.one.refused = Ez da gorde: paragrafo honek ezin du oraindik aldaketa hau onar
 js.one.locked = Ez da gorde: beste norbaitek blokeatu du atala.
 js.one.denied = Ez da gorde: ez duzu atal hau aldatzeko baimenik.
 js.one.failed = Ez da gorde: zerbitzariak ezin izan du aldaketa gorde.
+js.one.newsection = Atal berria
+js.one.creating = Atala sortzen…
+js.one.created = Atala sortu da. Ireki berriro koadernoa ikusteko.
+js.one.newname = Atal baten izenak ezin du " * : < > ? / \ | # % eduki, eta ezin da hutsune edo puntu batekin hasi edo amaitu.
+js.one.newexists = Ez da sortu: koadernoak badu dagoeneko izen hori duen atal bat.
+js.one.newdenied = Ez da sortu: ez duzu koaderno honi atalak gehitzeko baimenik.
+js.one.newunsupported = Ez da sortu: dokumentu-liburutegi honek ezin du atalik gehitu zerbitzari honen bidez.
+js.one.newfailed = Ez da sortu: zerbitzariak ezin izan du atala sortu.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Komandoak

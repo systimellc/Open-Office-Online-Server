@@ -118,6 +118,7 @@ doc.fetch.failed = Dokumentet kunne ikke indlæses fra sin adresse.
 one.prepare = Notesbogen kunne ikke forberedes.
 one.list = Dokumentbiblioteket kunne ikke vise notesbogens sektioner.
 one.none = Denne notesbog har ingen sektioner, der kan vises.
+one.empty_edit = Denne notesbog har endnu ingen sektioner. Tilføj den første med + Sektion over listen.
 one.section_bad = Denne sektion kunne ikke vises.
 one.sections_more = Sektioner, der ikke vises: {1} (en notesbog viser højst {2}).
 one.untitled = Side uden titel
@@ -208,6 +209,14 @@ js.one.refused = Ikke gemt: dette afsnit kan endnu ikke tage imod denne ændring
 js.one.locked = Ikke gemt: en anden har låst sektionen.
 js.one.denied = Ikke gemt: du må ikke ændre denne sektion.
 js.one.failed = Ikke gemt: serveren kunne ikke gemme ændringen.
+js.one.newsection = Ny sektion
+js.one.creating = Opretter sektionen…
+js.one.created = Sektionen er oprettet. Åbn notesbogen igen for at se den.
+js.one.newname = Navnet på en sektion må ikke indeholde " * : < > ? / \ | # % og må ikke begynde eller slutte med et mellemrum eller et punktum.
+js.one.newexists = Ikke oprettet: notesbogen har allerede en sektion med det navn.
+js.one.newdenied = Ikke oprettet: du må ikke tilføje sektioner til denne notesbog.
+js.one.newunsupported = Ikke oprettet: dette dokumentbibliotek kan ikke tilføje sektioner via denne server.
+js.one.newfailed = Ikke oprettet: serveren kunne ikke oprette sektionen.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Kommandoer

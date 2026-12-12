@@ -118,6 +118,7 @@ doc.fetch.failed = 無法從文件的位址載入文件。
 one.prepare = 無法準備筆記本。
 one.list = 文件庫無法列出筆記本的節。
 one.none = 此筆記本沒有可以顯示的節。
+one.empty_edit = 此筆記本還沒有節。請使用清單上方的 + 節 新增第一個節。
 one.section_bad = 無法顯示此節。
 one.sections_more = 未顯示的節: {1} 個 (筆記本最多顯示 {2} 個)。
 one.untitled = 未命名頁面
@@ -208,6 +209,14 @@ js.one.refused = 未儲存：此段落尚無法接受此變更。
 js.one.locked = 未儲存：其他人已鎖定此節。
 js.one.denied = 未儲存：您無權變更此節。
 js.one.failed = 未儲存：伺服器無法儲存變更。
+js.one.newsection = 新節
+js.one.creating = 正在建立節…
+js.one.created = 已建立節。請重新開啟筆記本以查看。
+js.one.newname = 節的名稱不能包含 " * : < > ? / \ | # %，也不能以空格或句點開頭或結尾。
+js.one.newexists = 未建立：筆記本中已有同名的節。
+js.one.newdenied = 未建立：您無權將節新增到此筆記本。
+js.one.newunsupported = 未建立：此文件庫無法透過此伺服器新增節。
+js.one.newfailed = 未建立：伺服器無法建立節。
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = 命令

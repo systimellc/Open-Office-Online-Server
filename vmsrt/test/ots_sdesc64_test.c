@@ -11,6 +11,7 @@
 #include "ots$routines.h"
 #include "ssdef.h"
 #include "strdef.h"
+#include "vrt_int.h"      /* vrt$$fill: VMSRT's fill, not the C library's memset */
 
 #define OK(s) (((s) & 1u) != 0)
 
@@ -33,7 +34,7 @@ int main(void)
     unsigned char *a = malloc(big), *b = malloc(big);
     size_t i;
     for (i = 0; i < big; i++) a[i] = (unsigned char) (i * 2654435761u >> 24);
-    memset(b, 0xAB, big);
+    vrt$$fill(b, 0xAB, big);
     assert(OK(ots$move3((int) big, a, b)));
     assert(memcmp(a, b, big) == 0);             /* every byte copied      */
     printf("OTS$MOVE3: %zu bytes copied exactly (chunked past 64K)\n", big);
@@ -51,7 +52,7 @@ int main(void)
         char pad = '.';
         char dst[32];
         /* source shorter than destination: copy then pad the tail */
-        memset(dst, '?', sizeof dst);
+        vrt$$fill(dst, '?', sizeof dst);
         assert(OK(ots$move5(3, "abc", &pad, 10, dst)));
         assert(memcmp(dst, "abc.......", 10) == 0);
         /* source longer than destination: truncate to dest length */
@@ -123,7 +124,7 @@ int main(void)
         unsigned short n16 = 0;
         char *p16 = NULL;
         int start = 1;
-        memset(u.raw, 0xFF, sizeof u.raw);      /* padding: FF FF FF FF */
+        vrt$$fill(u.raw, 0xFF, sizeof u.raw);      /* padding: FF FF FF FF */
         u.d.dsc$w_length = 1;
         u.d.dsc$b_dtype = DSC$K_DTYPE_T;
         u.d.dsc$b_class = DSC$K_CLASS_S;

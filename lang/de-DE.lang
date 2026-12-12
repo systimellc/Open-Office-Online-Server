@@ -118,6 +118,7 @@ doc.fetch.failed = Das Dokument konnte nicht von seiner Adresse geladen werden.
 one.prepare = Das Notizbuch konnte nicht vorbereitet werden.
 one.list = Die Abschnitte des Notizbuchs konnten von der Dokumentbibliothek nicht aufgelistet werden.
 one.none = Dieses Notizbuch hat keine Abschnitte, die angezeigt werden können.
+one.empty_edit = Dieses Notizbuch hat noch keine Abschnitte. Fügen Sie den ersten mit + Abschnitt über der Liste hinzu.
 one.section_bad = Dieser Abschnitt konnte nicht angezeigt werden.
 one.sections_more = Nicht angezeigte Abschnitte: {1} (ein Notizbuch zeigt höchstens {2}).
 one.untitled = Unbenannte Seite
@@ -208,6 +209,14 @@ js.one.refused = Nicht gespeichert: Dieser Absatz kann diese Änderung noch nich
 js.one.locked = Nicht gespeichert: Jemand anderes hat den Abschnitt gesperrt.
 js.one.denied = Nicht gespeichert: Sie dürfen diesen Abschnitt nicht ändern.
 js.one.failed = Nicht gespeichert: Der Server konnte die Änderung nicht speichern.
+js.one.newsection = Neuer Abschnitt
+js.one.creating = Der Abschnitt wird erstellt…
+js.one.created = Abschnitt erstellt. Öffnen Sie das Notizbuch erneut, um ihn zu sehen.
+js.one.newname = Der Name eines Abschnitts darf " * : < > ? / \ | # % nicht enthalten und nicht mit einem Leerzeichen oder Punkt beginnen oder enden.
+js.one.newexists = Nicht erstellt: Das Notizbuch hat bereits einen Abschnitt mit diesem Namen.
+js.one.newdenied = Nicht erstellt: Sie dürfen diesem Notizbuch keine Abschnitte hinzufügen.
+js.one.newunsupported = Nicht erstellt: Diese Dokumentbibliothek kann über diesen Server keine Abschnitte hinzufügen.
+js.one.newfailed = Nicht erstellt: Der Server konnte den Abschnitt nicht erstellen.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Befehle

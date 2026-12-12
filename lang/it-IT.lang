@@ -118,6 +118,7 @@ doc.fetch.failed = Impossibile caricare il documento dal suo indirizzo.
 one.prepare = Impossibile preparare il blocco appunti.
 one.list = La raccolta documenti non ha potuto elencare le sezioni del blocco appunti.
 one.none = Questo blocco appunti non ha sezioni che possano essere mostrate.
+one.empty_edit = Questo blocco appunti non ha ancora sezioni. Aggiungere la prima con + Sezione sopra l'elenco.
 one.section_bad = Impossibile mostrare questa sezione.
 one.sections_more = Sezioni non mostrate: {1} (un blocco appunti ne mostra al massimo {2}).
 one.untitled = Pagina senza titolo
@@ -208,6 +209,14 @@ js.one.refused = Non salvato: questo paragrafo non può ancora accettare questa 
 js.one.locked = Non salvato: qualcun altro ha bloccato la sezione.
 js.one.denied = Non salvato: non è consentito modificare questa sezione.
 js.one.failed = Non salvato: il server non è riuscito a salvare la modifica.
+js.one.newsection = Nuova sezione
+js.one.creating = Creazione della sezione…
+js.one.created = Sezione creata. Riaprire il blocco appunti per vederla.
+js.one.newname = Il nome di una sezione non può contenere " * : < > ? / \ | # % né iniziare o terminare con uno spazio o un punto.
+js.one.newexists = Non creato: il blocco appunti ha già una sezione con questo nome.
+js.one.newdenied = Non creato: non è consentito aggiungere sezioni a questo blocco appunti.
+js.one.newunsupported = Non creato: questa raccolta documenti non può aggiungere sezioni tramite questo server.
+js.one.newfailed = Non creato: il server non è riuscito a creare la sezione.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Comandi

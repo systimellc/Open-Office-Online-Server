@@ -44,7 +44,8 @@ COMMON   = $(wildcard ../src/common/*.c)
 # libc - checked by check-syms alongside src/common and src/worker. onemodel
 # depends on onestore and onepkg (the server packaging); onestore depends
 # only on dsc (mem_move/mem_eq), onepkg on onestore and dsc.
-ONE      = ../src/one/onestore.c ../src/one/onepkg.c ../src/one/onemodel.c ../src/one/onerev.c ../src/one/onetoc.c
+ONE      = ../src/one/onestore.c ../src/one/onepkg.c ../src/one/onemodel.c ../src/one/onerev.c ../src/one/onetoc.c \
+           ../src/one/fsshttp.c
 # the HTML of a section (the worker's OneNote view) needs buf.c and text.c,
 # which the OneNote harnesses do not link: it goes into the worker only
 ONEHTML  = ../src/one/onehtml.c
@@ -89,9 +90,11 @@ $(B)/twrite: $(COMMON) posix_plat.c twrite.c $(VMSRT_REST) $(B)/movc_san.o ../sr
 	$(CC) $(PROD) $(SAN) $(INC) -pthread -o $@ $(COMMON) posix_plat.c twrite.c $(VMSRT_REST) $(B)/movc_san.o
 
 # a LibreOffice-free stand-in for the edit worker, for the edit end-to-end
-# test (speaks the wframe protocol; plain C, not product code)
-$(B)/mockworker: mockworker.c | $(B)
-	$(CC) -std=gnu11 -O1 -g $(WARN) -o $@ mockworker.c
+# test (speaks the wframe protocol; plain C, not product code). It fills
+# memory with VMSRT's vrt$$fill, not memset: movc.c, and fatal.c for what
+# movc.c reports
+$(B)/mockworker: mockworker.c ../vmsrt/src/movc.c ../vmsrt/src/fatal.c | $(B)
+	$(CC) -std=gnu11 -O1 -g $(WARN) $(NOBUILTIN) $(INC) -o $@ mockworker.c ../vmsrt/src/movc.c ../vmsrt/src/fatal.c
 
 # the worker loads LibreOffice into its process: no sanitizers there
 LOKDEP = ../src/common/dsc.c ../src/common/buf.c ../src/common/text.c ../src/common/wframe.c ../src/common/font.c $(ONE) $(ONEHTML)
@@ -177,6 +180,8 @@ $(B)/one_mutate_test: one_mutate_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_mutate_test.c $(ONE_LINK)
 $(B)/one_pkg_edit_test: one_pkg_edit_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_pkg_edit_test.c $(ONE_LINK)
+$(B)/one_new_test: one_new_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_new_test.c $(ONE_LINK)
 $(B)/one_set_text: one_set_text.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_set_text.c $(ONE_LINK)
 $(B)/one_toc_test: one_toc_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
@@ -247,7 +252,25 @@ check-one-pkg: $(B)/one_pkg_edit_test $(B)/one_mutate_test
 	python3 -I one_pkg_check.py $(B)/one-pkg-edit/sample2.one $(B)/one-pkg-edit/saved2.one
 	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/one_mutate_test $(B)/one-pkg-edit/sample.one 300
 
-one-tools: $(B)/one_dump $(B)/one_html $(B)/one_model_test $(B)/one_edit_test $(B)/one_crc_test $(B)/one_rev_test $(B)/one_mutate_test $(B)/one_toc_test $(B)/one_pkg_edit_test $(B)/one_set_text
+# A new section through cobalt (onepkg.c, one_pkg_new_section): the request
+# that makes one (one_new_test), what a host holds once it applied it -
+# checked part by part against [MS-ONESTORE] 2.7 and [MS-ONE] (one_new_check.py)
+# - and that section opened by the reader, as a packaged file and as the
+# cobalt answer a host sends for it (one_html: a section with no page).
+NEW_NAME    = Neuer Abschnitt ä.one
+NEW_TIME    = 134098992000000000
+NEW_COLOUR  = 0x00E4A88A
+check-one-new: $(B)/one_new_test $(B)/one_html
+	@mkdir -p $(B)/one-new
+	./$(B)/one_new_test --name "$(NEW_NAME)" --out $(B)/one-new/request.bin
+	python3 -I one_new_check.py $(B)/one-new/request.bin $(B)/one-new/section.one "$(NEW_NAME)" $(NEW_TIME) $(NEW_COLOUR)
+	python3 -I -c 'import sys; sys.path.insert(0, "."); import one_pack; open(sys.argv[2], "wb").write(one_pack.cobalt_answer(open(sys.argv[1], "rb").read()))' $(B)/one-new/section.one $(B)/one-new/answer.bin
+	./$(B)/one_html $(B)/one-new/section.one > $(B)/one-new/section.html
+	./$(B)/one_html $(B)/one-new/answer.bin > $(B)/one-new/answer.html
+	@grep -q 'nb-section' $(B)/one-new/section.html && grep -q 'nb-section' $(B)/one-new/answer.html && \
+	    echo "check-one-new: the new section opens, packaged and through cobalt"
+
+one-tools: $(B)/one_dump $(B)/one_html $(B)/one_model_test $(B)/one_edit_test $(B)/one_crc_test $(B)/one_rev_test $(B)/one_mutate_test $(B)/one_toc_test $(B)/one_pkg_edit_test $(B)/one_set_text $(B)/one_new_test
 
 # Product code (src/common, src/worker) calls nothing of the C library but
 # the few system calls check_calls.py lists with their reasons - no memory
@@ -330,7 +353,7 @@ check-syms: | $(B)
 # the parts of the header the script derives - parameters, directions, side
 # effects - still say what the function does. A function changed without
 # "python3 -I tools/fnheader.py --write" afterwards fails here.
-check: all check-syms check-pe check-loop check-one-pkg
+check: all check-syms check-pe check-loop check-one-pkg check-one-new
 	python3 -I ../tools/mk_selftest_docs.py --check
 	python3 -I ../tools/mk_web_assets.py --check
 	python3 -I ../tools/mk_lang.py --check
@@ -379,14 +402,16 @@ check-warm:
 # input is in $(B)/fuzz/ and the command to run it again is printed.
 # libFuzzer is clang's and often not installed; GCC has no counterpart.
 # Hence the driver of our own - less clever, but there.
-FUZZ_TARGETS ?= url json text viewer policy wframe lang onepkg
+FUZZ_TARGETS ?= url json text viewer policy wframe lang onepkg cobalt fsshttp
 FUZZ_SECONDS ?= 20
 # the longest input: 1024 bytes reach everything but the checks of a length;
 # the viewer has one at 2048 bytes (VSRC_MAX); a packaged OneNote section
-# is a few kilobytes at the least (its seed: 4 KiB)
+# is a few kilobytes at the least (its seed: 4 KiB); a cobalt answer carries
+# the same package, and its seeds are 8 KiB and more
 FUZZ_LEN     ?= 1024
 FUZZ_LEN_viewer = 2304
 FUZZ_LEN_onepkg = 8192
+FUZZ_LEN_cobalt = 12288
 FUZZER       ?= driver
 FB            = $(B)/fuzz
 ifeq ($(FUZZER),libfuzzer)
@@ -438,6 +463,7 @@ fuzz: $(foreach t,$(FUZZ_TARGETS),$(FB)/fuzz_$(t))
 	    dict=; [ -f fuzz/dict/$$t.dict ] && dict="-dict=fuzz/dict/$$t.dict"; \
 	    seeds=; [ -d fuzz/corpus/$$t ] && seeds=fuzz/corpus/$$t; \
 	    len=$(FUZZ_LEN); [ $$t = viewer ] && len=$(FUZZ_LEN_viewer); [ $$t = onepkg ] && len=$(FUZZ_LEN_onepkg); \
+	    [ $$t = cobalt ] && len=$(FUZZ_LEN_cobalt); \
 	    $(FB)/fuzz_$$t -max_total_time=$(FUZZ_SECONDS) -max_len=$$len -artifact_prefix=$(FB)/$$t- $$dict \
 	        $(FB)/corpus/$$t $$seeds 2>$(FB)/$$t.log; rc=$$?; \
 	    grep -E '^(#[0-9]+.*done|nothing found|FUZZ:|Done )' $(FB)/$$t.log; \
@@ -449,4 +475,4 @@ check-all: check check-tsan check-warm fuzz
 clean:
 	rm -rf $(B) $(TSAN_B)
 
-.PHONY: all one-tools check check-one check-one-pkg check-syms check-pe check-loop check-tsan check-warm check-all fuzz clean
+.PHONY: all one-tools check check-one check-one-pkg check-one-new check-syms check-pe check-loop check-tsan check-warm check-all fuzz clean

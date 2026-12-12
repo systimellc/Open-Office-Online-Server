@@ -118,6 +118,7 @@ doc.fetch.failed = Det gick inte att läsa in dokumentet från dess adress.
 one.prepare = Det gick inte att förbereda anteckningsboken.
 one.list = Dokumentbiblioteket kunde inte lista anteckningsbokens avsnitt.
 one.none = Den här anteckningsboken har inga avsnitt som kan visas.
+one.empty_edit = Den här anteckningsboken har inga avsnitt ännu. Lägg till det första med + Avsnitt ovanför listan.
 one.section_bad = Det gick inte att visa det här avsnittet.
 one.sections_more = Avsnitt som inte visas: {1} (en anteckningsbok visar högst {2}).
 one.untitled = Namnlös sida
@@ -208,6 +209,14 @@ js.one.refused = Inte sparat: det här stycket kan inte ta emot den här ändrin
 js.one.locked = Inte sparat: någon annan har låst avsnittet.
 js.one.denied = Inte sparat: du får inte ändra det här avsnittet.
 js.one.failed = Inte sparat: servern kunde inte spara ändringen.
+js.one.newsection = Nytt avsnitt
+js.one.creating = Skapar avsnittet…
+js.one.created = Avsnittet har skapats. Öppna anteckningsboken igen för att se det.
+js.one.newname = Namnet på ett avsnitt får inte innehålla " * : < > ? / \ | # % och får inte börja eller sluta med ett blanksteg eller en punkt.
+js.one.newexists = Inte skapat: anteckningsboken har redan ett avsnitt med det namnet.
+js.one.newdenied = Inte skapat: du får inte lägga till avsnitt i den här anteckningsboken.
+js.one.newunsupported = Inte skapat: det här dokumentbiblioteket kan inte lägga till avsnitt via den här servern.
+js.one.newfailed = Inte skapat: servern kunde inte skapa avsnittet.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Kommandon

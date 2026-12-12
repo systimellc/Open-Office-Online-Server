@@ -104,7 +104,7 @@ static int vlist_cb(const onestore *s, const one_filenode *node, void *user)
         size_t used = 0;
         one_fcr child = one_fnd_ref(s, node, &used);
         const struct dsc$descriptor *e = NULL;
-        memset(&l->lastgroup, 0, sizeof l->lastgroup);
+        mem_fill(&l->lastgroup, 0, sizeof l->lastgroup);
         l->lastgroup.reg = ONE_CRC32_INIT;
         l->have_group = 0;
         if (!one_fcr_is_real(s, child)) VFAIL(l->v, "object group reference is not a real chunk");
@@ -173,7 +173,7 @@ static int verify_store(const uint8_t *d, size_t n, int quiet, vstate *stats)
     one_txinfo tx;
     const struct dsc$descriptor *err = NULL;
     vstate v;
-    memset(&v, 0, sizeof v);
+    mem_fill(&v, 0, sizeof v);
     v.quiet = quiet;
     if (!onestore_open(&s, T64(d, n), &err)) { VFAIL(&v, "open: %.*s", WHY_ARGS(err)); goto out; }
     if (!one_txlog_info(&s, &tx)) { VFAIL(&v, "transaction log unusable"); goto out; }

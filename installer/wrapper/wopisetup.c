@@ -60,13 +60,16 @@
  *
  * It holds NO install logic of its own, only the UI and the msiexec call -
  * which is why it may use the C runtime and the ordinary Win32 UI libraries
- * (it is not part of the service, so the project's no-libc rule does not
- * apply here). It does so for formatting, wide-character text and its few
- * allocations; it does NOT for clearing memory: a structure is zeroed with
- * vmsrt's LIB$MOVC5_64 (zero_out, below), the routine every copy and fill
- * of the service goes through, so the one emulation of MOVC5 - with its
- * overlap rule and its checks - is also the wizard's (up to 0.52.0 it used
- * memset). vmsrt's movc.c is compiled into this program for it
+ * for formatting and wide-character text (it is not part of the service).
+ * It does NOT for memory: no C memory function, as in the service. Its few
+ * buffers (a command line, a path, the text of /?) come from VMSRT's
+ * default zone (vm_get, vm_put: LIB$GET_VM, LIB$FREE_VM), with its guard
+ * pages and the check of every block given back - up to 0.53.0 they came
+ * from malloc. A structure is zeroed with LIB$MOVC5_64 (zero_out, below),
+ * the routine every copy and fill of the service goes through, so the one
+ * emulation of MOVC5 - with its overlap rule and its checks - is also the
+ * wizard's (up to 0.52.0 it used memset). vmsrt's movc.c, vm_zone.c,
+ * str.c and fatal.c are compiled into this program for them
  * (wopisetup.vcxproj).
  *
  * The look lives in one place (the BRAND_* colours and paint_frame /
@@ -86,7 +89,8 @@
 #include <string.h>
 #include <wchar.h>
 #include "version.h"
-#include "lib$routines.h"      /* LIB$MOVC5_64, and the 64-bit descriptor */
+#include "lib$routines.h"      /* LIB$MOVC5_64, LIB$GET_VM, LIB$FREE_VM, the 64-bit descriptor */
+#include "stsdef.h"            /* $VMS_STATUS_SUCCESS */
 
 /* the vendor's colours (README: Pantone 321 C and a darker shade) */
 #define BRAND_RGB       RGB(0x00, 0x8c, 0x95)
@@ -399,6 +403,73 @@ static void zero_out(void *p, size_t n)
     (void) lib$movc5_64(&none, &zero, &d);
 }
 
+/*
+* Function: vm_get
+*
+* Description: n bytes of memory from VMSRT's default zone (LIB$GET_VM), not
+*              from the heap of the C runtime: a buffer of the wizard comes
+*              from where every allocation of the service comes from, behind a
+*              guard page, and its end is checked when it is given back
+*              (vm_put). NULL if there is no memory - or if n is 0 or more than
+*              LIB$GET_VM's int takes; every caller asks for 128 KB at the
+*              most.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       n          size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New: the wizard's buffers from a VMSRT zone instead of malloc
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void *vm_get(size_t n)
+{
+    int len = (int) n;
+    void *p = NULL;
+    if (n == 0 || n > 0x7FFFFFFFu || !$VMS_STATUS_SUCCESS(lib$get_vm(&len, &p, NULL))) p = NULL;
+    return p;
+}
+
+/*
+* Function: vm_put
+*
+* Description: Gives the buffer p of n bytes back to VMSRT's default zone
+*              (LIB$FREE_VM) - n is the size vm_get was asked for, which
+*              LIB$FREE_VM checks against the block. NULL is nothing to give
+*              back. A block whose end was written over ends the process with
+*              VMSRT's report (%VRT-F-BADTAGVAL): it is a fault of this
+*              program, as it would be of the service; the status is not looked
+*              at.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          void *    -               IN/OUT
+*       n          size_t    -               IN
+*
+* Side effects: Can give the memory of p back (it is empty then).
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New: the wizard's buffers back to a VMSRT zone instead of free
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void vm_put(void *p, size_t n)
+{
+    int len = (int) n;
+    if (p) (void) lib$free_vm(&len, &p, NULL);
+}
+
 /* the codes this wizard reports in place of an exit code of msiexec, when
  * it did not get as far as starting it (shown on the finish page) */
 #define SETUP_E_EXTRACT  0xE0000001u   /* the embedded package could not be written   */
@@ -578,6 +649,7 @@ static int append_props(wchar_t *cmd, size_t cch)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       write_embedded_msi returns an error code
+*   2026-12-12  Bruli       Claude       Its buffer from a VMSRT zone (vm_get, vm_put), no longer from malloc
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -605,7 +677,7 @@ static DWORD WINAPI install_thread(LPVOID arg)
         return 0;
     }
     /* 32768 characters: the longest command line CreateProcess takes */
-    cmd = (wchar_t *) malloc(32768 * sizeof(wchar_t));
+    cmd = (wchar_t *) vm_get(32768 * sizeof(wchar_t));
     if (!cmd) { PostMessageW(g_main, WM_INSTALL_DONE, 0, (LPARAM) SETUP_E_MEMORY); return 0; }
     /* msiexec by its full System32 path, never the bare name: this process
      * is elevated, so a planted msiexec.exe on PATH or in a working
@@ -620,7 +692,7 @@ static DWORD WINAPI install_thread(LPVOID arg)
             !fmt_w(cmd, 32768, L"\"%ls\\msiexec.exe\" /i \"%ls\" /qn /norestart /l*v \"%ls\"", sys, msi,
                    g_logpath) ||
             !append_props(cmd, 32768)) {
-            free(cmd);
+            vm_put(cmd, 32768 * sizeof(wchar_t));
             PostMessageW(g_main, WM_INSTALL_DONE, 0, (LPARAM) SETUP_E_TOOLONG);
             return 0;
         }
@@ -634,7 +706,7 @@ static DWORD WINAPI install_thread(LPVOID arg)
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
     }
-    free(cmd);
+    vm_put(cmd, 32768 * sizeof(wchar_t));
     PostMessageW(g_main, WM_INSTALL_DONE, 0, (LPARAM) code);
     return 0;
 }
@@ -1235,13 +1307,14 @@ static void tb_wrap(textbuf *b, const wchar_t *text, int indent, int width)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written for /?
+*   2026-12-12  Bruli       Claude       Its buffer from a VMSRT zone (vm_get, vm_put), no longer from malloc
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void exe_name(wchar_t *out, size_t cch)
 {
-    wchar_t *path = (wchar_t *) malloc(32768 * sizeof(wchar_t));
+    wchar_t *path = (wchar_t *) vm_get(32768 * sizeof(wchar_t));
     const wchar_t *base;
     DWORD n;
     if (!fmt_w(out, cch, L"%ls", L"OpenOfficeOnlineServer.exe")) out[0] = 0;
@@ -1255,7 +1328,7 @@ static void exe_name(wchar_t *out, size_t cch)
         if (*base && !fmt_w(out, cch, L"%ls", base))
             fmt_w(out, cch, L"%ls", L"OpenOfficeOnlineServer.exe");
     }
-    free(path);
+    vm_put(path, 32768 * sizeof(wchar_t));
 }
 
 /*
@@ -1389,6 +1462,7 @@ static HANDLE redirected_output(void)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written for /? and /extract
+*   2026-12-12  Bruli       Claude       Its buffer from a VMSRT zone (vm_get, vm_put), no longer from malloc
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1399,7 +1473,7 @@ static int write_utf8(HANDLE h, const wchar_t *text)
     char *u;
     DWORD done = 0, wrote;
     if (n <= 1) return n == 1;                  /* nothing but the NUL */
-    u = (char *) malloc((size_t) n);
+    u = (char *) vm_get((size_t) n);
     if (!u) return 0;
     if (WideCharToMultiByte(CP_UTF8, 0, text, -1, u, n, NULL, NULL) == n) {
         /* n - 1: without the NUL. A pipe may take less than it is given;
@@ -1410,7 +1484,7 @@ static int write_utf8(HANDLE h, const wchar_t *text)
             done += wrote;
         }
     }
-    free(u);
+    vm_put(u, (size_t) n);
     return ok;
 }
 
@@ -1614,6 +1688,7 @@ static int show_text_window(HINSTANCE inst, const wchar_t *title, const wchar_t 
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: /?
+*   2026-12-12  Bruli       Claude       Its buffer from a VMSRT zone (vm_get, vm_put), no longer from malloc
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1627,20 +1702,20 @@ static int cmd_help(HINSTANCE inst, const wchar_t *problem, int show)
     b.cap = 65536;
     b.used = 0;
     b.ok = 1;
-    b.p = (wchar_t *) malloc(b.cap * sizeof(wchar_t));
+    b.p = (wchar_t *) vm_get(b.cap * sizeof(wchar_t));
     if (!b.p) return ERROR_NOT_ENOUGH_MEMORY;
     b.p[0] = 0;
     help_text(&b, problem);
     if (!b.ok) {
         /* a text without its end would leave settings out: none at all */
-        free(b.p);
+        vm_put(b.p, b.cap * sizeof(wchar_t));
         return ERROR_INSUFFICIENT_BUFFER;
     }
     if (out ? !write_utf8(out, b.p) : !show_text_window(inst, L"Open Office Online Server Setup - options", b.p, show)) {
         code = (int) GetLastError();
         if (code == ERROR_SUCCESS) code = ERROR_GEN_FAILURE;
     }
-    free(b.p);
+    vm_put(b.p, b.cap * sizeof(wchar_t));
     return code;
 }
 
@@ -1832,20 +1907,21 @@ static int is_elevated(void)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: the wizard elevates itself
+*   2026-12-12  Bruli       Claude       Its buffer from a VMSRT zone (vm_get, vm_put), no longer from malloc
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int run_elevated(int show)
 {
-    wchar_t *self = (wchar_t *) malloc(32768 * sizeof(wchar_t)), msg[512];
+    wchar_t *self = (wchar_t *) vm_get(32768 * sizeof(wchar_t)), msg[512];
     SHELLEXECUTEINFOW sei;
     DWORD n, err;
     if (!self) return ERROR_NOT_ENOUGH_MEMORY;
     n = GetModuleFileNameW(NULL, self, 32768);
     if (n == 0 || n >= 32768) {
         err = n == 0 ? GetLastError() : ERROR_INSUFFICIENT_BUFFER;
-        free(self);
+        vm_put(self, 32768 * sizeof(wchar_t));
         return (int) err;
     }
     zero_out(&sei, sizeof sei);
@@ -1858,11 +1934,11 @@ static int run_elevated(int show)
     sei.lpParameters = L"/elevated";
     sei.nShow = show;
     if (ShellExecuteExW(&sei)) {
-        free(self);
+        vm_put(self, 32768 * sizeof(wchar_t));
         return ERROR_SUCCESS;
     }
     err = GetLastError();
-    free(self);
+    vm_put(self, 32768 * sizeof(wchar_t));
     /* "No" in the prompt: the administrator knows, nothing to report */
     if (err == ERROR_CANCELLED) return (int) err;
     if (!fmt_w(msg, 512, L"The setup needs administrator rights and could not ask for them (Windows error %lu).",

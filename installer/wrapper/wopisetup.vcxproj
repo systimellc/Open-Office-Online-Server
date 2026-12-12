@@ -107,9 +107,10 @@
       <RandomizedBaseAddress>true</RandomizedBaseAddress>
       <DataExecutionPrevention>true</DataExecutionPrevention>
       <AdditionalOptions>/HIGHENTROPYVA %(AdditionalOptions)</AdditionalOptions>
-      <!-- UI, common/file dialogs, GDI, registry, shell. kernel32 (process
-           creation, temp files) is a default import library. -->
-      <AdditionalDependencies>comctl32.lib;comdlg32.lib;user32.lib;gdi32.lib;advapi32.lib;shell32.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <!-- UI, common/file dialogs, GDI, registry, shell; bcrypt for the
+           keys of VMSRT's zones (vm_zone.c, BCryptGenRandom). kernel32
+           (process creation, temp files) is a default import library. -->
+      <AdditionalDependencies>comctl32.lib;comdlg32.lib;user32.lib;gdi32.lib;advapi32.lib;shell32.lib;ole32.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <!-- no UAC entry from the linker: wopisetup.manifest states the
            level (asInvoker), and two entries that differ stop the manifest
            tool ("Values of attribute level not equal") -->
@@ -126,15 +127,24 @@
   <ItemGroup>
     <ClCompile Include="wopisetup.c" />
     <!-- LIB$MOVC5_64 (and LIB$MOVC3/MOVC5 with it): the wizard clears its
-         structures through it. -fno-builtin as in common.props: without it
-         clang compiles movc.c's fill loop into a call of memset. -->
+         structures through it. -fno-builtin as in common.props, for every
+         source of VMSRT here: without it clang compiles a fill loop into a
+         call of memset. -->
     <ClCompile Include="..\..\vmsrt\src\movc.c">
       <AdditionalOptions>/clang:-fno-builtin %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
-    <!-- what movc.c calls for a descriptor LIB$MOVC5_64 does not take: the
-         report of a program error and the end of the process (vrt$$fatal;
-         a source of its own for this reason - the wizard links nothing else
-         of VMSRT). -->
+    <!-- LIB$GET_VM, LIB$FREE_VM: the wizard's buffers come from VMSRT's
+         default zone, not from malloc (wopisetup.c, vm_get, vm_put).
+         vm_zone.c asks str.c for STR$ANALYZE_SDESC, and both report a
+         program error through fatal.c. -->
+    <ClCompile Include="..\..\vmsrt\src\vm_zone.c">
+      <AdditionalOptions>/clang:-fno-builtin %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <ClCompile Include="..\..\vmsrt\src\str.c">
+      <AdditionalOptions>/clang:-fno-builtin %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <!-- what movc.c, vm_zone.c and str.c call for a program error: the
+         report and the end of the process (vrt$$fatal). -->
     <ClCompile Include="..\..\vmsrt\src\fatal.c">
       <AdditionalOptions>/clang:-fno-builtin %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>

@@ -256,7 +256,7 @@ static size_t unpack(const unsigned char *in, size_t n, unsigned char *out, size
         } else if (c < 0x80) {
             k = c - 0x3F;
             if (o + k > room) return (size_t) -1;
-            memset(out + 4 * o, 0xFF, 4 * k);
+            mem_fill(out + 4 * o, 0xFF, 4 * k);
         } else if (c < 0xC0) {
             k = c - 0x7F;
             if (at + 4 * k > n || o + k > room) return (size_t) -1;
@@ -266,7 +266,7 @@ static size_t unpack(const unsigned char *in, size_t n, unsigned char *out, size
             k = c - 0xBF;
             if (at + k > n || o + k > room) return (size_t) -1;
             for (i = 0; i < k; i++) {
-                memset(out + 4 * (o + i), in[at + i], 3);
+                mem_fill(out + 4 * (o + i), in[at + i], 3);
                 out[4 * (o + i) + 3] = 255;
             }
             at += k;
@@ -362,10 +362,21 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         ".uno:NumberFormatDecDecimals", ".uno:InsertRowsBefore", ".uno:InsertColumnsBefore", ".uno:DeleteRows",
         ".uno:DeleteColumns", ".uno:AutoSum", ".uno:SortAscending", ".uno:SortDescending", ".uno:SelectColumn",
         ".uno:SelectRow" };
+    /* from 0.53.0 presentations are edited (wframe.c, wf_uno_allowed): the
+     * text's formatting where Impress has the same command, Impress's own
+     * for clearing it and for a step larger or smaller, and new, copied
+     * and deleted slides - twenty-one, written out here as a second list
+     * (up to now this target held presentations to none, and failed on
+     * the first of them the search found: .uno:Strikeout) */
+    static const char *const slidecmd[] = { ".uno:Bold", ".uno:Italic", ".uno:Underline", ".uno:Undo", ".uno:Redo",
+        ".uno:Strikeout", ".uno:SelectAll", ".uno:SuperScript", ".uno:SubScript", ".uno:LeftPara",
+        ".uno:CenterPara", ".uno:RightPara", ".uno:JustifyPara", ".uno:DefaultBullet", ".uno:DefaultNumbering",
+        ".uno:SetDefault", ".uno:Grow", ".uno:Shrink", ".uno:InsertPage", ".uno:DuplicatePage",
+        ".uno:DeletePage" };
     static unsigned int zone;
     struct dsc$descriptor in = fz_view(data, size);
     unsigned i;
-    int in_both = 0, in_text = 0, in_sheet = 0;
+    int in_both = 0, in_text = 0, in_sheet = 0, in_slides = 0;
     fz_setup();
     if (!zone) {
         struct dsc$descriptor name = tv("FUZZ");
@@ -389,8 +400,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         for (i = 0; i < sizeof bothcmd / sizeof bothcmd[0]; i++) in_both |= size == strlen(bothcmd[i]) && memcmp(data, bothcmd[i], size) == 0;
         for (i = 0; i < sizeof textcmd / sizeof textcmd[0]; i++) in_text |= size == strlen(textcmd[i]) && memcmp(data, textcmd[i], size) == 0;
         for (i = 0; i < sizeof sheetcmd / sizeof sheetcmd[0]; i++) in_sheet |= size == strlen(sheetcmd[i]) && memcmp(data, sheetcmd[i], size) == 0;
+        for (i = 0; i < sizeof slidecmd / sizeof slidecmd[0]; i++) in_slides |= size == strlen(slidecmd[i]) && memcmp(data, slidecmd[i], size) == 0;
         FZ_REQUIRE(wf_uno_allowed(WF_KIND_TEXT, &in) == (in_both | in_text) && wf_uno_allowed(WF_KIND_SHEET, &in) == (in_both | in_sheet) &&
-                   !wf_uno_allowed(WF_KIND_SLIDES, &in) && !wf_uno_allowed(WF_KIND_OTHER, &in),
+                   wf_uno_allowed(WF_KIND_SLIDES, &in) == in_slides && !wf_uno_allowed(WF_KIND_OTHER, &in),
                    "wf_uno_allowed allows a kind's listed commands and nothing else");
         FZ_REQUIRE(!(in_both | in_text | in_sheet) ||
                    wf_uno_edits(&in) == !((size == 14 && memcmp(data, ".uno:SelectAll", 14) == 0) ||

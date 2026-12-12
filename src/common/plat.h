@@ -201,12 +201,14 @@ int     plat_fonts_copy(const struct dsc$descriptor *from, const struct dsc$desc
                         uint64_t max_bytes, fonts_found *found);
 
 /* ---- HTTP client (WOPI host calls; Online Viewer downloads) ------------ */
-#define HTTP_MAX_XHDR 12            /* a WOPI call sends up to nine         */
-#define HTTP_MAX_WANT 6             /* response headers a caller can ask for:
-                                       a WOPI write call asks for five (the
+#define HTTP_MAX_XHDR 12            /* a WOPI call sends up to ten          */
+#define HTTP_MAX_WANT 8             /* response headers a caller can ask for:
+                                       a WOPI write call asks for seven (the
                                        host's error, its server, its reason
                                        for a refused lock, the current lock,
-                                       SharePoint's correlation id)         */
+                                       SharePoint's correlation id, the
+                                       answer's Content-Type and
+                                       Content-Encoding)                    */
 typedef struct http_get {
     blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     const url_t *url;           /* already checked against the host policy */

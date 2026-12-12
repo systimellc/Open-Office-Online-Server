@@ -269,7 +269,7 @@ static void t_ds64(void)
         static const $DESCRIPTOR(k_x, "x");
         $DESCRIPTOR_D(copy);
         int start = 1;
-        memset(u.raw, 0xFF, sizeof u.raw);
+        mem_fill(u.raw, 0xFF, sizeof u.raw);
         u.d.dsc$w_length = 1;
         u.d.dsc$b_dtype = DSC$K_DTYPE_T;
         u.d.dsc$b_class = DSC$K_CLASS_S;
@@ -280,11 +280,11 @@ static void t_ds64(void)
               "a 1-byte string with -1 in its descriptor's padding (it carries the 64-bit marks) is read by STR$ as the 32-bit string it is");
         str$free1_dx(&copy);
         /* and the descriptors this program builds have no leftovers there */
-        memset(fresh.raw, 0xFF, sizeof fresh.raw);
+        mem_fill(fresh.raw, 0xFF, sizeof fresh.raw);
         dsc_view(&fresh.d, one, 1);
         CHECK(fresh.raw[4] == 0 && fresh.raw[5] == 0 && fresh.raw[6] == 0 && fresh.raw[7] == 0,
               "dsc_view zeroes the whole descriptor, padding included, before it sets the fields");
-        memset(fresh.raw, 0xFF, sizeof fresh.raw);
+        mem_fill(fresh.raw, 0xFF, sizeof fresh.raw);
         dsc_init(&fresh.d);
         CHECK(fresh.raw[4] == 0 && fresh.raw[5] == 0 && fresh.raw[6] == 0 && fresh.raw[7] == 0 &&
               fresh.d.dsc$b_class == DSC$K_CLASS_D,
@@ -292,7 +292,7 @@ static void t_ds64(void)
     }
 
     /* checked reads and writes */
-    memset(out, 0xEE, sizeof out);
+    mem_fill(out, 0xEE, sizeof out);
     CHECK(dsc64_get(out, 3, &k_arr, 2) && out[0] == 3 && out[2] == 5 && out[3] == 0xEE &&
           !dsc64_get(out, 3, &k_arr, 3) && !dsc64_get(out, 1, &k_arr, 5) && dsc64_get(out, 0, &k_arr, 5) &&
           !dsc64_get(out, 1, &k_arr, UINT64_MAX) && out[0] == 3,
@@ -590,39 +590,39 @@ static void t_policy(void)
     CHECK(!policy_ip_allowed(&c, 4, ip), "metadata/link-local refused");
     ip[0] = 10; ip[1] = 1;
     CHECK(policy_ip_allowed(&c, 4, ip), "private range allowed");
-    memset(ip, 0, 16); ip[10] = 0xFF; ip[11] = 0xFF; ip[12] = 127; ip[15] = 1;
+    mem_fill(ip, 0, 16); ip[10] = 0xFF; ip[11] = 0xFF; ip[12] = 127; ip[15] = 1;
     CHECK(!policy_ip_allowed(&c, 6, ip), "IPv4-mapped loopback refused");
-    memset(ip, 0, 16); ip[15] = 1;
+    mem_fill(ip, 0, 16); ip[15] = 1;
     CHECK(!policy_ip_allowed(&c, 6, ip), "::1 refused");
     ip[0] = 0xFE; ip[1] = 0x80; ip[15] = 5;
     CHECK(!policy_ip_allowed(&c, 6, ip), "fe80::/10 refused");
     /* the same IPv4 addresses in the other IPv6 forms that carry one */
-    memset(ip, 0, 16); ip[1] = 0x64; ip[2] = 0xFF; ip[3] = 0x9B; ip[12] = 127; ip[15] = 1;
+    mem_fill(ip, 0, 16); ip[1] = 0x64; ip[2] = 0xFF; ip[3] = 0x9B; ip[12] = 127; ip[15] = 1;
     CHECK(!policy_ip_allowed(&c, 6, ip), "64:ff9b::127.0.0.1 (NAT64) refused");
     ip[12] = 169; ip[13] = 254; ip[14] = 169; ip[15] = 254;
     CHECK(!policy_ip_allowed(&c, 6, ip), "64:ff9b::169.254.169.254 refused");
     ip[12] = 10; ip[13] = 1; ip[14] = 2; ip[15] = 3;
     CHECK(policy_ip_allowed(&c, 6, ip), "64:ff9b::10.1.2.3 allowed, as 10.1.2.3 is");
-    memset(ip, 0, 16); ip[0] = 0x20; ip[1] = 0x02; ip[2] = 127; ip[5] = 1;
+    mem_fill(ip, 0, 16); ip[0] = 0x20; ip[1] = 0x02; ip[2] = 127; ip[5] = 1;
     CHECK(!policy_ip_allowed(&c, 6, ip), "2002:7f00:1:: (6to4 to 127.0.0.1) refused");
     ip[2] = 169; ip[3] = 254; ip[4] = 169; ip[5] = 254;
     CHECK(!policy_ip_allowed(&c, 6, ip), "2002:a9fe:a9fe:: (6to4 to 169.254.169.254) refused");
     ip[2] = 192; ip[3] = 0; ip[4] = 2; ip[5] = 7;
     CHECK(policy_ip_allowed(&c, 6, ip), "2002:c000:207:: (6to4 to a public address) allowed");
-    memset(ip, 0, 16); ip[12] = 127; ip[15] = 1;
+    mem_fill(ip, 0, 16); ip[12] = 127; ip[15] = 1;
     CHECK(!policy_ip_allowed(&c, 6, ip), "::127.0.0.1 (IPv4-compatible) refused");
     ip[12] = 10; ip[13] = 1;
     CHECK(!policy_ip_allowed(&c, 6, ip), "::10.1.0.1 refused: nothing has such an address");
-    memset(ip, 0, 16);
+    mem_fill(ip, 0, 16);
     CHECK(!policy_ip_allowed(&c, 6, ip), ":: refused");
-    memset(ip, 0, 16); ip[0] = 0x20; ip[1] = 0x01; ip[2] = 0x0d; ip[3] = 0xb8; ip[15] = 1;
+    mem_fill(ip, 0, 16); ip[0] = 0x20; ip[1] = 0x01; ip[2] = 0x0d; ip[3] = 0xb8; ip[15] = 1;
     CHECK(policy_ip_allowed(&c, 6, ip), "an ordinary global IPv6 address allowed");
-    memset(ip, 0, 16); ip[0] = 0xFD; ip[15] = 1;
+    mem_fill(ip, 0, 16); ip[0] = 0xFD; ip[15] = 1;
     CHECK(policy_ip_allowed(&c, 6, ip), "a unique local IPv6 address (fd00::/8) allowed, like a private IPv4 one");
     c.allow_loopback = 1;
-    memset(ip, 0, 16); ip[15] = 1;
+    mem_fill(ip, 0, 16); ip[15] = 1;
     CHECK(policy_ip_allowed(&c, 6, ip), "::1 allowed with AllowLoopbackHosts (tests)");
-    memset(ip, 0, 16); ip[1] = 0x64; ip[2] = 0xFF; ip[3] = 0x9B; ip[12] = 127; ip[15] = 1;
+    mem_fill(ip, 0, 16); ip[1] = 0x64; ip[2] = 0xFF; ip[3] = 0x9B; ip[12] = 127; ip[15] = 1;
     CHECK(policy_ip_allowed(&c, 6, ip), "... and so is 127.0.0.1 in any of its forms");
     c.allow_loopback = 0;
     {
@@ -806,8 +806,8 @@ static void t_policy(void)
         char hex[65];
         size_t i, k;
         int good = 0;
-        memset(aa, 0xaa, sizeof aa);
-        memset(dd, 0xdd, sizeof dd);
+        mem_fill(aa, 0xaa, sizeof aa);
+        mem_fill(dd, 0xdd, sizeof dd);
         for (i = 0; i < sizeof tc / sizeof tc[0]; i++) {
             if (!plat_hmac_sha256(T32(tc[i].key ? (const void *) tc[i].key : (const void *) aa, tc[i].klen), T32(tc[i].data ? (const void *) tc[i].data : (const void *) dd, tc[i].n), mac))
                 continue;
@@ -886,7 +886,7 @@ static void t_proof(void)
     CHECK(proof_data(&b, &tok, &url, 0x08D8B384E2000000ULL) && D64N(b.d) == sizeof want && memcmp(D64P(b.d), want, D64N(b.d)) == 0,
           "proof bytes: lengths, upper-case URL, big-endian ticks");
     buf_free(&b);
-    memset(mod, 0xC3, sizeof mod);
+    mem_fill(mod, 0xC3, sizeof mod);
     CHECK(proof_csp_blob(&v, T32(mod, sizeof mod), T32(e, 3)) && v.dsc$w_length >= 16 && memcmp(v.dsc$a_pointer, "BgIAAACkAABSU0Ex", 16) == 0,
           "CSP PUBLICKEYBLOB header (BgIAAACkAABSU0Ex)");
     str$free1_dx(&v);
@@ -1049,7 +1049,7 @@ static size_t t_unpack(const unsigned char *in, size_t n, unsigned char *out, si
         } else if (c < 0x80) {
             k = c - 0x3F;
             if (o + k > room) return (size_t) -1;
-            memset(out + 4 * o, 0xFF, 4 * k);
+            mem_fill(out + 4 * o, 0xFF, 4 * k);
         } else if (c < 0xC0) {
             k = c - 0x7F;
             if (at + 4 * k > n || o + k > room) return (size_t) -1;
@@ -1234,7 +1234,7 @@ static void t_editor(void)
             v = tv(bad[i].v);
             ok = ok && !wf_arg_ok(WF_KIND_TEXT, bad[i].what, &v) && !wf_arg_command(WF_KIND_TEXT, bad[i].what, &v, &cmd, &args);
         }
-        memset(long101, 'x', 101);
+        mem_fill(long101, 'x', 101);
         long101[101] = 0;
         v = tv(long101);
         ok = ok && !wf_arg_ok(WF_KIND_TEXT, WF_ARG_FONT, &v) && !wf_arg_ok(WF_KIND_TEXT, WF_ARG_STYLE, &v);
@@ -1287,7 +1287,7 @@ static void t_editor(void)
         ok = ok && !wf_arg_ok(WF_KIND_SHEET, WF_ARG_CELL, &v);
         v = tv("a\tb");
         ok = ok && !wf_arg_ok(WF_KIND_SHEET, WF_ARG_CELL, &v);
-        memset(longer, 'x', WF_CELL_MAX + 1);
+        mem_fill(longer, 'x', WF_CELL_MAX + 1);
         longer[WF_CELL_MAX + 1] = 0;
         v = tv(longer);
         ok = ok && !wf_arg_ok(WF_KIND_SHEET, WF_ARG_CELL, &v);
@@ -1424,7 +1424,7 @@ static void t_editor(void)
             if ((seed >> 28) == 3) c = NULL;                      /* a grey of any value */
             for (; n && at < N; n--, at++) {
                 if (c) memcpy(px + 4 * at, c, 4);
-                else { seed = seed * 1103515245u + 12345u; memset(px + 4 * at, (int) (seed >> 24), 3); px[4 * at + 3] = 255; }
+                else { seed = seed * 1103515245u + 12345u; mem_fill(px + 4 * at, (int) (seed >> 24), 3); px[4 * at + 3] = 255; }
             }
         }
         buf_init(&b, zone, 0);
@@ -1433,7 +1433,7 @@ static void t_editor(void)
         CHECK(ok && got == N && !memcmp(px, back, sizeof px) && D64N(b.d) < sizeof px,
               "packed pixels of every kind - white, greys, colours, transparent - unpack to what they were");
         buf_free(&b);
-        memset(white, 0xFF, sizeof white);
+        mem_fill(white, 0xFF, sizeof white);
         buf_init(&b, zone, 0);
         ok = tile_pack(&b, T64(white, (size_t) (512 * 32) * 4));
         CHECK(ok && D64N(b.d) == 256 && t_unpack(D64P(b.d), D64N(b.d), back, 0) == (size_t) -1,
@@ -1689,7 +1689,7 @@ static void t_http_get(void)
     http_get g;
     int i, clean = 1;
     printf("== HTTP request structure\n");
-    memset(&g, 0xA5, sizeof g);
+    mem_fill(&g, 0xA5, sizeof g);
     http_get_init(&g);
     for (i = 0; i < HTTP_MAX_XHDR; i++)
         if (g.hname[i] || g.hval[i]) clean = 0;
@@ -2146,6 +2146,83 @@ static void t_diag(void)
         for (j = 0; j < i && ok; j++) ok = strcmp(seen[i], seen[j]) != 0;
     }
     CHECK(ok, "wopi_corr_new: xxxxxxxx-xxxx-4xxx-[89ab]xxx-xxxxxxxxxxxx, lower case, never twice");
+
+    /* The cobalt request that reads a whole section (wopi.c, k_cobalt_query)
+     * against the example request of [MS-FSSHTTP] 4.3.1 - a client's Query
+     * Changes of a whole file, 88 bytes, given there in base64. The same
+     * bytes field by field, but for the three this request makes its own:
+     * the User Agent GUID (bytes 24 to 39) and version (44 to 47), which
+     * name this client, and the Query Changes data constraint (69 to 76),
+     * which the example sends and this request leaves to the host. */
+    {
+        static const unsigned char spec[88] = {
+            0x0C, 0x00, 0x0B, 0x00, 0x9C, 0xCF, 0x29, 0xF3, 0x39, 0x94, 0x06, 0x9B,
+            0x06, 0x02, 0x00, 0x00, 0xEE, 0x02, 0x00, 0x00, 0xAA, 0x02, 0x20, 0x00,
+            0x7E, 0xB8, 0x31, 0xE7, 0x45, 0xDD, 0xAA, 0x44, 0xAB, 0x80, 0x0C, 0x75,
+            0xFB, 0xD1, 0x53, 0x0E, 0x7A, 0x02, 0x08, 0x00, 0xF4, 0x27, 0x45, 0x1F,
+            0x77, 0x01, 0x16, 0x02, 0x06, 0x00, 0x03, 0x05, 0x00, 0x8A, 0x02, 0x02,
+            0x00, 0x00, 0xDA, 0x02, 0x06, 0x00, 0x03, 0x00, 0x00, 0xCA, 0x02, 0x08,
+            0x00, 0x08, 0x00, 0x80, 0x03, 0x84, 0x00, 0x41, 0x0B, 0x01, 0xAC, 0x02,
+            0x00, 0x55, 0x03, 0x01
+        };
+        struct dsc64$descriptor q;
+        const unsigned char *b;
+        wopi_cobalt_query(&q);
+        b = (const unsigned char *) q.dsc64$pq_pointer;
+        CHECK(q.dsc64$q_length == 80 && memcmp(b, spec, 24) == 0 && memcmp(b + 40, spec + 40, 4) == 0 &&
+              memcmp(b + 48, spec + 48, 21) == 0 && memcmp(b + 69, spec + 77, 11) == 0,
+              "the cobalt request is the example Query Changes of [MS-FSSHTTP] 4.3.1 but for the client's GUID and "
+              "version and the data constraint");
+    }
+
+    /* The XML around a cobalt request (wopi.c, wopi_cobalt_body): MS-WOPI
+     * says its body is MS-FSSHTTP's Body element. A payload of 7000 bytes
+     * goes over the encoder's chunks of 3072 bytes, and its length is not a
+     * multiple of 3 (the padding at the end); the address has a '&', which
+     * the attribute must escape; the correlation id goes in braces and upper
+     * case. The base64 between the data's tags must give the payload back. */
+    {
+        static const char head[] =
+            "<RequestVersion Version=\"2\" MinorVersion=\"0\" xmlns=\"http://schemas.microsoft.com/sharepoint/soap/\"/>"
+            "<RequestCollection CorrelationId=\"{0A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3}\" "
+            "xmlns=\"http://schemas.microsoft.com/sharepoint/soap/\"><Request "
+            "Url=\"/_vti_bin/wopi.ashx/files/a&amp;b\" RequestToken=\"1\"><SubRequest "
+            "Type=\"Cell\" SubRequestToken=\"1\"><SubRequestData BinaryDataSize=\"7000\">";
+        static const char tail[] = "</SubRequestData></SubRequest></Request></RequestCollection>";
+        static unsigned char payload[7000], back[7000];
+        static const char corr[] = "0a1b2c3d-4e5f-4a6b-8c7d-8e9fa0b1c2d3";
+        url_t u;
+        buf b;
+        const char *x, *p;
+        size_t i, n = 0, len;
+        unsigned v = 0, bits = 0;
+        int ok = 1;
+        for (i = 0; i < sizeof payload; i++) payload[i] = (unsigned char) (i * 7u + 3u);
+        buf_init(&b, 0, 0);
+        CHECK(up("https://sp.contoso.com/_vti_bin/wopi.ashx/files/a&b", &u) &&
+              wopi_cobalt_body(&b, &u, T64(payload, sizeof payload), T32(corr, sizeof corr - 1)),
+              "wopi_cobalt_body builds the request's XML");
+        x = (const char *) b.d.dsc64$pq_pointer;
+        len = (size_t) b.d.dsc64$q_length;
+        CHECK(len > sizeof head + sizeof tail && memcmp(x, head, sizeof head - 1) == 0 &&
+              memcmp(x + len - (sizeof tail - 1), tail, sizeof tail - 1) == 0,
+              "... RequestVersion 2.0, the CorrelationId in braces and upper case, the Url the WOPISrc's path "
+              "without scheme and host, escaped, one Cell sub-request with BinaryDataSize the payload's length");
+        /* the base64 back to bytes: four characters to three bytes, '='
+         * only at the end */
+        for (p = x + sizeof head - 1; ok && p < x + len - (sizeof tail - 1); p++) {
+            const char *a = strchr("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", *p);
+            if (*p == '=') continue;
+            if (!a || !*p || n == sizeof back) { ok = 0; continue; }
+            v = (v << 6) | (unsigned) (a - "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+            bits += 6;
+            if (bits >= 8) { bits -= 8; back[n++] = (unsigned char) (v >> bits); }
+        }
+        CHECK(ok && n == sizeof payload && memcmp(back, payload, n) == 0,
+              "... and the base64 between the data's tags is the payload, across the encoder's chunks");
+        url_free(&u);
+        buf_free(&b);
+    }
     str$free1_dx(&o);
     str$free1_dx(&big);
 }
@@ -2715,7 +2792,7 @@ static void t_utf16(void)
         dsc64_view(&v, big, 0);
         CHECK($VMS_STATUS_SUCCESS(utf16_to_utf8_dx(&back, &v, 0)) && back.dsc$w_length == 0,
               "no units: an empty string");
-        memset(as, 'a', sizeof as);
+        mem_fill(as, 'a', sizeof as);
         dsc_view(&s, as, 32766);
         st = utf8_to_utf16_dx(&w, &s);
         dsc_view(&s, as, 32767);

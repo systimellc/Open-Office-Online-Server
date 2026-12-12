@@ -118,6 +118,7 @@ doc.fetch.failed = No se pudo cargar el documento desde su dirección.
 one.prepare = No se pudo preparar el bloc de notas.
 one.list = La biblioteca de documentos no ha podido enumerar las secciones del bloc de notas.
 one.none = Este bloc de notas no tiene secciones que se puedan mostrar.
+one.empty_edit = Este bloc de notas aún no tiene secciones. Agregue la primera con + Sección encima de la lista.
 one.section_bad = No se pudo mostrar esta sección.
 one.sections_more = Secciones no mostradas: {1} (un bloc de notas muestra como máximo {2}).
 one.untitled = Página sin título
@@ -208,6 +209,14 @@ js.one.refused = No guardado: este párrafo aún no admite este cambio.
 js.one.locked = No guardado: otra persona bloqueó la sección.
 js.one.denied = No guardado: no tiene permiso para cambiar esta sección.
 js.one.failed = No guardado: el servidor no pudo guardar el cambio.
+js.one.newsection = Nueva sección
+js.one.creating = Creando la sección…
+js.one.created = Sección creada. Vuelva a abrir el bloc de notas para verla.
+js.one.newname = El nombre de una sección no puede contener " * : < > ? / \ | # % ni empezar o terminar con un espacio o un punto.
+js.one.newexists = No creado: el bloc de notas ya tiene una sección con ese nombre.
+js.one.newdenied = No creado: no tiene permiso para agregar secciones a este bloc de notas.
+js.one.newunsupported = No creado: esta biblioteca de documentos no puede agregar secciones a través de este servidor.
+js.one.newfailed = No creado: el servidor no pudo crear la sección.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Comandos

@@ -246,7 +246,7 @@ static void serve(int fd, unsigned int zone)
         }
     }
     /* the request buffer held the form with the access token */
-    memset(buf, 0, cap);
+    mem_fill(buf, 0, cap);
     rq_end(r);
 out:
     free(r);
@@ -321,7 +321,7 @@ int main(void)
     }
     /* a handler that blocked on a full pipe would hang the server */
     fcntl(g_stop_pipe[1], F_SETFL, O_NONBLOCK);
-    memset(&act, 0, sizeof act);
+    mem_fill(&act, 0, sizeof act);
     act.sa_handler = on_stop;
     sigemptyset(&act.sa_mask);
     /* SA_RESTART: a request that is reading from its client or waiting for
@@ -401,7 +401,7 @@ int main(void)
     }
     g_listen = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     setsockopt(g_listen, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-    memset(&sa, 0, sizeof sa);
+    mem_fill(&sa, 0, sizeof sa);
     sa.sin_family = AF_INET;
     sa.sin_port = htons((unsigned short) env_u("WOPI_LISTEN_PORT", 8085));
     sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);

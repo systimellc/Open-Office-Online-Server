@@ -32,6 +32,10 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# one_pack (beside this file) writes OneNote's server packaging and plays the
+# cobalt host for the mock: its answers and its Put Changes
+sys.path.insert(0, HERE)
+import one_pack  # noqa: E402
 # the programs under test: the Makefile's build directory, or another one
 # of the same tree - "make check-tsan" builds everything a second time with
 # ThreadSanitizer and points this at it
@@ -485,6 +489,22 @@ keys = {}
 probe_hits, proof_fail, getfile_calls = [], [], {}
 # every WOPI request the mock host received: (method, file id, headers)
 wopi_seen = []
+# the cobalt requests the mock was sent: (file id, body, X-WOPI-Size), and
+# what became of each Put Changes it applied: (file id, one_pack.cobalt_apply's
+# word)
+cobalt_seen = []
+cobalt_applied = []
+# ExecuteCellStorageRelativeRequest to a folder: (folder id, the target's
+# name as decoded from UTF-7, the binary request, the XML's fields, how the
+# host took it)
+folder_cobalt = []
+# the request the server sends to read a whole section through cobalt
+# (wopi.c, k_cobalt_query): the example request of [MS-FSSHTTP] 4.3.1 with
+# this server's User Agent GUID and version and without the data constraint
+COBALT_QUERY = bytes.fromhex(
+    "0c000b009ccf29f33994069b" "06020000" "ee020000" "aa022000" "b4e7c7f6265b1b4e9c643a0d8f2e91a5"
+    "7a020800" "01000000" "7701" "16020600" "030500" "8a020200" "00" "da020600" "030000" "8400" "41" "0b01"
+    "ac0200" "55" "0301")
 # every path the mock host was asked for at all
 mock_paths = []
 # names of /pub/ files and ids of WOPI files whose content takes a while
@@ -661,8 +681,71 @@ class Mock(http.server.BaseHTTPRequestHandler):
     # the write protocol: Lock / Unlock / RefreshLock / UnlockAndRelock /
     # GetLock (POST WOPISrc) and PutFile (POST WOPISrc/contents), each
     # proof-signed, with the standard MS-WOPI lock semantics.
+    def folder_post(self, fid):
+        """ExecuteCellStorageRelativeRequest (MS-WOPI 3.3.5.1.6) to a folder:
+        X-WOPI-Override COBALT, the new file's name as X-WOPI-RelativeTarget
+        in UTF-7 ("a child of a folder"), the body MS-FSSHTTP's XML around a
+        Put Changes (one_pack.fsshttp_request). Applied as a host applies it
+        (one_pack.cobalt_apply): to the file of that name if the folder has
+        one - which a request that may make a file only where none is answers
+        with coherency failure - or to nothing, which makes the file; it then
+        is one of the folder's children, with cobalt of its own. The folder
+        can refuse: "cobalt_status" (a status, 501 for a host without
+        cobalt) or "cobalt_xml_error" (an ErrorCode in the XML)."""
+        ok, tok = self.proof_ok()
+        if not ok:
+            proof_fail.append(self.path)
+            return self.send(500)
+        if tok != TOKEN:
+            return self.send(401)
+        fo = FOLDERS.get(fid)
+        if not fo:
+            return self.send(404)
+        clen = int(self.headers.get("Content-Length", "0") or "0")
+        body = self.rfile.read(clen) if clen else b""
+        wopi_seen.append(("FOLDERPOST", fid, dict(self.headers)))
+        if self.headers.get("X-WOPI-Override") != "COBALT":
+            return self.send(501)
+        try:
+            name = self.headers.get("X-WOPI-RelativeTarget", "").encode("ascii").decode("utf-7")
+        except (UnicodeError, ValueError):
+            name = None
+        binary, fields = one_pack.fsshttp_request(body)
+        if "cobalt_status" in fo:
+            folder_cobalt.append((fid, name, binary, fields, fo["cobalt_status"]))
+            return self.send(fo["cobalt_status"])
+        if (not name or "/" in name or not name.lower().endswith(".one") or binary is None or
+                self.headers.get("X-WOPI-Size") != str(len(body)) or binary[:50] != COBALT_QUERY[:50]):
+            folder_cobalt.append((fid, name, binary, fields, "bad"))
+            return self.send(400)
+
+        def answer(b, error=None):
+            return self.send(200, one_pack.fsshttp_answer(b, "body", error, url=self.path))
+        if fo.get("cobalt_xml_error"):
+            folder_cobalt.append((fid, name, binary, fields, "xml error"))
+            return answer(b"", fo["cobalt_xml_error"])
+        there = [t for n, t in fo["children"] if n.lower() == name.lower() and t in FILES]
+        how, new = one_pack.cobalt_apply(FILES[there[0]]["content"] if there else None, binary)
+        folder_cobalt.append((fid, name, binary, fields, how))
+        if how == "coherency":
+            return answer(one_pack.cobalt_put_answer(sub_error=("cell", 12)))
+        if how != "applied":
+            return answer(one_pack.cobalt_put_answer(sub_error=("cell", 16 if how == "expected" else 5)))
+        nid = "made%d" % len(FILES)
+        FILES[nid] = {"name": name, "child": True, "content": new, "cobalt": one_pack.cobalt_answer(new),
+                      "extra": {"SupportsCobalt": True, "UserCanWrite": True}}
+        fo["children"].append((name, nid))
+        if "cobalt_raw" in fo:
+            # made, and then an answer of the folder's own: bytes as they
+            # are, for an answer the server cannot read although the host
+            # did what was asked
+            return self.send(200, fo["cobalt_raw"])
+        return answer(one_pack.cobalt_put_answer())
+
     def do_POST(self):
         u = urllib.parse.urlsplit(self.path)
+        if re.fullmatch(r"/wopi/folders/([^/]+)", u.path):
+            return self.folder_post(re.fullmatch(r"/wopi/folders/([^/]+)", u.path).group(1))
         m = re.fullmatch(r"/wopi/files/([^/]+)(/contents)?", u.path)
         if not m:
             return self.send(404)
@@ -720,6 +803,63 @@ class Mock(http.server.BaseHTTPRequestHandler):
                 LOCKS[fid] = ""
                 return self.send(200)
             return self.send_lock(409, cur)
+        if override == "COBALT":
+            # ExecuteCellStorageRequest: only for a file whose CheckFileInfo
+            # says SupportsCobalt. The body is MS-FSSHTTP's Body element
+            # (MS-WOPI), read by one_pack.fsshttp_request - a body that is not
+            # what wopi.c writes is a 400 - and the binary in it is one of
+            # the two requests the server makes: the Query Changes of the
+            # whole storage (wopi.c) - its bytes checked as they are -
+            # answered with the file's "cobalt" (made by
+            # one_pack.cobalt_answer) or a status of its own; and a Put Changes
+            # (onepkg.c, w_emit_put), which begins as the query does (the same
+            # client) and is applied to the section as a host applies it
+            # (one_pack.cobalt_apply), unless the file asks for a failure:
+            # "cobalt_coherency" (that many answered Cell Error 12, nothing
+            # applied) or "cobalt_put_error" (a kind and a code). The answer
+            # goes back in the XML (one_pack.fsshttp_answer) in the file's
+            # "cobalt_form" - "body" if it has none, "envelope" or "xop" -
+            # or, with "cobalt_xml_error" (or "cobalt_put_xml_error" for a
+            # Put Changes), as a refusal in the XML itself: a sub-response's
+            # ErrorCode, or with the form "fault" a SOAP fault
+            binary, fields = one_pack.fsshttp_request(body)
+            cobalt_seen.append((fid, binary, self.headers.get("X-WOPI-Size"), fields, len(body)))
+            if not f.get("extra", {}).get("SupportsCobalt"):
+                return self.send(501)
+            if self.headers.get("X-WOPI-Size") != str(len(body)) or binary is None:
+                return self.send(400)
+            form = f.get("cobalt_form", "body")
+
+            def answer(b, error=None):
+                return self.send(200, one_pack.fsshttp_answer(b, form, error, url=wopisrc(fid)))
+            if binary == COBALT_QUERY:
+                if "cobalt_status" in f:
+                    return self.send(f["cobalt_status"])
+                if f.get("cobalt_xml_error"):
+                    return answer(b"", f["cobalt_xml_error"])
+                return answer(f["cobalt"])
+            if binary[:50] != COBALT_QUERY[:50]:
+                return self.send(400)
+            if "cobalt_put_status" in f:
+                return self.send(f["cobalt_put_status"])
+            if f.get("cobalt_put_xml_error"):
+                return answer(b"", f["cobalt_put_xml_error"])
+            if f.get("cobalt_put_error"):
+                return answer(one_pack.cobalt_put_answer(sub_error=f["cobalt_put_error"]))
+            if f.get("cobalt_coherency", 0) > 0:
+                f["cobalt_coherency"] -= 1
+                return answer(one_pack.cobalt_put_answer(sub_error=("cell", 12)))
+            how, new = one_pack.cobalt_apply(f["content"], binary)
+            cobalt_applied.append((fid, how))
+            if how == "applied":
+                f["content"] = new
+                f["cobalt"] = one_pack.cobalt_answer(new)
+                return answer(one_pack.cobalt_put_answer())
+            if how == "coherency":
+                return answer(one_pack.cobalt_put_answer(sub_error=("cell", 12)))
+            if how == "expected":
+                return answer(one_pack.cobalt_put_answer(sub_error=("cell", 16)))
+            return self.send(400)
         return self.send(404)
 
 # the version of the build under test: part of the address of every script,
@@ -2711,9 +2851,321 @@ def onenote_checks(tmp):
               "view asks the host for cobalt and containers, the other three for update as well - as Office Online "
               "Server's discovery has it -, and each points at /oo/onenote with the query of its kind")
         onenote_view_checks(path)
+        onenote_cobalt_checks(path)
     finally:
         server_stop(p)
         lf.close()
+
+def onenote_cobalt_checks(logpath):
+    """Sections read through cobalt (MS-FSSHTTP), as OneNote Online reads
+    them: where CheckFileInfo of a notebook's first section shown says
+    SupportsCobalt, each section is asked for by ExecuteCellStorageRequest -
+    the one Query Changes of the whole storage the server makes (wopi.c) - and
+    the answer is read by the worker like the packaging (onepkg.c,
+    one_pkg_read_cobalt). An answer it cannot take - partial, reporting an
+    error, without data elements - leaves that section to GetFile; a host that
+    refuses the request leaves the whole notebook to it; a host that does not
+    offer cobalt is not asked. Answers made by one_pack.cobalt_answer from
+    one_pack's own sample in the packaging."""
+    form = urllib.parse.urlencode({"access_token": TOKEN, "access_token_ttl": "0"}).encode()
+    hdr = {"Content-Type": "application/x-www-form-urlencoded"}
+    sys.path.insert(0, HERE)
+    import one_pack
+    served = one_pack.Packer(one_pack.Sample(), one_pack.random.Random(1), True, False, []).write(True)
+    cob = {"SupportsCobalt": True}
+
+    def section(fid, name, **more):
+        FILES[fid] = dict({"name": name, "child": True, "content": served, "extra": dict(cob),
+                           "cobalt": one_pack.cobalt_answer(served)}, **more)
+    section("cob1", "A Through Cobalt.one")
+    section("cob2", "B Partial.one", cobalt=one_pack.cobalt_answer(served, partial=True))
+    section("cob3", "C Cell Error.one", cobalt=one_pack.cobalt_answer(served, sub_error=("cell", 12)))
+    section("cob4", "D Protocol Error.one", cobalt=one_pack.cobalt_answer(served, error=("protocol", 5)))
+    section("cob5", "E No Elements.one", cobalt=one_pack.cobalt_answer(served, package=False))
+    section("cob6", "F Other Request.one", cobalt=one_pack.cobalt_answer(served, request=(2, 2)))
+    FOLDERS["nbcob"] = {"name": "Through Cobalt", "children": [(FILES[f]["name"], f) for f in
+                                                              ("cob1", "cob2", "cob3", "cob4", "cob5", "cob6")]}
+    section("cobx1", "A Envelope.one", cobalt_form="envelope")
+    section("cobx2", "B MIME.one", cobalt_form="xop")
+    section("cobx3", "C Refused In XML.one", cobalt_xml_error="CellRequestFail")
+    section("cobx4", "D Fault.one", cobalt_form="fault", cobalt_xml_error="InvalidArgument")
+    FOLDERS["nbcobx"] = {"name": "Cobalt Forms", "children": [(FILES[f]["name"], f) for f in
+                                                             ("cobx1", "cobx2", "cobx3", "cobx4")]}
+    section("cobr1", "A Refused.one", cobalt_status=500)
+    section("cobr2", "B After.one")
+    FOLDERS["nbcobr"] = {"name": "Cobalt Refused", "children": [("A Refused.one", "cobr1"), ("B After.one", "cobr2")]}
+    section("cobn1", "A Plain.one", extra={})
+    FOLDERS["nbcobn"] = {"name": "No Cobalt", "children": [("A Plain.one", "cobn1")]}
+
+    def open_nb(fid):
+        st, h, html = req("POST", "/oo/onenote?edit=0&WOPISrc=" +
+                          urllib.parse.quote("http://127.0.0.1:%d/wopi/folders/%s" % (MOCK_PORT, fid), safe=""),
+                          form, hdr, port=SWITCH_PORT)
+        m = re.search(rb'<iframe src="(/oo/s/[A-Za-z0-9_-]{43}/view\.html)"', html)
+        return m.group(1).decode() if m else None
+
+    def titles(body):
+        return re.findall(rb"<h3[^>]*>([^<]*)</h3>", body)
+
+    def log_lines():
+        with open(logpath, errors="replace") as f:
+            return f.read().splitlines()
+
+    del cobalt_seen[:]
+    getfile_calls.clear()
+    vp = open_nb("nbcob")
+    st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    lines = log_lines()
+    check(st == 200 and titles(body) == [b"Read from SharePoint", b"Second page"] and
+          [c[0] for c in cobalt_seen] == ["cob1"] and "cob1" not in getfile_calls,
+          "a section of a host that offers cobalt is read through it: one cobalt request, no GetFile, and the "
+          "page shows the section (%s, %s, %s)" % (titles(body), [c[0] for c in cobalt_seen], sorted(getfile_calls)))
+    check(cobalt_seen and cobalt_seen[0][1] == COBALT_QUERY and cobalt_seen[0][2] == str(cobalt_seen[0][4]) and
+          cobalt_seen[0][3]["url"] == urllib.parse.urlsplit(wopisrc("cob1")).path,
+          "... the request is MS-FSSHTTP's Body element (MS-WOPI): one Cell sub-request whose data, in base64, is "
+          "the Query Changes of the whole storage; Url the path of the file's WOPISrc, no host name in it; "
+          "X-WOPI-Size the body's length (%s)"
+          % ((cobalt_seen[0][2:4],) if cobalt_seen else None))
+    corrs = ["{%s}" % h.get("X-WOPI-CorrelationId", "").upper() for m, fid, h in wopi_seen
+             if m == "POST" and fid == "cob1" and h.get("X-WOPI-Override") == "COBALT"]
+    check(cobalt_seen and corrs and cobalt_seen[0][3]["corr"] == corrs[-1],
+          "... its CorrelationId the request's own: the X-WOPI-CorrelationId it is sent with, in braces and upper "
+          "case (%s, %s)" % (cobalt_seen[0][3]["corr"] if cobalt_seen else None, corrs))
+    check(any("OneNote: how sections are read: through cobalt (MS-FSSHTTP), as OneNote Online reads them: the "
+              "host offers it (SupportsCobalt)" in l for l in lines) and
+          any("OneNote: section shown: A Through Cobalt.one; the worker says: OneNote: read: cobalt (MS-FSSHTTPB), "
+              "data elements " in l for l in lines),
+          "the log says once how the notebook's sections are read, and of the section that it came through cobalt")
+    for k, fid, name, why in ((1, "cob2", "B Partial.one", "cobalt: the host sent part of the section (a partial "
+                                                           "answer)"),
+                              (2, "cob3", "C Cell Error.one", "cobalt: the host answered with a cell error"),
+                              (3, "cob4", "D Protocol Error.one", "cobalt: the host answered with a protocol error"),
+                              (4, "cob5", "E No Elements.one", "cobalt: the answer holds no data elements"),
+                              (5, "cob6", "F Other Request.one", "cobalt: a sub-response answers a request the "
+                                                                 "service did not make")):
+        getfile_calls.clear()
+        st, h, body = req("GET", vp.rsplit("/", 1)[0] + "/s%d.html" % k, port=SWITCH_PORT)
+        lines = log_lines()
+        check(st == 200 and titles(body) == [b"Read from SharePoint", b"Second page"] and
+              getfile_calls.get(fid) == 1 and
+              any(("OneNote: section not read through cobalt, read by GetFile: %s: " % name) in l and why in l
+                  for l in lines) and
+              any(("OneNote: section shown: %s; the worker says: OneNote: read: server packaging" % name) in l
+                  for l in lines),
+              "an answer the worker cannot take (%s): the section is read by GetFile instead, and the log says "
+              "why (%s)" % (why, sorted(getfile_calls)))
+    check(len(cobalt_seen) == 6, "... and each section of the notebook is asked through cobalt first (%d requests)"
+          % len(cobalt_seen))
+
+    # the answer in the other forms MS-FSSHTTP has for it: in a SOAP
+    # envelope, and as MIME with the binary in a part of its own (XOP); and
+    # a host that refuses the request in the XML itself
+    del cobalt_seen[:]
+    getfile_calls.clear()
+    vp = open_nb("nbcobx")
+    st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    st2, h2, body2 = req("GET", vp.rsplit("/", 1)[0] + "/s1.html", port=SWITCH_PORT) if vp else (0, {}, b"")
+    check(st == 200 and st2 == 200 and titles(body) == titles(body2) == [b"Read from SharePoint", b"Second page"] and
+          "cobx1" not in getfile_calls and "cobx2" not in getfile_calls,
+          "an answer in a SOAP envelope, and one as MIME whose XML names the binary's part (xop:Include, its cid "
+          "escaped): both read through cobalt, no GetFile (%s)" % sorted(getfile_calls))
+    for k, fid, name, why in ((2, "cobx3", "C Refused In XML.one",
+                               "cobalt: the host refused the request (its sub-response) (CellRequestFail)"),
+                              (3, "cobx4", "D Fault.one",
+                               "cobalt: the host answered with a SOAP fault (InvalidArgument)")):
+        getfile_calls.clear()
+        st, h, body = req("GET", vp.rsplit("/", 1)[0] + "/s%d.html" % k, port=SWITCH_PORT)
+        lines = log_lines()
+        check(st == 200 and titles(body) == [b"Read from SharePoint", b"Second page"] and
+              getfile_calls.get(fid) == 1 and
+              any(("OneNote: section not read through cobalt, read by GetFile: %s: " % name) in l and why in l
+                  for l in lines),
+              "a refusal in the answer's XML (%s): the section is read by GetFile instead, and the log names the "
+              "host's error code (%s)" % (why, sorted(getfile_calls)))
+
+    del cobalt_seen[:]
+    getfile_calls.clear()
+    vp = open_nb("nbcobr")
+    st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    st2, h2, body2 = req("GET", vp.rsplit("/", 1)[0] + "/s1.html", port=SWITCH_PORT) if vp else (0, {}, b"")
+    lines = log_lines()
+    check(st == 200 and st2 == 200 and titles(body) == titles(body2) == [b"Read from SharePoint", b"Second page"] and
+          [c[0] for c in cobalt_seen] == ["cobr1"] and getfile_calls.get("cobr1") == 1 and
+          getfile_calls.get("cobr2") == 1 and any("cobalt request failed" in l and "500" in l for l in lines),
+          "a host that refuses the cobalt request (500): that section and the notebook's next are read by GetFile, "
+          "and the next is not asked through cobalt at all (%s, %s)" % ([c[0] for c in cobalt_seen],
+                                                                         sorted(getfile_calls)))
+    del cobalt_seen[:]
+    getfile_calls.clear()
+    vp = open_nb("nbcobn")
+    st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    lines = log_lines()
+    check(st == 200 and titles(body) == [b"Read from SharePoint", b"Second page"] and not cobalt_seen and
+          getfile_calls.get("cobn1") == 1 and
+          any("OneNote: how sections are read: by GetFile: the host does not offer cobalt (SupportsCobalt)" in l
+              for l in lines),
+          "a host whose CheckFileInfo does not say SupportsCobalt is not sent a cobalt request; GetFile, and the "
+          "log says why (%s)" % [c[0] for c in cobalt_seen])
+
+
+def onenote_cobalt_save_checks(logpath, open_nb, keys_of, save, form, hdr, sample):
+    """A section of a host that offers cobalt saved as OneNote Online saves
+    one: read through cobalt, the edits made by the worker, sent as a Put
+    Changes of only the new parts, with the storage index read as the
+    expected one (app.c, onesave_cobalt; onepkg.c, w_emit_put) - no WOPI lock,
+    no GetFile, no PutFile. The mock applies it as a host does
+    (one_pack.cobalt_apply: the expected index must be the current one, the
+    changed mappings merged), so the section read back is what the host
+    then has. A host that answers coherency failure is read again and the
+    edits redone (at most three tries, then a conflict); one that refuses
+    the change for another reason is a failure, with the error in the log."""
+    caps = {"UserCanWrite": True, "SupportsCobalt": True}
+    FILES["onecob"] = {"name": "Through Cobalt.one", "child": True, "content": sample, "extra": dict(caps),
+                       "cobalt": one_pack.cobalt_answer(sample)}
+    FOLDERS["nbcobedit"] = {"name": "Saved Through Cobalt", "children": [("Through Cobalt.one", "onecob")]}
+    src = "http://127.0.0.1:%d/wopi/folders/nbcobedit" % MOCK_PORT
+    st, h, html = req("POST", "/oo/onenote?WOPISrc=" + urllib.parse.quote(src, safe=""), form, hdr, port=SWITCH_PORT)
+    vp = re.search(rb'<iframe src="(/oo/s/[A-Za-z0-9_-]{43}/view\.html)"', html)
+    vp = vp.group(1).decode() if vp else None
+
+    def page():
+        return req("GET", vp.rsplit("/", 1)[0] + "/s0.html", port=SWITCH_PORT)[2] if vp else b""
+
+    def asked():
+        """what the mock was asked about the section since the last call: CheckFileInfo ("CFI"), a cobalt
+        read ("QUERY") or change ("PUT"), or anything else by its override"""
+        out = []
+        for m, fid, hh in wopi_seen:
+            if fid == "onecob":
+                o = hh.get("X-WOPI-Override", "")
+                out.append(o if m == "POST" and o != "COBALT" else "CFI" if m == "GET" else "")
+        del wopi_seen[:]
+        kinds = ["QUERY" if c[1] == COBALT_QUERY else "PUT" for c in cobalt_seen if c[0] == "onecob"]
+        del cobalt_seen[:]
+        return [o for o in out if o], kinds
+
+    title, para = "Read from SharePoint", "Text of the second revision, which replaces the first."
+    body = page()
+    keys = keys_of(body)
+    asked()
+    del cobalt_applied[:]
+    new_title, new_para = title + " (through cobalt)", para + " Put by a Put Changes ä€."
+    st, a = save(vp, [(1, keys[title], title, new_title), (1, keys[para], para, new_para)])
+    other, kinds = asked()
+    check(st == 200 and a == {"ok": True} and kinds == ["QUERY", "PUT"] and cobalt_applied == [("onecob", "applied")],
+          "a section of a host with cobalt is saved through it: read, then one Put Changes, which the host applies "
+          "(%s %s, %s, %s)" % (st, a, kinds, cobalt_applied))
+    check(other == ["CFI"] and LOCKS.get("onecob", "") == "",
+          "... with no WOPI lock, no GetFile and no PutFile: only CheckFileInfo besides cobalt %s" % other)
+    log = open(logpath).read()
+    check("OneNote: section saved: Through Cobalt.one: 2 run(s), " in log and
+          " bytes by a Put Changes through cobalt" in log,
+          "the log says the section was saved, and that it went as a Put Changes through cobalt")
+    body = page()
+    check(('>%s</h3>' % new_title).encode() in body and ('>%s</p>' % new_para).encode() in body,
+          "the section read back through cobalt is what the host now has: the new title and paragraph")
+    sid, _, el = one_pack._packaging(FILES["onecob"]["content"])
+    sid0, _, el0 = one_pack._packaging(sample)
+    check(sid != sid0 and len(el) == len(el0) + 3,
+          "the host's section has a new storage index, and three new data elements besides it: the page's object "
+          "group, revision manifest and cell manifest (%d -> %d)" % (len(el0), len(el)))
+
+    # the host's section changes between the read and the change: it is read
+    # again and the edits redone on it
+    keys = keys_of(body)
+    asked()
+    FILES["onecob"]["cobalt_coherency"] = 1
+    st, a = save(vp, [(1, keys[new_title], new_title, new_title + " again")])
+    other, kinds = asked()
+    log = open(logpath).read()
+    check(st == 200 and a == {"ok": True} and kinds == ["QUERY", "PUT", "QUERY", "PUT"] and
+          "OneNote: the section changed while it was saved, read again" in log,
+          "a coherency failure (Cell Error 12): the section is read again, the edits redone and sent again, and "
+          "the log says so (%s %s, %s)" % (st, a, kinds))
+    body = page()
+    keys = keys_of(body)
+    asked()
+    FILES["onecob"]["cobalt_coherency"] = 5
+    st, a = save(vp, [(1, keys[new_title + " again"], new_title + " again", "Never saved")])
+    other, kinds = asked()
+    FILES["onecob"]["cobalt_coherency"] = 0
+    check(st == 200 and a == {"ok": False, "why": "conflict"} and kinds == ["QUERY", "PUT"] * 3 and
+          "it kept changing while it was saved (coherency failure at every try)" in open(logpath).read(),
+          "a section that keeps changing: three tries, then a conflict, and the log says why (%s %s, %s)"
+          % (st, a, kinds))
+
+    # the coherency check itself: the host reads out an older state than it
+    # keeps (its answer is the section as it first was), so a change built on
+    # that state names an expected storage index that is no longer the
+    # host's - and the host, comparing, refuses it every time
+    current = FILES["onecob"]["content"]
+    FILES["onecob"]["cobalt"] = one_pack.cobalt_answer(sample)
+    del cobalt_applied[:]
+    asked()
+    # (the title's identity is the same in every revision; its text in the
+    # old state the worker reads is the first one)
+    st, a = save(vp, [(1, keys[new_title + " again"], title, "Built on an old state")])
+    other, kinds = asked()
+    FILES["onecob"]["cobalt"] = one_pack.cobalt_answer(current)
+    check(st == 200 and a == {"ok": False, "why": "conflict"} and FILES["onecob"]["content"] == current and
+          cobalt_applied == [("onecob", "coherency")] * 3,
+          "a change built on a state the host no longer has: the host's comparison of the expected storage index "
+          "finds it out, three times, and nothing is applied - a conflict (%s, %s)" % (a, cobalt_applied))
+
+    # a change the host refuses for another reason; one it does not take at all
+    FILES["onecob"]["cobalt_put_error"] = ("cell", 5)
+    before = FILES["onecob"]["content"]
+    st, a = save(vp, [(1, keys[new_title + " again"], new_title + " again", "Refused")])
+    del FILES["onecob"]["cobalt_put_error"]
+    check(st == 200 and a == {"ok": False, "why": "failed"} and FILES["onecob"]["content"] == before and
+          "the host did not take the change" in open(logpath).read() and
+          "cobalt: the host answered with a cell error, error code 5" in open(logpath).read(),
+          "a cell error other than coherency: not saved, a failure, and the log names the error and its code (%s)"
+          % a)
+    FILES["onecob"]["cobalt_put_xml_error"] = "CellRequestFail"
+    st, a = save(vp, [(1, keys[new_title + " again"], new_title + " again", "Refused")])
+    del FILES["onecob"]["cobalt_put_xml_error"]
+    check(st == 200 and a == {"ok": False, "why": "failed"} and FILES["onecob"]["content"] == before and
+          "OneNote: the host did not take the change: cobalt: the host refused the request (its sub-response) "
+          "(CellRequestFail)" in open(logpath).read(),
+          "a change refused in the answer's XML (a sub-response's ErrorCode): not saved, a failure, and the log "
+          "names the code (%s)" % a)
+    # the whole save with the answers in a SOAP envelope and as MIME: the
+    # title changed in each, then back, so that what follows starts from it
+    key, cur = keys[new_title + " again"], new_title + " again"
+    for form, text in (("envelope", "in a SOAP envelope"), ("xop", "as MIME (XOP)"), ("body", None)):
+        FILES["onecob"]["cobalt_form"] = form
+        asked()
+        del cobalt_applied[:]
+        nxt = new_title + " again" if text is None else "%s (%s)" % (new_title, form)
+        st, a = save(vp, [(1, key, cur, nxt)])
+        other, kinds = asked()
+        del FILES["onecob"]["cobalt_form"]
+        ok = st == 200 and a == {"ok": True} and kinds == ["QUERY", "PUT"] and cobalt_applied == [("onecob", "applied")]
+        if text:
+            check(ok and ('>%s</h3>' % nxt).encode() in page(),
+                  "a save with the host's answers %s: read and Put Changes through cobalt, applied, and the "
+                  "section read back has the change (%s %s, %s)" % (text, st, a, kinds))
+        cur = nxt if ok else cur
+    before = FILES["onecob"]["content"]
+    FILES["onecob"]["cobalt_put_status"] = 500
+    st, a = save(vp, [(1, keys[new_title + " again"], new_title + " again", "Refused")])
+    del FILES["onecob"]["cobalt_put_status"]
+    check(st == 200 and a == {"ok": False, "why": "failed"} and FILES["onecob"]["content"] == before and
+          "cobalt request failed (Put Changes)" in open(logpath).read(),
+          "a host that answers the Put Changes with 500: a failure, logged (%s)" % a)
+
+    # a host that does not let this user change the section; with cobalt,
+    # SupportsUpdate and SupportsLocks are not asked for
+    FILES["onecob"]["extra"]["UserCanWrite"] = False
+    asked()
+    st, a = save(vp, [(1, keys[new_title + " again"], new_title + " again", "Not allowed")])
+    other, kinds = asked()
+    FILES["onecob"]["extra"] = dict(caps)
+    check(st == 200 and a == {"ok": False, "why": "denied"} and not kinds,
+          "a user the library does not let change the section: denied, nothing sent through cobalt (%s, %s)"
+          % (a, kinds))
+
 
 def onenote_edit_checks(tmp):
     """EnableOneNoteEditing: the OneNote view's edit action edits the text of
@@ -2898,6 +3350,8 @@ def onenote_edit_checks(tmp):
         st, a = save(vv, [(1, keys[new_title], new_title, "From a view")])
         check(st == 404, "a view's session has no onesave (%s)" % st)
         onenote_edit_browser_checks(vp, new_title)
+        onenote_cobalt_save_checks(path, open_nb, keys_of, save, form, hdr, sample)
+        onenote_new_section_checks(path, form, hdr, sample)
     finally:
         server_stop(p)
         lf.close()
@@ -2944,6 +3398,251 @@ def onenote_edit_browser_checks(vp, title):
           "... and the section on the host has it")
 
 
+def onenote_new_section_checks(logpath, form, hdr, sample):
+    """A section added to a notebook as OneNote Online adds one (app.c,
+    h_onenote_new): the edit view's band has a button for it; the name
+    sent is checked, the worker writes the Put Changes that makes a new
+    file (onepkg.c, one_pkg_new_section), and it goes to the notebook's
+    folder through cobalt - ExecuteCellStorageRelativeRequest, the file's
+    name as X-WOPI-RelativeTarget in UTF-7. The test host applies it as a
+    host does (one_pack.cobalt_apply: no expected storage index and flag A,
+    so only where no file of that name is), and the new section is then one
+    of the notebook's, read through cobalt when its page is asked for."""
+    caps = {"UserCanWrite": True, "SupportsCobalt": True}
+    FILES["onefirst"] = {"name": "First.one", "child": True, "content": sample, "extra": dict(caps),
+                         "cobalt": one_pack.cobalt_answer(sample)}
+    FOLDERS["nbadd"] = {"name": "Gets Sections", "children": [("First.one", "onefirst")]}
+    src = "http://127.0.0.1:%d/wopi/folders/nbadd" % MOCK_PORT
+    st, h, html = req("POST", "/oo/onenote?WOPISrc=" + urllib.parse.quote(src, safe=""), form, hdr, port=SWITCH_PORT)
+    vp = re.search(rb'<iframe src="(/oo/s/([A-Za-z0-9_-]{43})/view\.html)"', html)
+    base = "/oo/s/%s/" % vp.group(2).decode() if vp else "/oo/s/none/"
+    st, h, body = req("GET", base + "view.html", port=SWITCH_PORT)
+    check(st == 200 and b'<button type="button" class="add" id="onenew">Section</button>' in body,
+          "the edit view of a notebook listed as a folder: the band's Section is a button")
+
+    def new(name):
+        st, h, b = req("POST", base + "onenew", urllib.parse.urlencode({"name": name}).encode(), hdr,
+                       port=SWITCH_PORT)
+        try:
+            return st, json.loads(b)
+        except ValueError:
+            return st, b
+
+    del folder_cobalt[:]
+    name = "Neuer Abschnitt ä + 1"
+    st, a = new(name)
+    made = [t for n, t in FOLDERS["nbadd"]["children"] if n == name + ".one"]
+    seen = list(folder_cobalt)
+    check(st == 200 and a == {"ok": True, "section": 1} and len(seen) == 1 and seen[0][1] == name + ".one" and
+          seen[0][4] == "applied" and len(made) == 1,
+          "a new section: one ExecuteCellStorageRelativeRequest to the notebook's folder, the file's name as "
+          "X-WOPI-RelativeTarget in UTF-7 (decoded: %r), applied by the host, and the page told its number (%s %s)"
+          % (seen[0][1] if seen else None, st, a))
+    posts = [hh for m, fid, hh in wopi_seen if m == "FOLDERPOST" and fid == "nbadd"]
+    check(posts and posts[-1].get("X-WOPI-Override") == "COBALT" and seen and
+          seen[0][3]["url"] == urllib.parse.urlsplit(src).path and
+          seen[0][2][:12] == bytes.fromhex("0c000b009ccf29f33994069b"),
+          "... a POST to the folder with X-WOPI-Override COBALT, MS-FSSHTTP's XML naming the folder by its path, "
+          "a Put Changes inside")
+    check(posts and posts[-1].get("Accept-Encoding") == "identity",
+          "... asking for an answer without a content coding (Accept-Encoding: identity): the server decodes none "
+          "(%r)" % (posts[-1].get("Accept-Encoding") if posts else None))
+    rel = posts[-1].get("X-WOPI-RelativeTarget", "") if posts else ""
+    check(rel and all(32 <= ord(c) < 127 for c in rel) and "+" in rel,
+          "... the header itself is ASCII: the name in UTF-7 (%r)" % rel)
+    log = open(logpath).read()
+    check(("OneNote: section created: %s.one: " % name) in log and " bytes through cobalt" in log,
+          "the log says the section was made, and how")
+    st, h, body = req("GET", base + "s1.html", port=SWITCH_PORT)
+    log = open(logpath).read()
+    check(st == 200 and ("OneNote: section shown: %s.one; the worker says: OneNote: read: cobalt" % name) in log and
+          ('>%s</a>' % name).encode() in body.replace(b"&#43;", b"+"),
+          "its page: the new section, read through cobalt from what the host now holds, its tab in the notebook "
+          "(%s)" % st)
+    st, a = new(name)
+    check(st == 200 and a == {"ok": False, "why": "exists"} and len(folder_cobalt) == 1,
+          "the same name again: \"exists\", and the host is not asked (%s)" % a)
+    # a file of that name that someone else made after the view was opened:
+    # the host refuses (coherency failure), nothing is overwritten
+    FILES["othermade"] = {"name": "Other.one", "child": True, "content": sample, "extra": dict(caps),
+                          "cobalt": one_pack.cobalt_answer(sample)}
+    FOLDERS["nbadd"]["children"].append(("Other.one", "othermade"))
+    st, a = new("Other")
+    check(st == 200 and a == {"ok": False, "why": "exists"} and folder_cobalt[-1][4] == "coherency" and
+          FILES["othermade"]["content"] == sample,
+          "a file of that name the view did not know of: the host answers coherency failure, nothing is "
+          "overwritten, the page is told \"exists\" (%s)" % a)
+    before = len(folder_cobalt)
+    bad = [(n, new(n)) for n in ("a/b", "a:b", " lead", "trail.", "~tmp", "", "x" * 121)]
+    check(all(r == (200, {"ok": False, "why": "name"}) for n, r in bad[:5] + bad[6:]) and bad[5][1][0] == 200 and
+          len(folder_cobalt) == before,
+          "names a document library does not take are refused before the host is asked (%s)"
+          % [(n[:6], r[1]) for n, r in bad])
+    FOLDERS["nbadd"]["cobalt_status"] = 501
+    st, a = new("Without Cobalt")
+    del FOLDERS["nbadd"]["cobalt_status"]
+    check(st == 200 and a == {"ok": False, "why": "unsupported"} and
+          "cobalt request failed (a new section)" in open(logpath).read(),
+          "a host that does not take cobalt (501): \"unsupported\", logged (%s)" % a)
+    FOLDERS["nbadd"]["cobalt_xml_error"] = "CellRequestFail"
+    st, a = new("Refused In XML")
+    del FOLDERS["nbadd"]["cobalt_xml_error"]
+    check(st == 200 and a == {"ok": False, "why": "failed"} and
+          "OneNote: section not created: Refused In XML.one: the host did not take it" in open(logpath).read() and
+          "(CellRequestFail)" in open(logpath).read(),
+          "a refusal in the answer's XML: \"failed\", and the log names the host's code (%s)" % a)
+    onenote_new_section_browser_checks(base)
+    FOLDERS["nbraw"] = {"name": "Answers Unread", "children": [("First.one", "onefirst")],
+                        "cobalt_raw": b"\x00\x01 not an answer"}
+    src = "http://127.0.0.1:%d/wopi/folders/nbraw" % MOCK_PORT
+    st, h, html = req("POST", "/oo/onenote?WOPISrc=" + urllib.parse.quote(src, safe=""), form, hdr, port=SWITCH_PORT)
+    vp = re.search(rb'<iframe src="(/oo/s/([A-Za-z0-9_-]{43})/view\.html)"', html)
+    onenote_new_section_unread_browser_checks("/oo/s/%s/" % vp.group(2).decode() if vp else "/oo/s/none/", logpath)
+
+    # a notebook the document library has just made - an empty folder - in
+    # the editing view: it opens, its page has the button and says why it
+    # shows no section, and the first section added is section 0
+    FOLDERS["nbempty"] = {"name": "Just Made", "children": []}
+    src = "http://127.0.0.1:%d/wopi/folders/nbempty" % MOCK_PORT
+    st, h, html = req("POST", "/oo/onenote?WOPISrc=" + urllib.parse.quote(src, safe=""), form, hdr, port=SWITCH_PORT)
+    vp = re.search(rb'<iframe src="(/oo/s/([A-Za-z0-9_-]{43})/view\.html)"', html)
+    base = "/oo/s/%s/" % vp.group(2).decode() if vp else "/oo/s/none/"
+    st, h, body = req("GET", base + "view.html", port=SWITCH_PORT)
+    log = open(logpath).read()
+    check(st == 200 and b'id="onenew"' in body and b"This notebook has no sections yet." in body and
+          b'<a class="d' not in body and
+          "OneNote: notebook without sections: Just Made: the host lists no section in it (an index: no, folders: 0)."
+          " A notebook the document library has just made is empty until a section is added to it; this editing "
+          "view adds one with its Section button" in log,
+          "a notebook just made, an empty folder, in the editing view: it opens, its page has the Section button "
+          "and says it has no section yet, no tab; the log says so (%s)" % st)
+    st, h, b = req("POST", base + "onenew", urllib.parse.urlencode({"name": "Erster"}).encode(), hdr,
+                   port=SWITCH_PORT)
+    try:
+        a = json.loads(b)
+    except ValueError:
+        a = b
+    st2, h2, body2 = req("GET", base + "s0.html", port=SWITCH_PORT)
+    check(st == 200 and a == {"ok": True, "section": 0} and st2 == 200 and b">Erster</a>" in body2 and
+          [n for n, t in FOLDERS["nbempty"]["children"]] == ["Erster.one"],
+          "... and its first section is made in the folder and shown as the notebook's section 0 (%s %s, %s)"
+          % (st, a, st2))
+
+
+def onenote_new_section_browser_checks(base):
+    """The button in Chromium: a click opens the name box with a free name,
+    Enter makes the section, and the page goes to it."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - adding a section in a browser is skipped")
+        return
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1280, "height": 720})
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+        pg.goto("http://127.0.0.1:%d%s" % (SWITCH_PORT, base + "s0.html"))
+        pg.click("#onenew")
+        offered = pg.evaluate("document.querySelector('.newsec') ? document.querySelector('.newsec').value : null")
+        pg.keyboard.press("Enter")
+        # waited for by Playwright itself: its page's address is brought up
+        # to date only while it runs, not during a sleep of this script
+        try:
+            pg.wait_for_url(re.compile(r"/s[1-9][0-9]*\.html$"), timeout=30000)
+        except Exception:
+            pass
+        pg.wait_for_load_state()
+        url = pg.url
+        tab = pg.evaluate("document.querySelector('nav.tabs a.on') ? "
+                          "document.querySelector('nav.tabs a.on').textContent : null")
+        b.close()
+    made = [n for n, t in FOLDERS["nbadd"]["children"] if n == "New Section 1.one"]
+    check(offered == "New Section 1" and re.search(r"/s[1-9][0-9]*\.html$", url) and tab == "New Section 1" and made and
+          not errs,
+          "in Chromium the button offers a free name, Enter makes the section and the page goes to it "
+          "(%r, %s, %r, errors %s)" % (offered, url, tab, errs))
+
+
+def onenote_new_section_unread_browser_checks(base, logpath):
+    """In Chromium, the two ways a new section's answer ends with the name box
+    closed by the page itself (web/onenote.js, close): a host that makes the
+    section and answers with bytes the server cannot read (seen on SharePoint
+    Server 2019) - the server finds the file in the folder's listing, and the
+    page goes to it; and a name the notebook has - the page says so. Closing
+    the box while it has the focus makes the browser send it "blur" during
+    the removal; done twice, the second removal threw and the page stayed at
+    "Creating the section..."."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - an unread answer in a browser is skipped")
+        return
+    texts = {}
+    with open(os.path.join(HERE, "..", "lang", "en-US.lang"), encoding="utf-8") as f:
+        for line in f:
+            k, sep, v = line.partition(" = ")
+            if sep:
+                texts[k.strip()] = v.rstrip("\n")
+
+    def make(pg, name):
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+        pg.goto("http://127.0.0.1:%d%s" % (SWITCH_PORT, base + "s0.html"))
+        pg.click("#onenew")
+        if name is not None:
+            pg.fill(".newsec", name)
+        answer = None
+        try:
+            with pg.expect_response(lambda r: r.url.endswith("/onenew"), timeout=60000) as ri:
+                pg.keyboard.press("Enter")
+            answer = ri.value.status
+        except Exception as e:
+            errs.append("no answer: %s" % e)
+        # the body, while the page has not gone on: a page that went to the
+        # new section has left it behind, and the address says what it was
+        try:
+            answer = (answer, ri.value.text())
+        except Exception:
+            answer = (answer, None)
+        # the page's own handling of the answer: a moment by the browser's
+        # clock (Playwright runs it while it waits), then the page it is on
+        try:
+            pg.wait_for_url(re.compile(r"/s[1-9][0-9]*\.html$"), timeout=3000)
+        except Exception:
+            pass
+        pg.wait_for_load_state()
+        stat = pg.evaluate("document.querySelector('.stat') ? document.querySelector('.stat').textContent : null")
+        box = pg.evaluate("!!document.querySelector('.newsec')")
+        tab = pg.evaluate("document.querySelector('nav.tabs a.on') ? "
+                          "document.querySelector('nav.tabs a.on').textContent : null")
+        return answer, stat, box, pg.url, tab, errs
+
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        unread = make(b.new_page(viewport={"width": 1280, "height": 720}), None)
+        exists = make(b.new_page(viewport={"width": 1280, "height": 720}), "First")
+        b.close()
+    log = open(logpath).read()
+    check(unread[0][0] == 200 and unread[0][1] in (None, '{"ok":true,"section":1}') and
+          re.search(r"/s1\.html$", unread[3]) and
+          unread[4] == "New Section 1" and not unread[5] and
+          "OneNote: new section: New Section 1.one: the host's answer was not read; the answer's Content-Type: "
+          "application/octet-stream; the worker says: " in log and
+          "the file has 16 bytes, beginning 0001206e6f7420616e20616e73776572 (\".. not an answer\")" in log and
+          "OneNote: section created: New Section 1.one: " in log and
+          "the host's answer was not read, the folder's listing names the file" in log,
+          "a host that makes the section and answers with bytes the server cannot read: the log names the answer's "
+          "Content-Type, size and first bytes, the folder's listing says it was made, and the page goes to it "
+          "(%r, %s, %r, errors %s)" % (unread[0], unread[3], unread[4], unread[5]))
+    check(exists[0] == (200, '{"ok":false,"why":"exists"}') and exists[1] == texts.get("js.one.newexists") and
+          not exists[2] and not exists[5],
+          "a name the notebook has: the page closes the name box and says so, without a script error "
+          "(%r, %r, box %s, errors %s)" % (exists[0], exists[1], exists[2], exists[5]))
+
+
 def onenote_view_checks(logpath):
     """The OneNote view: a notebook - a folder to the host - is shown read-only
     as the pages of its sections, each read by a worker when it is first
@@ -2984,6 +3683,9 @@ def onenote_view_checks(logpath):
     FILES["onepack"] = {"name": "Kept By SharePoint.one", "content": packed, "child": True}
     FOLDERS["nbbad"] = {"name": "Only Broken", "children": [("Broken.one", "onebad"),
                                                             ("Kept By SharePoint.one", "onepack")]}
+    # a notebook as the document library makes it ("New" - "OneNote
+    # notebook"): an empty folder, until OneNote adds its first section
+    FOLDERS["nbnew"] = {"name": "Ein Test Book", "children": []}
     # and a whole one: one_pack.py's own sample, made here (no one's notebook
     # is in the repository) - two pages, the first one's paragraph replaced
     # by its second revision, a picture; the second page a subpage; a third
@@ -3069,6 +3771,20 @@ def onenote_view_checks(logpath):
     check(st == 200 and b"This section could not be shown." in body and
           st2 == 200 and b"This section could not be shown." in body2,
           "a notebook none of whose sections can be read shows each tab's page saying so")
+    st, h, html = open_one(folder_src("nbnew"))
+    vp = view_of(html)
+    st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    ref = re.search(rb"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", body)
+    ref = ref.group(1).decode() if ref else None
+    with open(logpath, errors="replace") as f:
+        log = f.read()
+    check(b"This notebook has no sections that can be shown." in body and ref and
+          any("OneNote: notebook without sections: Ein Test Book: the host lists no section in it (an index: no, "
+              "folders: 0). A notebook the document library has just made is empty until a section is added to "
+              "it; this view does not add sections (it is not an editing view)" in l and ref in l
+              for l in log.splitlines()),
+          "a notebook just made, an empty folder, in a view that does not edit: the page says it has no sections, "
+          "and the log line of its reference says what the host listed and why (%s, %s)" % (st, ref))
     with open(logpath, errors="replace") as f:
         log = f.read()
     check(any("section not shown: Kept By SharePoint.one: worker exit code 17: the OneNote section could not be "

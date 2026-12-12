@@ -58,6 +58,7 @@
 #include "font.h"
 #include "text.h"
 #include "lok_abi.h"
+#include "fsshttp.h"
 #include "onemodel.h"
 #include "onehtml.h"
 #include "onetoc.h"
@@ -7484,6 +7485,7 @@ static int file_put64(const struct dsc$descriptor *path, const struct dsc64$desc
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-06  Bruli       Claude       Ink strokes counted
+*   2026-12-12  Bruli       Claude       Says when the section came through cobalt
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7493,6 +7495,9 @@ static void one_note(const one_doc_info *info)
     static const $DESCRIPTOR(d_read, "OneNote: read");
     static const $DESCRIPTOR(k_store, "revision store");
     static const $DESCRIPTOR(k_pkg, "server packaging, data elements ");
+    /* the same data elements, from SharePoint's answer to a cobalt Query
+     * Changes (onepkg.h): the log says which way the section came */
+    static const $DESCRIPTOR(k_cobalt, "cobalt (MS-FSSHTTPB), data elements ");
     static const $DESCRIPTOR(k_frag, " (fragments ");
     static const $DESCRIPTOR(k_spaces, "), object spaces ");
     static const $DESCRIPTOR(k_objects, ", objects ");
@@ -7513,7 +7518,7 @@ static void one_note(const one_doc_info *info)
     /* a note for the log: STR$ statuses are not checked (dsc.h) - a failed
      * call only makes it shorter */
     if (info->packaged) {
-        str$copy_dx(&t, &k_pkg);
+        str$copy_dx(&t, info->cobalt ? &k_cobalt : &k_pkg);
         dsc_append_u64(&t, info->pkg.elements);
         str$append(&t, &k_frag);
         dsc_append_u64(&t, info->pkg.fragments);
@@ -7663,6 +7668,180 @@ done:
 }
 
 /*
+* Function: cobalt_binary
+*
+* Description: What the service fetched through cobalt arrives as the host sent
+*              it: MS-WOPI says a cobalt answer is MS-FSSHTTP's XML Body
+*              element, which holds the binary answer as base64 text or names
+*              it as a MIME part (fsshttp.h). Such an answer has its binary
+*              taken out into *bin - allocated in the default zone, *owned set
+*              (dsc64_free1(bin, 0)). Anything else - a section file, whose
+*              first bytes are its file type's GUID, or a bare binary answer
+*              - is *bin as it is: a view of file, *owned 0. Returns as
+*              fsshttp_unwrap does: ONE_S_OK; ONE_E_REJECTED where the host's
+*              XML reports an error (its code's text in code); ONE_E_CORRUPT,
+*              ONE_E_NOMEM; with the reason in *why.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       file       dsc64$descriptor *  const           IN
+*       bin        dsc64$descriptor *  -               OUT
+*       owned      int *               -               OUT
+*       code       dsc$descriptor *    -               IN/OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file or code
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (MS-FSSHTTP around a cobalt answer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned int cobalt_binary(const struct dsc64$descriptor *file, struct dsc64$descriptor *bin, int *owned,
+                                  struct dsc$descriptor *code, const struct dsc$descriptor **why)
+{
+    DSC64_IN_OPT(file);
+    DSC_IN(code);
+    unsigned int st = ONE_S_OK;
+    *owned = 0;
+    if (one_cobalt_is(file) || !fsshttp_is_answer(file)) {
+        dsc64_part(bin, file, 0, file->dsc64$q_length);
+    } else {
+        st = fsshttp_unwrap(0, file, bin, code, why);
+        *owned = st == ONE_S_OK;
+    }
+    return st;
+}
+
+/*
+* Function: diag_host
+*
+* Description: A diagnostic for the service's log: what, and as its detail the
+*              reason why (if any) followed by the host's error code in
+*              parentheses (if code has one).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       what       dsc$descriptor *  const           IN
+*       why        dsc$descriptor *  const           IN
+*       code       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if what, why or
+*               code are not a valid descriptor.
+*               Through diag: changes g_diag.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (MS-FSSHTTP around a cobalt answer)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void diag_host(const struct dsc$descriptor *what, const struct dsc$descriptor *why,
+                      const struct dsc$descriptor *code)
+{
+    DSC_IN(what);
+    DSC_IN_OPT(why);
+    DSC_IN(code);
+    static const $DESCRIPTOR(k_open, " (");
+    static const $DESCRIPTOR(k_close, ")");
+    $DESCRIPTOR_D(text);
+    struct dsc64$descriptor detail;
+    if (why) str$copy_dx(&text, why);
+    if (code->dsc$w_length) {
+        str$append(&text, &k_open);
+        str$append(&text, code);
+        str$append(&text, &k_close);
+    }
+    dsc64_of(&detail, &text);
+    diag(what, text.dsc$w_length ? &detail : NULL);
+    str$free1_dx(&text);
+}
+
+/* how many of a file's first bytes diag_begin shows: enough for any form's
+ * opening (an XML declaration, MIME headers, a binary's versions and
+ * signature, a OneNote file's GUID), too few to carry what a page says */
+#define BEGIN_SHOWN 24u
+
+/*
+* Function: diag_begin
+*
+* Description: A diagnostic for the service's log for a file this worker could
+*              not take apart: what, and as its detail the reason why (if any),
+*              the file's size, and its first bytes (at most BEGIN_SHOWN), in
+*              hexadecimal and as text - printable ASCII as it is, any other
+*              byte as a point. A host's answer in a form the reader does not
+*              know is identified by that line alone, without the file, which
+*              the worker's job directory does not keep.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       what       dsc$descriptor *    const           IN
+*       why        dsc$descriptor *    const           IN
+*       file       dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if what, why or
+*               file are not a valid descriptor.
+*               Through diag: changes g_diag.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (an answer of SharePoint the reader did not know)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void diag_begin(const struct dsc$descriptor *what, const struct dsc$descriptor *why,
+                       const struct dsc64$descriptor *file)
+{
+    DSC_IN(what);
+    DSC_IN_OPT(why);
+    DSC64_IN(file);
+    static const $DESCRIPTOR(k_has, "; the file has ");
+    static const $DESCRIPTOR(k_begins, " bytes, beginning ");
+    static const $DESCRIPTOR(k_open, " (\"");
+    static const $DESCRIPTOR(k_close, "\")");
+    $DESCRIPTOR_D(text);
+    struct dsc64$descriptor detail, head;
+    struct dsc$descriptor shown;
+    char asc[BEGIN_SHOWN];
+    uint8_t c;
+    uint64_t i;
+    if (why) str$copy_dx(&text, why);
+    str$append(&text, &k_has);
+    dsc_append_u64(&text, file->dsc64$q_length);
+    if (file->dsc64$q_length) {
+        /* the first bytes as a view (clamped to the file), then the same
+         * bytes as a 32-bit string for the hex digits; asc is filled from
+         * that view byte by byte, so nothing is read past what the file has */
+        dsc64_part(&head, file, 0, BEGIN_SHOWN);
+        (void) dsc64_text(&shown, &head, 0, head.dsc64$q_length);
+        str$append(&text, &k_begins);
+        dsc_append_hex(&text, &shown);
+        for (i = 0; i < head.dsc64$q_length; i++) {
+            (void) dsc64_get(&c, 1u, &head, i);
+            asc[i] = c >= 0x20u && c < 0x7Fu ? (char) c : '.';
+        }
+        dsc_view(&shown, asc, (size_t) head.dsc64$q_length);
+        str$append(&text, &k_open);
+        str$append(&text, &shown);
+        str$append(&text, &k_close);
+    }
+    dsc64_of(&detail, &text);
+    diag(what, &detail);
+    str$free1_dx(&text);
+}
+
+/*
 * Function: run_onenote
 *
 * Description: The worker's work for a OneNote section (in names a .one file):
@@ -7685,9 +7864,9 @@ done:
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if in or out
 *               are not a valid descriptor.
-*               Through diag, file_get64, file_put64, one_note: changes dsc_nul
-*               and g_diag; writes files, pipes or devices; opens or creates
-*               files.
+*               Through diag, diag_begin, diag_host, file_get64, file_put64,
+*               one_note: changes dsc_nul and g_diag; writes files, pipes or
+*               devices; opens or creates files.
 *
 * Change history:
 *
@@ -7695,6 +7874,8 @@ done:
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       Exit codes of its own (WX_ONE_*)
 *   2026-12-06  Bruli       Claude       Notes what the reading met (one_note)
+*   2026-12-12  Bruli       Claude       A section fetched through cobalt taken out of MS-FSSHTTP's XML
+*   2026-12-13  Bruli       Claude       An unreadable answer logged with its size and first bytes (diag_begin)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7708,22 +7889,31 @@ static int run_onenote(const struct dsc$descriptor *in, const struct dsc$descrip
     static const $DESCRIPTOR(d_html, "OneNote: the pages could not be written");
     buf file, html;
     const struct dsc$descriptor *why = NULL;
-    struct dsc64$descriptor detail;
+    struct dsc64$descriptor image;
+    $DESCRIPTOR_D(code);
     one_doc *doc;
-    int rc = WX_OK;
+    int rc = WX_OK, owned = 0;
     /* the default zone: the worker does this one thing and ends, and the
      * zone goes with the process */
     buf_init(&file, 0, ONE_FILE_MAX);
     buf_init(&html, 0, 0);
+    dsc64_init(&image);
     if (!file_get64(in, &file)) {
         diag(&d_read, NULL);
         rc = WX_ONE_READ;
         goto done;
     }
-    doc = one_doc_open(0, &file.d, &why);
+    /* a section fetched through cobalt: its binary out of the XML first */
+    if (cobalt_binary(&file.d, &image, &owned, &code, &why) != ONE_S_OK) {
+        diag_host(&d_open, why, &code);
+        rc = WX_ONE_READ;
+        goto done;
+    }
+    doc = one_doc_open(0, &image, &why);
     if (!doc) {
-        if (why) dsc64_of(&detail, why);
-        diag(&d_open, why ? &detail : NULL);
+        /* with the size and the first bytes: an answer in a form the reader
+         * does not know is named by the log line itself */
+        diag_begin(&d_open, why, &image);
         rc = WX_ONE_READ;
         goto done;
     }
@@ -7739,6 +7929,8 @@ static int run_onenote(const struct dsc$descriptor *in, const struct dsc$descrip
         if (info.packaged || info.pictures_other || info.pictures_none) one_note(&info);
     }
 done:
+    if (owned) dsc64_free1(&image, 0);
+    str$free1_dx(&code);
     buf_free(&html);
     buf_free(&file);
     return rc;
@@ -8013,6 +8205,50 @@ static int onesave_result(const struct dsc$descriptor *prof, const struct dsc$de
 }
 
 /*
+* Function: rnd_from_hex
+*
+* Description: The service's random bytes (onesave_rnd hands them to the
+*              writer), from a line of lower-case hexadecimal digits - an even
+*              number of them, at most twice ONESAVE_RND_MAX. 1, or 0 for a
+*              line that is not that (nothing is kept then).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       line       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if line is not
+*               a valid descriptor.
+*               Changes g_rnd_at and g_rnd_n.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New: out of run_onesave, for a new section too
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int rnd_from_hex(const struct dsc$descriptor *line)
+{
+    DSC_IN(line);
+    unsigned short i, n = line->dsc$w_length;
+    int ok = !(n & 1u) && n / 2u <= ONESAVE_RND_MAX;
+    g_rnd_n = 0;
+    g_rnd_at = 0;
+    for (i = 0; ok && i < n; i++) {
+        char c = line->dsc$a_pointer[i];
+        unsigned h = c >= '0' && c <= '9' ? (unsigned) (c - '0') : c >= 'a' && c <= 'f' ? (unsigned) (c - 'a' + 10) : 16u;
+        if (h == 16u) ok = 0;
+        else if (i & 1u) g_rnd_bytes[i / 2u] = (uint8_t) (g_rnd_bytes[i / 2u] | h);
+        else g_rnd_bytes[i / 2u] = (uint8_t) (h << 4);
+    }
+    if (ok) g_rnd_n = n / 2u;
+    else mem_fill(g_rnd_bytes, 0, sizeof g_rnd_bytes);
+    return ok;
+}
+
+/*
 * Function: run_onesave
 *
 * Description: The worker's work for a OneNote section that is saved (in names
@@ -8037,15 +8273,17 @@ static int onesave_result(const struct dsc$descriptor *prof, const struct dsc$de
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if in, prof or
 *               out are not a valid descriptor.
-*               Changes g_rnd_at and g_rnd_n.
-*               Through diag, file_get64, file_put64, onesave_result: changes
-*               dsc_nul and g_diag; writes files, pipes or devices; opens or
-*               creates files.
+*               Through diag, diag_begin, diag_host, file_get64, file_put64,
+*               onesave_result and 1 more: changes dsc_nul, g_diag, g_rnd_at
+*               and g_rnd_n; writes files, pipes or devices; opens or creates
+*               files.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*   2026-12-12  Bruli       Claude       A section fetched through cobalt taken out of MS-FSSHTTP's XML
+*   2026-12-13  Bruli       Claude       An unreadable answer logged with its size and first bytes (diag_begin)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8069,44 +8307,48 @@ static int run_onesave(const struct dsc$descriptor *in, const struct dsc$descrip
     buf file, edits;
     $DESCRIPTOR_D(epath);
     struct dsc$descriptor line, key, old, text;
-    struct dsc64$descriptor detail, saved, t64;
+    struct dsc64$descriptor detail, saved, t64, image;
+    $DESCRIPTOR_D(code);
     const struct dsc$descriptor *why = NULL;
     one_doc *doc;
     uint64_t at = 0, page, pass;
     uint8_t guid[16];
     uint32_t num;
-    unsigned i;
-    int rc = WX_OK;
+    int rc = WX_OK, owned = 0;
 
     buf_init(&file, 0, ONE_FILE_MAX);
     buf_init(&edits, 0, ONESAVE_EDITS_MAX);
     dsc64_init(&saved);
+    dsc64_init(&image);
     if (!$VMS_STATUS_SUCCESS(str$concat(&epath, prof, &k_edits, DSC_END)) || !file_get64(&epath, &edits) ||
         !onesave_line(&edits.d, &at, &line) || str$compare_eql(&line, &k_head) != 0 ||
-        !onesave_line(&edits.d, &at, &line) || (line.dsc$w_length & 1u) || line.dsc$w_length / 2u > ONESAVE_RND_MAX) {
+        !onesave_line(&edits.d, &at, &line)) {
         diag(&d_edits, NULL);
         rc = WX_ONE_READ;
         goto done;
     }
-    /* the random bytes, from their hexadecimal digits */
-    g_rnd_n = line.dsc$w_length / 2u;
-    g_rnd_at = 0;
-    for (i = 0; i < line.dsc$w_length; i++) {
-        char c = line.dsc$a_pointer[i];
-        unsigned h = c >= '0' && c <= '9' ? (unsigned) (c - '0') : c >= 'a' && c <= 'f' ? (unsigned) (c - 'a' + 10) : 16u;
-        if (h == 16u) { diag(&d_edits, NULL); rc = WX_ONE_READ; goto done; }
-        if (i & 1u) g_rnd_bytes[i / 2u] = (uint8_t) (g_rnd_bytes[i / 2u] | h);
-        else g_rnd_bytes[i / 2u] = (uint8_t) (h << 4);
+    if (!rnd_from_hex(&line)) {
+        diag(&d_edits, NULL);
+        rc = WX_ONE_READ;
+        goto done;
     }
     if (!file_get64(in, &file)) {
         diag(&d_read, NULL);
         rc = WX_ONE_READ;
         goto done;
     }
-    doc = one_doc_open(0, &file.d, &why);
+    /* a section fetched through cobalt: its binary out of the XML first;
+     * the document borrows it until the save is written */
+    if (cobalt_binary(&file.d, &image, &owned, &code, &why) != ONE_S_OK) {
+        diag_host(&d_open, why, &code);
+        rc = WX_ONE_READ;
+        goto done;
+    }
+    doc = one_doc_open(0, &image, &why);
     if (!doc) {
-        if (why) dsc64_of(&detail, why);
-        diag(&d_open, why ? &detail : NULL);
+        /* with the size and the first bytes: an answer in a form the reader
+         * does not know is named by the log line itself */
+        diag_begin(&d_open, why, &image);
         rc = WX_ONE_READ;
         goto done;
     }
@@ -8165,10 +8407,285 @@ done:
     /* the random bytes are not left in memory a later fault report could
      * show (they made the identities of what was just written) */
     mem_fill(g_rnd_bytes, 0, sizeof g_rnd_bytes);
+    if (owned) dsc64_free1(&image, 0);
+    str$free1_dx(&code);
     str$free1_dx(&epath);
     buf_free(&edits);
     buf_free(&file);
     return rc;
+}
+
+/* the host's answer to a Put Changes is a short message (an envelope, a
+ * sub-response, the host's knowledge of the section): a megabyte is far
+ * more than one holds, and caps what the worker takes in */
+#define ONEPUT_ANSWER_MAX (1024u * 1024u)
+
+/*
+* Function: run_oneput
+*
+* Description: The worker's work for the host's answer to a cobalt Put Changes
+*              (in, a file ending ".cobalt"; app.c, onesave_cobalt): it is read
+*              here, in the sandbox, as every answer from the host is
+*              (onepkg.h, one_cobalt_put_result), and its outcome is the word
+*              beside the profile, as a save's is: "applied" - the host took
+*              the change; "coherency" - the section changed after it was read
+*              (Cell Error 12), so the service reads it again and redoes the
+*              edits; "rejected" - the host refused it for another reason,
+*              which the diagnostic names with the error's code. An answer that
+*              cannot be read is an exit code and a diagnostic, not a word.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       in         dsc$descriptor *  const           IN
+*       prof       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if in or prof
+*               are not a valid descriptor.
+*               Through diag, diag_begin, diag_host, file_get64,
+*               onesave_result: changes dsc_nul and g_diag; writes files, pipes
+*               or devices; opens or creates files.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (saving through cobalt)
+*   2026-12-12  Bruli       Claude       The answer taken out of MS-FSSHTTP's XML; a refusal in it
+*   2026-12-13  Bruli       Claude       An unreadable answer logged with its size and first bytes (diag_begin)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int run_oneput(const struct dsc$descriptor *in, const struct dsc$descriptor *prof)
+{
+    DSC_IN(in);
+    DSC_IN(prof);
+    static const $DESCRIPTOR(d_read, "OneNote: the host's answer to the change could not be read");
+    static const $DESCRIPTOR(d_refused, "OneNote: the host did not take the change");
+    static const $DESCRIPTOR(k_code, ", error code ");
+    static const $DESCRIPTOR(w_applied, "applied");
+    static const $DESCRIPTOR(w_coherency, "coherency");
+    static const $DESCRIPTOR(w_rejected, "rejected");
+    buf file;
+    $DESCRIPTOR_D(text);
+    $DESCRIPTOR_D(xcode);
+    struct dsc64$descriptor detail, image;
+    const struct dsc$descriptor *why = NULL;
+    uint32_t code = 0;
+    unsigned int st, xst;
+    int rc = WX_OK, owned = 0;
+
+    buf_init(&file, 0, ONEPUT_ANSWER_MAX);
+    dsc64_init(&image);
+    if (!file_get64(in, &file)) {
+        diag(&d_read, NULL);
+        rc = WX_ONE_READ;
+    } else if ((xst = cobalt_binary(&file.d, &image, &owned, &xcode, &why)) == ONE_E_REJECTED) {
+        /* the host refused the change in its XML (MS-FSSHTTP): a refusal
+         * like a Cell Error, with the code it gave */
+        diag_host(&d_refused, why, &xcode);
+        if (!onesave_result(prof, &w_rejected)) rc = WX_ONE_WRITE;
+    } else if (xst != ONE_S_OK) {
+        diag_host(&d_read, why, &xcode);
+        rc = WX_ONE_READ;
+    } else {
+        st = one_cobalt_put_result(&image, &code, &why);
+        if (st == ONE_E_CORRUPT || st == ONE_E_BADARG) {
+            /* the size and the first bytes, as for a section (diag_begin) */
+            diag_begin(&d_read, why, &image);
+            rc = WX_ONE_READ;
+        } else {
+            if (st != ONE_S_OK) {
+                /* the reason and the code, for the log line of the save */
+                if (why) str$copy_dx(&text, why);
+                str$append(&text, &k_code);
+                dsc_append_u64(&text, code);
+                dsc64_of(&detail, &text);
+                diag(&d_refused, &detail);
+            }
+            if (!onesave_result(prof, st == ONE_S_OK ? &w_applied : st == ONE_E_COHERENCY ? &w_coherency
+                                                                                          : &w_rejected))
+                rc = WX_ONE_WRITE;
+        }
+    }
+    if (owned) dsc64_free1(&image, 0);
+    str$free1_dx(&xcode);
+    str$free1_dx(&text);
+    buf_free(&file);
+    return rc;
+}
+
+/* ---- a new OneNote section (run_onenew) -----------------------------------
+ *
+ * The service asks for the request that makes a new section in a notebook's
+ * folder (onepkg.h, one_pkg_new_section) with a file of its own in the job
+ * directory, named "<something>.onenew": its first line "onenew 1", then, a
+ * line each, the random bytes in hexadecimal (as a save's: the writer needs
+ * fresh GUIDs, and the worker has no randomness of its own), the time of the
+ * request as a FILETIME in decimal (the worker reads no clock: the time is
+ * the service's), the section's colour as six hexadecimal digits (a
+ * COLORREF, 0x00BBGGRR), and the file name in UTF-8 with its extension. The
+ * worker writes the request to out; the service sends it and has the
+ * host's answer read as a save's is (run_oneput). The name goes into the
+ * request only as its CRC (Header.crcName); the service has checked it, and
+ * here it must be valid UTF-8 and end in ".one". */
+#define ONENEW_MAX 8192u   /* the parameters file, at most                    */
+
+/*
+* Function: run_onenew
+*
+* Description: The request that makes a new section, from the parameters file
+*              in (above) to out. WX_OK; WX_ONE_READ for parameters that are
+*              not what the service writes, WX_ONE_WRITE for a request not made
+*              or not written - each with a reason in the note.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       in         dsc$descriptor *  const           IN
+*       out        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if in or out
+*               are not a valid descriptor.
+*               Through diag, file_get64, file_put64, rnd_from_hex: changes
+*               dsc_nul, g_diag, g_rnd_at and g_rnd_n; writes files, pipes or
+*               devices; opens or creates files.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int run_onenew(const struct dsc$descriptor *in, const struct dsc$descriptor *out)
+{
+    DSC_IN(in);
+    DSC_IN(out);
+    static const $DESCRIPTOR(k_head, "onenew 1");
+    static const $DESCRIPTOR(k_one, ".one");
+    static const $DESCRIPTOR(d_params, "OneNote: the parameters of a new section are not what the service writes");
+    static const $DESCRIPTOR(d_make, "OneNote: the request for a new section could not be made");
+    static const $DESCRIPTOR(d_write, "OneNote: the request for a new section could not be written");
+    buf params;
+    struct dsc$descriptor line, tail;
+    struct dsc64$descriptor name16, req, detail;
+    $DESCRIPTOR_D(w16);
+    const struct dsc$descriptor *why = NULL;
+    uint64_t at = 0, created = 0;
+    uint32_t colour = 0;
+    unsigned short i;
+    int rc = WX_OK, ok;
+
+    buf_init(&params, 0, ONENEW_MAX);
+    dsc64_init(&req);
+    ok = file_get64(in, &params) && onesave_line(&params.d, &at, &line) && str$compare_eql(&line, &k_head) == 0 &&
+         onesave_line(&params.d, &at, &line) && rnd_from_hex(&line) && onesave_line(&params.d, &at, &line) &&
+         dsc_to_u64(&line, &created) && onesave_line(&params.d, &at, &line) && line.dsc$w_length == 6u;
+    /* the colour: six hexadecimal digits */
+    for (i = 0; ok && i < 6u; i++) {
+        char c = line.dsc$a_pointer[i];
+        unsigned h = c >= '0' && c <= '9' ? (unsigned) (c - '0') : c >= 'a' && c <= 'f' ? (unsigned) (c - 'a' + 10) : 16u;
+        if (h == 16u) ok = 0;
+        else colour = (colour << 4) | h;
+    }
+    /* the name: UTF-8 with its extension, to UTF-16LE for its CRC */
+    ok = ok && onesave_line(&params.d, &at, &line) && line.dsc$w_length > k_one.dsc$w_length;
+    if (ok) {
+        dsc_part(&tail, &line, line.dsc$w_length - k_one.dsc$w_length, k_one.dsc$w_length);
+        ok = str$case_blind_compare(&tail, &k_one) == 0 && $VMS_STATUS_SUCCESS(utf8_to_utf16_dx(&w16, &line));
+    }
+    /* utf8_to_utf16_dx ends the text with a code unit of 0, as Windows
+     * takes it; the writer takes the name without one and adds the null
+     * character the CRC is taken over itself */
+    ok = ok && w16.dsc$w_length >= 4u;
+    if (!ok) {
+        diag(&d_params, NULL);
+        rc = WX_ONE_READ;
+    } else {
+        dsc64_of(&name16, &w16);
+        name16.dsc64$q_length -= 2u;
+        if (one_pkg_new_section(0, onesave_rnd, &name16, created, colour, &req, &why) != ONE_S_OK) {
+            if (why) dsc64_of(&detail, why);
+            diag(&d_make, why ? &detail : NULL);
+            rc = WX_ONE_WRITE;
+        } else if (!file_put64(out, &req)) {
+            diag(&d_write, NULL);
+            rc = WX_ONE_WRITE;
+        }
+    }
+    if (req.dsc64$pq_pointer) dsc64_free1(&req, 0);
+    mem_fill(g_rnd_bytes, 0, sizeof g_rnd_bytes);
+    str$free1_dx(&w16);
+    buf_free(&params);
+    return rc;
+}
+
+/*
+* Function: is_new_request
+*
+* Description: 1 if the worker's input s names the parameters of a new section
+*              (run_onenew): a name the service gives such a file, ending in
+*              ".onenew".
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       s          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int is_new_request(const struct dsc$descriptor *s)
+{
+    DSC_IN(s);
+    static const $DESCRIPTOR(k_onenew, ".onenew");
+    struct dsc$descriptor tail;
+    if (s->dsc$w_length < k_onenew.dsc$w_length) return 0;
+    dsc_part(&tail, s, s->dsc$w_length - k_onenew.dsc$w_length, k_onenew.dsc$w_length);
+    return str$case_blind_compare(&tail, &k_onenew) == 0;
+}
+
+/*
+* Function: is_put_answer
+*
+* Description: 1 if the name s ends in ".cobalt" (in any case): the service
+*              names so the host's answer to a Put Changes it sent, for the
+*              worker to read (run_oneput).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       s          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (saving through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int is_put_answer(const struct dsc$descriptor *s)
+{
+    DSC_IN(s);
+    static const $DESCRIPTOR(k_cobalt, ".cobalt");
+    struct dsc$descriptor tail;
+    if (s->dsc$w_length < k_cobalt.dsc$w_length) return 0;
+    dsc_part(&tail, s, s->dsc$w_length - k_cobalt.dsc$w_length, k_cobalt.dsc$w_length);
+    return str$case_blind_compare(&tail, &k_cobalt) == 0;
 }
 
 /*
@@ -8259,8 +8776,8 @@ static int is_section(const struct dsc$descriptor *s)
 *
 * Side effects: Changes g_alias_path, g_before, g_diag, g_diag_path,
 *               g_fonts_path, g_list_path, g_seen, g_t0 and g_want_path.
-*               Through dsc_set_fatal_output, run, run_edit, run_onenote,
-*               run_onesave, run_onetoc and 1 more: changes dsc_nul, g_all,
+*               Through dsc_set_fatal_output, run, run_edit, run_onenew,
+*               run_onenote, run_oneput and 3 more: changes dsc_nul, g_all,
 *               g_cb_mark, g_cb_marked, g_doc_h, g_doc_w, g_drawn, g_exe_base
 *               and 32 more; writes files, pipes or devices; opens or creates
 *               files; starts threads; loads libraries into the process.
@@ -8273,6 +8790,7 @@ static int is_section(const struct dsc$descriptor *s)
 *   2026-12-06  Bruli       Claude       A .onetoc2 index goes to run_onetoc
 *   2026-12-08  Bruli       Claude       A section to a section is a save (run_onesave)
 *   2026-12-11  Bruli       Claude       Mode warm: a worker that starts LibreOffice before its document is known
+*   2026-12-12  Bruli       Claude       The answer to a Put Changes read (run_oneput)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8318,6 +8836,12 @@ static int main_utf8(int argc, struct dsc$descriptor *argv)
      * cannot read one; a section to a section is a save of the edits beside
      * the profile (run_onesave) */
     if (is_section(&argv[3]) && is_section(&argv[4])) return run_onesave(&argv[3], &argv[2], &argv[4]);
+    /* the host's answer to a cobalt Put Changes the service sent: its
+     * outcome beside the profile (run_oneput); the output name is unused */
+    if (is_put_answer(&argv[3])) return run_oneput(&argv[3], &argv[2]);
+    /* the parameters of a new section: the request that makes it, to the
+     * output (run_onenew) */
+    if (is_new_request(&argv[3])) return run_onenew(&argv[3], &argv[4]);
     if (is_section(&argv[3])) return run_onenote(&argv[3], &argv[4]);
     if (is_index(&argv[3])) return run_onetoc(&argv[3], &argv[4]);
     return run(&argv[1], &argv[2], &argv[3], &argv[4]);

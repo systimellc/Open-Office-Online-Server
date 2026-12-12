@@ -118,6 +118,7 @@ doc.fetch.failed = Nepavyko įkelti dokumento iš jo adreso.
 one.prepare = Nepavyko parengti bloknoto.
 one.list = Dokumentų biblioteka negalėjo pateikti bloknoto sekcijų sąrašo.
 one.none = Šiame bloknote nėra sekcijų, kurias būtų galima rodyti.
+one.empty_edit = Šiame bloknote dar nėra sekcijų. Pirmąją pridėkite mygtuku + Sekcija virš sąrašo.
 one.section_bad = Nepavyko parodyti šios sekcijos.
 one.sections_more = Nerodomos sekcijos: {1} (bloknotas rodo daugiausia {2}).
 one.untitled = Puslapis be pavadinimo
@@ -208,6 +209,14 @@ js.one.refused = Neįrašyta: ši pastraipa dar negali priimti šio pakeitimo.
 js.one.locked = Neįrašyta: sekciją užrakino kažkas kitas.
 js.one.denied = Neįrašyta: jums neleidžiama keisti šios sekcijos.
 js.one.failed = Neįrašyta: serveris negalėjo įrašyti pakeitimo.
+js.one.newsection = Nauja sekcija
+js.one.creating = Kuriama sekcija…
+js.one.created = Sekcija sukurta. Norėdami ją pamatyti, vėl atidarykite bloknotą.
+js.one.newname = Sekcijos pavadinime negali būti " * : < > ? / \ | # %, ir jis negali prasidėti ar baigtis tarpu ar tašku.
+js.one.newexists = Nesukurta: bloknote jau yra sekcija tokiu pavadinimu.
+js.one.newdenied = Nesukurta: jums neleidžiama pridėti sekcijų į šį bloknotą.
+js.one.newunsupported = Nesukurta: ši dokumentų biblioteka negali pridėti sekcijų per šį serverį.
+js.one.newfailed = Nesukurta: serveris negalėjo sukurti sekcijos.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Komandos

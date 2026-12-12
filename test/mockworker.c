@@ -29,7 +29,9 @@
  * a fixed function of that input, and SAVE writes a fixed marker to the
  * given path so the end-to-end test can confirm that PutFile delivered
  * exactly those bytes to the host. Plain C with the C library - this is
- * not part of the product and not subject to the no-libc rule.
+ * not part of the product and not subject to the no-libc rule - except
+ * for filling memory: that is VMSRT's vrt$$fill (movc.c, linked in), never
+ * memset.
  */
 #define _GNU_SOURCE
 #include <stdint.h>
@@ -38,6 +40,8 @@
 #include <string.h>
 #include <stdarg.h>
 #include <unistd.h>
+
+#include "vrt_int.h"      /* vrt$$fill: VMSRT's fill, not the C library's memset */
 
 #define SAVED_MARKER "SAVED-BY-MOCKWORKER"
 
@@ -168,7 +172,7 @@ int main(void)
             unsigned char hdr[8], *buf;
             put32(hdr, cw); put32(hdr + 4, ch);
             buf = malloc(px ? px : 1);
-            if (buf) memset(buf, 0x80, px);
+            if (buf) vrt$$fill(buf, 0x80, px);
             /* What was typed shows: the row of pixels at the height of the
              * cursor, in the tile the cursor is in, has another value for
              * every character. A page that asks for its tiles again after a
@@ -180,7 +184,7 @@ int main(void)
                 uint32_t xc = 1000 + 150 * (m_typed % 60), yc = 1000 + 400 * (m_typed / 60);
                 if (tw && th && xc >= x && xc - x < tw && yc >= y && yc - y < th) {
                     uint32_t row = (uint32_t) ((uint64_t) (yc - y) * ch / th);
-                    if (row < ch) memset(buf + (size_t) row * cw * 4, 0x10 + (int) (m_typed & 0x3f), (size_t) cw * 4);
+                    if (row < ch) vrt$$fill(buf + (size_t) row * cw * 4, 0x10 + (int) (m_typed & 0x3f), (size_t) cw * 4);
                 }
             }
             { /* write header then pixels as one frame */

@@ -104,6 +104,10 @@ typedef struct {
 #define ONE_E_BADARG       4u   /* a null or wrong-kind argument               */
 #define ONE_E_NOMEM        6u   /* the zone is exhausted                       */
 #define ONE_E_CORRUPT      8u   /* the image contradicts itself; nothing written */
+#define ONE_E_COHERENCY   10u   /* cobalt: the host's section changed since it was
+                                 * read (cell error 12); read it again and redo */
+#define ONE_E_REJECTED    12u   /* cobalt: the host refused the change, for another
+                                 * reason (the reason names the error)          */
 
 /* Why a call failed. The reason is not copied into a buffer the caller
  * sizes: every reason is a constant string, so a call that can fail takes

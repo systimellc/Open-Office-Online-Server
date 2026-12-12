@@ -292,8 +292,8 @@ static int run_one(const unsigned char *p, size_t n)
     unsigned char *copy = (unsigned char *) malloc(n ? n : 1);
     if (!copy) { fprintf(stderr, "out of memory\n"); exit(2); }
     if (n) memcpy(copy, p, n);
-    memset(g_edge, 0, sizeof g_edge);
-    memset(g_cmp, 0, sizeof g_cmp);
+    mem_fill(g_edge, 0, sizeof g_edge);
+    mem_fill(g_cmp, 0, sizeof g_cmp);
     g_prev = 0;
     g_cur = copy;
     g_cur_len = n;
@@ -431,7 +431,7 @@ static size_t mutate(unsigned char *b, size_t n)
         if (n + len > g_len_cap) break;
         at = below(n + 1);
         memmove(b + at + len, b + at, n - at);
-        memset(b + at, (rnd() & 1) ? special[below(sizeof special)] : (unsigned char) rnd(), len);
+        mem_fill(b + at, (rnd() & 1) ? special[below(sizeof special)] : (unsigned char) rnd(), len);
         n += len;
         break;
     case 6:                                  /* delete a range */
@@ -559,7 +559,7 @@ int main(int argc, char **argv)
     if (__sanitizer_set_death_callback) __sanitizer_set_death_callback(on_death);
     else { signal(SIGABRT, on_fatal); signal(SIGSEGV, on_fatal); signal(SIGBUS, on_fatal); signal(SIGFPE, on_fatal); }
     signal(SIGALRM, on_alarm);
-    memset(&tick, 0, sizeof tick);
+    mem_fill(&tick, 0, sizeof tick);
     tick.it_interval.tv_sec = tick.it_value.tv_sec = 1;
     setitimer(ITIMER_REAL, &tick, NULL);
     clock_gettime(CLOCK_MONOTONIC, &t0);

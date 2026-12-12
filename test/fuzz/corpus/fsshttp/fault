@@ -1,0 +1,1 @@
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><faultcode>s:Server</faultcode><faultstring>refused</faultstring><detail><ErrorCode xmlns="http://schemas.microsoft.com/sharepoint/soap/">InvalidArgument</ErrorCode></detail></s:Fault></s:Body></s:Envelope>

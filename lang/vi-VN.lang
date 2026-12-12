@@ -118,6 +118,7 @@ doc.fetch.failed = Không thể tải tài liệu từ địa chỉ của nó.
 one.prepare = Không thể chuẩn bị sổ tay.
 one.list = Thư viện tài liệu không thể liệt kê các phần của sổ tay.
 one.none = Sổ tay này không có phần nào có thể hiển thị.
+one.empty_edit = Sổ tay này chưa có mục nào. Hãy thêm mục đầu tiên bằng + Mục phía trên danh sách.
 one.section_bad = Không thể hiển thị phần này.
 one.sections_more = Các phần không được hiển thị: {1} (một sổ tay hiển thị tối đa {2}).
 one.untitled = Trang không có tiêu đề
@@ -208,6 +209,14 @@ js.one.refused = Chưa lưu: đoạn văn này chưa thể nhận thay đổi n�
 js.one.locked = Chưa lưu: người khác đã khóa mục.
 js.one.denied = Chưa lưu: bạn không được phép thay đổi mục này.
 js.one.failed = Chưa lưu: máy chủ không thể lưu thay đổi.
+js.one.newsection = Mục Mới
+js.one.creating = Đang tạo mục…
+js.one.created = Đã tạo mục. Hãy mở lại sổ tay để xem mục đó.
+js.one.newname = Tên của một mục không được chứa " * : < > ? / \ | # % và không được bắt đầu hoặc kết thúc bằng khoảng trắng hoặc dấu chấm.
+js.one.newexists = Chưa tạo: sổ tay đã có một mục với tên đó.
+js.one.newdenied = Chưa tạo: bạn không được phép thêm mục vào sổ tay này.
+js.one.newunsupported = Chưa tạo: thư viện tài liệu này không thể thêm mục qua máy chủ này.
+js.one.newfailed = Chưa tạo: máy chủ không thể tạo mục.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Lệnh

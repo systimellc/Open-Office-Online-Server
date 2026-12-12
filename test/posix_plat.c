@@ -249,7 +249,7 @@ int plat_mkdir_job(const config *c, struct dsc$descriptor *path)
     struct dsc$descriptor r_d;
     $DESCRIPTOR_D(jobs);
     int ok;
-    memset(r, 0, sizeof r);
+    mem_fill(r, 0, sizeof r);
     dsc_view(&r_d, r, sizeof r);
     if (!plat_random(&r_d)) return 0;
     (void) TSET_DX(&jobs, &c->data_dir);
@@ -261,12 +261,17 @@ int plat_mkdir_job(const config *c, struct dsc$descriptor *path)
     return ok;
 }
 
+/* A new file only, as on Windows (winplat.c, plat_write_file: CREATE_NEW,
+ * "never write through a file someone placed there"): a file that exists
+ * already is not written. The same here, so that the tests find code that
+ * would write a file twice, which works on Linux and fails on Windows (a
+ * section's GetFile after a cobalt answer to the same name did). */
 int plat_write_file(const struct dsc$descriptor *path, const struct dsc64$descriptor *data)
 {
     const void *p = data->dsc64$pq_pointer;
     size_t n = p ? (size_t) data->dsc64$q_length : 0;
     char *f = z(path);
-    int fd = open(f, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    int fd = open(f, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     int ok = fd >= 0 && write(fd, p, n) == (ssize_t) n;
     if (fd >= 0) close(fd);
     free(f);
@@ -356,7 +361,7 @@ int plat_fonts_copy(const struct dsc$descriptor *from, const struct dsc$descript
     char *dir = z(from), *todir = to ? z(to) : NULL;
     DIR *d = opendir(dir);
     struct dirent *e;
-    memset(found, 0, sizeof *found);
+    mem_fill(found, 0, sizeof *found);
     while (d && (e = readdir(d)) != NULL) {
         char src[PATH_MAX], dst[PATH_MAX], block[65536];
         unsigned char head[16];
@@ -445,7 +450,7 @@ int plat_http_get(const config *c, http_get *g)
     if (g->url->https) { tset(&g->err, "test build: https not supported"); goto done; }
     if (!g->plain_ok) { tset(&g->err, "plain HTTP not allowed"); goto done; }
     snprintf(port, sizeof port, "%u", g->url->port);
-    memset(&hints, 0, sizeof hints);
+    mem_fill(&hints, 0, sizeof hints);
     hints.ai_socktype = SOCK_STREAM;
     if (getaddrinfo(host, port, &hints, &ai) != 0) { tset(&g->err, "cannot resolve"); goto done; }
     /* every address must pass, not just the first one used */
@@ -542,8 +547,12 @@ int plat_http_get(const config *c, http_get *g)
             dsc64_view(&got, hend, blen);
             if (!buf_append64(g->body, &got)) { tset(&g->err, "buffer"); goto done; }
         } else if (g->file) {
+            /* a new file only, as the Windows client writes a body
+             * (httpclient.c: CREATE_NEW) - see plat_write_file */
             char *f = z(g->file);
-            out = fopen(f, "wb");
+            int ofd = open(f, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+            out = ofd >= 0 ? fdopen(ofd, "wb") : NULL;
+            if (ofd >= 0 && !out) close(ofd);
             free(f);
             if (!out || fwrite(hend, 1, blen, out) != blen) { tset(&g->err, "cannot write file"); goto done; }
         }

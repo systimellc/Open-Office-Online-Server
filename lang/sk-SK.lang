@@ -118,6 +118,7 @@ doc.fetch.failed = Dokument sa nepodarilo načítať z jeho adresy.
 one.prepare = Poznámkový blok sa nepodarilo pripraviť.
 one.list = Knižnica dokumentov nemohla vypísať sekcie poznámkového bloku.
 one.none = Tento poznámkový blok nemá žiadne sekcie, ktoré by sa dali zobraziť.
+one.empty_edit = Tento poznámkový blok zatiaľ nemá žiadne sekcie. Prvú pridajte pomocou + Sekcia nad zoznamom.
 one.section_bad = Túto sekciu sa nepodarilo zobraziť.
 one.sections_more = Nezobrazené sekcie: {1} (poznámkový blok zobrazí najviac {2}).
 one.untitled = Strana bez názvu
@@ -208,6 +209,14 @@ js.one.refused = Neuložené: tento odsek zatiaľ nemôže prijať túto zmenu.
 js.one.locked = Neuložené: sekciu zamkol niekto iný.
 js.one.denied = Neuložené: túto sekciu nesmiete meniť.
 js.one.failed = Neuložené: server nemohol zmenu uložiť.
+js.one.newsection = Nová sekcia
+js.one.creating = Vytvára sa sekcia…
+js.one.created = Sekcia bola vytvorená. Ak ju chcete vidieť, znova otvorte poznámkový blok.
+js.one.newname = Názov sekcie nesmie obsahovať " * : < > ? / \ | # % a nesmie sa začínať ani končiť medzerou alebo bodkou.
+js.one.newexists = Nevytvorené: poznámkový blok už má sekciu s týmto názvom.
+js.one.newdenied = Nevytvorené: do tohto poznámkového bloku nesmiete pridávať sekcie.
+js.one.newunsupported = Nevytvorené: táto knižnica dokumentov nemôže pridávať sekcie cez tento server.
+js.one.newfailed = Nevytvorené: server nemohol vytvoriť sekciu.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Príkazy

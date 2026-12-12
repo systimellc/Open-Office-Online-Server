@@ -31,6 +31,15 @@
  * One request at a time: a change made while one is under way waits for it
  * and goes with the next. ECMAScript 5, like the other scripts of the
  * server's pages, and ASCII (tools/mk_web_assets.py).
+ *
+ * A new section. Where the view can add one (a notebook listed as a
+ * folder), the band's "Section" is a button (id onenew): it opens a box
+ * with a name no tab has yet ("New Section 1", the next number free, in
+ * the page's language), Enter sends it (POST onenew: app.c, h_onenote_new,
+ * which makes the section in the notebook's folder through cobalt) and
+ * Escape or leaving the box closes it. The name is checked as the server
+ * checks it before it is sent. Made, the page goes to the new section; why
+ * not is said where a save's outcome is.
  */
 (function () {
   'use strict';
@@ -184,6 +193,93 @@
     while (a && a.nodeName !== 'ARTICLE') a = a.parentNode;
     link = a && document.querySelector('.plist a[href="#' + a.id + '"]');
     if (link) link.textContent = t.replace(/\u000b/g, ' ');
+  }
+
+  /* ---- a new section (POST onenew) ------------------------------------ */
+  var add = document.getElementById('onenew'), making = false;
+  /* why the server did not make it, as its answer names it */
+  var NEWWHY = {
+    name: 'js.one.newname', exists: 'js.one.newexists', denied: 'js.one.newdenied',
+    unsupported: 'js.one.newunsupported', failed: 'js.one.newfailed'
+  };
+  /* a name as the server takes it (app.c, onenew_name_ok): 1 to 120 bytes
+   * of UTF-8, none of these characters, no blank or point at either end,
+   * no tilde first */
+  function nameOk(n) {
+    var bytes = unescape(encodeURIComponent(n)).length;
+    return bytes > 0 && bytes <= 120 && !/["*:<>?\/\\|#%\u0000-\u001f\u007f]/.test(n) &&
+      !/^[ .~]/.test(n) && !/[ .]$/.test(n);
+  }
+  /* "New Section 1", or the first number no tab has */
+  function freeName() {
+    var stem = T('js.one.newsection'), taken = {}, tabs = document.querySelectorAll('nav.tabs a'), i = 1, k;
+    for (k = 0; k < tabs.length; k++) taken[(tabs[k].textContent || '').replace(/^\s+|\s+$/g, '').toLowerCase()] = 1;
+    while (taken[(stem + ' ' + i).toLowerCase()]) i++;
+    return stem + ' ' + i;
+  }
+  function make(name, close) {
+    var x = new XMLHttpRequest();
+    if (!nameOk(name)) { say(T('js.one.newname'), true); return; }
+    making = true;
+    say(T('js.one.creating'), false);
+    x.open('POST', '/oo/s/' + SID + '/onenew', true);
+    x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+    x.onreadystatechange = function () {
+      var a = null;
+      if (x.readyState !== 4) return;
+      making = false;
+      try { a = JSON.parse(x.responseText); } catch (e) { a = null; }
+      if (x.status === 200 && a && a.ok === true && typeof a.section === 'number') {
+        location.href = 's' + a.section + '.html';
+      } else if (x.status === 200 && a && a.ok === true) {
+        close();
+        say(T('js.one.created'), false);
+      } else {
+        close();
+        say(T(NEWWHY[a && a.why] || NEWWHY.failed), true);
+      }
+    };
+    x.send('name=' + encodeURIComponent(name));
+  }
+  if (add) {
+    add.addEventListener('click', function () {
+      var box, closed = false;
+      if (making || document.querySelector('.newsec')) return;
+      box = document.createElement('input');
+      box.type = 'text';
+      box.className = 'newsec';
+      box.value = freeName();
+      box.setAttribute('aria-label', add.textContent);
+      /* Once only, whoever asks first. Removing the box while it has the
+       * focus makes the browser send it "blur" during removeChild, and the
+       * blur handler below closes it as well: without the flag set before
+       * the removal, that inner close removes the box first and the outer
+       * removeChild throws ("no longer a child"), which ended the answer's
+       * handling before the page said the outcome - it stayed at "Creating
+       * the section..." (seen with SharePoint's answer the server could not
+       * read). */
+      function close() {
+        if (closed) return;
+        closed = true;
+        if (box.parentNode) box.parentNode.removeChild(box);
+        add.style.visibility = '';
+      }
+      box.addEventListener('keydown', function (e) {
+        if (e.keyCode === 27) {
+          e.preventDefault();
+          close();
+          add.focus();
+        } else if (e.keyCode === 13) {
+          e.preventDefault();
+          if (!making) make(box.value.replace(/^\s+|\s+$/g, ''), close);
+        }
+      });
+      box.addEventListener('blur', function () { if (!making) close(); });
+      add.parentNode.appendChild(box);
+      add.style.visibility = 'hidden';
+      box.focus();
+      box.select();
+    });
   }
 
   /* leaving the page with a change not yet saved: the browser asks */

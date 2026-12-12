@@ -118,6 +118,7 @@ doc.fetch.failed = Non se puido cargar o documento desde o seu enderezo.
 one.prepare = Non se puido preparar o caderno.
 one.list = A biblioteca de documentos non puido enumerar as seccións do caderno.
 one.none = Este caderno non ten seccións que se poidan amosar.
+one.empty_edit = Este caderno aínda non ten seccións. Engada a primeira con + Sección enriba da lista.
 one.section_bad = Non se puido amosar esta sección.
 one.sections_more = Seccións non amosadas: {1} (un caderno amosa como máximo {2}).
 one.untitled = Páxina sen título
@@ -208,6 +209,14 @@ js.one.refused = Non gardado: este parágrafo aínda non admite este cambio.
 js.one.locked = Non gardado: outra persoa bloqueou a sección.
 js.one.denied = Non gardado: non ten permiso para cambiar esta sección.
 js.one.failed = Non gardado: o servidor non puido gardar o cambio.
+js.one.newsection = Nova sección
+js.one.creating = Creando a sección…
+js.one.created = Sección creada. Abra de novo o caderno para vela.
+js.one.newname = O nome dunha sección non pode conter " * : < > ? / \ | # % nin comezar ou rematar cun espazo ou un punto.
+js.one.newexists = Non creado: o caderno xa ten unha sección con ese nome.
+js.one.newdenied = Non creado: non ten permiso para engadir seccións a este caderno.
+js.one.newunsupported = Non creado: esta biblioteca de documentos non pode engadir seccións a través deste servidor.
+js.one.newfailed = Non creado: o servidor non puido crear a sección.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Comandos

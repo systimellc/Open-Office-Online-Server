@@ -629,7 +629,8 @@ enum {
     BLK$K_PEND,          /* pend         onemodel.c   */
     BLK$K_IMG,           /* img          onerev.c     */
     BLK$K_PK,            /* pk           onepkg.c     */
-    BLK$K_PKW            /* pkw          onepkg.c     */
+    BLK$K_PKW,           /* pkw          onepkg.c     */
+    BLK$K_ONENEW_FIND    /* onenew_find  app.c        */
 };
 
 /* the head of a new block: what it is and how long; mbz zero */

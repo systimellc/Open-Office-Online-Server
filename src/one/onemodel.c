@@ -2441,6 +2441,7 @@ static size_t section_pages(builder *b, size_t *out, one_doc *doc, size_t max)
 *   2026-12-06  Bruli       Claude       The server packaging (onepkg)
 *   2026-12-06  Bruli       Claude       Only the pages the section lists; levels, colour
 *   2026-12-08  Bruli       Claude       The object index given back
+*   2026-12-12  Bruli       Claude       A cobalt answer read as the packaging is (one_pkg_read_cobalt)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2453,15 +2454,18 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
     one_doc *doc;
     unsigned char *seen;
     size_t i, np;
-    int packaged;
+    int packaged, cobalt;
 
     mem_fill(&b, 0, sizeof b);
     b.zone = zone;
     if (!file) { ONE_WHY(why, "no image"); return (one_doc *) 0; }
     /* the server packaging is read by onepkg, which has no header to
      * validate in onestore's sense; the store is then only the image, for
-     * the property sets and pictures that point into it */
-    packaged = one_pkg_is(file);
+     * the property sets and pictures that point into it. A cobalt answer
+     * (MS-FSSHTTPB, onepkg.h) holds the same data elements in another
+     * envelope, and is that form for everything after its reading. */
+    cobalt = one_cobalt_is(file);
+    packaged = cobalt || one_pkg_is(file);
     if (packaged) onestore_view(&s, file);
     else if (!onestore_open(&s, file, why)) return (one_doc *) 0;
     b.s = &s;
@@ -2473,8 +2477,10 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
 
     if (packaged) {
         static const one_pkg_sink sink = { pkg_space, pkg_object };
-        int read = one_pkg_read(zone, file, &sink, &b, &b.info.pkg, why);
+        int read = cobalt ? one_pkg_read_cobalt(zone, file, &sink, &b, &b.info.pkg, why)
+                          : one_pkg_read(zone, file, &sink, &b, &b.info.pkg, why);
         b.info.packaged = 1;
+        b.info.cobalt = cobalt;
         b.space = 0;
         if (b.oom) { ONE_WHY(why, "out of memory"); return (one_doc *) 0; }
         if (!read) return (one_doc *) 0;
@@ -3759,6 +3765,8 @@ static unsigned int queue_title_metas(one_doc *doc, const onestore *s, const one
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-08  Bruli       Claude       A packaged section saved in the packaging
 *   2026-12-11  Bruli       Claude       The two writers are two branches; no jump over the second one
+*   2026-12-12  Bruli       Claude       A section read through cobalt refused: its saving is Put Changes
+*   2026-12-12  Bruli       Claude       A section read through cobalt saved by a Put Changes request
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3873,7 +3881,12 @@ unsigned int one_doc_save(one_doc *doc, one_rand_fn rnd, struct dsc64$descriptor
             /* a view: pq keeps the string and frees it at "done" */
             dsc64_part(&pe[k].pset, &pq[k].pset, 0, pq[k].pset.dsc64$q_length);
         }
-        st = one_pkg_append(doc->zone, &doc->src, pe, npq, rnd, out, why);
+        /* a section read from a cobalt answer has no file to write back: it
+         * is saved as OneNote Online saves one, by a Put Changes of only the
+         * new parts (onepkg.h, "saving through cobalt"), and out is that
+         * request; a packaged file gets its new image */
+        st = doc->info.cobalt ? one_pkg_put_changes(doc->zone, &doc->src, pe, npq, rnd, out, why)
+                              : one_pkg_append(doc->zone, &doc->src, pe, npq, rnd, out, why);
     } else {
         /* One revision per object space that has something queued. The objects
          * of a space are laid out next to each other in objs, so each space's

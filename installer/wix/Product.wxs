@@ -205,9 +205,27 @@
          An option without a value means keep/default (see the header), so
          passing every option is safe. check_projects.py compares the line
          with the options setup.c knows, with the wizard's fields and with
-         the fields of the settings pages (Options.wxs). -->
+         the fields of the settings pages (Options.wxs).
+
+         The line is put together in parts. The Target column of the
+         CustomAction table, where a property-setting action keeps its
+         value, holds at most 255 characters (ICE03 warns of an overflow;
+         the line with every option is about 900). So each SetInstallArgs
+         action sets a private property to some of the options - each part
+         well under the limit - and SetRunInstall joins the parts behind
+         the program and "install". A formatted value is expanded once:
+         the parts arrive in the line as their text, and a bracket in a
+         value the user typed is not read as a property again. -->
+    <CustomAction Id="SetInstallArgs1" Property="WopiInstallArgs1" Execute="immediate"
+      Value="--external-url=[EXTERNALURL] --internal-url=[INTERNALURL] --allowed-hosts=[ALLOWEDHOSTS] --viewer-hosts=[ONLINEVIEWERHOSTS] --viewer-http=[VIEWERHTTP] --port=[PORT] --cert=[CERTHASH] --cert-host=[CERTHOST] --editing=[EDITING]" />
+    <CustomAction Id="SetInstallArgs2" Property="WopiInstallArgs2" Execute="immediate"
+      Value="--broadcast=[BROADCAST] --onenote=[ONENOTE] --onenote-editing=[ONENOTEEDIT] --reading-view-documents=[READING] --libreoffice-dir=[LODIR] --workbook-libreoffice-dir=[WORKBOOKLODIR] --fonts=[FONTSDIR] --font-aliases=[FONTALIASES]" />
+    <CustomAction Id="SetInstallArgs3" Property="WopiInstallArgs3" Execute="immediate"
+      Value="--max-file-mb=[MAXFILEMB] --max-sessions=[MAXSESSIONS] --edit-worker-memory-mb=[EDITMEM] --edit-timeout-sec=[EDITTIMEOUT] --start-page-urls=[STARTURLS] --sandbox-low-integrity=[LOWIL] --sandbox-mitigations=[MITIGATIONS]" />
+    <CustomAction Id="SetInstallArgs4" Property="WopiInstallArgs4" Execute="immediate"
+      Value="--sandbox-restricted-sids=[SIDS] --log-dir=[LOGDIR] --log-retention-days=[LOGRETENTIONDAYS]" />
     <CustomAction Id="SetRunInstall" Property="RunInstall" Execute="immediate"
-      Value="&quot;[#fil_wopisvc]&quot; install --external-url=[EXTERNALURL] --internal-url=[INTERNALURL] --allowed-hosts=[ALLOWEDHOSTS] --viewer-hosts=[ONLINEVIEWERHOSTS] --viewer-http=[VIEWERHTTP] --port=[PORT] --cert=[CERTHASH] --cert-host=[CERTHOST] --editing=[EDITING] --broadcast=[BROADCAST] --onenote=[ONENOTE] --onenote-editing=[ONENOTEEDIT] --reading-view-documents=[READING] --libreoffice-dir=[LODIR] --workbook-libreoffice-dir=[WORKBOOKLODIR] --fonts=[FONTSDIR] --font-aliases=[FONTALIASES] --max-file-mb=[MAXFILEMB] --max-sessions=[MAXSESSIONS] --edit-worker-memory-mb=[EDITMEM] --edit-timeout-sec=[EDITTIMEOUT] --start-page-urls=[STARTURLS] --sandbox-low-integrity=[LOWIL] --sandbox-mitigations=[MITIGATIONS] --sandbox-restricted-sids=[SIDS] --log-dir=[LOGDIR] --log-retention-days=[LOGRETENTIONDAYS]" />
+      Value="&quot;[#fil_wopisvc]&quot; install [WopiInstallArgs1] [WopiInstallArgs2] [WopiInstallArgs3] [WopiInstallArgs4]" />
     <CustomAction Id="RunInstall" BinaryKey="WixCA" DllEntry="CAQuietExec64"
                   Execute="deferred" Impersonate="no" Return="check" />
 
@@ -217,7 +235,11 @@
                   Execute="deferred" Impersonate="no" Return="check" />
 
     <InstallExecuteSequence>
-      <Custom Action="SetRunInstall" After="InstallFiles"><![CDATA[NOT REMOVE]]></Custom>
+      <Custom Action="SetInstallArgs1" After="InstallFiles"><![CDATA[NOT REMOVE]]></Custom>
+      <Custom Action="SetInstallArgs2" After="SetInstallArgs1"><![CDATA[NOT REMOVE]]></Custom>
+      <Custom Action="SetInstallArgs3" After="SetInstallArgs2"><![CDATA[NOT REMOVE]]></Custom>
+      <Custom Action="SetInstallArgs4" After="SetInstallArgs3"><![CDATA[NOT REMOVE]]></Custom>
+      <Custom Action="SetRunInstall" After="SetInstallArgs4"><![CDATA[NOT REMOVE]]></Custom>
       <Custom Action="RunInstall" After="SetRunInstall"><![CDATA[NOT REMOVE]]></Custom>
       <Custom Action="SetRunUninstall" Before="RunUninstall"><![CDATA[REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE]]></Custom>
       <Custom Action="RunUninstall" Before="RemoveFiles"><![CDATA[REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE]]></Custom>

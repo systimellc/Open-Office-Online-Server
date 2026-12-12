@@ -118,6 +118,7 @@ doc.fetch.failed = Nie można załadować dokumentu z jego adresu.
 one.prepare = Nie można przygotować notesu.
 one.list = Biblioteka dokumentów nie mogła wyświetlić listy sekcji notesu.
 one.none = Ten notes nie zawiera sekcji, które można wyświetlić.
+one.empty_edit = Ten notes nie ma jeszcze sekcji. Dodaj pierwszą za pomocą + Sekcja nad listą.
 one.section_bad = Nie można wyświetlić tej sekcji.
 one.sections_more = Niewyświetlone sekcje: {1} (notes wyświetla maksymalnie {2}).
 one.untitled = Strona bez tytułu
@@ -208,6 +209,14 @@ js.one.refused = Nie zapisano: ten akapit nie może jeszcze przyjąć tej zmiany
 js.one.locked = Nie zapisano: ktoś inny zablokował sekcję.
 js.one.denied = Nie zapisano: nie masz uprawnień do zmiany tej sekcji.
 js.one.failed = Nie zapisano: serwer nie mógł zapisać zmiany.
+js.one.newsection = Nowa sekcja
+js.one.creating = Tworzenie sekcji…
+js.one.created = Sekcja utworzona. Otwórz notes ponownie, aby ją zobaczyć.
+js.one.newname = Nazwa sekcji nie może zawierać znaków " * : < > ? / \ | # % ani zaczynać się lub kończyć spacją bądź kropką.
+js.one.newexists = Nie utworzono: notes ma już sekcję o tej nazwie.
+js.one.newdenied = Nie utworzono: nie masz uprawnień do dodawania sekcji do tego notesu.
+js.one.newunsupported = Nie utworzono: ta biblioteka dokumentów nie może dodawać sekcji za pośrednictwem tego serwera.
+js.one.newfailed = Nie utworzono: serwer nie mógł utworzyć sekcji.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Polecenia

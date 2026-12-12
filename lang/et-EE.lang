@@ -118,6 +118,7 @@ doc.fetch.failed = Dokumenti ei saanud selle aadressilt laadida.
 one.prepare = Märkmikku ei saanud ette valmistada.
 one.list = Dokumenditeek ei saanud märkmiku jaotisi loetleda.
 one.none = Selles märkmikus pole jaotisi, mida saaks kuvada.
+one.empty_edit = Selles märkmikus pole veel jaotisi. Lisage esimene loendi kohal oleva nupuga + Jaotis.
 one.section_bad = Seda jaotist ei saanud kuvada.
 one.sections_more = Kuvamata jaotised: {1} (märkmik kuvab kuni {2}).
 one.untitled = Pealkirjata leht
@@ -208,6 +209,14 @@ js.one.refused = Ei salvestatud: see lõik ei saa seda muudatust veel vastu võt
 js.one.locked = Ei salvestatud: keegi teine on jaotise lukustanud.
 js.one.denied = Ei salvestatud: teil pole lubatud seda jaotist muuta.
 js.one.failed = Ei salvestatud: server ei saanud muudatust salvestada.
+js.one.newsection = Uus jaotis
+js.one.creating = Jaotise loomine…
+js.one.created = Jaotis on loodud. Selle nägemiseks avage märkmik uuesti.
+js.one.newname = Jaotise nimi ei tohi sisaldada märke " * : < > ? / \ | # % ega alata ega lõppeda tühiku või punktiga.
+js.one.newexists = Ei loodud: märkmikus on selle nimega jaotis juba olemas.
+js.one.newdenied = Ei loodud: teil pole lubatud sellesse märkmikku jaotisi lisada.
+js.one.newunsupported = Ei loodud: see dokumenditeek ei saa selle serveri kaudu jaotisi lisada.
+js.one.newfailed = Ei loodud: server ei saanud jaotist luua.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Käsud

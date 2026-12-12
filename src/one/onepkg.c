@@ -56,6 +56,7 @@
  * worker.
  */
 #include "onepkg.h"
+#include "onerev.h"
 
 /* ---- constants ----------------------------------------------------------- *
  * GUIDs as their bytes are stored: the first three groups little-endian
@@ -99,7 +100,7 @@ static const uint8_t K_REV_ROOT[16] = {
 enum {
     SO_DATA_ELEMENT = 0x01, SO_BLOB = 0x02, SO_EXCLUDED = 0x03, SO_BLOB_DECL = 0x05,
     SO_SM_ROOT = 0x07, SO_RM_ROOT = 0x0A, SO_CM_CURRENT = 0x0B, SO_SM_SCHEMA = 0x0C,
-    SO_SI_REVISION = 0x0D, SO_SI_CELL = 0x0E, SO_PACKAGE = 0x15, SO_OBJ_DATA = 0x16,
+    SO_SI_REVISION = 0x0D, SO_SI_CELL = 0x0E, SO_SI_MANIFEST = 0x11, SO_PACKAGE = 0x15, SO_OBJ_DATA = 0x16,
     SO_OBJ_DECL = 0x18, SO_RM_GROUP = 0x19, SO_RM = 0x1A, SO_BLOB_REF = 0x1C,
     SO_DECLS = 0x1D, SO_DATAS = 0x1E, SO_FRAGMENT = 0x6A, SO_PACKAGING = 0x7A
 };
@@ -119,6 +120,52 @@ enum {
                             * nests four deep (packaging, package, data
                             * element, declarations/data)                    */
 #define CHAIN_MAX 4096u    /* revisions one object space may build on        */
+
+/* ---- cobalt (MS-FSSHTTPB requests and responses; "a cobalt answer" below has
+ * the layouts) */
+
+/* stream object types of a response and of a request ([MS-FSSHTTPB]
+ * 2.2.1.5.2) */
+enum {
+    SO_RESPONSE = 0x062, SO_SUBRESPONSE = 0x041, SO_QC_RESPONSE = 0x05F, SO_ERROR = 0x04D,
+    SO_ERR_CELL = 0x066, SO_ERR_PROTOCOL = 0x04B, SO_ERR_WIN32 = 0x049, SO_ERR_HRESULT = 0x052,
+    SO_PUT_RESPONSE = 0x087,
+    SO_REQUEST = 0x040, SO_USER_AGENT = 0x05D, SO_UA_GUID = 0x055, SO_UA_VERSION = 0x04F,
+    SO_SUBREQUEST = 0x042, SO_PUT_CHANGES = 0x05A
+};
+#define COBALT_HDR     12u   /* the two versions and the signature            */
+#define REQ_QUERY_CHANGES 2u /* Request Type of a Query Changes (2.2.1.6)     */
+#define REQ_PUT_CHANGES   5u /* ... and of a Put Changes                       */
+
+/* the signature of a response, as its eight bytes are stored (little-endian) */
+static const uint8_t K_RESPONSE_SIG[8] = { 0x9D, 0xCF, 0x29, 0xF3, 0x39, 0x94, 0x06, 0x9B };
+/* ... and of a request */
+static const uint8_t K_REQUEST_SIG[8] = { 0x9C, 0xCF, 0x29, 0xF3, 0x39, 0x94, 0x06, 0x9B };
+/* this client's User Agent GUID, {F6C7E7B4-5B26-4E1B-9C64-3A0D8F2E91A5}, as
+ * stored, and its version, 1: the same as in the request the service sends
+ * to read a section (src/common/wopi.c, k_cobalt_query) - one client to the
+ * host's log. The test host checks that the two agree. */
+static const uint8_t K_USER_AGENT[16] = {
+    0xB4,0xE7,0xC7,0xF6, 0x26,0x5B, 0x1B,0x4E, 0x9C,0x64, 0x3A,0x0D,0x8F,0x2E,0x91,0xA5 };
+#define USER_AGENT_VERSION 1u
+/* The flags of a Put Changes ([MS-FSSHTTPB] 2.2.2.1.4, bit 0 first): those of
+ * the specification's own example request (4.3) - D, Favor Coherency Failure
+ * Over Not Found: should a data element the change builds on be gone, the
+ * host reports a coherency failure, which the service answers by reading the
+ * section again, rather than "not found"; and G, Return Complete Knowledge If
+ * Possible, which a host ignores. Not A (Imply Null Expected if No Mapping):
+ * the request names an expected storage index. Not H (Last Writer Wins On
+ * Next Change): a change made after this one is checked as this one is. */
+#define PUT_FLAGS 0x48u
+/* Error Type GUIDs of a Response Error (2.2.3.2), as stored */
+static const uint8_t K_ERR_CELL[16] = {
+    0x56,0xA7,0x66,0x5A, 0xCE,0x87, 0x90,0x42, 0xA3,0x8B, 0xC6,0x1C,0x5B,0xA0,0x5A,0x67 };
+static const uint8_t K_ERR_PROTOCOL[16] = {
+    0xBF,0xAE,0xFE,0x7A, 0x3D,0x03, 0x28,0x48, 0x9C,0x31, 0x39,0x77,0xAF,0xE5,0x82,0x49 };
+static const uint8_t K_ERR_WIN32[16] = {
+    0x11,0x90,0xC3,0x32, 0x39,0x6E, 0xC6,0x46, 0xAB,0x78, 0xDB,0x41,0x92,0x9D,0x67,0x9E };
+static const uint8_t K_ERR_HRESULT[16] = {
+    0xF2,0xC8,0x54,0x84, 0x01,0xE4, 0x5A,0x40, 0xA1,0x98, 0xA1,0x0B,0x69,0x91,0xB5,0x6E };
 
 /* ---- the reader's state ---------------------------------------------------- *
  * Structures are copied with mem_move, never by assignment: an assignment of
@@ -2307,6 +2354,10 @@ static int read_cell(pk *p, const cellid *x)
     return order_cells(p);
 }
 
+/* the envelope of a cobalt answer: the writer reads the same answer as the
+ * reader ("a cobalt answer", below) */
+static int cobalt_envelope(pk *p, size_t *pkg);
+
 /* ---- the writer: a new revision in the packaging -------------------------- *
  *
  * What a save writes. For every object space (page) with edits: an object
@@ -2430,12 +2481,18 @@ typedef struct {
     size_t   pkg_at, pkg_body;   /* the data element package: its start
                                   * header, and where its first element is     */
     uint8_t  schema[16];
+    unsigned n_schema;           /* put: the storage manifests' schema GUIDs
+                                  * seen (w_sm_schema)                         */
     int      serials;            /* the new parts carry serial numbers         */
     uint8_t  gid[16];            /* the save's GUID for identities ...         */
     uint8_t  gser[16];           /* ... and the one for serial numbers         */
     uint32_t n_si;               /* the new storage index's number             */
     uint64_t ser;                /* the last serial number given               */
     struct dsc64$descriptor out; /* the new image, in the writing pass         */
+    int      put;                /* write a cobalt Put Changes request, not a
+                                  * packaging (one_pkg_put_changes)            */
+    size_t   si_el;              /* put: the storage index read, in el - sent
+                                  * back as the expected storage index         */
     int      writing;            /* 0 while sizing                             */
     size_t   len;                /* the image so far                           */
     unsigned int st;             /* ONE_S_OK, or the first failure             */
@@ -2825,13 +2882,14 @@ static int w_space(pkw *w, size_t k)
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void w_dx(pkw *w, const struct dsc64$descriptor *src)
 {
-    BLK_IN(w, pkw);
+    BLK_IN_OPT(w, pkw);
     DSC64_IN(src);
     size_t n = src->dsc64$pq_pointer ? (size_t) src->dsc64$q_length : 0;
     if (w->st != ONE_S_OK) return;
@@ -2864,13 +2922,14 @@ static void w_dx(pkw *w, const struct dsc64$descriptor *src)
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void w_bytes(pkw *w, const uint8_t *b, size_t n)
 {
-    BLK_IN(w, pkw);
+    BLK_IN_OPT(w, pkw);
     struct dsc64$descriptor v;
     dsc64_view(&v, b, n);
     w_dx(w, &v);
@@ -3037,13 +3096,14 @@ static size_t sz_xguid(const one_xguid *g)
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void w_xguid(pkw *w, const one_xguid *g)
 {
-    BLK_IN(w, pkw);
+    BLK_IN_OPT(w, pkw);
     uint8_t b[5];
     uint32_t v;
     size_t k;
@@ -3246,6 +3306,41 @@ static void w_end(pkw *w, uint32_t type)
 }
 
 /*
+* Function: w_elem_start_id
+*
+* Description: The start of a data element ([MS-FSSHTTPB] 2.2.1.12.1) whose
+*              identity is id: its header, the identity, a serial number (where
+*              the new parts carry them) and its type. Its stream objects
+*              follow; w_end(w, SO_DATA_ELEMENT) ends it.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       w          pkw *        -               IN/OUT
+*       id         one_xguid *  const           IN
+*       type       uint32_t     -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New: out of w_elem_start, for an identity not numbered under the GUID
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_elem_start_id(pkw *w, const one_xguid *id, uint32_t type)
+{
+    BLK_IN(w, pkw);
+    w_start(w, SO_DATA_ELEMENT, 1, sz_xguid(id) + sz_serial(w) + sz_cu64(type));
+    w_xguid(w, id);
+    w_serial(w);
+    w_cu64(w, (uint64_t) type);
+}
+
+/*
 * Function: w_elem_start
 *
 * Description: Append the start of a new data element of the given type,
@@ -3277,10 +3372,7 @@ static void w_elem_start(pkw *w, uint32_t n, uint32_t type)
     BLK_IN(w, pkw);
     one_xguid id;
     xg_of(w, &id, n);
-    w_start(w, SO_DATA_ELEMENT, 1, sz_xguid(&id) + sz_serial(w) + sz_cu64(type));
-    w_xguid(w, &id);
-    w_serial(w);
-    w_cu64(w, (uint64_t) type);
+    w_elem_start_id(w, &id, type);
 }
 
 /*
@@ -3449,6 +3541,219 @@ static void w_emit(pkw *w)
 }
 
 /*
+* Function: w_put_head
+*
+* Description: The head of a Put Changes request ([MS-FSSHTTPB] 2.2.2): the two
+*              versions (12, 11) and the request's signature; Request Start;
+*              this client's User Agent (its GUID and version, the same as in
+*              the request that reads a section, wopi.c); one sub-request (id
+*              1, Put Changes, priority 0) whose Put Changes names the storage
+*              index si of the package, the expected storage index expected
+*              (null: none) and the flags; and the start of the data element
+*              package with its reserved byte, written as the specification's
+*              example has them (a cobalt answer's own start is not this
+*              request's). The package's elements follow, then w_end of the
+*              package and of the request.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       w          pkw *        -               IN/OUT
+*       si         one_xguid *  const           IN
+*       expected   one_xguid *  const           IN
+*       flags      uint8_t      -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New: out of w_emit_put, for a new section's request too
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_put_head(pkw *w, const one_xguid *si, const one_xguid *expected, uint8_t flags)
+{
+    BLK_IN(w, pkw);
+    static const uint8_t versions[4] = { 12, 0, 11, 0 };   /* Protocol Version 12, Minimum 11 */
+    uint8_t ver[4], zero = 0;
+    ver[0] = (uint8_t) USER_AGENT_VERSION;
+    ver[1] = ver[2] = ver[3] = 0;
+    w_bytes(w, versions, 4);
+    w_bytes(w, K_REQUEST_SIG, 8);
+    w_start(w, SO_REQUEST, 1, 0);
+    w_start(w, SO_USER_AGENT, 1, 0);
+    w_start(w, SO_UA_GUID, 0, 16);
+    w_bytes(w, K_USER_AGENT, 16);
+    w_start(w, SO_UA_VERSION, 0, 4);
+    w_bytes(w, ver, 4);
+    w_end(w, SO_USER_AGENT);
+    w_start(w, SO_SUBREQUEST, 1, sz_cu64(1u) + sz_cu64(REQ_PUT_CHANGES) + sz_cu64(0u));
+    w_cu64(w, 1u);
+    w_cu64(w, REQ_PUT_CHANGES);
+    w_cu64(w, 0u);
+    w_start(w, SO_PUT_CHANGES, 0, sz_xguid(si) + sz_xguid(expected) + 1u);
+    w_xguid(w, si);
+    w_xguid(w, expected);
+    w_bytes(w, &flags, 1);
+    w_end(w, SO_SUBREQUEST);
+    w_start(w, SO_PACKAGE, 1, 1);
+    w_bytes(w, &zero, 1);
+}
+
+/*
+* Function: w_emit_put
+*
+* Description: The writer's other output, for a section read from a cobalt
+*              answer: the Put Changes request ([MS-FSSHTTPB] 2.2.2.1.4) that
+*              hands the host only what the save adds - in the shape of the
+*              specification's example (4.3), which sends the data elements of
+*              its change and a storage index with only the mappings that
+*              change. Sizes when w->writing is 0, writes when 1, as w_emit.
+*
+*              The request: the two versions and the signature; Request Start;
+*              the User Agent (this client's GUID and version, as the service's
+*              read request has them); one sub-request - Request ID 1, Put
+*              Changes, priority 0 - whose Put Changes names the new storage
+*              index, the expected one and PUT_FLAGS; the data element package;
+*              Request End. The package: per edited space its object group,
+*              revision manifest and cell manifest, as w_emit writes them; the
+*              new storage index, holding only the edited cells' mappings (each
+*              now naming its new cell manifest, its Cell ID copied as it was)
+*              and the new revisions' mappings; and the storage index the
+*              answer named, copied as the host gave it.
+*
+*              Why that index goes back. It is the Expected Storage Index: the
+*              host compares it with its own and answers coherency failure
+*              (Cell Error 12) where they do not match - where the section
+*              changed after it was read, by a OneNote user syncing it or
+*              another server's save. A Put Changes without one (the example
+*              names none) would let this save's cell mappings replace
+*              revisions made meanwhile, and their changes would be gone from
+*              the page. The specification says the expected index must be in
+*              the package (else Cell Error 16): it is, byte for byte what the
+*              host sent. On coherency failure the service reads the section
+*              again and redoes the edits on what it then is (app.c).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       w          pkw *     -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (saving through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_emit_put(pkw *w)
+{
+    BLK_IN(w, pkw);
+    one_xguid si, x, y;
+    size_t i, k;
+    const welem *old = &w->el[w->si_el];
+
+    w->len = 0;
+    w->ser = 0;
+    xg_of(w, &si, w->n_si);
+    w_put_head(w, &si, &w->p.si, (uint8_t) PUT_FLAGS);
+    for (k = 0; k < w->nsp; k++) {
+        const wspace *s = &w->sp[k];
+        w_group_out(w, k);
+        xg_of(w, &x, s->n_rid);
+        xg_of(w, &y, s->n_group);
+        w_elem_start(w, s->n_rman, DE_REVISION_MANIFEST);
+        w_start(w, SO_RM, 0, sz_xguid(&x) + sz_xguid(&s->rev));
+        w_xguid(w, &x);
+        w_xguid(w, &s->rev);
+        w_start(w, SO_RM_GROUP, 0, sz_xguid(&y));
+        w_xguid(w, &y);
+        w_end(w, SO_DATA_ELEMENT);
+        w_elem_start(w, s->n_cman, DE_CELL_MANIFEST);
+        w_start(w, SO_CM_CURRENT, 0, sz_xguid(&x));
+        w_xguid(w, &x);
+        w_end(w, SO_DATA_ELEMENT);
+    }
+    /* the new storage index: only what changes */
+    w_elem_start(w, w->n_si, DE_STORAGE_INDEX);
+    for (i = 0; i < w->nwm; i++) {
+        const wmap *m = &w->wm[i];
+        if (m->by) {
+            xg_of(w, &x, w->sp[m->by - 1].n_cman);
+            w_start(w, SO_SI_CELL, 0, (m->cell_end - m->own) + sz_xguid(&x) + sz_serial(w));
+            w_src(w, m->own, m->cell_end - m->own);
+            w_xguid(w, &x);
+            w_serial(w);
+        }
+    }
+    for (k = 0; k < w->nsp; k++) {
+        xg_of(w, &x, w->sp[k].n_rid);
+        xg_of(w, &y, w->sp[k].n_rman);
+        w_start(w, SO_SI_REVISION, 0, sz_xguid(&x) + sz_xguid(&y) + sz_serial(w));
+        w_xguid(w, &x);
+        w_xguid(w, &y);
+        w_serial(w);
+    }
+    w_end(w, SO_DATA_ELEMENT);
+    /* the expected storage index: the one read, as the host sent it */
+    w_src(w, old->at, old->end - old->at);
+    w_end(w, SO_PACKAGE);
+    w_end(w, SO_REQUEST);
+}
+
+/*
+* Function: w_sm_schema
+*
+* Description: A part of a storage manifest, for the writer of a section read
+*              from a cobalt answer (which has no Packaging Start to name the
+*              cell schema): its schema GUID, if this part is it, goes to
+*              w->schema and is counted; one that is not a section's ends the
+*              walk with a reason - a notebook's table of contents is not
+*              written here.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          pk *      -               IN/OUT
+*       h          soh *     const           IN
+*       ctx        void *    -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (saving through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int w_sm_schema(pk *p, const soh *h, void *ctx)
+{
+    BLK_IN(p, pk);
+    pkw *w = (pkw *) ctx;
+    cur c;
+    if (h->type == SO_SM_SCHEMA) {
+        cur_init(p, &c, h->at, h->at + h->len);
+        c_bytes(p, &c, w->schema, 16);
+        if (c.bad || !mem_eq(w->schema, K_SCHEMA_ONE, 16)) {
+            PK_WHY(p, "cobalt: the storage manifest is not a section's (schema GUID)");
+            return 0;
+        }
+        w->n_schema++;
+    }
+    return 1;
+}
+
+/*
 * Function: w_guid
 *
 * Description: A fresh random GUID from rnd, made a version-4 one (the version
@@ -3520,16 +3825,170 @@ int one_pkg_is(const struct dsc64$descriptor *file)
 }
 
 /*
+* Function: pk_begin
+*
+* Description: The reader's state for one read of file: its block, a view of
+*              the image, the zone its tables come from, and the sink the
+*              objects go to (null where nothing of a section is read: the
+*              answer to a Put Changes, one_cobalt_put_result). Everything else
+*              starts at zero. Both forms read here - the packaging and a
+*              cobalt answer - begin so.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       p          pk *                -               OUT
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       sink       one_pkg_sink *      const           IN
+*       user       void *              -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New: taken out of one_pkg_read for the cobalt answer
+*   2026-12-12  Bruli       Claude       The sink may be null (the answer to a Put Changes)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void pk_begin(pk *p, unsigned int zone, const struct dsc64$descriptor *file, const one_pkg_sink *sink,
+                     void *user)
+{
+    DSC64_IN_OPT(file);
+    mem_fill(p, 0, sizeof *p);
+    blk_init(&p->blk, pk_BID, sizeof *p);
+    dsc64_part(&p->file, file, 0, file->dsc64$q_length);
+    p->d = (const uint8_t *) p->file.dsc64$pq_pointer;
+    /* a size_t holds any length that can be in memory */
+    p->n = (size_t) p->file.dsc64$q_length;
+    p->zone = zone;
+    p->sink = sink;
+    p->user = user;
+}
+
+/*
+* Function: pk_body
+*
+* Description: The part of a read that does not depend on the envelope: the
+*              data element package whose first element is at pos is gone
+*              through - every data element recorded, the mappings of the
+*              storage index p->si names read, the storage manifest checked to
+*              be a OneNote one - and then the object spaces are read from the
+*              root space on, and last any the storage index has that nothing
+*              referenced (the header cell excepted: it holds the file's
+*              identity, not content). p->si must be set before. Returns 1, or
+*              0 with the reason in p->why.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          pk *      -               IN/OUT
+*       pos        size_t    -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New: taken out of one_pkg_read for the cobalt answer
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int pk_body(pk *p, size_t pos)
+{
+    BLK_IN(p, pk);
+    size_t i;
+    if (!so_each(p, pos, SO_PACKAGE, index_elem, (void *) 0, (size_t *) 0)) return 0;
+    if (!p->has_data) { PK_WHY(p, "packaging: the storage manifest names no root object space"); return 0; }
+
+    /* the header cell holds no content: marked read, so neither the walk nor
+     * the sweep below hands it on */
+    if (p->has_header)
+        for (i = 0; i < p->ncm; i++)
+            if (xeq(&p->cm[i].cell.a, &p->header_cell.a) && xeq(&p->cm[i].cell.b, &p->header_cell.b))
+                p->cm[i].done = 1;
+    if (!enqueue_cell(p, &p->data_cell)) return 0;
+    /* p->nq grows while this runs: a space read adds the ones it references */
+    for (i = 0; i < p->nq; i++) {
+        cellid x;
+        mem_move(&x, &p->q[i], sizeof x);
+        if (!read_cell(p, &x)) return 0;
+    }
+    for (i = 0; i < p->ncm; i++) {
+        cellid x;
+        mem_move(&x, &p->cm[i].cell, sizeof x);
+        if (!p->cm[i].done && !read_cell(p, &x)) return 0;
+    }
+    return 1;
+}
+
+/*
+* Function: pk_end
+*
+* Description: Ends a read: gives the tables back to the zone, hands what the
+*              read met to stats (if not null) and, when it failed, the reason
+*              to *why - the first step's that failed, or dflt if no step named
+*              one. Returns ok.
+*
+* Parameters:
+*
+*       Parameter  Datatype           const/volatile  Input/Output/Both
+*       p          pk *               -               IN/OUT
+*       ok         int                -               IN
+*       stats      one_pkg_stats *    -               OUT
+*       why        dsc$descriptor **  const           OUT
+*       dflt       dsc$descriptor *   const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if dflt is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New: taken out of one_pkg_read for the cobalt answer
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int pk_end(pk *p, int ok, one_pkg_stats *stats, const struct dsc$descriptor **why,
+                  const struct dsc$descriptor *dflt)
+{
+    BLK_IN(p, pk);
+    DSC_IN(dflt);
+    if (p->el) zfree(p->zone, p->el);
+    if (p->cm) zfree(p->zone, p->cm);
+    if (p->rm) zfree(p->zone, p->rm);
+    if (p->gd) zfree(p->zone, p->gd);
+    if (p->gv) zfree(p->zone, p->gv);
+    if (p->xs) zfree(p->zone, p->xs);
+    if (p->cs) zfree(p->zone, p->cs);
+    if (p->po) zfree(p->zone, p->po);
+    if (p->q) zfree(p->zone, p->q);
+    if (p->stk) zfree(p->zone, p->stk);
+    if (stats) mem_move(stats, &p->st, sizeof p->st);
+    if (!ok) {
+        if (!p->why) p->why = dflt;
+        if (why) *why = p->why;
+    }
+    return ok;
+}
+
+/*
 * Function: one_pkg_read
 *
 * Description: Read the packaged section file and hand its object spaces and
 *              objects to sink (onepkg.h says in which order). First the
 *              envelope - Packaging Start, whose cell schema must be a OneNote
-*              one, and the data element package inside it - and all data
-*              elements are recorded; then the spaces are read from the root
-*              space on, and last any the storage index has that nothing
-*              referenced (the header cell excepted: it holds the file's
-*              identity, not content). Returns 1, or 0 with a reason in *why.
+*              one, and the data element package inside it - then the rest as
+*              pk_body reads it. Returns 1, or 0 with a reason in *why.
 *
 * Parameters:
 *
@@ -3549,6 +4008,7 @@ int one_pkg_is(const struct dsc64$descriptor *file)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-08  Bruli       Claude       The named storage index noted for index_elem
+*   2026-12-12  Bruli       Claude       Its body shared with the cobalt answer (pk_begin, pk_body, pk_end)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3557,25 +4017,18 @@ int one_pkg_read(unsigned int zone, const struct dsc64$descriptor *file, const o
                  void *user, one_pkg_stats *stats, const struct dsc$descriptor **why)
 {
     DSC64_IN_OPT(file);
+    static const $DESCRIPTOR(d_failed, "packaging: the file could not be read");
     pk p;
     soh h;
     cur c;
     one_xguid si;
     uint8_t schema[16];
-    size_t pos, i;
+    size_t pos;
     int ok = 0;
 
     if (!one_pkg_is(file)) { ONE_WHY(why, "not a OneNote file in the server packaging"); return 0; }
     if (!sink || !sink->space || !sink->object) { ONE_WHY(why, "no reader to hand the objects to"); return 0; }
-    mem_fill(&p, 0, sizeof p);
-    blk_init(&p.blk, pk_BID, sizeof p);
-    dsc64_part(&p.file, file, 0, file->dsc64$q_length);
-    p.d = (const uint8_t *) p.file.dsc64$pq_pointer;
-    /* a size_t holds any length that can be in memory */
-    p.n = (size_t) p.file.dsc64$q_length;
-    p.zone = zone;
-    p.sink = sink;
-    p.user = user;
+    pk_begin(&p, zone, file, sink, user);
 
     /* Packaging Start ([MS-ONESTORE] 2.8.1): its own data is the storage
      * index's Extended GUID and the cell schema */
@@ -3604,57 +4057,366 @@ int one_pkg_read(unsigned int zone, const struct dsc64$descriptor *file, const o
      * begins 0x0C) */
     pos = h.at + h.len;
     if (h.len == 0 && pos < p.n && p.d[pos] == 0) pos++;
-    if (!so_each(&p, pos, SO_PACKAGE, index_elem, (void *) 0, (size_t *) 0)) goto done;
-    if (!p.has_data) { PK_WHY(&p, "packaging: the storage manifest names no root object space"); goto done; }
-
-    /* the header cell holds no content: marked read, so neither the walk nor
-     * the sweep below hands it on */
-    if (p.has_header)
-        for (i = 0; i < p.ncm; i++)
-            if (xeq(&p.cm[i].cell.a, &p.header_cell.a) && xeq(&p.cm[i].cell.b, &p.header_cell.b))
-                p.cm[i].done = 1;
-    if (!enqueue_cell(&p, &p.data_cell)) goto done;
-    /* p.nq grows while this runs: a space read adds the ones it references */
-    for (i = 0; i < p.nq; i++) {
-        cellid x;
-        mem_move(&x, &p.q[i], sizeof x);
-        if (!read_cell(&p, &x)) goto done;
-    }
-    for (i = 0; i < p.ncm; i++) {
-        cellid x;
-        mem_move(&x, &p.cm[i].cell, sizeof x);
-        if (!p.cm[i].done && !read_cell(&p, &x)) goto done;
-    }
-    ok = 1;
+    ok = pk_body(&p, pos);
 done:
-    if (p.el) zfree(zone, p.el);
-    if (p.cm) zfree(zone, p.cm);
-    if (p.rm) zfree(zone, p.rm);
-    if (p.gd) zfree(zone, p.gd);
-    if (p.gv) zfree(zone, p.gv);
-    if (p.xs) zfree(zone, p.xs);
-    if (p.cs) zfree(zone, p.cs);
-    if (p.po) zfree(zone, p.po);
-    if (p.q) zfree(zone, p.q);
-    if (p.stk) zfree(zone, p.stk);
-    if (stats) mem_move(stats, &p.st, sizeof p.st);
-    if (!ok) {
-        if (!p.why) PK_WHY(&p, "packaging: the file could not be read");
-        if (why) *why = p.why;
+    return pk_end(&p, ok, stats, why, &d_failed);
+}
+
+/* ---- a cobalt answer: the section through MS-FSSHTTP ------------------------ *
+ *
+ * What it is. MS-WOPI's ExecuteCellStorageRequest (a POST to the file with
+ * X-WOPI-Override: COBALT) carries a request of the File Synchronization via
+ * SOAP over HTTP protocol: MS-FSSHTTP's Body element, in which a Cell
+ * sub-request holds the binary request of [MS-FSSHTTPB] 2.2.2; the answer's
+ * Body element holds the binary response of 2.2.3. The XML is put around
+ * the binary by the service (wopi.c, wopi_cobalt_body) and taken off the
+ * answer by the worker (fsshttp.c) before the answer comes here - this file
+ * reads the binary alone. The
+ * service asks one Query Changes (2.2.2.1.3) for the whole storage - no cell
+ * to scope it to, an empty knowledge (the client has nothing yet), the
+ * storage manifest and the cell changes included (wopi.c,
+ * wopi_cobalt_query). The answer carries, in its data element package, the
+ * data elements the packaging carries - storage index, storage manifest,
+ * cell manifests, revision manifests, object groups, blobs - and, in the
+ * sub-response, the Extended GUID of the storage index that counts, which
+ * the packaging names in Packaging Start. So it is read like the packaging,
+ * with the envelope of a response around the same package (pk_body).
+ *
+ * The envelope (2.2.3). Protocol Version (2 bytes, 12 to 14), Minimum
+ * Version (2 bytes, 11), Signature (8 bytes, 0x9B069439F329CF9D - the
+ * request's ends in C instead), Response Start (a 32-bit header, type
+ * 0x062, compound, whose own byte has Status in bit 0); then a Response
+ * Error if Status is set, else an optional Data Element Package and the
+ * sub-responses; Response End (a 16-bit end, 0x062). A sub-response
+ * (2.2.3.1): Sub-response Start (32-bit, 0x041, compound; own data the
+ * Request ID and the Request Type as compact integers and a byte with
+ * Status in bit 0), a Response Error or the data of its type, Sub-response
+ * End (16-bit, 0x041). The data of a Query Changes (2.2.3.1.2): Query
+ * Changes Response (32-bit, 0x05F; own data the storage index's Extended
+ * GUID and a byte with Partial in bit 0), then Knowledge and, optionally, a
+ * File Hash - both passed over.
+ *
+ * Why a partial answer is refused. A host may send part of the changes and
+ * expect the client to ask again with the knowledge it got (Partial set).
+ * That is a second round the service does not make yet, and part of a
+ * section read as if it were the whole would show pages without what they
+ * hold. Refused, the service reads the section by GetFile instead (app.c,
+ * nb_section) - the answer is never taken for more than it is.
+ */
+
+/* the kinds of a Response Error, as cobalt_error tells them apart */
+enum { CE_NONE = 0, CE_CELL, CE_PROTOCOL, CE_WIN32, CE_HRESULT, CE_OTHER };
+#define CELL_COHERENCY 12u   /* Cell Error 12: coherency failure ([MS-FSSHTTPB]
+                              * 2.2.2.1.4: the expected storage index does not
+                              * match the host's)                            */
+
+/*
+* Function: cobalt_error
+*
+* Description: The Response Error at pos (a whole answer's, or a
+*              sub-response's): its kind, by its Error Type GUID, goes to *kind
+*              and a reason naming it to p->why; its code - the 4 bytes of the
+*              stream object that follows the error's start and belongs to its
+*              kind (Cell Error 0x066, Protocol 0x04B, Win32 0x049, HRESULT
+*              0x052) - to *code, 0 if there is none to read. The reason is a
+*              constant text, so it does not carry the code: a caller that acts
+*              on the code (coherency failure, CELL_COHERENCY) or logs it takes
+*              it from *code. Returns 0 always, so that a caller can return it.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       p          pk *        -               IN/OUT
+*       pos        size_t      -               IN
+*       kind       int *       -               OUT
+*       code       uint32_t *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (sections read through cobalt)
+*   2026-12-12  Bruli       Claude       The error's kind and code handed back (saving through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int cobalt_error(pk *p, size_t pos, int *kind, uint32_t *code)
+{
+    BLK_IN(p, pk);
+    soh h, k;
+    cur c;
+    uint8_t g[16];
+    uint32_t want = 0;
+    *kind = CE_OTHER;
+    *code = 0;
+    if (!soh_read(p, pos, &h) || h.end || !h.compound || h.type != SO_ERROR) {
+        PK_WHY(p, "cobalt: the host reported an error, and the error is malformed");
+        return 0;
     }
-    return ok;
+    cur_init(p, &c, h.at, h.at + h.len);
+    c_bytes(p, &c, g, 16);
+    if (c.bad) {
+        PK_WHY(p, "cobalt: the host reported an error, and the error is malformed");
+        return 0;
+    }
+    if (mem_eq(g, K_ERR_CELL, 16)) {
+        *kind = CE_CELL;
+        want = SO_ERR_CELL;
+        PK_WHY(p, "cobalt: the host answered with a cell error");
+    } else if (mem_eq(g, K_ERR_PROTOCOL, 16)) {
+        *kind = CE_PROTOCOL;
+        want = SO_ERR_PROTOCOL;
+        PK_WHY(p, "cobalt: the host answered with a protocol error");
+    } else if (mem_eq(g, K_ERR_WIN32, 16)) {
+        *kind = CE_WIN32;
+        want = SO_ERR_WIN32;
+        PK_WHY(p, "cobalt: the host answered with a Windows error");
+    } else if (mem_eq(g, K_ERR_HRESULT, 16)) {
+        *kind = CE_HRESULT;
+        want = SO_ERR_HRESULT;
+        PK_WHY(p, "cobalt: the host answered with an HRESULT error");
+    } else {
+        PK_WHY(p, "cobalt: the host answered with an error of a kind not known");
+    }
+    /* the code: in the object of the error's kind right after its start */
+    if (want && soh_read(p, h.at + h.len, &k) && !k.end && k.type == want) {
+        cur_init(p, &c, k.at, k.at + k.len);
+        *code = (uint32_t) c_le(p, &c, 4);
+        if (c.bad) *code = 0;
+    }
+    return 0;
 }
 
 /*
-* Function: one_pkg_append
+* Function: cobalt_envelope
 *
-* Description: Write a new image of the packaged section file with the edits
-*              saved as one new revision per object space they are in (see "the
-*              writer" above, and onepkg.h). out receives the image as a 64-bit
-*              string allocated in zone with LIB$GET_VM_64 (dsc64_get1), which
-*              goes back with dsc64_free1(out, zone) or with the zone; it is
-*              emptied first and stays empty on failure. The source is not
-*              changed. Returns ONE_S_OK or a failure with a reason in *why.
+* Description: The envelope of an answer to the Query Changes the service sends
+*              (the comment above says what it is): it must report no error,
+*              hold a data element package and exactly one sub-response -
+*              Request ID 1, a Query Changes, not reporting an error and not
+*              partial - which names the storage index. The storage index goes
+*              to p->si and where the package's first element begins to *pkg.
+*              Shared by the reader (one_pkg_read_cobalt) and the writer
+*              (one_pkg_put_changes), which read the same answer. Returns 1, or
+*              0 with the reason in p->why.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          pk *      -               IN/OUT
+*       pkg        size_t *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New: taken out of one_pkg_read_cobalt for the writer
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int cobalt_envelope(pk *p, size_t *pkg)
+{
+    BLK_IN(p, pk);
+    soh h;
+    cur c;
+    size_t pos, next;
+    uint64_t id, type;
+    uint32_t code;
+    unsigned subs = 0;
+    int have_si = 0, flags, kind, more = 1;
+
+    *pkg = 0;
+    /* Response Start: its own byte, Status in bit 0; with it set, the rest
+     * of the answer is the error */
+    if (!soh_read(p, COBALT_HDR, &h) || h.end || !h.compound || h.type != SO_RESPONSE || h.len < 1) {
+        PK_WHY(p, "cobalt: Response Start is missing");
+        return 0;
+    }
+    if (p->d[h.at] & 1u) return cobalt_error(p, h.at + h.len, &kind, &code);
+    pos = h.at + h.len;
+    /* what follows, to Response End: the data element package (its place
+     * kept; read once the storage index is known), the sub-responses */
+    while (more) {
+        if (!soh_read(p, pos, &h)) {
+            PK_WHY(p, "cobalt: a stream object is malformed or runs past the answer");
+            return 0;
+        }
+        if (h.end) {
+            if (h.type != SO_RESPONSE) {
+                PK_WHY(p, "cobalt: the answer ends where another object was open");
+                return 0;
+            }
+            more = 0;
+        } else {
+            if (h.type == SO_PACKAGE && h.compound && !*pkg) {
+                /* its own reserved byte passed over, as in one_pkg_read */
+                *pkg = h.at + h.len;
+                if (h.len == 0 && *pkg < p->n && p->d[*pkg] == 0) (*pkg)++;
+            } else if (h.type == SO_SUBRESPONSE && h.compound) {
+                soh q;
+                one_xguid si;
+                subs++;
+                cur_init(p, &c, h.at, h.at + h.len);
+                id = c_cu64(p, &c);
+                type = c_cu64(p, &c);
+                flags = (int) c_le(p, &c, 1);
+                if (c.bad) {
+                    PK_WHY(p, "cobalt: a sub-response's own fields are malformed");
+                    return 0;
+                }
+                if (id != 1u || type != REQ_QUERY_CHANGES) {
+                    PK_WHY(p, "cobalt: a sub-response answers a request the service did not make");
+                    return 0;
+                }
+                if (flags & 1) return cobalt_error(p, h.at + h.len, &kind, &code);
+                /* its first object: the Query Changes Response */
+                if (!soh_read(p, h.at + h.len, &q) || q.end || q.type != SO_QC_RESPONSE) {
+                    PK_WHY(p, "cobalt: the Query Changes answer is missing");
+                    return 0;
+                }
+                cur_init(p, &c, q.at, q.at + q.len);
+                c_xguid(p, &c, &si);
+                flags = (int) c_le(p, &c, 1);
+                if (c.bad) {
+                    PK_WHY(p, "cobalt: the Query Changes answer is malformed");
+                    return 0;
+                }
+                if (flags & 1) {
+                    PK_WHY(p, "cobalt: the host sent part of the section (a partial answer)");
+                    return 0;
+                }
+                mem_move(&p->si, &si, sizeof si);
+                have_si = 1;
+            }
+            /* anything else a response may carry is passed over, a compound
+             * object with all it holds */
+            if (!so_skip(p, &h, 1, &next)) {
+                PK_WHY(p, "cobalt: a compound stream object has no proper end");
+                return 0;
+            }
+            pos = next;
+        }
+    }
+    if (subs != 1u || !have_si) {
+        PK_WHY(p, "cobalt: the answer does not hold the one Query Changes answer asked for");
+        return 0;
+    }
+    if (!*pkg) {
+        PK_WHY(p, "cobalt: the answer holds no data elements");
+        return 0;
+    }
+    return 1;
+}
+
+/*
+* Function: one_cobalt_is
+*
+* Description: 1 if file begins as an answer of [MS-FSSHTTPB] 2.2.3 does: a
+*              Protocol Version of 12 to 14, a Minimum Version of 11 and the
+*              response's signature. Only those 12 bytes are looked at; the
+*              rest is one_pkg_read_cobalt's.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       file       dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (sections read through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int one_cobalt_is(const struct dsc64$descriptor *file)
+{
+    DSC64_IN_OPT(file);
+    const uint8_t *d;
+    unsigned ver, min;
+    if (!file || !file->dsc64$pq_pointer || file->dsc64$q_length < COBALT_HDR) return 0;
+    d = (const uint8_t *) file->dsc64$pq_pointer;
+    /* byte by byte: the image need not be aligned (dsc.h) */
+    ver = (unsigned) d[0] | ((unsigned) d[1] << 8);
+    min = (unsigned) d[2] | ((unsigned) d[3] << 8);
+    return ver >= 12u && ver <= 14u && min == 11u && mem_eq(d + 4, K_RESPONSE_SIG, 8);
+}
+
+/*
+* Function: one_pkg_read_cobalt
+*
+* Description: Read a section from the answer of a cobalt Query Changes (the
+*              comment above says what it is) and hand its object spaces and
+*              objects to sink, as one_pkg_read does for the packaging. The
+*              envelope is gone through first (cobalt_envelope): the answer
+*              must not report an error, must hold a data element package and
+*              exactly one sub-response - the Query Changes the service asked,
+*              Request ID 1, not reporting an error and not partial - which
+*              names the storage index. Then the package is read as the
+*              packaging's is (pk_body). Returns 1, or 0 with a reason in *why.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       sink       one_pkg_sink *      const           IN
+*       user       void *              -               IN/OUT
+*       stats      one_pkg_stats *     -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (sections read through cobalt)
+*   2026-12-12  Bruli       Claude       Its envelope read by cobalt_envelope, shared with the writer
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int one_pkg_read_cobalt(unsigned int zone, const struct dsc64$descriptor *file, const one_pkg_sink *sink,
+                        void *user, one_pkg_stats *stats, const struct dsc$descriptor **why)
+{
+    DSC64_IN_OPT(file);
+    static const $DESCRIPTOR(d_failed, "cobalt: the answer could not be read");
+    pk p;
+    size_t pkg;
+    int ok;
+
+    if (!one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return 0; }
+    if (!sink || !sink->space || !sink->object) { ONE_WHY(why, "no reader to hand the objects to"); return 0; }
+    pk_begin(&p, zone, file, sink, user);
+    ok = cobalt_envelope(&p, &pkg) && pk_body(&p, pkg);
+    return pk_end(&p, ok, stats, why, &d_failed);
+}
+
+/*
+* Function: w_save
+*
+* Description: The writer's work for both outputs. The source is read - the
+*              packaging (Packaging Start, whose cell schema must be a
+*              section's, and its package) or, put set, a cobalt answer (its
+*              envelope as cobalt_envelope takes it apart; its storage
+*              manifests must be a section's) - then every data element is
+*              noted, the storage index read, each edited object found in its
+*              page's current revision where the reader found it, the new parts
+*              numbered under the save's GUID; then the output is sized,
+*              allocated in zone and written: the new packaging image (w_emit)
+*              or the Put Changes request (w_emit_put). Returns ONE_S_OK with
+*              the output in out, or a failure with a reason in *why and
+*              nothing returned (onepkg.h lists them).
 *
 * Parameters:
 *
@@ -3666,6 +4428,7 @@ done:
 *       rnd        one_rand_fn         -               IN
 *       out        dsc64$descriptor *  -               OUT
 *       why        dsc$descriptor **   const           OUT
+*       put        int                 -               IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
 *               a valid descriptor.
@@ -3673,14 +4436,15 @@ done:
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
-*   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-08  Bruli       Claude       New (packaging writer), as one_pkg_append
+*   2026-12-12  Bruli       Claude       Shared with one_pkg_put_changes: a cobalt answer in, a request out
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-unsigned int one_pkg_append(unsigned int zone, const struct dsc64$descriptor *file,
-                            const one_pkg_edit *edits, size_t nedits, one_rand_fn rnd,
-                            struct dsc64$descriptor *out, const struct dsc$descriptor **why)
+static unsigned int w_save(unsigned int zone, const struct dsc64$descriptor *file, const one_pkg_edit *edits,
+                           size_t nedits, one_rand_fn rnd, struct dsc64$descriptor *out,
+                           const struct dsc$descriptor **why, int put)
 {
     DSC64_IN_OPT(file);
     pkw w;
@@ -3695,7 +4459,8 @@ unsigned int one_pkg_append(unsigned int zone, const struct dsc64$descriptor *fi
     dsc64_init(out);
     if (!file || !edits || !nedits || !rnd) { ONE_WHY(why, "nothing to write, or no random source for new GUIDs"); return ONE_E_BADARG; }
     for (k = 0; k < nedits; k++) DSC64_IN(&edits[k].pset);
-    if (!one_pkg_is(file)) { ONE_WHY(why, "not a OneNote file in the server packaging"); return ONE_E_BADARG; }
+    if (put && !one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
+    if (!put && !one_pkg_is(file)) { ONE_WHY(why, "not a OneNote file in the server packaging"); return ONE_E_BADARG; }
 
     mem_fill(&w, 0, sizeof w);
     blk_init(&w.blk, pkw_BID, sizeof w);
@@ -3708,43 +4473,68 @@ unsigned int one_pkg_append(unsigned int zone, const struct dsc64$descriptor *fi
     w.p.zone = zone;
     w.ed = edits;
     w.ned = nedits;
-    /* one_pkg_is has seen the first 64 bytes: a section's or a table of
-     * contents' file type. The writer writes sections. */
-    if (!mem_eq(w.p.d, K_TYPE_ONE, 16)) {
-        ONE_WHY(why, "only a section is written, not a notebook's table of contents");
-        return ONE_E_UNSUPPORTED;
+    w.put = put;
+    if (!put) {
+        /* one_pkg_is has seen the first 64 bytes: a section's or a table of
+         * contents' file type. The writer writes sections. */
+        if (!mem_eq(w.p.d, K_TYPE_ONE, 16)) {
+            ONE_WHY(why, "only a section is written, not a notebook's table of contents");
+            return ONE_E_UNSUPPORTED;
+        }
+        /* Packaging Start and the data element package, as one_pkg_read
+         * finds them; the writer also notes where the package's first
+         * element begins */
+        if (!soh_read(&w.p, PKG_HDR, &h) || h.end || !h.compound || h.type != SO_PACKAGING) {
+            W_FAIL(&w, ONE_E_CORRUPT, "packaging: Packaging Start is missing");
+            goto done;
+        }
+        cur_init(&w.p, &c, h.at, h.at + h.len);
+        c_xguid(&w.p, &c, &si);
+        c_bytes(&w.p, &c, w.schema, 16);
+        if (c.bad) { W_FAIL(&w, ONE_E_CORRUPT, "packaging: Packaging Start is malformed"); goto done; }
+        if (!mem_eq(w.schema, K_SCHEMA_ONE, 16)) { W_FAIL(&w, ONE_E_UNSUPPORTED, "packaging: the cell schema is not a section's"); goto done; }
+        mem_move(&w.p.si, &si, sizeof si);
+        pos = h.at + h.len;
+        w.pkg_at = pos;
+        if (!soh_read(&w.p, pos, &h) || h.end || !h.compound || h.type != SO_PACKAGE) {
+            W_FAIL(&w, ONE_E_CORRUPT, "packaging: the data element package is missing");
+            goto done;
+        }
+        pos = h.at + h.len;
+        if (h.len == 0 && pos < w.p.n && w.p.d[pos] == 0) pos++;
+    } else {
+        /* a cobalt answer: its envelope as the reader takes it apart - the
+         * storage index named in the Query Changes answer, the package */
+        if (!cobalt_envelope(&w.p, &pos)) { W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the answer cannot be read"); goto done; }
+        mem_move(&si, &w.p.si, sizeof si);
     }
-
-    /* Packaging Start and the data element package, as one_pkg_read finds
-     * them; the writer also notes where the package's first element begins */
-    if (!soh_read(&w.p, PKG_HDR, &h) || h.end || !h.compound || h.type != SO_PACKAGING) {
-        W_FAIL(&w, ONE_E_CORRUPT, "packaging: Packaging Start is missing");
-        goto done;
-    }
-    cur_init(&w.p, &c, h.at, h.at + h.len);
-    c_xguid(&w.p, &c, &si);
-    c_bytes(&w.p, &c, w.schema, 16);
-    if (c.bad) { W_FAIL(&w, ONE_E_CORRUPT, "packaging: Packaging Start is malformed"); goto done; }
-    if (!mem_eq(w.schema, K_SCHEMA_ONE, 16)) { W_FAIL(&w, ONE_E_UNSUPPORTED, "packaging: the cell schema is not a section's"); goto done; }
-    mem_move(&w.p.si, &si, sizeof si);
-    pos = h.at + h.len;
-    w.pkg_at = pos;
-    if (!soh_read(&w.p, pos, &h) || h.end || !h.compound || h.type != SO_PACKAGE) {
-        W_FAIL(&w, ONE_E_CORRUPT, "packaging: the data element package is missing");
-        goto done;
-    }
-    pos = h.at + h.len;
-    if (h.len == 0 && pos < w.p.n && w.p.d[pos] == 0) pos++;
     w.pkg_body = pos;
     if (!so_each(&w.p, pos, SO_PACKAGE, w_elem, &w, (size_t *) 0)) { W_FAIL(&w, ONE_E_CORRUPT, "packaging: the package cannot be read"); goto done; }
+    if (put) {
+        /* no Packaging Start names the cell schema: every storage manifest
+         * of the answer must be a section's, and there must be one */
+        for (i = 0; i < w.p.nel; i++)
+            if (w.p.el[i].type == DE_STORAGE_MANIFEST &&
+                !so_each(&w.p, w.p.el[i].body, SO_DATA_ELEMENT, w_sm_schema, &w, (size_t *) 0)) {
+                W_FAIL(&w, ONE_E_UNSUPPORTED, "cobalt: the storage manifest is not a section's");
+                goto done;
+            }
+        if (!w.n_schema) { W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the answer holds no storage manifest"); goto done; }
+    }
 
     /* the storage index Packaging Start names: its mappings are the new
      * index's, it is itself left out - with any copy under the same name */
     e = find_elem(&w.p, &si, DE_STORAGE_INDEX);
     if (!e) { W_FAIL(&w, ONE_E_CORRUPT, "packaging: the storage index Packaging Start names is missing"); goto done; }
+    w.si_el = w.nel;
     for (i = 0; i < w.nel; i++)
         if (w.el[i].type == DE_STORAGE_INDEX && xeq(&w.el[i].id, &si)) {
-            if (!w.el[i].drop) w.serials = w.el[i].serial;   /* the first: the one read */
+            /* the first: the one read - its serial numbers decide the new
+             * parts', and a Put Changes sends it back as the expected index */
+            if (w.si_el == w.nel) {
+                w.serials = w.el[i].serial;
+                w.si_el = i;
+            }
             w.el[i].drop = 1;
         }
     if (!so_each(&w.p, e->body, SO_DATA_ELEMENT, w_map, &w, (size_t *) 0)) {
@@ -3804,14 +4594,16 @@ unsigned int one_pkg_append(unsigned int zone, const struct dsc64$descriptor *fi
     }
     w.n_si = ++n;
 
-    /* size, allocate, write */
+    /* size, allocate, write - the packaging, or the Put Changes request */
     w.writing = 0;
-    w_emit(&w);
+    if (put) w_emit_put(&w);
+    else w_emit(&w);
     if (w.st != ONE_S_OK) goto done;
     sized = w.len;
     if (!$VMS_STATUS_SUCCESS(dsc64_get1(&w.out, (uint64_t) sized, zone))) { W_FAIL(&w, ONE_E_NOMEM, "out of memory"); goto done; }
     w.writing = 1;
-    w_emit(&w);
+    if (put) w_emit_put(&w);
+    else w_emit(&w);
     if (w.st == ONE_S_OK && w.len != sized) W_FAIL(&w, ONE_E_CORRUPT, "internal: the two passes of the writer disagree");
     if (w.st == ONE_S_OK) {
         /* the string is the caller's now (a descriptor, 24 bytes: moved) */
@@ -3829,6 +4621,954 @@ done:
     if (w.wm) zfree(zone, w.wm);
     if (w.sp) zfree(zone, w.sp);
     if (w.ob) zfree(zone, w.ob);
+    if (w.st != ONE_S_OK && why) *why = w.p.why;
+    return w.st;
+}
+
+/*
+* Function: one_pkg_append
+*
+* Description: Write the packaged section file with the nedits edits saved: one
+*              new revision per edited page, in one new image (w_save; the
+*              comment "the writer" says what and why). onepkg.h says what goes
+*              in and out.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       edits      one_pkg_edit *      const           IN
+*       nedits     size_t              -               IN
+*       rnd        one_rand_fn         -               IN
+*       out        dsc64$descriptor *  -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-12  Bruli       Claude       Its work moved to w_save, shared with one_pkg_put_changes
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_pkg_append(unsigned int zone, const struct dsc64$descriptor *file,
+                            const one_pkg_edit *edits, size_t nedits, one_rand_fn rnd,
+                            struct dsc64$descriptor *out, const struct dsc$descriptor **why)
+{
+    DSC64_IN(file);
+    return w_save(zone, file, edits, nedits, rnd, out, why, 0);
+}
+
+/*
+* Function: one_pkg_put_changes
+*
+* Description: The cobalt Put Changes request that saves the nedits edits of a
+*              section read from the cobalt answer file: the same new parts as
+*              one_pkg_append writes, sent with a storage index of only the
+*              mappings that change and the index read as the expected one
+*              (w_save, w_emit_put). onepkg.h says what goes in and out.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       edits      one_pkg_edit *      const           IN
+*       nedits     size_t              -               IN
+*       rnd        one_rand_fn         -               IN
+*       out        dsc64$descriptor *  -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (saving through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_pkg_put_changes(unsigned int zone, const struct dsc64$descriptor *file,
+                                 const one_pkg_edit *edits, size_t nedits, one_rand_fn rnd,
+                                 struct dsc64$descriptor *out, const struct dsc$descriptor **why)
+{
+    DSC64_IN(file);
+    return w_save(zone, file, edits, nedits, rnd, out, why, 1);
+}
+
+/*
+* Function: one_cobalt_put_result
+*
+* Description: What the host answered to a Put Changes (one_pkg_put_changes):
+*              the answer's envelope ([MS-FSSHTTPB] 2.2.3) must hold exactly
+*              one sub-response - Request ID 1, a Put Changes - and that must
+*              hold a Put Changes Response (0x087): then the change was
+*              applied, and ONE_S_OK. An error the answer or the sub-response
+*              reports is ONE_E_COHERENCY if it is Cell Error 12 - the section
+*              changed after it was read; the caller reads it again and redoes
+*              the edits
+*              - and ONE_E_REJECTED otherwise; either way the reason names the
+*              error's kind and *code holds its code (0 if it has none). An
+*              answer that cannot be read is ONE_E_CORRUPT. Its Applied Storage
+*              Index, Data Elements Added and Resultant Knowledge are not read:
+*              the service keeps no copy of the section to bring up to date -
+*              the next view reads the section again.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       file       dsc64$descriptor *  const           IN
+*       code       uint32_t *          -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (saving through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_cobalt_put_result(const struct dsc64$descriptor *file, uint32_t *code,
+                                   const struct dsc$descriptor **why)
+{
+    DSC64_IN(file);
+    static const $DESCRIPTOR(d_failed, "cobalt: the answer to the change could not be read");
+    pk p;
+    soh h, q;
+    cur c;
+    size_t pos = 0, next = 0;
+    uint64_t id, type;
+    unsigned subs = 0, applied = 0;
+    unsigned int st = ONE_E_CORRUPT;
+    int flags, kind = CE_NONE, more = 1;
+
+    if (!code) { ONE_WHY(why, "no place for the error's code"); return ONE_E_BADARG; }
+    *code = 0;
+    if (!one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_CORRUPT; }
+    /* no sink: nothing of the section is read, only the envelope */
+    pk_begin(&p, 0, file, (const one_pkg_sink *) 0, (void *) 0);
+    if (!soh_read(&p, COBALT_HDR, &h) || h.end || !h.compound || h.type != SO_RESPONSE || h.len < 1) {
+        PK_WHY(&p, "cobalt: Response Start is missing");
+        more = 0;
+    } else if (p.d[h.at] & 1u) {
+        (void) cobalt_error(&p, h.at + h.len, &kind, code);
+        more = 0;
+    } else {
+        pos = h.at + h.len;
+    }
+    while (more) {
+        if (!soh_read(&p, pos, &h)) {
+            PK_WHY(&p, "cobalt: a stream object is malformed or runs past the answer");
+            more = 0;
+        } else if (h.end) {
+            if (h.type != SO_RESPONSE) PK_WHY(&p, "cobalt: the answer ends where another object was open");
+            else if (subs != 1u || !applied) PK_WHY(&p, "cobalt: the answer does not hold the one Put Changes answer asked for");
+            else st = ONE_S_OK;
+            more = 0;
+        } else {
+            if (h.type == SO_SUBRESPONSE && h.compound) {
+                subs++;
+                cur_init(&p, &c, h.at, h.at + h.len);
+                id = c_cu64(&p, &c);
+                type = c_cu64(&p, &c);
+                flags = (int) c_le(&p, &c, 1);
+                if (c.bad) {
+                    PK_WHY(&p, "cobalt: a sub-response's own fields are malformed");
+                    more = 0;
+                } else if (id != 1u || type != REQ_PUT_CHANGES) {
+                    PK_WHY(&p, "cobalt: a sub-response answers a request the service did not make");
+                    more = 0;
+                } else if (flags & 1) {
+                    (void) cobalt_error(&p, h.at + h.len, &kind, code);
+                    more = 0;
+                } else if (soh_read(&p, h.at + h.len, &q) && !q.end && q.type == SO_PUT_RESPONSE) {
+                    applied = 1;
+                }
+            }
+            if (more && !so_skip(&p, &h, 1, &next)) {
+                PK_WHY(&p, "cobalt: a compound stream object has no proper end");
+                more = 0;
+            }
+            pos = next;
+        }
+    }
+    /* an error the host reported: coherency failure, or another refusal */
+    if (kind != CE_NONE) st = kind == CE_CELL && *code == CELL_COHERENCY ? ONE_E_COHERENCY : ONE_E_REJECTED;
+    (void) pk_end(&p, st == ONE_S_OK, (one_pkg_stats *) 0, why, &d_failed);
+    return st;
+}
+
+/* ---- a new section through cobalt ------------------------------------------ *
+ *
+ * What it is. A notebook gets a section as a new file in its folder: the
+ * file is made through cobalt - MS-WOPI's ExecuteCellStorageRelativeRequest,
+ * whose X-WOPI-RelativeTarget names a file "relative to the current file or
+ * folder" (a sibling of a file, a child of a folder) - and the body is a Put
+ * Changes that carries the whole storage of the new file, built here from
+ * nothing (one_pkg_new_section).
+ *
+ * What a new section holds, and why no more. [MS-ONE] 2.1.14: the root
+ * object space of a section has two root objects, a jcidSectionNode (the
+ * content root, role 1) and a jcidSectionMetaData (the metadata root, role
+ * 2). The section node's child nodes - its page series - are optional: "By
+ * default, a section does not contain a page series" (2.2.48). So a new
+ * section is that object space with those two objects and no page; a page
+ * is added later, as a change of its own.
+ *   jcidSectionNode (2.2.17): NotebookManagementEntityGuid (2.2.58, a GUID
+ *     of the section's own, which a reader SHOULD ignore) and
+ *     TopologyCreationTimeStamp (2.3.32: a FILETIME, MUST be set - when the
+ *     section was made).
+ *   jcidSectionMetaData (2.2.31): SchemaRevisionInOrderToRead and
+ *     SchemaRevisionInOrderToWrite (2.3.69, 2.3.97: both MUST be 0x28) and
+ *     NotebookColor (MUST be set; a COLORREF, 0x00BBGGRR). SectionDisplayName
+ *     is left out: without it the section is called by its file name
+ *     (2.2.91).
+ * The property IDs are those of [MS-ONE] 2.1.12. Two are not in that table -
+ * SchemaRevisionInOrderToWrite and NotebookColor - and are the IDs that
+ * sections from SharePoint have in this object, with these values
+ * (0x1400348B holding 0x28, 0x14001CBE a colour; onemodel.c reads the colour
+ * so).
+ *
+ * The storage around it ([MS-ONESTORE] 2.7). The storage manifest (2.7.1):
+ * the schema GUID of a .one, and two roots - {1A5A319C..}, 1 naming the
+ * header cell, and {84DEFAB9..}, 2 naming the root object space's cell, the
+ * default context {84DEFAB9..}, 1 with the space's identity. The header
+ * cell (2.7.2) carries the fields of a revision store file's header that a
+ * reader needs: one object, {B4760B1A..}, 1, of one partition (its property
+ * set, no JCID - the table of 2.7.2 lists that one partition), holding
+ *   FileIdentityGuid                  Header.guidFile: a new GUID;
+ *   FileAncestorIdentityGuid          Header.guidAncestor: the guidFile of
+ *                                     the table of contents in the same
+ *                                     folder, or zero - which "does not
+ *                                     reference a table of contents file"
+ *                                     (2.3.1); zero here;
+ *   FileLastCodeVersionThatWroteToIt  0x2A, the one value 2.3.1 allows for
+ *                                     a .one;
+ *   FileNameCRC                       Header.crcName: the CRC of the file
+ *                                     name - with its extension and a
+ *                                     terminating null character, in
+ *                                     UTF-16 - by the .one CRC (one_crc32).
+ *                                     A section from SharePoint has exactly
+ *                                     this value for its name.
+ * Its revision and its object group are derived as 2.7.2 says: the revision
+ * is {guidFile, crcName} XOR {guidAncestor, ffv} XOR {F5367D2F.., 0}
+ * (SHOULD), the object group that revision XOR {26402DF1.., 0x80000000}
+ * (MUST) - a section from SharePoint has both so (another, written by a
+ * newer OneNote, derives them otherwise). Each cell then has a cell
+ * manifest naming its revision, and each revision a revision manifest
+ * naming its root objects and its object group.
+ *
+ * The request ([MS-FSSHTTPB] 2.2.2). As a save's (w_put_head): one Put
+ * Changes, and a package holding every data element above and a storage
+ * index that maps all of it - the storage manifest, the two cells to their
+ * cell manifests, the two revisions to their revision manifests. There is
+ * no expected storage index (null), and the flags have A, Imply Null
+ * Expected if No Mapping: the host applies the change only where a key has
+ * no mapping yet, so a file that already exists under the name is never
+ * overwritten - the host answers coherency failure instead (2.2.2.1.4). D
+ * and G as in a save (PUT_FLAGS). Data elements and mappings carry serial
+ * numbers under a GUID of the request's own, as the specification's example
+ * Put Changes ([MS-FSSHTTPD] 3.1) has them.
+ *
+ * Identities: one GUID of the request's, numbered (NEW_* below).
+ *
+ * Not verified here: that SharePoint and OneNote accept the result. The test
+ * host applies it as a host does (test/one_pack.py, cobalt_apply) and the
+ * section it then holds is read back through cobalt by the reader above. */
+
+/* the property IDs of a new section's objects ([MS-ONESTORE] 2.7.2;
+ * [MS-ONE] 2.1.12, and see above for the two that table does not list) */
+#define PRID_FILE_IDENTITY   0x1C001D94u   /* FileIdentityGuid                 */
+#define PRID_FILE_ANCESTOR   0x1C001D95u   /* FileAncestorIdentityGuid         */
+#define PRID_FILE_CODE       0x14001D99u   /* FileLastCodeVersionThatWroteToIt */
+#define PRID_FILE_NAME_CRC   0x14001D93u   /* FileNameCRC                      */
+#define PRID_ENTITY_GUID     0x1C001C30u   /* NotebookManagementEntityGuid     */
+#define PRID_TOPOLOGY_TIME   0x18001C65u   /* TopologyCreationTimeStamp        */
+#define PRID_SCHEMA_READ     0x14001D82u   /* SchemaRevisionInOrderToRead      */
+#define PRID_SCHEMA_WRITE    0x1400348Bu   /* SchemaRevisionInOrderToWrite     */
+#define PRID_NOTEBOOK_COLOUR 0x14001CBEu   /* NotebookColor                    */
+#define JCID_SECTION_NODE    0x00060007u   /* jcidSectionNode                  */
+#define JCID_SECTION_META    0x00020031u   /* jcidSectionMetaData              */
+#define FFV_ONE              0x2Au         /* ffvLastCodeThatWroteToThisFile   */
+#define SCHEMA_REVISION      0x28u         /* both schema revisions            */
+#define ROLE_METADATA        2u            /* a revision's metadata root (2.1.14) */
+#define NEW_FLAGS            (PUT_FLAGS | 0x01u)   /* and A, Imply Null Expected */
+
+/* GUIDs of the header cell (2.7.1, 2.7.2), as stored */
+static const uint8_t K_HEADER_SPACE[16] = {     /* {111E4CF3-7FEF-4087-AF6A-B9544ACD334D} */
+    0xF3,0x4C,0x1E,0x11, 0xEF,0x7F, 0x87,0x40, 0xAF,0x6A, 0xB9,0x54,0x4A,0xCD,0x33,0x4D };
+static const uint8_t K_HEADER_OBJECT[16] = {    /* {B4760B1A-FBDF-4AE3-9D08-53219D8A8D21} */
+    0x1A,0x0B,0x76,0xB4, 0xDF,0xFB, 0xE3,0x4A, 0x9D,0x08, 0x53,0x21,0x9D,0x8A,0x8D,0x21 };
+static const uint8_t K_HEADER_REV_XOR[16] = {   /* {F5367D2F-F167-4830-A9C3-68F8336A2A09} */
+    0x2F,0x7D,0x36,0xF5, 0x67,0xF1, 0x30,0x48, 0xA9,0xC3, 0x68,0xF8,0x33,0x6A,0x2A,0x09 };
+static const uint8_t K_HEADER_GROUP_XOR[16] = { /* {26402DF1-68C7-43C0-A37C-04B9100893CE} */
+    0xF1,0x2D,0x40,0x26, 0xC7,0x68, 0xC0,0x43, 0xA3,0x7C, 0x04,0xB9,0x10,0x08,0x93,0xCE };
+#define HEADER_GROUP_XOR_N 0x80000000u
+
+/* the numbers of the new parts under the request's GUID */
+enum {
+    NEW_SPACE = 1, NEW_NODE, NEW_META, NEW_REV, NEW_GROUP, NEW_RMAN, NEW_CMAN,
+    NEW_HEADER_RMAN, NEW_HEADER_CMAN, NEW_SMAN, NEW_SI
+};
+
+#define NSET_IDS   8u    /* properties of one object, at most              */
+#define NSET_DATA 96u    /* bytes of their values, at most                 */
+
+/* the property set of a new object as it is built: the IDs and the values,
+ * each in its own buffer, joined when it is done ([MS-ONESTORE] 2.6.7: the
+ * count, the IDs, the values in the IDs' order) */
+typedef struct {
+    uint32_t jcid;               /* its JCID; 0: none (the header object)    */
+    one_xguid key;
+    uint8_t  ids[4u * NSET_IDS];
+    size_t   nids;
+    uint8_t  data[NSET_DATA];
+    size_t   ndata;
+    int      full;               /* a value did not fit                      */
+    uint8_t  set[6u + 4u * NSET_IDS + NSET_DATA];
+    size_t   nset;               /* the joined ObjectSpaceObjectPropSet      */
+} nobj;
+
+/* what a new section's request is made of */
+typedef struct {
+    nobj      obj[3];            /* the header object, the section node, its
+                                  * metadata                                  */
+    one_xguid header_rev;        /* the header cell's revision (2.7.2)        */
+    one_xguid header_group;      /* ... and its object group                  */
+} nsec;
+
+/*
+* Function: put_le
+*
+* Description: v as n bytes, least significant first, at p - one byte at a
+*              time, so that p needs no alignment.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       p          uint8_t *  -               OUT
+*       v          uint64_t   -               IN
+*       n          size_t     -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void put_le(uint8_t *p, uint64_t v, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++) p[i] = (uint8_t) (v >> (8u * i));
+}
+
+/*
+* Function: nset_add
+*
+* Description: One property of the set being built: its ID, and its value of n
+*              bytes, a descriptor (an empty one for a property whose value is
+*              in its ID). A value the buffers cannot hold marks the set full;
+*              nset_done refuses it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       o          nobj *            -               IN/OUT
+*       prid       uint32_t          -               IN
+*       value      dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nset_add(nobj *o, uint32_t prid, const struct dsc$descriptor *value)
+{
+    DSC_IN(value);
+    struct dsc$descriptor room;
+    size_t n = value->dsc$w_length;
+    if (o->nids == NSET_IDS || n > NSET_DATA - o->ndata) {
+        o->full = 1;
+    } else {
+        put_le(o->ids + 4u * o->nids, prid, 4);
+        o->nids++;
+        dsc_view(&room, o->data, NSET_DATA);
+        (void) dsc_put(&room, o->ndata, value);
+        o->ndata += n;
+    }
+}
+
+/*
+* Function: nset_u32
+*
+* Description: A property of four bytes (PropertyID.type 0x05, [MS-ONESTORE]
+*              2.6.6): v, least significant byte first.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       o          nobj *    -               IN/OUT
+*       prid       uint32_t  -               IN
+*       v          uint32_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nset_u32(nobj *o, uint32_t prid, uint32_t v)
+{
+    uint8_t b[4];
+    struct dsc$descriptor d;
+    put_le(b, v, 4);
+    dsc_view(&d, b, sizeof b);
+    nset_add(o, prid, &d);
+}
+
+/*
+* Function: nset_u64
+*
+* Description: A property of eight bytes (PropertyID.type 0x06): v, least
+*              significant byte first - a FILETIME, for one.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       o          nobj *    -               IN/OUT
+*       prid       uint32_t  -               IN
+*       v          uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nset_u64(nobj *o, uint32_t prid, uint64_t v)
+{
+    uint8_t b[8];
+    struct dsc$descriptor d;
+    put_le(b, v, 8);
+    dsc_view(&d, b, sizeof b);
+    nset_add(o, prid, &d);
+}
+
+/*
+* Function: nset_guid
+*
+* Description: A property of a GUID (PropertyID.type 0x07, four bytes of length
+*              followed by the data): 16, then the GUID as stored.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       o          nobj *     -               IN/OUT
+*       prid       uint32_t   -               IN
+*       g          uint8_t *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nset_guid(nobj *o, uint32_t prid, const uint8_t *g)
+{
+    uint8_t b[20];
+    struct dsc$descriptor d;
+    put_le(b, 16u, 4);
+    mem_move(b + 4, g, 16);
+    dsc_view(&d, b, sizeof b);
+    nset_add(o, prid, &d);
+}
+
+/*
+* Function: nset_done
+*
+* Description: The set joined into an ObjectSpaceObjectPropSet ([MS-ONESTORE]
+*              2.6.1): its stream of object references - none: a count of 0
+*              with OsidStreamNotPresent set, so no stream of object spaces or
+*              contexts follows - then the PropertySet (2.6.7): the count of
+*              properties, their IDs, their values. Not padded: the packaging
+*              keeps a set at its exact length (onemodel.c says how
+*              SharePoint's are). 1, or 0 for a set marked full.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       o          nobj *    -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int nset_done(nobj *o)
+{
+    int ok = !o->full;
+    if (ok) {
+        put_le(o->set, 0x80000000u, 4);           /* OIDs: count 0, OsidStreamNotPresent */
+        put_le(o->set + 4, (uint64_t) o->nids, 2);
+        mem_move(o->set + 6, o->ids, 4u * o->nids);
+        mem_move(o->set + 6 + 4u * o->nids, o->data, o->ndata);
+        o->nset = 6u + 4u * o->nids + o->ndata;
+    }
+    return ok;
+}
+
+/*
+* Function: w_new_object
+*
+* Description: An object's declarations or data in an object group
+*              ([MS-FSSHTTPB] 2.2.1.12.6; [MS-ONESTORE] 2.7.6): with decl, the
+*              Object Declarations - partition 4 (the JCID, four bytes), where
+*              the object has one, then partition 1 (its property set), each
+*              with no object and no cell referenced; without decl, the Object
+*              Data of the same partitions in the same order: two empty arrays
+*              and the bytes.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       w          pkw *     -               IN/OUT
+*       o          nobj *    const           IN
+*       decl       int       -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_new_object(pkw *w, const nobj *o, int decl)
+{
+    BLK_IN(w, pkw);
+    uint8_t jcid[4];
+    const uint8_t *bytes[2];
+    uint64_t part[2], len[2];
+    size_t i, n = 0;
+    put_le(jcid, o->jcid, 4);
+    if (o->jcid) {
+        part[n] = PART_JCID; len[n] = 4u; bytes[n] = jcid; n++;
+    }
+    part[n] = PART_DATA; len[n] = (uint64_t) o->nset; bytes[n] = o->set; n++;
+    for (i = 0; i < n; i++) {
+        if (decl) {
+            w_start(w, SO_OBJ_DECL, 0, sz_xguid(&o->key) + sz_cu64(part[i]) + sz_cu64(len[i]) + 2u * sz_cu64(0u));
+            w_xguid(w, &o->key);
+            w_cu64(w, part[i]);
+            w_cu64(w, len[i]);
+            w_cu64(w, 0u);
+            w_cu64(w, 0u);
+        } else {
+            w_start(w, SO_OBJ_DATA, 0, 2u * sz_cu64(0u) + sz_cu64(len[i]) + (size_t) len[i]);
+            w_cu64(w, 0u);
+            w_cu64(w, 0u);
+            w_cu64(w, len[i]);
+            w_bytes(w, bytes[i], (size_t) len[i]);
+        }
+    }
+}
+
+/*
+* Function: w_new_group
+*
+* Description: An object group data element ([MS-FSSHTTPB] 2.2.1.12.6) of
+*              identity id holding the n objects o: their declarations, then
+*              their data.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       w          pkw *        -               IN/OUT
+*       id         one_xguid *  const           IN
+*       o          nobj *       const           IN
+*       n          size_t       -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_new_group(pkw *w, const one_xguid *id, const nobj *o, size_t n)
+{
+    BLK_IN(w, pkw);
+    size_t i;
+    w_elem_start_id(w, id, DE_OBJECT_GROUP);
+    w_start(w, SO_DECLS, 1, 0);
+    for (i = 0; i < n; i++) w_new_object(w, &o[i], 1);
+    w_end(w, SO_DECLS);
+    w_start(w, SO_DATAS, 1, 0);
+    for (i = 0; i < n; i++) w_new_object(w, &o[i], 0);
+    w_end(w, SO_DATAS);
+    w_end(w, SO_DATA_ELEMENT);
+}
+
+/*
+* Function: w_new_cell
+*
+* Description: A cell's revision manifest and cell manifest ([MS-FSSHTTPB]
+*              2.2.1.12.5, 2.2.1.12.4): revision rev, built on none, whose root
+*              objects are the n objects o - o[i] as the root of role i + 1
+*              ([MS-ONESTORE] 2.7.4: root {4A3717F8..}, role) - and whose one
+*              object group is group; then the cell manifest naming rev as the
+*              cell's current revision. The manifests are numbered n_rman and
+*              n_cman under the request's GUID.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       w          pkw *        -               IN/OUT
+*       n_rman     uint32_t     -               IN
+*       n_cman     uint32_t     -               IN
+*       rev        one_xguid *  const           IN
+*       o          nobj *       const           IN
+*       n          size_t       -               IN
+*       group      one_xguid *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_new_cell(pkw *w, uint32_t n_rman, uint32_t n_cman, const one_xguid *rev, const nobj *o, size_t n,
+                       const one_xguid *group)
+{
+    BLK_IN(w, pkw);
+    one_xguid none, root;
+    size_t i;
+    mem_fill(&none, 0, sizeof none);
+    mem_move(root.guid, K_REV_ROOT, 16);
+    w_elem_start(w, n_rman, DE_REVISION_MANIFEST);
+    w_start(w, SO_RM, 0, sz_xguid(rev) + sz_xguid(&none));
+    w_xguid(w, rev);
+    w_xguid(w, &none);
+    for (i = 0; i < n; i++) {
+        root.n = (uint32_t) i + 1u;
+        w_start(w, SO_RM_ROOT, 0, sz_xguid(&root) + sz_xguid(&o[i].key));
+        w_xguid(w, &root);
+        w_xguid(w, &o[i].key);
+    }
+    w_start(w, SO_RM_GROUP, 0, sz_xguid(group));
+    w_xguid(w, group);
+    w_end(w, SO_DATA_ELEMENT);
+    w_elem_start(w, n_cman, DE_CELL_MANIFEST);
+    w_start(w, SO_CM_CURRENT, 0, sz_xguid(rev));
+    w_xguid(w, rev);
+    w_end(w, SO_DATA_ELEMENT);
+}
+
+/*
+* Function: w_new_cell_id
+*
+* Description: A Cell ID ([MS-FSSHTTPB] 2.2.1.10) of the default context
+*              {84DEFAB9..}, 1 and the object space space ([MS-ONESTORE] 2.7.1,
+*              2.7.3): its two Extended GUIDs, written (with w) or measured
+*              (without: the return is its size either way).
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       w          pkw *        -               IN/OUT
+*       space      one_xguid *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t w_new_cell_id(pkw *w, const one_xguid *space)
+{
+    BLK_IN_OPT(w, pkw);
+    one_xguid ctx;
+    mem_move(ctx.guid, K_ROOT_DATA, 16);
+    ctx.n = 1u;
+    if (w) {
+        BLK_IN(w, pkw);
+        w_xguid(w, &ctx);
+        w_xguid(w, space);
+    }
+    return sz_xguid(&ctx) + sz_xguid(space);
+}
+
+/*
+* Function: w_emit_new
+*
+* Description: The Put Changes request that makes the section s
+*              (one_pkg_new_section; the design comment above has the parts and
+*              the reasons): the head with no expected storage index and
+*              NEW_FLAGS; the header cell's object group, revision manifest and
+*              cell manifest; the root object space's; the storage manifest;
+*              and the storage index mapping all of it.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       w          pkw *     -               IN/OUT
+*       s          nsec *    const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_emit_new(pkw *w, const nsec *s)
+{
+    BLK_IN(w, pkw);
+    one_xguid si, none, space, rev, group, root, header_space, x;
+    mem_fill(&none, 0, sizeof none);
+    xg_of(w, &si, NEW_SI);
+    xg_of(w, &space, NEW_SPACE);
+    xg_of(w, &rev, NEW_REV);
+    xg_of(w, &group, NEW_GROUP);
+    mem_move(header_space.guid, K_HEADER_SPACE, 16);
+    header_space.n = 1u;
+
+    w->len = 0;
+    w->ser = 0;
+    w_put_head(w, &si, &none, (uint8_t) NEW_FLAGS);
+    /* the header cell: its object, its revision, its cell manifest */
+    w_new_group(w, &s->header_group, &s->obj[0], 1);
+    w_new_cell(w, NEW_HEADER_RMAN, NEW_HEADER_CMAN, &s->header_rev, &s->obj[0], 1, &s->header_group);
+    /* the root object space: the section node (role 1), its metadata (2) */
+    w_new_group(w, &group, &s->obj[1], 2);
+    w_new_cell(w, NEW_RMAN, NEW_CMAN, &rev, &s->obj[1], 2, &group);
+    /* the storage manifest: a section's schema, the two roots */
+    w_elem_start(w, NEW_SMAN, DE_STORAGE_MANIFEST);
+    w_start(w, SO_SM_SCHEMA, 0, 16);
+    w_bytes(w, K_SCHEMA_ONE, 16);
+    mem_move(root.guid, K_ROOT_HEADER, 16);
+    root.n = 1u;
+    w_start(w, SO_SM_ROOT, 0, sz_xguid(&root) + w_new_cell_id((pkw *) 0, &header_space));
+    w_xguid(w, &root);
+    (void) w_new_cell_id(w, &header_space);
+    mem_move(root.guid, K_ROOT_DATA, 16);
+    root.n = 2u;
+    w_start(w, SO_SM_ROOT, 0, sz_xguid(&root) + w_new_cell_id((pkw *) 0, &space));
+    w_xguid(w, &root);
+    (void) w_new_cell_id(w, &space);
+    w_end(w, SO_DATA_ELEMENT);
+    /* the storage index: the manifest, the two cells, the two revisions */
+    w_elem_start(w, NEW_SI, DE_STORAGE_INDEX);
+    xg_of(w, &x, NEW_SMAN);
+    w_start(w, SO_SI_MANIFEST, 0, sz_xguid(&x) + sz_serial(w));
+    w_xguid(w, &x);
+    w_serial(w);
+    xg_of(w, &x, NEW_HEADER_CMAN);
+    w_start(w, SO_SI_CELL, 0, w_new_cell_id((pkw *) 0, &header_space) + sz_xguid(&x) + sz_serial(w));
+    (void) w_new_cell_id(w, &header_space);
+    w_xguid(w, &x);
+    w_serial(w);
+    xg_of(w, &x, NEW_CMAN);
+    w_start(w, SO_SI_CELL, 0, w_new_cell_id((pkw *) 0, &space) + sz_xguid(&x) + sz_serial(w));
+    (void) w_new_cell_id(w, &space);
+    w_xguid(w, &x);
+    w_serial(w);
+    xg_of(w, &x, NEW_HEADER_RMAN);
+    w_start(w, SO_SI_REVISION, 0, sz_xguid(&s->header_rev) + sz_xguid(&x) + sz_serial(w));
+    w_xguid(w, &s->header_rev);
+    w_xguid(w, &x);
+    w_serial(w);
+    xg_of(w, &x, NEW_RMAN);
+    w_start(w, SO_SI_REVISION, 0, sz_xguid(&rev) + sz_xguid(&x) + sz_serial(w));
+    w_xguid(w, &rev);
+    w_xguid(w, &x);
+    w_serial(w);
+    w_end(w, SO_DATA_ELEMENT);
+    w_end(w, SO_PACKAGE);
+    w_end(w, SO_REQUEST);
+}
+
+/*
+* Function: one_pkg_new_section
+*
+* Description: The cobalt Put Changes request that makes a new, empty section
+*              (onepkg.h; the design comment above has its parts and the
+*              reasons): name is its file name with the extension, in UTF-16LE
+*              without a terminating null (its CRC is Header.crcName), created
+*              the FILETIME it is made at, colour its NotebookColor (a
+*              COLORREF). Four GUIDs come from rnd: the request's identities,
+*              its serial numbers, Header.guidFile and the section's
+*              NotebookManagementEntityGuid. The request goes to out, allocated
+*              from zone (dsc64_free1(out, zone)). Returns ONE_S_OK;
+*              ONE_E_BADARG for no name, a name of an odd number of bytes, or
+*              no random bytes; ONE_E_NOMEM.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       rnd        one_rand_fn         -               IN
+*       name       dsc64$descriptor *  const           IN
+*       created    uint64_t            -               IN
+*       colour     uint32_t            -               IN
+*       out        dsc64$descriptor *  -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_pkg_new_section(unsigned int zone, one_rand_fn rnd, const struct dsc64$descriptor *name,
+                                 uint64_t created, uint32_t colour, struct dsc64$descriptor *out,
+                                 const struct dsc$descriptor **why)
+{
+    DSC64_IN(name);
+    static const uint8_t nul[2] = { 0, 0 };
+    pkw w;
+    nsec s;
+    struct dsc64$descriptor v;
+    uint8_t file[16], ancestor[16], entity[16];
+    uint32_t crc, reg;
+    size_t i, sized;
+
+    if (!out) { ONE_WHY(why, "no place for the request"); return ONE_E_BADARG; }
+    dsc64_init(out);
+    if (!name->dsc64$q_length || (name->dsc64$q_length & 1u) || !rnd) {
+        ONE_WHY(why, "no file name (UTF-16), or no random source for new GUIDs");
+        return ONE_E_BADARG;
+    }
+    mem_fill(&w, 0, sizeof w);
+    blk_init(&w.blk, pkw_BID, sizeof w);
+    blk_init(&w.p.blk, pk_BID, sizeof w.p);
+    dsc64_init(&w.out);
+    dsc64_init(&w.p.file);
+    w.p.zone = zone;
+    w.st = ONE_S_OK;
+    w.put = 1;
+    w.serials = 1;
+    mem_fill(&s, 0, sizeof s);
+    mem_fill(ancestor, 0, sizeof ancestor);
+    if (!w_guid(rnd, w.gid) || !w_guid(rnd, w.gser) || !w_guid(rnd, file) || !w_guid(rnd, entity)) {
+        ONE_WHY(why, "no random bytes for a new GUID");
+        return ONE_E_BADARG;
+    }
+    /* Header.crcName: the name and a null character, by the .one CRC */
+    reg = one_crc32_run(ONE_CRC32_INIT, name);
+    dsc64_view(&v, nul, sizeof nul);
+    crc = ONE_CRC32_FINAL(one_crc32_run(reg, &v));
+
+    /* the header cell's object, and its revision and group (2.7.2) */
+    mem_move(s.obj[0].key.guid, K_HEADER_OBJECT, 16);
+    s.obj[0].key.n = 1u;
+    nset_guid(&s.obj[0], PRID_FILE_IDENTITY, file);
+    nset_guid(&s.obj[0], PRID_FILE_ANCESTOR, ancestor);
+    nset_u32(&s.obj[0], PRID_FILE_CODE, FFV_ONE);
+    nset_u32(&s.obj[0], PRID_FILE_NAME_CRC, crc);
+    for (i = 0; i < 16; i++) {
+        s.header_rev.guid[i] = (uint8_t) (file[i] ^ ancestor[i] ^ K_HEADER_REV_XOR[i]);
+        s.header_group.guid[i] = (uint8_t) (s.header_rev.guid[i] ^ K_HEADER_GROUP_XOR[i]);
+    }
+    s.header_rev.n = crc ^ (uint32_t) FFV_ONE;
+    s.header_group.n = s.header_rev.n ^ HEADER_GROUP_XOR_N;
+    /* the section node and its metadata ([MS-ONE] 2.2.17, 2.2.31) */
+    s.obj[1].jcid = JCID_SECTION_NODE;
+    xg_of(&w, &s.obj[1].key, NEW_NODE);
+    nset_guid(&s.obj[1], PRID_ENTITY_GUID, entity);
+    nset_u64(&s.obj[1], PRID_TOPOLOGY_TIME, created);
+    s.obj[2].jcid = JCID_SECTION_META;
+    xg_of(&w, &s.obj[2].key, NEW_META);
+    nset_u32(&s.obj[2], PRID_NOTEBOOK_COLOUR, colour);
+    nset_u32(&s.obj[2], PRID_SCHEMA_READ, SCHEMA_REVISION);
+    nset_u32(&s.obj[2], PRID_SCHEMA_WRITE, SCHEMA_REVISION);
+    if (!nset_done(&s.obj[0]) || !nset_done(&s.obj[1]) || !nset_done(&s.obj[2])) {
+        W_FAIL(&w, ONE_E_CORRUPT, "internal: a new object's properties do not fit");
+        goto done;
+    }
+
+    /* size, allocate, write */
+    w.writing = 0;
+    w_emit_new(&w, &s);
+    if (w.st != ONE_S_OK) goto done;
+    sized = w.len;
+    if (!$VMS_STATUS_SUCCESS(dsc64_get1(&w.out, (uint64_t) sized, zone))) { W_FAIL(&w, ONE_E_NOMEM, "out of memory"); goto done; }
+    w.writing = 1;
+    w_emit_new(&w, &s);
+    if (w.st == ONE_S_OK && w.len != sized) W_FAIL(&w, ONE_E_CORRUPT, "internal: the two passes of the writer disagree");
+    if (w.st == ONE_S_OK) {
+        mem_move(out, &w.out, sizeof *out);
+        dsc64_init(&w.out);
+    }
+done:
+    if (w.out.dsc64$pq_pointer) dsc64_free1(&w.out, zone);
+    mem_fill(file, 0, sizeof file);
+    mem_fill(entity, 0, sizeof entity);
     if (w.st != ONE_S_OK && why) *why = w.p.why;
     return w.st;
 }

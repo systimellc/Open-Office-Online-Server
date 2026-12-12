@@ -99,6 +99,7 @@
 #
 #   python3 -I check_projects.py [--objects DIR --nm TOOL]
 
+import glob
 import os, re, subprocess, sys
 import xml.etree.ElementTree as ET
 
@@ -443,15 +444,47 @@ def main():
     # wopisvc install: the option names parse_opts compares with
     body = re.search(r"\nstatic int parse_opts\(.*?\n}\n", setup_c, re.S)
     known = sorted(re.findall(r'static const \$DESCRIPTOR\(o_\w+, "([a-z0-9-]+)"\);', body.group(0))) if body else []
-    # the command line the package builds
-    run = [e.get("Value") for e in wix.iter(W + "CustomAction") if e.get("Id") == "SetRunInstall"]
+    # the command line the package builds: SetRunInstall joins the parts
+    # that the SetInstallArgs<n> actions put into WopiInstallArgs<n>
+    # (Product.wxs says why it comes in parts)
+    acts = dict((e.get("Id"), e) for e in wix.iter(W + "CustomAction"))
+    run = [acts["SetRunInstall"].get("Value")] if "SetRunInstall" in acts else []
     head = '"[#fil_wopisvc]" install '
-    pairs = re.findall(r"--([a-z0-9-]+)=\[([A-Z0-9_]+)\]", run[0]) if len(run) == 1 else []
-    line = head + " ".join("--%s=[%s]" % p for p in pairs)
-    check(len(run) == 1 and run[0] == line and len(pairs) > 20 and
+    nparts = len([a for a in acts if re.fullmatch(r"SetInstallArgs\d+", a)])
+    joined = head + " ".join("[WopiInstallArgs%d]" % i for i in range(1, nparts + 1))
+    part_ok = all(acts.get("SetInstallArgs%d" % i) is not None and
+                  acts["SetInstallArgs%d" % i].get("Property") == "WopiInstallArgs%d" % i and
+                  acts["SetInstallArgs%d" % i].get("Execute") == "immediate" for i in range(1, nparts + 1))
+    full = " ".join(acts["SetInstallArgs%d" % i].get("Value") or "" for i in range(1, nparts + 1)) if part_ok else ""
+    pairs = re.findall(r"--([a-z0-9-]+)=\[([A-Z0-9_]+)\]", full)
+    line = " ".join("--%s=[%s]" % p for p in pairs)
+    check(len(run) == 1 and nparts > 0 and part_ok and run[0] == joined and full == line and len(pairs) > 20 and
           len(set(o for o, _ in pairs)) == len(pairs) == len(set(q for _, q in pairs)),
           "the package runs the quoted wopisvc.exe with \"install\" and %d options, each once, each with a property "
-          "of its own, nothing quoted and nothing else" % len(pairs))
+          "of its own, nothing quoted and nothing else - joined from %d parts" % (len(pairs), nparts))
+    # each part set before the line is put together, and all of it only
+    # where the package is not being removed; in the order the line has them
+    order = [c.get("Action") for c in wix.iter(W + "Custom")]
+    conds = dict((c.get("Action"), (c.text or "").strip()) for c in wix.iter(W + "Custom"))
+    chain = ["SetInstallArgs%d" % i for i in range(1, nparts + 1)] + ["SetRunInstall", "RunInstall"]
+    after = dict((c.get("Action"), c.get("After")) for c in wix.iter(W + "Custom"))
+    check(nparts and all(a in order for a in chain) and
+          all(after.get(chain[i]) == chain[i - 1] for i in range(1, len(chain))) and
+          after.get(chain[0]) == "InstallFiles" and all(conds.get(a) == "NOT REMOVE" for a in chain),
+          "the parts are set one after the other after InstallFiles, then the line, then wopisvc install - each only "
+          "when the package is not being removed")
+    # ICE03: the Target column of the CustomAction table - a property-setting
+    # action's value (CustomAction or SetProperty) - holds at most 255
+    # characters; a longer one overflows (the light linker warns, LGHT1076).
+    # Every WiX source of the package is looked at.
+    long_targets = []
+    for wxs in sorted(glob.glob(os.path.join(ROOT, "installer", "wix", "*.wxs"))):
+        for e in ET.parse(wxs).getroot().iter():
+            if e.tag in (W + "CustomAction", W + "SetProperty") and len(e.get("Value") or "") > 255:
+                long_targets.append("%s %s (%d)" % (os.path.basename(wxs), e.get("Id"), len(e.get("Value"))))
+    check(not long_targets,
+          "no custom action's value in the package's WiX sources is longer than the 255 characters of the "
+          "CustomAction table's Target column (ICE03)%s" % (long_targets and " - NOT " + ", ".join(long_targets) or ""))
     placeholders = sorted(q for _, q in pairs if re.match(r"(EDIT|CHECKBOX|BUTTON)[A-Z]\d", q))
     check(pairs and not placeholders,
           "no option is passed a property named like a placeholder of Visual Studio's dialog templates - those "
@@ -734,6 +767,35 @@ def main():
           "the wizard has the version of the programs: its resource script and /? take it from version.h, which "
           "the project puts on the include paths")
 
+    # --- 6e. no C memory function where the tree's own code is written
+    # The C library's memory functions are where the faults come from that
+    # this project is built against: memory is VMSRT's - its zones, its
+    # fill and its copy. The product's objects are held to that by
+    # check-syms and wincheck; these are the sources no object check sees.
+    # The setup wizard: its buffers from a VMSRT zone (vm_get, vm_put), its
+    # structures zeroed with LIB$MOVC5_64 - no malloc, free, memset, memcpy
+    # and the like. And memset nowhere: not in the tests and their mock
+    # worker, not in VMSRT's tests - they fill with mem_fill or vrt$$fill.
+    def calls(text, names):
+        bare = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+        bare = re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', bare)
+        return sorted(set(m.group(1) for m in re.finditer(r"(?<![\w$])(%s)\s*\(" % "|".join(names), bare)))
+    mem_names = ["malloc", "calloc", "realloc", "free", "memset", "memcpy", "memmove", "memcmp", "strdup",
+                 "_wcsdup", "wmemset", "wmemcpy", "wmemmove", "_alloca", "alloca"]
+    wiz_mem = calls(wizard_c, mem_names)
+    check(not wiz_mem, "the wizard calls no C memory function: its buffers come from a VMSRT zone, its structures "
+                       "are cleared with LIB$MOVC5_64%s" % (wiz_mem and " - but it calls " + ", ".join(wiz_mem) or ""))
+    tree_c = []
+    for top in ("src", "installer", "test", os.path.join("vmsrt", "src"), os.path.join("vmsrt", "test")):
+        for dirpath, dirs, files in os.walk(os.path.join(ROOT, top)):
+            dirs[:] = [d for d in dirs if not d.startswith("build")]
+            tree_c += [os.path.join(dirpath, f) for f in files if f.endswith((".c", ".h"))]
+    with_memset = sorted(os.path.relpath(p, ROOT) for p in tree_c
+                         if calls(open(p, encoding="utf-8", errors="replace").read(), ["memset"]))
+    check(not with_memset, "memset is called nowhere in the tree's C sources (%d files: the product, the wizard, the "
+                           "tests, VMSRT's tests)%s" % (len(tree_c), with_memset and " - but in " + ", ".join(with_memset)
+                                                        or ""))
+
     # --- 7. link closure, on Windows objects
     if "--objects" in sys.argv:
         objdir = sys.argv[sys.argv.index("--objects") + 1]
@@ -794,19 +856,26 @@ def main():
                      lost and " - MISSING: " + ", ".join("%s (in %s.c)" % x for x in lost[:8]) or ""))
         # The wizard (installer/wrapper) is a program of its own: it links
         # its own source and the VMSRT sources its project names, and no
-        # library of the tree. What those VMSRT sources need of the tree has
-        # to be among them. It was not: movc.c's LIB$MOVC5_64 calls
-        # vrt$$fatal for a descriptor it does not take, which was in
-        # vm_zone.c - the wizard did not link until the report had a source
-        # of its own (fatal.c). Its own source is type-checked only, and
-        # calls nothing of the tree but LIB$MOVC5_64.
+        # library of the tree. What its source and those VMSRT sources need
+        # of the tree has to be among them. It was not: movc.c's
+        # LIB$MOVC5_64 calls vrt$$fatal for a descriptor it does not take,
+        # which was in vm_zone.c - the wizard did not link until the report
+        # had a source of its own (fatal.c). Its own object comes from
+        # wincheck (--wizard-object): the wizard is not compiled with the
+        # objects of the tree.
         wiz_objs = sorted(set(objname(e.get("Include").replace("\\", "/")) for e in wiz.iter(NS + "ClCompile")
                               if "vmsrt" in (e.get("Include") or "")))
         have = set().union(*(defined.get(o, set()) for o in wiz_objs)) if wiz_objs else set()
         need = set().union(*(undefined.get(o, set()) for o in wiz_objs)) if wiz_objs else set()
+        if "--wizard-object" in sys.argv:
+            obj = sys.argv[sys.argv.index("--wizard-object") + 1]
+            for line in subprocess.run([nm, obj], capture_output=True, text=True).stdout.splitlines():
+                part = line.split()
+                if len(part) == 2 and part[0] == "U":
+                    need.add(part[1])
         lost = sorted((s, home[s]) for s in need - have if s in home)
         check(wiz_objs and all(o in defined for o in wiz_objs) and not lost,
-              "wopisetup links: what the VMSRT sources it compiles (%s) need of the tree is among them%s"
+              "wopisetup links: what it and the VMSRT sources it compiles (%s) need of the tree is among them%s"
               % (", ".join(wiz_objs), lost and " - MISSING: " + ", ".join("%s (in %s.c)" % x for x in lost[:8]) or ""))
 
     print("\n%d checks, %d failed" % (checks, fails))

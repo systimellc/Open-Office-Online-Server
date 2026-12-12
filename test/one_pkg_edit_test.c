@@ -506,7 +506,7 @@ int main(int argc, char **argv)
 
         ss.n = 0;
         if (t) {
-            memset(&ss.want, 0, sizeof ss.want);
+            mem_fill(&ss.want, 0, sizeof ss.want);
             memcpy(ss.want.guid, t->oid_guid, 16);
             ss.want.n = t->oid_n;
         }
@@ -524,7 +524,7 @@ int main(int argc, char **argv)
                     ss.v[q].pset.stp == t->src_pset.stp) { sv = &ss.v[q]; break; }
         }
         if (sv) {
-            memset(e, 0, sizeof e);
+            mem_fill(e, 0, sizeof e);
             e[0].osid = sv->osid;
             e[0].key = sv->key;
             e[0].pset_old = sv->pset;

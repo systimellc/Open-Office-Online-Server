@@ -118,6 +118,7 @@ doc.fetch.failed = Tiedostoa ei voitu ladata sen osoitteesta.
 one.prepare = Muistikirjaa ei voitu valmistella.
 one.list = Tiedostokirjasto ei voinut luetella muistikirjan osioita.
 one.none = Tässä muistikirjassa ei ole näytettäviä osioita.
+one.empty_edit = Tässä muistikirjassa ei ole vielä osia. Lisää ensimmäinen luettelon yläpuolella olevalla painikkeella + Osa.
 one.section_bad = Tätä osiota ei voitu näyttää.
 one.sections_more = Näyttämättä jääneet osiot: {1} (muistikirja näyttää enintään {2}).
 one.untitled = Nimetön sivu
@@ -208,6 +209,14 @@ js.one.refused = Ei tallennettu: tähän kappaleeseen ei voi vielä tehdä tät�
 js.one.locked = Ei tallennettu: joku muu on lukinnut osan.
 js.one.denied = Ei tallennettu: sinulla ei ole oikeutta muuttaa tätä osaa.
 js.one.failed = Ei tallennettu: palvelin ei voinut tallentaa muutosta.
+js.one.newsection = Uusi osa
+js.one.creating = Osaa luodaan…
+js.one.created = Osa on luotu. Avaa muistikirja uudelleen nähdäksesi sen.
+js.one.newname = Osan nimessä ei voi olla merkkejä " * : < > ? / \ | # %, eikä se voi alkaa tai päättyä välilyöntiin tai pisteeseen.
+js.one.newexists = Ei luotu: muistikirjassa on jo tämänniminen osa.
+js.one.newdenied = Ei luotu: sinulla ei ole oikeutta lisätä osia tähän muistikirjaan.
+js.one.newunsupported = Ei luotu: tämä tiedostokirjasto ei voi lisätä osia tämän palvelimen kautta.
+js.one.newfailed = Ei luotu: palvelin ei voinut luoda osaa.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Komennot

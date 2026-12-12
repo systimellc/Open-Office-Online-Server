@@ -118,6 +118,7 @@ doc.fetch.failed = Não foi possível carregar o documento do seu endereço.
 one.prepare = Não foi possível preparar o bloco de anotações.
 one.list = A biblioteca de documentos não pôde listar as seções do bloco de anotações.
 one.none = Este bloco de anotações não tem seções que possam ser exibidas.
+one.empty_edit = Este bloco de anotações ainda não tem seções. Adicione a primeira com + Seção acima da lista.
 one.section_bad = Não foi possível exibir esta seção.
 one.sections_more = Seções não exibidas: {1} (um bloco de anotações exibe no máximo {2}).
 one.untitled = Página sem título
@@ -208,6 +209,14 @@ js.one.refused = Não salvo: este parágrafo ainda não aceita esta alteração.
 js.one.locked = Não salvo: outra pessoa bloqueou a seção.
 js.one.denied = Não salvo: você não tem permissão para alterar esta seção.
 js.one.failed = Não salvo: o servidor não pôde salvar a alteração.
+js.one.newsection = Nova Seção
+js.one.creating = Criando a seção…
+js.one.created = Seção criada. Abra o bloco de anotações novamente para vê-la.
+js.one.newname = O nome de uma seção não pode conter " * : < > ? / \ | # % nem começar ou terminar com um espaço ou um ponto.
+js.one.newexists = Não criado: o bloco de anotações já tem uma seção com esse nome.
+js.one.newdenied = Não criado: você não tem permissão para adicionar seções a este bloco de anotações.
+js.one.newunsupported = Não criado: esta biblioteca de documentos não pode adicionar seções por meio deste servidor.
+js.one.newfailed = Não criado: o servidor não pôde criar a seção.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Comandos

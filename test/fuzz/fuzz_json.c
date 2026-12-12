@@ -216,7 +216,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     fz_setup();
     {
         FZ_BEGIN();
-        memset(&all, 0, sizeof all);
+        mem_fill(&all, 0, sizeof all);
         all.stop_at = (unsigned) -1;                         /* never */
         ok = json_members(T64(data, size), listen, &all);
         quiet = json_members(T64(data, size), NULL, NULL);
@@ -237,7 +237,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         }
         if (ok && all.members) {
             /* stop at one of the members, chosen by the document itself */
-            memset(&part, 0, sizeof part);
+            mem_fill(&part, 0, sizeof part);
             part.stop_at = (unsigned) (size * 2654435761u) % all.members;
             FZ_REQUIRE(json_members(T64(data, size), listen, &part) == 0, "a callback that stops makes the answer 0");
             FZ_REQUIRE(part.members == part.stop_at + 1 && part.calls_after_stop == 0,

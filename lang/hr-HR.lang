@@ -118,6 +118,7 @@ doc.fetch.failed = Dokument nije moguće učitati s njegove adrese.
 one.prepare = Bilježnicu nije moguće pripremiti.
 one.list = Biblioteka dokumenata nije mogla navesti sekcije bilježnice.
 one.none = Ova bilježnica nema sekcija koje se mogu prikazati.
+one.empty_edit = Ova bilježnica još nema sekcija. Dodajte prvu pomoću + Sekcija iznad popisa.
 one.section_bad = Ovu sekciju nije moguće prikazati.
 one.sections_more = Neprikazane sekcije: {1} (bilježnica prikazuje najviše {2}).
 one.untitled = Stranica bez naslova
@@ -208,6 +209,14 @@ js.one.refused = Nije spremljeno: ovaj odlomak još ne može prihvatiti ovu prom
 js.one.locked = Nije spremljeno: netko drugi je zaključao sekciju.
 js.one.denied = Nije spremljeno: ne smijete mijenjati ovu sekciju.
 js.one.failed = Nije spremljeno: poslužitelj nije mogao spremiti promjenu.
+js.one.newsection = Nova sekcija
+js.one.creating = Stvaranje sekcije…
+js.one.created = Sekcija je stvorena. Ponovno otvorite bilježnicu da biste je vidjeli.
+js.one.newname = Naziv sekcije ne smije sadržavati " * : < > ? / \ | # % niti počinjati ili završavati razmakom ili točkom.
+js.one.newexists = Nije stvoreno: bilježnica već ima sekciju s tim nazivom.
+js.one.newdenied = Nije stvoreno: ne smijete dodavati sekcije u ovu bilježnicu.
+js.one.newunsupported = Nije stvoreno: ova biblioteka dokumenata ne može dodavati sekcije putem ovog poslužitelja.
+js.one.newfailed = Nije stvoreno: poslužitelj nije mogao stvoriti sekciju.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Naredbe

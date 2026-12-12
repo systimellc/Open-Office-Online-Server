@@ -173,7 +173,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         lib$create_vm_zone(&zone, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &zn, NULL, NULL);
         one_pkg_stats st;
         one_doc_info info;
-        memset(&s, 0, sizeof s);
+        mem_fill(&s, 0, sizeof s);
         s.img = img;
         s.n = n;
         FZ_REQUIRE(one_pkg_is(T64(img, n)), "the image is in the packaging");

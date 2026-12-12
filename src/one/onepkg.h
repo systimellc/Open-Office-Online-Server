@@ -129,6 +129,28 @@ int one_pkg_is(const struct dsc64$descriptor *file);
 int one_pkg_read(unsigned int zone, const struct dsc64$descriptor *file, const one_pkg_sink *sink,
                  void *user, one_pkg_stats *stats, const struct dsc$descriptor **why);
 
+/* ---- a section read through cobalt -------------------------------------------
+ *
+ * SharePoint also gives a section out through MS-FSSHTTP, as OneNote Online
+ * reads it: MS-WOPI's ExecuteCellStorageRequest (X-WOPI-Override: COBALT)
+ * with a binary Query Changes request of [MS-FSSHTTPB] for the whole
+ * storage. Its answer holds the same data elements as the packaging, in a
+ * response's envelope instead of Packaging Start (onepkg.c, "a cobalt
+ * answer", has the layout and the reasons). */
+
+/* 1 if the image begins as an MS-FSSHTTPB response does: Protocol Version 12
+ * to 14, Minimum Version 11, the response's signature. Looks at those 12
+ * bytes only. */
+int one_cobalt_is(const struct dsc64$descriptor *file);
+
+/* Read a section from the answer of a cobalt Query Changes, as one_pkg_read
+ * reads the packaging, with the same order, memory and borrowing. The answer
+ * must report no error and hold one Query Changes answer that is not partial
+ * (a part of a section is never shown as the whole). Returns 1, or 0 with a
+ * short reason in *why - "cobalt: ..." where the envelope was at fault. */
+int one_pkg_read_cobalt(unsigned int zone, const struct dsc64$descriptor *file, const one_pkg_sink *sink,
+                        void *user, one_pkg_stats *stats, const struct dsc$descriptor **why);
+
 /* ---- writing ---------------------------------------------------------------
  *
  * An edit of a packaged section is saved the way SharePoint keeps a page's
@@ -181,5 +203,56 @@ typedef struct {
 unsigned int one_pkg_append(unsigned int zone, const struct dsc64$descriptor *file,
                             const one_pkg_edit *edits, size_t nedits, one_rand_fn rnd,
                             struct dsc64$descriptor *out, const struct dsc$descriptor **why);
+
+/* ---- saving through cobalt ---------------------------------------------------
+ *
+ * A section read from a cobalt answer is saved as OneNote Online saves one:
+ * a Put Changes request ([MS-FSSHTTPB] 2.2.2.1.4) that hands the host only
+ * what the save adds - per edited page the object group, revision manifest
+ * and cell manifest one_pkg_append writes too, a storage index of only the
+ * mappings that change - and, as the expected storage index, the one the
+ * answer named, so that the host refuses the change (coherency failure)
+ * where the section changed after it was read (onepkg.c, w_emit_put, has the
+ * layout and the reasons). */
+
+/* The Put Changes request saving the nedits edits of the section read from
+ * the cobalt answer file, in out (allocated as one_pkg_append's image is);
+ * edits, rnd, the returns and the failures as for one_pkg_append, the
+ * answer's envelope as one_pkg_read_cobalt reads it, and ONE_E_UNSUPPORTED
+ * also for an answer whose storage manifest is not a section's. */
+unsigned int one_pkg_put_changes(unsigned int zone, const struct dsc64$descriptor *file,
+                                 const one_pkg_edit *edits, size_t nedits, one_rand_fn rnd,
+                                 struct dsc64$descriptor *out, const struct dsc$descriptor **why);
+
+/* What the host answered to that request: ONE_S_OK if it holds the one Put
+ * Changes Response asked for (the change is applied); ONE_E_COHERENCY for
+ * Cell Error 12 (the section changed after it was read - read it again and
+ * redo the edits); ONE_E_REJECTED for any other error the host reports; and
+ * ONE_E_CORRUPT for an answer that cannot be read. On an error, *why names
+ * its kind and *code holds its code (0 if none). Allocates nothing. */
+unsigned int one_cobalt_put_result(const struct dsc64$descriptor *file, uint32_t *code,
+                                   const struct dsc$descriptor **why);
+
+/* ---- a new section through cobalt ----------------------------------------------
+ *
+ * A notebook gets a section as a new file in its folder, made through cobalt
+ * (MS-WOPI's ExecuteCellStorageRelativeRequest): a Put Changes that carries
+ * the new file's whole storage - the header cell ([MS-ONESTORE] 2.7.2) and
+ * a root object space holding a jcidSectionNode and a jcidSectionMetaData,
+ * with no page ([MS-ONE] 2.1.14, 2.2.48: a section has no page series by
+ * default). No expected storage index, and flag A (Imply Null Expected if
+ * No Mapping): a file already there under the name is not overwritten - the
+ * host answers coherency failure (onepkg.c has the layout and the reasons).
+ * The answer is read by one_cobalt_put_result. */
+
+/* The request making a new section whose file name (with its extension, in
+ * UTF-16LE, without a terminating null) is name, made at the FILETIME
+ * created, of colour colour (a COLORREF, 0x00BBGGRR), its GUIDs from rnd;
+ * in out, allocated from zone (dsc64_free1(out, zone)). ONE_S_OK;
+ * ONE_E_BADARG (no name, a name of an odd number of bytes, no random bytes);
+ * ONE_E_NOMEM. */
+unsigned int one_pkg_new_section(unsigned int zone, one_rand_fn rnd, const struct dsc64$descriptor *name,
+                                 uint64_t created, uint32_t colour, struct dsc64$descriptor *out,
+                                 const struct dsc$descriptor **why);
 
 #endif /* WOPI_ONEPKG_H */

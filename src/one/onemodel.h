@@ -258,7 +258,9 @@ const struct dsc$descriptor *one_doc_section_name(const one_doc *);
  * says nothing by itself; these numbers are what tells "the reader did not
  * find the bytes" from "the bytes are of a kind not shown". */
 typedef struct {
-    int           packaged;        /* read from the server packaging         */
+    int           packaged;        /* read from the server packaging, or from
+                                    * a cobalt answer (the same data elements) */
+    int           cobalt;          /*   of these, from a cobalt answer         */
     one_pkg_stats pkg;             /* what onepkg met (packaged only)        */
     unsigned long pictures;        /* picture objects on the pages           */
     unsigned long pictures_shown;  /*   with bytes of a kind shown (PNG, JPEG) */
@@ -347,11 +349,15 @@ unsigned int one_node_resize(one_node *node, float w, float h);
  * image is a byte copy of the source. Otherwise it is the source with one new
  * revision per edited page, in the source's form (the revision store or the
  * server packaging), and rnd supplies the random bytes for the new GUIDs
- * (pass plat_random; it may be NULL only when nothing was edited).
+ * (pass plat_random; it may be NULL only when nothing was edited). A section
+ * read from a cobalt answer (info.cobalt) has no file to write back: out is
+ * then the cobalt Put Changes request that saves the edits (onepkg.h,
+ * one_pkg_put_changes) - with no edit, a byte copy of the answer as above.
  *
  * Returns ONE_S_OK, or one of the failures of one_rev_append (onerev.h) or,
- * for a packaged section, of one_pkg_append (onepkg.h) with a reason in
- * *why; on failure nothing is returned. The document itself still
+ * for a packaged section, of one_pkg_append - for one read from a cobalt
+ * answer, of one_pkg_put_changes - (onepkg.h) with a reason in *why; on
+ * failure nothing is returned. The document itself still
  * describes the SOURCE image afterwards - its nodes keep their recorded edits
  * and their offsets into the old bytes - so to go on editing, open the saved
  * image as a new document.

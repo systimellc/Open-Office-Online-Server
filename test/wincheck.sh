@@ -70,7 +70,7 @@ CF="--target=x86_64-w64-windows-gnu -std=c11 -fms-extensions -DWIN32_LEAN_AND_ME
     -isystem $T/inc -isystem $M/crt -isystem $M/include
     -I$ROOT/vmsrt/include -I$ROOT/vmsrt/src -I$ROOT/src/common -I$ROOT/src/worker -I$ROOT/src/one"
 # src/one: the OneNote library, which the worker links (its OneNote view)
-ONE="$ROOT/src/one/onestore.c $ROOT/src/one/onepkg.c $ROOT/src/one/onemodel.c $ROOT/src/one/onerev.c $ROOT/src/one/onehtml.c $ROOT/src/one/onetoc.c"
+ONE="$ROOT/src/one/onestore.c $ROOT/src/one/onepkg.c $ROOT/src/one/fsshttp.c $ROOT/src/one/onemodel.c $ROOT/src/one/onerev.c $ROOT/src/one/onehtml.c $ROOT/src/one/onetoc.c"
 SRC="$ROOT/src/win/*.c $ROOT/src/worker/lokworker.c $ROOT/src/common/*.c $ONE
      $ROOT/vmsrt/src/movc.c $ROOT/vmsrt/src/vm_zone.c $ROOT/vmsrt/src/fatal.c $ROOT/vmsrt/src/str.c $ROOT/vmsrt/src/descrip.c
      $ROOT/vmsrt/src/farm.c $ROOT/vmsrt/src/farm_lock.c $ROOT/vmsrt/src/farm_net.c $ROOT/vmsrt/src/farm_crypto.c"
@@ -89,6 +89,11 @@ done
 # runtime and the Win32 UI, and none of the tree links with it - so it is
 # type-checked only, with the warnings of the others.
 if ! clang $CF -fsyntax-only -Wall -Wextra -Wno-unused-parameter "$ROOT/installer/wrapper/wopisetup.c"; then fail=1; fi
+# ... and compiled once, outside the objects of the tree, for what it needs
+# of VMSRT: check_projects.py holds that against the sources its project
+# names (the wizard links nothing else of the tree)
+mkdir -p "$T/wizard"
+clang $CF -c -O2 -fno-builtin -o "$T/wizard/wopisetup.o" "$ROOT/installer/wrapper/wopisetup.c" || fail=1
 # vmsrt's portable core test runs on Windows (its CMakeLists.txt, ctest),
 # and has code that only Windows compiles: its guard page test starts
 # itself again with CreateProcess and watches the access violation with a
@@ -137,6 +142,7 @@ echo "wincheck: no C library memory/string functions in the Windows objects (-O2
 python3 -I "$HERE/check_oscalls.py" --nm "$NM" --by-name "$ROOT/src/worker/lokworker.c" \
     --list "$HERE/os_calls.txt" "$T"/obj/O2/*.o > "$T/oscalls.txt" || { cat "$T/oscalls.txt"; exit 1; }
 sed 's/^check_oscalls: /wincheck: /' "$T/oscalls.txt"
-python3 -I "$HERE/check_projects.py" --objects "$T/obj/O2" --nm "$NM" > "$T/projects.txt" || { cat "$T/projects.txt"; exit 1; }
+python3 -I "$HERE/check_projects.py" --objects "$T/obj/O2" --wizard-object "$T/wizard/wopisetup.o" --nm "$NM" \
+    > "$T/projects.txt" || { cat "$T/projects.txt"; exit 1; }
 grep ' links: ' "$T/projects.txt" | sed 's/^  ok   /wincheck: /'
 exit $fail

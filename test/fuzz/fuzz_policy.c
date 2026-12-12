@@ -153,11 +153,11 @@ static void check_ip(const uint8_t *a)
         if (a[0] >= 224) FZ_REQUIRE(!four, "multicast, reserved and broadcast are refused");
         if (a[0] == 10 || (a[0] == 192 && a[1] == 168)) FZ_REQUIRE(four, "private ranges are allowed");
         /* the same address inside an IPv6 one: the same answer */
-        memset(six, 0, sizeof six);
+        mem_fill(six, 0, sizeof six);
         six[10] = six[11] = 0xFF;
         memcpy(six + 12, a, 4);
         FZ_REQUIRE(policy_ip_allowed(c, 6, six) == four, "::ffff:a.b.c.d is judged as a.b.c.d");
-        memset(six, 0, sizeof six);
+        mem_fill(six, 0, sizeof six);
         six[1] = 0x64; six[2] = 0xFF; six[3] = 0x9B;
         memcpy(six + 12, a, 4);
         FZ_REQUIRE(policy_ip_allowed(c, 6, six) == four, "64:ff9b::a.b.c.d is judged as a.b.c.d");
@@ -171,7 +171,7 @@ static void check_ip(const uint8_t *a)
         FZ_REQUIRE(!policy_ip_allowed(c, 6, six), "fe80::/10 is refused");
         six[0] = 0xFF;
         FZ_REQUIRE(!policy_ip_allowed(c, 6, six), "ff00::/8 is refused");
-        memset(six, 0, 12);                  /* ::a.b.c.d */
+        mem_fill(six, 0, 12);                  /* ::a.b.c.d */
         FZ_REQUIRE(policy_ip_allowed(c, 6, six) ==
                    (c->allow_loopback && six[12] == 0 && six[13] == 0 && six[14] == 0 && six[15] == 1),
                    "of ::/96 only ::1 is an address, and that one is loopback");

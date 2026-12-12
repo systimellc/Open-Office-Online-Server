@@ -658,10 +658,10 @@ static void scene(const char *name)
         g_events = e->next;
         free(e);
     }
-    memset(g_wnd, 0, sizeof g_wnd);
+    mem_fill(g_wnd, 0, sizeof g_wnd);
     g_nwnd = 0;
-    memset(g_q, 0, sizeof g_q);
-    memset(g_sent, 0, sizeof g_sent);
+    mem_fill(g_q, 0, sizeof g_q);
+    mem_fill(g_sent, 0, sizeof g_sent);
     g_finds = g_getlongs = g_setlongs = g_passes = g_bad_pass = g_posts = g_waits = g_peeks = 0;
     g_events_made = g_event_sets = g_wfso = g_sleeps = g_bad_args = g_delivered = 0;
     g_setlong_wnd = NULL;
@@ -671,17 +671,17 @@ static void scene(const char *name)
     g_last_result = 0;
     g_endless = g_fail_event = g_fail_getlong = g_fail_setlong = g_fail_post = g_probe = 0;
     g_wait_fail = g_wfso_fail = g_spurious = 0;
-    memset(g_orig_log, 0, sizeof g_orig_log);
+    mem_fill(g_orig_log, 0, sizeof g_orig_log);
     g_orig_n = g_orig_seq_bad = 0;
     g_orig_seq = 0;
 
-    memset(&g_loop, 0, sizeof g_loop);
+    mem_fill(&g_loop, 0, sizeof g_loop);
     g_loop_orig = NULL;
     g_loop_done = NULL;
     g_loop_wnd = NULL;
     g_loop_tid = 0;
     g_loop_why = NULL;
-    memset(&g_loop_call, 0, sizeof g_loop_call);
+    mem_fill(&g_loop_call, 0, sizeof g_loop_call);
 }
 
 /* is the reason loop_call.h gives for not handing calls over this one?
@@ -739,7 +739,7 @@ static int fn_nested(void *arg)
 {
     probe *p = arg, inner;
     unsigned before = counted(&g_posts);
-    memset(&inner, 0, sizeof inner);
+    mem_fill(&inner, 0, sizeof inner);
     inner.in = p->in + 1;
     p->ran_on = GetCurrentThreadId();
     p->calls++;
@@ -881,7 +881,7 @@ static void expect_direct(const char *when)
 {
     probe p;
     unsigned posts = counted(&g_posts);
-    memset(&p, 0, sizeof p);
+    mem_fill(&p, 0, sizeof p);
     p.in = 5;
     check(on_loop(fn_probe, &p) == RESULT_OF(5), "%s: the call returns its result", when);
     check(p.calls == 1 && p.ran_on == T_ASK, "%s: the call is made once, by the asking thread (thread %u, %u times)",
@@ -924,7 +924,7 @@ static void t_other_processes(void)
     check(g_setlongs == 1 && g_setlong_wnd == ours, "one procedure is replaced, once (%u)", g_setlongs);
     check(g_finds == 4, "the search ends at the window (%u looked at)", g_finds);
     check(g_events_made == 1, "one event is created (%u)", g_events_made);
-    memset(&p, 0, sizeof p);
+    mem_fill(&p, 0, sizeof p);
     p.in = 9;
     check(on_loop(fn_probe, &p) == RESULT_OF(9) && p.calls == 1 && p.ran_on == T_LOOP,
           "a call is made once, by the loop's thread (thread %u, %u times)", (unsigned) p.ran_on, p.calls);
@@ -1031,7 +1031,7 @@ static void t_many_calls(void)
     if (pthread_create(&watch, NULL, watch_main, NULL)) abort();
     loop_take(&fake_api, k_class);
     check(g_loop_wnd == ours, "the window is taken");
-    memset(&p, 0, sizeof p);
+    mem_fill(&p, 0, sizeof p);
     for (i = 0; i < CALLS; i++) {
         p.in = (int) i;
         p.ran_on = 0;
@@ -1067,7 +1067,7 @@ static void t_other_messages(void)
     ours = sys_window(k_class, T_LOOP, MY_PID);
     loop_start();
     loop_take(&fake_api, k_class);
-    memset(&p, 0, sizeof p);
+    mem_fill(&p, 0, sizeof p);
 
     sys_post(ours, 0x046F, 11, 22);               /* one of LibreOffice's own */
     sys_sync(ours);
@@ -1112,7 +1112,7 @@ static void t_strangers_message(void)
     loop_start();
     loop_take(&fake_api, k_class);
     check(g_loop_wnd == ours, "the window is taken");
-    memset(&p, 0, sizeof p);
+    mem_fill(&p, 0, sizeof p);
     p.in = 70;
     sys_post(ours, MSG_GATE, 0, 0);
     pthread_mutex_lock(&S);
@@ -1139,7 +1139,7 @@ static void t_call_in_call(void)
     loop_start();
     loop_take(&fake_api, k_class);
     check(g_loop_wnd == ours, "the window is taken");
-    memset(&p, 0, sizeof p);
+    mem_fill(&p, 0, sizeof p);
     p.in = 20;
     check(on_loop(fn_nested, &p) == RESULT_OF(20) && p.calls == 1 && p.ran_on == T_LOOP,
           "the outer call is made by the loop's thread");
@@ -1155,7 +1155,7 @@ static void t_loop_in_call(void)
     ours = sys_window(k_class, T_LOOP, MY_PID);
     loop_start();
     loop_take(&fake_api, k_class);
-    memset(&p, 0, sizeof p);
+    mem_fill(&p, 0, sizeof p);
     p.in = 30;
     p.to = ours;
     check(on_loop(fn_stray, &p) == RESULT_OF(30) && p.done, "the call comes back with its result");
@@ -1187,7 +1187,7 @@ static void t_asked_while_waiting(void)
     loop_start();
     loop_take(&fake_api, k_class);
     check(g_loop_wnd == ours, "the window is taken");
-    memset(&p, 0, sizeof p);
+    mem_fill(&p, 0, sizeof p);
     p.to = mine;
     p.sends = SENDS;
     for (i = 0; i < ROUNDS; i++) {
@@ -1214,7 +1214,7 @@ static void t_woken_for_nothing(void)
     loop_start();
     loop_take(&fake_api, k_class);
     check(g_loop_wnd == ours, "the window is taken");
-    memset(&p, 0, sizeof p);
+    mem_fill(&p, 0, sizeof p);
     p.in = 40;
     g_spurious = 5;
     r = on_loop(fn_slow, &p);
@@ -1234,7 +1234,7 @@ static void t_wait_fails(void)
     loop_take(&fake_api, k_class);
     check(g_loop_wnd == ours, "the window is taken");
 
-    memset(&p, 0, sizeof p);
+    mem_fill(&p, 0, sizeof p);
     p.in = 50;
     g_wait_fail = 1;
     r = on_loop(fn_slow, &p);
@@ -1242,7 +1242,7 @@ static void t_wait_fails(void)
     check(r == RESULT_OF(50) && p.ran_on == T_LOOP && p.calls == 1, "and gets its result");
     check(g_wfso == 1 && g_sleeps == 0, "by the plain wait for the event (%u waits, %u pauses)", g_wfso, g_sleeps);
 
-    memset(&p, 0, sizeof p);
+    mem_fill(&p, 0, sizeof p);
     p.in = 51;
     g_wait_fail = 1;
     g_wfso_fail = 3;
@@ -1251,7 +1251,7 @@ static void t_wait_fails(void)
     check(r == RESULT_OF(51) && p.calls == 1, "and gets its result");
     check(g_wfso == 5 && g_sleeps == 3, "it tries again after a pause (%u waits, %u pauses)", g_wfso, g_sleeps);
 
-    memset(&p, 0, sizeof p);
+    mem_fill(&p, 0, sizeof p);
     p.in = 52;
     check(on_loop(fn_probe, &p) == RESULT_OF(52) && p.ran_on == T_LOOP, "the next call is handed over as ever");
 }
@@ -1264,7 +1264,7 @@ static void t_window_gone(void)
     ours = sys_window(k_class, T_LOOP, MY_PID);
     loop_start();
     loop_take(&fake_api, k_class);
-    memset(&p, 0, sizeof p);
+    mem_fill(&p, 0, sizeof p);
     p.in = 60;
     check(on_loop(fn_probe, &p) == RESULT_OF(60) && p.ran_on == T_LOOP, "a first call is handed over");
     pthread_mutex_lock(&S);
@@ -1297,7 +1297,7 @@ static void t_with_traffic(void)
     g_stop = 0;
     g_traffic_to = ours;
     if (pthread_create(&traffic, NULL, traffic_main, NULL)) abort();
-    memset(&p, 0, sizeof p);
+    mem_fill(&p, 0, sizeof p);
     for (i = 0; i < CALLS; i++) {
         p.in = (int) i;
         p.ran_on = 0;

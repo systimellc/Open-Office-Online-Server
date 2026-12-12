@@ -118,6 +118,7 @@ doc.fetch.failed = Belge, adresinden yüklenemedi.
 one.prepare = Not defteri hazırlanamadı.
 one.list = Belge kitaplığı not defterinin bölümlerini listeleyemedi.
 one.none = Bu not defterinde gösterilebilecek bölüm yok.
+one.empty_edit = Bu not defterinde henüz bölüm yok. İlkini listenin üstündeki + Bölüm ile ekleyin.
 one.section_bad = Bu bölüm gösterilemedi.
 one.sections_more = Gösterilmeyen bölümler: {1} (bir not defteri en fazla {2} gösterir).
 one.untitled = Başlıksız sayfa
@@ -208,6 +209,14 @@ js.one.refused = Kaydedilmedi: bu paragraf bu değişikliği henüz kabul edemiy
 js.one.locked = Kaydedilmedi: bölümü başka biri kilitledi.
 js.one.denied = Kaydedilmedi: bu bölümü değiştirme izniniz yok.
 js.one.failed = Kaydedilmedi: sunucu değişikliği kaydedemedi.
+js.one.newsection = Yeni Bölüm
+js.one.creating = Bölüm oluşturuluyor…
+js.one.created = Bölüm oluşturuldu. Görmek için not defterini yeniden açın.
+js.one.newname = Bir bölümün adı " * : < > ? / \ | # % karakterlerini içeremez ve boşluk ya da noktayla başlayamaz veya bitemez.
+js.one.newexists = Oluşturulmadı: not defterinde bu adda bir bölüm zaten var.
+js.one.newdenied = Oluşturulmadı: bu not defterine bölüm ekleme izniniz yok.
+js.one.newunsupported = Oluşturulmadı: bu belge kitaplığı bu sunucu üzerinden bölüm ekleyemiyor.
+js.one.newfailed = Oluşturulmadı: sunucu bölümü oluşturamadı.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Komutlar

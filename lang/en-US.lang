@@ -118,6 +118,7 @@ doc.fetch.failed = The document could not be loaded from its address.
 one.prepare = The notebook could not be prepared.
 one.list = The notebook's sections could not be listed by the document library.
 one.none = This notebook has no sections that can be shown.
+one.empty_edit = This notebook has no sections yet. Add the first one with + Section above the list.
 one.section_bad = This section could not be shown.
 one.sections_more = Sections not shown: {1} (a notebook shows at most {2}).
 one.untitled = Untitled page
@@ -212,6 +213,14 @@ js.one.refused = Not saved: this paragraph cannot take this change yet.
 js.one.locked = Not saved: someone else has the section locked.
 js.one.denied = Not saved: you may not change this section.
 js.one.failed = Not saved: the server could not save the change.
+js.one.newsection = New Section
+js.one.creating = Creating the section…
+js.one.created = Section created. Open the notebook again to see it.
+js.one.newname = A section's name cannot contain " * : < > ? / \ | # % and cannot begin or end with a blank or a point.
+js.one.newexists = Not created: the notebook has a section of that name already.
+js.one.newdenied = Not created: you may not add sections to this notebook.
+js.one.newunsupported = Not created: this document library cannot add sections through this server.
+js.one.newfailed = Not created: the server could not create the section.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Commands

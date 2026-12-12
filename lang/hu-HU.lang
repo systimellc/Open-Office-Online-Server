@@ -118,6 +118,7 @@ doc.fetch.failed = A dokumentumot nem sikerült betölteni a címéről.
 one.prepare = A jegyzetfüzetet nem sikerült előkészíteni.
 one.list = A dokumentumtár nem tudta listázni a jegyzetfüzet szakaszait.
 one.none = Ennek a jegyzetfüzetnek nincsenek megjeleníthető szakaszai.
+one.empty_edit = Ennek a jegyzetfüzetnek még nincsenek szakaszai. Az elsőt a lista feletti + Szakasz gombbal adhatja hozzá.
 one.section_bad = Ezt a szakaszt nem sikerült megjeleníteni.
 one.sections_more = Meg nem jelenített szakaszok: {1} (egy jegyzetfüzet legfeljebb {2}-et jelenít meg).
 one.untitled = Névtelen lap
@@ -208,6 +209,14 @@ js.one.refused = Nincs mentve: ez a bekezdés ezt a módosítást még nem tudja
 js.one.locked = Nincs mentve: valaki más zárolta a szakaszt.
 js.one.denied = Nincs mentve: nem módosíthatja ezt a szakaszt.
 js.one.failed = Nincs mentve: a kiszolgáló nem tudta menteni a módosítást.
+js.one.newsection = Új szakasz
+js.one.creating = A szakasz létrehozása…
+js.one.created = A szakasz létrejött. Nyissa meg újra a jegyzetfüzetet a megtekintéséhez.
+js.one.newname = A szakasz neve nem tartalmazhatja a következőket: " * : < > ? / \ | # %, és nem kezdődhet vagy végződhet szóközzel vagy ponttal.
+js.one.newexists = Nincs létrehozva: a jegyzetfüzetben már van ilyen nevű szakasz.
+js.one.newdenied = Nincs létrehozva: nem adhat szakaszokat ehhez a jegyzetfüzethez.
+js.one.newunsupported = Nincs létrehozva: ez a dokumentumtár nem tud szakaszokat hozzáadni ezen a kiszolgálón keresztül.
+js.one.newfailed = Nincs létrehozva: a kiszolgáló nem tudta létrehozni a szakaszt.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Parancsok

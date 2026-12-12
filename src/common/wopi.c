@@ -53,6 +53,7 @@ enum { WOPI_ITSELF = 0, WOPI_CONTENTS = 1, WOPI_CHILDREN = 2 };
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       The control block head first (dsc.h, "control blocks")
+*   2026-12-12  Bruli       Claude       SupportsCobalt
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -78,6 +79,7 @@ void cfi_init(cfi *f)
     f->read_only = 0;
     f->supports_update = 0;
     f->supports_locks = 0;
+    f->supports_cobalt = 0;
     f->supports_get_lock = 0;
     f->dup = 0;
 }
@@ -137,6 +139,7 @@ void cfi_free(cfi *f)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       The control block head first (dsc.h, "control blocks")
+*   2026-12-13  Bruli       Claude       The answer's Content-Type and Content-Encoding
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -150,6 +153,8 @@ void wopi_trace_init(wopi_trace *t)
     dsc_init(&t->host_corr);
     dsc_init(&t->lock_reason);
     dsc_init(&t->signed_note);
+    dsc_init(&t->answer_type);
+    dsc_init(&t->answer_coding);
 }
 
 /*
@@ -172,6 +177,7 @@ void wopi_trace_init(wopi_trace *t)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       The answer's Content-Type and Content-Encoding
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -185,6 +191,8 @@ void wopi_trace_free(wopi_trace *t)
     str$free1_dx(&t->lock_reason);
     str$free1_dx(&t->signed_note);
     str$free1_dx(&t->host_corr);
+    str$free1_dx(&t->answer_type);
+    str$free1_dx(&t->answer_coding);
 }
 
 /*
@@ -287,6 +295,51 @@ void wopi_trace_append(struct dsc$descriptor *line, const wopi_trace *t)
         static const $DESCRIPTOR(k_spcorr, "; SharePoint correlation ");
         dsc_part(&part, &t->host_corr, 0, 64);
         str$concat(line, line, &k_spcorr, &part, DSC_END);
+    }
+}
+
+/*
+* Function: wopi_answer_append
+*
+* Description: appends "; the answer's Content-Type: ...; its Content-Encoding:
+*              ..." - whichever of the two the host sent, each cut to 128 bytes
+*              - to a log line about an answer that could not be read.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       line       dsc$descriptor *  -               IN/OUT
+*       t          wopi_trace *      const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if line is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if t is not a
+*               valid wopi_trace.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (an answer of SharePoint the reader did not know)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+void wopi_answer_append(struct dsc$descriptor *line, const wopi_trace *t)
+{
+    DSC_IN(line);
+    BLK_IN(t, wopi_trace);
+    static const $DESCRIPTOR(k_type, "; the answer's Content-Type: ");
+    static const $DESCRIPTOR(k_coding, "; its Content-Encoding: ");
+    struct dsc$descriptor part;
+    /* a log line: its STR$ statuses are not checked (see dsc.h); the host
+     * decides how long its headers are, the line takes 128 bytes of each */
+    if (t->answer_type.dsc$w_length) {
+        dsc_part(&part, &t->answer_type, 0, 128);
+        str$concat(line, line, &k_type, &part, DSC_END);
+    }
+    if (t->answer_coding.dsc$w_length) {
+        dsc_part(&part, &t->answer_coding, 0, 128);
+        str$concat(line, line, &k_coding, &part, DSC_END);
     }
 }
 
@@ -511,6 +564,9 @@ typedef struct wopi_extra {
     /* X-WOPI-RelativeTarget of a GET (EnumerateChildren of a folder below
      * the one addressed, wopi_children): already UTF-7, as MS-WOPI says */
     const struct dsc$descriptor *relative;
+    /* X-WOPI-Size: the length of the body in decimal - MS-WOPI names it
+     * for ExecuteCellStorageRequest (wopi_cobalt) */
+    const struct dsc$descriptor *size;
 } wopi_extra;
 
 /*
@@ -627,6 +683,8 @@ static int add_want(http_get *g, const struct dsc$descriptor *name, struct dsc$d
 *   2026-12-06  Bruli       Claude       MaxExpectedSize for contents only
 *   2026-12-06  Bruli       Claude       X-WOPI-RelativeTarget (wopi_extra.relative)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-12  Bruli       Claude       X-WOPI-Size (wopi_extra.size)
+*   2026-12-13  Bruli       Claude       Accept-Encoding: identity; the answer's Content-Type and Content-Encoding kept
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -648,6 +706,7 @@ static int call(const config *c, const url_t *src, const struct dsc$descriptor *
     static const $DESCRIPTOR(h_max, "X-WOPI-MaxExpectedSize");
     static const $DESCRIPTOR(h_override, "X-WOPI-Override");
     static const $DESCRIPTOR(h_relative, "X-WOPI-RelativeTarget");
+    static const $DESCRIPTOR(h_size, "X-WOPI-Size");
     static const $DESCRIPTOR(h_lock, "X-WOPI-Lock");
     static const $DESCRIPTOR(h_oldlock, "X-WOPI-OldLock");
     static const $DESCRIPTOR(h_lock_resp, "X-WOPI-Lock");
@@ -660,6 +719,14 @@ static int call(const config *c, const url_t *src, const struct dsc$descriptor *
     static const $DESCRIPTOR(h_host_machine, "X-WOPI-MachineName");
     static const $DESCRIPTOR(h_lock_reason, "X-WOPI-LockFailureReason");
     static const $DESCRIPTOR(h_host_corr, "SPRequestGuid");
+    static const $DESCRIPTOR(h_type, "Content-Type");
+    static const $DESCRIPTOR(h_coding, "Content-Encoding");
+    /* Every answer uncoded: RFC 9110 (12.5.3) lets a server choose any
+     * content coding for a request without Accept-Encoding, and this client
+     * decodes none - a gzip body would reach the readers as bytes nobody
+     * could take apart. "identity" asks for the representation itself. */
+    static const $DESCRIPTOR(h_accept_coding, "Accept-Encoding");
+    static const $DESCRIPTOR(v_identity, "identity");
     static const $DESCRIPTOR(k_post, "POST");
     static const $DESCRIPTOR(m_url, "cannot build the request URL");
     static const $DESCRIPTOR(m_sign, "cannot sign the request (proof key unavailable)");
@@ -724,8 +791,9 @@ static int call(const config *c, const url_t *src, const struct dsc$descriptor *
             * that links its log entry to ours */
            add_hdr(&g, &h_version, &v_version) && (!t->corr.dsc$w_length || add_hdr(&g, &h_corr, &t->corr));
     /* what the host says when it fails, and which of its servers said it */
-    hdrs = hdrs && add_want(&g, &h_host_error, &t->host_error) && add_want(&g, &h_host_machine, &t->host_machine) &&
-           add_want(&g, &h_host_corr, &t->host_corr);
+    hdrs = hdrs && add_hdr(&g, &h_accept_coding, &v_identity) && add_want(&g, &h_host_error, &t->host_error) &&
+           add_want(&g, &h_host_machine, &t->host_machine) && add_want(&g, &h_host_corr, &t->host_corr) &&
+           add_want(&g, &h_type, &t->answer_type) && add_want(&g, &h_coding, &t->answer_coding);
     if (x && x->override) {
         hdrs = hdrs && add_hdr(&g, &h_override, x->override) && (!x->lock || add_hdr(&g, &h_lock, x->lock)) &&
                (!x->oldlock || add_hdr(&g, &h_oldlock, x->oldlock)) &&
@@ -736,6 +804,7 @@ static int call(const config *c, const url_t *src, const struct dsc$descriptor *
         g.req_len = x->req_len;
     }
     if (x && x->relative) hdrs = hdrs && add_hdr(&g, &h_relative, x->relative);
+    if (x && x->size) hdrs = hdrs && add_hdr(&g, &h_size, x->size);
     if (contents == WOPI_CONTENTS && !(x && x->override)) {
         /* MS-WOPI GetFile: the host may refuse a file larger than this
          * instead of sending it; we enforce the limit either way */
@@ -1179,6 +1248,333 @@ int wopi_put_file(const config *c, const url_t *src, const struct dsc$descriptor
     return call(c, src, token, 1, &x, zone, 0, NULL, NULL, t, status, err);
 }
 
+static int utf7_encode(const struct dsc$descriptor *in, struct dsc$descriptor *out);
+
+/* ---- cobalt: MS-FSSHTTP through WOPI ------------------------------------------ *
+ *
+ * MS-WOPI's ExecuteCellStorageRequest is a POST to the file with
+ * X-WOPI-Override: COBALT whose body is, in MS-WOPI's words, "content that
+ * conforms to the Body element specified in [MS-FSSHTTP] section 2.2.2.1":
+ * the XML of a SOAP body without the envelope - RequestVersion and
+ * RequestCollection - in which a Cell sub-request carries the binary
+ * request of [MS-FSSHTTPB] 2.2.2 as base64 text (SubRequestData, with
+ * BinaryDataSize its length, as [MS-FSSHTTP] 4 shows it). The answer is the
+ * Body element of 2.2.2.2 (wopi_cobalt_body has the request's XML, and
+ * src/one/fsshttp.c the answer's forms). It is how OneNote Online reads and
+ * saves a section, and what CheckFileInfo's SupportsCobalt says a host has.
+ *
+ * The binary request that reads a whole section: a Query Changes
+ * (2.2.2.1.3) with no cell to scope it to and an empty knowledge - the
+ * client has nothing yet, so everything is a change - asking for the storage
+ * manifest and the cell changes. Its bytes are always the same, so they are
+ * a constant, written out field by field below. Their shape is the shape of
+ * the example request in [MS-FSSHTTP] 4.3.1 (a client reading a file), byte
+ * for byte where a field has the same meaning; test/unit.c compares the two.
+ * Two fields are this client's own: the User Agent GUID, which names the
+ * client to the host's log ({F6C7E7B4-5B26-4E1B-9C64-3A0D8F2E91A5}, made for
+ * this server and never changed), and its version, 1 - the version of this
+ * client's cobalt requests, not of the product. And one field of the example
+ * is left out: its Query Changes data constraint (a largest number of data
+ * elements), which is optional and which the host truncates to its own
+ * largest anyway - left out, the host's own applies.
+ *
+ * The answer is not read here. It is a section's data elements, input from
+ * outside as a GetFile's bytes are, and is read where a section is: in the
+ * sandboxed worker (onepkg.h, one_pkg_read_cobalt). The service only moves
+ * the bytes. */
+static const unsigned char k_cobalt_query[] = {
+    0x0C, 0x00,                                     /* Protocol Version 12           */
+    0x0B, 0x00,                                     /* Minimum Version 11            */
+    0x9C, 0xCF, 0x29, 0xF3, 0x39, 0x94, 0x06, 0x9B, /* Signature 0x9B069439F329CF9C  */
+    0x06, 0x02, 0x00, 0x00,                         /* Request Start: 32-bit header,
+                                                     * type 0x040, compound, length 0 */
+    0xEE, 0x02, 0x00, 0x00,                         /* User Agent Start: 0x05D,
+                                                     * compound, length 0            */
+    0xAA, 0x02, 0x20, 0x00,                         /* User Agent GUID: 0x055,
+                                                     * length 16                     */
+    0xB4, 0xE7, 0xC7, 0xF6, 0x26, 0x5B, 0x1B, 0x4E, /*   {F6C7E7B4-5B26-4E1B-        */
+    0x9C, 0x64, 0x3A, 0x0D, 0x8F, 0x2E, 0x91, 0xA5, /*    9C64-3A0D8F2E91A5}         */
+    0x7A, 0x02, 0x08, 0x00,                         /* User Agent Version: 0x04F,
+                                                     * length 4                      */
+    0x01, 0x00, 0x00, 0x00,                         /*   1                           */
+    0x77, 0x01,                                     /* User Agent End: 16-bit end
+                                                     * of 0x05D                      */
+    0x16, 0x02, 0x06, 0x00,                         /* Sub-request Start: 0x042,
+                                                     * compound, length 3            */
+    0x03,                                           /*   Request ID 1 (compact:
+                                                     *   the value shifted left one,
+                                                     *   the low bit set)            */
+    0x05,                                           /*   Request Type 2: Query
+                                                     *   Changes                     */
+    0x00,                                           /*   Priority 0                  */
+    0x8A, 0x02, 0x02, 0x00,                         /* Query Changes Request: 0x051,
+                                                     * length 1                      */
+    0x00,                                           /*   no flags: as the example -
+                                                     *   fragments not asked for,
+                                                     *   the reader would take them  */
+    0xDA, 0x02, 0x06, 0x00,                         /* Query Changes Request
+                                                     * Arguments: 0x05B, length 3    */
+    0x03,                                           /*   Include Storage Manifest,
+                                                     *   Include Cell Changes        */
+    0x00, 0x00,                                     /*   Cell ID: two null Extended
+                                                     *   GUIDs - the whole storage   */
+    0x84, 0x00,                                     /* Knowledge Start: 16-bit,
+                                                     * 0x10, compound, length 0      */
+    0x41,                                           /* Knowledge End: 8-bit end of
+                                                     * 0x10 - an empty knowledge     */
+    0x0B, 0x01,                                     /* Sub-request End: 16-bit end
+                                                     * of 0x042                      */
+    0xAC, 0x02, 0x00,                               /* Data Element Package Start:
+                                                     * 16-bit, 0x15, compound,
+                                                     * length 1; the reserved byte   */
+    0x55,                                           /* Data Element Package End:
+                                                     * 8-bit end of 0x15 - empty     */
+    0x03, 0x01                                      /* Request End: 16-bit end of
+                                                     * 0x040                         */
+};
+
+/*
+* Function: wopi_cobalt_query
+*
+* Description: A view of the request that reads a whole section through cobalt
+*              (the constant above, and why it is one), for the caller to write
+*              into the file that wopi_cobalt sends.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       out        dsc64$descriptor *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (sections read through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+void wopi_cobalt_query(struct dsc64$descriptor *out)
+{
+    dsc64_view(out, (void *) k_cobalt_query, sizeof k_cobalt_query);
+}
+
+/*
+* Function: wopi_cobalt_body
+*
+* Description: The body of a cobalt request around the binary request payload
+*              (MS-WOPI: the Body element of [MS-FSSHTTP] 2.2.2.1), into out:
+*
+*                <RequestVersion Version="2" MinorVersion="0" xmlns="tns"/>
+*                <RequestCollection CorrelationId="{corr}" xmlns="tns">
+*                 <Request Url="url" RequestToken="1">
+*                  <SubRequest Type="Cell" SubRequestToken="1">
+*                   <SubRequestData BinaryDataSize="n">base64</SubRequestData>
+*                  </SubRequest></Request></RequestCollection>
+*
+*              (on one line), tns being http://schemas.microsoft.com/
+*              sharepoint/soap/, the namespace of both. This is the shape of
+*              the example request in [MS-FSSHTTP] 4.3.1, whose Cell
+*              sub-request carries the same Query Changes as base64 text.
+*              Version is 2, the one value VersionNumberType allows (a host
+*              answers a lower one with an ErrorCode on ResponseVersion);
+*              MinorVersion is reserved, 0 as in the example. CorrelationId,
+*              required, is the request's own: the trace's - the
+*              X-WOPI-CorrelationId the request is sent with - in braces and
+*              upper case, as the example writes a GUID. Url, required and not
+*              empty, names the file: the path of its WOPISrc, the address this
+*              request goes to, without scheme and host. Through WOPI the
+*              address is what names the file to the host; a host name in Url
+*              is one more thing for the host to resolve, and the WOPISrc can
+*              carry a name the host does not take there - SharePoint names
+*              itself by its internal server name in a WOPISrc, and refused
+*              cobalt with that name in Url. RequestToken and SubRequestToken
+*              are 1: one request of one sub-request. The binary goes as base64
+*              text (RFC 4648, with padding), as the example carries it, and
+*              BinaryDataSize, which a Cell sub-request must have, is its
+*              length. Returns 1, or 0 when the buffer cannot hold it.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       out        buf *               -               IN/OUT
+*       src        url_t *             const           IN
+*       payload    dsc64$descriptor *  const           IN
+*       corr       dsc$descriptor *    const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if payload or
+*               corr are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf or src is not a valid url_t.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New: the XML of MS-FSSHTTP around the binary request
+*   2026-12-12  Bruli       Claude       Url the WOPISrc's path, no host: SharePoint refused its internal name there
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int wopi_cobalt_body(buf *out, const url_t *src, const struct dsc64$descriptor *payload,
+                     const struct dsc$descriptor *corr)
+{
+    BLK_IN(out, buf);
+    BLK_IN(src, url_t);
+    DSC64_IN(payload);
+    DSC_IN(corr);
+    static const $DESCRIPTOR(k_head, "<RequestVersion Version=\"2\" MinorVersion=\"0\" "
+                                     "xmlns=\"http://schemas.microsoft.com/sharepoint/soap/\"/>"
+                                     "<RequestCollection CorrelationId=\"{");
+    static const $DESCRIPTOR(k_url, "}\" xmlns=\"http://schemas.microsoft.com/sharepoint/soap/\"><Request Url=\"");
+    static const $DESCRIPTOR(k_sub, "\" RequestToken=\"1\"><SubRequest Type=\"Cell\" SubRequestToken=\"1\">"
+                                    "<SubRequestData BinaryDataSize=\"");
+    static const $DESCRIPTOR(k_data, "\">");
+    static const $DESCRIPTOR(k_tail, "</SubRequestData></SubRequest></Request></RequestCollection>");
+    /* 3072 bytes encode to 4096 characters: a chunk fits a 16-bit string,
+     * and a multiple of 3 needs no padding before the last */
+    enum { CHUNK = 3072 };
+    $DESCRIPTOR_D(t);
+    struct dsc$descriptor in;
+    char id[36];
+    uint64_t off = 0, n = payload->dsc64$q_length;
+    unsigned short i, len = corr->dsc$w_length < sizeof id ? corr->dsc$w_length : (unsigned short) sizeof id;
+    int ok;
+
+    /* the correlation id in upper case, as the examples write a GUID */
+    for (i = 0; i < len; i++) {
+        char c = corr->dsc$a_pointer[i];
+        id[i] = c >= 'a' && c <= 'z' ? (char) (c - ('a' - 'A')) : c;
+    }
+    dsc_view(&in, id, len);
+    ok = buf_append(out, &k_head) && buf_append(out, &in) && buf_append(out, &k_url) &&
+         $VMS_STATUS_SUCCESS(str$copy_dx(&t, &src->path));
+    if (ok) {
+        $DESCRIPTOR_D(esc);
+        ok = $VMS_STATUS_SUCCESS(xml_esc_append(&esc, &t)) && buf_append(out, &esc) && buf_append(out, &k_sub) &&
+             buf_append_u64(out, n) && buf_append(out, &k_data);
+        str$free1_dx(&esc);
+    }
+    while (ok && off < n) {
+        unsigned short k = (unsigned short) (n - off < (uint64_t) CHUNK ? n - off : (uint64_t) CHUNK);
+        dsc_view(&in, (const uint8_t *) payload->dsc64$pq_pointer + off, k);
+        str$free1_dx(&t);
+        ok = $VMS_STATUS_SUCCESS(b64_append(&t, &in, 0)) && buf_append(out, &t);
+        off += k;
+    }
+    ok = ok && buf_append(out, &k_tail) && !out->failed;
+    str$free1_dx(&t);
+    return ok;
+}
+
+/*
+* Function: wopi_cobalt
+*
+* Description: A cobalt request (MS-WOPI): ExecuteCellStorageRequest, or with
+*              relative an ExecuteCellStorageRelativeRequest whose
+*              X-WOPI-RelativeTarget it is - the name of a file beside src (a
+*              file) or in it (a folder), in UTF-8, sent in UTF-7 as MS-WOPI
+*              has a name in that header written (utf7_encode, as for
+*              EnumerateChildren and PutRelativeFile). The binary request
+*              payload is wrapped in the XML of MS-FSSHTTP (wopi_cobalt_body),
+*              written to req_file and sent in a proof-signed POST to src with
+*              X-WOPI-Override: COBALT and X-WOPI-Size; the answer - the Body
+*              element of MS-FSSHTTP, up to max bytes - goes to the file out,
+*              unread. As for the other write calls: 1 if the host answered,
+*              with its HTTP status in *status; 0 on a transport or policy
+*              failure, or when the request could not be built, with err set.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       c          config *            const           IN
+*       src        url_t *             const           IN
+*       token      dsc$descriptor *    const           IN
+*       payload    dsc64$descriptor *  const           IN
+*       relative   dsc$descriptor *    const           IN
+*       req_file   dsc$descriptor *    const           IN
+*       max        uint64_t            -               IN
+*       out        dsc$descriptor *    const           IN
+*       zone       unsigned int        -               IN
+*       t          wopi_trace *        -               IN/OUT
+*       status     int *               -               OUT
+*       err        dsc$descriptor *    -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if token,
+*               payload, relative, req_file, out or err are not a valid
+*               descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config, src is not a valid url_t or t is not a valid
+*               wopi_trace.
+*               Through call, plat_remove_tree, plat_write_file: changes w_nul;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; sends on the network.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (sections read through cobalt)
+*   2026-12-12  Bruli       Claude       The binary sent in MS-FSSHTTP's XML; a relative target
+*   2026-12-12  Bruli       Claude       Its request and answer files removed first: written as new files only
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int wopi_cobalt(const config *c, const url_t *src, const struct dsc$descriptor *token,
+                const struct dsc64$descriptor *payload, const struct dsc$descriptor *relative,
+                const struct dsc$descriptor *req_file, uint64_t max, const struct dsc$descriptor *out,
+                unsigned int zone, wopi_trace *t, int *status, struct dsc$descriptor *err)
+{
+    BLK_IN(c, config);
+    BLK_IN(src, url_t);
+    DSC_IN(token);
+    DSC64_IN(payload);
+    DSC_IN_OPT(relative);
+    DSC_IN(req_file);
+    DSC_IN(out);
+    BLK_IN(t, wopi_trace);
+    DSC_IN(err);
+    static const $DESCRIPTOR(o_cobalt, "COBALT");
+    static const $DESCRIPTOR(m_build, "cannot build the request");
+    $DESCRIPTOR_D(size);
+    $DESCRIPTOR_D(rel7);
+    wopi_extra x;
+    buf body;
+    int ok = 0;
+    mem_fill(&x, 0, sizeof x);
+    *status = 0;
+    /* the request file and the answer file are this call's own: both are
+     * written as new files only (Windows: CREATE_NEW, "never write through
+     * a file someone placed there"), and a caller asks again with the same
+     * names - a save that the host refused with a coherency failure, a
+     * section read by GetFile into the file a cobalt answer went to */
+    plat_remove_tree(req_file);
+    plat_remove_tree(out);
+    buf_init(&body, zone, (size_t) (max < (uint64_t) SIZE_MAX / 2u ? max * 2u + 4096u : (uint64_t) SIZE_MAX / 2u));
+    /* the correlation id made here, not in call(): the body names it, and
+     * the X-WOPI-CorrelationId header call() sends must be the same one */
+    if (!t->corr.dsc$w_length) wopi_corr_new(&t->corr);
+    if (max > (uint64_t) SIZE_MAX || !wopi_cobalt_body(&body, src, payload, &t->corr) ||
+        !$VMS_STATUS_SUCCESS(dsc_append_u64(&size, body.d.dsc64$q_length)) || !plat_write_file(req_file, &body.d) ||
+        (relative && !utf7_encode(relative, &rel7))) {
+        str$copy_dx(err, &m_build);
+    } else {
+        x.override = &o_cobalt;
+        x.req_file = req_file;
+        x.req_len = body.d.dsc64$q_length;
+        x.size = &size;
+        x.relative = relative ? &rel7 : (const struct dsc$descriptor *) 0;
+        /* contents = 0: the POST goes to WOPISrc itself, as MS-WOPI's URI
+         * for both operations says (files/<id>, not files/<id>/contents) */
+        ok = call(c, src, token, 0, &x, zone, (size_t) max, NULL, out, t, status, err);
+    }
+    buf_free(&body);
+    str$free1_dx(&rel7);
+    str$free1_dx(&size);
+    return ok;
+}
+
 /*
 * Function: set_once
 *
@@ -1300,6 +1696,7 @@ static int key_is(const struct dsc$descriptor *key, const struct dsc$descriptor 
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-12  Bruli       Claude       SupportsCobalt
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1328,6 +1725,7 @@ static int cfi_member(void *ctx, const struct dsc$descriptor *key, const json_va
     static const $DESCRIPTOR(k_readonly, "ReadOnly");
     static const $DESCRIPTOR(k_supupdate, "SupportsUpdate");
     static const $DESCRIPTOR(k_suplocks, "SupportsLocks");
+    static const $DESCRIPTOR(k_supcobalt, "SupportsCobalt");
     static const $DESCRIPTOR(k_supgetlock, "SupportsGetLock");
     cfi *f = (cfi *) ctx;
     if (key_is(key, &k_base)) return set_once(f, &f->base_file_name, v);
@@ -1362,6 +1760,7 @@ static int cfi_member(void *ctx, const struct dsc$descriptor *key, const json_va
     if (key_is(key, &k_readonly)) { f->read_only |= bool_of(v); return 1; }
     if (key_is(key, &k_supupdate)) { f->supports_update |= bool_of(v); return 1; }
     if (key_is(key, &k_suplocks)) { f->supports_locks |= bool_of(v); return 1; }
+    if (key_is(key, &k_supcobalt)) { f->supports_cobalt |= bool_of(v); return 1; }
     if (key_is(key, &k_supgetlock)) { f->supports_get_lock |= bool_of(v); return 1; }
     return 1;
 }

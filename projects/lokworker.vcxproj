@@ -58,6 +58,7 @@
     <ClCompile Include="..\src\common\wframe.c" />
     <ClCompile Include="..\src\one\onestore.c" />
     <ClCompile Include="..\src\one\onepkg.c" />
+    <ClCompile Include="..\src\one\fsshttp.c" />
     <ClCompile Include="..\src\one\onemodel.c" />
     <ClCompile Include="..\src\one\onerev.c" />
     <ClCompile Include="..\src\one\onehtml.c" />
@@ -72,6 +73,7 @@
     <ClInclude Include="..\src\common\text.h" />
     <ClInclude Include="..\src\one\onestore.h" />
     <ClInclude Include="..\src\one\onepkg.h" />
+    <ClInclude Include="..\src\one\fsshttp.h" />
     <ClInclude Include="..\src\one\onemodel.h" />
     <ClInclude Include="..\src\one\onerev.h" />
     <ClInclude Include="..\src\one\onehtml.h" />

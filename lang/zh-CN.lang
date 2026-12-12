@@ -118,6 +118,7 @@ doc.fetch.failed = 无法从文档的地址加载文档。
 one.prepare = 无法准备笔记本。
 one.list = 文档库无法列出笔记本的分区。
 one.none = 此笔记本没有可显示的分区。
+one.empty_edit = 此笔记本还没有分区。请使用列表上方的 + 分区 添加第一个分区。
 one.section_bad = 无法显示此分区。
 one.sections_more = 未显示的分区: {1} 个(一个笔记本最多显示 {2} 个)。
 one.untitled = 无标题页
@@ -208,6 +209,14 @@ js.one.refused = 未保存：此段落暂时无法接受此更改。
 js.one.locked = 未保存：其他人已锁定该分区。
 js.one.denied = 未保存：你无权更改此分区。
 js.one.failed = 未保存：服务器无法保存更改。
+js.one.newsection = 新分区
+js.one.creating = 正在创建分区…
+js.one.created = 已创建分区。请重新打开笔记本以查看它。
+js.one.newname = 分区名称不能包含 " * : < > ? / \ | # %，也不能以空格或句点开头或结尾。
+js.one.newexists = 未创建：笔记本中已有同名分区。
+js.one.newdenied = 未创建：你无权向此笔记本添加分区。
+js.one.newunsupported = 未创建：此文档库无法通过此服务器添加分区。
+js.one.newfailed = 未创建：服务器无法创建分区。
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = 命令

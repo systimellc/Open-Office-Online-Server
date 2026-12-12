@@ -118,6 +118,7 @@ doc.fetch.failed = Kan ikke laste inn dokumentet fra adressen.
 one.prepare = Kan ikke klargjøre notatblokken.
 one.list = Dokumentbiblioteket kunne ikke vise inndelingene i notatblokken.
 one.none = Denne notatblokken har ingen inndelinger som kan vises.
+one.empty_edit = Denne notatblokken har ingen inndelinger ennå. Legg til den første med + Inndeling over listen.
 one.section_bad = Kan ikke vise denne inndelingen.
 one.sections_more = Inndelinger som ikke vises: {1} (en notatblokk viser høyst {2}).
 one.untitled = Side uten tittel
@@ -208,6 +209,14 @@ js.one.refused = Ikke lagret: dette avsnittet kan ikke ta imot denne endringen e
 js.one.locked = Ikke lagret: noen andre har låst inndelingen.
 js.one.denied = Ikke lagret: du har ikke lov til å endre denne inndelingen.
 js.one.failed = Ikke lagret: serveren kunne ikke lagre endringen.
+js.one.newsection = Ny inndeling
+js.one.creating = Oppretter inndelingen…
+js.one.created = Inndelingen er opprettet. Åpne notatblokken på nytt for å se den.
+js.one.newname = Navnet på en inndeling kan ikke inneholde " * : < > ? / \ | # % og kan ikke begynne eller slutte med et mellomrom eller et punktum.
+js.one.newexists = Ikke opprettet: notatblokken har allerede en inndeling med det navnet.
+js.one.newdenied = Ikke opprettet: du har ikke lov til å legge til inndelinger i denne notatblokken.
+js.one.newunsupported = Ikke opprettet: dette dokumentbiblioteket kan ikke legge til inndelinger via denne serveren.
+js.one.newfailed = Ikke opprettet: serveren kunne ikke opprette inndelingen.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Kommandoer

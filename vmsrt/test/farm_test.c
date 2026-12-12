@@ -37,6 +37,7 @@
 #include "descrip.h"
 #include "ssdef.h"
 #include "vrt$routines.h"
+#include "vrt_int.h"      /* vrt$$fill: VMSRT's fill, not the C library's memset */
 
 static int g_checks, g_fails, g_verbose;
 #define CHECK(c, msg) do { g_checks++; if (c) printf("  ok   %s\n", msg); \
@@ -88,13 +89,13 @@ static void test_crypto(void)
     vrt$$sha256_end(&s, o);
     hex("248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1", e);
     CHECK(memcmp(o, e, 32) == 0, "SHA-256 of the 56-byte message (two blocks)");
-    memset(k, 0x0b, 20);
+    vrt$$fill(k, 0x0b, 20);
     vrt$$hmac_sha256(k, 20, "Hi There", 8, o);
     hex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7", e);
     CHECK(memcmp(o, e, 32) == 0, "HMAC-SHA-256 (RFC 4231 case 1)");
     {
         unsigned char ikm[22], salt[13], info[10], okm[42];
-        memset(ikm, 0x0b, 22);
+        vrt$$fill(ikm, 0x0b, 22);
         hex("000102030405060708090a0b0c", salt);
         hex("f0f1f2f3f4f5f6f7f8f9", info);
         vrt$$hkdf_sha256(ikm, 22, salt, 13, info, 10, okm, 42);
@@ -365,9 +366,9 @@ static void test_form_and_lock(void)
     for (i = 1; i <= 3; i++) start(i, cfg);
     CHECK(wait_formed(FARM_BIT(1) | FARM_BIT(2) | FARM_BIT(3), 15000), "the three form a farm: one transition, "
           "all members");
-    memset(&a, 0, sizeof a);
-    memset(&b, 0, sizeof b);
-    memset(&c, 0, sizeof c);
+    vrt$$fill(&a, 0, sizeof a);
+    vrt$$fill(&b, 0, sizeof b);
+    vrt$$fill(&c, 0, sizeof c);
     CHECK(lock(1, &a, DLM_LOCK_EX, DLM_LKF_VALBLK, "T:R1") == 0 && t_wait(&a.done, 5000) &&
           a.lksb.sb_status == 0, "N1: EX on R1 granted");
     CHECK(lock(2, &b, DLM_LOCK_EX, DLM_LKF_NOQUEUE, "T:R1") == 0 && t_wait(&b.done, 5000) &&
@@ -394,9 +395,9 @@ static void test_remaster(void)
     int i, ok = 1;
     uint64_t end;
     printf("== remastering: the resource moves to the node that uses it\n");
-    memset(&a, 0, sizeof a);
-    memset(&b, 0, sizeof b);
-    memset(&c, 0, sizeof c);
+    vrt$$fill(&a, 0, sizeof a);
+    vrt$$fill(&b, 0, sizeof b);
+    vrt$$fill(&c, 0, sizeof c);
     CHECK(lock(1, &a, DLM_LOCK_NL, DLM_LKF_VALBLK, "T:RM") == 0 && t_wait(&a.done, 5000) && master_of("T:RM") == 1,
           "N1: NL on RM, N1 masters it");
     CHECK(lock(3, &c, DLM_LOCK_NL, DLM_LKF_VALBLK, "T:RM") == 0 && t_wait(&c.done, 5000), "N3: NL on RM");
@@ -432,8 +433,8 @@ static void test_crash(void)
     unsigned int m;
     int owner, waiter;
     printf("== a node crashes: its locks go, a value block it held in EX is not valid\n");
-    memset(&a, 0, sizeof a);
-    memset(&b, 0, sizeof b);
+    vrt$$fill(&a, 0, sizeof a);
+    vrt$$fill(&b, 0, sizeof b);
     /* N1 takes the first lock, so masters the resource; the owner of the
      * EX lock is another node */
     CHECK(lock(1, &a, DLM_LOCK_NL, 0, "T:R2") == 0 && t_wait(&a.done, 5000), "N1: NL on R2 (masters it)");
@@ -442,7 +443,7 @@ static void test_crash(void)
     waiter = owner == 2 ? 3 : 2;
     {
         tlock e;
-        memset(&e, 0, sizeof e);
+        vrt$$fill(&e, 0, sizeof e);
         CHECK(lock(owner, &e, DLM_LOCK_EX, DLM_LKF_VALBLK, "T:R2") == 0 && t_wait(&e.done, 5000) &&
               e.lksb.sb_status == 0, "the owner: EX on R2");
         CHECK(lock(waiter, &b, DLM_LOCK_PR, DLM_LKF_VALBLK, "T:R2") == 0, "another node waits with PR");
@@ -471,7 +472,7 @@ static void test_quorum_hang(void)
     tlock a;
     char cfg[2048];
     printf("== quorum lost: activity blocked until quorum is back\n");
-    memset(&a, 0, sizeof a);
+    vrt$$fill(&a, 0, sizeof a);
     stop(2, 1);
     stop(3, 1);
     CHECK(wait_state(1, F_HUNG, 15000), "N1 alone: Quorum lost, blocking activity");
@@ -553,7 +554,7 @@ static unsigned int do_join(int i, const char *member_addr, unsigned int group, 
     dsc_text(&da, addr);
     dsc_text(&dm, member_addr);
     dsc_text(&dp, pwd);
-    memset(cfg_out, 0, FARM_CFGMAX + 1);
+    vrt$$fill(cfg_out, 0, FARM_CFGMAX + 1);
     dsc_set(&dc, cfg_out, FARM_CFGMAX);
     st = vrt$farm_join(&dn, &da, &dm, group, &dp, &dc);
     cfg_out[FARM_CFGMAX] = 0;
@@ -571,8 +572,8 @@ static void test_join_leave(void)
     dsc_text(&dn, "n1");
     addr_of(1, a1);
     dsc_text(&da, a1);
-    memset(cfg, 0, sizeof cfg);
-    memset(pwd, 0, sizeof pwd);
+    vrt$$fill(cfg, 0, sizeof cfg);
+    vrt$$fill(pwd, 0, sizeof pwd);
     dsc_set(&dc, cfg, FARM_CFGMAX);
     dsc_set(&dp, pwd, 31);
     st = vrt$farm_create(&dn, &da, &dc, &dp);
@@ -591,7 +592,7 @@ static void test_join_leave(void)
     }
     group = group_of(cfg);
     for (i = 1; i <= NMAX; i++) {
-        memset(g_n[i].cfg, 0, sizeof g_n[i].cfg);
+        vrt$$fill(g_n[i].cfg, 0, sizeof g_n[i].cfg);
     }
     /* the password is case-insensitive, as VMS's */
     g_pwd = pwd;
@@ -623,7 +624,7 @@ static void test_join_leave(void)
     {
         struct dsc$descriptor qn, qc, qp, qt;
         char view[8192];
-        memset(view, 0, sizeof view);
+        vrt$$fill(view, 0, sizeof view);
         dsc_text(&qn, "n3");
         dsc_text(&qc, g_n[1].cfg);
         dsc_text(&qp, pwd);

@@ -27,6 +27,7 @@
 #include "dsc.h"
 #include "url.h"
 #include "config.h"
+#include "buf.h"
 
 /* the CheckFileInfo members the server uses; strings are class D */
 typedef struct cfi {
@@ -58,6 +59,10 @@ typedef struct cfi {
     int     supports_update;       /* SupportsUpdate (host accepts PutFile)*/
     int     supports_locks;        /* SupportsLocks (Lock/Unlock/...)      */
     int     supports_get_lock;     /* SupportsGetLock (GetLock)            */
+    int     supports_cobalt;       /* SupportsCobalt: ExecuteCellStorage-
+                                      (Relative)Request, MS-FSSHTTP - how
+                                      OneNote Online reads and saves a
+                                      section (wopi_cobalt)                */
     int     dup;                   /* a member we read appeared twice      */
 } cfi;
 #define cfi_BID BLK$K_CFI
@@ -91,7 +96,7 @@ void cfi_free(cfi *f);
  */
 typedef struct wopi_trace {
     blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
-    struct dsc$descriptor corr;          /* all six: class D               */
+    struct dsc$descriptor corr;          /* all eight: class D             */
     struct dsc$descriptor host_error;
     struct dsc$descriptor host_machine;
     struct dsc$descriptor lock_reason;
@@ -103,6 +108,11 @@ typedef struct wopi_trace {
      * with 0.30.560); the reason behind them is in those entries, and with
      * this id they are found at once instead of by their time. */
     struct dsc$descriptor host_corr;
+    /* the Content-Type and Content-Encoding of the host's answer: for a log
+     * line about an answer the server could not read (wopi_answer_append) -
+     * what form the host chose is then named without the answer itself */
+    struct dsc$descriptor answer_type;
+    struct dsc$descriptor answer_coding;
 } wopi_trace;
 #define wopi_trace_BID BLK$K_WOPI_TRACE
 void wopi_trace_init(wopi_trace *t);
@@ -113,6 +123,10 @@ void wopi_trace_free(wopi_trace *t);
  * behind the host's words it belongs to. Each part from the host is cut
  * to 512 bytes; plat_log() makes the whole line safe to write. */
 void wopi_trace_append(struct dsc$descriptor *line, const wopi_trace *t);
+/* appends "; the answer's Content-Type: ...; its Content-Encoding: ..." -
+ * whichever the host sent, each cut to 128 bytes - to a log line about an
+ * answer that could not be read */
+void wopi_answer_append(struct dsc$descriptor *line, const wopi_trace *t);
 /* a new correlation id: a random (version 4) UUID in the lower-case
  * 8-4-4-4-12 form that Office itself sends and hosts expect. 0 without
  * randomness - a call then goes out without the header. */
@@ -191,5 +205,25 @@ int wopi_put_file(const config *c, const url_t *src, const struct dsc$descriptor
                   const struct dsc$descriptor *lock, const struct dsc$descriptor *file, uint64_t len,
                   unsigned int zone, wopi_trace *t, int *status, struct dsc$descriptor *cur,
                   struct dsc$descriptor *err);
+
+/*
+ * Cobalt (MS-FSSHTTP through WOPI): ExecuteCellStorageRequest - and with a
+ * relative target ExecuteCellStorageRelativeRequest - a POST to the file
+ * (or folder) with X-WOPI-Override: COBALT whose body is MS-FSSHTTP's XML
+ * Body element around a binary request of MS-FSSHTTPB. wopi_cobalt_query
+ * gives the binary request that reads a whole section; wopi_cobalt_body
+ * wraps a binary request in the XML; wopi_cobalt sends it (written to
+ * req_file first) and writes the answer, at most max bytes and unread, to
+ * out. Returns as the write calls above do: 1 if the host answered
+ * (*status), 0 on a transport failure. Only for a file whose CheckFileInfo
+ * says SupportsCobalt.
+ */
+void wopi_cobalt_query(struct dsc64$descriptor *out);
+int wopi_cobalt_body(buf *out, const url_t *src, const struct dsc64$descriptor *payload,
+                     const struct dsc$descriptor *corr);
+int wopi_cobalt(const config *c, const url_t *src, const struct dsc$descriptor *token,
+                const struct dsc64$descriptor *payload, const struct dsc$descriptor *relative,
+                const struct dsc$descriptor *req_file, uint64_t max, const struct dsc$descriptor *out,
+                unsigned int zone, wopi_trace *t, int *status, struct dsc$descriptor *err);
 
 #endif

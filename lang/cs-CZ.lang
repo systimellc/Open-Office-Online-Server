@@ -118,6 +118,7 @@ doc.fetch.failed = Dokument se nepodařilo načíst z jeho adresy.
 one.prepare = Poznámkový blok se nepodařilo připravit.
 one.list = Knihovna dokumentů nemohla vypsat oddíly poznámkového bloku.
 one.none = Tento poznámkový blok nemá žádné oddíly, které by šlo zobrazit.
+one.empty_edit = Tento poznámkový blok zatím nemá žádné oddíly. První přidejte pomocí + Oddíl nad seznamem.
 one.section_bad = Tento oddíl se nepodařilo zobrazit.
 one.sections_more = Nezobrazené oddíly: {1} (poznámkový blok zobrazí nejvýše {2}).
 one.untitled = Stránka bez názvu
@@ -208,6 +209,14 @@ js.one.refused = Neuloženo: tento odstavec zatím tuto změnu nepřijme.
 js.one.locked = Neuloženo: oddíl zamkl někdo jiný.
 js.one.denied = Neuloženo: tento oddíl nesmíte měnit.
 js.one.failed = Neuloženo: server nemohl změnu uložit.
+js.one.newsection = Nový oddíl
+js.one.creating = Vytváří se oddíl…
+js.one.created = Oddíl byl vytvořen. Otevřete poznámkový blok znovu, abyste ho viděli.
+js.one.newname = Název oddílu nesmí obsahovat " * : < > ? / \ | # % a nesmí začínat ani končit mezerou nebo tečkou.
+js.one.newexists = Nevytvořeno: poznámkový blok už má oddíl s tímto názvem.
+js.one.newdenied = Nevytvořeno: do tohoto poznámkového bloku nesmíte přidávat oddíly.
+js.one.newunsupported = Nevytvořeno: tato knihovna dokumentů nemůže přes tento server přidávat oddíly.
+js.one.newfailed = Nevytvořeno: server nemohl oddíl vytvořit.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Příkazy

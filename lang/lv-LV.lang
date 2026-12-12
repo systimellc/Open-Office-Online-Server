@@ -118,6 +118,7 @@ doc.fetch.failed = Dokumentu nevarēja ielādēt no tā adreses.
 one.prepare = Piezīmju grāmatiņu nevarēja sagatavot.
 one.list = Dokumentu bibliotēka nevarēja uzskaitīt piezīmju grāmatiņas sadaļas.
 one.none = Šajā piezīmju grāmatiņā nav sadaļu, ko varētu parādīt.
+one.empty_edit = Šajā piezīmju grāmatiņā vēl nav sadaļu. Pievienojiet pirmo ar + Sadaļa virs saraksta.
 one.section_bad = Šo sadaļu nevarēja parādīt.
 one.sections_more = Neparādītās sadaļas: {1} (piezīmju grāmatiņa parāda ne vairāk kā {2}).
 one.untitled = Lapa bez nosaukuma
@@ -208,6 +209,14 @@ js.one.refused = Nav saglabāts: šī rindkopa vēl nevar pieņemt šīs izmaiņ
 js.one.locked = Nav saglabāts: kāds cits ir bloķējis sadaļu.
 js.one.denied = Nav saglabāts: jums nav atļauts mainīt šo sadaļu.
 js.one.failed = Nav saglabāts: serveris nevarēja saglabāt izmaiņas.
+js.one.newsection = Jauna sadaļa
+js.one.creating = Sadaļa tiek izveidota…
+js.one.created = Sadaļa ir izveidota. Lai to redzētu, vēlreiz atveriet piezīmju grāmatiņu.
+js.one.newname = Sadaļas nosaukumā nedrīkst būt " * : < > ? / \ | # %, un tas nedrīkst sākties vai beigties ar atstarpi vai punktu.
+js.one.newexists = Nav izveidots: piezīmju grāmatiņā jau ir sadaļa ar šādu nosaukumu.
+js.one.newdenied = Nav izveidots: jums nav atļauts pievienot sadaļas šai piezīmju grāmatiņai.
+js.one.newunsupported = Nav izveidots: šī dokumentu bibliotēka nevar pievienot sadaļas, izmantojot šo serveri.
+js.one.newfailed = Nav izveidots: serveris nevarēja izveidot sadaļu.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Komandas

@@ -51,6 +51,7 @@
 #include "lib$routines.h"
 #include "str$routines.h"
 #include "vrt$routines.h"
+#include "vrt_int.h"      /* vrt$$fill: VMSRT's fill, not the C library's memset */
 
 int dlm_mock_resource_count(void);
 extern volatile int dlm_mock_lock_delay_ms;
@@ -141,7 +142,7 @@ static void test_zones(void)
         sz[i] = 1 + rand() % 3000;
         st = lib$get_vm(&sz[i], &p[i], &zid);
         if (st != SS$_NORMAL) break;
-        memset(p[i], i & 0xFF, (size_t) sz[i]);
+        vrt$$fill(p[i], i & 0xFF, (size_t) sz[i]);
     }
     CHECK(i == 600, "600 LIB$GET_VM of random size");
     for (i = 0; i < 600; i += 2) lib$free_vm(&sz[i], &p[i], &zid);
@@ -210,7 +211,7 @@ static void test_zones(void)
     {
         struct sigaction sa, o1, o2;
         int caught;
-        memset(&sa, 0, sizeof sa);
+        vrt$$fill(&sa, 0, sizeof sa);
         sa.sa_handler = segv_catch;
         sigaction(SIGSEGV, &sa, &o1);
         sigaction(SIGBUS, &sa, &o2);

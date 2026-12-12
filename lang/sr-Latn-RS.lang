@@ -118,6 +118,7 @@ doc.fetch.failed = Nije moguće učitati dokument sa njegove adrese.
 one.prepare = Nije moguće pripremiti beležnicu.
 one.list = Biblioteka dokumenata nije mogla da navede odeljke beležnice.
 one.none = Ova beležnica nema odeljaka koji mogu da se prikažu.
+one.empty_edit = Ova beležnica još nema odeljaka. Dodajte prvi pomoću + Odeljak iznad liste.
 one.section_bad = Nije moguće prikazati ovaj odeljak.
 one.sections_more = Neprikazani odeljci: {1} (beležnica prikazuje najviše {2}).
 one.untitled = Stranica bez naslova
@@ -208,6 +209,14 @@ js.one.refused = Nije sačuvano: ovaj pasus još ne može da prihvati ovu promen
 js.one.locked = Nije sačuvano: neko drugi je zaključao odeljak.
 js.one.denied = Nije sačuvano: nije vam dozvoljeno da menjate ovaj odeljak.
 js.one.failed = Nije sačuvano: server nije mogao da sačuva promenu.
+js.one.newsection = Novi odeljak
+js.one.creating = Pravljenje odeljka…
+js.one.created = Odeljak je napravljen. Ponovo otvorite beležnicu da biste ga videli.
+js.one.newname = Ime odeljka ne može da sadrži " * : < > ? / \ | # % niti da počinje ili se završava razmakom ili tačkom.
+js.one.newexists = Nije napravljeno: beležnica već ima odeljak sa tim imenom.
+js.one.newdenied = Nije napravljeno: nije vam dozvoljeno da dodajete odeljke u ovu beležnicu.
+js.one.newunsupported = Nije napravljeno: ova biblioteka dokumenata ne može da dodaje odeljke preko ovog servera.
+js.one.newfailed = Nije napravljeno: server nije mogao da napravi odeljak.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Komande

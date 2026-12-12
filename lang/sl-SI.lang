@@ -118,6 +118,7 @@ doc.fetch.failed = Dokumenta ni bilo mogoče naložiti z njegovega naslova.
 one.prepare = Zvezka ni bilo mogoče pripraviti.
 one.list = Knjižnica dokumentov ni mogla izpisati odsekov zvezka.
 one.none = Ta zvezek nima odsekov, ki bi jih bilo mogoče prikazati.
+one.empty_edit = Ta zvezek še nima odsekov. Prvega dodajte z gumbom + Odsek nad seznamom.
 one.section_bad = Tega odseka ni bilo mogoče prikazati.
 one.sections_more = Neprikazani odseki: {1} (zvezek prikaže največ {2}).
 one.untitled = Stran brez naslova
@@ -208,6 +209,14 @@ js.one.refused = Ni shranjeno: ta odstavek še ne more sprejeti te spremembe.
 js.one.locked = Ni shranjeno: nekdo drug je zaklenil odsek.
 js.one.denied = Ni shranjeno: tega odseka ne smete spreminjati.
 js.one.failed = Ni shranjeno: strežnik ni mogel shraniti spremembe.
+js.one.newsection = Nov odsek
+js.one.creating = Ustvarjanje odseka…
+js.one.created = Odsek je ustvarjen. Znova odprite zvezek, da ga vidite.
+js.one.newname = Ime odseka ne sme vsebovati " * : < > ? / \ | # % in se ne sme začeti ali končati s presledkom ali piko.
+js.one.newexists = Ni ustvarjeno: zvezek že ima odsek s tem imenom.
+js.one.newdenied = Ni ustvarjeno: v ta zvezek ne smete dodajati odsekov.
+js.one.newunsupported = Ni ustvarjeno: ta knjižnica dokumentov prek tega strežnika ne more dodajati odsekov.
+js.one.newfailed = Ni ustvarjeno: strežnik ni mogel ustvariti odseka.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Ukazi

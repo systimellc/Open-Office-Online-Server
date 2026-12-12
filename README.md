@@ -229,14 +229,18 @@ into a caller's buffer: it is a constant descriptor that is pointed at
 One program stands outside most of this, on purpose: the setup wizard
 (`installer/wrapper/wopisetup.c`, built as `OpenOfficeOnlineServer.exe`). It is a user interface around
 `msiexec`, holds no install logic and is not part of the service; it uses
-the C runtime for formatting, wide-character text and its few allocations,
-and fixed buffers, with every formatted text checked for having fitted
-(`fmt_w`). Clearing memory is the exception: it zeroes its Win32
-structures with `LIB$MOVC5_64` like the service (`zero_out`; vmsrt's
-`movc.c` is compiled into it, with `fatal.c` - the report of a program
-error that `LIB$MOVC5_64` makes for a descriptor it does not take -, and
-`test/check_projects.py` checks on the Windows objects that the two need
-nothing else of the tree), not with `memset`.
+the C runtime for formatting and wide-character text, into fixed buffers,
+with every formatted text checked for having fitted (`fmt_w`). Its memory
+is VMSRT's, as the service's is - no C memory function: its few buffers
+(the msiexec command line, a path, the text of `/?`) come from VMSRT's
+default zone (`vm_get`, `vm_put`: `LIB$GET_VM`, `LIB$FREE_VM` - up to
+0.53.0 from `malloc`), and it zeroes its Win32 structures with
+`LIB$MOVC5_64` (`zero_out` - up to 0.52.0 with `memset`). vmsrt's
+`movc.c`, `vm_zone.c`, `str.c` and `fatal.c` (the report of a program
+error) are compiled into it. `test/check_projects.py` holds the wizard's
+source free of C memory functions, and, on the Windows objects wincheck
+makes, checks that the wizard and those four sources need nothing else
+of the tree.
 
 Every copy goes through `LIB$MOVC5` (directly, or inside STR$) or, for
 data longer than a descriptor, through `LIB$MOVC5_64` (via `mem_move` and
@@ -631,8 +635,11 @@ the work.
 
 **Outside the rules, on purpose:** the setup wizard
 (`installer/wrapper/wopisetup.c`), a user interface around `msiexec` that
-uses the C runtime, keeps to rules 1 to 3 only; the tests are plain C
-harnesses.
+uses the C runtime for text, keeps to rules 1 to 3 and to rule 11 (its
+memory is VMSRT's, see "Strings and memory"); the tests are plain C
+harnesses - which fill memory with `mem_fill` or VMSRT's `vrt$$fill`,
+never with `memset` (`test/check_projects.py` looks at every C source of
+the tree for it).
 
 **Status of these rules.** All of them are what the code is - rule 17 in
 full only in the sources its check lists so far, as said there - and the
@@ -1317,10 +1324,12 @@ The server takes no request body larger than 64 KB, so nginx's default
 `client_max_body_size` (1 MB) is enough.
 
 **libmodsecurity** sees what users type: an editor sends each key and each
-pasted text to `/oo/s/<session>/input` and `/paste`, so a document about
-SQL or about script is a request full of what the OWASP Core Rule Set
-looks for. Run the rules in `DetectionOnly` first, with the editor in use,
-and exclude those two paths from the injection rules before switching to
+pasted text to `/oo/s/<session>/input` and `/paste`, and the OneNote view
+that edits (`EnableOneNoteEditing`) sends each changed paragraph to
+`/oo/s/<session>/onesave`, so a document about SQL or about script is a
+request full of what the OWASP Core Rule Set looks for. Run the rules in
+`DetectionOnly` first, with the editor and the OneNote view in use, and
+exclude those three paths from the injection rules before switching to
 blocking. It also sees access tokens: SharePoint opens the server's frame
 with a form whose body holds the user's token for the document. Keep
 request bodies (`SecAuditLogParts` part `C`) of `/oo/` out of the audit
@@ -1670,7 +1679,7 @@ error.
 | `WarmWorkersPercent` | DWORD | 10 | ... and how many for every hundred documents open with that LibreOffice, rounded up (0..100); with `WarmWorkers` 0 as well, there are none |
 | `EnableBroadcast` | DWORD | 0 | offer PowerPoint `present`/`attend` for Skype for Business: the slides in HTML5 from 0.30.640 ([Presentations](#presentations)) |
 | `EnableOneNote` | DWORD | 0 | announce OneNote in discovery, from 0.50: the application `OneNote`, bound to a notebook (`progid="OneNote.Notebook"`) and to `.one` and `.onetoc2`, with the requirements a host looks for (`cobalt,containers`). A host that reads this - SharePoint, when the binding is made - builds its notebook links for this server (`WopiFrame.aspx?...&IsFolder=1`) instead of opening the notebook's folder. From 0.50 the server answers them with a **read-only** view of the notebook: its sections and section groups from the host's folder (CheckFolderInfo, EnumerateChildren) in the order and the colours of the notebook's index, each section read by a worker when its tab is first chosen, as OneNote Online shows a notebook ([The OneNote view](#the-onenote-view)). The edit action shows the same view and says in the bar that notebooks are not edited - unless `EnableOneNoteEditing` is set; FSSHTTP (cobalt), which OneNote's own clients use, is not answered. Set by `install --onenote=1`; on SharePoint, remove the binding and make it again afterwards ([docs/HOSTS.md](docs/HOSTS.md)) |
-| `EnableOneNoteEditing` | DWORD | 0 | a **test**, from 0.52: the OneNote view's edit action edits the text of a section's paragraphs and titles and saves it into the section on the host - WOPI Lock, GetFile, the worker's section writer, PutFile, Unlock - each time a paragraph is left ([Editing a section (a test)](#editing-a-section-a-test)). Only with `EnableOneNote` and `EnableEditing`; the view action stays read-only. Not established yet: that OneNote and SharePoint take every such section - try it on a copy of a notebook. Set by `install --onenote-editing=1` |
+| `EnableOneNoteEditing` | DWORD | 0 | a **test**, from 0.52: the OneNote view's edit action edits the text of a section's paragraphs and titles and saves it into the section on the host each time a paragraph is left - through cobalt where the host offers it (a Put Changes, as OneNote Online saves), else WOPI Lock, GetFile, the worker's section writer, PutFile, Unlock ([Editing a section (a test)](#editing-a-section-a-test)); and it adds sections to a notebook, a just-made empty one too, through cobalt ([Adding a section](#adding-a-section)). Only with `EnableOneNote` and `EnableEditing`; the view action stays read-only. Not established yet: that OneNote and SharePoint take every such section - try it on a copy of a notebook. Set by `install --onenote-editing=1` |
 | `ReadingViewDocuments` | DWORD | 16 | the [reading view](#the-reading-view) of texts, from 0.30.640 of presentations - which is also what a meeting of Skype for Business shows - and from 0.30.650 of workbooks: how many documents may be open in it at once (0..256), each with a LibreOffice of its own for as long as somebody reads it. Beyond that, a document is shown as a PDF. 0 turns the reading view off: every view is a PDF, as up to 0.30.590, and a meeting shows the PDF in a frame, as up to 0.30.630. Written by `install` with its default, so that it can be found |
 | `FontsDir` | SZ | `fonts` in DataDir | the directory of font files the service gives every worker ([Fonts](#fonts)). Set by `install --fonts=`, which also adds its files to the fonts of Windows, for all users: `install` runs as SYSTEM and copies every font file it finds there into the Windows font directory, replacing files of the same name. Only administrators may be able to write to this directory |
 | `FontAliases` | SZ | – | font names that are drawn with other fonts, `From=To; From2=To2` (e.g. `Helvetica=Arial`): LibreOffice's font replacement table in every worker ([Fonts](#fonts)), and font substitutes of Windows. Set by `install --font-aliases=` |
@@ -3727,6 +3736,49 @@ Windows-1252) rather than `RichEditTextUnicode`. In the desktop form, the
 objects OneNote declares read-only (a paragraph's style, the pen of a
 stroke of ink: `ReadOnlyObjectDeclaration2RefCountFND`) are read as well.
 
+**Through cobalt, as OneNote Online reads a section.** OneNote Online does
+not take a section by GetFile: it asks the host through MS-FSSHTTP
+("cobalt") - MS-WOPI's ExecuteCellStorageRequest, a POST to the file with
+`X-WOPI-Override: COBALT` whose body is MS-FSSHTTP's `Body` element: XML
+(`RequestVersion`, `RequestCollection`) in which a `Cell` sub-request
+carries the binary request of [MS-FSSHTTPB] as base64 text. Its `Url`, the
+file's name in the XML, is the path of the WOPISrc without scheme and host:
+through WOPI the request's address names the file, and SharePoint writes
+its internal server name into a WOPISrc and refused cobalt with that name
+in `Url`. The host's
+answer is the `Body` element of a response, holding the binary answer as
+base64 too - or that XML in a SOAP envelope, or as MIME with the binary in
+a part of its own that an `xop:Include` names; the worker reads all three
+(`src/one/fsshttp.c`), and an error code in the XML (a sub-response's
+`ErrorCode`, a SOAP fault) goes to the log. The view does the
+same where the host offers it: CheckFileInfo of the first section shown
+says so (`SupportsCobalt`), and the log says once, for each notebook, which
+way its sections are read. A section is then asked for by a Query Changes
+of the whole storage - its bytes are a constant (`src/common/wopi.c`),
+shaped and checked byte for byte after the example request in
+[MS-FSSHTTP] 4.3.1 - and SharePoint's answer carries the same data
+elements as the packaging, which the worker reads with the same code
+(`one_pkg_read_cobalt`, `src/one/onepkg.c`); the log line of a section shown
+says `read: cobalt (MS-FSSHTTPB)`. A section the answer does not give whole
+is read by GetFile instead and the log says why: an answer that is partial
+(the host would have to be asked again with what it sent, a second round
+not made yet), that reports an error, or that holds no data elements. A
+host that does not answer the request, or answers it with another status
+than 200, is not asked through cobalt again for that notebook. An edit is
+saved through cobalt too ([Editing a section](#editing-a-section-a-test)).
+A section is created through it too ([Adding a section](#adding-a-section)).
+Like the reader of the packaging, the reader of the
+answer and the writer of the Put Changes were written from the
+specifications without SharePoint to try them on: the test host answers
+with what `test/one_pack.py` makes (`cobalt_answer`) and applies a Put
+Changes as the specification describes it (`cobalt_apply`: the expected
+storage index compared, the changed mappings merged), reading the request's
+XML as strictly as it is written and answering in each of the three forms
+(`fsshttp_request`, `fsshttp_answer`); and the readers are fuzz targets of
+their own (`fuzz_cobalt` for the binary, `fuzz_fsshttp` for the XML around
+it). The first version of this sent and expected the bare binary, as if the
+host handed the body to a binary interface; MS-WOPI says otherwise.
+
 The service puts the notebook together the way OneNote Online - Office
 Online Server's OneNote - shows one, measured against screenshots of it
 showing the same notebooks: a column of section tabs, each with a bar at
@@ -3897,8 +3949,10 @@ edit action shows the same view, and the text of a section's paragraphs
 and titles can be changed in it. It is a test version, and the bar says
 so: a paragraph is one run of text, so Enter does not begin a new one
 (Shift+Enter is a line break in it, as in OneNote), nothing is formatted,
-and nothing is added, moved or deleted. The view action, and an embedded
-view (which has no bar to say so in), stay read-only.
+and nothing is added to a page, moved or deleted - but a section can be
+added to the notebook ([Adding a section](#adding-a-section)). The view
+action, and an embedded view (which has no bar to say so in), stay
+read-only.
 
 What can be edited is what the section writer can save
 ([The OneNote library](#the-onenote-library)): a run of rich text whose
@@ -3914,26 +3968,52 @@ request, one request at a time). The state of the last save stands at the
 top of the page; a run that was not saved keeps a red frame, and leaving
 the page with a change not saved makes the browser ask.
 
-The server (`app.c`, `h_onenote_save`) saves the section the way a host
-expects an editor to change a file: CheckFileInfo of the section (the
-user must be allowed to change it: `UserCanWrite`, not `ReadOnly`,
-`SupportsUpdate`, `SupportsLocks`), Lock, GetFile, the worker, PutFile
-under the lock, Unlock. The section is locked only while it is saved; a
-section somebody else has locked is not saved. The worker
-(`lokworker.c`, `run_onesave`) reads the section it was given, checks
-first that every run is on its page and still reads the text the page
-had - so a change made elsewhere meanwhile is never overwritten - and only
-then makes the changes and writes the section in the form it came in: a
-revision appended to the revision store, or a new revision in the server
-packaging, as OneNote and SharePoint write them. The random bytes of the
-new GUIDs come from the service (`plat_random`), not from the worker's
-sandbox. A section that was saved is read from the host again the next
-time it is shown. The page is told `{"ok":true}`, or why not:
-`conflict` (a run changed elsewhere, or gone - open the section again),
-`refused` (the writer cannot save that text there yet), `locked`,
-`denied`, `failed`. The log has a line for each save, `OneNote: section
-saved: <name>: <n> run(s), <bytes> bytes`, or `OneNote: section not
-saved: <name>: <why>` with the host's answer or the worker's.
+The server (`app.c`, `h_onenote_save`) first asks the host about the
+section (CheckFileInfo; the user must be allowed to change it:
+`UserCanWrite`, not `ReadOnly`), and then saves it one of two ways.
+
+**Through cobalt, as OneNote Online saves**, where the host offers it
+(`SupportsCobalt`; `onesave_cobalt`): the section is read through cobalt
+as the view reads it; the worker makes the changes and writes, instead of
+a section, the **Put Changes** request of [MS-FSSHTTPB] that hands the
+host only what the save adds - per edited page an object group, a
+revision manifest and a cell manifest, and a storage index holding only
+the mappings that change, in the shape of the specification's own example
+request (4.3). With it goes the storage index that was read, as the
+**expected storage index**: the host compares it with its own and refuses
+the change - coherency failure, Cell Error 12 - where the section changed
+after it was read, whether a OneNote user syncing it or another server's
+save changed it. Then the section is read again and the edits are redone
+on what it now is (three tries, then `conflict`); a change built on an old
+state never replaces a newer one. The example request sends no expected
+index, which would let a save's mappings replace revisions made meanwhile;
+this server always sends one. No WOPI lock is taken (the request carries
+none) and no whole section is put. The host's answer is read by the
+worker too (`run_oneput`), and its outcome is logged.
+
+**Otherwise as a host expects an editor to change a file**
+(`onesave_locked`; the user must also be allowed `SupportsUpdate` and
+`SupportsLocks`): Lock, GetFile, the worker, PutFile under the lock,
+Unlock. The section is locked only while it is saved; a section somebody
+else has locked is not saved.
+
+Either way the worker (`lokworker.c`, `run_onesave`) checks first that
+every run is on its page and still reads the text the page had - so a
+change made elsewhere meanwhile is never overwritten - and only then
+makes the changes, in the section's own form: a revision appended to the
+revision store, a new revision in the server packaging, or that revision's
+parts in a Put Changes, as OneNote and SharePoint write them. The random
+bytes of the new GUIDs come from the service (`plat_random`), not from the
+worker's sandbox, fresh for each try. A section that was saved is read
+from the host again the next time it is shown. The page is told
+`{"ok":true}`, or why not: `conflict` (a run changed elsewhere, or gone,
+or the section kept changing - open the section again), `refused` (the
+writer cannot save that text there yet), `locked`, `denied`, `failed`. The
+log has a line for each save, `OneNote: section saved: <name>: <n>
+run(s), <bytes> bytes by PutFile` or `... by a Put Changes through
+cobalt`, or `OneNote: section not saved: <name>: <why>` with the host's
+answer or the worker's - for a change the host refused, its error and
+code.
 
 An edit page runs the server's own script and asks the server for
 nothing but the save: `default-src 'none'; img-src data:; style-src
@@ -3947,6 +4027,60 @@ section, with the same escaping as the view's.
 Not established yet: that OneNote and SharePoint take every section saved
 this way. Try it on a copy of a notebook first, and open the section in
 OneNote afterwards.
+
+#### Adding a section
+
+In the edit action of a notebook (a folder to the host), the band's
+**+ Section** is a button, as in OneNote Online: it opens a box above the
+tabs with a name no tab has yet ("New Section 1", the next number that is
+free, in the page's language); Enter adds the section, Escape or leaving
+the box does not. The name is checked by the page and again by the server
+before anything is asked of the host: at most 120 bytes of UTF-8, none of
+`" * : < > ? / \ | # %`, no blank or point at either end, no tilde first;
+a name a section of the notebook already has is refused there too. Added,
+the page shows the new section; why not stands where a save's outcome
+does.
+
+How it is added (`POST /oo/s/<session>/onenew`; `app.c`, `h_onenote_new`)
+is how OneNote Online adds one: a new file, `<name>.one`, made in the
+notebook's folder through cobalt - MS-WOPI's
+ExecuteCellStorageRelativeRequest, a POST to the folder with
+`X-WOPI-Override: COBALT` and the file's name as `X-WOPI-RelativeTarget`
+(in UTF-7, as WOPI writes a name in that header). Its body is MS-FSSHTTP's
+XML around a Put Changes that carries the whole new file, written by the
+worker (`lokworker.c`, `run_onenew`; `onepkg.c`, `one_pkg_new_section`)
+from what the service hands it: random bytes, the time, a colour, the
+name. What the file holds is what [MS-ONESTORE] 2.7 and [MS-ONE] ask of a
+section: the header cell (2.7.2: the file's identity, no table of contents
+named, the code version 0x2A of a `.one`, the CRC of its name) and a root
+object space with the section node (an identity, when it was made) and
+its metadata (its colour, schema revisions 0x28), and no page - [MS-ONE]
+2.2.48: a section has no page series by default. The request names no
+expected storage index and sets the flag that lets the host apply it only
+where nothing exists yet, so a file of that name - one somebody else made
+meanwhile - is never overwritten: the host answers with a coherency
+failure, and the page is told the name exists. The host's answer is read
+by the worker as a save's is. Made, the folder is listed again for the new
+file's address, and the section is one of the notebook's, read through
+cobalt when its page is first shown. The log has a line for each:
+`OneNote: section created: <name>.one: <n> bytes through cobalt
+(ExecuteCellStorageRelativeRequest)`, or `OneNote: section not created:
+<name>.one: <why>` with the host's error code where it gave one.
+
+A notebook the document library has just made is an empty folder: OneNote
+Online adds its first section before it shows anything. The edit action
+opens such a notebook all the same - its page has the band with the
+button, no tab, and a note that it has no section yet - and the first
+section added is its first tab. The view action still says that the
+notebook has nothing to show; the log line `OneNote: notebook without
+sections` says which of the two it was.
+
+`make check-one-new` applies the request as a host does and checks what
+the host then holds, part by part, against both specifications, and that
+a second create of the same file is a coherency failure; the end-to-end
+test adds sections through the test host's folder (`folder_post` in
+`test/e2e.py`), in Chromium too. Not verified here: that SharePoint takes
+it - try it on a copy of a notebook, or on a new one.
 
 ### The OneNote library
 
@@ -4021,8 +4155,9 @@ its shortest form. The fuzz target `onepkg` saves an edit of what it
 reads, and requires the result to open with the edit in it. Run on the
 sections of a notebook copied out of SharePoint 2019 (not in the
 repository) both pass for every section that has a run of Unicode text.
-Not established: that SharePoint and OneNote accept such a file - try it on
-a copy of a notebook first. `test/one_set_text` makes such a copy: `--list`
+SharePoint Server took such saves of two sections (PutFile answered with
+success, in a test of 0.53 on a copy of a notebook); not established yet:
+that OneNote opens every such file - try it on a copy of a notebook first. `test/one_set_text` makes such a copy: `--list`
 prints the runs that can be edited, and `one_set_text in.one out.one OLD NEW
 ...` gives the run that reads OLD the text NEW and saves, in either form.
 The OneNote view saves with it where `EnableOneNoteEditing` is set
@@ -4031,7 +4166,7 @@ the server saves a notebook.
 
 ### Fuzzing
 
-`make fuzz` runs eight fuzz targets (`test/fuzz/`), 20 seconds each;
+`make fuzz` runs ten fuzz targets (`test/fuzz/`), 20 seconds each;
 `make fuzz FUZZ_SECONDS=600 FUZZ_TARGETS=json` runs one for longer. They
 cover what takes bytes from outside: the URL parser and the host
 allow-list, the JSON reader of CheckFileInfo, the text encodings and the
@@ -4056,6 +4191,13 @@ pictures are views of the file, a stroke of ink has no more points
 than its path has bytes, each inside the stroke's box, and an edit of the
 first paragraph is saved or refused with a reason - and what is saved opens
 again with the edit in it), from `one_pack.py`'s own sample, which has ink.
+And the same section read through cobalt: the binary answer of
+[MS-FSSHTTPB] (`cobalt`: the same checks, a save of it is a Put Changes
+request or a refusal with a reason, and the answer to a Put Changes has
+one of its four outcomes), and the XML of MS-FSSHTTP around it (`fsshttp`:
+an answer in any of its three forms either gives a binary no longer than
+itself, or is refused with a reason - and only a refusal of the host's
+comes with an error code, letters and digits only, for the log).
 
 Most of this code cannot crash on bad input; what it can do is say yes
 where it must say no. So each target states what has to hold for every

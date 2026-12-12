@@ -118,6 +118,7 @@ doc.fetch.failed = 해당 주소에서 문서를 로드할 수 없습니다.
 one.prepare = 전자 필기장을 준비할 수 없습니다.
 one.list = 문서 라이브러리에서 전자 필기장의 섹션을 나열할 수 없습니다.
 one.none = 이 전자 필기장에는 표시할 수 있는 섹션이 없습니다.
+one.empty_edit = 이 전자 필기장에는 아직 섹션이 없습니다. 목록 위의 + 섹션으로 첫 번째 섹션을 추가하세요.
 one.section_bad = 이 섹션을 표시할 수 없습니다.
 one.sections_more = 표시되지 않은 섹션: {1}개(전자 필기장에는 최대 {2}개가 표시됨).
 one.untitled = 제목 없는 페이지
@@ -208,6 +209,14 @@ js.one.refused = 저장되지 않음: 이 단락은 아직 이 변경을 받을 
 js.one.locked = 저장되지 않음: 다른 사용자가 섹션을 잠갔습니다.
 js.one.denied = 저장되지 않음: 이 섹션을 변경할 권한이 없습니다.
 js.one.failed = 저장되지 않음: 서버에서 변경 내용을 저장할 수 없습니다.
+js.one.newsection = 새 섹션
+js.one.creating = 섹션을 만드는 중…
+js.one.created = 섹션을 만들었습니다. 보려면 전자 필기장을 다시 여세요.
+js.one.newname = 섹션 이름에는 " * : < > ? / \ | # % 문자를 사용할 수 없으며 공백이나 마침표로 시작하거나 끝날 수 없습니다.
+js.one.newexists = 만들지 않음: 전자 필기장에 같은 이름의 섹션이 이미 있습니다.
+js.one.newdenied = 만들지 않음: 이 전자 필기장에 섹션을 추가할 권한이 없습니다.
+js.one.newunsupported = 만들지 않음: 이 문서 라이브러리는 이 서버를 통해 섹션을 추가할 수 없습니다.
+js.one.newfailed = 만들지 않음: 서버에서 섹션을 만들 수 없습니다.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = 명령
