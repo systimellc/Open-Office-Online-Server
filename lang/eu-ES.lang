@@ -217,6 +217,14 @@ js.one.newexists = Ez da sortu: koadernoak badu dagoeneko izen hori duen atal ba
 js.one.newdenied = Ez da sortu: ez duzu koaderno honi atalak gehitzeko baimenik.
 js.one.newunsupported = Ez da sortu: dokumentu-liburutegi honek ezin du atalik gehitu zerbitzari honen bidez.
 js.one.newfailed = Ez da sortu: zerbitzariak ezin izan du atala sortu.
+js.one.newpage = Izenik gabeko orria
+js.one.pagecreating = Orria gehitzen…
+js.one.pagecreated = Orria gehitu da.
+js.one.pagename = Orri baten izenburuak gehienez 255 karaktere izan ditzake, eta lerro-jauzirik ez.
+js.one.pagedenied = Ez da gehitu: ez duzu atal hau aldatzeko baimenik.
+js.one.pageunsupported = Ez da gehitu: dokumentu-liburutegi honek ezin du orririk gehitu zerbitzari honen bidez.
+js.one.pageconflict = Ez da gehitu: atala aldatzen aritu da bitartean. Saiatu berriro.
+js.one.pagefailed = Ez da gehitu: zerbitzariak ezin izan du orria gehitu.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Komandoak

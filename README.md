@@ -1731,7 +1731,14 @@ line that is written after midnight, local time, the log is closed and
 renamed to `YYYYMMDD-wopiserver.log`, after the day it belongs to, and a
 new `wopiserver.log` is begun. Logs of days further back than
 `LogRetentionDays` are deleted then, and at every start of the service.
-The times at the beginning of the lines are UTC, as before. An open editor
+The time at the beginning of a line is the local time of the server, with
+its offset from UTC: `2026-12-13T02:17:05+01:00` (ISO 8601) - the offset
+tells apart the two hours of the same name when summer time ends. Both come
+from one reading of the clock, and the day a line is filed under is the
+date of its own stamp. Should Windows ever give no sane local time (a date
+that does not exist, an offset wider than the 14 hours of the widest time
+zone), the line is stamped in UTC with a `Z`, as up to 0.53.1080, and the
+log is not rotated on it. An open editor
 asks every 1.5 seconds what is new, and for tiles as the document
 scrolls: those requests, when they go well, are counted instead of logged,
 and the editor leaves one line when it closes -
@@ -3742,15 +3749,25 @@ not take a section by GetFile: it asks the host through MS-FSSHTTP
 `X-WOPI-Override: COBALT` whose body is MS-FSSHTTP's `Body` element: XML
 (`RequestVersion`, `RequestCollection`) in which a `Cell` sub-request
 carries the binary request of [MS-FSSHTTPB] as base64 text. Its `Url`, the
-file's name in the XML, is the path of the WOPISrc without scheme and host:
-through WOPI the request's address names the file, and SharePoint writes
-its internal server name into a WOPISrc and refused cobalt with that name
-in `Url`. The host's
+file's name in the XML, is the WOPISrc as a full address (scheme, host and
+path, without the query string that carries the access token): the address
+the request itself goes to, under the name by which the host is published
+and which passed `AllowedHosts`. No other name of the host is ever used -
+an internal server name is not reachable from this server through a zone
+firewall - and a `Url` of the path alone made SharePoint's own logging fail
+(a `UriFormatException` on every request). The host's
 answer is the `Body` element of a response, holding the binary answer as
 base64 too - or that XML in a SOAP envelope, or as MIME with the binary in
-a part of its own that an `xop:Include` names; the worker reads all three
-(`src/one/fsshttp.c`), and an error code in the XML (a sub-response's
-`ErrorCode`, a SOAP fault) goes to the log. The view does the
+a part of its own that an `xop:Include` names, or that MIME as a whole
+message, its own headers first: SharePoint Server 2019 answers so, a
+`Content-Type: multipart/related` that names the boundary before the parts,
+though its HTTP answer's Content-Type says `text/html`. The worker reads all
+four (`src/one/fsshttp.c`), and an error code in the XML (a sub-response's
+`ErrorCode`, a SOAP fault) goes to the log. An answer the worker cannot read
+is logged with its size, its first 24 bytes and the HTTP answer's
+Content-Type and Content-Encoding, so that its form is named by the log
+line alone; every WOPI call asks for an answer without a content coding
+(`Accept-Encoding: identity`), as this server decodes none. The view does the
 same where the host offers it: CheckFileInfo of the first section shown
 says so (`SupportsCobalt`), and the log says once, for each notebook, which
 way its sections are read. A section is then asked for by a Query Changes
@@ -4081,6 +4098,54 @@ a second create of the same file is a coherency failure; the end-to-end
 test adds sections through the test host's folder (`folder_post` in
 `test/e2e.py`), in Chromium too. Not verified here: that SharePoint takes
 it - try it on a copy of a notebook, or on a new one.
+
+#### Adding a page
+
+In the edit action, where a section is shown, the page column's
+**+ Page** is a button, as in OneNote Online: it opens a box with the
+title of a new page in the page's language ("Untitled Page"), Enter adds
+the page at the end of the section, Escape or leaving the box does not.
+The title is checked by the page and again by the server: at most 255
+characters (UTF-16 code units), no control character; it may be empty.
+Added, the section is read again from the host and the new page is
+shown; why not stands where a save's outcome does. The new page's title is
+a run like any other: it can be changed and saved at once.
+
+How it is added (`POST /oo/s/<session>/onepage`; `app.c`,
+`h_onenote_page`) is how OneNote Online adds one: through cobalt only - a
+host that does not offer it for the section (`SupportsCobalt`) is told
+so, as is one that does not let the user change it (`UserCanWrite`,
+`ReadOnly`). The section is read by a Query Changes, the worker writes a
+Put Changes on it (`lokworker.c`, `run_onepage`; `onepkg.c`,
+`one_pkg_new_page`), and it goes to the section's file with the answer's
+storage index as the expected one - as a save does: a section that
+changed meanwhile is refused by the host (coherency failure), read again,
+and the page made anew, up to three times. What the request adds is what
+[MS-ONE] asks of a page and how OneNote lays one out (a section read from
+SharePoint, whose second page OneNote Online made, is the model): a new
+page object space (2.1.10) whose revision declares the page manifest and
+the page's metadata as its roots - the manifest names the page node
+(2.2.47), the page node its title node, the title node its outline,
+paragraph and text, in the title style of the model (Calibri Light, 20
+points) - and, in a new revision of the section's root object space, the
+section node again with one more page series at the end of its list
+(2.2.48: a page series is a page with its subpages, and OneNote gives
+each page its own), the new page series naming the page's object space
+and its metadata, and that metadata as the section lists it, with the
+title as `CachedTitleString`. The section node's other properties and
+references are kept as they were. The log says `OneNote: page added:
+<section>: <title> (<n> bytes by a Put Changes through cobalt)`, or
+`OneNote: page not added: <section>: <why>`.
+
+`make check-one-page` applies the request to a section with pages and to
+one just made (no page series yet) as a host does, checks the root
+space's new revision and the page's cell, and reads the section back: one
+page more, the new one last with its title, every page before it as it
+was. The same was checked locally with two real sections from SharePoint
+(not part of the repository). The end-to-end test adds pages through the
+test host, with SharePoint's answer form, after a coherency failure, and
+in Chromium. Not verified here: that SharePoint and OneNote take the new
+page - try it on a copy of a notebook.
 
 ### The OneNote library
 

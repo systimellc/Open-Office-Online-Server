@@ -309,6 +309,7 @@ GetTickCount64                               farm farm_lock farm_net lokworker w
 QueryPerformanceCounter                      editworker lokworker
 QueryPerformanceFrequency                    editworker lokworker
 SystemTimeToFileTime                         winplat
+SystemTimeToTzSpecificLocalTime              winplat
 
 # ---- text ------------------------------------------------------------------
 # Text: the program path in a firewall rule compared with the worker's, ignoring case

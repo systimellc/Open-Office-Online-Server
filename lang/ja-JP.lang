@@ -217,6 +217,14 @@ js.one.newexists = 作成されていません: このノートブックには�
 js.one.newdenied = 作成されていません: このノートブックにセクションを追加する権限がありません。
 js.one.newunsupported = 作成されていません: このドキュメント ライブラリは、このサーバー経由でセクションを追加できません。
 js.one.newfailed = 作成されていません: サーバーがセクションを作成できませんでした。
+js.one.newpage = 無題のページ
+js.one.pagecreating = ページを追加しています…
+js.one.pagecreated = ページを追加しました。
+js.one.pagename = ページのタイトルは 255 文字以内で、改行を含めることはできません。
+js.one.pagedenied = 追加されませんでした: このセクションを変更する権限がありません。
+js.one.pageunsupported = 追加されませんでした: このドキュメント ライブラリは、このサーバー経由でページを追加できません。
+js.one.pageconflict = 追加されませんでした: その間にセクションが変更され続けました。もう一度お試しください。
+js.one.pagefailed = 追加されませんでした: サーバーはページを追加できませんでした。
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = コマンド

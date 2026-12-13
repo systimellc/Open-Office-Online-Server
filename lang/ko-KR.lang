@@ -217,6 +217,14 @@ js.one.newexists = 만들지 않음: 전자 필기장에 같은 이름의 섹션
 js.one.newdenied = 만들지 않음: 이 전자 필기장에 섹션을 추가할 권한이 없습니다.
 js.one.newunsupported = 만들지 않음: 이 문서 라이브러리는 이 서버를 통해 섹션을 추가할 수 없습니다.
 js.one.newfailed = 만들지 않음: 서버에서 섹션을 만들 수 없습니다.
+js.one.newpage = 제목 없는 페이지
+js.one.pagecreating = 페이지를 추가하는 중…
+js.one.pagecreated = 페이지가 추가되었습니다.
+js.one.pagename = 페이지 제목은 최대 255자까지 가능하며 줄 바꿈을 포함할 수 없습니다.
+js.one.pagedenied = 추가되지 않음: 이 섹션을 변경할 수 없습니다.
+js.one.pageunsupported = 추가되지 않음: 이 문서 라이브러리는 이 서버를 통해 페이지를 추가할 수 없습니다.
+js.one.pageconflict = 추가되지 않음: 그 사이에 섹션이 계속 변경되었습니다. 다시 시도하세요.
+js.one.pagefailed = 추가되지 않음: 서버에서 페이지를 추가할 수 없습니다.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = 명령

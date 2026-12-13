@@ -217,6 +217,14 @@ js.one.newexists = Ei loodud: märkmikus on selle nimega jaotis juba olemas.
 js.one.newdenied = Ei loodud: teil pole lubatud sellesse märkmikku jaotisi lisada.
 js.one.newunsupported = Ei loodud: see dokumenditeek ei saa selle serveri kaudu jaotisi lisada.
 js.one.newfailed = Ei loodud: server ei saanud jaotist luua.
+js.one.newpage = Nimetu leht
+js.one.pagecreating = Lehe lisamine…
+js.one.pagecreated = Leht on lisatud.
+js.one.pagename = Lehe pealkirjas võib olla kuni 255 märki ja mitte ühtegi reavahetust.
+js.one.pagedenied = Ei lisatud: teil pole lubatud seda jaotist muuta.
+js.one.pageunsupported = Ei lisatud: see dokumenditeek ei saa selle serveri kaudu lehti lisada.
+js.one.pageconflict = Ei lisatud: jaotis muutus vahepeal pidevalt. Proovige uuesti.
+js.one.pagefailed = Ei lisatud: server ei saanud lehte lisada.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Käsud

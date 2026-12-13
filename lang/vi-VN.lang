@@ -217,6 +217,14 @@ js.one.newexists = Chưa tạo: sổ tay đã có một mục với tên đó.
 js.one.newdenied = Chưa tạo: bạn không được phép thêm mục vào sổ tay này.
 js.one.newunsupported = Chưa tạo: thư viện tài liệu này không thể thêm mục qua máy chủ này.
 js.one.newfailed = Chưa tạo: máy chủ không thể tạo mục.
+js.one.newpage = Trang Không có Tiêu đề
+js.one.pagecreating = Đang thêm trang…
+js.one.pagecreated = Đã thêm trang.
+js.one.pagename = Tiêu đề của trang có thể có tối đa 255 ký tự và không có ngắt dòng.
+js.one.pagedenied = Chưa thêm: bạn không được phép thay đổi mục này.
+js.one.pageunsupported = Chưa thêm: thư viện tài liệu này không thể thêm trang qua máy chủ này.
+js.one.pageconflict = Chưa thêm: mục liên tục thay đổi trong lúc đó. Hãy thử lại.
+js.one.pagefailed = Chưa thêm: máy chủ không thể thêm trang.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Lệnh

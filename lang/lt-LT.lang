@@ -217,6 +217,14 @@ js.one.newexists = Nesukurta: bloknote jau yra sekcija tokiu pavadinimu.
 js.one.newdenied = Nesukurta: jums neleidžiama pridėti sekcijų į šį bloknotą.
 js.one.newunsupported = Nesukurta: ši dokumentų biblioteka negali pridėti sekcijų per šį serverį.
 js.one.newfailed = Nesukurta: serveris negalėjo sukurti sekcijos.
+js.one.newpage = Puslapis be pavadinimo
+js.one.pagecreating = Pridedamas puslapis…
+js.one.pagecreated = Puslapis pridėtas.
+js.one.pagename = Puslapio pavadinime gali būti ne daugiau kaip 255 simboliai ir jokių eilučių lūžių.
+js.one.pagedenied = Nepridėta: jums neleidžiama keisti šios sekcijos.
+js.one.pageunsupported = Nepridėta: ši dokumentų biblioteka negali pridėti puslapių per šį serverį.
+js.one.pageconflict = Nepridėta: sekcija tuo metu nuolat keitėsi. Bandykite dar kartą.
+js.one.pagefailed = Nepridėta: serveris negalėjo pridėti puslapio.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Komandos

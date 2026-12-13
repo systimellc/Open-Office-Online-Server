@@ -217,6 +217,14 @@ js.one.newexists = Necreat: blocnotesul are deja o secțiune cu acest nume.
 js.one.newdenied = Necreat: nu aveți permisiunea să adăugați secțiuni la acest blocnotes.
 js.one.newunsupported = Necreat: această bibliotecă de documente nu poate adăuga secțiuni prin acest server.
 js.one.newfailed = Necreat: serverul nu a putut crea secțiunea.
+js.one.newpage = Pagină fără titlu
+js.one.pagecreating = Se adaugă pagina…
+js.one.pagecreated = Pagina a fost adăugată.
+js.one.pagename = Titlul unei pagini poate avea cel mult 255 de caractere și niciun sfârșit de rând.
+js.one.pagedenied = Neadăugată: nu aveți permisiunea să modificați această secțiune.
+js.one.pageunsupported = Neadăugată: această bibliotecă de documente nu poate adăuga pagini prin acest server.
+js.one.pageconflict = Neadăugată: secțiunea s-a modificat în continuu între timp. Încercați din nou.
+js.one.pagefailed = Neadăugată: serverul nu a putut adăuga pagina.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Comenzi

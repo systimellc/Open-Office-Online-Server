@@ -217,6 +217,14 @@ js.one.newexists = Ei luotu: muistikirjassa on jo tämänniminen osa.
 js.one.newdenied = Ei luotu: sinulla ei ole oikeutta lisätä osia tähän muistikirjaan.
 js.one.newunsupported = Ei luotu: tämä tiedostokirjasto ei voi lisätä osia tämän palvelimen kautta.
 js.one.newfailed = Ei luotu: palvelin ei voinut luoda osaa.
+js.one.newpage = Nimetön sivu
+js.one.pagecreating = Lisätään sivua…
+js.one.pagecreated = Sivu lisätty.
+js.one.pagename = Sivun otsikossa voi olla enintään 255 merkkiä eikä rivinvaihtoja.
+js.one.pagedenied = Ei lisätty: et saa muuttaa tätä osaa.
+js.one.pageunsupported = Ei lisätty: tämä tiedostokirjasto ei voi lisätä sivuja tämän palvelimen kautta.
+js.one.pageconflict = Ei lisätty: osa muuttui sillä välin jatkuvasti. Yritä uudelleen.
+js.one.pagefailed = Ei lisätty: palvelin ei voinut lisätä sivua.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Komennot

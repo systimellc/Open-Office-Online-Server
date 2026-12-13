@@ -421,6 +421,70 @@ static int jparse(const char *z, jc *c)
     return json_members(T64((const unsigned char *) z, strlen(z)), jcb, c);
 }
 
+/* the stamp log_stamp writes for local and utc is want */
+static int stamp_is(const log_time *local, const log_time *utc, const char *want)
+{
+    $DESCRIPTOR_D(o);
+    int r = $VMS_STATUS_SUCCESS(log_stamp(&o, local, utc)) && tis(&o, want);
+    if (!r) printf("       got %.*s\n", (int) o.dsc$w_length, o.dsc$a_pointer ? o.dsc$a_pointer : "");
+    str$free1_dx(&o);
+    return r;
+}
+
+/* The stamp of a log line (text.c, log_offset and log_stamp): the local
+ * time with its offset when the system's local time of the instant is sane,
+ * else UTC, else a stamp that says the clock gave no valid time. */
+static void t_stamp(void)
+{
+    /* year, month, day, hour, minute, second */
+    static const log_time u_winter = { 2026, 12, 13, 1, 17, 5 }, l_winter = { 2026, 12, 13, 2, 17, 5 };
+    static const log_time u_summer = { 2026, 7, 1, 10, 0, 0 }, l_summer = { 2026, 7, 1, 12, 0, 0 };
+    static const log_time u_newyear = { 2026, 12, 31, 23, 30, 0 }, l_newyear = { 2027, 1, 1, 0, 30, 0 };
+    static const log_time u_west = { 2026, 3, 1, 2, 0, 0 }, l_west = { 2026, 2, 28, 21, 0, 0 };
+    static const log_time l_india = { 2026, 12, 13, 6, 47, 5 }, l_nepal = { 2026, 12, 13, 7, 2, 5 };
+    static const log_time l_kiribati = { 2026, 12, 13, 15, 17, 5 }, l_beyond = { 2026, 12, 13, 15, 18, 5 };
+    static const log_time l_samoa_west = { 2026, 12, 12, 13, 17, 5 }, l_far_west = { 2026, 12, 12, 11, 16, 5 };
+    static const log_time l_second = { 2026, 12, 13, 2, 17, 6 }, l_month13 = { 2026, 13, 13, 2, 17, 5 };
+    /* the night summer time ends in Zurich: 02:30 local twice, an hour apart */
+    static const log_time u_end1 = { 2026, 10, 25, 0, 30, 0 }, u_end2 = { 2026, 10, 25, 1, 30, 0 };
+    static const log_time l_end = { 2026, 10, 25, 2, 30, 0 };
+    static const log_time u_feb29 = { 2028, 2, 29, 12, 0, 0 }, l_feb29 = { 2028, 2, 29, 13, 0, 0 };
+    static const log_time u_nofeb29 = { 2027, 2, 29, 12, 0, 0 }, u_hour24 = { 2026, 12, 13, 24, 0, 0 };
+    static const log_time u_1600 = { 1600, 12, 31, 23, 0, 0 }, u_leap = { 2016, 12, 31, 23, 59, 60 };
+    static const log_time l_leap = { 2017, 1, 1, 0, 59, 60 };
+    int m = 99;
+    printf("== log stamps\n");
+    CHECK(stamp_is(&l_winter, &u_winter, "2026-12-13T02:17:05+01:00") && log_offset(&l_winter, &u_winter, &m) &&
+          m == 60, "Zurich in winter: the local time, +01:00");
+    CHECK(stamp_is(&l_summer, &u_summer, "2026-07-01T12:00:00+02:00"), "Zurich in summer: +02:00");
+    CHECK(stamp_is(&l_end, &u_end1, "2026-10-25T02:30:00+02:00") &&
+          stamp_is(&l_end, &u_end2, "2026-10-25T02:30:00+01:00"),
+          "the hour that comes twice when summer time ends: the offset tells the two apart");
+    CHECK(stamp_is(&l_newyear, &u_newyear, "2027-01-01T00:30:00+01:00"),
+          "a local date in the next year than the UTC date: the offset over the year's end");
+    CHECK(stamp_is(&l_west, &u_west, "2026-02-28T21:00:00-05:00") && log_offset(&l_west, &u_west, &m) && m == -300,
+          "west of Greenwich, over a month's end: a negative offset");
+    CHECK(stamp_is(&l_india, &u_winter, "2026-12-13T06:47:05+05:30") &&
+          stamp_is(&l_nepal, &u_winter, "2026-12-13T07:02:05+05:45"),
+          "zones of half and three quarters of an hour");
+    CHECK(stamp_is(&l_kiribati, &u_winter, "2026-12-13T15:17:05+14:00") &&
+          stamp_is(&l_samoa_west, &u_winter, "2026-12-12T13:17:05-12:00"),
+          "the widest zones there are, +14:00 and -12:00, are local times");
+    CHECK(stamp_is(&l_beyond, &u_winter, "2026-12-13T01:17:05Z") && !log_offset(&l_beyond, &u_winter, &m) &&
+          m == 0 && stamp_is(&l_far_west, &u_winter, "2026-12-13T01:17:05Z"),
+          "an offset wider than 14 hours is not a time zone: UTC is written, and no offset");
+    CHECK(stamp_is(0, &u_winter, "2026-12-13T01:17:05Z") && !log_offset(0, &u_winter, &m),
+          "no local time: UTC with its Z");
+    CHECK(stamp_is(&l_second, &u_winter, "2026-12-13T01:17:05Z"),
+          "a local time a second off the UTC time is not the same instant: UTC");
+    CHECK(stamp_is(&l_month13, &u_winter, "2026-12-13T01:17:05Z"), "a local time in a 13th month: UTC");
+    CHECK(stamp_is(&l_feb29, &u_feb29, "2028-02-29T13:00:00+01:00"), "the 29th of February of a leap year");
+    CHECK(stamp_is(&l_winter, &u_nofeb29, "0000-00-00T00:00:00Z") &&
+          stamp_is(0, &u_hour24, "0000-00-00T00:00:00Z") && stamp_is(0, &u_1600, "0000-00-00T00:00:00Z"),
+          "a UTC time that is not one (the 29th of February 2027, hour 24, before 1601): the stamp says so");
+    CHECK(stamp_is(&l_leap, &u_leap, "2017-01-01T00:59:60+01:00"), "a leap second, second 60, as it was");
+}
+
 static void t_json(void)
 {
     jc c;
@@ -2186,7 +2250,7 @@ static void t_diag(void)
             "<RequestVersion Version=\"2\" MinorVersion=\"0\" xmlns=\"http://schemas.microsoft.com/sharepoint/soap/\"/>"
             "<RequestCollection CorrelationId=\"{0A1B2C3D-4E5F-4A6B-8C7D-8E9FA0B1C2D3}\" "
             "xmlns=\"http://schemas.microsoft.com/sharepoint/soap/\"><Request "
-            "Url=\"/_vti_bin/wopi.ashx/files/a&amp;b\" RequestToken=\"1\"><SubRequest "
+            "Url=\"https://sp.contoso.com/_vti_bin/wopi.ashx/files/a&amp;b\" RequestToken=\"1\"><SubRequest "
             "Type=\"Cell\" SubRequestToken=\"1\"><SubRequestData BinaryDataSize=\"7000\">";
         static const char tail[] = "</SubRequestData></SubRequest></Request></RequestCollection>";
         static unsigned char payload[7000], back[7000];
@@ -2206,8 +2270,8 @@ static void t_diag(void)
         len = (size_t) b.d.dsc64$q_length;
         CHECK(len > sizeof head + sizeof tail && memcmp(x, head, sizeof head - 1) == 0 &&
               memcmp(x + len - (sizeof tail - 1), tail, sizeof tail - 1) == 0,
-              "... RequestVersion 2.0, the CorrelationId in braces and upper case, the Url the WOPISrc's path "
-              "without scheme and host, escaped, one Cell sub-request with BinaryDataSize the payload's length");
+              "... RequestVersion 2.0, the CorrelationId in braces and upper case, the Url the WOPISrc as a full "
+              "address, escaped, one Cell sub-request with BinaryDataSize the payload's length");
         /* the base64 back to bytes: four characters to three bytes, '='
          * only at the end */
         for (p = x + sizeof head - 1; ok && p < x + len - (sizeof tail - 1); p++) {
@@ -2222,6 +2286,20 @@ static void t_diag(void)
               "... and the base64 between the data's tags is the payload, across the encoder's chunks");
         url_free(&u);
         buf_free(&b);
+        /* a port that is not the default stays in Url, a query does not:
+         * the request's query is where the access token goes */
+        {
+            static const char want[] = "Url=\"https://sp.contoso.com:8443/_vti_bin/wopi.ashx/files/x\" RequestToken";
+            buf_init(&b, 0, 0);
+            CHECK(up("https://SP.contoso.com:8443/_vti_bin/wopi.ashx/files/x?sc=1", &u) &&
+                  wopi_cobalt_body(&b, &u, T64(payload, 3), T32(corr, sizeof corr - 1)) &&
+                  memmem(b.d.dsc64$pq_pointer, (size_t) b.d.dsc64$q_length, want, sizeof want - 1) != NULL &&
+                  memmem(b.d.dsc64$pq_pointer, (size_t) b.d.dsc64$q_length, "sc=1", 4) == NULL,
+                  "... with a port and a query in the WOPISrc: Url has the port and the host in lower case, "
+                  "not the query");
+            url_free(&u);
+            buf_free(&b);
+        }
     }
     str$free1_dx(&o);
     str$free1_dx(&big);
@@ -2832,6 +2910,7 @@ int main(void)
     t_dsccheck();
     t_segv_report();
     t_text();
+    t_stamp();
     t_json();
     t_onenote_host();
     t_url();

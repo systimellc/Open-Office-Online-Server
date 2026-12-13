@@ -34,3 +34,10 @@
 "--\x0d\x0a"
 "\xef\xbb\xbf"
 "="
+# a MIME message's own headers (SharePoint Server 2019 answers so)
+"Content-Type:"
+"MIME-Version: 1.0"
+"multipart/related"
+"boundary="
+";"
+"\x0d\x0a\x09"

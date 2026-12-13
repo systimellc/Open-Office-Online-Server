@@ -182,6 +182,8 @@ $(B)/one_pkg_edit_test: one_pkg_edit_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_pkg_edit_test.c $(ONE_LINK)
 $(B)/one_new_test: one_new_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_new_test.c $(ONE_LINK)
+$(B)/one_page_test: one_page_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_page_test.c $(ONE_LINK)
 $(B)/one_set_text: one_set_text.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_set_text.c $(ONE_LINK)
 $(B)/one_toc_test: one_toc_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
@@ -258,7 +260,7 @@ check-one-pkg: $(B)/one_pkg_edit_test $(B)/one_mutate_test
 # - and that section opened by the reader, as a packaged file and as the
 # cobalt answer a host sends for it (one_html: a section with no page).
 NEW_NAME    = Neuer Abschnitt ä.one
-NEW_TIME    = 134098992000000000
+NEW_TIME    = 134415504000000000
 NEW_COLOUR  = 0x00E4A88A
 check-one-new: $(B)/one_new_test $(B)/one_html
 	@mkdir -p $(B)/one-new
@@ -270,7 +272,25 @@ check-one-new: $(B)/one_new_test $(B)/one_html
 	@grep -q 'nb-section' $(B)/one-new/section.html && grep -q 'nb-section' $(B)/one-new/answer.html && \
 	    echo "check-one-new: the new section opens, packaged and through cobalt"
 
-one-tools: $(B)/one_dump $(B)/one_html $(B)/one_model_test $(B)/one_edit_test $(B)/one_crc_test $(B)/one_rev_test $(B)/one_mutate_test $(B)/one_toc_test $(B)/one_pkg_edit_test $(B)/one_set_text $(B)/one_new_test
+# A new page through cobalt (onepkg.c, one_pkg_new_page): the request
+# one_page_test writes for the sample section (two pages) and for a section
+# just made (check-one-new's, no page series yet), each applied as a host
+# applies it and read back (one_page_check.py: the root space's new revision,
+# the page's cell, one page more with its title, the others unchanged).
+PAGE_TITLE  = Neue Seite ä
+COBALT_OF   = python3 -I -c 'import sys; sys.path.insert(0, "."); import one_pack; open(sys.argv[2], "wb").write(one_pack.cobalt_answer(open(sys.argv[1], "rb").read()))'
+check-one-page: check-one-new $(B)/one_page_test $(B)/one_html
+	@mkdir -p $(B)/one-page
+	python3 -I one_pack.py --sample $(B)/one-page/section.one
+	$(COBALT_OF) $(B)/one-page/section.one $(B)/one-page/answer.bin
+	./$(B)/one_page_test --in $(B)/one-page/answer.bin --out $(B)/one-page/request.bin --title "$(PAGE_TITLE)"
+	python3 -I one_page_check.py ./$(B)/one_html $(B)/one-page/section.one $(B)/one-page/request.bin "$(PAGE_TITLE)" $(B)/one-page/after.one
+	$(COBALT_OF) $(B)/one-new/section.one $(B)/one-page/new-answer.bin
+	./$(B)/one_page_test --in $(B)/one-page/new-answer.bin --out $(B)/one-page/new-request.bin --title "$(PAGE_TITLE)"
+	python3 -I one_page_check.py ./$(B)/one_html $(B)/one-new/section.one $(B)/one-page/new-request.bin "$(PAGE_TITLE)" $(B)/one-page/new-after.one
+	@echo "check-one-page: a page is added to a section with pages and to one just made"
+
+one-tools: $(B)/one_dump $(B)/one_html $(B)/one_model_test $(B)/one_edit_test $(B)/one_crc_test $(B)/one_rev_test $(B)/one_mutate_test $(B)/one_toc_test $(B)/one_pkg_edit_test $(B)/one_set_text $(B)/one_new_test $(B)/one_page_test
 
 # Product code (src/common, src/worker) calls nothing of the C library but
 # the few system calls check_calls.py lists with their reasons - no memory
@@ -353,7 +373,7 @@ check-syms: | $(B)
 # the parts of the header the script derives - parameters, directions, side
 # effects - still say what the function does. A function changed without
 # "python3 -I tools/fnheader.py --write" afterwards fails here.
-check: all check-syms check-pe check-loop check-one-pkg check-one-new
+check: all check-syms check-pe check-loop check-one-pkg check-one-new check-one-page
 	python3 -I ../tools/mk_selftest_docs.py --check
 	python3 -I ../tools/mk_web_assets.py --check
 	python3 -I ../tools/mk_lang.py --check

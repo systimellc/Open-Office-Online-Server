@@ -1383,17 +1383,24 @@ void wopi_cobalt_query(struct dsc64$descriptor *out)
 *              required, is the request's own: the trace's - the
 *              X-WOPI-CorrelationId the request is sent with - in braces and
 *              upper case, as the example writes a GUID. Url, required and not
-*              empty, names the file: the path of its WOPISrc, the address this
-*              request goes to, without scheme and host. Through WOPI the
-*              address is what names the file to the host; a host name in Url
-*              is one more thing for the host to resolve, and the WOPISrc can
-*              carry a name the host does not take there - SharePoint names
-*              itself by its internal server name in a WOPISrc, and refused
-*              cobalt with that name in Url. RequestToken and SubRequestToken
-*              are 1: one request of one sub-request. The binary goes as base64
-*              text (RFC 4648, with padding), as the example carries it, and
-*              BinaryDataSize, which a Cell sub-request must have, is its
-*              length. Returns 1, or 0 when the buffer cannot hold it.
+*              empty, names the file: its WOPISrc as a full address - the
+*              origin (scheme, host, the port when not the scheme's default)
+*              and the path - which is the address this request goes to
+*              (request_url), without the query string. The query is left out
+*              because the request's query carries the access token, and the
+*              host may log Url. The origin is the WOPISrc's own: it passed
+*              AllowedHosts, and it is the name under which the host is
+*              published (through the WAF). No other name is ever put here - in
+*              particular no internal server name of the host, which this
+*              server cannot reach (the zone firewall blocks it), and no name
+*              from a host's answer. A Url of the path alone made SharePoint's
+*              own logging fail on every request (a UriFormatException in its
+*              instrumentation: it wants an absolute URI). RequestToken and
+*              SubRequestToken are 1: one request of one sub-request. The
+*              binary goes as base64 text (RFC 4648, with padding), as the
+*              example carries it, and BinaryDataSize, which a Cell sub-request
+*              must have, is its length. Returns 1, or 0 when the buffer cannot
+*              hold it.
 *
 * Parameters:
 *
@@ -1413,6 +1420,7 @@ void wopi_cobalt_query(struct dsc64$descriptor *out)
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New: the XML of MS-FSSHTTP around the binary request
 *   2026-12-12  Bruli       Claude       Url the WOPISrc's path, no host: SharePoint refused its internal name there
+*   2026-12-13  Bruli       Claude       Url the full WOPISrc address (the published name), no query; never another name
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1449,7 +1457,7 @@ int wopi_cobalt_body(buf *out, const url_t *src, const struct dsc64$descriptor *
     }
     dsc_view(&in, id, len);
     ok = buf_append(out, &k_head) && buf_append(out, &in) && buf_append(out, &k_url) &&
-         $VMS_STATUS_SUCCESS(str$copy_dx(&t, &src->path));
+         $VMS_STATUS_SUCCESS(str$concat(&t, &src->origin, &src->path, DSC_END));
     if (ok) {
         $DESCRIPTOR_D(esc);
         ok = $VMS_STATUS_SUCCESS(xml_esc_append(&esc, &t)) && buf_append(out, &esc) && buf_append(out, &k_sub) &&

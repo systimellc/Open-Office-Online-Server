@@ -610,6 +610,279 @@ unsigned int log_clean(struct dsc$descriptor *out, const struct dsc$descriptor *
 }
 
 /*
+* Function: month_days
+*
+* Description: The number of days of month (1 to 12) in year, in the Gregorian
+*              calendar: a leap year is divisible by 4, and by 400 when it is
+*              divisible by 100.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       year       unsigned  -               IN
+*       month      unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (log stamps in local time)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned month_days(unsigned year, unsigned month)
+{
+    static const unsigned char k_days[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    unsigned leap = (year % 4u == 0u && year % 100u != 0u) || year % 400u == 0u;
+    return k_days[month - 1u] + (month == 2u ? leap : 0u);
+}
+
+/*
+* Function: log_time_valid
+*
+* Description: 1 if t is a time a stamp can be written of: a year of four
+*              digits from 1601 (where Windows' calendar begins) to 9999, a
+*              month and a day that exist in it, and a clock time - a second of
+*              60 being a leap second, which Windows reports to a process that
+*              asks for it. Else 0. The tests run left to right: month_days is
+*              only asked about a month from 1 to 12.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       t          log_time *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (log stamps in local time)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int log_time_valid(const log_time *t)
+{
+    return t->year >= 1601u && t->year <= 9999u && t->month >= 1u && t->month <= 12u && t->day >= 1u &&
+           t->day <= month_days(t->year, t->month) && t->hour <= 23u && t->minute <= 59u && t->second <= 60u;
+}
+
+/*
+* Function: log_day_number
+*
+* Description: The number of the day t falls on, counted from 1970-01-01 (the
+*              days_from_civil of H. Hinnant: the year begun in March, so that
+*              the leap day is the last day of a year, and 400-year eras of
+*              146097 days). t is valid (log_time_valid), so the year less one
+*              is at least 1600 and no step is negative. Only the difference of
+*              two such numbers is used: the days between a local date and the
+*              UTC date of one instant, over the end of a month or a year
+*              alike.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       t          log_time *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (log stamps in local time)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static long log_day_number(const log_time *t)
+{
+    unsigned m = t->month;
+    unsigned y = t->year - (m <= 2u ? 1u : 0u);
+    unsigned era = y / 400u, yoe = y - era * 400u;
+    unsigned doy = (153u * (m > 2u ? m - 3u : m + 9u) + 2u) / 5u + t->day - 1u;
+    unsigned doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+    return (long) era * 146097L + (long) doe - 719468L;
+}
+
+/*
+* Function: log_offset
+*
+* Description: 1 if local is the local time of the instant utc, with the offset
+*              in minutes in *minutes (east of Greenwich positive); else 0, and
+*              *minutes 0. local may be NULL: the platform gave no local time.
+*              The operating system's answer is checked, not trusted: both
+*              times must be valid (log_time_valid); the seconds must be the
+*              same, as every time zone is a whole number of minutes from UTC;
+*              and the offset may be no wider than LOG_OFFSET_MAX, the widest
+*              zone there is. The offset is the difference of the two as
+*              minutes of their days and clocks (log_day_number), so a local
+*              date a day before or after the UTC date - over a month's or a
+*              year's end too - gives it as well.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       local      log_time *  const           IN
+*       utc        log_time *  const           IN
+*       minutes    int *       -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (log stamps in local time)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int log_offset(const log_time *local, const log_time *utc, int *minutes)
+{
+    long m = 0;
+    int ok = local && log_time_valid(local) && log_time_valid(utc) && local->second == utc->second;
+    if (ok) {
+        m = (log_day_number(local) - log_day_number(utc)) * 1440L +
+            ((long) local->hour * 60L + (long) local->minute) - ((long) utc->hour * 60L + (long) utc->minute);
+        ok = m >= -(long) LOG_OFFSET_MAX && m <= (long) LOG_OFFSET_MAX;
+    }
+    *minutes = ok ? (int) m : 0;
+    return ok;
+}
+
+/*
+* Function: put_digits
+*
+* Description: The n lowest decimal digits of v into p[0] to p[n - 1], the most
+*              significant first, with leading zeros: the fields of a stamp are
+*              of fixed width (no formatting library).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          char *    -               OUT
+*       v          unsigned  -               IN
+*       n          unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (log stamps in local time)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void put_digits(char *p, unsigned v, unsigned n)
+{
+    while (n > 0u) {
+        n--;
+        p[n] = (char) ('0' + v % 10u);
+        v /= 10u;
+    }
+}
+
+/*
+* Function: put_time
+*
+* Description: "YYYY-MM-DDTHH:MM:SS" of t into p[0] to p[18]: the part of a
+*              stamp before its zone. t is valid (log_time_valid), so every
+*              field has as many digits as its place.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       p          char *      -               OUT
+*       t          log_time *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (log stamps in local time)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void put_time(char *p, const log_time *t)
+{
+    put_digits(p, t->year, 4u);
+    p[4] = '-';
+    put_digits(p + 5, t->month, 2u);
+    p[7] = '-';
+    put_digits(p + 8, t->day, 2u);
+    p[10] = 'T';
+    put_digits(p + 11, t->hour, 2u);
+    p[13] = ':';
+    put_digits(p + 14, t->minute, 2u);
+    p[16] = ':';
+    put_digits(p + 17, t->second, 2u);
+}
+
+/*
+* Function: log_stamp
+*
+* Description: The stamp at the beginning of a log line, into out (class D), in
+*              ISO 8601: the local time with its offset from UTC,
+*              "2026-12-13T02:17:05+01:00", when log_offset takes local as the
+*              local time of utc. Else - no local time, or one that is not sane
+*              - the UTC time, "2026-12-13T01:17:05Z", which is still the right
+*              instant, when utc is valid; else "0000-00-00T00:00:00Z", a day
+*              that does not exist (and no "??-": a trigraph in strict C): a
+*              clock that gives no valid time is not written as if it had. The
+*              offset is written although the log is read in one place: in the
+*              hour that comes twice when summer time ends, it is what tells
+*              the two apart. The STR$ status of the copy.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*       local      log_time *        const           IN
+*       utc        log_time *        const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (log stamps in local time)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int log_stamp(struct dsc$descriptor *out, const log_time *local, const log_time *utc)
+{
+    DSC_IN(out);
+    static const $DESCRIPTOR(k_unknown, "0000-00-00T00:00:00Z");
+    char ts[LOG_STAMP_MAX];
+    struct dsc$descriptor view;
+    const struct dsc$descriptor *stamp = &k_unknown;
+    int minutes;
+    if (log_offset(local, utc, &minutes)) {
+        unsigned span = (unsigned) (minutes < 0 ? -minutes : minutes);
+        put_time(ts, local);
+        ts[19] = minutes < 0 ? '-' : '+';
+        put_digits(ts + 20, span / 60u, 2u);
+        ts[22] = ':';
+        put_digits(ts + 23, span % 60u, 2u);
+        dsc_view(&view, ts, LOG_STAMP_MAX);
+        stamp = &view;
+    } else if (log_time_valid(utc)) {
+        put_time(ts, utc);
+        ts[19] = 'Z';
+        dsc_view(&view, ts, 20u);
+        stamp = &view;
+    }
+    return str$copy_dx(out, stamp);
+}
+
+/*
 * Function: json_text_append
 *
 * Description: Text from outside as the inside of a JSON string, appended to

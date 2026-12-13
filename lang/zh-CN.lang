@@ -217,6 +217,14 @@ js.one.newexists = 未创建：笔记本中已有同名分区。
 js.one.newdenied = 未创建：你无权向此笔记本添加分区。
 js.one.newunsupported = 未创建：此文档库无法通过此服务器添加分区。
 js.one.newfailed = 未创建：服务器无法创建分区。
+js.one.newpage = 无标题页
+js.one.pagecreating = 正在添加页…
+js.one.pagecreated = 已添加页。
+js.one.pagename = 页的标题最多可包含 255 个字符，且不能包含换行。
+js.one.pagedenied = 未添加：你无权更改此分区。
+js.one.pageunsupported = 未添加：此文档库无法通过此服务器添加页。
+js.one.pageconflict = 未添加：分区在此期间不断更改。请重试。
+js.one.pagefailed = 未添加：服务器无法添加页。
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = 命令

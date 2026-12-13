@@ -217,6 +217,14 @@ js.one.newexists = Nije stvoreno: bilježnica već ima sekciju s tim nazivom.
 js.one.newdenied = Nije stvoreno: ne smijete dodavati sekcije u ovu bilježnicu.
 js.one.newunsupported = Nije stvoreno: ova biblioteka dokumenata ne može dodavati sekcije putem ovog poslužitelja.
 js.one.newfailed = Nije stvoreno: poslužitelj nije mogao stvoriti sekciju.
+js.one.newpage = Neimenovana stranica
+js.one.pagecreating = Dodavanje stranice…
+js.one.pagecreated = Stranica je dodana.
+js.one.pagename = Naslov stranice može imati najviše 255 znakova i nijedan prijelom retka.
+js.one.pagedenied = Nije dodano: ne smijete mijenjati ovu sekciju.
+js.one.pageunsupported = Nije dodano: ova biblioteka dokumenata ne može dodavati stranice putem ovog poslužitelja.
+js.one.pageconflict = Nije dodano: sekcija se u međuvremenu stalno mijenjala. Pokušajte ponovno.
+js.one.pagefailed = Nije dodano: poslužitelj nije mogao dodati stranicu.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Naredbe

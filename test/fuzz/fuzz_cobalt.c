@@ -51,6 +51,11 @@
  *   one_cobalt_put_result of the same bytes, read as the answer to a Put
  *                        Changes: one of its four outcomes, a reason with
  *                        every one but ONE_S_OK
+ *   one_pkg_new_page     of the same bytes, read as a section to add a page
+ *                        to: the request - beginning as a request does - or
+ *                        a refusal with a reason and nothing returned (the
+ *                        writer takes the section node's property set and
+ *                        references apart, from the host's bytes)
  * and the zone, deleted after each input, takes everything with it (FZ_END).
  * The seeds include answers to a Put Changes (one_pack.cobalt_put_answer):
  * one that applied the change, one reporting coherency failure.
@@ -153,6 +158,22 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                            "a section read through cobalt is saved as a Put Changes request, or refused with a "
                            "reason and nothing returned");
             }
+        }
+        {
+            /* the request's versions and signature, as above */
+            static const uint8_t req[12] = { 0x0C, 0x00, 0x0B, 0x00, 0x9C, 0xCF, 0x29, 0xF3,
+                                             0x39, 0x94, 0x06, 0x9B };
+            static const uint8_t title[8] = { 'P', 0, 'a', 0, 'g', 0, 'e', 0 };
+            struct dsc64$descriptor page;
+            unsigned int nst;
+            why = NULL;
+            nst = one_pkg_new_page(zone, T64(img, n), fz_rnd, T64(title, sizeof title), 134416368000000000ull, &page,
+                                   &why);
+            FZ_REQUIRE(nst == ONE_S_OK ? page.dsc64$pq_pointer && page.dsc64$q_length > sizeof req &&
+                                             mem_eq(page.dsc64$pq_pointer, req, sizeof req)
+                                       : why && why->dsc$w_length && !page.dsc64$pq_pointer,
+                       "a section read through cobalt gets a new page's Put Changes request, or a refusal with a "
+                       "reason and nothing returned");
         }
         {
             uint32_t code = 0;

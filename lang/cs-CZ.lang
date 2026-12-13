@@ -217,6 +217,14 @@ js.one.newexists = Nevytvořeno: poznámkový blok už má oddíl s tímto názv
 js.one.newdenied = Nevytvořeno: do tohoto poznámkového bloku nesmíte přidávat oddíly.
 js.one.newunsupported = Nevytvořeno: tato knihovna dokumentů nemůže přes tento server přidávat oddíly.
 js.one.newfailed = Nevytvořeno: server nemohl oddíl vytvořit.
+js.one.newpage = Stránka bez názvu
+js.one.pagecreating = Přidává se stránka…
+js.one.pagecreated = Stránka byla přidána.
+js.one.pagename = Název stránky může mít nejvýše 255 znaků a žádné zalomení řádku.
+js.one.pagedenied = Nepřidáno: tento oddíl nesmíte měnit.
+js.one.pageunsupported = Nepřidáno: tato knihovna dokumentů nemůže přes tento server přidávat stránky.
+js.one.pageconflict = Nepřidáno: oddíl se mezitím stále měnil. Zkuste to znovu.
+js.one.pagefailed = Nepřidáno: server nemohl stránku přidat.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Příkazy

@@ -217,6 +217,14 @@ js.one.newexists = Ni ustvarjeno: zvezek že ima odsek s tem imenom.
 js.one.newdenied = Ni ustvarjeno: v ta zvezek ne smete dodajati odsekov.
 js.one.newunsupported = Ni ustvarjeno: ta knjižnica dokumentov prek tega strežnika ne more dodajati odsekov.
 js.one.newfailed = Ni ustvarjeno: strežnik ni mogel ustvariti odseka.
+js.one.newpage = Neimenovana stran
+js.one.pagecreating = Dodajanje strani …
+js.one.pagecreated = Stran je dodana.
+js.one.pagename = Naslov strani ima lahko največ 255 znakov in nobenega preloma vrstice.
+js.one.pagedenied = Ni dodano: tega razdelka ne smete spreminjati.
+js.one.pageunsupported = Ni dodano: ta knjižnica dokumentov prek tega strežnika ne more dodajati strani.
+js.one.pageconflict = Ni dodano: razdelek se je medtem nenehno spreminjal. Poskusite znova.
+js.one.pagefailed = Ni dodano: strežnik ni mogel dodati strani.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Ukazi

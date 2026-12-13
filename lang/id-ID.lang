@@ -217,6 +217,14 @@ js.one.newexists = Tidak dibuat: buku catatan sudah memiliki bagian dengan nama 
 js.one.newdenied = Tidak dibuat: Anda tidak diizinkan menambahkan bagian ke buku catatan ini.
 js.one.newunsupported = Tidak dibuat: pustaka dokumen ini tidak dapat menambahkan bagian melalui server ini.
 js.one.newfailed = Tidak dibuat: server tidak dapat membuat bagian.
+js.one.newpage = Halaman Tanpa Judul
+js.one.pagecreating = Menambahkan halaman…
+js.one.pagecreated = Halaman ditambahkan.
+js.one.pagename = Judul halaman dapat memiliki paling banyak 255 karakter dan tanpa pemisah baris.
+js.one.pagedenied = Tidak ditambahkan: Anda tidak diizinkan mengubah bagian ini.
+js.one.pageunsupported = Tidak ditambahkan: pustaka dokumen ini tidak dapat menambahkan halaman melalui server ini.
+js.one.pageconflict = Tidak ditambahkan: bagian terus berubah sementara itu. Coba lagi.
+js.one.pagefailed = Tidak ditambahkan: server tidak dapat menambahkan halaman.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Perintah

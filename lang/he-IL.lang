@@ -217,6 +217,14 @@ js.one.newexists = לא נוצר: למחברת כבר יש מקטע בשם זה.
 js.one.newdenied = לא נוצר: אינך רשאי להוסיף מקטעים למחברת זו.
 js.one.newunsupported = לא נוצר: ספריית מסמכים זו אינה יכולה להוסיף מקטעים דרך שרת זה.
 js.one.newfailed = לא נוצר: השרת לא הצליח ליצור את המקטע.
+js.one.newpage = דף ללא כותרת
+js.one.pagecreating = מוסיף את הדף…
+js.one.pagecreated = הדף נוסף.
+js.one.pagename = כותרת של דף יכולה להכיל עד 255 תווים וללא מעברי שורה.
+js.one.pagedenied = לא נוסף: אינך רשאי לשנות מקטע זה.
+js.one.pageunsupported = לא נוסף: ספריית מסמכים זו אינה יכולה להוסיף דפים דרך שרת זה.
+js.one.pageconflict = לא נוסף: המקטע המשיך להשתנות בינתיים. נסה שוב.
+js.one.pagefailed = לא נוסף: השרת לא הצליח להוסיף את הדף.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = פקודות

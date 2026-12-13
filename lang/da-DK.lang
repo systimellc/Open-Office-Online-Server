@@ -217,6 +217,14 @@ js.one.newexists = Ikke oprettet: notesbogen har allerede en sektion med det nav
 js.one.newdenied = Ikke oprettet: du må ikke tilføje sektioner til denne notesbog.
 js.one.newunsupported = Ikke oprettet: dette dokumentbibliotek kan ikke tilføje sektioner via denne server.
 js.one.newfailed = Ikke oprettet: serveren kunne ikke oprette sektionen.
+js.one.newpage = Unavngivet side
+js.one.pagecreating = Tilføjer siden…
+js.one.pagecreated = Siden er tilføjet.
+js.one.pagename = En sides titel kan højst have 255 tegn og ingen linjeskift.
+js.one.pagedenied = Ikke tilføjet: du må ikke ændre denne sektion.
+js.one.pageunsupported = Ikke tilføjet: dette dokumentbibliotek kan ikke tilføje sider via denne server.
+js.one.pageconflict = Ikke tilføjet: sektionen blev ved med at ændre sig imens. Prøv igen.
+js.one.pagefailed = Ikke tilføjet: serveren kunne ikke tilføje siden.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Kommandoer

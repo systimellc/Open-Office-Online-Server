@@ -217,6 +217,14 @@ js.one.newexists = Niet gemaakt: het notitieblok heeft al een sectie met die naa
 js.one.newdenied = Niet gemaakt: u mag geen secties aan dit notitieblok toevoegen.
 js.one.newunsupported = Niet gemaakt: deze documentbibliotheek kan via deze server geen secties toevoegen.
 js.one.newfailed = Niet gemaakt: de server kon de sectie niet maken.
+js.one.newpage = Naamloze pagina
+js.one.pagecreating = De pagina wordt toegevoegd…
+js.one.pagecreated = Pagina toegevoegd.
+js.one.pagename = De titel van een pagina mag maximaal 255 tekens hebben en geen regeleinden.
+js.one.pagedenied = Niet toegevoegd: u mag deze sectie niet wijzigen.
+js.one.pageunsupported = Niet toegevoegd: deze documentbibliotheek kan via deze server geen pagina's toevoegen.
+js.one.pageconflict = Niet toegevoegd: de sectie bleef intussen veranderen. Probeer het opnieuw.
+js.one.pagefailed = Niet toegevoegd: de server kon de pagina niet toevoegen.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Opdrachten

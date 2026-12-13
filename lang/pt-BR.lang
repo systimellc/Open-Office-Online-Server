@@ -217,6 +217,14 @@ js.one.newexists = Não criado: o bloco de anotações já tem uma seção com e
 js.one.newdenied = Não criado: você não tem permissão para adicionar seções a este bloco de anotações.
 js.one.newunsupported = Não criado: esta biblioteca de documentos não pode adicionar seções por meio deste servidor.
 js.one.newfailed = Não criado: o servidor não pôde criar a seção.
+js.one.newpage = Página sem título
+js.one.pagecreating = Adicionando a página…
+js.one.pagecreated = Página adicionada.
+js.one.pagename = O título de uma página pode ter no máximo 255 caracteres e nenhuma quebra de linha.
+js.one.pagedenied = Não adicionada: você não tem permissão para alterar esta seção.
+js.one.pageunsupported = Não adicionada: esta biblioteca de documentos não pode adicionar páginas por meio deste servidor.
+js.one.pageconflict = Não adicionada: a seção continuou mudando nesse meio tempo. Tente novamente.
+js.one.pagefailed = Não adicionada: o servidor não pôde adicionar a página.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Comandos

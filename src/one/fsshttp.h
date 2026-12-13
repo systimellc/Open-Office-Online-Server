@@ -15,7 +15,11 @@
  * MTOM-style, as a MIME part that an xop:Include names; Microsoft's own
  * inspector of this traffic reads all three forms of an answer - the Body's
  * content, a whole SOAP envelope, a MIME multipart with XOP parts - and so
- * does this reader. The service builds the request (src/common/wopi.c,
+ * does this reader. SharePoint Server 2019 sends a fourth: the MIME message
+ * whole, its own headers (a Content-Type of multipart/related, which names
+ * the boundary) before the multipart body, though its HTTP answer's
+ * Content-Type says text/html; this reader takes that too. The service
+ * builds the request (src/common/wopi.c,
  * wopi_cobalt); the answer is read here, in the sandboxed worker, because it
  * is input from outside like any file from the host.
  */
@@ -25,8 +29,9 @@
 #include "onestore.h"
 
 /* 1 if body begins as an answer through WOPI can: XML (a '<', after an
- * optional UTF-8 byte order mark and white space) or a MIME multipart (a
- * line that begins "--"). Looks at those first bytes only. */
+ * optional UTF-8 byte order mark and white space), a MIME multipart (a
+ * line that begins "--") or a MIME message (a Content-Type or MIME-Version
+ * header first). Looks at those first bytes only. */
 int fsshttp_is_answer(const struct dsc64$descriptor *body);
 
 /* The binary [MS-FSSHTTPB] answer inside the answer body: the data of the

@@ -217,6 +217,14 @@ js.one.newexists = Oluşturulmadı: not defterinde bu adda bir bölüm zaten var
 js.one.newdenied = Oluşturulmadı: bu not defterine bölüm ekleme izniniz yok.
 js.one.newunsupported = Oluşturulmadı: bu belge kitaplığı bu sunucu üzerinden bölüm ekleyemiyor.
 js.one.newfailed = Oluşturulmadı: sunucu bölümü oluşturamadı.
+js.one.newpage = Başlıksız Sayfa
+js.one.pagecreating = Sayfa ekleniyor…
+js.one.pagecreated = Sayfa eklendi.
+js.one.pagename = Bir sayfanın başlığı en fazla 255 karakter olabilir ve satır sonu içeremez.
+js.one.pagedenied = Eklenmedi: bu bölümü değiştirme izniniz yok.
+js.one.pageunsupported = Eklenmedi: bu belge kitaplığı bu sunucu üzerinden sayfa ekleyemez.
+js.one.pageconflict = Eklenmedi: bölüm bu arada sürekli değişti. Yeniden deneyin.
+js.one.pagefailed = Eklenmedi: sunucu sayfayı ekleyemedi.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Komutlar

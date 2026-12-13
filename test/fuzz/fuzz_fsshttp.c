@@ -33,9 +33,14 @@
  *
  * The seeds (corpus/fsshttp) are one_pack.fsshttp_answer's answers around a
  * few bytes: the Body element's content, the same in a SOAP envelope, as
- * MIME with the binary in a part of its own, a SOAP fault, and a
- * sub-response that refuses. The dictionary holds the names and the
- * delimiters the scanner looks for.
+ * MIME with the binary in a part of its own, that MIME as a whole message
+ * with its own headers first (SharePoint Server 2019's form; and once more
+ * with a MIME-Version, a folded Content-Type, a quoted boundary with an
+ * escape, padding and a preamble), a SOAP fault, and a sub-response that
+ * refuses. The message's headers are read for the boundary their
+ * Content-Type names - a quoted string with escapes, copied into a buffer
+ * of fixed size. The dictionary holds the names and the delimiters the
+ * scanner looks for.
  *
  * What must hold, from fsshttp.h:
  *   fsshttp_is_answer   what it refuses, fsshttp_unwrap refuses too

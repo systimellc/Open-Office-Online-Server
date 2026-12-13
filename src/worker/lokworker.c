@@ -8622,6 +8622,153 @@ static int run_onenew(const struct dsc$descriptor *in, const struct dsc$descript
     return rc;
 }
 
+/* ---- a new OneNote page (run_onepage) -------------------------------------
+ *
+ * The service asks for the request that adds a page at the end of a section
+ * (onepkg.h, one_pkg_new_page) with the section as the host's cobalt Query
+ * Changes answer gave it (in, a ".one" - its MS-FSSHTTP wrapping is taken
+ * off as for a section shown, cobalt_binary) and the output's name ending in
+ * ".onepage", where the request goes. Its parameters are in a file beside
+ * the profile, "<profile>.page", as a save's edits are: its first line
+ * "onepage 1", then, a line each, the random bytes in hexadecimal (the
+ * writer needs fresh GUIDs, and the worker has no randomness of its own),
+ * the time of the request as a FILETIME in decimal (the worker reads no
+ * clock), and the title in UTF-8 (the line may be empty: a page without a
+ * title). The service sends the request and has the host's answer read as a
+ * save's is (run_oneput). */
+#define ONEPAGE_MAX 8192u   /* the parameters file, at most                   */
+
+/*
+* Function: run_onepage
+*
+* Description: The request adding a page to the section in (see above): the
+*              parameters read from the file beside the profile prof, the
+*              section unwrapped (cobalt_binary), the request made
+*              (one_pkg_new_page) and written to out. Exit codes as for a
+*              section: WX_ONE_READ (parameters, or a section that cannot be
+*              read), WX_ONE_WRITE (no request made or written), with the
+*              reason in the note.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       in         dsc$descriptor *  const           IN
+*       prof       dsc$descriptor *  const           IN
+*       out        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if in, prof or
+*               out are not a valid descriptor.
+*               Through diag, diag_host, file_get64, file_put64, rnd_from_hex:
+*               changes dsc_nul, g_diag, g_rnd_at and g_rnd_n; writes files,
+*               pipes or devices; opens or creates files.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descriptor *prof,
+                       const struct dsc$descriptor *out)
+{
+    DSC_IN(in);
+    DSC_IN(prof);
+    DSC_IN(out);
+    static const $DESCRIPTOR(k_head, "onepage 1");
+    static const $DESCRIPTOR(k_page, ".page");
+    static const $DESCRIPTOR(d_params, "OneNote: the parameters of a new page are not what the service writes");
+    static const $DESCRIPTOR(d_read, "OneNote: the section file could not be read");
+    static const $DESCRIPTOR(d_open, "OneNote: the section could not be opened");
+    static const $DESCRIPTOR(d_make, "OneNote: the request for a new page could not be made");
+    static const $DESCRIPTOR(d_write, "OneNote: the request for a new page could not be written");
+    buf params, file;
+    struct dsc$descriptor line;
+    struct dsc64$descriptor title16, image, req, detail;
+    $DESCRIPTOR_D(ppath);
+    $DESCRIPTOR_D(w16);
+    $DESCRIPTOR_D(code);
+    const struct dsc$descriptor *why = NULL;
+    uint64_t at = 0, created = 0;
+    int rc = WX_OK, ok, owned = 0;
+
+    buf_init(&params, 0, ONEPAGE_MAX);
+    buf_init(&file, 0, ONE_FILE_MAX);
+    dsc64_init(&image);
+    dsc64_init(&req);
+    ok = $VMS_STATUS_SUCCESS(str$concat(&ppath, prof, &k_page, DSC_END)) && file_get64(&ppath, &params) &&
+         onesave_line(&params.d, &at, &line) && str$compare_eql(&line, &k_head) == 0 &&
+         onesave_line(&params.d, &at, &line) && rnd_from_hex(&line) && onesave_line(&params.d, &at, &line) &&
+         dsc_to_u64(&line, &created) && onesave_line(&params.d, &at, &line);
+    /* the title: UTF-8 to UTF-16LE. utf8_to_utf16_dx ends the text with a
+     * code unit of 0, as Windows takes it; the writer takes the title
+     * without one and adds the null OneNote stores itself */
+    if (ok && line.dsc$w_length) ok = $VMS_STATUS_SUCCESS(utf8_to_utf16_dx(&w16, &line)) && w16.dsc$w_length >= 2u;
+    if (!ok) {
+        diag(&d_params, NULL);
+        rc = WX_ONE_READ;
+    } else if (!file_get64(in, &file)) {
+        diag(&d_read, NULL);
+        rc = WX_ONE_READ;
+    } else if (cobalt_binary(&file.d, &image, &owned, &code, &why) != ONE_S_OK) {
+        diag_host(&d_open, why, &code);
+        rc = WX_ONE_READ;
+    } else {
+        dsc64_of(&title16, &w16);
+        if (title16.dsc64$q_length >= 2u) title16.dsc64$q_length -= 2u;
+        if (one_pkg_new_page(0, &image, onesave_rnd, &title16, created, &req, &why) != ONE_S_OK) {
+            if (why) dsc64_of(&detail, why);
+            diag(&d_make, why ? &detail : NULL);
+            rc = WX_ONE_WRITE;
+        } else if (!file_put64(out, &req)) {
+            diag(&d_write, NULL);
+            rc = WX_ONE_WRITE;
+        }
+    }
+    if (req.dsc64$pq_pointer) dsc64_free1(&req, 0);
+    if (owned) dsc64_free1(&image, 0);
+    mem_fill(g_rnd_bytes, 0, sizeof g_rnd_bytes);
+    str$free1_dx(&w16);
+    str$free1_dx(&ppath);
+    str$free1_dx(&code);
+    buf_free(&file);
+    buf_free(&params);
+    return rc;
+}
+
+/*
+* Function: is_page_request
+*
+* Description: 1 if the name s ends in ".onepage" (in any case): the output of
+*              a new page's request (run_onepage).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       s          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int is_page_request(const struct dsc$descriptor *s)
+{
+    DSC_IN(s);
+    static const $DESCRIPTOR(k_onepage, ".onepage");
+    struct dsc$descriptor tail;
+    if (s->dsc$w_length < k_onepage.dsc$w_length) return 0;
+    dsc_part(&tail, s, s->dsc$w_length - k_onepage.dsc$w_length, k_onepage.dsc$w_length);
+    return str$case_blind_compare(&tail, &k_onepage) == 0;
+}
+
 /*
 * Function: is_new_request
 *
@@ -8777,7 +8924,7 @@ static int is_section(const struct dsc$descriptor *s)
 * Side effects: Changes g_alias_path, g_before, g_diag, g_diag_path,
 *               g_fonts_path, g_list_path, g_seen, g_t0 and g_want_path.
 *               Through dsc_set_fatal_output, run, run_edit, run_onenew,
-*               run_onenote, run_oneput and 3 more: changes dsc_nul, g_all,
+*               run_onenote, run_onepage and 4 more: changes dsc_nul, g_all,
 *               g_cb_mark, g_cb_marked, g_doc_h, g_doc_w, g_drawn, g_exe_base
 *               and 32 more; writes files, pipes or devices; opens or creates
 *               files; starts threads; loads libraries into the process.
@@ -8791,6 +8938,7 @@ static int is_section(const struct dsc$descriptor *s)
 *   2026-12-08  Bruli       Claude       A section to a section is a save (run_onesave)
 *   2026-12-11  Bruli       Claude       Mode warm: a worker that starts LibreOffice before its document is known
 *   2026-12-12  Bruli       Claude       The answer to a Put Changes read (run_oneput)
+*   2026-12-13  Bruli       Claude       A section to a ".onepage": a new page's request (run_onepage)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8836,6 +8984,9 @@ static int main_utf8(int argc, struct dsc$descriptor *argv)
      * cannot read one; a section to a section is a save of the edits beside
      * the profile (run_onesave) */
     if (is_section(&argv[3]) && is_section(&argv[4])) return run_onesave(&argv[3], &argv[2], &argv[4]);
+    /* a section to a new page's request: the page added to it, its
+     * parameters beside the profile (run_onepage) */
+    if (is_section(&argv[3]) && is_page_request(&argv[4])) return run_onepage(&argv[3], &argv[2], &argv[4]);
     /* the host's answer to a cobalt Put Changes the service sent: its
      * outcome beside the profile (run_oneput); the output name is unused */
     if (is_put_answer(&argv[3])) return run_oneput(&argv[3], &argv[2]);

@@ -74,7 +74,7 @@
 # test): a desktop index of no entries - a 1216-byte shell - followed by the
 # entries in the packaging, the way every index of a SharePoint 2019 library
 # copied out by WebDAV is made.
-import hashlib, random, struct, sys, uuid, zlib
+import hashlib, random, struct, sys, urllib.parse, uuid, zlib
 
 # ---- constants ---------------------------------------------------------------
 
@@ -784,7 +784,7 @@ def cobalt_put_answer(sub_error=None):
 # SubRequestData and SubResponseData (as the examples of [MS-FSSHTTP] 4 carry
 # it), or, in an answer, a MIME part that an xop:Include names. The server
 # writes the request (wopi.c, wopi_cobalt_body) and reads the answer in any
-# of three forms (src/one/fsshttp.c); the mock host reads the one and writes
+# of its forms (src/one/fsshttp.c); the mock host reads the one and writes
 # the others with these.
 
 FSSHTTP_NS = "http://schemas.microsoft.com/sharepoint/soap/"
@@ -796,8 +796,9 @@ def fsshttp_request(body):
     fields being the correlation id, the Url and the BinaryDataSize as sent -
     or (None, why) where the body is not the Body element's content the
     server writes: a RequestVersion of version 2.0, a RequestCollection with a
-    CorrelationId, one Request with a Url and a RequestToken, one Cell
-    SubRequest whose SubRequestData holds base64 of BinaryDataSize bytes"""
+    CorrelationId, one Request with a Url (a full address without a query)
+    and a RequestToken, one Cell SubRequest whose SubRequestData holds base64
+    of BinaryDataSize bytes"""
     import base64, re, xml.etree.ElementTree as ET
     try:
         root = ET.fromstring(b"<Body>" + body + b"</Body>")
@@ -816,8 +817,12 @@ def fsshttp_request(body):
     reqs = list(coll)
     if len(reqs) != 1 or reqs[0].tag != q("Request") or not reqs[0].get("Url") or not reqs[0].get("RequestToken"):
         return None, "not one Request with Url and RequestToken"
-    if not reqs[0].get("Url").startswith("/"):
-        return None, "Url %r is not a path without scheme and host" % reqs[0].get("Url")
+    # the file's full address, as the server sends it (wopi_cobalt_body):
+    # scheme, host and path, never a query - the access token goes in the
+    # request's query alone, and a host may log Url
+    u = urllib.parse.urlsplit(reqs[0].get("Url"))
+    if u.scheme not in ("http", "https") or not u.netloc or not u.path.startswith("/") or u.query or u.fragment:
+        return None, "Url %r is not a full address without a query" % reqs[0].get("Url")
     subs = list(reqs[0])
     if len(subs) != 1 or subs[0].tag != q("SubRequest") or subs[0].get("Type") != "Cell" or \
             not subs[0].get("SubRequestToken"):
@@ -839,9 +844,14 @@ def fsshttp_answer(binary, form="body", error=None, url="http://host/wopi/files/
     element's content, as MS-WOPI says), "envelope" (the same in a SOAP
     envelope), "xop" (the envelope as the first part of a MIME multipart body
     whose second part is the binary, named by an xop:Include - with its cid
-    written with %HH escapes, as RFC 2392 allows), or "fault" (a SOAP fault
-    whose detail's ErrorCode is error). With error and another form, the
-    sub-response carries that ErrorCode and no data."""
+    written with %HH escapes, as RFC 2392 allows), "message" (that multipart
+    body as a whole MIME message: its own Content-Type header, which names
+    the boundary, first - as SharePoint Server 2019 answers), "message2" (the
+    same with a MIME-Version, the Content-Type folded over two lines, the
+    boundary quoted with a backslash escape, padding after the delimiters and
+    a preamble before the first), or "fault" (a SOAP fault whose detail's
+    ErrorCode is error). With error and another form, the sub-response
+    carries that ErrorCode and no data."""
     import base64
     from xml.sax.saxutils import quoteattr
     if form == "fault":
@@ -851,7 +861,7 @@ def fsshttp_answer(binary, form="body", error=None, url="http://host/wopi/files/
     cid = "http://tempuri.org/1/6390"
     if error:
         sub = '<SubResponse SubRequestToken="1" ErrorCode=%s HResult="2147500037"/>' % quoteattr(error)
-    elif form == "xop":
+    elif form in ("xop", "message", "message2"):
         sub = ('<SubResponse SubRequestToken="1" ErrorCode="Success" HResult="0"><SubResponseData>'
                '<xop:Include href="cid:%s" xmlns:xop="%s"/></SubResponseData></SubResponse>'
                % (cid.replace(":", "%3A").replace("/", "%2F"), XOP_NS))
@@ -867,11 +877,21 @@ def fsshttp_answer(binary, form="body", error=None, url="http://host/wopi/files/
     env = ('<s:Envelope xmlns:s="%s"><s:Body>' % SOAP_NS).encode() + xml + b"</s:Body></s:Envelope>"
     if form == "envelope":
         return env
-    bound = b"--uuid:2a4b6c8d-0e1f-4a3b-8c5d-6e7f8a9b0c1d+id=1"
-    return (bound + b"\r\nContent-ID: <http://tempuri.org/0>\r\nContent-Transfer-Encoding: 8bit\r\n"
-            b"Content-Type: application/xop+xml;charset=utf-8;type=\"text/xml\"\r\n\r\n" + env + b"\r\n" +
-            bound + b"\r\nContent-ID: <" + cid.encode() + b">\r\nContent-Transfer-Encoding: binary\r\n"
-            b"Content-Type: application/octet-stream\r\n\r\n" + binary + b"\r\n" + bound + b"--\r\n")
+    name = b"uuid:2a4b6c8d-0e1f-4a3b-8c5d-6e7f8a9b0c1d+id=1"
+    pad = b" \t" if form == "message2" else b""
+    bound = b"--" + name
+    multi = (bound + pad + b"\r\nContent-ID: <http://tempuri.org/0>\r\nContent-Transfer-Encoding: 8bit\r\n"
+             b"Content-Type: application/xop+xml;charset=utf-8;type=\"text/xml\"\r\n\r\n" + env + b"\r\n" +
+             bound + pad + b"\r\nContent-ID: <" + cid.encode() + b">\r\nContent-Transfer-Encoding: binary\r\n"
+             b"Content-Type: application/octet-stream\r\n\r\n" + binary + b"\r\n" + bound + b"--\r\n")
+    if form == "message":
+        return (b'Content-Type: multipart/related;type="application/xop+xml";boundary="' + name +
+                b'";start="<http://tempuri.org/0>";start-info="text/xml"\r\n\r\n' + multi)
+    if form == "message2":
+        return (b"MIME-Version: 1.0\r\ncontent-type: Multipart/Related; type=\"application/xop+xml\";\r\n"
+                b'\tBOUNDARY="' + name.replace(b"+", b"\\+") + b'"; start="<http://tempuri.org/0>"\r\n\r\n'
+                b"This is a multipart message (a preamble, not read).\r\n" + multi)
+    return multi
 
 # ---- a section of its own (--sample) ---------------------------------------------
 

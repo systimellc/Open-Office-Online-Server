@@ -217,6 +217,14 @@ js.one.newexists = Nije napravljeno: beležnica već ima odeljak sa tim imenom.
 js.one.newdenied = Nije napravljeno: nije vam dozvoljeno da dodajete odeljke u ovu beležnicu.
 js.one.newunsupported = Nije napravljeno: ova biblioteka dokumenata ne može da dodaje odeljke preko ovog servera.
 js.one.newfailed = Nije napravljeno: server nije mogao da napravi odeljak.
+js.one.newpage = Neimenovana stranica
+js.one.pagecreating = Dodavanje stranice…
+js.one.pagecreated = Stranica je dodata.
+js.one.pagename = Naslov stranice može imati najviše 255 znakova i nijedan prelom reda.
+js.one.pagedenied = Nije dodato: nije vam dozvoljeno da menjate ovaj odeljak.
+js.one.pageunsupported = Nije dodato: ova biblioteka dokumenata ne može da dodaje stranice preko ovog servera.
+js.one.pageconflict = Nije dodato: odeljak se u međuvremenu stalno menjao. Pokušajte ponovo.
+js.one.pagefailed = Nije dodato: server nije mogao da doda stranicu.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Komande

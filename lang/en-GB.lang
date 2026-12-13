@@ -217,6 +217,14 @@ js.one.newexists = Not created: the notebook has a section of that name already.
 js.one.newdenied = Not created: you may not add sections to this notebook.
 js.one.newunsupported = Not created: this document library cannot add sections through this server.
 js.one.newfailed = Not created: the server could not create the section.
+js.one.newpage = Untitled Page
+js.one.pagecreating = Adding the page…
+js.one.pagecreated = Page added.
+js.one.pagename = A page's title can have at most 255 characters and no line breaks.
+js.one.pagedenied = Not added: you may not change this section.
+js.one.pageunsupported = Not added: this document library cannot add pages through this server.
+js.one.pageconflict = Not added: the section kept changing meanwhile. Try again.
+js.one.pagefailed = Not added: the server could not add the page.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Commands

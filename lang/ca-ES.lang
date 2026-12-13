@@ -217,6 +217,14 @@ js.one.newexists = No creat: el bloc de notes ja té una secció amb aquest nom.
 js.one.newdenied = No creat: no teniu permís per afegir seccions a aquest bloc de notes.
 js.one.newunsupported = No creat: aquesta biblioteca de documents no pot afegir seccions mitjançant aquest servidor.
 js.one.newfailed = No creat: el servidor no ha pogut crear la secció.
+js.one.newpage = Pàgina sense títol
+js.one.pagecreating = S'està afegint la pàgina…
+js.one.pagecreated = S'ha afegit la pàgina.
+js.one.pagename = El títol d'una pàgina pot tenir com a màxim 255 caràcters i cap salt de línia.
+js.one.pagedenied = No afegida: no teniu permís per canviar aquesta secció.
+js.one.pageunsupported = No afegida: aquesta biblioteca de documents no pot afegir pàgines mitjançant aquest servidor.
+js.one.pageconflict = No afegida: la secció ha continuat canviant mentrestant. Torneu-ho a provar.
+js.one.pagefailed = No afegida: el servidor no ha pogut afegir la pàgina.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Ordres

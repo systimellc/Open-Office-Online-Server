@@ -217,6 +217,14 @@ js.one.newexists = Non creado: o caderno xa ten unha sección con ese nome.
 js.one.newdenied = Non creado: non ten permiso para engadir seccións a este caderno.
 js.one.newunsupported = Non creado: esta biblioteca de documentos non pode engadir seccións a través deste servidor.
 js.one.newfailed = Non creado: o servidor non puido crear a sección.
+js.one.newpage = Páxina sen título
+js.one.pagecreating = Engadindo a páxina…
+js.one.pagecreated = Engadiuse a páxina.
+js.one.pagename = O título dunha páxina pode ter como máximo 255 caracteres e ningún salto de liña.
+js.one.pagedenied = Non engadida: non tes permiso para cambiar esta sección.
+js.one.pageunsupported = Non engadida: esta biblioteca de documentos non pode engadir páxinas a través deste servidor.
+js.one.pageconflict = Non engadida: a sección seguiu cambiando mentres tanto. Téntao de novo.
+js.one.pagefailed = Non engadida: o servidor non puido engadir a páxina.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Comandos

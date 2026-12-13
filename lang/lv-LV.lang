@@ -217,6 +217,14 @@ js.one.newexists = Nav izveidots: piezīmju grāmatiņā jau ir sadaļa ar šād
 js.one.newdenied = Nav izveidots: jums nav atļauts pievienot sadaļas šai piezīmju grāmatiņai.
 js.one.newunsupported = Nav izveidots: šī dokumentu bibliotēka nevar pievienot sadaļas, izmantojot šo serveri.
 js.one.newfailed = Nav izveidots: serveris nevarēja izveidot sadaļu.
+js.one.newpage = Lapa bez nosaukuma
+js.one.pagecreating = Lapas pievienošana…
+js.one.pagecreated = Lapa pievienota.
+js.one.pagename = Lapas nosaukumā var būt ne vairāk kā 255 rakstzīmes un neviens rindiņas pārtraukums.
+js.one.pagedenied = Nav pievienots: jums nav atļauts mainīt šo sadaļu.
+js.one.pageunsupported = Nav pievienots: šī dokumentu bibliotēka nevar pievienot lapas, izmantojot šo serveri.
+js.one.pageconflict = Nav pievienots: sadaļa tikmēr nepārtraukti mainījās. Mēģiniet vēlreiz.
+js.one.pagefailed = Nav pievienots: serveris nevarēja pievienot lapu.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Komandas

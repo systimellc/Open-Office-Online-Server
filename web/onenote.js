@@ -39,7 +39,11 @@
  * which makes the section in the notebook's folder through cobalt) and
  * Escape or leaving the box closes it. The name is checked as the server
  * checks it before it is sent. Made, the page goes to the new section; why
- * not is said where a save's outcome is.
+ * not is said where a save's outcome is. Where it shows a section, the
+ * page column's "Page" is a button too (id onepage): the same box, with
+ * the title of a new page; Enter adds the page at the end of the section
+ * (POST onepage: app.c, h_onenote_page), and the page is read again with
+ * the new page shown.
  */
 (function () {
   'use strict';
@@ -241,46 +245,96 @@
     };
     x.send('name=' + encodeURIComponent(name));
   }
-  if (add) {
-    add.addEventListener('click', function () {
-      var box, closed = false;
-      if (making || document.querySelector('.newsec')) return;
-      box = document.createElement('input');
-      box.type = 'text';
-      box.className = 'newsec';
-      box.value = freeName();
-      box.setAttribute('aria-label', add.textContent);
-      /* Once only, whoever asks first. Removing the box while it has the
-       * focus makes the browser send it "blur" during removeChild, and the
-       * blur handler below closes it as well: without the flag set before
-       * the removal, that inner close removes the box first and the outer
-       * removeChild throws ("no longer a child"), which ended the answer's
-       * handling before the page said the outcome - it stayed at "Creating
-       * the section..." (seen with SharePoint's answer the server could not
-       * read). */
-      function close() {
-        if (closed) return;
-        closed = true;
-        if (box.parentNode) box.parentNode.removeChild(box);
-        add.style.visibility = '';
+  /* the box a name is typed in, over the button that opened it: offered
+   * selected, Enter hands what it holds to send (with the function that
+   * closes it), Escape or leaving it closes it */
+  function nameBox(button, offered, send) {
+    var box, closed = false;
+    if (making || document.querySelector('.newsec')) return;
+    box = document.createElement('input');
+    box.type = 'text';
+    box.className = 'newsec';
+    box.value = offered;
+    box.setAttribute('aria-label', button.textContent);
+    /* Once only, whoever asks first. Removing the box while it has the
+     * focus makes the browser send it "blur" during removeChild, and the
+     * blur handler below closes it as well: without the flag set before
+     * the removal, that inner close removes the box first and the outer
+     * removeChild throws ("no longer a child"), which ended the answer's
+     * handling before the page said the outcome - it stayed at "Creating
+     * the section..." (seen with SharePoint's answer the server could not
+     * read). */
+    function close() {
+      if (closed) return;
+      closed = true;
+      if (box.parentNode) box.parentNode.removeChild(box);
+      button.style.visibility = '';
+    }
+    box.addEventListener('keydown', function (e) {
+      if (e.keyCode === 27) {
+        e.preventDefault();
+        close();
+        button.focus();
+      } else if (e.keyCode === 13) {
+        e.preventDefault();
+        if (!making) send(box.value.replace(/^\s+|\s+$/g, ''), close);
       }
-      box.addEventListener('keydown', function (e) {
-        if (e.keyCode === 27) {
-          e.preventDefault();
-          close();
-          add.focus();
-        } else if (e.keyCode === 13) {
-          e.preventDefault();
-          if (!making) make(box.value.replace(/^\s+|\s+$/g, ''), close);
-        }
-      });
-      box.addEventListener('blur', function () { if (!making) close(); });
-      add.parentNode.appendChild(box);
-      add.style.visibility = 'hidden';
-      box.focus();
-      box.select();
     });
+    box.addEventListener('blur', function () { if (!making) close(); });
+    button.parentNode.appendChild(box);
+    button.style.visibility = 'hidden';
+    box.focus();
+    box.select();
   }
+  if (add) add.addEventListener('click', function () { nameBox(add, freeName(), make); });
+
+  /* ---- a new page (POST onepage) -------------------------------------- */
+  /* In the editing view of a section, the page column's "Page" is a button
+   * (id onepage): it opens the same box with the title of a new page in
+   * the page's language, Enter sends it (app.c, h_onenote_page, which adds
+   * the page at the end of the section through cobalt, as OneNote Online
+   * does). Added, the page is read again with the new page shown - the
+   * section's last; why not is said where a save's outcome is. */
+  var addPage = document.getElementById('onepage');
+  var PAGEWHY = {
+    name: 'js.one.pagename', denied: 'js.one.pagedenied', unsupported: 'js.one.pageunsupported',
+    conflict: 'js.one.pageconflict', failed: 'js.one.pagefailed'
+  };
+  /* a title as the server takes it (app.c, onepage_title_ok): at most 255
+   * UTF-16 code units - a JavaScript string's length counts them - and no
+   * control character */
+  function titleOk(t) {
+    return t.length <= 255 && !/[\u0000-\u001f\u007f]/.test(t);
+  }
+  function makePage(title, close) {
+    var x = new XMLHttpRequest();
+    if (!titleOk(title)) { say(T('js.one.pagename'), true); return; }
+    making = true;
+    say(T('js.one.pagecreating'), false);
+    x.open('POST', '/oo/s/' + SID + '/onepage', true);
+    x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+    x.onreadystatechange = function () {
+      var a = null, n;
+      if (x.readyState !== 4) return;
+      making = false;
+      try { a = JSON.parse(x.responseText); } catch (e) { a = null; }
+      close();
+      if (x.status === 200 && a && a.ok === true) {
+        say(T('js.one.pagecreated'), false);
+        /* the new page is the section's last, numbered after the pages the
+         * list has now (onehtml.c: "#s<section>-<n>", from 1); the server
+         * reads the section again, so the page is loaded anew with the
+         * address naming it */
+        n = document.querySelectorAll('.plist a').length + 1;
+        if (window.history && history.replaceState) history.replaceState(null, '', '#s' + SEC + '-' + n);
+        location.reload();
+      } else {
+        say(T(PAGEWHY[a && a.why] || PAGEWHY.failed), true);
+      }
+    };
+    x.send('s=' + SEC + '&name=' + encodeURIComponent(title));
+  }
+  if (addPage) addPage.addEventListener('click', function () { nameBox(addPage, T('js.one.newpage'), makePage); });
 
   /* leaving the page with a change not yet saved: the browser asks */
   window.addEventListener('beforeunload', function (e) {

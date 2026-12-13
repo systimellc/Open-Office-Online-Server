@@ -217,6 +217,14 @@ js.one.newexists = Nie utworzono: notes ma już sekcję o tej nazwie.
 js.one.newdenied = Nie utworzono: nie masz uprawnień do dodawania sekcji do tego notesu.
 js.one.newunsupported = Nie utworzono: ta biblioteka dokumentów nie może dodawać sekcji za pośrednictwem tego serwera.
 js.one.newfailed = Nie utworzono: serwer nie mógł utworzyć sekcji.
+js.one.newpage = Strona bez tytułu
+js.one.pagecreating = Dodawanie strony…
+js.one.pagecreated = Strona została dodana.
+js.one.pagename = Tytuł strony może mieć najwyżej 255 znaków i nie może zawierać podziałów wiersza.
+js.one.pagedenied = Nie dodano: nie możesz zmieniać tej sekcji.
+js.one.pageunsupported = Nie dodano: ta biblioteka dokumentów nie może dodawać stron za pośrednictwem tego serwera.
+js.one.pageconflict = Nie dodano: sekcja w międzyczasie ciągle się zmieniała. Spróbuj ponownie.
+js.one.pagefailed = Nie dodano: serwer nie mógł dodać strony.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Polecenia

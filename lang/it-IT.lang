@@ -217,6 +217,14 @@ js.one.newexists = Non creato: il blocco appunti ha già una sezione con questo 
 js.one.newdenied = Non creato: non è consentito aggiungere sezioni a questo blocco appunti.
 js.one.newunsupported = Non creato: questa raccolta documenti non può aggiungere sezioni tramite questo server.
 js.one.newfailed = Non creato: il server non è riuscito a creare la sezione.
+js.one.newpage = Pagina senza titolo
+js.one.pagecreating = Aggiunta della pagina…
+js.one.pagecreated = Pagina aggiunta.
+js.one.pagename = Il titolo di una pagina può contenere al massimo 255 caratteri e nessuna interruzione di riga.
+js.one.pagedenied = Non aggiunta: non è consentito modificare questa sezione.
+js.one.pageunsupported = Non aggiunta: questa raccolta documenti non può aggiungere pagine tramite questo server.
+js.one.pageconflict = Non aggiunta: la sezione ha continuato a cambiare nel frattempo. Riprovare.
+js.one.pagefailed = Non aggiunta: il server non è riuscito ad aggiungere la pagina.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Comandi

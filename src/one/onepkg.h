@@ -255,4 +255,30 @@ unsigned int one_pkg_new_section(unsigned int zone, one_rand_fn rnd, const struc
                                  uint64_t created, uint32_t colour, struct dsc64$descriptor *out,
                                  const struct dsc$descriptor **why);
 
+/* ---- a new page through cobalt ------------------------------------------------
+ *
+ * A section gets a page as OneNote Online's "+ Page" adds one: a Put Changes
+ * on the section's file, built on the section as the host's Query Changes
+ * answer gives it, with that answer's storage index as the expected one - a
+ * section changed meanwhile is refused (coherency failure) and read again,
+ * as a save is. It adds a page object space - page manifest, page
+ * metadata, page node, title node with its outline, paragraph, text and
+ * style - and, in a new revision of the section's root object space, a page
+ * series for it at the end of the section node's list, and the page's
+ * metadata as the section lists it (onepkg.c has the layout and the
+ * reasons). The answer is read by one_cobalt_put_result. */
+
+/* The request adding a page at the end of the section read from the cobalt
+ * answer file: its title is title (UTF-16LE, without a terminating null, at
+ * most 255 code units, may be empty), it was made at the FILETIME created,
+ * its GUIDs come from rnd; in out, allocated from zone (dsc64_free1(out,
+ * zone)). ONE_S_OK; ONE_E_BADARG (no answer, a title of an odd number of
+ * bytes or too long, no random bytes); ONE_E_CORRUPT (an answer that cannot
+ * be read as a section: no root object space, no section node);
+ * ONE_E_UNSUPPORTED (a section node whose property set this writer cannot
+ * extend); ONE_E_NOMEM. */
+unsigned int one_pkg_new_page(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                              const struct dsc64$descriptor *title, uint64_t created,
+                              struct dsc64$descriptor *out, const struct dsc$descriptor **why);
+
 #endif /* WOPI_ONEPKG_H */

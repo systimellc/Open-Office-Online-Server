@@ -217,6 +217,14 @@ js.one.newexists = Nincs létrehozva: a jegyzetfüzetben már van ilyen nevű sz
 js.one.newdenied = Nincs létrehozva: nem adhat szakaszokat ehhez a jegyzetfüzethez.
 js.one.newunsupported = Nincs létrehozva: ez a dokumentumtár nem tud szakaszokat hozzáadni ezen a kiszolgálón keresztül.
 js.one.newfailed = Nincs létrehozva: a kiszolgáló nem tudta létrehozni a szakaszt.
+js.one.newpage = Névtelen oldal
+js.one.pagecreating = Az oldal hozzáadása…
+js.one.pagecreated = Az oldal hozzáadva.
+js.one.pagename = Egy oldal címe legfeljebb 255 karakter lehet, és nem tartalmazhat sortörést.
+js.one.pagedenied = Nincs hozzáadva: ezt a szakaszt nem módosíthatja.
+js.one.pageunsupported = Nincs hozzáadva: ez a dokumentumtár nem tud oldalakat hozzáadni ezen a kiszolgálón keresztül.
+js.one.pageconflict = Nincs hozzáadva: a szakasz közben folyamatosan változott. Próbálja újra.
+js.one.pagefailed = Nincs hozzáadva: a kiszolgáló nem tudta hozzáadni az oldalt.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Parancsok

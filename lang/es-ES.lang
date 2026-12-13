@@ -217,6 +217,14 @@ js.one.newexists = No creado: el bloc de notas ya tiene una sección con ese nom
 js.one.newdenied = No creado: no tiene permiso para agregar secciones a este bloc de notas.
 js.one.newunsupported = No creado: esta biblioteca de documentos no puede agregar secciones a través de este servidor.
 js.one.newfailed = No creado: el servidor no pudo crear la sección.
+js.one.newpage = Página sin título
+js.one.pagecreating = Añadiendo la página…
+js.one.pagecreated = Página añadida.
+js.one.pagename = El título de una página puede tener como máximo 255 caracteres y ningún salto de línea.
+js.one.pagedenied = No añadida: no tiene permiso para cambiar esta sección.
+js.one.pageunsupported = No añadida: esta biblioteca de documentos no puede añadir páginas a través de este servidor.
+js.one.pageconflict = No añadida: la sección siguió cambiando mientras tanto. Vuelva a intentarlo.
+js.one.pagefailed = No añadida: el servidor no pudo añadir la página.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Comandos

@@ -217,6 +217,14 @@ js.one.newexists = Ikke opprettet: notatblokken har allerede en inndeling med de
 js.one.newdenied = Ikke opprettet: du har ikke lov til å legge til inndelinger i denne notatblokken.
 js.one.newunsupported = Ikke opprettet: dette dokumentbiblioteket kan ikke legge til inndelinger via denne serveren.
 js.one.newfailed = Ikke opprettet: serveren kunne ikke opprette inndelingen.
+js.one.newpage = Side uten tittel
+js.one.pagecreating = Legger til siden…
+js.one.pagecreated = Siden er lagt til.
+js.one.pagename = En sides tittel kan ha høyst 255 tegn og ingen linjeskift.
+js.one.pagedenied = Ikke lagt til: du har ikke lov til å endre denne inndelingen.
+js.one.pageunsupported = Ikke lagt til: dette dokumentbiblioteket kan ikke legge til sider via denne serveren.
+js.one.pageconflict = Ikke lagt til: inndelingen fortsatte å endre seg i mellomtiden. Prøv på nytt.
+js.one.pagefailed = Ikke lagt til: serveren kunne ikke legge til siden.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Kommandoer

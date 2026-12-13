@@ -217,6 +217,14 @@ js.one.newexists = Nevytvorené: poznámkový blok už má sekciu s týmto názv
 js.one.newdenied = Nevytvorené: do tohto poznámkového bloku nesmiete pridávať sekcie.
 js.one.newunsupported = Nevytvorené: táto knižnica dokumentov nemôže pridávať sekcie cez tento server.
 js.one.newfailed = Nevytvorené: server nemohol vytvoriť sekciu.
+js.one.newpage = Stránka bez názvu
+js.one.pagecreating = Pridáva sa stránka…
+js.one.pagecreated = Stránka bola pridaná.
+js.one.pagename = Názov stránky môže mať najviac 255 znakov a žiadne zalomenie riadka.
+js.one.pagedenied = Nepridané: túto sekciu nesmiete meniť.
+js.one.pageunsupported = Nepridané: táto knižnica dokumentov nemôže cez tento server pridávať stránky.
+js.one.pageconflict = Nepridané: sekcia sa medzitým stále menila. Skúste to znova.
+js.one.pagefailed = Nepridané: server nemohol pridať stránku.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Príkazy

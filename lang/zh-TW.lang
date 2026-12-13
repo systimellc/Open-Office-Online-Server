@@ -217,6 +217,14 @@ js.one.newexists = 未建立：筆記本中已有同名的節。
 js.one.newdenied = 未建立：您無權將節新增到此筆記本。
 js.one.newunsupported = 未建立：此文件庫無法透過此伺服器新增節。
 js.one.newfailed = 未建立：伺服器無法建立節。
+js.one.newpage = 未命名頁面
+js.one.pagecreating = 正在新增頁面…
+js.one.pagecreated = 已新增頁面。
+js.one.pagename = 頁面標題最多可包含 255 個字元，且不能包含換行。
+js.one.pagedenied = 未新增：您無權變更此節。
+js.one.pageunsupported = 未新增：此文件庫無法透過此伺服器新增頁面。
+js.one.pageconflict = 未新增：節在此期間不斷變更。請再試一次。
+js.one.pagefailed = 未新增：伺服器無法新增頁面。
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = 命令

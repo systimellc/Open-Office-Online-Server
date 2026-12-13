@@ -86,6 +86,37 @@ int param_get(const struct dsc$descriptor *qs, const struct dsc$descriptor *name
 #define LOG_LINE_MAX 8192u
 unsigned int log_clean(struct dsc$descriptor *out, const struct dsc$descriptor *in, size_t max);
 
+/* A calendar date and a clock time as a platform's clock gives them (on
+ * Windows the fields of a SYSTEMTIME), for the stamp at the beginning of a
+ * log line. Numbers only: no descriptor, so not a control block. */
+typedef struct log_time {
+    unsigned year, month, day, hour, minute, second;
+} log_time;
+
+/* The widest offset of a local time from UTC there is: UTC+14:00 (the Line
+ * Islands); the most westerly zone is UTC-12:00. A wider one is not a time
+ * zone but a wrong answer. In minutes. */
+#define LOG_OFFSET_MAX (14 * 60)
+/* "YYYY-MM-DDTHH:MM:SS+hh:mm" (ISO 8601), the longest stamp */
+#define LOG_STAMP_MAX 25u
+
+/* 1 if local is the local time of the instant utc: both valid times, the
+ * same second, and an offset of whole minutes no wider than LOG_OFFSET_MAX,
+ * which goes to *minutes (east of Greenwich positive); else 0 and *minutes
+ * 0. local may be NULL (no local time): 0. The operating system's answers
+ * are checked here, not trusted: a local time that is not sane is not
+ * written as one. */
+int log_offset(const log_time *local, const log_time *utc, int *minutes);
+
+/* The stamp of a log line into out (class D): the local time with its
+ * offset, "2026-12-13T02:17:05+01:00", when log_offset takes local as the
+ * local time of utc; else UTC, "2026-12-13T01:17:05Z", when utc is valid;
+ * else "0000-00-00T00:00:00Z", a day that does not exist - a clock that
+ * gives no valid time is not written as if it had. The offset makes every
+ * stamp one instant, also in the hour that comes twice when summer time
+ * ends. STR$ status. */
+unsigned int log_stamp(struct dsc$descriptor *out, const log_time *local, const log_time *utc);
+
 /* Text from outside as the inside of a JSON string, appended to out
  * (class D): first made what a log line is (log_clean: well-formed UTF-8,
  * no control character, cut at max bytes), then with quotation mark and

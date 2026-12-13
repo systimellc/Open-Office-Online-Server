@@ -217,6 +217,14 @@ js.one.newexists = Nicht erstellt: Das Notizbuch hat bereits einen Abschnitt mit
 js.one.newdenied = Nicht erstellt: Sie dürfen diesem Notizbuch keine Abschnitte hinzufügen.
 js.one.newunsupported = Nicht erstellt: Diese Dokumentbibliothek kann über diesen Server keine Abschnitte hinzufügen.
 js.one.newfailed = Nicht erstellt: Der Server konnte den Abschnitt nicht erstellen.
+js.one.newpage = Unbenannte Seite
+js.one.pagecreating = Die Seite wird hinzugefügt…
+js.one.pagecreated = Seite hinzugefügt.
+js.one.pagename = Der Titel einer Seite darf höchstens 255 Zeichen und keinen Zeilenumbruch enthalten.
+js.one.pagedenied = Nicht hinzugefügt: Sie dürfen diesen Abschnitt nicht ändern.
+js.one.pageunsupported = Nicht hinzugefügt: Diese Dokumentbibliothek kann über diesen Server keine Seiten hinzufügen.
+js.one.pageconflict = Nicht hinzugefügt: Der Abschnitt hat sich währenddessen ständig geändert. Versuchen Sie es erneut.
+js.one.pagefailed = Nicht hinzugefügt: Der Server konnte die Seite nicht hinzufügen.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Befehle

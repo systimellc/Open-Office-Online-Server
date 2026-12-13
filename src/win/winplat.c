@@ -1042,6 +1042,40 @@ void plat_log(int level, const struct dsc$descriptor *raw)
 }
 
 /*
+* Function: log_time_of
+*
+* Description: The fields of the SYSTEMTIME s as a log_time (text.h) into t:
+*              the stamp is checked and written in src/common/text.c, which
+*              knows no Windows type. The day of the week and the milliseconds
+*              are not part of a stamp.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       t          log_time *    -               OUT
+*       s          SYSTEMTIME *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (log stamps in local time)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void log_time_of(log_time *t, const SYSTEMTIME *s)
+{
+    t->year = s->wYear;
+    t->month = s->wMonth;
+    t->day = s->wDay;
+    t->hour = s->wHour;
+    t->minute = s->wMinute;
+    t->second = s->wSecond;
+}
+
+/*
 * Function: log_put
 *
 * Description: plat_log, and the fault report: event says whether a warning or
@@ -1066,6 +1100,7 @@ void plat_log(int level, const struct dsc$descriptor *raw)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-13  Bruli       Claude       Stamp in local time with its offset, from one clock reading; rotated on its day
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1084,9 +1119,10 @@ static void log_put(int level, const struct dsc$descriptor *raw, int event, int 
      * from 4, TRACE from 5 - so raising LoggingLevel only ever adds lines */
     static const int need[] = { 3, 2, 1, 4, 5 };
     static const $DESCRIPTOR(m_lost, "(a log message was lost: out of memory)");
-    SYSTEMTIME t;
-    char ts[20];
-    struct dsc$descriptor stamp;
+    SYSTEMTIME st, sl;
+    log_time ut, lt;
+    int local_ok, minutes;
+    $DESCRIPTOR_D(stamp);
     $DESCRIPTOR_D(line);
     $DESCRIPTOR_D(clean);
     const struct dsc$descriptor *msg = &clean;
@@ -1095,45 +1131,45 @@ static void log_put(int level, const struct dsc$descriptor *raw, int event, int 
     /* never the text as it came: if it cannot be cleaned, a constant says
      * that something is missing */
     if (!$VMS_STATUS_SUCCESS(log_clean(&clean, raw, LOG_LINE_MAX))) msg = &m_lost;
-    GetSystemTime(&t);
-    /* "YYYY-MM-DDTHH:MM:SSZ", digit by digit (no formatting library) */
-    ts[0] = (char) ('0' + t.wYear / 1000 % 10);
-    ts[1] = (char) ('0' + t.wYear / 100 % 10);
-    ts[2] = (char) ('0' + t.wYear / 10 % 10);
-    ts[3] = (char) ('0' + t.wYear % 10);
-    ts[4] = '-';
-    ts[5] = (char) ('0' + t.wMonth / 10);
-    ts[6] = (char) ('0' + t.wMonth % 10);
-    ts[7] = '-';
-    ts[8] = (char) ('0' + t.wDay / 10);
-    ts[9] = (char) ('0' + t.wDay % 10);
-    ts[10] = 'T';
-    ts[11] = (char) ('0' + t.wHour / 10);
-    ts[12] = (char) ('0' + t.wHour % 10);
-    ts[13] = ':';
-    ts[14] = (char) ('0' + t.wMinute / 10);
-    ts[15] = (char) ('0' + t.wMinute % 10);
-    ts[16] = ':';
-    ts[17] = (char) ('0' + t.wSecond / 10);
-    ts[18] = (char) ('0' + t.wSecond % 10);
-    ts[19] = 'Z';
-    dsc_view(&stamp, ts, sizeof ts);
-    /* a log line: status not checked (see dsc.h) */
+    /* The stamp is the local time, with its offset from UTC. Both come from
+     * one reading of the clock: the UTC time, and the local time of that
+     * same instant by the time zone's rules for it (summer time included).
+     * Two readings - GetLocalTime besides - could fall on either side of the
+     * change to or from summer time, and the line would carry an hour that
+     * does not go with its offset. sl is cleared first: when the conversion
+     * fails it says nothing about sl, and nothing unset is read. What the
+     * system answers is checked (log_offset, log_stamp in text.c), not
+     * trusted: a local time that is not sane is not written, the UTC time
+     * with its 'Z' is, and the log is not rotated on that line. */
+    mem_fill(&sl, 0, sizeof sl);
+    GetSystemTime(&st);
+    local_ok = SystemTimeToTzSpecificLocalTime(NULL, &st, &sl) != 0;
+    log_time_of(&ut, &st);
+    log_time_of(&lt, &sl);
+    local_ok = log_offset(local_ok ? &lt : (const log_time *) 0, &ut, &minutes);
+    /* a log line: the statuses of the stamp and the line not checked (see dsc.h) */
+    log_stamp(&stamp, local_ok ? &lt : (const log_time *) 0, &ut);
     str$concat(&line, &stamp, lv[level], msg, &k_crlf, DSC_END);
     if (try_lock ? TryAcquireSRWLockExclusive(&g_logmtx) : (AcquireSRWLockExclusive(&g_logmtx), TRUE)) {
         if (g_logfile != INVALID_HANDLE_VALUE) {
-            /* rotate on a day change so each day lands in its own dated file. The
-             * local day is read per line (GetLocalTime is cheap, like the stamp's
-             * GetSystemTime); g_logdate==0 means the log is not open yet. Not
-             * while a fault is reported: the rotation is work that may fail. */
-            int today = local_yyyymmdd();
-            if (!try_lock && g_logdate && today != g_logdate) rotate_daily_locked(today);
+            /* rotate on a day change so each day lands in its own dated file.
+             * The day is the local date of the line's own stamp, so a line
+             * stamped after midnight is the first line of the new file;
+             * g_logdate==0 means the log is not open yet. Not while a fault
+             * is reported: the rotation is work that may fail. Not on a line
+             * without a sane local time either: its day is not known, and
+             * the next line that has one rotates. */
+            if (!try_lock && g_logdate && local_ok) {
+                int today = (int) (lt.year * 10000u + lt.month * 100u + lt.day);
+                if (today != g_logdate) rotate_daily_locked(today);
+            }
             if (g_logfile != INVALID_HANDLE_VALUE)
                 WriteFile(g_logfile, line.dsc$a_pointer, (DWORD) line.dsc$w_length, &w, NULL);
         }
         ReleaseSRWLockExclusive(&g_logmtx);
     }
     str$free1_dx(&line);
+    str$free1_dx(&stamp);
     /* only real problems reach the Event Log; INFO would flood it and
      * DEBUG/TRACE are file-only developer levels */
     if (event && (level == LOG_WARN || level == LOG_ERROR)) win_event(level, msg);

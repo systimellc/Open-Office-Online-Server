@@ -217,6 +217,14 @@ js.one.newexists = Inte skapat: anteckningsboken har redan ett avsnitt med det n
 js.one.newdenied = Inte skapat: du får inte lägga till avsnitt i den här anteckningsboken.
 js.one.newunsupported = Inte skapat: det här dokumentbiblioteket kan inte lägga till avsnitt via den här servern.
 js.one.newfailed = Inte skapat: servern kunde inte skapa avsnittet.
+js.one.newpage = Namnlös sida
+js.one.pagecreating = Lägger till sidan…
+js.one.pagecreated = Sidan har lagts till.
+js.one.pagename = En sidas rubrik kan ha högst 255 tecken och inga radbrytningar.
+js.one.pagedenied = Inte tillagd: du får inte ändra det här avsnittet.
+js.one.pageunsupported = Inte tillagd: det här dokumentbiblioteket kan inte lägga till sidor via den här servern.
+js.one.pageconflict = Inte tillagd: avsnittet fortsatte att ändras under tiden. Försök igen.
+js.one.pagefailed = Inte tillagd: servern kunde inte lägga till sidan.
 
 # ---- the editor and the reading views (web/*.html: {{key}}) ----------------
 ed.commands = Kommandon

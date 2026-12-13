@@ -5,8 +5,8 @@
  * fsshttp.c - the XML of MS-FSSHTTP around a cobalt answer. fsshttp.h says
  * what it is and why it is read here; this file is how.
  *
- * The three forms of an answer, as Microsoft's inspector of WOPI traffic
- * reads them and as [MS-FSSHTTP] 4 shows them:
+ * The forms of an answer - three as Microsoft's inspector of WOPI traffic
+ * reads them and as [MS-FSSHTTP] 4 shows them, and the one SharePoint sends:
  *
  *   the Body's content   <ResponseVersion .../><ResponseCollection ...>
  *                        <Response ...><SubResponse ... ErrorCode="Success">
@@ -18,6 +18,13 @@
  *                        which SubResponseData holds an <xop:Include
  *                        href="cid:..."/>; the part whose Content-ID that
  *                        names holds the binary as it is
+ *   a MIME message       the same multipart body after the message's own
+ *                        headers - a Content-Type of multipart/related that
+ *                        names the boundary, perhaps a MIME-Version - and
+ *                        the empty line that ends them. SharePoint Server
+ *                        2019 answers so (its HTTP answer's Content-Type
+ *                        says text/html): the MTOM message as .NET writes it
+ *                        when told to write the message's headers too.
  *
  * How it is read. A strict, small scanner goes through the XML once - start
  * tags, end tags, empty tags, text - and looks only at the elements the
@@ -44,6 +51,9 @@
 #define BOUNDARY_MAX   200u   /* a MIME boundary line, at most (RFC 2046: 70
                                * characters, a prefix and a suffix)          */
 #define CODE_MAX        64u   /* an error code's text kept for the log      */
+#define MIME_HEAD_MAX 8192u   /* a MIME message's own headers, at most: an
+                               * MTOM answer's are a Content-Type and perhaps
+                               * a MIME-Version, a few hundred bytes          */
 
 /* a MIME part of a multipart answer: its headers and its content, as places
  * in the body */
@@ -683,23 +693,352 @@ static unsigned int xml_walk(const struct dsc64$descriptor *x, size_t at, size_t
 }
 
 /*
-* Function: xop_parts
+* Function: is_lws
 *
-* Description: The parts of a MIME multipart body (RFC 2046): its first line,
-*              at start, is the boundary ("--" and a token); every later
-*              boundary stands after a CR LF, and the last one is followed by
-*              "--". A part is headers, an empty line, content. At most
-*              XOP_PARTS_MAX parts are recorded; a body with more, or a part
-*              without the empty line, is refused. Returns 1 with the parts in
-*              p and their number in *np, or 0 with the reason in *why.
+* Description: 1 for a blank or a horizontal tab: the white space inside a line
+*              of a MIME header (RFC 5322 WSP) and of a boundary's transport
+*              padding (RFC 2046).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          uint8_t   -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a MIME message's own headers)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int is_lws(uint8_t c)
+{
+    return c == ' ' || c == '\t';
+}
+
+/*
+* Function: ci_at
+*
+* Description: 1 if the bytes of b from i on, before end, begin with lit,
+*              letters compared without regard to case (lit is written in lower
+*              case): the names of MIME headers and parameters, which are not
+*              case sensitive (RFC 2045).
 *
 * Parameters:
 *
 *       Parameter  Datatype            const/volatile  Input/Output/Both
 *       b          dsc64$descriptor *  const           IN
-*       start      size_t              -               IN
-*       p          xpart *             -               OUT
-*       np         size_t *            -               OUT
+*       i          size_t              -               IN
+*       end        size_t              -               IN
+*       lit        dsc$descriptor *    const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if b or lit are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a MIME message's own headers)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int ci_at(const struct dsc64$descriptor *b, size_t i, size_t end, const struct dsc$descriptor *lit)
+{
+    DSC64_IN_OPT(b);
+    DSC_IN(lit);
+    size_t k, n = lit->dsc$w_length;
+    int ok = end >= i && n <= end - i;
+    for (k = 0; ok && k < n; k++) ok = lower(byte_at(b, i + k)) == (uint8_t) lit->dsc$a_pointer[k];
+    return ok;
+}
+
+/*
+* Function: mime_starts
+*
+* Description: 1 if a MIME message's own headers begin at at: a Content-Type or
+*              MIME-Version header field (RFC 2045), the fields a message
+*              begins with. SharePoint Server 2019 answers a cobalt request so:
+*              the whole MIME message of an MTOM answer, its headers first (as
+*              .NET's MTOM writer writes it when told to write the message
+*              headers), though the HTTP answer's own Content-Type says
+*              text/html.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       b          dsc64$descriptor *  const           IN
+*       at         size_t              -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if b is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (SharePoint's answer, a MIME message with its headers)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int mime_starts(const struct dsc64$descriptor *b, size_t at)
+{
+    DSC64_IN_OPT(b);
+    static const $DESCRIPTOR(k_type, "content-type:");
+    static const $DESCRIPTOR(k_version, "mime-version:");
+    size_t n = (size_t) b->dsc64$q_length;
+    return ci_at(b, at, n, &k_type) || ci_at(b, at, n, &k_version);
+}
+
+/*
+* Function: is_tchar
+*
+* Description: 1 for a character of a MIME token (RFC 2045 5.1): printable
+*              ASCII but the blank and the tspecials ()<>@,;:\"/[]?=.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          uint8_t   -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a MIME message's own headers)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int is_tchar(uint8_t c)
+{
+    static const $DESCRIPTOR(k_special, "()<>@,;:\\\"/[]?=");
+    size_t k;
+    int ok = c > 0x20u && c < 0x7Fu;
+    for (k = 0; ok && k < k_special.dsc$w_length; k++) ok = c != (uint8_t) k_special.dsc$a_pointer[k];
+    return ok;
+}
+
+/*
+* Function: is_bchar
+*
+* Description: 1 for a character a MIME boundary may have (RFC 2046 5.1.1,
+*              bcharsnospace and the blank): letters, digits and '()+_,-./:=?.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       c          uint8_t   -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a MIME message's own headers)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int is_bchar(uint8_t c)
+{
+    static const $DESCRIPTOR(k_more, "'()+_,-./:=? ");
+    size_t k;
+    int ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+    for (k = 0; !ok && k < k_more.dsc$w_length; k++) ok = c == (uint8_t) k_more.dsc$a_pointer[k];
+    return ok;
+}
+
+/*
+* Function: skip_fws
+*
+* Description: The first place at or after i, before end, that is not white
+*              space of a header field's value - blanks, tabs, and the CR LF of
+*              a folded line (inside one field, a CR LF is always one: the
+*              field ends at the first that is not followed by white space,
+*              field_end).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       b          dsc64$descriptor *  const           IN
+*       i          size_t              -               IN
+*       end        size_t              -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if b is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a MIME message's own headers)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t skip_fws(const struct dsc64$descriptor *b, size_t i, size_t end)
+{
+    DSC64_IN_OPT(b);
+    while (i < end && is_space(byte_at(b, i))) i++;
+    return i;
+}
+
+/*
+* Function: field_end
+*
+* Description: Where the header field that begins at i ends, before end: at the
+*              first CR LF that is not followed by a blank or a tab (a CR LF
+*              followed by one folds the field onto the next line, RFC 5322
+*              2.2.3); end if there is none.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       b          dsc64$descriptor *  const           IN
+*       i          size_t              -               IN
+*       end        size_t              -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if b is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a MIME message's own headers)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t field_end(const struct dsc64$descriptor *b, size_t i, size_t end)
+{
+    DSC64_IN_OPT(b);
+    static const $DESCRIPTOR(k_crlf, "\r\n");
+    size_t at = find(b, i, end, &k_crlf);
+    while (at < end && end - at > 2u && is_lws(byte_at(b, at + 2u))) at = find(b, at + 2u, end, &k_crlf);
+    return at;
+}
+
+/*
+* Function: mime_boundary
+*
+* Description: The boundary of a Content-Type field's value, [i, end): the
+*              media type must be multipart/related - the type of an MTOM
+*              message ([MS-FSSHTTP] 2.1; XOP) - and its parameters (RFC 2045
+*              5.1: ";" name "=" token or quoted string, names without case)
+*              must name the boundary once. A quoted string's backslash takes
+*              the next character as it is. The boundary is checked as RFC 2046
+*              (5.1.1) has it: 1 to 70 characters of its set, not ending in a
+*              blank. Other parameters (type, start, start-info) are passed
+*              over: the parts are read in their order, the first being the
+*              XML, as fsshttp_unwrap takes them. Returns 1 with the boundary
+*              in bnd (BOUNDARY_MAX bytes) and its length in *nb, or 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       b          dsc64$descriptor *  const           IN
+*       i          size_t              -               IN
+*       end        size_t              -               IN
+*       bnd        char *              -               IN/OUT
+*       nb         size_t *            -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if b is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (SharePoint's answer, a MIME message with its headers)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int mime_boundary(const struct dsc64$descriptor *b, size_t i, size_t end, char *bnd, size_t *nb)
+{
+    DSC64_IN_OPT(b);
+    static const $DESCRIPTOR(k_type, "multipart/related");
+    static const $DESCRIPTOR(k_name, "boundary");
+    size_t n0, n1, v0, k;
+    uint8_t c;
+    int ok, named, found = 0;
+
+    *nb = 0;
+    i = skip_fws(b, i, end);
+    ok = ci_at(b, i, end, &k_type);
+    i += k_type.dsc$w_length;
+    /* the media type ends there: not "multipart/related-something" */
+    ok = ok && (i == end || byte_at(b, i) == ';' || is_space(byte_at(b, i)));
+    i = skip_fws(b, i, end);
+    while (ok && i < end) {
+        /* ";" name "=" value */
+        ok = byte_at(b, i) == ';';
+        i = skip_fws(b, i + 1u, end);
+        n0 = i;
+        while (i < end && is_tchar(byte_at(b, i))) i++;
+        n1 = i;
+        i = skip_fws(b, i, end);
+        ok = ok && n1 > n0 && i < end && byte_at(b, i) == '=';
+        i = skip_fws(b, i + 1u, end);
+        named = ok && n1 - n0 == k_name.dsc$w_length && ci_at(b, n0, n1, &k_name);
+        /* the boundary named twice is not one boundary */
+        ok = ok && !(named && found);
+        k = 0;
+        if (ok && i < end && byte_at(b, i) == '"') {
+            i++;
+            while (ok && i < end && byte_at(b, i) != '"') {
+                if (byte_at(b, i) == '\\' && end - i > 1u) i++;
+                c = byte_at(b, i);
+                ok = !named || k < BOUNDARY_MAX;
+                if (ok && named) bnd[k++] = (char) c;
+                i++;
+            }
+            /* the closing quote */
+            ok = ok && i < end;
+            i++;
+        } else if (ok) {
+            v0 = i;
+            while (ok && i < end && is_tchar(byte_at(b, i))) {
+                ok = !named || k < BOUNDARY_MAX;
+                if (ok && named) bnd[k++] = (char) byte_at(b, i);
+                i++;
+            }
+            ok = ok && i > v0;
+        }
+        if (ok && named) {
+            found = 1;
+            *nb = k;
+        }
+        i = skip_fws(b, i, end);
+    }
+    ok = ok && found && *nb >= 1u && *nb <= 70u && bnd[*nb - 1u] != ' ';
+    for (k = 0; ok && k < *nb; k++) ok = is_bchar((uint8_t) bnd[k]);
+    return ok;
+}
+
+/*
+* Function: mime_head
+*
+* Description: A MIME message's own headers, from at (mime_starts): its header
+*              fields up to the empty line - at most MIME_HEAD_MAX bytes - of
+*              which the Content-Type, read by mime_boundary, gives the
+*              boundary; then the first delimiter line, at the start of the
+*              body or after a preamble (RFC 2046: text before the first
+*              delimiter, which is not read). Returns 1 with the boundary in
+*              bnd (BOUNDARY_MAX bytes), its length in *nb and the first
+*              delimiter line's place in *first, or 0 with the reason in *why.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       b          dsc64$descriptor *  const           IN
+*       at         size_t              -               IN
+*       bnd        char *              -               IN/OUT
+*       nb         size_t *            -               OUT
+*       first      size_t *            -               OUT
 *       why        dsc$descriptor **   const           OUT
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if b is not a
@@ -708,34 +1047,143 @@ static unsigned int xml_walk(const struct dsc64$descriptor *x, size_t at, size_t
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
-*   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
+*   2026-12-13  Bruli       Claude       New (SharePoint's answer, a MIME message with its headers)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int xop_parts(const struct dsc64$descriptor *b, size_t start, xpart *p, size_t *np,
+static int mime_head(const struct dsc64$descriptor *b, size_t at, char *bnd, size_t *nb, size_t *first,
                      const struct dsc$descriptor **why)
 {
     DSC64_IN_OPT(b);
+    static const $DESCRIPTOR(k_blank, "\r\n\r\n");
+    static const $DESCRIPTOR(k_type, "content-type:");
+    char delim[BOUNDARY_MAX + 4u];
+    struct dsc$descriptor d, line;
+    size_t n = (size_t) b->dsc64$q_length, lim, end, i, fe;
+    int types = 0, ok = 0;
+
+    *nb = 0;
+    *first = n;
+    lim = n - at > MIME_HEAD_MAX ? at + MIME_HEAD_MAX : n;
+    end = find(b, at, lim, &k_blank);
+    if (end == lim) {
+        ONE_WHY(why, "cobalt: the headers of the answer's MIME message do not end");
+        return 0;
+    }
+    /* the fields, each up to its CR LF that folds no further; the last ends
+     * at the empty line */
+    end += 2u;
+    i = at;
+    while (i < end) {
+        fe = field_end(b, i, end);
+        if (ci_at(b, i, fe, &k_type)) {
+            types++;
+            ok = mime_boundary(b, i + k_type.dsc$w_length, fe, bnd, nb);
+        }
+        i = fe + 2u;
+    }
+    if (types != 1 || !ok) {
+        ONE_WHY(why, "cobalt: the answer's MIME message names no multipart/related boundary, or more than one");
+        return 0;
+    }
+    /* the first delimiter: at the body's start, or after a CR LF that ends
+     * the preamble */
+    delim[0] = '\r';
+    delim[1] = '\n';
+    delim[2] = '-';
+    delim[3] = '-';
+    mem_move(delim + 4, bnd, *nb);
+    dsc_view(&d, delim, (unsigned short) (*nb + 4u));
+    dsc_view(&line, delim + 2, (unsigned short) (*nb + 2u));
+    if (bytes_at(b, end + 2u, &line)) *first = end + 2u;
+    else if ((i = find(b, end + 2u, n, &d)) < n) *first = i + 2u;
+    if (*first == n) {
+        ONE_WHY(why, "cobalt: the answer's MIME message has no part");
+        return 0;
+    }
+    return 1;
+}
+
+/*
+* Function: xop_parts
+*
+* Description: The parts of a MIME multipart body (RFC 2046) whose first
+*              delimiter line is at start: "--", the boundary, transport
+*              padding (blanks and tabs) at most. The boundary is bnd - the one
+*              the message's Content-Type names (mime_head) - or, without bnd,
+*              the rest of that first line. Every later delimiter stands after
+*              a CR LF and is followed by padding and a CR LF, or by "--" after
+*              the last part. A part is headers, an empty line, content. At
+*              most XOP_PARTS_MAX parts are recorded; a body with more, or a
+*              part without the empty line, is refused. Returns 1 with the
+*              parts in p and their number in *np, or 0 with the reason in
+*              *why.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       b          dsc64$descriptor *  const           IN
+*       start      size_t              -               IN
+*       bnd        dsc$descriptor *    const           IN
+*       p          xpart *             -               OUT
+*       np         size_t *            -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if b or bnd are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
+*   2026-12-13  Bruli       Claude       The boundary a message's headers name; transport padding
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int xop_parts(const struct dsc64$descriptor *b, size_t start, const struct dsc$descriptor *bnd, xpart *p,
+                     size_t *np, const struct dsc$descriptor **why)
+{
+    DSC64_IN_OPT(b);
+    DSC_IN_OPT(bnd);
     static const $DESCRIPTOR(k_crlf, "\r\n");
     static const $DESCRIPTOR(k_blank, "\r\n\r\n");
     static const $DESCRIPTOR(k_dash, "--");
-    char delim[BOUNDARY_MAX + 2];
+    char delim[BOUNDARY_MAX + 4u];
     struct dsc$descriptor d;
-    size_t n = (size_t) b->dsc64$q_length, eol, pos, next;
-    int more = 1;
+    size_t n = (size_t) b->dsc64$q_length, eol, pos, next, blen = 0, i;
+    int more = 1, ok;
 
     *np = 0;
     eol = find(b, start, n, &k_crlf);
-    if (eol == n || !bytes_at(b, start, &k_dash) || eol - start < 3u || eol - start > BOUNDARY_MAX) {
+    ok = eol < n && bytes_at(b, start, &k_dash);
+    if (ok && bnd) {
+        /* the line must be that boundary, and nothing after it but padding;
+         * compared byte by byte, each byte of the body through byte_at */
+        blen = bnd->dsc$w_length;
+        ok = blen > 0 && blen <= BOUNDARY_MAX;
+        for (i = 0; ok && i < blen; i++) ok = byte_at(b, start + 2u + i) == (uint8_t) bnd->dsc$a_pointer[i];
+        i = start + 2u + blen;
+        while (ok && i < eol && is_lws(byte_at(b, i))) i++;
+        ok = ok && i == eol;
+    } else if (ok) {
+        /* the boundary is the line's rest, without its padding */
+        i = eol;
+        while (i > start + 2u && is_lws(byte_at(b, i - 1u))) i--;
+        blen = i - (start + 2u);
+        ok = blen > 0 && blen <= BOUNDARY_MAX;
+    }
+    if (!ok) {
         ONE_WHY(why, "cobalt: the answer's MIME boundary is missing or too long");
         return 0;
     }
-    /* the delimiter of every later part: CR LF and the boundary line */
+    /* the delimiter of every later part: CR LF, "--" and the boundary, taken
+     * from the line just checked (byte_at: within the body or a zero) */
     delim[0] = '\r';
     delim[1] = '\n';
-    mem_move(delim + 2, (const uint8_t *) b->dsc64$pq_pointer + start, eol - start);
-    dsc_view(&d, delim, (unsigned short) (eol - start + 2u));
+    for (i = 0; i < blen + 2u; i++) delim[2u + i] = (char) byte_at(b, start + i);
+    dsc_view(&d, delim, (unsigned short) (blen + 4u));
     pos = eol + 2u;
     while (more) {
         next = find(b, pos, n, &d);
@@ -753,11 +1201,15 @@ static int xop_parts(const struct dsc64$descriptor *b, size_t start, xpart *p, s
         p[*np].end = next;
         (*np)++;
         pos = next + d.dsc$w_length;
-        if (bytes_at(b, pos, &k_dash)) more = 0;
-        else if (bytes_at(b, pos, &k_crlf)) pos += 2u;
-        else {
-            ONE_WHY(why, "cobalt: an answer's MIME boundary is followed by something else");
-            return 0;
+        if (bytes_at(b, pos, &k_dash)) {
+            more = 0;
+        } else {
+            while (pos < n && is_lws(byte_at(b, pos))) pos++;
+            if (!bytes_at(b, pos, &k_crlf)) {
+                ONE_WHY(why, "cobalt: an answer's MIME boundary is followed by something else");
+                return 0;
+            }
+            pos += 2u;
         }
     }
     return 1;
@@ -988,7 +1440,8 @@ static unsigned int b64_decode(unsigned int zone, const struct dsc64$descriptor 
 *
 * Description: 1 if body begins as a cobalt answer through WOPI can
 *              (fsshttp.h): after an optional UTF-8 byte order mark and white
-*              space, a '<' (XML) or "--" (a MIME multipart).
+*              space, a '<' (XML), "--" (a MIME multipart) or a MIME message's
+*              own header (mime_starts).
 *
 * Parameters:
 *
@@ -1002,6 +1455,7 @@ static unsigned int b64_decode(unsigned int zone, const struct dsc64$descriptor 
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
+*   2026-12-13  Bruli       Claude       A MIME message with its own headers (SharePoint Server 2019)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1016,7 +1470,7 @@ int fsshttp_is_answer(const struct dsc64$descriptor *body)
     n = (size_t) body->dsc64$q_length;
     if (bytes_at(body, 0, &k_bom)) i = k_bom.dsc$w_length;
     while (i < n && i < 64u && is_space(byte_at(body, i))) i++;
-    return (i < n && byte_at(body, i) == '<') || bytes_at(body, i, &k_dash);
+    return (i < n && byte_at(body, i) == '<') || bytes_at(body, i, &k_dash) || mime_starts(body, i);
 }
 
 /*
@@ -1024,10 +1478,12 @@ int fsshttp_is_answer(const struct dsc64$descriptor *body)
 *
 * Description: The binary answer inside a cobalt answer through WOPI (fsshttp.h
 *              says what goes in and out). A MIME multipart is split first
-*              (xop_parts) and its first part taken as the XML; the XML is gone
-*              through once (xml_walk); then the first sub-response's data is
-*              the binary: the part its Include names (part_named), copied, or
-*              its content, base64-decoded (b64_decode).
+*              (xop_parts) - after the message's own headers, which name its
+*              boundary, where the answer begins with them (mime_head) - and
+*              its first part taken as the XML; the XML is gone through once
+*              (xml_walk); then the first sub-response's data is the binary:
+*              the part its Include names (part_named), copied, or its content,
+*              base64-decoded (b64_decode).
 *
 * Parameters:
 *
@@ -1046,6 +1502,7 @@ int fsshttp_is_answer(const struct dsc64$descriptor *body)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
+*   2026-12-13  Bruli       Claude       A MIME message with its own headers (SharePoint Server 2019)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1059,7 +1516,9 @@ unsigned int fsshttp_unwrap(unsigned int zone, const struct dsc64$descriptor *bo
     xpart parts[XOP_PARTS_MAX];
     xfound f;
     struct dsc64$descriptor part;
-    size_t n = (size_t) body->dsc64$q_length, at = 0, end = n, np = 0, k;
+    struct dsc$descriptor bd;
+    char bnd[BOUNDARY_MAX];
+    size_t n = (size_t) body->dsc64$q_length, at = 0, end = n, np = 0, k, nb = 0, first = 0;
     unsigned int st;
 
     dsc64_init(bin);
@@ -1071,7 +1530,15 @@ unsigned int fsshttp_unwrap(unsigned int zone, const struct dsc64$descriptor *bo
     if (bytes_at(body, 0, &k_bom)) at = k_bom.dsc$w_length;
     while (at < n && is_space(byte_at(body, at))) at++;
     if (byte_at(body, at) == '-') {
-        if (!xop_parts(body, at, parts, &np, why)) return ONE_E_CORRUPT;
+        if (!xop_parts(body, at, (const struct dsc$descriptor *) 0, parts, &np, why)) return ONE_E_CORRUPT;
+        at = parts[0].at;
+        end = parts[0].end;
+    } else if (mime_starts(body, at)) {
+        /* the whole MIME message, its headers first (SharePoint Server 2019):
+         * the boundary from its Content-Type, then the parts as above */
+        if (!mime_head(body, at, bnd, &nb, &first, why)) return ONE_E_CORRUPT;
+        dsc_view(&bd, bnd, (unsigned short) nb);
+        if (!xop_parts(body, first, &bd, parts, &np, why)) return ONE_E_CORRUPT;
         at = parts[0].at;
         end = parts[0].end;
     }

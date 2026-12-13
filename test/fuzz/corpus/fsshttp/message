@@ -1,0 +1,16 @@
+Content-Type: multipart/related;type="application/xop+xml";boundary="uuid:2a4b6c8d-0e1f-4a3b-8c5d-6e7f8a9b0c1d+id=1";start="<http://tempuri.org/0>";start-info="text/xml"
+
+--uuid:2a4b6c8d-0e1f-4a3b-8c5d-6e7f8a9b0c1d+id=1
+Content-ID: <http://tempuri.org/0>
+Content-Transfer-Encoding: 8bit
+Content-Type: application/xop+xml;charset=utf-8;type="text/xml"
+
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><ResponseVersion Version="2" MinorVersion="0" xmlns="http://schemas.microsoft.com/sharepoint/soap/"/><ResponseCollection WebUrl="http://host/wopi/files/x" WebUrlIsEncoded="false" xmlns="http://schemas.microsoft.com/sharepoint/soap/"><Response Url="http://host/wopi/files/x" UrlIsEncoded="false" RequestToken="1" HealthScore="0"><SubResponse SubRequestToken="1" ErrorCode="Success" HResult="0"><SubResponseData><xop:Include href="cid:http%3A%2F%2Ftempuri.org%2F1%2F6390" xmlns:xop="http://www.w3.org/2004/08/xop/include"/></SubResponseData></SubResponse></Response></ResponseCollection></s:Body></s:Envelope>
+--uuid:2a4b6c8d-0e1f-4a3b-8c5d-6e7f8a9b0c1d+id=1
+Content-ID: <http://tempuri.org/1/6390>
+Content-Transfer-Encoding: binary
+Content-Type: application/octet-stream
+
+	
+ !"#$%&'()*+,-./0123456789:;<
+--uuid:2a4b6c8d-0e1f-4a3b-8c5d-6e7f8a9b0c1d+id=1--

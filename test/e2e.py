@@ -542,6 +542,11 @@ class Mock(http.server.BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
+    def own_address(self):
+        # the address this request came to, as a cobalt request's Url must
+        # name it (wopi_cobalt_body): scheme, host and path, no query - a
+        # host that resolves Url refuses a name that is not its own
+        return "http://%s%s" % (self.headers.get("Host", ""), urllib.parse.urlsplit(self.path).path)
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path)
         mock_paths.append(u.path)
@@ -715,12 +720,16 @@ class Mock(http.server.BaseHTTPRequestHandler):
             folder_cobalt.append((fid, name, binary, fields, fo["cobalt_status"]))
             return self.send(fo["cobalt_status"])
         if (not name or "/" in name or not name.lower().endswith(".one") or binary is None or
+                fields["url"] != self.own_address() or
                 self.headers.get("X-WOPI-Size") != str(len(body)) or binary[:50] != COBALT_QUERY[:50]):
             folder_cobalt.append((fid, name, binary, fields, "bad"))
             return self.send(400)
 
+        form = fo.get("cobalt_form", "body")
+
         def answer(b, error=None):
-            return self.send(200, one_pack.fsshttp_answer(b, "body", error, url=self.path))
+            return self.send(200, one_pack.fsshttp_answer(b, form, error, url=self.path),
+                             "text/html" if form.startswith("message") else "application/octet-stream")
         if fo.get("cobalt_xml_error"):
             folder_cobalt.append((fid, name, binary, fields, "xml error"))
             return answer(b"", fo["cobalt_xml_error"])
@@ -818,7 +827,8 @@ class Mock(http.server.BaseHTTPRequestHandler):
             # "cobalt_coherency" (that many answered Cell Error 12, nothing
             # applied) or "cobalt_put_error" (a kind and a code). The answer
             # goes back in the XML (one_pack.fsshttp_answer) in the file's
-            # "cobalt_form" - "body" if it has none, "envelope" or "xop" -
+            # "cobalt_form" - "body" if it has none, "envelope", "xop",
+            # "message" or "message2" -
             # or, with "cobalt_xml_error" (or "cobalt_put_xml_error" for a
             # Put Changes), as a refusal in the XML itself: a sub-response's
             # ErrorCode, or with the form "fault" a SOAP fault
@@ -826,12 +836,16 @@ class Mock(http.server.BaseHTTPRequestHandler):
             cobalt_seen.append((fid, binary, self.headers.get("X-WOPI-Size"), fields, len(body)))
             if not f.get("extra", {}).get("SupportsCobalt"):
                 return self.send(501)
-            if self.headers.get("X-WOPI-Size") != str(len(body)) or binary is None:
+            if self.headers.get("X-WOPI-Size") != str(len(body)) or binary is None or \
+                    fields["url"] != self.own_address():
                 return self.send(400)
             form = f.get("cobalt_form", "body")
 
             def answer(b, error=None):
-                return self.send(200, one_pack.fsshttp_answer(b, form, error, url=wopisrc(fid)))
+                # a whole MIME message goes as SharePoint Server 2019 sends
+                # it: its HTTP Content-Type says text/html
+                return self.send(200, one_pack.fsshttp_answer(b, form, error, url=wopisrc(fid)),
+                                 "text/html" if form.startswith("message") else "application/octet-stream")
             if binary == COBALT_QUERY:
                 if "cobalt_status" in f:
                     return self.send(f["cobalt_status"])
@@ -2889,8 +2903,11 @@ def onenote_cobalt_checks(logpath):
     section("cobx2", "B MIME.one", cobalt_form="xop")
     section("cobx3", "C Refused In XML.one", cobalt_xml_error="CellRequestFail")
     section("cobx4", "D Fault.one", cobalt_form="fault", cobalt_xml_error="InvalidArgument")
+    section("cobx5", "E Message.one", cobalt_form="message")
+    section("cobx6", "F Message Folded.one", cobalt_form="message2")
     FOLDERS["nbcobx"] = {"name": "Cobalt Forms", "children": [(FILES[f]["name"], f) for f in
-                                                             ("cobx1", "cobx2", "cobx3", "cobx4")]}
+                                                             ("cobx1", "cobx2", "cobx3", "cobx4", "cobx5",
+                                                              "cobx6")]}
     section("cobr1", "A Refused.one", cobalt_status=500)
     section("cobr2", "B After.one")
     FOLDERS["nbcobr"] = {"name": "Cobalt Refused", "children": [("A Refused.one", "cobr1"), ("B After.one", "cobr2")]}
@@ -2921,9 +2938,9 @@ def onenote_cobalt_checks(logpath):
           "a section of a host that offers cobalt is read through it: one cobalt request, no GetFile, and the "
           "page shows the section (%s, %s, %s)" % (titles(body), [c[0] for c in cobalt_seen], sorted(getfile_calls)))
     check(cobalt_seen and cobalt_seen[0][1] == COBALT_QUERY and cobalt_seen[0][2] == str(cobalt_seen[0][4]) and
-          cobalt_seen[0][3]["url"] == urllib.parse.urlsplit(wopisrc("cob1")).path,
+          cobalt_seen[0][3]["url"] == wopisrc("cob1"),
           "... the request is MS-FSSHTTP's Body element (MS-WOPI): one Cell sub-request whose data, in base64, is "
-          "the Query Changes of the whole storage; Url the path of the file's WOPISrc, no host name in it; "
+          "the Query Changes of the whole storage; Url the file's WOPISrc as a full address, no access token in it; "
           "X-WOPI-Size the body's length (%s)"
           % ((cobalt_seen[0][2:4],) if cobalt_seen else None))
     corrs = ["{%s}" % h.get("X-WOPI-CorrelationId", "").upper() for m, fid, h in wopi_seen
@@ -2969,6 +2986,13 @@ def onenote_cobalt_checks(logpath):
           "cobx1" not in getfile_calls and "cobx2" not in getfile_calls,
           "an answer in a SOAP envelope, and one as MIME whose XML names the binary's part (xop:Include, its cid "
           "escaped): both read through cobalt, no GetFile (%s)" % sorted(getfile_calls))
+    st4, h4, body4 = req("GET", vp.rsplit("/", 1)[0] + "/s4.html", port=SWITCH_PORT) if vp else (0, {}, b"")
+    st5, h5, body5 = req("GET", vp.rsplit("/", 1)[0] + "/s5.html", port=SWITCH_PORT) if vp else (0, {}, b"")
+    check(st4 == 200 and st5 == 200 and titles(body4) == titles(body5) == [b"Read from SharePoint", b"Second page"] and
+          "cobx5" not in getfile_calls and "cobx6" not in getfile_calls,
+          "an answer that is a whole MIME message, its own headers first and its HTTP Content-Type text/html (as "
+          "SharePoint Server 2019 answers), and one with a MIME-Version, a folded Content-Type, a quoted boundary "
+          "with an escape, padding and a preamble: both read through cobalt, no GetFile (%s)" % sorted(getfile_calls))
     for k, fid, name, why in ((2, "cobx3", "C Refused In XML.one",
                                "cobalt: the host refused the request (its sub-response) (CellRequestFail)"),
                               (3, "cobx4", "D Fault.one",
@@ -3133,7 +3157,8 @@ def onenote_cobalt_save_checks(logpath, open_nb, keys_of, save, form, hdr, sampl
     # the whole save with the answers in a SOAP envelope and as MIME: the
     # title changed in each, then back, so that what follows starts from it
     key, cur = keys[new_title + " again"], new_title + " again"
-    for form, text in (("envelope", "in a SOAP envelope"), ("xop", "as MIME (XOP)"), ("body", None)):
+    for form, text in (("envelope", "in a SOAP envelope"), ("xop", "as MIME (XOP)"),
+                       ("message", "as a whole MIME message (SharePoint Server 2019)"), ("body", None)):
         FILES["onecob"]["cobalt_form"] = form
         asked()
         del cobalt_applied[:]
@@ -3352,6 +3377,7 @@ def onenote_edit_checks(tmp):
         onenote_edit_browser_checks(vp, new_title)
         onenote_cobalt_save_checks(path, open_nb, keys_of, save, form, hdr, sample)
         onenote_new_section_checks(path, form, hdr, sample)
+        onenote_new_page_checks(path, form, hdr, sample)
     finally:
         server_stop(p)
         lf.close()
@@ -3440,10 +3466,10 @@ def onenote_new_section_checks(logpath, form, hdr, sample):
           % (seen[0][1] if seen else None, st, a))
     posts = [hh for m, fid, hh in wopi_seen if m == "FOLDERPOST" and fid == "nbadd"]
     check(posts and posts[-1].get("X-WOPI-Override") == "COBALT" and seen and
-          seen[0][3]["url"] == urllib.parse.urlsplit(src).path and
+          seen[0][3]["url"] == src and
           seen[0][2][:12] == bytes.fromhex("0c000b009ccf29f33994069b"),
-          "... a POST to the folder with X-WOPI-Override COBALT, MS-FSSHTTP's XML naming the folder by its path, "
-          "a Put Changes inside")
+          "... a POST to the folder with X-WOPI-Override COBALT, MS-FSSHTTP's XML naming the folder by its full "
+          "address, a Put Changes inside")
     check(posts and posts[-1].get("Accept-Encoding") == "identity",
           "... asking for an answer without a content coding (Accept-Encoding: identity): the server decodes none "
           "(%r)" % (posts[-1].get("Accept-Encoding") if posts else None))
@@ -3491,6 +3517,16 @@ def onenote_new_section_checks(logpath, form, hdr, sample):
           "OneNote: section not created: Refused In XML.one: the host did not take it" in open(logpath).read() and
           "(CellRequestFail)" in open(logpath).read(),
           "a refusal in the answer's XML: \"failed\", and the log names the host's code (%s)" % a)
+    FOLDERS["nbadd"]["cobalt_form"] = "message"
+    st, a = new("As SharePoint Answers")
+    del FOLDERS["nbadd"]["cobalt_form"]
+    log = open(logpath).read()
+    check(st == 200 and isinstance(a, dict) and a.get("ok") is True and isinstance(a.get("section"), int) and
+          folder_cobalt[-1][4] == "applied" and
+          "OneNote: section created: As SharePoint Answers.one: " in log and
+          "OneNote: new section: As SharePoint Answers.one" not in log,
+          "the host's answer as a whole MIME message (SharePoint Server 2019): read, the section made, and no "
+          "word of an unread answer in the log (%s)" % a)
     onenote_new_section_browser_checks(base)
     FOLDERS["nbraw"] = {"name": "Answers Unread", "children": [("First.one", "onefirst")],
                         "cobalt_raw": b"\x00\x01 not an answer"}
@@ -3527,6 +3563,142 @@ def onenote_new_section_checks(logpath, form, hdr, sample):
           [n for n, t in FOLDERS["nbempty"]["children"]] == ["Erster.one"],
           "... and its first section is made in the folder and shown as the notebook's section 0 (%s %s, %s)"
           % (st, a, st2))
+
+
+def onenote_new_page_checks(logpath, form, hdr, sample):
+    """A page added to a section as OneNote Online adds one (app.c,
+    h_onenote_page): the editing view's page column has a button for it; the
+    title sent is checked, the section is read through cobalt, the worker
+    writes the Put Changes that adds the page (onepkg.c, one_pkg_new_page),
+    the test host applies it as a host does (one_pack.cobalt_apply: the
+    expected storage index must be its own), and the section read again has
+    the page last, with its title. In SharePoint's answer form too; a
+    section changed meanwhile is read again and the page made anew; a host
+    without cobalt, a user who may not write, and titles the server does not
+    take are refused before anything changes."""
+    caps = {"UserCanWrite": True, "SupportsCobalt": True}
+    FILES["pgsec"] = {"name": "A With Pages.one", "child": True, "content": sample, "extra": dict(caps),
+                      "cobalt": one_pack.cobalt_answer(sample)}
+    FILES["pgplain"] = {"name": "B Without Cobalt.one", "child": True, "content": sample,
+                        "extra": {"UserCanWrite": True, "SupportsUpdate": True, "SupportsLocks": True}}
+    FILES["pgro"] = {"name": "C Read Only.one", "child": True, "content": sample,
+                     "extra": {"UserCanWrite": False, "SupportsCobalt": True}, "cobalt": one_pack.cobalt_answer(sample)}
+    # the notebook lists its sections by name: A, B, C are sections 0, 1, 2
+    FOLDERS["nbpage"] = {"name": "Gets Pages", "children": [("A With Pages.one", "pgsec"),
+                                                            ("B Without Cobalt.one", "pgplain"),
+                                                            ("C Read Only.one", "pgro")]}
+    src = "http://127.0.0.1:%d/wopi/folders/nbpage" % MOCK_PORT
+    st, h, html = req("POST", "/oo/onenote?WOPISrc=" + urllib.parse.quote(src, safe=""), form, hdr, port=SWITCH_PORT)
+    vp = re.search(rb'<iframe src="(/oo/s/([A-Za-z0-9_-]{43})/view\.html)"', html)
+    base = "/oo/s/%s/" % vp.group(2).decode() if vp else "/oo/s/none/"
+
+    def titles(k):
+        st, h, body = req("GET", base + "s%d.html" % k, port=SWITCH_PORT)
+        # the editing view's titles are its h3s (onehtml.c), one a page
+        return st, re.findall(rb"<h3[^>]*>([^<]*)</h3>", body), body
+
+    def add(k, title):
+        st, h, b = req("POST", base + "onepage", urllib.parse.urlencode({"s": str(k), "name": title}).encode(),
+                       hdr, port=SWITCH_PORT)
+        try:
+            return st, json.loads(b)
+        except ValueError:
+            return st, b
+
+    st, before, body = titles(0)
+    check(st == 200 and b'<button type="button" class="add" id="onepage">Page</button>' in body and
+          b'<div class="srch" aria-disabled="true" title="' in body,
+          "the editing view of a section: the page column's Page is a button, the search box keeps its tooltip")
+    del cobalt_applied[:]
+    title = "Neue Seite ä + 1"
+    st, a = add(0, title)
+    log = open(logpath).read()
+    st2, after, body = titles(0)
+    check(st == 200 and a == {"ok": True} and cobalt_applied == [("pgsec", "applied")] and
+          after == before + [title.encode()] and
+          ("OneNote: page added: A With Pages.one: %s (" % title) in log and " bytes by a Put Changes through cobalt)" in log,
+          "a new page: the section read through cobalt, the Put Changes applied by the host, the section read again "
+          "with the page last and its title, the log says so (%s %s, %s)" % (st, a, after[-1:]))
+    FILES["pgsec"]["cobalt_form"] = "message"
+    st, a = add(0, "Second New")
+    del FILES["pgsec"]["cobalt_form"]
+    st2, after2, body = titles(0)
+    check(st == 200 and a == {"ok": True} and after2 == after + [b"Second New"],
+          "... with the host's answers as a whole MIME message, as SharePoint Server 2019 sends them (%s)" % a)
+    FILES["pgsec"]["cobalt_coherency"] = 1
+    st, a = add(0, "After A Change")
+    st2, after3, body = titles(0)
+    check(st == 200 and a == {"ok": True} and after3 == after2 + [b"After A Change"] and
+          "OneNote: the section changed while a page was added, read again" in open(logpath).read(),
+          "a section that changed meanwhile (coherency failure): read again, the page made anew, added once (%s)" % a)
+    # the new page's title is a run like any: the editing view marks it, and
+    # a save changes it (the writer stored RichEditTextUnicode, with its null)
+    keyed = re.findall(rb'<h3[^>]*data-k="([0-9a-f.]+)"[^>]*>([^<]*)</h3>', body)
+    st = a = None
+    if keyed and keyed[-1][1] == b"After A Change":
+        f = [("s", "0"), ("n", "1"), ("p0", str(len(after3))), ("k0", keyed[-1][0].decode()),
+             ("o0", "After A Change"), ("t0", "Renamed In The View")]
+        st, h, b = req("POST", base + "onesave", urllib.parse.urlencode(f).encode(), hdr, port=SWITCH_PORT)
+        try:
+            a = json.loads(b)
+        except ValueError:
+            a = b
+    st2, after4, body = titles(0)
+    check(st == 200 and a == {"ok": True} and after4 == after2 + [b"Renamed In The View"],
+          "the new page's title can be changed in the editing view and saved, as any title (%s %s)" % (st, a))
+    after3 = after4
+    content = FILES["pgsec"]["content"]
+    bad = [add(0, t) for t in ("x" * 256, "a\tb", "line\nbreak")]
+    check(all(r == (200, {"ok": False, "why": "name"}) for r in bad) and FILES["pgsec"]["content"] == content,
+          "titles the server does not take - 256 characters, a control character - are refused before the host is "
+          "asked (%s)" % [r[1] for r in bad])
+    st, a = add(1, "Nowhere")
+    check(st == 200 and a == {"ok": False, "why": "unsupported"} and
+          "OneNote: page not added: B Without Cobalt.one: the host does not offer cobalt for the section" in
+          open(logpath).read(),
+          "a host that does not offer cobalt for the section: \"unsupported\", logged (%s)" % a)
+    st, a = add(2, "Nowhere")
+    check(st == 200 and a == {"ok": False, "why": "denied"},
+          "a section this user may not change: \"denied\" (%s)" % a)
+    st, a = add(9, "Nowhere")
+    check(st == 400, "a section the view does not have is refused (%s)" % st)
+    onenote_new_page_browser_checks(base, len(after3))
+
+
+def onenote_new_page_browser_checks(base, pages):
+    """The page column's button in Chromium: a click opens the box with the
+    title of a new page, Enter adds the page, and the page is read again
+    with the new page shown - its address names it."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - adding a page in a browser is skipped")
+        return
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1280, "height": 720})
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+        pg.goto("http://127.0.0.1:%d%s" % (SWITCH_PORT, base + "s0.html"))
+        pg.click("#onepage")
+        offered = pg.evaluate("document.querySelector('.newsec') ? document.querySelector('.newsec').value : null")
+        pg.fill(".newsec", "From The Browser")
+        # the address changes first (history.replaceState), then the page is
+        # loaded again: its load event is what is waited for
+        try:
+            with pg.expect_event("load", timeout=60000):
+                pg.keyboard.press("Enter")
+        except Exception as e:
+            errs.append("no reload: %s" % e)
+        url = pg.url
+        shown = pg.evaluate("(function () { var t = document.querySelector('.page:target h3');"
+                            " return t ? t.textContent : null; })()")
+        b.close()
+    check(offered == "Untitled Page" and url.endswith("#s0-%d" % (pages + 1)) and shown == "From The Browser" and
+          not errs,
+          "in Chromium the button offers the title of a new page, Enter adds it, and the page is read again with "
+          "the new page shown (%r, %s, %r, errors %s)" % (offered, url, shown, errs))
 
 
 def onenote_new_section_browser_checks(base):

@@ -4403,6 +4403,130 @@ int one_pkg_read_cobalt(unsigned int zone, const struct dsc64$descriptor *file, 
 }
 
 /*
+* Function: w_begin
+*
+* Description: The writer's first step, the same for every output: w is made
+*              (its head, its source as a view of file) and the source read -
+*              the packaging (Packaging Start, whose cell schema must be a
+*              section's, and its package) or, put set, a cobalt answer (its
+*              envelope as cobalt_envelope takes it apart; its storage
+*              manifests must be a section's); every data element noted
+*              (w_elem); the storage index the source names found, its mappings
+*              read (w_map), and it and any copy under its name marked to be
+*              left out - the first of them is the one read, whose serial
+*              numbers decide the new parts' and which a Put Changes sends back
+*              as the expected storage index. Returns 1, or 0 with the failure
+*              in w (W_FAIL).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               OUT
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       put        int                 -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: out of w_save, for a new page's request too
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int w_begin(pkw *w, unsigned int zone, const struct dsc64$descriptor *file, int put)
+{
+    DSC64_IN(file);
+    soh h;
+    cur c;
+    one_xguid si;
+    const delem *e;
+    size_t i, pos;
+
+    mem_fill(w, 0, sizeof *w);
+    blk_init(&w->blk, pkw_BID, sizeof *w);
+    blk_init(&w->p.blk, pk_BID, sizeof w->p);
+    dsc64_init(&w->out);
+    w->st = ONE_S_OK;
+    dsc64_part(&w->p.file, file, 0, file->dsc64$q_length);
+    w->p.d = (const uint8_t *) w->p.file.dsc64$pq_pointer;
+    w->p.n = (size_t) w->p.file.dsc64$q_length;
+    w->p.zone = zone;
+    w->put = put;
+    if (!put) {
+        /* one_pkg_is has seen the first 64 bytes: a section's or a table of
+         * contents' file type. The writer writes sections. */
+        if (!mem_eq(w->p.d, K_TYPE_ONE, 16)) {
+            W_FAIL(w, ONE_E_UNSUPPORTED, "only a section is written, not a notebook's table of contents");
+            return 0;
+        }
+        /* Packaging Start and the data element package, as one_pkg_read
+         * finds them; the writer also notes where the package's first
+         * element begins */
+        if (!soh_read(&w->p, PKG_HDR, &h) || h.end || !h.compound || h.type != SO_PACKAGING) {
+            W_FAIL(w, ONE_E_CORRUPT, "packaging: Packaging Start is missing");
+            return 0;
+        }
+        cur_init(&w->p, &c, h.at, h.at + h.len);
+        c_xguid(&w->p, &c, &si);
+        c_bytes(&w->p, &c, w->schema, 16);
+        if (c.bad) { W_FAIL(w, ONE_E_CORRUPT, "packaging: Packaging Start is malformed"); return 0; }
+        if (!mem_eq(w->schema, K_SCHEMA_ONE, 16)) { W_FAIL(w, ONE_E_UNSUPPORTED, "packaging: the cell schema is not a section's"); return 0; }
+        mem_move(&w->p.si, &si, sizeof si);
+        pos = h.at + h.len;
+        w->pkg_at = pos;
+        if (!soh_read(&w->p, pos, &h) || h.end || !h.compound || h.type != SO_PACKAGE) {
+            W_FAIL(w, ONE_E_CORRUPT, "packaging: the data element package is missing");
+            return 0;
+        }
+        pos = h.at + h.len;
+        if (h.len == 0 && pos < w->p.n && w->p.d[pos] == 0) pos++;
+    } else {
+        /* a cobalt answer: its envelope as the reader takes it apart - the
+         * storage index named in the Query Changes answer, the package */
+        if (!cobalt_envelope(&w->p, &pos)) { W_FAIL(w, ONE_E_CORRUPT, "cobalt: the answer cannot be read"); return 0; }
+        mem_move(&si, &w->p.si, sizeof si);
+    }
+    w->pkg_body = pos;
+    if (!so_each(&w->p, pos, SO_PACKAGE, w_elem, w, (size_t *) 0)) { W_FAIL(w, ONE_E_CORRUPT, "packaging: the package cannot be read"); return 0; }
+    if (put) {
+        /* no Packaging Start names the cell schema: every storage manifest
+         * of the answer must be a section's, and there must be one */
+        for (i = 0; i < w->p.nel; i++)
+            if (w->p.el[i].type == DE_STORAGE_MANIFEST &&
+                !so_each(&w->p, w->p.el[i].body, SO_DATA_ELEMENT, w_sm_schema, w, (size_t *) 0)) {
+                W_FAIL(w, ONE_E_UNSUPPORTED, "cobalt: the storage manifest is not a section's");
+                return 0;
+            }
+        if (!w->n_schema) { W_FAIL(w, ONE_E_CORRUPT, "cobalt: the answer holds no storage manifest"); return 0; }
+    }
+
+    /* the storage index Packaging Start names: its mappings are the new
+     * index's, it is itself left out - with any copy under the same name */
+    e = find_elem(&w->p, &si, DE_STORAGE_INDEX);
+    if (!e) { W_FAIL(w, ONE_E_CORRUPT, "packaging: the storage index Packaging Start names is missing"); return 0; }
+    w->si_el = w->nel;
+    for (i = 0; i < w->nel; i++)
+        if (w->el[i].type == DE_STORAGE_INDEX && xeq(&w->el[i].id, &si)) {
+            /* the first: the one read - its serial numbers decide the new
+             * parts', and a Put Changes sends it back as the expected index */
+            if (w->si_el == w->nel) {
+                w->serials = w->el[i].serial;
+                w->si_el = i;
+            }
+            w->el[i].drop = 1;
+        }
+    if (!so_each(&w->p, e->body, SO_DATA_ELEMENT, w_map, w, (size_t *) 0)) {
+        W_FAIL(w, ONE_E_CORRUPT, "packaging: the storage index cannot be read");
+        return 0;
+    }
+    return 1;
+}
+
+/*
 * Function: w_save
 *
 * Description: The writer's work for both outputs. The source is read - the
@@ -4438,6 +4562,7 @@ int one_pkg_read_cobalt(unsigned int zone, const struct dsc64$descriptor *file, 
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer), as one_pkg_append
 *   2026-12-12  Bruli       Claude       Shared with one_pkg_put_changes: a cobalt answer in, a request out
+*   2026-12-13  Bruli       Claude       Its first step out to w_begin, shared with a new page's request
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4448,11 +4573,8 @@ static unsigned int w_save(unsigned int zone, const struct dsc64$descriptor *fil
 {
     DSC64_IN_OPT(file);
     pkw w;
-    soh h;
-    cur c;
-    one_xguid si;
-    const delem *e;
-    size_t i, j, k, pos, sized;
+    struct dsc64$descriptor src;
+    size_t i, j, k, sized;
     uint32_t n;
 
     if (!out) { ONE_WHY(why, "no place for the new image"); return ONE_E_BADARG; }
@@ -4462,85 +4584,12 @@ static unsigned int w_save(unsigned int zone, const struct dsc64$descriptor *fil
     if (put && !one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
     if (!put && !one_pkg_is(file)) { ONE_WHY(why, "not a OneNote file in the server packaging"); return ONE_E_BADARG; }
 
-    mem_fill(&w, 0, sizeof w);
-    blk_init(&w.blk, pkw_BID, sizeof w);
-    blk_init(&w.p.blk, pk_BID, sizeof w.p);
-    dsc64_init(&w.out);
-    w.st = ONE_S_OK;
-    dsc64_part(&w.p.file, file, 0, file->dsc64$q_length);
-    w.p.d = (const uint8_t *) w.p.file.dsc64$pq_pointer;
-    w.p.n = (size_t) w.p.file.dsc64$q_length;
-    w.p.zone = zone;
+    /* the source as a view of its own, made once file is known not to be
+     * null: w_begin takes a descriptor that must be there */
+    dsc64_part(&src, file, 0, file->dsc64$q_length);
+    if (!w_begin(&w, zone, &src, put)) goto done;
     w.ed = edits;
     w.ned = nedits;
-    w.put = put;
-    if (!put) {
-        /* one_pkg_is has seen the first 64 bytes: a section's or a table of
-         * contents' file type. The writer writes sections. */
-        if (!mem_eq(w.p.d, K_TYPE_ONE, 16)) {
-            ONE_WHY(why, "only a section is written, not a notebook's table of contents");
-            return ONE_E_UNSUPPORTED;
-        }
-        /* Packaging Start and the data element package, as one_pkg_read
-         * finds them; the writer also notes where the package's first
-         * element begins */
-        if (!soh_read(&w.p, PKG_HDR, &h) || h.end || !h.compound || h.type != SO_PACKAGING) {
-            W_FAIL(&w, ONE_E_CORRUPT, "packaging: Packaging Start is missing");
-            goto done;
-        }
-        cur_init(&w.p, &c, h.at, h.at + h.len);
-        c_xguid(&w.p, &c, &si);
-        c_bytes(&w.p, &c, w.schema, 16);
-        if (c.bad) { W_FAIL(&w, ONE_E_CORRUPT, "packaging: Packaging Start is malformed"); goto done; }
-        if (!mem_eq(w.schema, K_SCHEMA_ONE, 16)) { W_FAIL(&w, ONE_E_UNSUPPORTED, "packaging: the cell schema is not a section's"); goto done; }
-        mem_move(&w.p.si, &si, sizeof si);
-        pos = h.at + h.len;
-        w.pkg_at = pos;
-        if (!soh_read(&w.p, pos, &h) || h.end || !h.compound || h.type != SO_PACKAGE) {
-            W_FAIL(&w, ONE_E_CORRUPT, "packaging: the data element package is missing");
-            goto done;
-        }
-        pos = h.at + h.len;
-        if (h.len == 0 && pos < w.p.n && w.p.d[pos] == 0) pos++;
-    } else {
-        /* a cobalt answer: its envelope as the reader takes it apart - the
-         * storage index named in the Query Changes answer, the package */
-        if (!cobalt_envelope(&w.p, &pos)) { W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the answer cannot be read"); goto done; }
-        mem_move(&si, &w.p.si, sizeof si);
-    }
-    w.pkg_body = pos;
-    if (!so_each(&w.p, pos, SO_PACKAGE, w_elem, &w, (size_t *) 0)) { W_FAIL(&w, ONE_E_CORRUPT, "packaging: the package cannot be read"); goto done; }
-    if (put) {
-        /* no Packaging Start names the cell schema: every storage manifest
-         * of the answer must be a section's, and there must be one */
-        for (i = 0; i < w.p.nel; i++)
-            if (w.p.el[i].type == DE_STORAGE_MANIFEST &&
-                !so_each(&w.p, w.p.el[i].body, SO_DATA_ELEMENT, w_sm_schema, &w, (size_t *) 0)) {
-                W_FAIL(&w, ONE_E_UNSUPPORTED, "cobalt: the storage manifest is not a section's");
-                goto done;
-            }
-        if (!w.n_schema) { W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the answer holds no storage manifest"); goto done; }
-    }
-
-    /* the storage index Packaging Start names: its mappings are the new
-     * index's, it is itself left out - with any copy under the same name */
-    e = find_elem(&w.p, &si, DE_STORAGE_INDEX);
-    if (!e) { W_FAIL(&w, ONE_E_CORRUPT, "packaging: the storage index Packaging Start names is missing"); goto done; }
-    w.si_el = w.nel;
-    for (i = 0; i < w.nel; i++)
-        if (w.el[i].type == DE_STORAGE_INDEX && xeq(&w.el[i].id, &si)) {
-            /* the first: the one read - its serial numbers decide the new
-             * parts', and a Put Changes sends it back as the expected index */
-            if (w.si_el == w.nel) {
-                w.serials = w.el[i].serial;
-                w.si_el = i;
-            }
-            w.el[i].drop = 1;
-        }
-    if (!so_each(&w.p, e->body, SO_DATA_ELEMENT, w_map, &w, (size_t *) 0)) {
-        W_FAIL(&w, ONE_E_CORRUPT, "packaging: the storage index cannot be read");
-        goto done;
-    }
 
     /* the edited spaces, in the order the edits first name them */
     w.sp = (wspace *) zalloc(zone, nedits * sizeof(wspace));
@@ -4922,12 +4971,21 @@ enum {
     NEW_HEADER_RMAN, NEW_HEADER_CMAN, NEW_SMAN, NEW_SI
 };
 
-#define NSET_IDS   8u    /* properties of one object, at most              */
-#define NSET_DATA 96u    /* bytes of their values, at most                 */
+#define NSET_IDS   24u   /* properties of one object, at most: a page node
+                          * has 19 where OneNote Online makes it           */
+#define NSET_DATA 640u   /* bytes of their values, at most: a page's title
+                          * of 255 UTF-16 code units with its null         */
+#define NSET_REFS  4u    /* objects, and object spaces, one references     */
 
 /* the property set of a new object as it is built: the IDs and the values,
  * each in its own buffer, joined when it is done ([MS-ONESTORE] 2.6.7: the
- * count, the IDs, the values in the IDs' order) */
+ * count, the IDs, the values in the IDs' order); and what it references -
+ * objects (refs) and object spaces (cells), each in the order of the
+ * properties that reference them, which is the order [MS-ONESTORE] 2.6.1
+ * matches them in. In the packaging an object's references are the two
+ * arrays of its Object Data ([MS-ONESTORE] 2.7.6: "identifiers of the
+ * referenced objects", "of the referenced object spaces" - a space as a
+ * Cell ID of its default context and itself, as OneNote writes it). */
 typedef struct {
     uint32_t jcid;               /* its JCID; 0: none (the header object)    */
     one_xguid key;
@@ -4935,8 +4993,12 @@ typedef struct {
     size_t   nids;
     uint8_t  data[NSET_DATA];
     size_t   ndata;
-    int      full;               /* a value did not fit                      */
-    uint8_t  set[6u + 4u * NSET_IDS + NSET_DATA];
+    one_xguid refs[NSET_REFS];   /* the objects it references                */
+    size_t   nrefs;
+    cellid   cells[NSET_REFS];   /* the object spaces it references          */
+    size_t   ncells;
+    int      full;               /* a value or a reference did not fit       */
+    uint8_t  set[8u + 8u * NSET_REFS + 2u + 4u * NSET_IDS + NSET_DATA];
     size_t   nset;               /* the joined ObjectSpaceObjectPropSet      */
 } nobj;
 
@@ -5120,12 +5182,13 @@ static void nset_guid(nobj *o, uint32_t prid, const uint8_t *g)
 * Function: nset_done
 *
 * Description: The set joined into an ObjectSpaceObjectPropSet ([MS-ONESTORE]
-*              2.6.1): its stream of object references - none: a count of 0
-*              with OsidStreamNotPresent set, so no stream of object spaces or
-*              contexts follows - then the PropertySet (2.6.7): the count of
-*              properties, their IDs, their values. Not padded: the packaging
-*              keeps a set at its exact length (onemodel.c says how
-*              SharePoint's are). 1, or 0 for a set marked full.
+*              2.6.1): its stream of object references - their count, with
+*              OsidStreamNotPresent set where it references no object space,
+*              and a CompactID each - and, where it references spaces, their
+*              stream; then the PropertySet (2.6.7): the count of properties,
+*              their IDs, their values. Not padded: the packaging keeps a set
+*              at its exact length (onemodel.c says how SharePoint's are). 1,
+*              or 0 for a set marked full.
 *
 * Parameters:
 *
@@ -5138,19 +5201,38 @@ static void nset_guid(nobj *o, uint32_t prid, const uint8_t *g)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*   2026-12-13  Bruli       Claude       The objects and object spaces it references (a new page)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int nset_done(nobj *o)
 {
+    size_t at = 0, i;
     int ok = !o->full;
     if (ok) {
-        put_le(o->set, 0x80000000u, 4);           /* OIDs: count 0, OsidStreamNotPresent */
-        put_le(o->set + 4, (uint64_t) o->nids, 2);
-        mem_move(o->set + 6, o->ids, 4u * o->nids);
-        mem_move(o->set + 6 + 4u * o->nids, o->data, o->ndata);
-        o->nset = 6u + 4u * o->nids + o->ndata;
+        /* OIDs: the count; OsidStreamNotPresent where no space is referenced
+         * ([MS-ONESTORE] 2.6.5); then a CompactID per object, in order. In
+         * the packaging the references are the Object Data's arrays; the
+         * CompactIDs stand where the property set has them, each the
+         * referenced identifier's number with GUID index 0 (a packaging has
+         * no global identification table to index; the numbers here are
+         * small, every new part's being one of this request's own) */
+        put_le(o->set, (uint64_t) o->nrefs | (o->ncells ? 0u : 0x80000000u), 4);
+        at = 4;
+        for (i = 0; i < o->nrefs; i++, at += 4) put_le(o->set + at, (uint64_t) (o->refs[i].n & 0xFFu), 4);
+        if (o->ncells) {
+            /* OSIDs: the count, no extended streams, a CompactID a space */
+            put_le(o->set + at, (uint64_t) o->ncells, 4);
+            at += 4;
+            for (i = 0; i < o->ncells; i++, at += 4) put_le(o->set + at, (uint64_t) (o->cells[i].b.n & 0xFFu), 4);
+        }
+        put_le(o->set + at, (uint64_t) o->nids, 2);
+        at += 2;
+        mem_move(o->set + at, o->ids, 4u * o->nids);
+        at += 4u * o->nids;
+        mem_move(o->set + at, o->data, o->ndata);
+        o->nset = at + o->ndata;
     }
     return ok;
 }
@@ -5162,9 +5244,11 @@ static int nset_done(nobj *o)
 *              ([MS-FSSHTTPB] 2.2.1.12.6; [MS-ONESTORE] 2.7.6): with decl, the
 *              Object Declarations - partition 4 (the JCID, four bytes), where
 *              the object has one, then partition 1 (its property set), each
-*              with no object and no cell referenced; without decl, the Object
-*              Data of the same partitions in the same order: two empty arrays
-*              and the bytes.
+*              with the number of objects and cells its data references - none
+*              for the JCID; without decl, the Object Data of the same
+*              partitions in the same order: the array of the objects
+*              referenced, the array of the object spaces referenced (as Cell
+*              IDs), and the bytes.
 *
 * Parameters:
 *
@@ -5180,6 +5264,7 @@ static int nset_done(nobj *o)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*   2026-12-13  Bruli       Claude       The objects and object spaces it references (a new page)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5189,25 +5274,40 @@ static void w_new_object(pkw *w, const nobj *o, int decl)
     BLK_IN(w, pkw);
     uint8_t jcid[4];
     const uint8_t *bytes[2];
-    uint64_t part[2], len[2];
-    size_t i, n = 0;
+    uint64_t part[2], len[2], nref[2], ncell[2];
+    size_t i, k, arrays, n = 0;
     put_le(jcid, o->jcid, 4);
     if (o->jcid) {
-        part[n] = PART_JCID; len[n] = 4u; bytes[n] = jcid; n++;
+        /* the JCID's partition references nothing ([MS-ONESTORE] 2.7.6) */
+        part[n] = PART_JCID; len[n] = 4u; bytes[n] = jcid; nref[n] = 0; ncell[n] = 0; n++;
     }
-    part[n] = PART_DATA; len[n] = (uint64_t) o->nset; bytes[n] = o->set; n++;
+    part[n] = PART_DATA; len[n] = (uint64_t) o->nset; bytes[n] = o->set;
+    nref[n] = (uint64_t) o->nrefs; ncell[n] = (uint64_t) o->ncells; n++;
     for (i = 0; i < n; i++) {
         if (decl) {
-            w_start(w, SO_OBJ_DECL, 0, sz_xguid(&o->key) + sz_cu64(part[i]) + sz_cu64(len[i]) + 2u * sz_cu64(0u));
+            /* the declaration counts the references its data's arrays hold
+             * ([MS-FSSHTTPB] 2.2.1.12.6.1) */
+            w_start(w, SO_OBJ_DECL, 0, sz_xguid(&o->key) + sz_cu64(part[i]) + sz_cu64(len[i]) + sz_cu64(nref[i]) +
+                                       sz_cu64(ncell[i]));
             w_xguid(w, &o->key);
             w_cu64(w, part[i]);
             w_cu64(w, len[i]);
-            w_cu64(w, 0u);
-            w_cu64(w, 0u);
+            w_cu64(w, nref[i]);
+            w_cu64(w, ncell[i]);
         } else {
-            w_start(w, SO_OBJ_DATA, 0, 2u * sz_cu64(0u) + sz_cu64(len[i]) + (size_t) len[i]);
-            w_cu64(w, 0u);
-            w_cu64(w, 0u);
+            /* the data: the Extended GUID Array and the Cell ID Array of what
+             * it references (2.2.1.12.6.4), then the bytes, with their length */
+            arrays = sz_cu64(nref[i]) + sz_cu64(ncell[i]);
+            for (k = 0; k < (size_t) nref[i]; k++) arrays += sz_xguid(&o->refs[k]);
+            for (k = 0; k < (size_t) ncell[i]; k++) arrays += sz_xguid(&o->cells[k].a) + sz_xguid(&o->cells[k].b);
+            w_start(w, SO_OBJ_DATA, 0, arrays + sz_cu64(len[i]) + (size_t) len[i]);
+            w_cu64(w, nref[i]);
+            for (k = 0; k < (size_t) nref[i]; k++) w_xguid(w, &o->refs[k]);
+            w_cu64(w, ncell[i]);
+            for (k = 0; k < (size_t) ncell[i]; k++) {
+                w_xguid(w, &o->cells[k].a);
+                w_xguid(w, &o->cells[k].b);
+            }
             w_cu64(w, len[i]);
             w_bytes(w, bytes[i], (size_t) len[i]);
         }
@@ -5481,6 +5581,7 @@ static void w_emit_new(pkw *w, const nsec *s)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*   2026-12-13  Bruli       Claude       Its three objects from the zone, not the stack (their builder grew)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5492,7 +5593,7 @@ unsigned int one_pkg_new_section(unsigned int zone, one_rand_fn rnd, const struc
     DSC64_IN(name);
     static const uint8_t nul[2] = { 0, 0 };
     pkw w;
-    nsec s;
+    nsec *s;
     struct dsc64$descriptor v;
     uint8_t file[16], ancestor[16], entity[16];
     uint32_t crc, reg;
@@ -5513,53 +5614,58 @@ unsigned int one_pkg_new_section(unsigned int zone, one_rand_fn rnd, const struc
     w.st = ONE_S_OK;
     w.put = 1;
     w.serials = 1;
-    mem_fill(&s, 0, sizeof s);
     mem_fill(ancestor, 0, sizeof ancestor);
     if (!w_guid(rnd, w.gid) || !w_guid(rnd, w.gser) || !w_guid(rnd, file) || !w_guid(rnd, entity)) {
         ONE_WHY(why, "no random bytes for a new GUID");
         return ONE_E_BADARG;
     }
+    /* the three objects from the zone, not the stack: a block of some
+     * kilobytes on the stack would have the compiler probe it page by page
+     * (___chkstk_ms on Windows), a call nothing else needs */
+    s = (nsec *) zalloc(zone, sizeof(nsec));
+    if (!s) { ONE_WHY(why, "out of memory"); return ONE_E_NOMEM; }
+    mem_fill(s, 0, sizeof *s);
     /* Header.crcName: the name and a null character, by the .one CRC */
     reg = one_crc32_run(ONE_CRC32_INIT, name);
     dsc64_view(&v, nul, sizeof nul);
     crc = ONE_CRC32_FINAL(one_crc32_run(reg, &v));
 
     /* the header cell's object, and its revision and group (2.7.2) */
-    mem_move(s.obj[0].key.guid, K_HEADER_OBJECT, 16);
-    s.obj[0].key.n = 1u;
-    nset_guid(&s.obj[0], PRID_FILE_IDENTITY, file);
-    nset_guid(&s.obj[0], PRID_FILE_ANCESTOR, ancestor);
-    nset_u32(&s.obj[0], PRID_FILE_CODE, FFV_ONE);
-    nset_u32(&s.obj[0], PRID_FILE_NAME_CRC, crc);
+    mem_move(s->obj[0].key.guid, K_HEADER_OBJECT, 16);
+    s->obj[0].key.n = 1u;
+    nset_guid(&s->obj[0], PRID_FILE_IDENTITY, file);
+    nset_guid(&s->obj[0], PRID_FILE_ANCESTOR, ancestor);
+    nset_u32(&s->obj[0], PRID_FILE_CODE, FFV_ONE);
+    nset_u32(&s->obj[0], PRID_FILE_NAME_CRC, crc);
     for (i = 0; i < 16; i++) {
-        s.header_rev.guid[i] = (uint8_t) (file[i] ^ ancestor[i] ^ K_HEADER_REV_XOR[i]);
-        s.header_group.guid[i] = (uint8_t) (s.header_rev.guid[i] ^ K_HEADER_GROUP_XOR[i]);
+        s->header_rev.guid[i] = (uint8_t) (file[i] ^ ancestor[i] ^ K_HEADER_REV_XOR[i]);
+        s->header_group.guid[i] = (uint8_t) (s->header_rev.guid[i] ^ K_HEADER_GROUP_XOR[i]);
     }
-    s.header_rev.n = crc ^ (uint32_t) FFV_ONE;
-    s.header_group.n = s.header_rev.n ^ HEADER_GROUP_XOR_N;
+    s->header_rev.n = crc ^ (uint32_t) FFV_ONE;
+    s->header_group.n = s->header_rev.n ^ HEADER_GROUP_XOR_N;
     /* the section node and its metadata ([MS-ONE] 2.2.17, 2.2.31) */
-    s.obj[1].jcid = JCID_SECTION_NODE;
-    xg_of(&w, &s.obj[1].key, NEW_NODE);
-    nset_guid(&s.obj[1], PRID_ENTITY_GUID, entity);
-    nset_u64(&s.obj[1], PRID_TOPOLOGY_TIME, created);
-    s.obj[2].jcid = JCID_SECTION_META;
-    xg_of(&w, &s.obj[2].key, NEW_META);
-    nset_u32(&s.obj[2], PRID_NOTEBOOK_COLOUR, colour);
-    nset_u32(&s.obj[2], PRID_SCHEMA_READ, SCHEMA_REVISION);
-    nset_u32(&s.obj[2], PRID_SCHEMA_WRITE, SCHEMA_REVISION);
-    if (!nset_done(&s.obj[0]) || !nset_done(&s.obj[1]) || !nset_done(&s.obj[2])) {
+    s->obj[1].jcid = JCID_SECTION_NODE;
+    xg_of(&w, &s->obj[1].key, NEW_NODE);
+    nset_guid(&s->obj[1], PRID_ENTITY_GUID, entity);
+    nset_u64(&s->obj[1], PRID_TOPOLOGY_TIME, created);
+    s->obj[2].jcid = JCID_SECTION_META;
+    xg_of(&w, &s->obj[2].key, NEW_META);
+    nset_u32(&s->obj[2], PRID_NOTEBOOK_COLOUR, colour);
+    nset_u32(&s->obj[2], PRID_SCHEMA_READ, SCHEMA_REVISION);
+    nset_u32(&s->obj[2], PRID_SCHEMA_WRITE, SCHEMA_REVISION);
+    if (!nset_done(&s->obj[0]) || !nset_done(&s->obj[1]) || !nset_done(&s->obj[2])) {
         W_FAIL(&w, ONE_E_CORRUPT, "internal: a new object's properties do not fit");
         goto done;
     }
 
     /* size, allocate, write */
     w.writing = 0;
-    w_emit_new(&w, &s);
+    w_emit_new(&w, s);
     if (w.st != ONE_S_OK) goto done;
     sized = w.len;
     if (!$VMS_STATUS_SUCCESS(dsc64_get1(&w.out, (uint64_t) sized, zone))) { W_FAIL(&w, ONE_E_NOMEM, "out of memory"); goto done; }
     w.writing = 1;
-    w_emit_new(&w, &s);
+    w_emit_new(&w, s);
     if (w.st == ONE_S_OK && w.len != sized) W_FAIL(&w, ONE_E_CORRUPT, "internal: the two passes of the writer disagree");
     if (w.st == ONE_S_OK) {
         mem_move(out, &w.out, sizeof *out);
@@ -5567,8 +5673,1246 @@ unsigned int one_pkg_new_section(unsigned int zone, one_rand_fn rnd, const struc
     }
 done:
     if (w.out.dsc64$pq_pointer) dsc64_free1(&w.out, zone);
+    zfree(zone, s);
     mem_fill(file, 0, sizeof file);
     mem_fill(entity, 0, sizeof entity);
+    if (w.st != ONE_S_OK && why) *why = w.p.why;
+    return w.st;
+}
+
+/*
+* Function: nset_refs
+*
+* Description: A property that references objects (an ObjectID, type 0x8, or an
+*              ArrayOfObjectIDs, type 0x9 - [MS-ONESTORE] 2.6.6): the objects
+*              keys (n of them; an ObjectID takes exactly one) are noted in the
+*              set's references, in this property's place among them, and an
+*              array's value is their count, four bytes. References past
+*              NSET_REFS, or a type that references no object, mark the set
+*              full; nset_done refuses it.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       o          nobj *       -               IN/OUT
+*       prid       uint32_t     -               IN
+*       keys       one_xguid *  const           IN
+*       n          size_t       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nset_refs(nobj *o, uint32_t prid, const one_xguid *keys, size_t n)
+{
+    static const $DESCRIPTOR(k_none, "");
+    uint32_t type = (prid >> 26) & 0x1Fu;
+    size_t i;
+    if ((type != 0x8u && type != 0x9u) || (type == 0x8u && n != 1u) || n > NSET_REFS - o->nrefs) {
+        o->full = 1;
+    } else {
+        for (i = 0; i < n; i++) mem_move(&o->refs[o->nrefs++], &keys[i], sizeof keys[i]);
+        if (type == 0x9u) nset_u32(o, prid, (uint32_t) n);
+        else nset_add(o, prid, &k_none);
+    }
+}
+
+/*
+* Function: nset_spaces
+*
+* Description: A property that references object spaces (an
+*              ArrayOfObjectSpaceIDs, type 0xB): the spaces cells (n Cell IDs:
+*              a space's default context and the space, as OneNote writes such
+*              a reference in the packaging) are noted in the set's references
+*              to spaces, and the value is their count, four bytes. As
+*              nset_refs for what marks the set full.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       o          nobj *    -               IN/OUT
+*       prid       uint32_t  -               IN
+*       cells      cellid *  const           IN
+*       n          size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nset_spaces(nobj *o, uint32_t prid, const cellid *cells, size_t n)
+{
+    size_t i;
+    if (((prid >> 26) & 0x1Fu) != 0xBu || n > NSET_REFS - o->ncells) {
+        o->full = 1;
+    } else {
+        for (i = 0; i < n; i++) mem_move(&o->cells[o->ncells++], &cells[i], sizeof cells[i]);
+        nset_u32(o, prid, (uint32_t) n);
+    }
+}
+
+/*
+* Function: nset_bool
+*
+* Description: A Boolean property (type 0x2): its value is the ID's top bit
+*              ([MS-ONESTORE] 2.6.6, boolValue), and it has no bytes of its
+*              own.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       o          nobj *    -               IN/OUT
+*       prid       uint32_t  -               IN
+*       v          int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nset_bool(nobj *o, uint32_t prid, int v)
+{
+    static const $DESCRIPTOR(k_none, "");
+    nset_add(o, (prid & 0x7FFFFFFFu) | (v ? 0x80000000u : 0u), &k_none);
+}
+
+/*
+* Function: nset_small
+*
+* Description: A property of one or two bytes (types 0x3 and 0x4): v, least
+*              significant byte first, in as many bytes as the ID's type says.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       o          nobj *    -               IN/OUT
+*       prid       uint32_t  -               IN
+*       v          uint32_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nset_small(nobj *o, uint32_t prid, uint32_t v)
+{
+    uint8_t b[2];
+    struct dsc$descriptor d;
+    size_t n = ((prid >> 26) & 0x1Fu) == 0x3u ? 1u : 2u;
+    put_le(b, v, n);
+    dsc_view(&d, b, n);
+    nset_add(o, prid, &d);
+}
+
+/*
+* Function: nset_text
+*
+* Description: A string property (type 0x7) whose value is text: UTF-16LE text
+*              (an even number of bytes, without a terminator) stored as
+*              OneNote stores such a string - its length in four bytes, the
+*              text, and one 16-bit null, which the length counts (a page
+*              OneNote Online made: an empty CachedTitleString is two bytes,
+*              both zero). Text the buffers cannot hold marks the set full.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       o          nobj *              -               IN/OUT
+*       prid       uint32_t            -               IN
+*       text       dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if text is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nset_text(nobj *o, uint32_t prid, const struct dsc64$descriptor *text)
+{
+    DSC64_IN(text);
+    static const $DESCRIPTOR(k_none, "");
+    size_t n = (size_t) text->dsc64$q_length;
+    if (o->nids == NSET_IDS || n > NSET_DATA - o->ndata || NSET_DATA - o->ndata - n < 6u) {
+        o->full = 1;
+    } else {
+        /* the ID, with no bytes of its own through nset_add; then the value
+         * stored here: length, text (dsc64_get: within the text or not at
+         * all), terminator */
+        nset_add(o, prid, &k_none);
+        put_le(o->data + o->ndata, (uint64_t) (n + 2u), 4);
+        if (n && !dsc64_get(o->data + o->ndata + 4u, n, text, 0)) o->full = 1;
+        o->data[o->ndata + 4u + n] = 0;
+        o->data[o->ndata + 5u + n] = 0;
+        o->ndata += n + 6u;
+    }
+}
+
+/*
+* Function: nset_ascii
+*
+* Description: A string property (type 0x7) from an ASCII constant, stored as
+*              nset_text stores text: each character as a UTF-16 code unit, and
+*              the terminator. For the style and font names of a new page.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       o          nobj *            -               IN/OUT
+*       prid       uint32_t          -               IN
+*       ascii      dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if ascii is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nset_ascii(nobj *o, uint32_t prid, const struct dsc$descriptor *ascii)
+{
+    DSC_IN(ascii);
+    uint8_t u[64];
+    struct dsc64$descriptor t;
+    size_t i, n = ascii->dsc$w_length;
+    if (n > sizeof u / 2u) {
+        o->full = 1;
+    } else {
+        for (i = 0; i < n; i++) {
+            u[2u * i] = (uint8_t) ascii->dsc$a_pointer[i];
+            u[2u * i + 1u] = 0;
+        }
+        (void) dsc64_view(&t, u, 2u * n);
+        nset_text(o, prid, &t);
+    }
+}
+
+/* ---- a new page through cobalt -------------------------------------------------
+ *
+ * OneNote Online's "+ Page", as a Put Changes on the section's file
+ * ([MS-FSSHTTPB] 2.2.2.1.4), built on the section as the host's Query Changes
+ * answer gives it, and with that answer's storage index as the expected one -
+ * as a save (w_emit_put): a section changed meanwhile is refused with
+ * coherency failure, never overwritten. What it adds, as OneNote lays a page
+ * out (a section read from SharePoint, whose second page OneNote Online made,
+ * is the model; [MS-ONE] gives the rules):
+ *
+ *   a new page object space (PageObjectSpace, [MS-ONE] 2.1.10) - its cell is
+ *   its default context and itself, as every page's - whose one revision
+ *   declares the roots: the page manifest (content, role 1) and the page's
+ *   metadata (role 2). Its objects:
+ *     jcidPageManifestNode   ContentChildNodesOfPageManifest: the page node
+ *                            (2.2.47: "MUST be set ... exactly one element")
+ *     jcidPageMetaData       CachedTitleString (the title), the page's
+ *                            NotebookManagementEntityGuid, PageLevel 1 (a
+ *                            page, not a subpage), both schema revisions, the
+ *                            TopologyCreationTimeStamp
+ *     jcidPageNode           LastModifiedTime, StructureElementChildNodes
+ *                            (the title node), and the page's layout as
+ *                            OneNote Online writes it: its size, margins and
+ *                            their origin, portrait, collisions resolved,
+ *                            left to right
+ *     jcidTitleNode          at the page's origin, its one outline
+ *     jcidOutlineNode        the title's outline, as OneNote Online's:
+ *                            title text, not selectable, its structure kept
+ *     jcidOutlineElementNode the title's paragraph
+ *     jcidRichTextOENode     the title's text (RichEditTextUnicode, with the
+ *                            terminating null OneNote writes), its
+ *                            ParagraphStyle
+ *     jcidParagraphStyleObject  "PageTitle": Calibri Light, 20 points - the
+ *                            title style of the model
+ *   (The model's page also has a line with the date and time, a version
+ *   history context, a revision metadata root and authors; [MS-ONE] makes
+ *   none of them necessary - "if present" - and a new page goes without.)
+ *
+ *   in the section's root object space, a new revision on its current one:
+ *     the section node again, its ElementChildNodesOfSection with one more
+ *     page series at the end ([MS-ONE] 2.2.48: each "MUST reference a
+ *     jcidPageSeriesNode") - a page series is a page with its subpages, and
+ *     OneNote gives each page of a section its own (the model: two pages,
+ *     two series); every other property and reference as it was;
+ *     a new jcidPageSeriesNode: ChildGraphSpaceElementNodes, the new page's
+ *     space; MetaDataObjectsAboveGraphSpace, the page's metadata as the
+ *     section lists it (2.2.18); its own NotebookManagementEntityGuid and
+ *     TopologyCreationTimeStamp;
+ *     that jcidPageMetaData: as the page's own, under an identity of the
+ *     root space - the model has the same GUID in both.
+ *
+ * Every new part is numbered under the request's own GUID (as a save's,
+ * "the writer" above says why). Not verified here: that SharePoint and
+ * OneNote take the result; it is read back by the reader above, and the
+ * tests apply it as a host does. */
+
+/* properties of a new page, by the names [MS-ONE] 2.1.12 gives them */
+#define PRID_ELEMENT_CHILDREN   0x24001C20u   /* ElementChildNodesOf...: section, title, outline */
+#define PRID_CONTENT_CHILDREN   0x24001C1Fu   /* ContentChildNodesOf...: page manifest, outline element */
+#define PRID_STRUCTURE_CHILDREN 0x24001D5Fu   /* StructureElementChildNodes: a page's title node */
+#define PRID_META_ABOVE         0x24003442u   /* MetaDataObjectsAboveGraphSpace */
+#define PRID_CHILD_SPACES       0x2C001D63u   /* ChildGraphSpaceElementNodes */
+#define PRID_LAST_MODIFIED      0x14001D7Au   /* LastModifiedTime (a Time32) */
+#define PRID_CACHED_TITLE       0x1C001CF3u   /* CachedTitleString */
+#define PRID_PAGE_LEVEL         0x14001DFFu   /* PageLevel */
+#define PRID_PAGE_WIDTH         0x14001C01u   /* PageWidth */
+#define PRID_PAGE_HEIGHT        0x14001C02u   /* PageHeight */
+#define PRID_MARGIN_TOP         0x14001C4Cu   /* PageMarginTop */
+#define PRID_MARGIN_BOTTOM      0x14001C4Du   /* PageMarginBottom */
+#define PRID_MARGIN_LEFT        0x14001C4Eu   /* PageMarginLeft */
+#define PRID_MARGIN_RIGHT       0x14001C4Fu   /* PageMarginRight */
+#define PRID_MARGIN_ORIGIN_X    0x14001D0Fu   /* PageMarginOriginX */
+#define PRID_MARGIN_ORIGIN_Y    0x14001D10u   /* PageMarginOriginY */
+#define PRID_RESOLVE_COLLISIONS 0x08001CDCu   /* LayoutResolveChildCollisions */
+#define PRID_PORTRAIT           0x08001C8Eu   /* PortraitPage */
+#define PRID_EDIT_ROOT_RTL      0x08001C92u   /* EditRootRTL */
+#define PRID_OFFSET_HORIZ       0x14001C14u   /* OffsetFromParentHoriz */
+#define PRID_OFFSET_VERT        0x14001C15u   /* OffsetFromParentVert */
+#define PRID_ALIGN_IN_PARENT    0x14001C3Eu   /* LayoutAlignmentInParent */
+#define PRID_ALIGN_SELF         0x14001C84u   /* LayoutAlignmentSelf */
+#define PRID_COLLISION_PRIO     0x14001CF1u   /* LayoutCollisionPriority */
+#define PRID_INDENTS            0x1C001C12u   /* RgOutlineIndentDistance */
+#define PRID_CHILD_LEVEL        0x0C001C03u   /* OutlineElementChildLevel (one byte) */
+#define PRID_MAX_HEIGHT         0x14001C1Cu   /* LayoutMaxHeight */
+#define PRID_MIN_WIDTH          0x14001CECu   /* LayoutMinimumOutlineWidth */
+#define PRID_NOT_MOVABLE        0x08001CF9u   /* DescendantsCannotBeMoved */
+#define PRID_NOT_SELECTABLE     0x08001CB2u   /* CannotBeSelected */
+#define PRID_TITLE_TEXT         0x08001CB4u   /* IsTitleText */
+#define PRID_ENFORCE_STRUCTURE  0x08001C91u   /* EnforceOutlineStructure */
+#define PRID_TIGHT              0x08001CFFu   /* LayoutTightAlignment */
+#define PRID_CREATION_TIME      0x14001D09u   /* CreationTimeStamp (a Time32) */
+#define PRID_PARA_STYLE         0x2000342Cu   /* ParagraphStyle */
+#define PRID_RICH_TEXT          0x1C001C22u   /* RichEditTextUnicode */
+#define PRID_STYLE_ID           0x1C00345Au   /* ParagraphStyleId */
+#define PRID_BOLD               0x08001C04u   /* Bold */
+#define PRID_ITALIC             0x08001C05u   /* Italic */
+#define PRID_UNDERLINE          0x08001C06u   /* Underline */
+#define PRID_STRIKE             0x08001C07u   /* Strikethrough */
+#define PRID_SUPERSCRIPT        0x08001C08u   /* Superscript */
+#define PRID_SUBSCRIPT          0x08001C09u   /* Subscript */
+#define PRID_FONT               0x1C001C0Au   /* Font */
+#define PRID_FONT_SIZE          0x10001C0Bu   /* FontSize, in half-points */
+#define PRID_FONT_COLOUR        0x14001C0Cu   /* FontColor */
+#define PRID_HIGHLIGHT          0x14001C0Du   /* Highlight */
+#define PRID_SPACE_BEFORE       0x1400342Eu   /* ParagraphSpaceBefore */
+#define PRID_SPACE_AFTER        0x1400342Fu   /* ParagraphSpaceAfter */
+#define PRID_LINE_SPACING       0x14003430u   /* ParagraphLineSpacingExact */
+#define JCID_PAGE_SERIES        0x00060008u   /* jcidPageSeriesNode */
+#define JCID_PAGE_MANIFEST      0x00060037u   /* jcidPageManifestNode */
+#define JCID_PAGE_META          0x00020030u   /* jcidPageMetaData */
+#define JCID_PAGE_NODE          0x0006000Bu   /* jcidPageNode */
+#define JCID_TITLE_NODE         0x0006002Cu   /* jcidTitleNode */
+#define JCID_OUTLINE            0x0006000Cu   /* jcidOutlineNode */
+#define JCID_OUTLINE_ELEMENT    0x0006000Du   /* jcidOutlineElementNode */
+#define JCID_RICH_TEXT          0x0006000Eu   /* jcidRichTextOENode */
+#define JCID_PARA_STYLE         0x0012004Du   /* jcidParagraphStyleObject */
+
+/* values of the model's page (floats as their bits, little-endian IEEE 754) */
+#define F32_0             0x00000000u
+#define F32_0_4           0x3ECCCCCDu   /* PageMarginOriginY */
+#define F32_0_6           0x3F19999Au   /* the title outline's LayoutMaxHeight */
+#define F32_1             0x3F800000u   /* top and bottom margins, PageMarginOriginX */
+#define F32_2             0x40000000u   /* left and right margins */
+#define F32_4_5           0x40900000u   /* the title outline's LayoutMinimumOutlineWidth */
+#define F32_PAGE_WIDTH    0x41A78D50u
+#define F32_PAGE_HEIGHT   0x41AE0000u
+#define TITLE_ALIGN_NODE  0x0009000Cu   /* the title node's LayoutAlignmentInParent */
+#define TITLE_ALIGN_SELF  0x0000000Cu   /* the title outline's LayoutAlignmentSelf */
+#define COLOUR_AUTO       0xFF000000u   /* FontColor and Highlight: none set */
+#define TITLE_POINTS2     40u           /* 20 points, in half-points */
+#define PAGE_LEVEL_TOP    1u            /* PageLevel: a page, not a subpage */
+/* the seconds from 1601-01-01 (a FILETIME's start) to 1980-01-01 (a Time32's,
+ * [MS-ONE] 2.3.1), and the FILETIME's units in a second */
+#define FT_TO_1980        11960006400ull
+#define FT_PER_SECOND     10000000ull
+
+/* RgOutlineIndentDistance of the model's title outline: its 20 bytes */
+static const uint8_t K_TITLE_INDENTS[20] = {
+    0x04,0x00,0x00,0x00, 0x00,0x00,0x00,0x00, 0x00,0x00,0x00,0x00, 0x00,0x00,0x40,0x3F, 0x00,0x00,0x40,0x3F };
+
+/* the numbers of the new parts under the request's GUID */
+enum {
+    PG_SPACE = 1, PG_MANIFEST, PG_META, PG_PAGE, PG_TITLE, PG_OUTLINE, PG_ELEMENT, PG_TEXT, PG_STYLE,
+    PG_REV, PG_GROUP, PG_RMAN, PG_CMAN,
+    PG_SERIES, PG_ROOT_META, PG_ROOT_GROUP, PG_ROOT_RID, PG_ROOT_RMAN, PG_ROOT_CMAN, PG_SI
+};
+#define PG_OBJECTS   8u   /* the page space's objects; the first two its roots */
+#define PG_TITLE_MAX 510u /* bytes of a title: 255 UTF-16 code units        */
+
+/* what a new page's request is made of: the page space's objects, the root
+ * space's new ones, and the section node's new property set */
+typedef struct {
+    nobj      obj[PG_OBJECTS];   /* manifest, metadata (the roots), page,
+                                  * title, outline, element, text, style       */
+    nobj      root[2];           /* the page series, the page's metadata      */
+    struct dsc64$descriptor pset;    /* the section node's new set ...       */
+    uint64_t  nref;              /* ... and how many objects it references    */
+} npage;
+
+/* what w_root_part looks for: the role, and what it found */
+typedef struct { uint32_t role; one_xguid key; int found; } wroot;
+
+/*
+* Function: w_root_part
+*
+* Description: A part of a revision manifest: a root declare of the role sought
+*              ([MS-ONESTORE] 2.7.4: {4A3717F8-1C14-49E7-9526-81D942DE1741} and
+*              the role) is taken, unless one was found already - the chain is
+*              walked from the current revision back, and the newest
+*              declaration is the one in force. so_each's callback.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          pk *      -               IN/OUT
+*       h          soh *     const           IN
+*       ctx        void *    -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int w_root_part(pk *p, const soh *h, void *ctx)
+{
+    BLK_IN(p, pk);
+    wroot *r = (wroot *) ctx;
+    one_xguid root, obj;
+    cur c;
+    if (h->type == SO_RM_ROOT && !r->found) {
+        cur_init(p, &c, h->at, h->at + h->len);
+        c_xguid(p, &c, &root);
+        c_xguid(p, &c, &obj);
+        if (c.bad) { PK_WHY(p, "packaging: a root of a revision manifest is malformed"); return 0; }
+        if (xis(&root, r->role, K_REV_ROOT)) {
+            mem_move(&r->key, &obj, sizeof obj);
+            r->found = 1;
+        }
+    }
+    return 1;
+}
+
+/*
+* Function: w_root_of
+*
+* Description: The object that is the root of role role of the object space
+*              osid: its cell in the default context (the reader's), that
+*              cell's current revision, and back along the revision chain -
+*              bounded by CHAIN_MAX, no revision twice - to the newest root
+*              declare of that role. 1 with the object's identity in *key, or 0
+*              with the reason in w (W_FAIL).
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       w          pkw *        -               IN/OUT
+*       osid       one_xguid *  const           IN
+*       role       uint32_t     -               IN
+*       key        one_xguid *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int w_root_of(pkw *w, const one_xguid *osid, uint32_t role, one_xguid *key)
+{
+    BLK_IN(w, pkw);
+    pk *p = &w->p;
+    const delem *cm, *e, **chain;
+    one_xguid rev;
+    rhead h;
+    wroot r;
+    size_t i, k, nchain = 0;
+    int ok = 1;
+
+    for (i = 0; i < w->nwm; i++)
+        if (w->wm[i].type == SO_SI_CELL && xis(&w->wm[i].cell.a, 1, K_ROOT_DATA) && xeq(&w->wm[i].cell.b, osid)) break;
+    if (i == w->nwm) { W_FAIL(w, ONE_E_CORRUPT, "cobalt: the section's root object space has no cell"); return 0; }
+    cm = find_elem(p, &w->wm[i].map, DE_CELL_MANIFEST);
+    if (!cm) { W_FAIL(w, ONE_E_CORRUPT, "cobalt: the root object space's cell manifest is missing"); return 0; }
+    mem_fill(&rev, 0, sizeof rev);
+    if (!so_each(p, cm->body, SO_DATA_ELEMENT, cur_part, &rev, (size_t *) 0)) {
+        W_FAIL(w, ONE_E_CORRUPT, "cobalt: the root object space's cell manifest cannot be read");
+        return 0;
+    }
+    /* the chain, newest first, bounded and without repeats (as w_space) */
+    chain = (const delem **) zalloc(p->zone, CHAIN_MAX * sizeof(const delem *));
+    if (!chain) { W_FAIL(w, ONE_E_NOMEM, "out of memory"); return 0; }
+    mem_fill(&r, 0, sizeof r);
+    r.role = role;
+    while (ok && !r.found && !xnull(&rev)) {
+        e = find_rev(p, &rev);
+        ok = e && nchain < CHAIN_MAX;
+        for (k = 0; ok && k < nchain; k++) ok = chain[k] != e;
+        if (ok) {
+            chain[nchain++] = e;
+            ok = so_each(p, e->body, SO_DATA_ELEMENT, w_root_part, &r, (size_t *) 0) && rev_head(p, e, &h);
+        }
+        if (ok) mem_move(&rev, &h.base, sizeof rev);
+    }
+    zfree(p->zone, (void *) chain);
+    if (!r.found) { W_FAIL(w, ONE_E_CORRUPT, "cobalt: the section's root object space declares no section node"); return 0; }
+    mem_move(key, &r.key, sizeof r.key);
+    return 1;
+}
+
+/* where the section node's arrays are split for the new page series: the
+ * objects it references (count first) end at refs_end, and the new one
+ * goes in at ins_at - after the last of its ElementChildNodesOfSection */
+typedef struct {
+    uint64_t nref;               /* the objects it references, now            */
+    size_t   after_count;        /* the first Extended GUID, after the count  */
+    size_t   ins_at;             /* where the new one goes                    */
+    size_t   arrays_end;         /* the end of both arrays                    */
+} wsplit;
+
+/*
+* Function: w_page_section
+*
+* Description: The section node's property set with one more page series, the
+*              new one, ser, at the end of its ElementChildNodesOfSection - or
+*              that property added, with the one series, where the node has
+*              none (a section has no page series by default, [MS-ONE] 2.2.48;
+*              a new section's node has none). The set is read as [MS-ONESTORE]
+*              2.6 lays it out: the stream of object references (OIDs) and,
+*              where present, of object spaces and contexts; the count of
+*              properties, their IDs, their values. A property's objects are
+*              its CompactIDs in OIDs, in the order of the IDs (2.6.1), an
+*              ObjectID one, an ArrayOfObjectIDs as many as its value says; so
+*              the new reference goes in after those of ElementChildNodes, the
+*              array's count grows by one, and the OIDs count too. The same
+*              place in the object's Extended GUID array takes the new series'
+*              identity (sp says where; w_page_root writes the arrays). Every
+*              other byte is copied as it was. A set with a property that holds
+*              properties (types 0x10, 0x11), whose references this does not
+*              count, or whose references do not add up, is refused. 1 with the
+*              new set in pg->pset (zone memory), or 0 with the reason in w.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       w          pkw *        -               IN/OUT
+*       pg         npage *      -               IN/OUT
+*       ser        one_xguid *  const           IN
+*       sp         wsplit *     -               OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int w_page_section(pkw *w, npage *pg, const one_xguid *ser, wsplit *sp)
+{
+    BLK_IN(w, pkw);
+    const wobj *o = &w->ob[0];
+    const struct dsc64$descriptor *img = &w->p.file;
+    struct dsc64$descriptor part;
+    uint8_t b[4];
+    size_t at = o->pset_at, end = o->pset_at + o->pset_len, oids_at, streams_end, prids_at, data_at, off;
+    size_t value_at = 0, newlen, put, k;
+    uint32_t h1, h, id, type, nprops = 0, cnt = 0, oid = 0, ins = 0, refs;
+    uint64_t vsize;
+    int found = 0, ok;
+    cur c;
+    one_xguid g;
+
+    /* the streams: OIDs, then OSIDs unless OsidStreamNotPresent, then
+     * ContextIDs if the OSIDs header says ExtendedStreamsPresent */
+    ok = dsc64_get(b, 4, img, at);
+    h1 = (uint32_t) b[0] | ((uint32_t) b[1] << 8) | ((uint32_t) b[2] << 16) | ((uint32_t) b[3] << 24);
+    oids_at = at + 4u;
+    off = oids_at + 4u * (size_t) (h1 & 0xFFFFFFu);
+    if (ok && !(h1 & 0x80000000u)) {
+        ok = dsc64_get(b, 4, img, off);
+        h = (uint32_t) b[0] | ((uint32_t) b[1] << 8) | ((uint32_t) b[2] << 16) | ((uint32_t) b[3] << 24);
+        off += 4u + 4u * (size_t) (h & 0xFFFFFFu);
+        if (ok && (h & 0x40000000u)) {
+            ok = dsc64_get(b, 4, img, off);
+            h = (uint32_t) b[0] | ((uint32_t) b[1] << 8) | ((uint32_t) b[2] << 16) | ((uint32_t) b[3] << 24);
+            off += 4u + 4u * (size_t) (h & 0xFFFFFFu);
+        }
+    }
+    streams_end = off;
+    ok = ok && streams_end <= end && dsc64_get(b, 2, img, off);
+    nprops = (uint32_t) b[0] | ((uint32_t) b[1] << 8);
+    prids_at = off + 2u;
+    data_at = prids_at + 4u * (size_t) nprops;
+    off = data_at;
+    ok = ok && data_at <= end;
+    /* the properties in order: each value's size by its type (2.6.6), and
+     * the objects each references */
+    for (k = 0; ok && k < nprops; k++) {
+        ok = dsc64_get(b, 4, img, prids_at + 4u * k);
+        id = (uint32_t) b[0] | ((uint32_t) b[1] << 8) | ((uint32_t) b[2] << 16) | ((uint32_t) b[3] << 24);
+        type = (id >> 26) & 0x1Fu;
+        vsize = 0;
+        refs = 0;
+        if (type == 0x3u) vsize = 1;
+        else if (type == 0x4u) vsize = 2;
+        else if (type == 0x5u) vsize = 4;
+        else if (type == 0x6u) vsize = 8;
+        else if (type == 0x8u) refs = 1;
+        else if (type == 0x7u || type == 0x9u || type == 0xBu || type == 0xDu) {
+            /* a length, or a count of references, in four bytes */
+            ok = ok && dsc64_get(b, 4, img, off);
+            cnt = (uint32_t) b[0] | ((uint32_t) b[1] << 8) | ((uint32_t) b[2] << 16) | ((uint32_t) b[3] << 24);
+            vsize = type == 0x7u ? 4u + (uint64_t) cnt : 4u;
+            if (type == 0x9u) refs = cnt;
+        } else if (type != 0x1u && type != 0x2u && type != 0xAu && type != 0xCu) {
+            ok = 0;
+        }
+        if (ok && (id & 0x7FFFFFFFu) == PRID_ELEMENT_CHILDREN) {
+            found = 1;
+            value_at = off;
+            ins = oid + refs;
+        }
+        oid += refs;
+        ok = ok && vsize <= (uint64_t) (end - off);
+        off += (size_t) vsize;
+    }
+    if (!ok || oid != (h1 & 0xFFFFFFu) || (uint64_t) oid != o->nref || o->ncell != 0) {
+        W_FAIL(w, ONE_E_UNSUPPORTED, "cobalt: the section node's property set is not one this writer can extend");
+        return 0;
+    }
+    if (!found) ins = oid;
+
+    /* the new set: OIDs with the new CompactID at ins, the other streams,
+     * the IDs (and the new one at the end where the property was missing),
+     * the values (the count of ElementChildNodes one more, or the new count
+     * of 1 after the last value), and whatever followed the values */
+    newlen = o->pset_len + 4u + (found ? 0u : 8u);
+    if (!$VMS_STATUS_SUCCESS(dsc64_get1(&pg->pset, (uint64_t) newlen, w->p.zone))) {
+        W_FAIL(w, ONE_E_NOMEM, "out of memory");
+        return 0;
+    }
+    put = 0;
+    put_le(b, (uint64_t) ((h1 & 0xFF000000u) | (oid + 1u)), 4);
+    ok = $VMS_STATUS_SUCCESS(dsc64_view(&part, b, 4)) && dsc64_put(&pg->pset, put, &part);
+    put += 4;
+    dsc64_part(&part, img, oids_at, 4u * (uint64_t) ins);
+    ok = ok && dsc64_put(&pg->pset, put, &part);
+    put += 4u * (size_t) ins;
+    put_le(b, (uint64_t) (ser->n & 0xFFu), 4);
+    ok = ok && $VMS_STATUS_SUCCESS(dsc64_view(&part, b, 4)) && dsc64_put(&pg->pset, put, &part);
+    put += 4;
+    dsc64_part(&part, img, oids_at + 4u * (uint64_t) ins, streams_end - oids_at - 4u * (size_t) ins);
+    ok = ok && dsc64_put(&pg->pset, put, &part);
+    put += streams_end - oids_at - 4u * (size_t) ins;
+    put_le(b, (uint64_t) (nprops + (found ? 0u : 1u)), 2);
+    ok = ok && $VMS_STATUS_SUCCESS(dsc64_view(&part, b, 2)) && dsc64_put(&pg->pset, put, &part);
+    put += 2;
+    dsc64_part(&part, img, prids_at, 4u * (uint64_t) nprops);
+    ok = ok && dsc64_put(&pg->pset, put, &part);
+    put += 4u * (size_t) nprops;
+    if (!found) {
+        put_le(b, PRID_ELEMENT_CHILDREN, 4);
+        ok = ok && $VMS_STATUS_SUCCESS(dsc64_view(&part, b, 4)) && dsc64_put(&pg->pset, put, &part);
+        put += 4;
+        dsc64_part(&part, img, data_at, off - data_at);
+        ok = ok && dsc64_put(&pg->pset, put, &part);
+        put += off - data_at;
+        put_le(b, 1u, 4);
+        ok = ok && $VMS_STATUS_SUCCESS(dsc64_view(&part, b, 4)) && dsc64_put(&pg->pset, put, &part);
+        put += 4;
+        value_at = off;
+    } else {
+        dsc64_part(&part, img, data_at, value_at - data_at);
+        ok = ok && dsc64_put(&pg->pset, put, &part);
+        put += value_at - data_at;
+        ok = ok && dsc64_get(b, 4, img, value_at);
+        cnt = (uint32_t) b[0] | ((uint32_t) b[1] << 8) | ((uint32_t) b[2] << 16) | ((uint32_t) b[3] << 24);
+        put_le(b, (uint64_t) cnt + 1u, 4);
+        ok = ok && $VMS_STATUS_SUCCESS(dsc64_view(&part, b, 4)) && dsc64_put(&pg->pset, put, &part);
+        put += 4;
+        value_at += 4u;
+    }
+    dsc64_part(&part, img, value_at, end - value_at);
+    ok = ok && dsc64_put(&pg->pset, put, &part);
+    put += end - value_at;
+    if (!ok || put != newlen) {
+        W_FAIL(w, ONE_E_CORRUPT, "internal: the section node's new property set does not add up");
+        return 0;
+    }
+
+    /* the Extended GUID array: its count, then each identity; the new one
+     * goes before the ins-th (after the last, when ins is the count) */
+    cur_init(&w->p, &c, o->arrays_at, o->arrays_end);
+    sp->nref = c_cu64(&w->p, &c);
+    sp->after_count = c.at;
+    sp->ins_at = c.at;
+    for (k = 0; !c.bad && k < (size_t) sp->nref; k++) {
+        c_xguid(&w->p, &c, &g);
+        if (k + 1u == (size_t) ins) sp->ins_at = c.at;
+    }
+    sp->arrays_end = o->arrays_end;
+    if (c.bad || sp->nref != o->nref) {
+        W_FAIL(w, ONE_E_CORRUPT, "cobalt: the section node's references do not match its property set");
+        return 0;
+    }
+    sp->nref++;
+    pg->nref = sp->nref;
+    return 1;
+}
+
+/*
+* Function: w_page_objects
+*
+* Description: The new page's objects (the comment "a new page through cobalt"
+*              lists them and their properties): the page space's eight in
+*              pg->obj - the manifest and the metadata first, as the revision's
+*              roots of role 1 and 2 - and the root space's page series and
+*              page metadata in pg->root. title is the title in UTF-16LE
+*              without a terminator; created a FILETIME, from which the Time32
+*              of LastModifiedTime and CreationTimeStamp is taken (seconds
+*              since 1980, [MS-ONE] 2.3.1); page and series are the
+*              NotebookManagementEntityGuid of the page and of its series. 1,
+*              or 0 where a set did not fit (nset_done).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               const           IN
+*       pg         npage *             -               IN/OUT
+*       title      dsc64$descriptor *  const           IN
+*       created    uint64_t            -               IN
+*       page       uint8_t *           const           IN
+*       series     uint8_t *           const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if title is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int w_page_objects(const pkw *w, npage *pg, const struct dsc64$descriptor *title, uint64_t created,
+                          const uint8_t *page, const uint8_t *series)
+{
+    BLK_IN(w, pkw);
+    DSC64_IN(title);
+    static const $DESCRIPTOR(k_style, "PageTitle");
+    static const $DESCRIPTOR(k_font, "Calibri Light");
+    nobj *m;
+    one_xguid key;
+    cellid cell;
+    uint64_t secs = created / FT_PER_SECOND;
+    uint32_t t32 = secs > FT_TO_1980 && secs - FT_TO_1980 < 0xFFFFFFFFull ? (uint32_t) (secs - FT_TO_1980) : 0u;
+    size_t i;
+    int ok = 1;
+
+    for (i = 0; i < PG_OBJECTS; i++) mem_fill(&pg->obj[i], 0, sizeof pg->obj[i]);
+    for (i = 0; i < 2u; i++) mem_fill(&pg->root[i], 0, sizeof pg->root[i]);
+
+    /* the page manifest: its one page node */
+    m = &pg->obj[0];
+    m->jcid = JCID_PAGE_MANIFEST;
+    xg_of(w, &m->key, PG_MANIFEST);
+    xg_of(w, &key, PG_PAGE);
+    nset_refs(m, PRID_CONTENT_CHILDREN, &key, 1);
+
+    /* the page's metadata, and the same as the section lists it */
+    for (i = 0; i < 2u; i++) {
+        m = i ? &pg->root[1] : &pg->obj[1];
+        m->jcid = JCID_PAGE_META;
+        xg_of(w, &m->key, i ? PG_ROOT_META : PG_META);
+        nset_text(m, PRID_CACHED_TITLE, title);
+        nset_guid(m, PRID_ENTITY_GUID, page);
+        nset_u32(m, PRID_PAGE_LEVEL, PAGE_LEVEL_TOP);
+        nset_u32(m, PRID_SCHEMA_READ, SCHEMA_REVISION);
+        nset_u32(m, PRID_SCHEMA_WRITE, SCHEMA_REVISION);
+        nset_u64(m, PRID_TOPOLOGY_TIME, created);
+    }
+
+    /* the page node: its title node, its layout */
+    m = &pg->obj[2];
+    m->jcid = JCID_PAGE_NODE;
+    xg_of(w, &m->key, PG_PAGE);
+    nset_u32(m, PRID_LAST_MODIFIED, t32);
+    xg_of(w, &key, PG_TITLE);
+    nset_refs(m, PRID_STRUCTURE_CHILDREN, &key, 1);
+    nset_bool(m, PRID_RESOLVE_COLLISIONS, 1);
+    nset_bool(m, PRID_PORTRAIT, 1);
+    nset_u32(m, PRID_MARGIN_TOP, F32_1);
+    nset_u32(m, PRID_MARGIN_BOTTOM, F32_1);
+    nset_u32(m, PRID_MARGIN_LEFT, F32_2);
+    nset_u32(m, PRID_MARGIN_RIGHT, F32_2);
+    nset_u32(m, PRID_PAGE_WIDTH, F32_PAGE_WIDTH);
+    nset_u32(m, PRID_PAGE_HEIGHT, F32_PAGE_HEIGHT);
+    nset_bool(m, PRID_EDIT_ROOT_RTL, 0);
+    nset_u32(m, PRID_MARGIN_ORIGIN_X, F32_1);
+    nset_u32(m, PRID_MARGIN_ORIGIN_Y, F32_0_4);
+
+    /* the title node, at the page's origin, and its outline */
+    m = &pg->obj[3];
+    m->jcid = JCID_TITLE_NODE;
+    xg_of(w, &m->key, PG_TITLE);
+    nset_u32(m, PRID_LAST_MODIFIED, t32);
+    nset_u32(m, PRID_OFFSET_HORIZ, F32_0);
+    nset_u32(m, PRID_OFFSET_VERT, F32_0);
+    nset_u32(m, PRID_ALIGN_IN_PARENT, TITLE_ALIGN_NODE);
+    nset_u32(m, PRID_ALIGN_SELF, 0u);
+    nset_u32(m, PRID_COLLISION_PRIO, 0u);
+    xg_of(w, &key, PG_OUTLINE);
+    nset_refs(m, PRID_ELEMENT_CHILDREN, &key, 1);
+
+    /* the title's outline */
+    m = &pg->obj[4];
+    m->jcid = JCID_OUTLINE;
+    xg_of(w, &m->key, PG_OUTLINE);
+    nset_u32(m, PRID_LAST_MODIFIED, t32);
+    xg_of(w, &key, PG_ELEMENT);
+    nset_refs(m, PRID_ELEMENT_CHILDREN, &key, 1);
+    {
+        uint8_t v[4u + sizeof K_TITLE_INDENTS];
+        struct dsc$descriptor d;
+        put_le(v, sizeof K_TITLE_INDENTS, 4);
+        mem_move(v + 4, K_TITLE_INDENTS, sizeof K_TITLE_INDENTS);
+        dsc_view(&d, v, sizeof v);
+        nset_add(m, PRID_INDENTS, &d);
+    }
+    nset_small(m, PRID_CHILD_LEVEL, 1u);
+    nset_u32(m, PRID_MAX_HEIGHT, F32_0_6);
+    nset_bool(m, PRID_NOT_MOVABLE, 1);
+    nset_bool(m, PRID_NOT_SELECTABLE, 1);
+    nset_bool(m, PRID_TITLE_TEXT, 1);
+    nset_bool(m, PRID_ENFORCE_STRUCTURE, 1);
+    nset_u32(m, PRID_MIN_WIDTH, F32_4_5);
+    nset_bool(m, PRID_TIGHT, 1);
+    nset_u32(m, PRID_ALIGN_IN_PARENT, 0u);
+    nset_u32(m, PRID_ALIGN_SELF, TITLE_ALIGN_SELF);
+
+    /* the title's paragraph */
+    m = &pg->obj[5];
+    m->jcid = JCID_OUTLINE_ELEMENT;
+    xg_of(w, &m->key, PG_ELEMENT);
+    nset_u32(m, PRID_LAST_MODIFIED, t32);
+    nset_u32(m, PRID_CREATION_TIME, t32);
+    nset_small(m, PRID_CHILD_LEVEL, 1u);
+    xg_of(w, &key, PG_TEXT);
+    nset_refs(m, PRID_CONTENT_CHILDREN, &key, 1);
+    nset_bool(m, PRID_NOT_SELECTABLE, 1);
+    nset_bool(m, PRID_TITLE_TEXT, 1);
+
+    /* the title's text and its style */
+    m = &pg->obj[6];
+    m->jcid = JCID_RICH_TEXT;
+    xg_of(w, &m->key, PG_TEXT);
+    nset_u32(m, PRID_LAST_MODIFIED, t32);
+    xg_of(w, &key, PG_STYLE);
+    nset_refs(m, PRID_PARA_STYLE, &key, 1);
+    nset_bool(m, PRID_TITLE_TEXT, 1);
+    nset_text(m, PRID_RICH_TEXT, title);
+
+    m = &pg->obj[7];
+    m->jcid = JCID_PARA_STYLE;
+    xg_of(w, &m->key, PG_STYLE);
+    nset_ascii(m, PRID_STYLE_ID, &k_style);
+    nset_bool(m, PRID_BOLD, 0);
+    nset_bool(m, PRID_ITALIC, 0);
+    nset_bool(m, PRID_UNDERLINE, 0);
+    nset_u32(m, PRID_FONT_COLOUR, COLOUR_AUTO);
+    nset_u32(m, PRID_SPACE_BEFORE, 0u);
+    nset_u32(m, PRID_SPACE_AFTER, 0u);
+    nset_u32(m, PRID_LINE_SPACING, 0u);
+    nset_bool(m, PRID_STRIKE, 0);
+    nset_u32(m, PRID_HIGHLIGHT, COLOUR_AUTO);
+    nset_bool(m, PRID_SUBSCRIPT, 0);
+    nset_bool(m, PRID_SUPERSCRIPT, 0);
+    nset_ascii(m, PRID_FONT, &k_font);
+    nset_small(m, PRID_FONT_SIZE, TITLE_POINTS2);
+
+    /* the page series: the page's space, as a Cell ID of its default
+     * context and itself, and the page's metadata as the section lists it */
+    m = &pg->root[0];
+    m->jcid = JCID_PAGE_SERIES;
+    xg_of(w, &m->key, PG_SERIES);
+    mem_move(cell.a.guid, K_ROOT_DATA, 16);
+    cell.a.n = 1u;
+    xg_of(w, &cell.b, PG_SPACE);
+    nset_spaces(m, PRID_CHILD_SPACES, &cell, 1);
+    nset_guid(m, PRID_ENTITY_GUID, series);
+    nset_u64(m, PRID_TOPOLOGY_TIME, created);
+    xg_of(w, &key, PG_ROOT_META);
+    nset_refs(m, PRID_META_ABOVE, &key, 1);
+
+    for (i = 0; i < PG_OBJECTS; i++) ok = nset_done(&pg->obj[i]) && ok;
+    for (i = 0; i < 2u; i++) ok = nset_done(&pg->root[i]) && ok;
+    return ok;
+}
+
+/*
+* Function: w_page_root
+*
+* Description: The root space's new object group: the section node declared
+*              again - its other partitions copied as the group that declared
+*              it last has them, its property set the new one (pg->pset), its
+*              arrays those of sp (the new series' identity at its place among
+*              the objects referenced, the spaces as they were) and its
+*              declaration counting them - then the page series and the page's
+*              metadata as new objects (w_new_object).
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       w          pkw *        -               IN/OUT
+*       pg         npage *      const           IN
+*       sp         wsplit *     const           IN
+*       ser        one_xguid *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_page_root(pkw *w, const npage *pg, const wsplit *sp, const one_xguid *ser)
+{
+    BLK_IN(w, pkw);
+    const wobj *o = &w->ob[0];
+    const one_xguid *key = &w->ed[0].key;
+    size_t i, plen = (size_t) pg->pset.dsc64$q_length;
+    size_t arrays = sz_cu64(sp->nref) + (sp->arrays_end - sp->after_count) + sz_xguid(ser);
+    one_xguid g;
+
+    xg_of(w, &g, PG_ROOT_GROUP);
+    w_elem_start_id(w, &g, DE_OBJECT_GROUP);
+    w_start(w, SO_DECLS, 1, 0);
+    for (i = 0; i < o->nparts; i++) {
+        const wpart *t = &o->parts[i];
+        if (i != o->main) {
+            w_src(w, t->decl_at, t->decl_end - t->decl_at);
+        } else {
+            w_start(w, SO_OBJ_DECL, 0, sz_xguid(key) + sz_cu64(PART_DATA) + sz_cu64(plen) + sz_cu64(pg->nref) +
+                                       sz_cu64(o->ncell));
+            w_xguid(w, key);
+            w_cu64(w, PART_DATA);
+            w_cu64(w, (uint64_t) plen);
+            w_cu64(w, pg->nref);
+            w_cu64(w, o->ncell);
+        }
+    }
+    for (i = 0; i < 2u; i++) w_new_object(w, &pg->root[i], 1);
+    w_end(w, SO_DECLS);
+    w_start(w, SO_DATAS, 1, 0);
+    for (i = 0; i < o->nparts; i++) {
+        const wpart *t = &o->parts[i];
+        if (i != o->main) {
+            w_src(w, t->data_at, t->data_end - t->data_at);
+        } else {
+            w_start(w, SO_OBJ_DATA, 0, arrays + sz_cu64(plen) + plen);
+            w_cu64(w, sp->nref);
+            w_src(w, sp->after_count, sp->ins_at - sp->after_count);
+            w_xguid(w, ser);
+            w_src(w, sp->ins_at, sp->arrays_end - sp->ins_at);
+            w_cu64(w, (uint64_t) plen);
+            w_dx(w, &pg->pset);
+        }
+    }
+    for (i = 0; i < 2u; i++) w_new_object(w, &pg->root[i], 0);
+    w_end(w, SO_DATAS);
+    w_end(w, SO_DATA_ELEMENT);
+}
+
+/*
+* Function: w_emit_page
+*
+* Description: The new page's Put Changes request (the comment "a new page
+*              through cobalt" says what it adds; w_emit_put has the reasons
+*              for the shape). Sizes when w->writing is 0, writes when 1. The
+*              head (the new storage index, the expected one: the answer's, and
+*              the flags of a save); the root space's object group
+*              (w_page_root), revision manifest - on its current revision, no
+*              root declares - and cell manifest; the page space's object
+*              group, revision manifest - no base, the manifest and the
+*              metadata declared roots of role 1 and 2 (w_new_cell) - and cell
+*              manifest; the new storage index with only what changes: the root
+*              cell's mapping (its Cell ID copied, its new cell manifest), the
+*              page cell's, the two revisions'; then the expected storage index
+*              as the host sent it.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       w          pkw *     -               IN/OUT
+*       pg         npage *   const           IN
+*       sp         wsplit *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_emit_page(pkw *w, const npage *pg, const wsplit *sp)
+{
+    BLK_IN(w, pkw);
+    const welem *old = &w->el[w->si_el];
+    const wmap *m = &w->wm[w->sp[0].map];
+    one_xguid si, ser, x, y, space, rev, group;
+
+    w->len = 0;
+    w->ser = 0;
+    xg_of(w, &si, PG_SI);
+    xg_of(w, &ser, PG_SERIES);
+    xg_of(w, &space, PG_SPACE);
+    xg_of(w, &rev, PG_REV);
+    xg_of(w, &group, PG_GROUP);
+    w_put_head(w, &si, &w->p.si, (uint8_t) PUT_FLAGS);
+
+    /* the root space: its group, a revision on its current one, its cell */
+    w_page_root(w, pg, sp, &ser);
+    xg_of(w, &x, PG_ROOT_RID);
+    xg_of(w, &y, PG_ROOT_GROUP);
+    w_elem_start(w, PG_ROOT_RMAN, DE_REVISION_MANIFEST);
+    w_start(w, SO_RM, 0, sz_xguid(&x) + sz_xguid(&w->sp[0].rev));
+    w_xguid(w, &x);
+    w_xguid(w, &w->sp[0].rev);
+    w_start(w, SO_RM_GROUP, 0, sz_xguid(&y));
+    w_xguid(w, &y);
+    w_end(w, SO_DATA_ELEMENT);
+    w_elem_start(w, PG_ROOT_CMAN, DE_CELL_MANIFEST);
+    w_start(w, SO_CM_CURRENT, 0, sz_xguid(&x));
+    w_xguid(w, &x);
+    w_end(w, SO_DATA_ELEMENT);
+
+    /* the page space: its group, its first revision with the two roots,
+     * its cell */
+    w_new_group(w, &group, pg->obj, PG_OBJECTS);
+    w_new_cell(w, PG_RMAN, PG_CMAN, &rev, pg->obj, 2, &group);
+
+    /* the new storage index: only what changes */
+    w_elem_start(w, PG_SI, DE_STORAGE_INDEX);
+    xg_of(w, &x, PG_ROOT_CMAN);
+    w_start(w, SO_SI_CELL, 0, (m->cell_end - m->own) + sz_xguid(&x) + sz_serial(w));
+    w_src(w, m->own, m->cell_end - m->own);
+    w_xguid(w, &x);
+    w_serial(w);
+    xg_of(w, &x, PG_CMAN);
+    w_start(w, SO_SI_CELL, 0, w_new_cell_id((pkw *) 0, &space) + sz_xguid(&x) + sz_serial(w));
+    (void) w_new_cell_id(w, &space);
+    w_xguid(w, &x);
+    w_serial(w);
+    xg_of(w, &x, PG_ROOT_RID);
+    xg_of(w, &y, PG_ROOT_RMAN);
+    w_start(w, SO_SI_REVISION, 0, sz_xguid(&x) + sz_xguid(&y) + sz_serial(w));
+    w_xguid(w, &x);
+    w_xguid(w, &y);
+    w_serial(w);
+    xg_of(w, &y, PG_RMAN);
+    w_start(w, SO_SI_REVISION, 0, sz_xguid(&rev) + sz_xguid(&y) + sz_serial(w));
+    w_xguid(w, &rev);
+    w_xguid(w, &y);
+    w_serial(w);
+    w_end(w, SO_DATA_ELEMENT);
+    /* the expected storage index: the one read, as the host sent it */
+    w_src(w, old->at, old->end - old->at);
+    w_end(w, SO_PACKAGE);
+    w_end(w, SO_REQUEST);
+}
+
+/*
+* Function: one_pkg_new_page
+*
+* Description: The Put Changes request adding a page, titled title, at the end
+*              of the section read from the cobalt answer file (onepkg.h says
+*              what goes in and out; the comment "a new page through cobalt"
+*              what the request adds and why). The answer is read as a save
+*              reads it (w_begin); the storage manifest's data root names the
+*              root object space, its content root the section node, which is
+*              found in the space's current revision as an edited object is
+*              (w_space); its new property set is made (w_page_section), the
+*              page's objects (w_page_objects); the request sized, allocated in
+*              zone and written (w_emit_page).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       rnd        one_rand_fn         -               IN
+*       title      dsc64$descriptor *  const           IN
+*       created    uint64_t            -               IN
+*       out        dsc64$descriptor *  -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file or
+*               title are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_pkg_new_page(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                              const struct dsc64$descriptor *title, uint64_t created,
+                              struct dsc64$descriptor *out, const struct dsc$descriptor **why)
+{
+    DSC64_IN_OPT(file);
+    DSC64_IN(title);
+    pkw w;
+    one_pkg_edit pe;
+    struct dsc64$descriptor src;
+    npage *pg = (npage *) 0;
+    wsplit sp;
+    one_xguid section;
+    uint8_t page[16], series[16];
+    size_t i, sized;
+
+    if (!out) { ONE_WHY(why, "no place for the request"); return ONE_E_BADARG; }
+    dsc64_init(out);
+    if (!file || !rnd) { ONE_WHY(why, "no section, or no random source for new GUIDs"); return ONE_E_BADARG; }
+    if ((title->dsc64$q_length & 1u) || title->dsc64$q_length > PG_TITLE_MAX) {
+        ONE_WHY(why, "a title of an odd number of bytes, or longer than 255 characters");
+        return ONE_E_BADARG;
+    }
+    if (!one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
+
+    /* the answer as a view of its own (as w_save) */
+    dsc64_part(&src, file, 0, file->dsc64$q_length);
+    if (!w_begin(&w, zone, &src, 1)) goto done;
+    /* the root object space: the storage manifest's data root (2.7.1) */
+    for (i = 0; i < w.p.nel; i++)
+        if (w.p.el[i].type == DE_STORAGE_MANIFEST &&
+            !so_each(&w.p, w.p.el[i].body, SO_DATA_ELEMENT, manifest_part, (void *) 0, (size_t *) 0)) {
+            W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the storage manifest cannot be read");
+            goto done;
+        }
+    if (!w.p.has_data) { W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the answer names no root object space"); goto done; }
+    /* the section node: the root space's content root ([MS-ONE] 2.1.14),
+     * found in the space's current revision as an edited object is */
+    if (!w_root_of(&w, &w.p.data_cell.b, ROLE_CONTENT, &section)) goto done;
+    mem_fill(&pe, 0, sizeof pe);
+    blk_init(&pe.blk, one_pkg_edit_BID, sizeof pe);
+    mem_move(&pe.osid, &w.p.data_cell.b, sizeof pe.osid);
+    mem_move(&pe.key, &section, sizeof pe.key);
+    dsc64_init(&pe.pset);
+    w.ed = &pe;
+    w.ned = 1;
+    w.sp = (wspace *) zalloc(zone, sizeof(wspace));
+    w.ob = (wobj *) zalloc(zone, sizeof(wobj));
+    pg = (npage *) zalloc(zone, sizeof(npage));
+    if (!w.sp || !w.ob || !pg) { W_FAIL(&w, ONE_E_NOMEM, "out of memory"); goto done; }
+    mem_fill(w.sp, 0, sizeof(wspace));
+    mem_fill(w.ob, 0, sizeof(wobj));
+    mem_fill(pg, 0, sizeof(npage));
+    dsc64_init(&pg->pset);
+    mem_move(&w.sp[0].osid, &w.p.data_cell.b, sizeof w.sp[0].osid);
+    w.nsp = 1;
+    w.ob[0].sp = 0;
+    if (!w_space(&w, 0)) { W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the section's root object space cannot be read"); goto done; }
+    if (!w.ob[0].found) { W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the section node is not in its space's current revision"); goto done; }
+
+    /* the request's GUIDs: its parts', its serial numbers', the page's and
+     * its series' NotebookManagementEntityGuid */
+    if (!w_guid(rnd, w.gid) || !w_guid(rnd, w.gser) || !w_guid(rnd, page) || !w_guid(rnd, series)) {
+        W_FAIL(&w, ONE_E_BADARG, "no random bytes for a new GUID");
+        goto done;
+    }
+    {
+        one_xguid ser;
+        xg_of(&w, &ser, PG_SERIES);
+        if (!w_page_section(&w, pg, &ser, &sp)) goto done;
+    }
+    if (!w_page_objects(&w, pg, title, created, page, series)) {
+        W_FAIL(&w, ONE_E_BADARG, "the new page's objects do not fit (a title too long)");
+        goto done;
+    }
+
+    /* size, allocate, write */
+    w.writing = 0;
+    w_emit_page(&w, pg, &sp);
+    if (w.st != ONE_S_OK) goto done;
+    sized = w.len;
+    if (!$VMS_STATUS_SUCCESS(dsc64_get1(&w.out, (uint64_t) sized, zone))) { W_FAIL(&w, ONE_E_NOMEM, "out of memory"); goto done; }
+    w.writing = 1;
+    w_emit_page(&w, pg, &sp);
+    if (w.st == ONE_S_OK && w.len != sized) W_FAIL(&w, ONE_E_CORRUPT, "internal: the two passes of the writer disagree");
+    if (w.st == ONE_S_OK) {
+        mem_move(out, &w.out, sizeof *out);
+        dsc64_init(&w.out);
+    }
+done:
+    /* success is a request (onepkg.h): a step that stopped without saying
+     * why is a failure all the same, never an empty success */
+    if (w.st == ONE_S_OK && !out->dsc64$pq_pointer) W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the section cannot be read");
+    if (w.out.dsc64$pq_pointer) dsc64_free1(&w.out, zone);
+    if (pg) {
+        if (pg->pset.dsc64$pq_pointer) dsc64_free1(&pg->pset, zone);
+        zfree(zone, pg);
+    }
+    if (w.p.el) zfree(zone, w.p.el);
+    if (w.p.cm) zfree(zone, w.p.cm);
+    if (w.p.rm) zfree(zone, w.p.rm);
+    if (w.p.gd) zfree(zone, w.p.gd);
+    if (w.p.gv) zfree(zone, w.p.gv);
+    if (w.el) zfree(zone, w.el);
+    if (w.wm) zfree(zone, w.wm);
+    if (w.sp) zfree(zone, w.sp);
+    if (w.ob) zfree(zone, w.ob);
     if (w.st != ONE_S_OK && why) *why = w.p.why;
     return w.st;
 }

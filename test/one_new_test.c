@@ -71,7 +71,7 @@ static unsigned int make(const uint8_t *name, size_t len, one_rand_fn rnd, struc
 {
     rng_state = 0x9E3779B97F4A7C15ull;
     /* 2026-12-12 12:00 UTC as a FILETIME; a colour of OneNote's light blue */
-    return one_pkg_new_section(0, rnd, T64(name, len), 134098992000000000ull, 0x00E4A88Au, out, why);
+    return one_pkg_new_section(0, rnd, T64(name, len), 134415504000000000ull, 0x00E4A88Au, out, why);
 }
 
 int main(int argc, char **argv)
