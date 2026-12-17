@@ -44,6 +44,13 @@
  * the title of a new page; Enter adds the page at the end of the section
  * (POST onepage: app.c, h_onenote_page), and the page is read again with
  * the new page shown.
+ *
+ * The tabs' colours. A section's colour is in its file, so the tab of a
+ * section the server has not read is grey. Where the page says that there
+ * are such (data-ahead on its body), the script asks for the stylesheet
+ * that gives the tabs their colours - s<section>.css beside the page,
+ * which the server answers when it has read those sections (app.c,
+ * onenote_tints).
  */
 (function () {
   'use strict';
@@ -51,6 +58,18 @@
   var SID = body.getAttribute('data-sid'), SEC = body.getAttribute('data-sec');
   var stat = document.getElementById('onestat');
   if (!SID || !/^[A-Za-z0-9_-]+$/.test(SID) || SEC === null || !/^[0-9]+$/.test(SEC) || !stat) return;
+
+  /* ---- the tabs' colours ---------------------------------------------- */
+  /* Added here, not written into the page as the view that does not edit
+   * has it: a stylesheet the parser finds holds a deferred script - this
+   * one - back until it has come, and this stylesheet takes as long as the
+   * reading of the sections does. One the script adds holds nothing back. */
+  if (body.getAttribute('data-ahead') !== null) {
+    var tints = document.createElement('link');
+    tints.rel = 'stylesheet';
+    tints.href = '/oo/s/' + SID + '/s' + SEC + '.css';
+    document.head.appendChild(tints);
+  }
 
   /* ---- texts ---------------------------------------------------------- */
   var TEXTS = {};

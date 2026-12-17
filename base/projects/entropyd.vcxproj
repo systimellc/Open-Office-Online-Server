@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: GPL-3.0-only -->
+<!-- entropyd.vcxproj - the entropy daemon for Windows: entropyd\src with plat_win.c (named pipe,
+     BCryptGenRandom, the service control manager, the event log), linked with the base library.
+     NOT YET BUILT: plat_win.c was written without a Windows SDK at hand (entropyd\README.md,
+     "Status"); the first build on Windows is its first compile. Same settings as base.vcxproj
+     (common.props: ClangCL, -fno-builtin, check-syms after the build). -->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{4F5A2E61-1C8B-5D7E-9A3F-6B2C8D1E7F40}</ProjectGuid>
+    <RootNamespace>entropyd</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>ClangCL</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <UseDebugLibraries>true</UseDebugLibraries>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+    <Import Project="common.props" />
+  </ImportGroup>
+  <ItemGroup>
+    <ClCompile Include="..\entropyd\src\entropyd.c" />
+    <ClCompile Include="..\entropyd\src\pool.c" />
+    <ClCompile Include="..\entropyd\src\ntp.c" />
+    <ClCompile Include="..\entropyd\src\proto.c" />
+    <ClCompile Include="..\entropyd\src\entc.c" />
+    <ClCompile Include="..\entropyd\src\plat_win.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\entropyd\src\entd.h" />
+    <ClInclude Include="..\entropyd\src\pool.h" />
+    <ClInclude Include="..\entropyd\src\ntp.h" />
+    <ClInclude Include="..\entropyd\src\proto.h" />
+    <ClInclude Include="..\entropyd\src\entc.h" />
+    <ClInclude Include="..\entropyd\src\plat.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="base.vcxproj">
+      <Project>{D0432FDE-55D5-524A-B1BD-0D7A7C56AB09}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..\entropyd\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <!-- Winsock (NTP), BCrypt (the system's generator), IP Helper (the interface counters),
+           Advapi32 (the service control manager, the event log, the pipe's security descriptor) -->
+      <AdditionalDependencies>ws2_32.lib;bcrypt.lib;iphlpapi.lib;advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <PostBuildEvent>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(MSBuildThisFileDirectory)..\tools\check-syms.ps1" -Nm "$(LLVMInstallDir)\bin\llvm-nm.exe" -Path "$(IntDir)."</Command>
+      <Message>check-syms: no C library memory/string functions in the daemon's objects</Message>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

@@ -569,6 +569,7 @@ static int ui_alias(const struct dsc$descriptor *range)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-13  Bruli       Claude       Shorter views made by dsc_part, not by assigning a length or a class
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -578,27 +579,29 @@ int ui_match(const struct dsc$descriptor *range)
     DSC_IN(range);
     static const $DESCRIPTOR(k_any, "*");
     static const $DESCRIPTOR(k_set, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-");
-    struct dsc$descriptor cut = *range;
+    struct dsc$descriptor cut;
     int lang, at;
     if (range->dsc$w_length == 1 && str$compare_eql(range, &k_any) == 0) return 0;
     if (!range->dsc$w_length || range->dsc$w_length > 35 || str$find_first_not_in_set(range, &k_set) != 0) return -1;
-    /* cut is a class S view of range, made shorter at each step */
-    cut.dsc$b_class = DSC$K_CLASS_S;
+    /* cut is a view of range, a shorter piece of it at each step - made by
+     * dsc_part each time, never by changing a length in place */
+    dsc_part(&cut, range, 0, range->dsc$w_length);
     for (;;) {
         if ((lang = ui_find_tag(&cut)) >= 0) return lang;
         if ((lang = ui_alias(&cut)) >= 0) return lang;
         at = dsc_rposition(&cut, '-');
         if (at <= 1) break;
-        cut.dsc$w_length = (unsigned short) (at - 1);
+        dsc_part(&cut, range, 0, (size_t) (at - 1));
     }
     /* the language alone: the first of the table that has it */
     for (lang = 0; lang < UI_NLANG; lang++) {
-        struct dsc$descriptor primary = g_tags[lang];
+        struct dsc$descriptor primary;
+        dsc_part(&primary, &g_tags[lang], 0, g_tags[lang].dsc$w_length);
         at = dsc_rposition(&primary, '-');
         if (!g_have[lang]) continue;
         /* the tags have one or two hyphens; the language is before the first */
         while (at > 1) {
-            primary.dsc$w_length = (unsigned short) (at - 1);
+            dsc_part(&primary, &g_tags[lang], 0, (size_t) (at - 1));
             at = dsc_rposition(&primary, '-');
         }
         if (primary.dsc$w_length == cut.dsc$w_length && str$case_blind_compare(&primary, &cut) == 0) return lang;
@@ -995,6 +998,7 @@ unsigned int ui_fmt(struct dsc$descriptor *out, int lang, unsigned id, const str
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       The key a piece of the marker made by dsc_part, no length assigned
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1010,7 +1014,7 @@ int ui_expand(buf *b, int lang, const struct dsc64$descriptor *tmpl)
     uint64_t from = 0;
     for (;;) {
         struct dsc64$descriptor piece;
-        struct dsc$descriptor key;
+        struct dsc$descriptor whole, key;
         uint64_t at = dsc64_find(tmpl, from, &k_open), end;
         int id;
         if (at == DSC64_NONE) break;
@@ -1019,7 +1023,7 @@ int ui_expand(buf *b, int lang, const struct dsc64$descriptor *tmpl)
         struct dsc$descriptor arg;
         int bar;
         if (end == DSC64_NONE || end - at - 2 > 96 ||
-            !$VMS_STATUS_SUCCESS(dsc64_text(&key, tmpl, at + 2, end - at - 2))) {
+            !$VMS_STATUS_SUCCESS(dsc64_text(&whole, tmpl, at + 2, end - at - 2))) {
             dsc64_part(&piece, tmpl, from, at + 2 - from);
             buf_append64(b, &piece);
             from = at + 2;
@@ -1027,11 +1031,9 @@ int ui_expand(buf *b, int lang, const struct dsc64$descriptor *tmpl)
         }
         /* {{key|argument}}: the argument is the text's {1} (a number the
          * page was made with, onehtml.c) */
-        bar = str$position(&key, &k_bar, &first);
-        if (bar > 0) {
-            dsc_part(&arg, &key, (size_t) bar, DSC_MAX);
-            key.dsc$w_length = (unsigned short) (bar - 1);
-        }
+        bar = str$position(&whole, &k_bar, &first);
+        dsc_part(&key, &whole, 0, bar > 0 ? (size_t) (bar - 1) : whole.dsc$w_length);
+        if (bar > 0) dsc_part(&arg, &whole, (size_t) bar, DSC_MAX);
         if ((id = ui_id(&key)) < 0) {
             dsc64_part(&piece, tmpl, from, at + 2 - from);
             buf_append64(b, &piece);

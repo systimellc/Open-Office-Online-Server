@@ -56,6 +56,7 @@
 #define WOPI_SESSION_H
 
 #include "dsc.h"
+#include "wopiblk.h"   /* the server's control block ids */
 #include "plat.h"
 #include "config.h"
 
@@ -92,6 +93,11 @@ typedef struct session {
                                         a link, without a host's token      */
     int        used;                 /* its document has been asked for    */
     plat_mutex work;                 /* one fetch/convert at a time        */
+    plat_mutex line;                 /* who wants the work stands in line
+                                        here first (sess_work), so that a
+                                        request which takes the work again
+                                        and again - sections read ahead,
+                                        app.c - lets another in between    */
     plat_mutex load;                 /* one load of an editor's or a reading
                                         view's document at a time (app.c,
                                         h_edit_load): edit_error is written
@@ -157,9 +163,10 @@ typedef struct session {
     /* a OneNote view (app.c, h_onenote): 1 a section, 2 a notebook - the
      * folder whose sections and section groups are listed when the view is
      * first asked for (convert_onenote), and each section read when it is
-     * first shown (onenote_document). Its pages are HTML that the worker
-     * made, served as view.html and s<n>.html under a policy that allows no
-     * script - except where one_edit is set. */
+     * first shown (onenote_document) or, within bounds, ahead of that for
+     * the colour of its tab (onenote_tints). Its pages are HTML that the
+     * worker made, served as view.html and s<n>.html under a policy that
+     * allows no script - except where one_edit is set. */
     int        onenote;
     /* (from 0.52) the OneNote view edits: its edit action, on a server that
      * edits OneNote (EnableOneNoteEditing, EnableEditing). The section's
@@ -204,6 +211,16 @@ session *sess_new(int anon);
 /* the session for an id, with a reference added; NULL if unknown/expired */
 session *sess_get(const struct dsc$descriptor *id);
 void     sess_put(session *s);
+/* The session's work (s->work: one fetch, conversion or section read at a
+ * time), taken and given back. Taken through the line: the platform's
+ * mutex keeps no order, so a thread that gives the work back and asks for
+ * it again at once could have it again and again while another waits. In
+ * line it cannot - whoever waits for the work holds the line until it has
+ * the work, and the one that comes back stands behind it. Every taker of
+ * the work comes this way; one that took s->work itself would be passed
+ * by. */
+void     sess_work(session *s);
+void     sess_work_done(session *s);
 void     sess_sweep(void);
 int      sess_count(void);
 /* how many Online Viewer sessions were replaced by newer ones since the

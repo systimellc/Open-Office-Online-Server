@@ -59,9 +59,11 @@ anyone has to take it on trust that they were kept.
 ## Contents
 
 ```
-WopiServer.sln                 solution: 4 C projects, the language DLLs, the package, the wizard, BuildVersion
+WopiServer.sln                 solution: 4 C projects, the base library, the language DLLs, the package, the wizard, BuildVersion
 azure-pipelines.yml            build pipeline for Azure DevOps Server (see "Build pipeline")
-projects\                      vmsrt_core, wopicore, wopisvc, lokworker (.vcxproj), common.props
+standards.json                 where the base library's checks of the coding standards look in the server, and the
+                               server's exceptions, each with its reason (base\tools\standards.py)
+projects\                      vmsrt_core (the farm), wopicore, wopisvc, lokworker (.vcxproj), common.props
 projects\wopiui.vcxproj        lang\<tag>\wopiui.dll: the texts of one language (see "Languages")
 projects\languages.vcxproj     builds it for every language of projects\languages.props
 installer\wix\Product.wxs           WiX v3 source -> WopiServerSetup.msi, the one package of the product
@@ -72,15 +74,20 @@ installer\wrapper\wopisetup.c       the branded wizard (OpenOfficeOnlineServer.e
 installer\wrapper\wopisetup.vcxproj, .rc, .manifest  its project and resources: icon, embedded MSI, manifest
 installer\systime.ico, banner.bmp, dialog.bmp, license.rtf  the product icon, the pictures and the licence of the MSI's pages
 installer\powershell\WopiFarm\    the PowerShell module of the farm (New-/Join-WopiFarm, Remove-WopiFarmMachine, Get-WopiFarm)
-vmsrt\                         vmsrt 0.4.0 (the Windows port), with OTS$MOVE3/MOVE5 and STR$ANALYZE_SDESC_64 added,
-                               STR$ held against the OpenVMS manual (vmsrt\README.md),
-                               and the farm: an OpenVMS Cluster with its lock manager (vmsrt\src\vrt_farm.h)
-src\common\                    portable server core (also built and tested on Linux)
+base\                          the base library the server shares with the mail client, one tree in both
+                               (base\README.md): vmsrt 0.4.0 (base\vmsrt: the Windows port, with OTS$MOVE3/MOVE5
+                               and STR$ANALYZE_SDESC_64 added, STR$ held against the OpenVMS manual, and the farm:
+                               an OpenVMS Cluster with its lock manager, base\vmsrt\src\vrt_farm.h); strings and
+                               data (base\src\common: dsc, text, buf, url, json); the cryptography
+                               (base\src\crypto); the entropy daemon (base\entropyd); the checks of the coding
+                               standards (base\tools\fnheader.py, base\test\check_*.py, base\tools\check-syms.ps1);
+                               code signing (base\tools\Sign-WopiFiles.ps1, see "Code signing");
+                               base\projects\base.vcxproj builds it as one static library
+src\common\                    portable server core (also built and tested on Linux); wopiblk.h: its control block ids
 src\win\                       Windows layer: service, HTTP.sys, WinHTTP, CNG, sandbox, setup
 src\worker\                    lokworker: one LibreOfficeKit conversion per process, or one document that is edited
 web\                           the page of the editor: editor.html, sheet.html, deck.html, reader.html, editor.css, editor.js
 lang\                          the texts of the pages: en-US.lang, the source, and one catalog per language
-tools\check-syms.ps1           post-build check (see "Strings and memory")
 tools\Set-BuildVersion.ps1     gives a build version numbers of its own (see "Version numbers")
 projects\BuildVersion.vcxproj  runs it before every build of the solution (nothing to compile)
 tools\Test-BuildStamp.ps1      WiX project, before it builds: no package from a tree without such numbers
@@ -89,7 +96,6 @@ tools\mk_selftest_docs.py      makes the workbook and the presentation of the se
 tools\mk_web_assets.py         writes the files of web\ into the program, as a header (src\common\web_assets.h)
 tools\mk_lang.py               makes from lang\*.lang the text table, the string tables, the list of languages
 tools\Test-SetupPackage.ps1    build pipeline: shows and checks what the built package does on an upgrade
-tools\Sign-WopiFiles.ps1      signs the programs and the package, with a timestamp (see "Code signing")
 tools\Install-WopiBuildPrereqs.ps1   prepares the build agent (Visual Studio, Clang tools, WiX Toolset)
 test\                          Linux test build, unit and end-to-end tests, fuzz targets, wincheck.sh
 docs\HOSTS.md                  connecting SharePoint, Exchange, Skype for Business
@@ -121,7 +127,7 @@ in a zone made with `LIB$CREATE_VM_ZONE`), never from the C library.
   crashing somewhere later. A zone's memory is its own mapping, never
   executable, with a guard page behind every area (and behind every other
   mapping of vmsrt): an overflow cannot plant code there or run on into
-  memory that is not the zone's (`vmsrt/src/vm_zone.c`, "Why this
+  memory that is not the zone's (`base/vmsrt/src/vm_zone.c`, "Why this
   design"). The guard allows no access at all - not read-only: a read
   running past a buffer is the same fault as a write. The first byte
   written or read behind the end faults in the processor's page
@@ -165,14 +171,14 @@ converted text and API output buffers are class D descriptors allocated by
 STR$ (`dsc_to_w`, `dsc_get_w`), so they get the same guard checks. The
 server works in UTF-8 and converts at the API call; `W(d)` passes such a
 descriptor to a Win32 function. The conventions are written out in
-`src/common/dsc.h` and `src/win/winutil.h`.
+`base/src/common/dsc.h` and `src/win/winutil.h`.
 
 A string goes from one function to another as a descriptor, by reference -
 never as its `dsc$a_pointer` with a length beside it. The length then
 travels with the address and a callee cannot read or write past what its
 caller owns; a piece of a string is passed as a view (`dsc_part`), which is
 clamped to the string it is cut from. `dsc$a_pointer` itself is left to
-three kinds of code (`src/common/dsc.h`, "a string's bytes"):
+three kinds of code (`base/src/common/dsc.h`, "a string's bytes"):
 
 - the routines that implement strings (`dsc.c`, `text.c`, `buf.c`);
 - a byte loop over one string inside one function, bounded by that
@@ -192,7 +198,7 @@ frame of the editing worker, a OneNote section and the text of its runs,
 text LibreOffice returns -
 is **not** passed as an address with a length beside it either. It is
 described by a **64-bit descriptor** (`struct dsc64$descriptor`, DSC64$ in
-the OpenVMS Calling Standard; `src/common/dsc.h`, "data past 65535 bytes")
+the OpenVMS Calling Standard; `base/src/common/dsc.h`, "data past 65535 bytes")
 and goes by reference like any string:
 
 - views (`dsc64_view`, `dsc64_part`, `dsc64_of`, `dsc64_from_z`) describe
@@ -206,12 +212,12 @@ and goes by reference like any string:
   descriptor, as OpenVMS does: on this port a 32-bit descriptor has compiler
   padding where the 64-bit form has its mark, and a one-character string
   with -1 left in that padding was read as a 64-bit descriptor - found by
-  the fuzz tests (`vmsrt/src/str.c`, `src_of`);
+  the fuzz tests (`base/vmsrt/src/str.c`, `src_of`);
 - reads and writes at an offset are checked against the descriptor
   (`dsc64_get`, `dsc64_put`);
 - a 64-bit string the program allocates comes from **`LIB$GET_VM_64` in a
   vmsrt zone** and goes back through `LIB$FREE_VM_64` (`dsc64_get1`,
-  `dsc64_free1`; the growing one is `buf`, `src/common/buf.h`) - never from
+  `dsc64_free1`; the growing one is `buf`, `base/src/common/buf.h`) - never from
   the C library. vmsrt puts a checked header and trailer around the block
   and verifies the zone, so a write past the end of a body or a pixel
   buffer is found by the allocator; `LIB$FREE_VM_64` is given the length
@@ -256,21 +262,21 @@ the end of the address space before it writes anything. Up to 0.52.0 a
 long copy was cut into `LIB$MOVC5` pieces of 65535 bytes, and with
 overlapping ranges the order of the pieces had to be right as well - a
 rule kept twice, in `mem_move` and in vmsrt's own helpers; now it is kept
-once, in one routine of `vmsrt/src/movc.c`, which `LIB$MOVC3` and
+once, in one routine of `base/vmsrt/src/movc.c`, which `LIB$MOVC3` and
 `LIB$MOVC5` reach through `LIB$MOVC5_64` as well. On x86-64 that routine
 hands long blocks to the processor's own block instructions - `REP MOVSB`
 moves, `REP STOSB` fills - written as two lines of inline assembler; what
 is short, lies within a cache line of its source, or has to be moved
 highest byte first stays a byte loop in C, and so does every decision
-(`vmsrt/README.md`, "How the bytes are moved", has the measurements).
+(`base/vmsrt/README.md`, "How the bytes are moved", has the measurements).
 Memory comes from vmsrt zones only: each request thread has its own zone,
 which is reset after every request.
 
 No C library memory or string function is used: no `memcpy`, `memset`,
-`strlen`, `malloc` … in `src\` or `vmsrt\`. Compilers turn byte loops back
+`strlen`, `malloc` … in `src\` or `base\`. Compilers turn byte loops back
 into such calls (GCC does it at -O2 for a `strlen`-style loop, clang for a
 fill loop), so all code is compiled with `-fno-builtin`, and
-`tools\check-syms.ps1` runs after every build and fails it if any object
+`base\tools\check-syms.ps1` runs after every build and fails it if any object
 refers to one of those functions.
 
 What the server code still takes from the C runtime is the program start-up
@@ -279,9 +285,12 @@ only; it formats numbers, time stamps and IP addresses itself. vmsrt uses
 
 Since 0.30.550 the tests check this the other way round: not "none of
 these names", but "nothing of the C library except what is listed, with
-the reason". `test/check_calls.py` takes every function the C library
-exports (Linux) or declares in its headers (Windows, `test/wincheck.sh`)
-and fails for each one the product's objects call, at -O2 and -O0. What
+the reason". The base library's `base/test/check_calls.py` takes every
+function the C library exports (Linux) or declares in its headers
+(Windows, `test/wincheck.sh`) and fails for each one the product's objects
+call, at -O2 and -O0. It allows what the base library itself needs - the
+system calls of its fault report - and what the server adds, each with
+its reason, from `test/calls-linux.txt` and `test/calls-windows.txt`. What
 remains is a handful of system calls - `open`, `read`, `write`, `close`,
 `access`, the clock, a mutex, `dlopen` for LibreOffice and `_exit` in the
 worker on Linux; `_exit` and the compiler's `__try` handler on Windows.
@@ -293,7 +302,7 @@ received, and goes back the owner's way: strings LibreOfficeKit returns
 and `ConvertSidToStringSidW`, `CoTaskMemFree` after `SHGetKnownFolderPath`,
 `FreeAddrInfoW`, `SysFreeString` for the firewall's BSTRs). Where an API
 can write into the caller's memory instead, it does. The list, and why one
-allocator, is in `src/common/dsc.h` ("Memory").
+allocator, is in `base/src/common/dsc.h` ("Memory").
 
 ## Coding standards
 
@@ -346,8 +355,9 @@ designer (who designed the change), the coder (who wrote the code) and
 what was changed. `make check` fails on a history line without these four
 columns. The rest is a statement about the code, and a statement
 about code that is written by hand is wrong the first time the code changes
-and the comment does not - so `tools/fnheader.py` derives it, and
-`make check` fails when a header no longer matches its function:
+and the comment does not - so the base library's `base/tools/fnheader.py`
+derives it, and `make check` fails when a header no longer matches its
+function:
 
 - *Parameters*: the type as declared (`struct` left out), `const` or
   `volatile` of what a pointer points to (of the value itself for a
@@ -368,8 +378,9 @@ and the comment does not - so `tools/fnheader.py` derives it, and
   caller. vmsrt's own functions are described within vmsrt; their effects
   are not repeated in the program's headers.
 
-`python3 -I tools/fnheader.py --write` writes the headers and the checks of
-rule 15 after a change, and adds a header to a new function, with a
+`python3 -I base/tools/fnheader.py --config standards.json --write` (from
+the root of the tree) writes the headers and the checks of rule 15 after a
+change, and adds a header to a new function, with a
 history line naming the day, `--designer` and `--coder` (by default
 Bruli, who designs, and Claude, who codes), taking its description from the
 comment above it or from the comment at its prototype; `--check` is what
@@ -380,15 +391,19 @@ handled by the vmsrt STR$ routines; constants are
 `static const $DESCRIPTOR(name, "text")`, strings the program builds are
 class D, values taken out of other memory are class S views (`dsc_view`,
 `dsc_part`), which are never a STR$ destination. No string constant is a C
-array. (`src/common/dsc.h`; checked by `test/check_dsc.py`.)
+array. (`base/src/common/dsc.h`; checked by `test/check_dsc.py`.)
 
 **5. A string is passed as its descriptor, by reference** - never as
 `dsc$a_pointer` with a length beside it. A descriptor's pointer is taken
 out only by the routines that implement strings (`dsc.c`, `text.c`,
 `buf.c`), by a byte loop over one string inside one function that is
 bounded by that string's own length, and at a call into something that
-knows no descriptors (the operating system, LibreOfficeKit). (Checked by
-`test/check_dsc.py`.)
+knows no descriptors (the operating system, LibreOfficeKit). A place to
+write characters to is passed the same way: a function that is to fill a
+field takes the field's descriptor and stores through `dsc_put`, which
+checks the place - not a `char *` whose length the caller knows and the
+callee believes. (Checked by `base/test/check_dsc.py`, for `const char *` and
+`char *` parameters alike.)
 
 **6. Calls into the system and LibreOfficeKit.** A callee that takes a
 length is given the descriptor's own. A callee that wants a C string is
@@ -405,15 +420,15 @@ sections, their pictures and the text of their runs, text LibreOffice
 returns. No function of the program takes an
 address followed by a length, except the listed routines that make
 descriptors and the doors where memory arrives from outside. (`dsc.h`,
-"data past 65535 bytes"; checked by `test/check_dsc.py`, which holds the
-list and the reason for each entry.)
+"data past 65535 bytes"; checked by `base/test/check_dsc.py`, whose
+list of exceptions, each with its reason, is the server's `standards.json`.)
 
 **8. The type says the form of a descriptor.** `struct dsc$descriptor *`
 is a 32-bit string and goes to STR$; `struct dsc64$descriptor *` is 64-bit
 data and goes to the `dsc64_` routines and `buf`. No routine decides by
 looking into a descriptor which of the two it was given: on this port a
 32-bit descriptor has compiler padding where the 64-bit form has its mark.
-(`vmsrt/src/str.c`, `src_of`.)
+(`base/vmsrt/src/str.c`, `src_of`.)
 
 **9. A descriptor is zeroed as a whole before its fields are set**
 (`dsc_view`, `dsc_init`), so the padding between its class and its pointer
@@ -428,15 +443,15 @@ frame's; memory that belongs to LibreOffice or Windows goes back through
 their own function, in the function that received it.
 
 **11. No C library for memory or strings.** No `memcpy`, `memset`,
-`strlen`, `malloc`, `printf` ... in `src\` or `vmsrt\`; copies and fills go
+`strlen`, `malloc`, `printf` ... in `src\` or `base\`; copies and fills go
 through `LIB$MOVC5` (inside STR$) or `LIB$MOVC5_64` (`mem_move`,
 `mem_fill`). No aggregate
 is zero-initialised with `= { 0 }` and no structure larger than 32 bytes
 is copied by assignment, because compilers turn both into `memset` /
 `memcpy` calls. The few system calls that remain are listed with their
-reasons. (Checked by `tools\check-syms.ps1`, `make check-syms`,
-`test/check_calls.py` and `test/wincheck.sh`, in optimised and unoptimised
-objects.)
+reasons. (Checked by `base\tools\check-syms.ps1`, `make check-syms`,
+`base/test/check_calls.py` and `test/wincheck.sh`, in optimised and
+unoptimised objects.)
 
 **12. Multi-byte values are read and written a byte at a time** (`ld_` /
 `st_` helpers, `mem_move`), never through a pointer of a wider type cast
@@ -469,6 +484,23 @@ data, the MBO and MBMO marks, class S, data type text, and the same rules
 for pointer and length. A descriptor the function makes (OUT) is not
 checked: it has nothing to be valid yet. Arrays of descriptors (the
 `argv` of a program) are checked where an element is used.
+
+NULL is an allowed value - and the check the `_OPT` form - only where the
+function is in fact given one: it asks for NULL itself, or a caller hands
+it NULL, or hands on a parameter of its own that may be NULL *at that
+call*. A caller that has left on NULL before the call, has put something
+in its place, or makes the call only in a branch that needs the parameter
+hands on no NULL, and the callee's check is the strict one
+(`base/tools/fnheader.py`, `guarded`). And an optional parameter that its
+function reads without asking is a NULL dereference waiting for its
+caller: `fnheader.py --check` fails on it. (Up to 0.53.1090 a nullable
+parameter of any caller made the callee's optional: 77 of 127 optional
+checks stood in functions that never ask, 31 of which read the parameter
+at once. They are strict now, or no longer optional by mistake.) The base
+library's functions are checked by the base's own run; a call of the
+server that hands NULL to one of them where the base checks strictly
+fails the server's run - the check is the base's to change, not the
+server's to write.
 
 An invalid descriptor is a fault of the program, not of its input, and
 the process is stopped at once with a report - continuing would act on
@@ -552,19 +584,25 @@ with its good result, and does not go back. An answer is not a failure:
 "not found", "no" and "nothing to do" are results, and they reach the end
 like any other.
 
-(Checked by `test/check_jumps.py`, as far as a program can. In every
-source: no `goto` leads to a label above it, and no label is left without
-one. In the sources that have been brought to the whole rule - its list
-`STRICT` - there is no `continue`, no `break` out of a loop, and the
+(Checked by the base library's `base/test/check_jumps.py`, as far as a
+program can. In every source: no `goto` leads to a label above it, and no
+label is left without one. In the sources that have been brought to the
+whole rule - the list "strict" in `standards.json`, each with its number
+and why - there is no `continue`, no `break` out of a loop, and the
 number of early `return`s is the number a reviewer has looked at, each of
 them a failure; a new one changes the number, and is looked at. Whether a
 jump leaves for a failure is the reviewer's to check.)
 
 How far the code is: the `goto`s are done in every source. The whole rule
-holds in vmsrt's `movc.c`, `descrip.c` and `str.c` so far; the other
-sources still have early returns, `break`s and `continue`s on their normal
-paths (`python3 -I test/check_jumps.py --list <source>` names them), and
-are brought to the rule a module at a time.
+holds in the server's `fsshttp.c`, `proof.c` and `lo_profile.c` so far
+(`check_jumps.py` compares this sentence with the server's list); in the
+base library it holds in vmsrt's movc, ots, descrip, str and fatal, in
+all of the cryptography and in the entropy daemon (the base's own list,
+`base/standards.json`). The other sources still have early returns,
+`break`s and `continue`s on their normal paths (`python3 -I
+base/test/check_jumps.py --config standards.json --list <source>` names
+them), and are brought to the rule a module at a time - and what is
+written new, in whatever source, is written to the whole rule.
 
 **18. A call into the operating system is on the list.** Every function
 outside this source tree that the Windows programs call stands in
@@ -586,25 +624,31 @@ structure is a control block, as RMS's FAB and RAB are on OpenVMS
 (`dsc.h`, "control blocks"):
 
 - its first member is a `blk_head`: the block id (`FAB$B_BID`; one per
-  type, `BLK$K_...` in `dsc.h`) and the block length (`FAB$B_BLN`, the
-  size of the structure), with a half that must be zero;
+  type, `BLK$K_...` - the server's in `src/common/wopiblk.h`, numbered
+  from `BLK$K_PROGRAM`, the base library's own in `dsc.h` below it) and
+  the block length (`FAB$B_BLN`, the size of the structure), with a half
+  that must be zero;
 - whatever makes the block - its `_init` routine (`url_init`, `buf_init`,
   `rq_begin`, `onestore_open`, ...), or the code that fills a slot of a
   table - sets the head first (`blk_init`), after zeroing the block if it
   does;
 - every function it is passed to checks the head at its head, with the
   descriptors: `BLK_IN(u, url_t)`, `BLK_IN_OPT` where NULL is allowed.
-  `tools/fnheader.py` writes the checks, as it writes `DSC_IN` - for
+  `base/tools/fnheader.py` writes the checks, as it writes `DSC_IN` - for
   every parameter that points to a control block, except in a function
   that makes the block it is given, and except arrays of blocks (each
   element is made and checked where it is used) - and notes each check it
   adds in the function's change history;
 - a local variable of such a type goes through what makes it before any
-  other statement uses it (`test/check_dsc.py`, its fifth rule: the first
+  other statement uses it (`base/test/check_dsc.py`, its fifth rule: the first
   use is `blk_init`, a call of a function that makes the block, or a
   copy of a whole block into it);
 - a block that is given back has its head zeroed (`free_session`), so
-  that a pointer somebody kept finds no block at the next check.
+  that a pointer somebody kept finds no block at the next check;
+- a structure that holds a descriptor or a control block by value and has
+  no head fails `base/test/check_dsc.py` (its sixth rule) - the type that
+  should be a control block and is not. A pointer to a descriptor is not
+  a descriptor held.
 
 A head that is wrong is a program error, as an invalid descriptor is: the
 block was never made, was overwritten, or is a block of another type. The
@@ -621,10 +665,16 @@ process stops with the same kind of report (rule 15):
 object whose slot was zeroed again without its head.) OpenVMS answers
 such a block with `RMS$_FAB` to a program that can still decide; here
 the error is in this program's own code, and there is nobody to decide.
-37 types are control blocks: `rq`, `session`, `config`, `url_t`, `buf`,
+In the server 36 types are control blocks (`check_dsc.py` counts the
+server's against this sentence): `rq`, `session`, `config`,
 `cfi`, `wopi_trace`, `http_get`, the frame reader `wfrd`, the documents,
 shows, warm workers and notebooks of `app.c`, the OneNote library's
-stores, nodes, documents and packages, and the setup's options. Why the
+stores, nodes, documents, packages and what a new page's request is made
+of, and the setup's options. The base library has its own - `url_t`,
+`buf` and `json_val`, and the contexts of its cryptography - numbered
+below `BLK$K_PROGRAM`, so that no type of the server has the id of one of
+the base's, nor of the mail client's, which numbers its own the same
+way. Why the
 length too: an id alone is two bytes that garbage matches once in 65536;
 with the length and the zero half, eight bytes have to agree. The test
 builds fill uninitialised locals with a pattern
@@ -673,23 +723,32 @@ itself, it does itself:
   not well-formed and a surrogate without its other half are refused.
 - The byte order of a port or an address is written as its bytes;
   `htons`, `ntohs` and `htonl` are not called.
+- The log's times come from one reading of the clock - the UTC time, and
+  the local time of that instant - and the local time is checked before
+  it is used (a valid date, the same second, no further from UTC than the
+  widest time zone): the stamp of a line, the day a line is filed under
+  and the age of an archived log all take it from there (`log_now` in
+  `winplat.c`). How many days lie between an archive's date and today is
+  counted by the program (`log_day` in `text.c`), where `GetLocalTime`,
+  `SystemTimeToFileTime` and `FileTimeToSystemTime` were called for it.
 
 **Each call is known.** `test/os_calls.txt` is the inventory: every
 function outside the source tree that the objects of the service, the
-worker and vmsrt refer to when they are compiled for Windows - 291 at
-present. 273 of them leave a symbol in an object; 18 the worker looks up
+worker and vmsrt refer to when they are compiled for Windows - 288 at
+present. 270 of them leave a symbol in an object; 18 the worker looks up
 by name at run time, in user32 and GDI as LibreOffice brings them into the
 process, and in LibreOffice itself. Each stands in a section that says
 what it is for, with the objects that call it. `test/check_oscalls.py`,
 run by `test/wincheck.sh`, compares the list with the objects in both
 directions: a call that is not on the list fails the check, and so does a
 line that nothing calls any more. The list grows only where somebody
-writes a line into it.
+writes a line into it. (The numbers in this section are compared with the
+list by the same check.)
 
-Where the calls are: 215 functions are called by the service's Windows
-layer (`src\win`) - 45 of them by `setup.c` alone, which installs the
+Where the calls are: 212 functions are called by the service's Windows
+layer (`src\win`) - 46 of them by `setup.c` alone, which installs the
 service, the certificate, the firewall rules and the fonts; 66 by the
-worker; 47 by vmsrt, its core and the farm. The portable core
+worker; 48 by vmsrt, its core and the farm. The portable core
 (`src\common`) calls the system in one place, the report of a fault
 (`dsc.c`).
 
@@ -709,7 +768,7 @@ of an argument no further than a command line can be long.
 **What is still to do.** This is a first step, and the list says where
 the next ones are:
 
-- `setup.c` is part of the service's program. The 45 functions only it
+- `setup.c` is part of the service's program. The 46 functions only it
   calls - COM for the firewall, the certificate store, the service control
   manager, fonts, shell folders - are in the import table of the process
   that serves requests, which never calls them. A program of its own for
@@ -829,7 +888,7 @@ The sign order is programs → MSI → wizard, and the projects keep to it
 themselves: `wopisvc.exe` and `lokworker.exe` are signed when they are
 linked (so the package contains signed programs), the package when it is
 built (so the wizard carries a signed package), `OpenOfficeOnlineServer.exe`
-last. `tools\Sign-WopiFiles.ps1` signs each the same way; only what it is
+last. `base\tools\Sign-WopiFiles.ps1` signs each the same way; only what it is
 pointed at changes ([Code signing](#code-signing)).
 
 **The numbers of the package** are those of the build ([Version
@@ -990,16 +1049,29 @@ when their projects have been built (target `WopiSign` in
 built it (target `CopyMsiToWrapper`) - by then the package contains the
 signed programs -, and `OpenOfficeOnlineServer.exe`, the wizard, when it
 has been built with the package inside (target `WopiSign` in
-`wopisetup.vcxproj`). All four go through `tools\Sign-WopiFiles.ps1`, which
-runs `signtool` with SHA-256 and a timestamp and then looks at the file
-itself: the step succeeds only if the file carries the signature of the
-certificate and a timestamp.
+`wopisetup.vcxproj`). All four go through `base\tools\Sign-WopiFiles.ps1`,
+which runs `signtool` with SHA-256 and a timestamp and then looks at the
+file itself: the step succeeds only if the file carries the signature of
+the certificate and a timestamp. The script is the base library's, and
+`base\projects\common.props` calls it for the base's own programs
+(`entropyd.exe`), so that `Base.sln` signs what it builds the same way.
 
-- **The certificate** is named by its SHA-1 hash, `$DefaultThumbprint` at
-  the top of the script (`A790CA74...`). It is looked for, with its private
-  key, in the personal certificate store of the account that builds, then
-  in that of the computer. A renewed certificate has a new hash; that line
-  is the one to change.
+- **The certificate** is named by its SHA-256 hash, `$DefaultCertificateHash`
+  at the top of the script (`959FC2B0...`) - the hash of the certificate's
+  DER encoding, what a certificate viewer calls its SHA-256 fingerprint. It
+  is not the "Thumbprint" of the certificate dialog of Windows, which is
+  the SHA-1 hash; a value of 40 hex digits is refused with that hint. The
+  certificate is looked for, with its private key, in the personal
+  certificate store of the account that builds, then in that of the
+  computer, and a file counts as signed only if its signer has that SHA-256
+  hash. `signtool` itself selects a certificate by the SHA-1 hash alone;
+  the script hands it the SHA-1 hash of the certificate it found, so there
+  is still one setting. A renewed certificate has a new hash; that line is
+  the one to change. The SHA-256 hashes of the certificates in the stores:
+
+  ```
+  Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My | ForEach-Object { $_.Subject; [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($_.RawData)) -replace '-', '' }
+  ```
 - **The timestamp** comes from an RFC 3161 server: the first of
   `$DefaultTimestampUrls` that answers (DigiCert's, then Sectigo's). There
   is no switch for signing without one - an untimestamped signature stops
@@ -1012,10 +1084,16 @@ certificate and a timestamp.
   `auto` (sign if the certificate is on the machine, otherwise warn and go
   on) or `off`. Without the variable a Release build is `auto` and a Debug
   build `off`, so the solution still builds on a machine that does not
-  have the certificate. The pipeline sets `required`.
-- `WOPI_SIGN_THUMBPRINT` and `WOPI_SIGN_TIMESTAMP` (several servers
-  separated by `;`) replace the certificate and the servers for one
-  machine or one pipeline; `WOPI_SIGNTOOL` names `signtool.exe` where it is
+  have the certificate - and its programs come out unsigned, with a
+  warning `WOPISIGN` in the error list for each. The warning lists the
+  code-signing certificates with their private key that are on the
+  machine, with their SHA-256 hashes: a hash copied from the wrong place
+  shows there as the hash of the certificate that is there. The pipeline
+  sets `required`.
+- `WOPI_SIGN_THUMBPRINT` (the SHA-256 hash, as above) and
+  `WOPI_SIGN_TIMESTAMP` (several servers separated by `;`) replace the
+  certificate and the servers for one machine or one pipeline;
+  `WOPI_SIGNTOOL` names `signtool.exe` where it is
   not found by itself (it comes with the Windows SDK of the C++ workload).
 
 A file that already carries the signature and its timestamp is left alone:
@@ -1023,14 +1101,38 @@ building again without changes signs nothing a second time. To check
 files by hand:
 
 ```
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Sign-WopiFiles.ps1 -Verify -Path bin\x64\Release\wopisvc.exe
+powershell -NoProfile -ExecutionPolicy Bypass -File base\tools\Sign-WopiFiles.ps1 -Verify -Path bin\x64\Release\wopisvc.exe
 ```
 
 With `-Package <msi>` the package is unpacked (an administrative
 installation into a temporary directory) and the programs inside it are
-checked as well. A certificate whose key lives on a token or in an HSM
-works the same way, as long as its software lets the building account use
-the key without a prompt; a service cannot answer one.
+checked as well.
+
+**The certificate on a USB token.** A code-signing certificate whose key
+lives on a USB token (or a smart card) is used the same way:
+
+- The token has to be plugged in, and its software (the token's client,
+  or Windows' Certificate Propagation service for a token with a smart
+  card driver) has to have put the certificate into the personal store of
+  the account that builds. Then the command above lists it, and the script
+  finds it by its SHA-256 hash like any other; the key stays on the token.
+- `signtool` asks for the token's PIN, in a dialog of the token's
+  software. The build signs each program, each language DLL, the module,
+  the package and the wizard with a call of its own - some fifty - so a
+  token that asks once per program asks fifty times; the token software's
+  setting for one logon per session (with SafeNet's client: "single
+  logon") makes it ask once.
+- If the key cannot be used - the token not plugged in, the PIN prompt
+  cancelled or answered wrongly - the script does not try again: every
+  try would ask for the PIN once more, and wrong PINs lock a token. It
+  signs nothing further in that call; without `WOPI_SIGN` (a Release
+  build) that is a warning and the file stays unsigned, with
+  `WOPI_SIGN=required` an error.
+- A build that runs as a service - the pipeline's agent - cannot answer a
+  PIN prompt. Signing in the pipeline with the key on a token needs the
+  token at the agent and a token software that lets the agent's account
+  use the key without a prompt; the script does nothing of its own for
+  that.
 
 ### Build pipeline
 
@@ -1535,7 +1637,7 @@ Server's servers do (New-OfficeWebAppsFarm, New-OfficeWebAppsMachine). The
 farm is an **OpenVMS Cluster** of servers that share nothing - no disks, no
 domain, no failover cluster service - with the OpenVMS distributed lock
 manager on it. The definitions are VMS's, term for term, and nothing else
-(vmsrt/src/vrt_farm.h has them in full):
+(base/vmsrt/src/vrt_farm.h has them in full):
 
 - every server is a **node**; it proves that it belongs with the cluster
   group number and the cluster password, as a VMS node does with
@@ -1737,8 +1839,11 @@ tells apart the two hours of the same name when summer time ends. Both come
 from one reading of the clock, and the day a line is filed under is the
 date of its own stamp. Should Windows ever give no sane local time (a date
 that does not exist, an offset wider than the 14 hours of the widest time
-zone), the line is stamped in UTC with a `Z`, as up to 0.53.1080, and the
-log is not rotated on it. An open editor
+zone), the line is stamped in UTC with a `Z`, as up to 0.53.1080, the
+log is not rotated on it, and no archived log is deleted for its age
+while today is not known. An archive is a file whose name begins with the
+eight digits of a date that exists; any other file in the log directory
+is left alone. An open editor
 asks every 1.5 seconds what is new, and for tiles as the document
 scrolls: those requests, when they go well, are counted instead of logged,
 and the editor leaves one line when it closes -
@@ -3177,7 +3282,7 @@ make check
   answer, and the bands and the packed form of a tile, which a second
   implementation unpacks again. Its last
   check is that no block is left in any zone.
-- `check_stamp.py`: 61 checks – that every build gets version numbers of
+- `check_stamp.py`: 66 checks – that every build gets version numbers of
   its own, without Windows: the edits of `tools/Set-BuildVersion.ps1` are
   read from the script and applied to a copy of `version.h` (with LF and
   with CRLF line endings; each pattern must match once and change its line
@@ -3199,44 +3304,64 @@ make check
   that do not balance, and a variable that is read but never assigned. The
   pipeline file is also checked for variables nobody defines and for tasks
   or demands that depend on the Visual Studio versions the server knows.
-  Code signing is checked the same way, as text: the C projects, the WiX
-  project (before it hands the package to the wizard), the wizard and the
-  pipeline each call `Sign-WopiFiles.ps1`, and the script names the
-  certificate by its whole hash and has no path that signs without SHA-256
-  and a timestamp.
+  Code signing is checked the same way, as text: the C projects (the
+  server's and the base library's), the WiX project (before it hands the
+  package to the wizard), the wizard and the pipeline each call
+  `base\tools\Sign-WopiFiles.ps1`, and the script names the
+  certificate by its whole SHA-256 hash, finds it and checks the signer by
+  it, and has no path that signs without SHA-256 and a timestamp.
+- The checks of the coding standards are the base library's, used by the
+  server and the mail client alike (`base/test`, `base/tools`); where they
+  look and the server's exceptions, each with its reason, are the server's
+  `standards.json` (`base/tools/standards.py` says what the file holds).
+  The base library's own sources are checked by its own run
+  (`base/standards.json`, `cd base/test && make check`), the server's run
+  reads them where it needs them - the base's control block types, its
+  functions' side effects - and writes nothing there.
 - `check_dsc.py`: how strings and data are passed. It reads the sources
   of `src/` and fails where the pointer and the length of one descriptor
   (32-bit or 64-bit) are passed side by side to anything but the system or
   the string routines, where a string constant is a C array instead of a
-  `$DESCRIPTOR`, where a function takes a C string, and where a function
+  `$DESCRIPTOR`, where a function takes a C string or a `char *` to write
+  to, and where a function
   takes an address with a length after it - unless the function is listed
-  in the script with the reason (the routines that make descriptors, and
-  the doors where memory arrives from LibreOffice or the system). What the compiler
+  in `standards.json` with the reason (the doors where memory arrives
+  from LibreOffice or the system). What the compiler
   cannot check - both forms are valid C - a source check holds in place
-  ([Strings and memory](#strings-and-memory)).
+  ([Strings and memory](#strings-and-memory)). It also holds the control
+  blocks in place ([Coding standards](#coding-standards), rule 19): a
+  local one is made before its first other use, a structure that holds a
+  descriptor has a head, and the number of the types is the one the
+  README names.
 - `check_oscalls.py` (in `wincheck.sh`): the calls into the operating
   system ([Calls into the operating system](#calls-into-the-operating-system)).
   Every function outside the tree that the Windows objects refer to - and
   every one the worker looks up by name, read from its source - is in
   `test/os_calls.txt` with the objects that call it; a call that is not
-  listed fails, and so does a line nothing calls any more.
+  listed fails, and so does a line nothing calls any more - and so do the
+  numbers the README gives of the list, where they are not the list's.
 - `check_jumps.py`: the jumps ([Coding standards](#coding-standards),
-  rule 17). It reads the sources of `src/` and of vmsrt and fails where a
+  rule 17). It reads the sources of `src/` and fails where a
   `goto` leads to a label above it - the jump back that a second try used
   to be - and where a label is left that no `goto` of its function leads
-  to. In the sources that have been brought to the whole rule (its list
-  `STRICT`) it also fails on a `continue`, on a `break` that leaves a loop,
+  to. In the sources that have been brought to the whole rule ("strict" in
+  `standards.json`) it also fails on a `continue`, on a `break` that leaves a loop,
   and when the number of `return`s that leave a function early is not the
-  number that has been looked at. `--list <source>` prints every early
+  number that has been looked at - and where the README does not name
+  exactly those sources. `--list <source>` prints every early
   return, loop break and continue of a source.
-- `tools/fnheader.py --check`: every function of `src/`, the setup wizard
-  and vmsrt carries its header ([Coding standards](#coding-standards),
+- `fnheader.py --check`: every function of `src/` and the setup wizard
+  carries its header ([Coding standards](#coding-standards),
   rule 3), the parameters, directions and side effects in it still match
   the code, and every descriptor a product function reads is checked at
-  its head (rule 15). After a change, `python3 -I tools/fnheader.py
-  --write` brings them up to date and keeps the hand-written description
-  and history.
-- `check_projects.py`: 51 checks – the Visual Studio projects against the
+  its head (rule 15) - with the strict check unless NULL is a value the
+  function is in fact given, and never with the optional one where the
+  function reads the parameter without asking - and no call of the server
+  hands NULL to a base function whose check is strict. After a change,
+  `python3 -I base/tools/fnheader.py --config standards.json --write`
+  brings them up to date and keeps the hand-written description and
+  history.
+- `check_projects.py`: 65 checks – the Visual Studio projects against the
   sources. The projects name their sources one by one, the Makefile takes
   `src/common/*.c`; a file added here and not added to a project passes
   every test and then fails to link on Windows. Each project must compile
@@ -3570,8 +3695,9 @@ make check
   report of a sanitizer or of the runtime's heap check in its log, and
   with nothing left in its zones. (The one a test kills on purpose cannot
   stop in order; its log is examined like the others.)
-- `check-syms`: nothing of the C library in the product code but the
-  system calls `test/check_calls.py` allows with its reasons, at -O2 and
+- `check-syms`: nothing of the C library in the product code and the base
+  library's modules but the system calls `base/test/check_calls.py` and
+  `test/calls-linux.txt` allow with their reasons, at -O2 and
   -O0, with gcc and clang (`wincheck.sh` does the same for the Windows
   objects).
 - `check-pe`: 10540 checks – the one part of the worker's Windows-only
@@ -3709,8 +3835,10 @@ index's root names it. An index that cannot be read costs the folder its
 order and its colours, not its sections.
 
 A section is fetched (GetFile, at most `MaxFileSizeMB`) into the job
-directory and read by a **worker** when its tab is first chosen, not
-before, as OneNote Online does: a notebook can hold hundreds of megabytes
+directory and read by a **worker** when its tab is first chosen - or,
+within bounds, ahead of that for the colour of its tab ([Read ahead, for
+the colours of the tabs](#read-ahead-for-the-colours-of-the-tabs)) - and
+not when the notebook is opened: a notebook can hold hundreds of megabytes
 of sections. `lokworker` sees the `.one` and, without loading LibreOffice,
 reads the section with `src/one` and writes its pages as HTML
 (`src/one/onehtml.c`); the result is kept for the session, so a section is
@@ -3810,7 +3938,11 @@ repeated in the view.
   it is indented, each level as OneNote Online indents it. The groups of
   the section shown are open, the others closed.
 - The colours: a section's colour is the one its file gives (its section
-  metadata), or the index's before the section is read. OneNote Online
+  metadata), or the index's before the section is read. The tab of a
+  section that is not read yet and has no colour from the index is grey
+  until the section has been read ahead, which a page asks for as soon as
+  it is shown ([Read ahead, for the colours of the
+  tabs](#read-ahead-for-the-colours-of-the-tabs)). OneNote Online
   does not draw the stored colour itself: from it come the bar, a tint for
   the chosen tab and the page list, and a paler one for the column. For
   the four colours measured on its screenshots the view uses OneNote
@@ -3870,9 +4002,11 @@ address names: each link of the page list puts the page's place
 `:target`, and `:has()` marks its link; with no page named the first page
 is shown, and the back button goes back a page or a section. A document
 is put together when it is asked for, so the tabs show the colours of
-every section read so far. A section that could not be read keeps its
-tab, which leads to a page saying so; a number no section has is not
-found (404). Each document is served so:
+every section read so far, and it asks for those of the others ([Read
+ahead, for the colours of the
+tabs](#read-ahead-for-the-colours-of-the-tabs)). A section that could not
+be read keeps its tab, which leads to a page saying so; a number no
+section has is not found (404). Each document is served so:
 
 - every piece of markup is the server's own; text from the section is
   escaped, pictures are `data:` URIs of PNG or JPEG only, and a drawing of
@@ -3881,7 +4015,10 @@ found (404). Each document is served so:
   'unsafe-inline'; sandbox`: no script, nothing loaded from anywhere, no
   origin. Should a worker ever be made to write something else, the
   policy still holds (the edit action's pages, which run the server's own
-  script: [Editing a section](#editing-a-section-a-test));
+  script: [Editing a section](#editing-a-section-a-test)). One thing a
+  page may load, and only while it asks for the colours of its tabs: its
+  `style-src` then has `'self'` as well, for that stylesheet of this
+  server. A page with nothing left to ask for has the policy without it;
 - a page's elements are written in the order of their vertical offset -
   the order a reader and a screen reader take them in - and placed by the
   style, the ink last.
@@ -3890,6 +4027,68 @@ Each section is fetched with the token EnumerateChildren gave for it, and
 only from the notebook's own host: a section address on another host is
 skipped and logged (`OneNote: section skipped`), because a token is never
 sent to a host that did not issue it.
+
+##### Read ahead, for the colours of the tabs
+
+A section's colour is in the section. So the tab of a section that had
+not been read was grey, and got its colour only when it was chosen. A
+page whose notebook has such sections now asks for their colours as soon
+as it is shown: a stylesheet of its own, `s<n>.css` beside `s<n>.html`.
+To answer it the server reads those sections ahead - as it reads a
+section whose tab is chosen, and keeping what it read, so that such a tab
+opens at once when it is chosen later - and the answer is a rule for the
+tab of every section whose colour is then known (`onenote_tints`). The
+page does not wait for it: the link stands at the end of the page, where
+a browser shows the page first and gives the tabs their colours when the
+stylesheet has come (tried in Chromium, in the sandbox of the view's
+policy). Where the view edits, the page only says that there is something
+to ask for (`data-ahead` on its body) and its script adds the link: a
+stylesheet the parser finds holds a deferred script back until it has
+come - there the script ran two seconds late, with the page not to be
+edited meanwhile.
+
+A section is read whole for its colour, and a notebook can hold hundreds
+of megabytes of sections - the reason a section is read only when it is
+chosen. Reading ahead keeps to that reason; it has bounds, and gives way:
+
+- **64 MB a session**, by the sizes the host states (CheckFileInfo, asked
+  before a section is fetched). A section that does not fit into what is
+  left of them is not read ahead; nor is one larger than the server reads
+  at all (`MaxFileSizeMB`), one the host states no size for, one whose
+  address cannot be used, and one that could not be read. Such
+  a section keeps its grey tab until the tab is chosen - then it is read
+  as before - and is not tried ahead again in that session.
+- **Ten seconds a request**: no section is begun after that. The next
+  page asks again.
+- **What is seen first**: the sections whose tabs the asking page shows -
+  the notebook's own, and those of the groups that hold the page's
+  section - before those in groups the page shows closed.
+- **Not what is known**: a section the index gives a colour has its
+  colour, and is not read ahead.
+- **The user first.** A session's work - one fetch, conversion or section
+  read at a time - is taken in line (`sess_work`). The platform's mutex
+  keeps no order: Windows documents of its SRW locks, which the service's
+  mutex is, that it guarantees no order among the threads that ask; and on
+  Linux, where the tests run, a thread that gave the work back and asked
+  for it again at once had it again, and one that waited had it after all
+  200 turns of the other. In line it has it after the turn under way
+  (`test/unit.c` has both threads, and fails without the line). So a
+  request that reads ahead, one section a turn, lets a request of the user
+  in between two sections. And when a tab is chosen, the reading ahead
+  ends with the section it is at: the page it read for is gone, and the
+  new page asks again.
+- **A slow request**, like the reading of a section that is chosen: it
+  needs a place at the gate. Without one the answer is 503, and the tabs
+  keep their grey on that page.
+
+What could not be read ahead is no warning in the log: nobody asked to
+see the section. It is one when its tab is chosen and the section is read
+again. A host that did not answer for a moment so costs no section its
+page.
+
+Not built: asking for the colour alone. [MS-FSSHTTPB] has a Query Changes
+scoped to one cell (2.2.2.1.3, Cell ID), which could ask for less than
+the whole section; what SharePoint answers to it is not known here.
 
 The log says per view `OneNote view ready: <n> sections, <g> section
 groups`, then what was left out (`, left out: <count>`) and how the host
@@ -3916,7 +4115,19 @@ elements, fragments, object spaces, objects and file data objects the
 package held, how many of these had their bytes, how many pictures
 were shown, were of a kind not shown (with their first bytes) or had no
 bytes, and how many strokes of ink there were and how many of them could
-not be drawn.
+not be drawn. Reading ahead has lines of its own: per request `OneNote:
+sections read ahead for the colours of their tabs: <notebook>: <n> read,
+<n> left for when their tabs are chosen, <n> not begun` - with the reason
+where some were not begun: `another page was asked for, which asks
+again`, `the time of a request is over, the next page asks again` or `the
+service is stopping` -, per section left `OneNote: section not read
+ahead, read when its tab is chosen: <name>: <why>` (its size and what was
+left of the 64 MB, or that it is `more than this server reads
+(MaxFileSizeMB)`; `the host did not say how large it is
+(CheckFileInfo)`; why its address cannot be used; or why it could not be
+read, in the words of a section not shown), and `OneNote: section read
+ahead: <name>; the worker says: ...` where a section shown would have its
+line.
 
 `e2e.py` checks the view against its mock host: the folder calls, the
 tokens of the sections, the section on another host, the policy of the
@@ -3945,7 +4156,26 @@ host does not have, for a host that ignores the header, for the log line
 of each, and for loading on demand: the view fetches the indexes and the
 section it shows, and no other. In Chromium a group opens by its row,
 shows what is in it indented as OneNote Online indents it, and a section
-in it is a document of its own. With
+in it is a document of its own. Reading ahead (`onenote_ahead_checks`,
+sections of the sample in four of OneNote's colours): the page of a
+notebook has only its own tab coloured and asks for the others; the
+stylesheet's rules, and that each section was asked for its size and
+fetched once, in the order of the tabs; a section read ahead shown
+without the host being asked again; a page with nothing to ask for; the
+bounds - a section that does not fit into the 64 MB, one larger than the
+server reads, one without a size, one the host refuses, one on another
+host and one that cannot be read are left, logged with the reason and not
+as a warning, not tried again, and read when their tabs are chosen; a
+notebook of more sections than a request has strings for, were those of
+each read not given back; a section the index gives a colour
+not read ahead, and shown in its file's colour once it is read; the tabs
+the asking page shows read before those of a closed group; no section
+begun after ten seconds (sections the mock host takes 2.6 seconds each
+to hand out), the rest read when the next page asks; and a tab chosen
+meanwhile read after the section under way, the reading ahead ending
+there. In Chromium, in both views: the page is there - and, where the
+view edits, can be edited - before the stylesheet has come, the other
+tabs grey, and every tab has its colour when it has. With
 `ONE_SAMPLE` pointing at a section OneNote wrote (as for `make
 check-one`) it also checks the pages of that section: the title as the
 heading at the page's margin, the picture inline, the ink drawn, the list
@@ -4039,7 +4269,11 @@ script (the page's texts are data in it, `<script
 type="application/json">`, which is never run), no `eval`, nothing from
 another origin. It is not sandboxed, because the script must reach its own
 origin; the section's HTML is still written by the worker from the
-section, with the same escaping as the view's.
+section, with the same escaping as the view's. While its notebook has
+sections to read ahead, the page also asks for the stylesheet with the
+colours of its tabs, and its `style-src` has `'self'` for it ([Read
+ahead, for the colours of the
+tabs](#read-ahead-for-the-colours-of-the-tabs)).
 
 Not established yet: that OneNote and SharePoint take every section saved
 this way. Try it on a copy of a notebook first, and open the section in

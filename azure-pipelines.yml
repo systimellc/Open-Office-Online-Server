@@ -17,10 +17,10 @@
 #   - The code-signing certificate with its private key, in the personal
 #     certificate store of the account the agent runs as, or in that of
 #     the computer with the key readable for that account.
-#   - HTTP access to a timestamp server (tools\Sign-WopiFiles.ps1 names the
-#     ones tried; WOPI_SIGN_TIMESTAMP names another). That is the only
-#     address a run needs: the project restores no packages, and nothing
-#     here downloads anything.
+#   - HTTP access to a timestamp server (base\tools\Sign-WopiFiles.ps1
+#     names the ones tried; WOPI_SIGN_TIMESTAMP names another). That is
+#     the only address a run needs: the project restores no packages, and
+#     nothing here downloads anything.
 #
 # Why every build step is a script and none is a VSBuild or MSBuild task:
 # those tasks know the Visual Studio versions that existed when the server
@@ -71,14 +71,15 @@ variables:
   # major/minor in src\common\version.h.
   # Limit: 65535.
   buildCounter: $[counter('OpenOfficeOnlineServer-20000', 20000)]
-  # Signing. The projects sign what they build (tools\Sign-WopiFiles.ps1
+  # Signing. The projects sign what they build (base\tools\Sign-WopiFiles.ps1
   # reads this as an environment variable, which is how a pipeline variable
   # reaches the builds started below). "required": a run in which a file
   # cannot be signed, or cannot get its timestamp, fails - nothing unsigned
   # is published. Two more variables are read if they are defined here or
-  # on the pipeline: WOPI_SIGN_THUMBPRINT (the hash of another certificate
-  # than the one in the script) and WOPI_SIGN_TIMESTAMP (other timestamp
-  # servers, separated by ';').
+  # on the pipeline: WOPI_SIGN_THUMBPRINT (the SHA-256 hash of another
+  # certificate than the one in the script - not the SHA-1 "Thumbprint" of
+  # the certificate dialog of Windows) and WOPI_SIGN_TIMESTAMP (other
+  # timestamp servers, separated by ';').
   WOPI_SIGN: 'required'
 
 jobs:
@@ -197,7 +198,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $out = "$(Build.ArtifactStagingDirectory)\WopiServer"
           $files = @(Get-ChildItem -LiteralPath $out -File | Where-Object { $_.Extension -eq '.exe' -or $_.Extension -eq '.msi' } | ForEach-Object { $_.FullName })
-          & "$(Build.SourcesDirectory)\tools\Sign-WopiFiles.ps1" -Verify -Path $files -Package (Join-Path $out 'WopiServerSetup.msi')
+          & "$(Build.SourcesDirectory)\base\tools\Sign-WopiFiles.ps1" -Verify -Path $files -Package (Join-Path $out 'WopiServerSetup.msi')
           if ($LASTEXITCODE -ne 0) { throw "not everything this run would publish is signed and timestamped" }
         displayName: 'Check the signatures'
 

@@ -48,6 +48,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "onestore.h"
+#include "wopiblk.h"   /* the server's control block ids */
 
 /* Header field offsets the writer needs that the reader does not read
  * ([MS-ONESTORE] 2.3.1). The four FileChunkReference64x32 offsets are in

@@ -1,0 +1,186 @@
+{
+  "about": "The settings of the coding-standard checks for the WOPI server. The checks are the base library's (base/tools/fnheader.py, base/test/check_dsc.py, base/test/check_jumps.py); base/tools/standards.py says what this file is. Paths are relative to this directory.",
+  "fnheader": {
+    "product": [
+      "src/common",
+      "src/worker",
+      "src/win",
+      "src/one"
+    ],
+    "product_files": [
+      "installer/wrapper/wopisetup.c"
+    ],
+    "vmsrt": [
+      "base/vmsrt/src",
+      "base/vmsrt/include"
+    ],
+    "context": [
+      "base/src/common",
+      "base/vmsrt/src",
+      "base/vmsrt/include"
+    ],
+    "skip": {
+      "src/common/web_assets.h": "data: the files of the editor's page, made by tools/mk_web_assets.py",
+      "src/common/brand_assets.h": "data: the pictures of the brand, made by a tool",
+      "src/common/selftest_docs.h": "data: the documents of the self-test, made by tools/mk_selftest_docs.py",
+      "src/worker/lok_abi.h": "LibreOfficeKit's interface, declared as LibreOffice defines it: no functions of ours"
+    },
+    "no_check": {
+      "fatal_to_log": "the fault report written into the service's log (winplat.c)",
+      "fatal_to_note": "the fault report written into the worker's note (lokworker.c)",
+      "log_put": "the log line the fault report is written through (winplat.c)"
+    },
+    "no_check_files": [
+      "installer/"
+    ],
+    "callers_outside": false
+  },
+  "check_dsc": {
+    "sources": [
+      "src/common",
+      "src/worker",
+      "src/win",
+      "src/one"
+    ],
+    "context": [
+      "base/src/common"
+    ],
+    "skip": {
+      "src/worker/lok_abi.h": "LibreOfficeKit's own interface, declared as LibreOffice declares it"
+    },
+    "pair_ok": {
+      "WriteFile": {
+        "files": [
+          "setup.c",
+          "winplat.c",
+          "lokworker.c"
+        ],
+        "why": "the system: takes the length and reads no further"
+      },
+      "write": {
+        "files": [
+          "lokworker.c"
+        ],
+        "why": "the system: takes the length and reads no further"
+      },
+      "ReadFile": {
+        "files": [
+          "httpclient.c",
+          "winplat.c"
+        ],
+        "why": "the system: writes no more than the length"
+      },
+      "WinHttpReadData": {
+        "files": [
+          "httpclient.c"
+        ],
+        "why": "the system: writes no more than the length"
+      },
+      "RegSetValueExW": {
+        "files": [
+          "setup.c",
+          "winfarm.c"
+        ],
+        "why": "the system: takes the length and reads no further"
+      },
+      "BCryptGenRandom": {
+        "files": [
+          "winplat.c"
+        ],
+        "why": "the system: fills no more than the length"
+      },
+      "BCryptCreateHash": {
+        "files": [
+          "winplat.c"
+        ],
+        "why": "the system: the key of an HMAC, read up to the length"
+      },
+      "BCryptHashData": {
+        "files": [
+          "winplat.c"
+        ],
+        "why": "the system: hashes the length and reads no further"
+      },
+      "paste": {
+        "files": [
+          "lokworker.c"
+        ],
+        "why": "LibreOfficeKit: pastes the length and reads no further"
+      }
+    },
+    "cstr_ok": {
+      "edit_cb": "lokworker.c: a callback LibreOfficeKit calls with its payload - the signature is LibreOffice's; it makes a descriptor of it at once",
+      "fonts_cb": "lokworker.c: the same, for the list of fonts",
+      "diag_z": "lokworker.c: the detail of an error text as dlerror and getError return it"
+    },
+    "ptrlen_ok": {
+      "put": {
+        "files": [
+          "onerev.c"
+        ],
+        "why": "onerev.c: a field built in a local array (a number, a GUID, a log entry) gets its descriptor here, before it is stored or summed"
+      },
+      "crc_bytes": {
+        "files": [
+          "onerev.c"
+        ],
+        "why": "onerev.c: the same, before it is summed"
+      },
+      "w_bytes": {
+        "files": [
+          "onepkg.c"
+        ],
+        "why": "onepkg.c: the writer does the same with a header, a compact number or a GUID before it is appended"
+      },
+      "dsc_from_w": {
+        "files": [
+          "winplat.c",
+          "winutil.h"
+        ],
+        "why": "Windows: UTF-16 text an API wrote into a local array, with the count the API returned - converted to a string here"
+      },
+      "add_w": {
+        "files": [
+          "lokworker.c"
+        ],
+        "why": "Windows: the same, in the worker"
+      },
+      "peek": {
+        "files": [
+          "lokworker.c"
+        ],
+        "why": "lokworker.c (pe_names.h): reads n bytes of this process' own image at an address - the callback pe_names.h asks its includer for"
+      }
+    },
+    "readme": {
+      "file": "README.md",
+      "says": "(\\d+)\\s+types\\s+are\\s+control\\s+blocks"
+    }
+  },
+  "check_jumps": {
+    "sources": [
+      "src/common",
+      "src/worker",
+      "src/win",
+      "src/one"
+    ],
+    "strict": {
+      "src/one/fsshttp.c": {
+        "returns": 14,
+        "why": "the XML and MIME around a cobalt answer, written after the rule and brought to it by the review of 0.53.1090: a malformed tag (3), a refusal of the host or XML that breaks off (4), MIME parts that do not add up (4), base64 that is none or no memory (3)"
+      },
+      "src/common/proof.c": {
+        "returns": 3,
+        "why": "the proof of a request: a URL that cannot be signed (2), a key that is none (1)"
+      },
+      "src/common/lo_profile.c": {
+        "returns": 0,
+        "why": "LibreOffice's profile: no early return"
+      }
+    },
+    "readme": {
+      "file": "README.md",
+      "passage": "How far the code is:(.*?)\\*\\*18\\."
+    }
+  }
+}

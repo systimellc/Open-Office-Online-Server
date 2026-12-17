@@ -60,7 +60,7 @@
        certificate with its private key into the personal certificate store
        of the build account - or into that of the computer, and give the
        build account read access to the key - and let this machine reach a
-       timestamp server over HTTP (tools\Sign-WopiFiles.ps1 names the ones
+       timestamp server over HTTP (base\tools\Sign-WopiFiles.ps1 names the ones
        it tries). That server is the one address a build needs. Without
        the certificate or without a timestamp a pipeline run fails: it
        publishes nothing unsigned.

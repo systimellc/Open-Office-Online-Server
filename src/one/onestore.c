@@ -216,13 +216,15 @@ static one_fcr read_fcr64x32(const onestore *s, size_t off)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int one_fcr_is_real(const onestore *s, one_fcr fcr)
 {
-    BLK_IN_OPT(s, onestore);
+    BLK_IN(s, onestore);
     /* fcrZero (0/0) and fcrNil (stp all ones) are "nothing"; a real chunk
      * must also lie wholly inside the image */
     if (fcr.stp == 0 && fcr.cb == 0) return 0;
@@ -275,13 +277,15 @@ int one_fcr_is_real(const onestore *s, one_fcr fcr)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       Server packaging recognised and named
+*   2026-12-12  Bruli       Claude       Makes the head of the control block it fills (dsc.h, "control blocks")
+*   2026-12-13  Bruli       Claude       Its check of file strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int onestore_open(onestore *s, const struct dsc64$descriptor *file, const struct dsc$descriptor **why)
 {
-    DSC64_IN_OPT(file);
+    DSC64_IN(file);
     const uint8_t *d;
     size_t n;
     blk_init(&s->blk, onestore_BID, sizeof *s);
@@ -350,13 +354,15 @@ int onestore_open(onestore *s, const struct dsc64$descriptor *file, const struct
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-12  Bruli       Claude       Makes the head of the control block it fills (dsc.h, "control blocks")
+*   2026-12-13  Bruli       Claude       Its check of file strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void onestore_view(onestore *s, const struct dsc64$descriptor *file)
 {
-    DSC64_IN_OPT(file);
+    DSC64_IN(file);
     mem_fill(s, 0, sizeof *s);
     blk_init(&s->blk, onestore_BID, sizeof *s);
     dsc64_part(&s->file, file, 0, file->dsc64$q_length);
@@ -387,13 +393,15 @@ void onestore_view(onestore *s, const struct dsc64$descriptor *file)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int decode_node(const onestore *s, size_t off, size_t area_end, one_filenode *node)
 {
-    BLK_IN_OPT(s, onestore);
+    BLK_IN(s, onestore);
     const uint8_t *d = one_bytes(s);
     uint32_t h;
     if (off + 4 > area_end) return 0;
@@ -440,13 +448,15 @@ static int decode_node(const onestore *s, size_t off, size_t area_end, one_filen
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int one_node_decode(const onestore *s, size_t off, size_t area_end, one_filenode *node)
 {
-    BLK_IN_OPT(s, onestore);
+    BLK_IN(s, onestore);
     /* the area itself must lie in the image: decode_node trusts area_end, and
      * this entry point is called with offsets the writer computed */
     if (area_end > one_len(s) || off > area_end) return 0;
@@ -838,13 +848,15 @@ oob:
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int skip_ref_stream(const onestore *s, size_t *off, size_t end, int *ext, int *osids_absent)
 {
-    BLK_IN_OPT(s, onestore);
+    BLK_IN(s, onestore);
     uint32_t h, count;
     if (*off + 4 > end) return 0;
     h = ld_u32(one_bytes(s) + *off);
@@ -1041,6 +1053,8 @@ int one_propset_extent(const onestore *s, one_fcr pset, size_t *content,
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1048,7 +1062,7 @@ int one_propset_extent(const onestore *s, one_fcr pset, size_t *content,
 int one_propset_oids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
                      size_t *count, const struct dsc$descriptor **why)
 {
-    BLK_IN_OPT(s, onestore);
+    BLK_IN(s, onestore);
     size_t off, end, i;
     uint32_t h, cnt;
     *count = 0;
@@ -1098,6 +1112,8 @@ int one_propset_oids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the pages a page series names)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1105,7 +1121,7 @@ int one_propset_oids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
 int one_propset_osids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
                       size_t *count, const struct dsc$descriptor **why)
 {
-    BLK_IN_OPT(s, onestore);
+    BLK_IN(s, onestore);
     size_t off, end, i;
     uint32_t h, cnt;
     int osids_absent = 1;

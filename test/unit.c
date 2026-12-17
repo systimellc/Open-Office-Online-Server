@@ -56,6 +56,7 @@ static const unsigned char *twf_bytes(wfrd *r, size_t n)
 #include <wchar.h>
 #include <signal.h>
 #include <unistd.h>
+#include <pthread.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 
@@ -483,6 +484,24 @@ static void t_stamp(void)
           stamp_is(0, &u_hour24, "0000-00-00T00:00:00Z") && stamp_is(0, &u_1600, "0000-00-00T00:00:00Z"),
           "a UTC time that is not one (the 29th of February 2027, hour 24, before 1601): the stamp says so");
     CHECK(stamp_is(&l_leap, &u_leap, "2017-01-01T00:59:60+01:00"), "a leap second, second 60, as it was");
+    /* the number of a day (log_day): what the age of a dated log is counted by */
+    {
+        static const log_time d_feb28 = { 2028, 2, 28, 0, 0, 0 }, d_mar1 = { 2028, 3, 1, 0, 0, 0 };
+        static const log_time c_feb28 = { 2027, 2, 28, 0, 0, 0 }, c_mar1 = { 2027, 3, 1, 0, 0, 0 };
+        static const log_time d_dec31 = { 2026, 12, 31, 23, 59, 59 }, d_jan1 = { 2027, 1, 1, 0, 0, 0 };
+        static const log_time d_epoch = { 1970, 1, 1, 0, 0, 0 }, d_none = { 2027, 2, 30, 0, 0, 0 };
+        static const log_time d_then = { 2026, 11, 13, 0, 0, 0 }, d_now = { 2026, 12, 13, 2, 17, 5 };
+        long a = 1, b = 1;
+        CHECK(log_day(&d_feb28, &a) && log_day(&d_mar1, &b) && b - a == 2 && log_day(&c_feb28, &a) &&
+              log_day(&c_mar1, &b) && b - a == 1,
+              "the days between two dates: over the end of February, in a leap year and in another");
+        CHECK(log_day(&d_dec31, &a) && log_day(&d_jan1, &b) && b - a == 1 && log_day(&d_then, &a) &&
+              log_day(&d_now, &b) && b - a == 30, "... over the end of a year, and a month of thirty days back");
+        CHECK(log_day(&d_epoch, &a) && a == 0, "... counted from 1970-01-01");
+        a = 7;
+        CHECK(!log_day(&d_none, &a) && a == 0 && !log_day(&u_hour24, &a),
+              "a date that does not exist (the 30th of February) has no day number");
+    }
 }
 
 static void t_json(void)
@@ -1800,6 +1819,37 @@ static int sess_listed(const char *idcopy)
  * their own and replace each other, a host's session is never the one to
  * go, and each time-out runs on the clock that fits it.
  */
+/* A session's work taken in line (sess_work): one thread takes it again and
+ * again, as a request that reads sections ahead does, and another asks for
+ * it once. turns counts the first one's turns; asked and got are what the
+ * count was when the second asked and when it had the work. */
+typedef struct { session *s; int turns, asked, got; } work_turns;
+#define WORK_TURNS 60
+
+static void *work_again(void *arg)
+{
+    work_turns *w = (work_turns *) arg;
+    int i;
+    for (i = 0; i < WORK_TURNS; i++) {
+        sess_work(w->s);
+        __atomic_add_fetch(&w->turns, 1, __ATOMIC_RELAXED);
+        usleep(2000);
+        sess_work_done(w->s);
+    }
+    return NULL;
+}
+
+static void *work_once(void *arg)
+{
+    work_turns *w = (work_turns *) arg;
+    usleep(7000);
+    w->asked = __atomic_load_n(&w->turns, __ATOMIC_RELAXED);
+    sess_work(w->s);
+    w->got = __atomic_load_n(&w->turns, __ATOMIC_RELAXED);
+    sess_work_done(w->s);
+    return NULL;
+}
+
 static void t_sessions(void)
 {
     static const $DESCRIPTOR(zn, "TEST$SESS");
@@ -1880,6 +1930,27 @@ static void t_sessions(void)
     plat_test_skew(0, ANON_FIRST_USE_MS + 1000);
     sess_sweep();
     CHECK(sess_alive(h[0]), "that deadline is for viewer sessions only");
+
+    /* --- the work, taken in line. Without the line the platform's mutex
+     * lets the thread that gives the work back have it again at once, and
+     * the one that asked once has it when the other is through all its
+     * turns (tried here, on Linux: after turn 200 of 200, and this check
+     * fails). In line it has it after the turn under way - or the one
+     * after, if it asked between two. */
+    {
+        work_turns w;
+        pthread_t again, once;
+        mem_fill(&w, 0, sizeof w);
+        w.s = h[0];
+        ok = pthread_create(&again, NULL, work_again, &w) == 0 && pthread_create(&once, NULL, work_once, &w) == 0;
+        if (ok) {
+            pthread_join(again, NULL);
+            pthread_join(once, NULL);
+        }
+        CHECK(ok && w.turns == WORK_TURNS && w.asked >= 1 && w.asked < WORK_TURNS - 2 && w.got <= w.asked + 1,
+              "a session's work is taken in line: who asks while another takes it again and again has it after "
+              "the turn under way, not after all of them");
+    }
     sess_stop();
     config_free(&c);
     lib$delete_vm_zone(&zone);

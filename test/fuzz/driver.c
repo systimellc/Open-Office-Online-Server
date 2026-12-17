@@ -75,6 +75,11 @@
 #include <time.h>
 #include <unistd.h>
 
+/* mem_fill - the tree fills memory with the product's routine, never with
+ * memset (check_projects holds it). Its declaration is the product's own,
+ * in dsc.h; the definition comes from product.a, which every target links. */
+#include "dsc.h"
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 /* optional in a target, as with libFuzzer */
 int LLVMFuzzerInitialize(int *argc, char ***argv) __attribute__((weak));

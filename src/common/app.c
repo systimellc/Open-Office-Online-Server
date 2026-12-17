@@ -79,6 +79,7 @@
  * keep working; IIS compares them without regard to case, and so do we.
  */
 #include "app.h"
+#include "wopiblk.h"   /* the server's control block ids */
 #include "plat.h"
 #include "text.h"
 #include "url.h"
@@ -379,6 +380,8 @@ static const $DESCRIPTOR(hv_no_store, "no-store");
 /* content types */
 static const $DESCRIPTOR(ct_html, "text/html; charset=utf-8");
 static const $DESCRIPTOR(ct_plain, "text/plain; charset=utf-8");
+static const $DESCRIPTOR(ct_css, "text/css; charset=utf-8");
+static const $DESCRIPTOR(ct_js, "text/javascript; charset=utf-8");
 /* the body class of message pages */
 static const $DESCRIPTOR(cls_msg, "msg");
 /* pieces */
@@ -590,6 +593,71 @@ struct dsc$descriptor *rq_dsc(rq *r)
     }
     dsc_init(&r->pool[r->nds]);
     return &r->pool[r->nds++];
+}
+
+/*
+* Function: rq_dsc_mark
+*
+* Description: How many strings the request r has taken from its pool (rq_dsc):
+*              the mark that rq_dsc_release gives the ones taken after it back
+*              to.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: a request that works in turns gives the strings of a turn back
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int rq_dsc_mark(const rq *r)
+{
+    return r->nds;
+}
+
+/*
+* Function: rq_dsc_release
+*
+* Description: Gives the strings the request r took from its pool since mark
+*              (rq_dsc_mark) back to it: they are freed, and the pool has their
+*              places again. For a request that works in turns - sections read
+*              ahead, onenote_tints - and would otherwise use the pool up;
+*              whoever calls it holds none of those strings any more. A mark
+*              that is none - below nothing, or past what has been taken -
+*              gives nothing back.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      -               IN/OUT
+*       mark       int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: a request that works in turns gives the strings of a turn back
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void rq_dsc_release(rq *r, int mark)
+{
+    int i;
+    /* only what was taken since: a mark that is none (below nothing, past
+     * what is taken) gives nothing back */
+    if (mark >= 0 && mark < r->nds) {
+        for (i = mark; i < r->nds; i++) str$free1_dx(&r->pool[i]);
+        r->nds = mark;
+    }
 }
 
 /*
@@ -2026,13 +2094,14 @@ enum { LM_VIEW, LM_EDIT, LM_PRESENT, LM_ATTEND, LM_ONENOTE };
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-13  Bruli       Claude       Its check of name strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int is_section_name(const struct dsc$descriptor *name)
 {
-    DSC_IN_OPT(name);
+    DSC_IN(name);
     static const $DESCRIPTOR(k_dot_one, ".one");
     struct dsc$descriptor tail;
     if (name->dsc$w_length <= 4) return 0;
@@ -3603,8 +3672,9 @@ int app_fonts_dir(const config *c, struct dsc$descriptor *dir)
 *               a valid descriptor.
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config.
-*               Through plat_fonts_copy, plat_mkdir: creates, moves or deletes
-*               files and directories; opens or creates files.
+*               Through plat_fonts_copy, plat_mkdir, plat_write_text: writes
+*               files, pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files.
 *
 * Change history:
 *
@@ -3898,6 +3968,8 @@ static void fontlists_init(fontlists *l)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if prof is not
 *               a valid descriptor.
+*               Through plat_write_text: writes files, pipes or devices; opens
+*               or creates files.
 *
 * Change history:
 *
@@ -4017,8 +4089,9 @@ static unsigned fontlist_read(const struct dsc$descriptor *prof, const struct ds
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config or l is not a valid fontlists.
 *               Can give the memory of line back (it is empty then).
-*               Through plat_mkdir, plat_remove_tree: changes w_nul; creates,
-*               moves or deletes files and directories.
+*               Through plat_mkdir, plat_remove_tree, plat_write_text: changes
+*               w_nul; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files.
 *
 * Change history:
 *
@@ -4184,8 +4257,8 @@ static const selftest_doc selftest_docs[APP_SELFTEST_DOCS] = {
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config or lists is not a valid fontlists.
 *               Can give the memory of why back (it is empty then).
-*               Through fontlist_read, fonts_give, is_pdf, lo_profile_write,
-*               plat_mkdir_job, plat_remove_tree and 2 more: changes dsc_nul,
+*               Through fontlist_read, fontlist_want, fonts_give, is_pdf,
+*               lo_profile_write, plat_mkdir_job and 4 more: changes dsc_nul,
 *               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
@@ -4715,9 +4788,10 @@ out:
  * listing (EnumerateChildren) and the index of each folder. A section is read
  * only when its tab is chosen (onenote_document), as OneNote Online does -
  * that notebook is 300 MB of sections, and one page of all of them would be
- * more than a browser can be asked to load. Each section is a document of
- * its own (s<n>.html beside view.html), with the tabs of the whole notebook
- * and the pages of that section.
+ * more than a browser can be asked to load - or, within bounds, ahead of
+ * that for the colour of its tab ("sections read ahead", below). Each
+ * section is a document of its own (s<n>.html beside view.html), with the
+ * tabs of the whole notebook and the pages of that section.
  *
  * Bounds: NB_NODES_MAX sections and groups, groups NB_DEPTH_MAX deep, and
  * NB_LISTS_MAX listings - what is beyond them is left out and counted. */
@@ -4786,6 +4860,12 @@ typedef struct {
     uint8_t  depth;               /* 0 for the notebook's own                 */
     uint8_t  group;               /* 1 a section group                        */
     uint8_t  state;               /* a section's NB_*                         */
+    uint8_t  late;                /* 1 a section that is not read ahead: it did
+                                   * not fit or could not be read ahead
+                                   * (nb_ahead_one), or it has been read and
+                                   * is to be read again (onesave_done,
+                                   * onepage_done) - read when its tab is
+                                   * chosen                                   */
 } nb_node;
 #define nb_node_BID BLK$K_NB_NODE
 
@@ -4804,6 +4884,14 @@ typedef struct notebook {
                                    * token                                   */
     unsigned cobalt;              /* how its sections are read: NB_COBALT_*
                                    * (nb_cobalt_offered)                     */
+    uint64_t ahead;               /* the bytes of the sections read ahead, as
+                                   * the host stated their sizes: at most
+                                   * NB_AHEAD_MB of them (nb_ahead_one)      */
+    unsigned pages;               /* the pages of the notebook asked for
+                                   * (onenote_document), counted under
+                                   * s->work: a request that reads ahead
+                                   * ends when it sees another page asked
+                                   * for (onenote_tints)                     */
 } notebook;
 /* How a notebook's sections are read. Through cobalt (MS-FSSHTTP: a Query
  * Changes, as OneNote Online reads a section) where the host offers it -
@@ -5244,6 +5332,7 @@ done:
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of name strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5251,7 +5340,7 @@ done:
 static int section_heading(buf *b, const struct dsc$descriptor *name)
 {
     BLK_IN(b, buf);
-    DSC_IN_OPT(name);
+    DSC_IN(name);
     struct dsc$descriptor stem;
     dsc_part(&stem, name, 0, is_section_name(name) ? name->dsc$w_length - 4u : name->dsc$w_length);
     return buf_append_esc(b, &stem);
@@ -5524,6 +5613,7 @@ done:
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       A new entry is not left out of reading ahead (late)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5553,6 +5643,7 @@ static unsigned nb_add(notebook *nb, const struct dsc$descriptor *name, const st
     e->depth = (uint8_t) depth;
     e->group = url ? 0 : 1;
     e->state = NB_NEW;
+    e->late = 0;
     return nb->n++;
 }
 
@@ -5591,6 +5682,44 @@ static int nb_same_list(const nb_list *l, const nb_list *root)
     for (i = 0; i < l->n; i++)
         if (str$compare_eql(&l->name[i], &root->name[i]) != 0) return 0;
     return 1;
+}
+
+/*
+* Function: nb_same_name
+*
+* Description: 1 if a and b are the same name as a document library takes
+*              names: of the same length, and alike but for the case of their
+*              ASCII letters. The length is asked first because
+*              STR$CASE_BLIND_COMPARE pads the shorter string with blanks -
+*              "abc" and "abc " would be one name (dsc.h, "comparisons"). Its
+*              folding of the DEC Multinational letters cannot make two
+*              different names of well-formed UTF-8 alike: it changes lead
+*              bytes only (0xE0-0xFE to 0xC0-0xDE), in both names at once, and
+*              a lead byte of another length is followed by a different number
+*              of continuation bytes.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       a          dsc$descriptor *  const           IN
+*       b          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if a or b are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: names compared with their lengths, as dsc.h asks
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int nb_same_name(const struct dsc$descriptor *a, const struct dsc$descriptor *b)
+{
+    DSC_IN(a);
+    DSC_IN(b);
+    return a->dsc$w_length == b->dsc$w_length && str$case_blind_compare(a, b) == 0;
 }
 
 /*
@@ -5674,6 +5803,7 @@ static int nb_name_cmp(const struct dsc$descriptor *a, const struct dsc$descript
 *   2026-12-06  Bruli       Claude       New (section groups)
 *   2026-12-07  Bruli       Claude       A group only the index names: shown only if the host has it
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Names compared by nb_same_name: their lengths too (dsc.h)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5771,7 +5901,7 @@ static int nb_folder(nb_ctx *c, const url_t *folder, const struct dsc$descriptor
             sorder[k] = NB_NO_ORDER;
             scolour[k] = NB_NO_COLOUR;
             for (j = 0; j < nix; j++)
-                if (!ix[j].group && str$case_blind_compare(&ix[j].name, &l->name[ord[k]]) == 0) {
+                if (!ix[j].group && nb_same_name(&ix[j].name, &l->name[ord[k]])) {
                     sorder[k] = ix[j].order;
                     if (ix[j].colour != NB_NO_COLOUR) scolour[k] = ix[j].colour;
                     break;
@@ -5809,20 +5939,20 @@ static int nb_folder(nb_ctx *c, const url_t *folder, const struct dsc$descriptor
     for (i = 0; i < l->n; i++) {
         if (l->kind[i] != LK_FOLDER) continue;
         nb->how |= NB_BY_FOLDER;
-        if (str$case_blind_compare(&l->name[i], &k_bin) == 0) continue;
+        if (nb_same_name(&l->name[i], &k_bin)) continue;
         ord[ng++] = i;
     }
     for (j = 0; j < nix && ng < NB_LIST_MAX * 2u; j++) {
-        if (!ix[j].group || str$case_blind_compare(&ix[j].name, &k_bin) == 0) continue;
+        if (!ix[j].group || nb_same_name(&ix[j].name, &k_bin)) continue;
         for (k = 0; k < ng; k++) {
             const struct dsc$descriptor *have = ord[k] < NB_LIST_MAX ? &l->name[ord[k]] : &ix[ord[k] - NB_LIST_MAX].name;
-            if (str$case_blind_compare(have, &ix[j].name) == 0) break;
+            if (nb_same_name(have, &ix[j].name)) break;
         }
         if (k < ng) continue;
         if (nb->how & NB_BY_FOLDER) {
             /* each name once here too: an index may name a group twice */
             for (k = 0; k < j; k++)
-                if (ix[k].group && str$case_blind_compare(&ix[k].name, &ix[j].name) == 0) break;
+                if (ix[k].group && nb_same_name(&ix[k].name, &ix[j].name)) break;
             if (k == j) {
                 nb->stale++;
                 nb->gone[NB_GONE_UNLISTED]++;
@@ -6073,6 +6203,64 @@ static int nb_cobalt_read(rq *r, session *s, unsigned k, const url_t *csrc, cons
     return done;
 }
 
+/* a section that reading ahead left for when its tab is chosen, and why
+ * (nb_ahead_one; nb_section, where the section could not be read) */
+static const $DESCRIPTOR(l_one_late, "OneNote: section not read ahead, read when its tab is chosen");
+
+/*
+* Function: nb_section_src
+*
+* Description: The address and the token a section e of the session's notebook
+*              is asked for with, into csrc and tok: the session's own address
+*              and token where the view is of one section (single), else what
+*              the host's listing gave for the section (child_src, which takes
+*              it only if it is a file of the notebook's host). 1, or 0 with
+*              the reason in why. tok is the caller's to wipe.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       s          session *         -               IN/OUT
+*       e          nb_node *         const           IN
+*       csrc       url_t *           -               IN/OUT
+*       tok        dsc$descriptor *  -               IN/OUT
+*       why        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if tok or why
+*               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session, e is not a valid nb_node or csrc is not a valid
+*               url_t.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: one place for what nb_section and the editing requests each did
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int nb_section_src(session *s, const nb_node *e, url_t *csrc, struct dsc$descriptor *tok,
+                          struct dsc$descriptor *why)
+{
+    BLK_IN(s, session);
+    BLK_IN(e, nb_node);
+    BLK_IN(csrc, url_t);
+    DSC_IN(tok);
+    DSC_IN(why);
+    notebook *nb = (notebook *) s->notebook;
+    url_t src;
+    int got;
+    url_init(&src);
+    if (nb->single)
+        got = url_parse(csrc, &e->url, why) && $VMS_STATUS_SUCCESS(str$copy_dx(tok, &s->token));
+    else
+        got = url_parse(&src, &s->src, why) && child_src(&src, &e->url, &s->token, WOPISRC_FILE, csrc, tok, why);
+    /* csrc has strings of its own (url_parse): the notebook's address can go */
+    url_free(&src);
+    return got;
+}
+
 /*
 * Function: nb_section
 *
@@ -6082,7 +6270,9 @@ static int nb_cobalt_read(rq *r, session *s, unsigned k, const url_t *csrc, cons
 *              worker's page as out<k>.html in the job directory for the
 *              section's document (onenote_document). The section's colour, the
 *              first line of that page, is taken into the notebook. Sets the
-*              section's state: NB_READY, or NB_BAD with the reason logged.
+*              section's state: NB_READY, or NB_BAD with the reason logged - as
+*              a warning where the section is to be shown, as information where
+*              it is read ahead (ahead; nb_ahead_one), with the words of each.
 *              Called with s->work held.
 *
 * Parameters:
@@ -6092,6 +6282,7 @@ static int nb_cobalt_read(rq *r, session *s, unsigned k, const url_t *csrc, cons
 *       s          session *     -               IN/OUT
 *       k          unsigned      -               IN
 *       tr         wopi_trace *  -               IN/OUT
+*       ahead      int           -               IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session or tr is not a valid wopi_trace.
@@ -6113,11 +6304,14 @@ static int nb_cobalt_read(rq *r, session *s, unsigned k, const url_t *csrc, cons
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-12  Bruli       Claude       Read through cobalt where the host offers it, by GetFile else
 *   2026-12-12  Bruli       Claude       in removed before the GetFile after cobalt: a download is a new file only
+*   2026-12-13  Bruli       Claude       The colour digits taken out by dsc64_get, not read through the pointer
+*   2026-12-13  Bruli       Claude       The section's address derived by nb_section_src
+*   2026-12-13  Bruli       Claude       Says "read ahead" in the log where it reads ahead, and warns of nothing then
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void nb_section(rq *r, session *s, unsigned k, wopi_trace *tr)
+static void nb_section(rq *r, session *s, unsigned k, wopi_trace *tr, int ahead)
 {
     BLK_IN(s, session);
     BLK_IN(tr, wopi_trace);
@@ -6125,6 +6319,10 @@ static void nb_section(rq *r, session *s, unsigned k, wopi_trace *tr)
     static const $DESCRIPTOR(l_getfile, "GetFile failed");
     static const $DESCRIPTOR(l_failed, "OneNote: section not shown");
     static const $DESCRIPTOR(l_shown, "OneNote: section shown");
+    /* ... read ahead (nb_ahead_one): nobody asked to see it yet, so a
+     * section that cannot be read is no warning - it is one when its tab
+     * is chosen and it is read again */
+    static const $DESCRIPTOR(l_ahead, "OneNote: section read ahead");
     static const $DESCRIPTOR(k_sep2, ": ");
     static const $DESCRIPTOR(k_in, "in");
     static const $DESCRIPTOR(k_out, "out");
@@ -6137,9 +6335,8 @@ static void nb_section(rq *r, session *s, unsigned k, wopi_trace *tr)
     struct dsc$descriptor *in = rq_dsc(r), *out = rq_dsc(r), *tok = rq_dsc(r), *prof = rq_dsc(r);
     struct dsc$descriptor *err = rq_dsc(r), *why = rq_dsc(r), *detail = rq_dsc(r);
     uint64_t max = (uint64_t) g_cfg->max_file_mb * MB;
-    url_t src, csrc;
-    int good = 0, st = 0, rc = CONV_OK, got, named = 0;
-    url_init(&src);
+    url_t csrc;
+    int good = 0, st = 0, rc = CONV_OK, named = 0;
     url_init(&csrc);
     e->state = NB_BAD;
     /* jobdir/in<k>.one and out<k>.html: names of this file's own, never the
@@ -6153,12 +6350,7 @@ static void nb_section(rq *r, session *s, unsigned k, wopi_trace *tr)
         goto done;
     }
     named = 1;
-    if (nb->single) {
-        got = url_parse(&csrc, &e->url, why) && $VMS_STATUS_SUCCESS(str$copy_dx(tok, &s->token));
-    } else {
-        got = url_parse(&src, &s->src, why) && child_src(&src, &e->url, &s->token, WOPISRC_FILE, &csrc, tok, why);
-    }
-    if (!got) {
+    if (!nb_section_src(s, e, &csrc, tok, why)) {
         str$concat(detail, &e->name, &k_sep2, why, DSC_END);
         log_ref(r, LOG_WARN, &l_child, detail);
         goto done;
@@ -6188,15 +6380,17 @@ static void nb_section(rq *r, session *s, unsigned k, wopi_trace *tr)
         dsc64_of(&mark, &k_colour);
         if (good) dsc64_part(&head, &sec.d, 0, mark.dsc64$q_length);
         if (good && sec.d.dsc64$q_length >= mark.dsc64$q_length + 9u && dsc64_eq(&head, &mark)) {
-            const char *h = (const char *) sec.d.dsc64$pq_pointer + k_colour.dsc$w_length;
+            /* the six digits behind the mark, taken out through dsc64_get
+             * (which has them or has not), not read through the pointer */
+            uint8_t hex[6];
             uint32_t rgb = 0, ref;
             unsigned q, v;
-            int hexok = 1;
-            for (q = 0; q < 6; q++) {
-                char ch = h[q];
+            int hexok = dsc64_get(hex, sizeof hex, &sec.d, mark.dsc64$q_length);
+            for (q = 0; hexok && q < sizeof hex; q++) {
+                uint8_t ch = hex[q];
                 v = ch >= '0' && ch <= '9' ? (unsigned) (ch - '0') : ch >= 'a' && ch <= 'f' ? (unsigned) (ch - 'a' + 10) : 16u;
-                if (v == 16u) { hexok = 0; break; }
-                rgb = (rgb << 4) | v;
+                if (v == 16u) hexok = 0;
+                else rgb = (rgb << 4) | v;
             }
             /* rrggbb back into a COLORREF, 0x00BBGGRR, as the notebook keeps
              * colours (its index's are COLORREFs as well) */
@@ -6208,7 +6402,7 @@ static void nb_section(rq *r, session *s, unsigned k, wopi_trace *tr)
     if (!good) {
         str$concat(detail, &e->name, &k_sep2, err, DSC_END);
         if (rc != CONV_FAILED) worker_says(prof, detail);
-        log_ref(r, LOG_WARN, &l_failed, detail);
+        log_ref(r, ahead ? LOG_INFO : LOG_WARN, ahead ? &l_one_late : &l_failed, detail);
         plat_remove_tree(out);
     } else {
         /* a section that was shown can still show less than it holds - a
@@ -6220,14 +6414,296 @@ static void nb_section(rq *r, session *s, unsigned k, wopi_trace *tr)
         str$copy_dx(detail, &e->name);
         n0 = detail->dsc$w_length;
         worker_says(prof, detail);
-        if (detail->dsc$w_length > n0) log_ref(r, LOG_INFO, &l_shown, detail);
+        if (detail->dsc$w_length > n0) log_ref(r, LOG_INFO, ahead ? &l_ahead : &l_shown, detail);
     }
     worker_forget(prof);
 done:
     dsc_wipe(tok);
     if (named) plat_remove_tree(in);
     url_free(&csrc);
-    url_free(&src);
+}
+
+/* ---- sections read ahead for their colours -------------------------------- */
+
+/* A section's colour is in the section itself (its metadata), so the tab of
+ * a section not read yet has none, unless the folder's index gives it one:
+ * a tab stayed grey until it was chosen. A page whose notebook has such
+ * sections therefore asks for their colours as soon as it is shown - a
+ * stylesheet of its own, s<n>.css beside s<n>.html (onenote_tints) - and the
+ * server reads those sections ahead to answer: as it reads a section whose
+ * tab is chosen, and keeping what it read, so that such a tab opens at once
+ * when it is chosen later.
+ *
+ * A section is read whole. [MS-FSSHTTPB] has a Query Changes scoped to one
+ * cell (2.2.2.1.3, Cell ID), which could ask for less than the whole
+ * section; what a host answers to it is not known here, and it is not
+ * built. And a notebook can hold hundreds of megabytes of sections, which
+ * is why a section is read only when its tab is chosen. So reading ahead
+ * has two bounds:
+ *   NB_AHEAD_MB  what is read ahead in a session, in the sizes the host
+ *                states (CheckFileInfo, asked before a section is read): a
+ *                section that does not fit into what is left of it is not
+ *                read ahead, and keeps its grey tab until it is chosen
+ *                (nb_node.late) - as does one the host does not state a
+ *                size for, and one larger than the server reads at all
+ *                (MaxFileSizeMB)
+ *   NB_AHEAD_MS  the time of one request: no section is begun after it; the
+ *                next page asks again
+ * The sections whose tabs the asking page shows are read first; those in
+ * groups it shows closed come after them (nb_ahead_next). */
+#define NB_AHEAD_MB 64u
+#define NB_AHEAD_MS 10000u
+
+/*
+* Function: nb_ahead_room
+*
+* Description: The bytes that may still be read ahead in the notebook's
+*              session: what is left of NB_AHEAD_MB after the sections read
+*              ahead so far (nb->ahead); 0 when it is used up.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       nb         notebook *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if nb is not a
+*               valid notebook.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: sections read ahead for the colours of their tabs
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint64_t nb_ahead_room(const notebook *nb)
+{
+    BLK_IN(nb, notebook);
+    const uint64_t most = (uint64_t) NB_AHEAD_MB * MB;
+    return nb->ahead < most ? most - nb->ahead : 0;
+}
+
+/*
+* Function: nb_ahead_wants
+*
+* Description: 1 if the entry e is a section to read ahead for its colour: a
+*              section not read yet, of no known colour - the index gave none -
+*              that has not been left for when its tab is chosen (late).
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       e          nb_node *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if e is not a
+*               valid nb_node.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: sections read ahead for the colours of their tabs
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int nb_ahead_wants(const nb_node *e)
+{
+    BLK_IN(e, nb_node);
+    return !e->group && e->state == NB_NEW && e->colour == NB_NO_COLOUR && !e->late;
+}
+
+/*
+* Function: nb_shown
+*
+* Description: 1 if the page of section on shows the tab of entry i without a
+*              group having to be opened: i is one of the notebook's own, or is
+*              in a group that holds section on - the groups nb_tabs writes
+*              open. on beyond the notebook's entries is a page that shows the
+*              notebook's own tabs only.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       nb         notebook *  const           IN
+*       i          unsigned    -               IN
+*       on         unsigned    -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if nb is not a
+*               valid notebook.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: sections read ahead for the colours of their tabs
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int nb_shown(const notebook *nb, unsigned i, unsigned on)
+{
+    BLK_IN(nb, notebook);
+    unsigned p = i < nb->n ? nb->node[i].parent : NB_NO_PARENT;
+    unsigned a = on < nb->n ? nb->node[on].parent : NB_NO_PARENT, steps = 0;
+    int shown = p == NB_NO_PARENT;
+    /* up the groups that hold section on - the ones nb_tabs writes open; a
+     * group is NB_DEPTH_MAX deep at most, which bounds the way up */
+    while (!shown && a != NB_NO_PARENT && a < nb->n && steps <= NB_DEPTH_MAX) {
+        shown = a == p;
+        a = nb->node[a].parent;
+        steps++;
+    }
+    return shown;
+}
+
+/*
+* Function: nb_ahead_next
+*
+* Description: The section to read ahead next for the page of section on: the
+*              first that wants it (nb_ahead_wants) whose tab that page shows
+*              (nb_shown), or, where there is none such, the first that wants
+*              it at all - the tabs a reader sees get their colours before
+*              those in groups still closed. NB_NODES_MAX if none wants it, or
+*              if nothing is left of what may be read ahead in the session
+*              (nb_ahead_room).
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       nb         notebook *  const           IN
+*       on         unsigned    -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if nb is not a
+*               valid notebook.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: sections read ahead for the colours of their tabs
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned nb_ahead_next(const notebook *nb, unsigned on)
+{
+    BLK_IN(nb, notebook);
+    unsigned i, seen = NB_NODES_MAX, any = NB_NODES_MAX;
+    if (nb_ahead_room(nb)) {
+        for (i = 0; i < nb->n && seen == NB_NODES_MAX; i++) {
+            if (nb_ahead_wants(&nb->node[i])) {
+                if (nb_shown(nb, i, on)) seen = i;
+                else if (any == NB_NODES_MAX) any = i;
+            }
+        }
+    }
+    return seen != NB_NODES_MAX ? seen : any;
+}
+
+/*
+* Function: nb_ahead_one
+*
+* Description: Section k of the session's notebook read ahead, if it fits: the
+*              host is asked for its size (CheckFileInfo), and a section that
+*              fits into what is left of what may be read ahead (nb_ahead_room)
+*              is read as one whose tab is chosen is (nb_section), its size
+*              counted. A section that does not fit, one larger than the server
+*              reads at all (MaxFileSizeMB), one the host does not state a size
+*              for (a CheckFileInfo that fails), one whose address cannot be
+*              used, and one that could not be read is left for when its tab is
+*              chosen: marked (late) so that it is not tried ahead again, still
+*              not read, and named in the log with the reason. Called with
+*              s->work held.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       r          rq *          -               IN/OUT
+*       s          session *     -               IN/OUT
+*       k          unsigned      -               IN
+*       tr         wopi_trace *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session or tr is not a valid wopi_trace.
+*               Through log_ref, log_wopi, nb_section, wopi_check_file_info:
+*               changes dsc_nul, g_evsrc, g_logdate, g_logfile and w_nul;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; starts, ends or
+*               controls processes and jobs; sends on the network; changes
+*               security settings of objects; writes the Event Log; may end the
+*               process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: sections read ahead for the colours of their tabs
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nb_ahead_one(rq *r, session *s, unsigned k, wopi_trace *tr)
+{
+    BLK_IN(s, session);
+    BLK_IN(tr, wopi_trace);
+    static const $DESCRIPTOR(l_cfi, "CheckFileInfo failed");
+    static const $DESCRIPTOR(k_sep2, ": ");
+    static const $DESCRIPTOR(k_no_answer, "the host did not say how large it is (CheckFileInfo)");
+    static const $DESCRIPTOR(k_bytes, " bytes, and ");
+    static const $DESCRIPTOR(k_left, " are left of what is read ahead in a session");
+    static const $DESCRIPTOR(k_over, " bytes, more than this server reads (MaxFileSizeMB)");
+    notebook *nb = (notebook *) s->notebook;
+    nb_node *e = &nb->node[k];
+    struct dsc$descriptor *tok = rq_dsc(r), *why = rq_dsc(r), *err = rq_dsc(r), *detail = rq_dsc(r);
+    const uint64_t room = nb_ahead_room(nb), most = (uint64_t) g_cfg->max_file_mb * MB;
+    url_t csrc;
+    cfi f;
+    int st = 0, fits = 0;
+    url_init(&csrc);
+    cfi_init(&f);
+    /* the log line of a section that is not read: its name, and why (a log
+     * line: its STR$ statuses are not checked, dsc.h) */
+    str$concat(detail, &e->name, &k_sep2, DSC_END);
+    if (!nb_section_src(s, e, &csrc, tok, why)) {
+        /* an address that cannot be used: the section's own page says so
+         * when its tab is chosen (nb_section) */
+        str$append(detail, why);
+    } else if (!wopi_check_file_info(g_cfg, &csrc, tok, r->zone, &f, tr, &st, err) || st != 200) {
+        log_wopi(LOG_WARN, &l_cfi, err, st, &csrc, tr);
+        str$append(detail, &k_no_answer);
+    } else if ((uint64_t) f.size > most) {
+        /* (a CheckFileInfo that was taken has a Size, and none below zero:
+         * wopi_check_file_info.) A section the server does not read at all:
+         * fetching it would end at the limit, with nothing to show for what
+         * was fetched */
+        dsc_append_u64(detail, (uint64_t) f.size);
+        str$append(detail, &k_over);
+    } else if ((uint64_t) f.size > room) {
+        dsc_append_u64(detail, (uint64_t) f.size);
+        str$append(detail, &k_bytes);
+        dsc_append_u64(detail, room);
+        str$append(detail, &k_left);
+    } else {
+        fits = 1;
+    }
+    dsc_wipe(tok);
+    url_free(&csrc);
+    if (fits) {
+        nb->ahead += (uint64_t) f.size;
+        nb_section(r, s, k, tr, 1);
+        /* What could not be read now is not given up: a host that did not
+         * answer for a moment would otherwise cost every section read ahead
+         * in that moment its page for as long as the session lives. The
+         * section is as it was - not read - and is read when its tab is
+         * chosen; only reading it ahead is not tried again. nb_section has
+         * said in the log why it could not be read. */
+        if (e->state != NB_READY) {
+            e->state = NB_NEW;
+            e->late = 1;
+        }
+    } else {
+        e->late = 1;
+        log_ref(r, LOG_INFO, &l_one_late, detail);
+    }
+    cfi_free(&f);
 }
 
 /* The colours of a section in OneNote Online. A section keeps its colour as
@@ -6241,7 +6717,10 @@ done:
  * half lightness), and its tints so: the measured tints are the bar at about
  * a third over white for the list, a tenth for the column. A section with no
  * colour, or not read yet, has a grey bar - as in OneNote Online, which
- * knows a section's colour only once it has opened it. */
+ * knows a section's colour only once it has opened it. Here a section not
+ * read yet is read ahead for its colour as soon as a page is shown (above),
+ * so its bar is grey only until then - or until its tab is chosen, if it is
+ * one that is not read ahead. */
 typedef struct { uint32_t ref, bar, list, column; } nb_palette_entry;   /* ref a COLORREF; the others 0xRRGGBB */
 static const nb_palette_entry k_palette[] = {
     { 0x0069D8FFu, 0xF2A82Fu, 0xFFE8BFu, 0xFFFBF1u },  /* #FFD869 yellow                    */
@@ -6789,6 +7268,9 @@ done:
 *   2026-12-08  Bruli       Claude       Where the view edits: its script, texts and the session it sends to
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       The page column's + Page a button where the edit action shows a section
+*   2026-12-13  Bruli       Claude       The session's work taken in line (sess_work)
+*   2026-12-13  Bruli       Claude       Asks for the colours of the tabs not read yet (s<n>.css), its policy for it
+*   2026-12-13  Bruli       Claude       Counts the page: reading ahead for an earlier page ends (nb->pages)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6799,6 +7281,10 @@ static void onenote_document(rq *r, session *s, long want)
     static const $DESCRIPTOR(ct_html, "text/html; charset=utf-8");
     static const $DESCRIPTOR(csp_one, "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox; "
                                       "frame-ancestors 'self' ");
+    /* ... of a page that asks for the colours of its tabs (below): the one
+     * thing it loads is a stylesheet of this server */
+    static const $DESCRIPTOR(csp_one_ahead, "default-src 'none'; img-src data:; style-src 'unsafe-inline' 'self'; "
+                                            "sandbox; frame-ancestors 'self' ");
     static const $DESCRIPTOR(h_head, "<!DOCTYPE html>\n<html lang=\"");
     static const $DESCRIPTOR(h_rtl, "\" dir=\"rtl");
     static const $DESCRIPTOR(h_title, "\"><head><meta charset=\"utf-8\"><title>");
@@ -6959,6 +7445,23 @@ static void onenote_document(rq *r, session *s, long want)
                                          "aria-live=\"polite\"></p>\n");
     static const $DESCRIPTOR(csp_edit, "default-src 'none'; img-src data:; style-src 'unsafe-inline'; "
                                        "script-src 'self'; connect-src 'self'; frame-ancestors 'self' ");
+    static const $DESCRIPTOR(csp_edit_ahead, "default-src 'none'; img-src data:; style-src 'unsafe-inline' 'self'; "
+                                             "script-src 'self'; connect-src 'self'; frame-ancestors 'self' ");
+    /* The colours of the tabs of sections not read yet (above, "sections
+     * read ahead"): where there are such, the page asks for the stylesheet
+     * that gives them, s<n>.css (onenote_tints), which the server answers
+     * when it has read them. The link stands at the end of the body, where
+     * a browser shows the page before the stylesheet has come (tried in
+     * Chromium: the page painted, the tab grey, and the bar coloured two
+     * seconds later when the stylesheet came). Where the view edits, the
+     * page only says that there is something to ask for (data-ahead) and
+     * the script adds the link (web/onenote.js): a stylesheet the parser
+     * finds holds a deferred script back until it has come - there the
+     * script ran two seconds late - and the page could not be edited
+     * meanwhile. */
+    static const $DESCRIPTOR(h_link, "<link rel=\"stylesheet\" href=\"s");
+    static const $DESCRIPTOR(h_link_end, ".css\">\n");
+    static const $DESCRIPTOR(e_body_ahead, "\" data-ahead=\"1");
     /* the band (above): its texts in the page's language, between these */
     static const $DESCRIPTOR(b_tabs, "<div class=\"bt\" title=\"");
     static const $DESCRIPTOR(b_add, "\"><span class=\"add\" aria-disabled=\"true\">");
@@ -6994,7 +7497,8 @@ static void onenote_document(rq *r, session *s, long want)
     static const $DESCRIPTOR(h_bad, "<nav class=\"plist\"></nav><article class=\"page\" id=\"s");
     static const $DESCRIPTOR(h_bad_mid, "-1\"><p class=\"note\">");
     static const $DESCRIPTOR(h_bad_end, "</p></article>\n");
-    static const $DESCRIPTOR(h_end, "</section>\n</div></body></html>\n");
+    static const $DESCRIPTOR(h_sec_end, "</section>\n</div>");
+    static const $DESCRIPTOR(h_end, "</body></html>\n");
     static const $DESCRIPTOR(k_out, "out");
     static const $DESCRIPTOR(k_dot_html, ".html");
     static const $DESCRIPTOR(k_colour, "<!--colour ");
@@ -7002,14 +7506,18 @@ static void onenote_document(rq *r, session *s, long want)
     struct dsc$descriptor *csp = rq_dsc(r), *out = rq_dsc(r);
     buf *b = &r->out;
     unsigned k, i, inactive;
-    int ready, ok, empty, bad;
+    int ready, ok, empty, bad, ahead;
     nb_tint t;
 
     if (!nb) {
         page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
         return;
     }
-    plat_lock(&s->work);
+    sess_work(s);
+    /* a page is asked for: a request that reads ahead for an earlier page
+     * ends with the section it is at (onenote_tints) - that page is gone,
+     * and this one asks again for what is still to be read */
+    nb->pages++;
     if (want < 0) {
         for (k = 0; k < nb->n && nb->node[k].group; k++)
             ;
@@ -7025,7 +7533,7 @@ static void onenote_document(rq *r, session *s, long want)
      * needs a place at the gate; s->work keeps two requests from reading
      * it at once (the second finds it read) */
     ready = empty || bad || nb->node[k].state != NB_NEW;
-    plat_unlock(&s->work);
+    sess_work_done(s);
     if (bad) {
         page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
         return;
@@ -7038,9 +7546,9 @@ static void onenote_document(rq *r, session *s, long want)
         }
         wopi_trace_init(&tr);
         str$copy_dx(&tr.corr, rq_ref(r));
-        plat_lock(&s->work);
-        if (nb->node[k].state == NB_NEW) nb_section(r, s, k, &tr);
-        plat_unlock(&s->work);
+        sess_work(s);
+        if (nb->node[k].state == NB_NEW) nb_section(r, s, k, &tr, 0);
+        sess_work_done(s);
         gate_leave(s->anon);
         wopi_trace_free(&tr);
     }
@@ -7052,22 +7560,26 @@ static void onenote_document(rq *r, session *s, long want)
      * data: URIs - and is a sandbox of its own (no origin, no forms, no
      * popups). Its markup and styles are the server's own (onehtml.c, and
      * here); the policy holds should a worker ever be made to write
-     * something else. */
+     * something else. One thing a page may load, and only while it asks for
+     * the colours of its tabs: a stylesheet of this server (csp_one_ahead;
+     * 'self' is the server the page came from, also for a sandboxed page -
+     * tried in Chromium, where the stylesheet is refused without it). */
     /* Where the view edits, the page runs one script - this server's own,
      * from its address (script-src 'self': nothing inline, so nothing the
      * worker wrote can run) - which sends a change to this server and to
      * no other (connect-src 'self'), and is not a sandbox: a sandboxed page
-     * has no origin of its own to send to. */
-    if (!$VMS_STATUS_SUCCESS(str$concat(csp, s->one_edit ? &csp_edit : &csp_one, ancestors_for(s), DSC_END)))
-        r->oom = 1;
-    rq_hdr(r, &hn_csp, csp);
+     * has no origin of its own to send to. The policy is set below, when
+     * it is known whether the page asks for the colours of its tabs. */
     rq_hdr(r, &hn_cache, &hv_no_store);
     ok = buf_append(b, &h_head) && buf_append(b, ui_tag(rq_lang(r))) &&
          (!ui_rtl(rq_lang(r)) || buf_append(b, &h_rtl)) && buf_append(b, &h_title) &&
          buf_append_esc(b, &s->filename) && buf_append(b, &h_style);
     /* the colours and the tabs: under s->work, as a section read meanwhile
      * changes its colour and its state */
-    plat_lock(&s->work);
+    sess_work(s);
+    /* are there sections to read ahead for their colours? Asked once, here:
+     * the policy, the link and the script's mark all go by this answer */
+    ahead = nb_ahead_next(nb, k) != NB_NODES_MAX;
     nb_tint_of(empty ? NB_NO_COLOUR : nb->node[k].colour, &t);
     ok = ok && buf_append(b, &c_tabs) && buf_append_rgb(b, t.column) && buf_append(b, &c_hover) &&
          buf_append_rgb(b, t.hover) && buf_append(b, &c_on) && buf_append_rgb(b, t.list) &&
@@ -7079,7 +7591,8 @@ static void onenote_document(rq *r, session *s, long want)
         dsc_view(&sid, s->id, SID_LEN);
         ok = ok && buf_append(b, &e_style) && buf_append(b, &e_texts) && ui_json(b, rq_lang(r), &e_js_prefix) &&
              buf_append(b, &e_texts_end) && buf_append(b, &e_script) && buf_append(b, &e_body) &&
-             buf_append(b, &sid) && buf_append(b, &e_body_sec) && buf_append_u64(b, k) && buf_append(b, &e_body_end);
+             buf_append(b, &sid) && buf_append(b, &e_body_sec) && buf_append_u64(b, k) &&
+             (!ahead || buf_append(b, &e_body_ahead)) && buf_append(b, &e_body_end);
     } else {
         ok = ok && buf_append(b, &c_body);
     }
@@ -7110,7 +7623,12 @@ static void onenote_document(rq *r, session *s, long want)
     ok = ok && nb_tabs(b, nb, empty ? NB_NODES_MAX : k);
     ready = !empty && nb->node[k].state == NB_READY;
     i = nb->more;
-    plat_unlock(&s->work);
+    sess_work_done(s);
+    if (!$VMS_STATUS_SUCCESS(str$concat(csp, s->one_edit ? (ahead ? &csp_edit_ahead : &csp_edit)
+                                                         : (ahead ? &csp_one_ahead : &csp_one),
+                                        ancestors_for(s), DSC_END)))
+        r->oom = 1;
+    rq_hdr(r, &hn_csp, csp);
     if (ok && i) {
         $DESCRIPTOR_D(n);
         $DESCRIPTOR_D(most);
@@ -7153,46 +7671,205 @@ static void onenote_document(rq *r, session *s, long want)
         ok = buf_append(b, &h_bad) && buf_append_u64(b, k) && buf_append(b, &h_bad_mid) &&
              ui_put(b, rq_lang(r), empty ? UI_ONE_EMPTY_EDIT : UI_ONE_SECTION_BAD, NULL, NULL, NULL) &&
              buf_append(b, &h_bad_end);
+    ok = ok && buf_append(b, &h_sec_end);
+    if (ahead && !s->one_edit) ok = ok && buf_append(b, &h_link) && buf_append_u64(b, k) && buf_append(b, &h_link_end);
     ok = ok && buf_append(b, &h_end);
     if (!ok || b->failed) r->oom = 1;
 }
 
 /*
+* Function: onenote_tints
+*
+* Description: GET s<n>.css of a OneNote view: the colours of the notebook's
+*              tabs, for the page of section on, which asked (onenote_document
+*              writes the link where sections are still to be read ahead;
+*              web/onenote.js adds it where the view edits). The sections that
+*              want it are read ahead, one a turn - those whose tabs the page
+*              shows first (nb_ahead_next), each if it fits (nb_ahead_one) -
+*              until none wants it, NB_AHEAD_MS have passed since the request
+*              began, or the service is stopping. Between two sections the
+*              session's work is given back and taken through the line
+*              (sess_work), so that a request of the user gets its turn, and
+*              the strings a turn took go back to the request. The answer is a
+*              stylesheet: a rule for the tab of every section whose colour is
+*              known, its bar in that colour. The log says how many sections
+*              were read, how many are left for when their tabs are chosen, and
+*              how many were not begun. A slow request: where the gate has no
+*              place for it, the answer is 503 and the tabs keep their grey on
+*              that page.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*       on         unsigned   -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Through gate_enter, gate_leave, log_ref, nb_ahead_one: changes
+*               dsc_nul, g_evsrc, g_gate_mtx, g_logdate, g_logfile, g_slow,
+*               g_slow_anon, g_turned_away and 1 more; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               sends on the network; changes security settings of objects;
+*               writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: sections read ahead for the colours of their tabs
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void onenote_tints(rq *r, session *s, unsigned on)
+{
+    BLK_IN(s, session);
+    static const $DESCRIPTOR(k_busy, "/* the server is busy: the tabs keep their grey on this page */\n");
+    static const $DESCRIPTOR(c_rule, ".tabs a[href=\"s");
+    static const $DESCRIPTOR(c_colour, ".html\"]{border-color:");
+    static const $DESCRIPTOR(c_end, "}\n");
+    static const $DESCRIPTOR(l_ahead, "OneNote: sections read ahead for the colours of their tabs");
+    static const $DESCRIPTOR(k_sep2, ": ");
+    static const $DESCRIPTOR(k_read, " read, ");
+    static const $DESCRIPTOR(k_late, " left for when their tabs are chosen, ");
+    static const $DESCRIPTOR(k_left, " not begun");
+    /* why sections were not begun, in the order the loop asks */
+    static const $DESCRIPTOR(k_why_page, ": another page was asked for, which asks again");
+    static const $DESCRIPTOR(k_why_time, ": the time of a request is over, the next page asks again");
+    static const $DESCRIPTOR(k_why_stop, ": the service is stopping");
+    notebook *nb = (notebook *) s->notebook;
+    struct dsc$descriptor *line = rq_dsc(r);
+    const struct dsc$descriptor *why = (const struct dsc$descriptor *) 0;
+    buf *b = &r->out;
+    uint64_t t0 = plat_mono_ms();
+    unsigned k, i, read = 0, late = 0, left = 0, pages;
+    int going = 1, ok = 1, mark;
+    wopi_trace tr;
+    /* a slow request, as the request for a section not read yet is: it
+     * needs a place at the gate. Without one the tabs keep their grey on
+     * this page, and the next page asks again. */
+    if (!gate_enter(s->anon)) {
+        plain(r, 503, &ct_css, &k_busy);
+        return;
+    }
+    wopi_trace_init(&tr);
+    str$copy_dx(&tr.corr, rq_ref(r));
+    /* the pages asked for so far: the page this request reads for is the
+     * last of them */
+    sess_work(s);
+    pages = nb->pages;
+    sess_work_done(s);
+    /* One section a turn. The work is taken for the one section and given
+     * back - through the line (sess_work), so a request of the user that
+     * came meanwhile, a tab chosen or a change saved, has its turn before
+     * the next section. A tab chosen ends the reading ahead altogether: the
+     * page that asked is gone then and the new page asks again - and the
+     * new page's request takes the work three times (onenote_document), so
+     * it would wait for a section each time. And the strings the turn took
+     * from the request go back to it (rq_dsc_release): a section read ahead
+     * takes fifteen of the request's RQ_NDS (nb_ahead_one, nb_section and
+     * what that calls), and a notebook has more sections than that leaves. */
+    while (going) {
+        mark = rq_dsc_mark(r);
+        sess_work(s);
+        k = nb_ahead_next(nb, on);
+        if (k == NB_NODES_MAX || r->oom) going = 0;
+        else if (nb->pages != pages) why = &k_why_page;
+        else if (plat_mono_ms() - t0 >= NB_AHEAD_MS) why = &k_why_time;
+        else if (plat_stopping()) why = &k_why_stop;
+        if (why) going = 0;
+        if (going) {
+            nb_ahead_one(r, s, k, &tr);
+            if (nb->node[k].state == NB_READY) read++;
+            else late++;
+        }
+        sess_work_done(s);
+        rq_dsc_release(r, mark);
+    }
+    /* the answer: a rule for the tab of every section whose colour is known
+     * - its bar in the colour nb_tabs gives the tab of such a section when a
+     * page is made. A tab whose colour the asking page knew has it in its
+     * own style already; the rule gives it the same. */
+    sess_work(s);
+    for (i = 0; i < nb->n; i++) {
+        const nb_node *e = &nb->node[i];
+        if (!e->group && e->colour != NB_NO_COLOUR) {
+            nb_tint t;
+            nb_tint_of(e->colour, &t);
+            ok = ok && buf_append(b, &c_rule) && buf_append_u64(b, i) && buf_append(b, &c_colour) &&
+                 buf_append_rgb(b, t.bar) && buf_append(b, &c_end);
+        }
+        /* what still wants reading ahead was not begun (time, or the
+         * service stopping) - or will not be, if nothing is left of what is
+         * read ahead in a session */
+        if (nb_ahead_wants(e)) {
+            if (nb_ahead_room(nb)) left++;
+            else late++;
+        }
+    }
+    sess_work_done(s);
+    gate_leave(s->anon);
+    wopi_trace_free(&tr);
+    r->status = 200;
+    set_ctype(r, &ct_css);
+    rq_hdr(r, &hn_cache, &hv_no_store);
+    if (!ok || b->failed) r->oom = 1;
+    /* a log line: its STR$ statuses are not checked (dsc.h) */
+    if (read || late || left) {
+        str$concat(line, &s->filename, &k_sep2, DSC_END);
+        dsc_append_u64(line, read);
+        str$append(line, &k_read);
+        dsc_append_u64(line, late);
+        str$append(line, &k_late);
+        dsc_append_u64(line, left);
+        str$append(line, &k_left);
+        if (left && why) str$append(line, why);
+        log_ref(r, LOG_INFO, &l_ahead, line);
+    }
+}
+
+/*
 * Function: section_doc
 *
-* Description: The number n of a section's document from the end of a session's
-*              address, "/s<n>.html" (onenote_document): 1 to 4 digits; -1 if
-*              the end is not of that form.
+* Description: The number n of a section from the end of a session's address,
+*              "/s<n>" and the ending ext - ".html" for the section's document
+*              (onenote_document), ".css" for the colours its page asks for
+*              (onenote_tints): 1 to 4 digits; -1 if the end is not of that
+*              form.
 *
 * Parameters:
 *
 *       Parameter  Datatype          const/volatile  Input/Output/Both
 *       tail       dsc$descriptor *  const           IN
+*       ext        dsc$descriptor *  const           IN
 *
-* Side effects: Stops the process with a stack dump (dsc_fatal) if tail is not
-*               a valid descriptor.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if tail or ext
+*               are not a valid descriptor.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (a section read when chosen)
+*   2026-12-13  Bruli       Claude       The ending is the caller's: s<n>.css as well (onenote_tints)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static long section_doc(const struct dsc$descriptor *tail)
+static long section_doc(const struct dsc$descriptor *tail, const struct dsc$descriptor *ext)
 {
     DSC_IN(tail);
-    static const $DESCRIPTOR(k_html, ".html");
+    DSC_IN(ext);
     struct dsc$descriptor end;
-    size_t n = tail->dsc$w_length, i;
+    size_t n = tail->dsc$w_length, x = ext->dsc$w_length, i;
     long v = 0;
-    /* "/s", the digits, ".html" */
-    if (n < 3u + (size_t) k_html.dsc$w_length || n > 6u + (size_t) k_html.dsc$w_length) return -1;
+    /* "/s", the digits, the ending */
+    if (n < 3u + x || n > 6u + x) return -1;
     if (tail->dsc$a_pointer[0] != '/' || tail->dsc$a_pointer[1] != 's') return -1;
-    dsc_part(&end, tail, n - k_html.dsc$w_length, k_html.dsc$w_length);
-    if (str$compare_eql(&end, &k_html) != 0) return -1;
-    for (i = 2; i < n - k_html.dsc$w_length; i++) {
+    dsc_part(&end, tail, n - x, x);
+    if (str$compare_eql(&end, ext) != 0) return -1;
+    for (i = 2; i < n - x; i++) {
         char c = tail->dsc$a_pointer[i];
         if (c < '0' || c > '9') return -1;
         v = v * 10 + (c - '0');
@@ -7470,6 +8147,7 @@ static void disposition(rq *r, const session *s)
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       OneNote: HTML under a no-script policy
 *   2026-12-06  Bruli       Claude       OneNote: a section's document (s<n>.html)
+*   2026-12-13  Bruli       Claude       The session's work taken in line (sess_work)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7503,10 +8181,10 @@ static void h_document(rq *r, const struct dsc$descriptor *id, long section)
             sess_put(s);
             return;
         }
-        plat_lock(&s->work);
+        sess_work(s);
         if (s->state == S_NEW) convert(r, s);
         sess_settle(s);
-        plat_unlock(&s->work);
+        sess_work_done(s);
         gate_leave(s->anon);
     }
     if (s->state != S_READY) {
@@ -7547,6 +8225,53 @@ static void h_document(rq *r, const struct dsc$descriptor *id, long section)
     /* keep the session (and its file) until the platform has sent it */
     r->done = release_session;
     r->done_arg = s;
+}
+
+/*
+* Function: h_tints
+*
+* Description: GET /oo/s/<id>/s<n>.css: the colours of the tabs of the OneNote
+*              view id, asked for by the page of its section section
+*              (onenote_tints). 404 if the session is none, is not a OneNote
+*              view, or its notebook has not been learnt - the page that asks
+*              is made only once it has.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       id         dsc$descriptor *  const           IN
+*       section    long              -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if id is not a
+*               valid descriptor.
+*               Through onenote_tints, sess_put, sess_settled: changes dsc_nul,
+*               g_evsrc, g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
+*               g_turned_away and 1 more; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; starts, ends or controls processes and jobs;
+*               sends on the network; changes security settings of objects;
+*               writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: sections read ahead for the colours of their tabs
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void h_tints(rq *r, const struct dsc$descriptor *id, long section)
+{
+    DSC_IN(id);
+    session *s = sess_get(id);
+    /* settled: the notebook is learnt, and s->state no longer changes
+     * (sess_settled). The page that asks is made only then. */
+    if (s && s->onenote && s->notebook && section >= 0 && sess_settled(s) && s->state == S_READY)
+        onenote_tints(r, s, (unsigned) section);
+    else
+        page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+    sess_put(s);
 }
 
 /* ======================================================================== */
@@ -7930,10 +8655,10 @@ static int           g_lock_key_ok;
 * Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config.
 *               Changes g_lock_key_ok.
-*               Through plat_file_size, plat_log, plat_read_head: changes
-*               g_evsrc, g_logdate and g_logfile; writes files, pipes or
-*               devices; creates, moves or deletes files and directories; opens
-*               or creates files; writes the Event Log.
+*               Through plat_file_size, plat_log, plat_read_head,
+*               plat_write_text: changes g_evsrc, g_logdate and g_logfile;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; writes the Event Log.
 *
 * Change history:
 *
@@ -8345,6 +9070,7 @@ static const struct dsc$descriptor *onesave_run(rq *r, const struct dsc$descript
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New: taken out of h_onenote_save, says which way it saved
+*   2026-12-13  Bruli       Claude       The section, to be read again, is not read ahead (late)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8361,6 +9087,9 @@ static void onesave_done(rq *r, session *s, unsigned k, uint64_t n, int64_t byte
     notebook *nb = (notebook *) s->notebook;
     struct dsc$descriptor *html = rq_dsc(r), *detail = rq_dsc(r);
     nb->node[k].state = NB_NEW;
+    /* read again when it is next shown, and not ahead: its colour is known
+     * - or known to be none, which reading it ahead again would not change */
+    nb->node[k].late = 1;
     if ($VMS_STATUS_SUCCESS(str$concat(html, &s->jobdir, &k_path_sep, &k_out, DSC_END)) &&
         $VMS_STATUS_SUCCESS(dsc_append_u64(html, k)) && $VMS_STATUS_SUCCESS(str$append(html, &k_dot_html)))
         plat_remove_tree(html);
@@ -8970,6 +9699,7 @@ typedef struct {
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*   2026-12-13  Bruli       Claude       One return; names by nb_same_name; its descriptors checked once, not twice
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8979,12 +9709,13 @@ static int onenew_found(void *ctx, const struct dsc$descriptor *name, const stru
     DSC_IN(name);
     DSC_IN(url);
     onenew_find *f = (onenew_find *) ctx;
+    int more = 1;
     BLK_IN(f, onenew_find);
-    DSC_IN(name);
-    DSC_IN(url);
-    if (str$case_blind_compare(name, f->name) != 0) return 1;
-    f->found = $VMS_STATUS_SUCCESS(str$copy_dx(f->url, url));
-    return 0;
+    if (nb_same_name(name, f->name)) {
+        f->found = $VMS_STATUS_SUCCESS(str$copy_dx(f->url, url));
+        more = 0;
+    }
+    return more;
 }
 
 /*
@@ -9022,6 +9753,8 @@ static int onenew_found(void *ctx, const struct dsc$descriptor *name, const stru
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
 *   2026-12-13  Bruli       Claude       An answer not read: the folder's listing decides whether the section was made
+*   2026-12-13  Bruli       Claude       Names by nb_same_name; the sections counted without a continue
+*   2026-12-13  Bruli       Claude       The session's work taken in line (sess_work)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9102,12 +9835,13 @@ static void h_onenote_new(rq *r, session *s)
         goto out;
     }
     entered = 1;
-    plat_lock(&s->work);
+    sess_work(s);
     /* a section of that name in the notebook's own folder: not asked for */
     for (i = 0; i < nb->n; i++) {
-        if (nb->node[i].group) continue;
-        nsec++;
-        if (nb->node[i].parent == NB_NO_PARENT && str$case_blind_compare(&nb->node[i].name, file) == 0) exists = 1;
+        if (!nb->node[i].group) {
+            nsec++;
+            if (nb->node[i].parent == NB_NO_PARENT && nb_same_name(&nb->node[i].name, file)) exists = 1;
+        }
     }
     colour = k_onenew_colours[nsec % (sizeof k_onenew_colours / sizeof k_onenew_colours[0])];
     if (exists) {
@@ -9221,7 +9955,7 @@ unlock_work:
         plat_remove_tree(rpath);
         worker_forget(prof);
     }
-    plat_unlock(&s->work);
+    sess_work_done(s);
     plain(r, 200, &ct_json, answer);
 out:
     if (entered) gate_leave(s->anon);
@@ -9376,6 +10110,7 @@ static int onepage_params_file(unsigned int zone, const struct dsc$descriptor *p
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*   2026-12-13  Bruli       Claude       The section, to be read again, is not read ahead (late)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9392,6 +10127,9 @@ static void onepage_done(rq *r, session *s, unsigned k, const struct dsc$descrip
     notebook *nb = (notebook *) s->notebook;
     struct dsc$descriptor *html = rq_dsc(r), *detail = rq_dsc(r), part;
     nb->node[k].state = NB_NEW;
+    /* read again when it is next shown, and not ahead: its colour is known
+     * - or known to be none, which reading it ahead again would not change */
+    nb->node[k].late = 1;
     if ($VMS_STATUS_SUCCESS(str$concat(html, &s->jobdir, &k_path_sep, &k_out, DSC_END)) &&
         $VMS_STATUS_SUCCESS(dsc_append_u64(html, k)) && $VMS_STATUS_SUCCESS(str$append(html, &k_dot_html)))
         plat_remove_tree(html);
@@ -9579,6 +10317,8 @@ static const struct dsc$descriptor *onepage_cobalt(rq *r, session *s, unsigned k
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*   2026-12-13  Bruli       Claude       The session's work taken in line (sess_work)
+*   2026-12-13  Bruli       Claude       The section's address derived by nb_section_src
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9609,11 +10349,10 @@ static void h_onenote_page(rq *r, session *s)
     uint64_t sec = 0, max = (uint64_t) g_cfg->max_file_mb * MB;
     unsigned k = NB_NODES_MAX;
     int st = 0, named = 0, entered = 0;
-    url_t src, csrc;
+    url_t csrc;
     wopi_trace tr;
     cfi f;
 
-    url_init(&src);
     url_init(&csrc);
     wopi_trace_init(&tr);
     str$copy_dx(&tr.corr, rq_ref(r));
@@ -9626,9 +10365,9 @@ static void h_onenote_page(rq *r, session *s)
         page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
         goto out;
     }
-    plat_lock(&s->work);
+    sess_work(s);
     k = sec < nb->n && !nb->node[sec].group ? (unsigned) sec : NB_NODES_MAX;
-    plat_unlock(&s->work);
+    sess_work_done(s);
     if (k == NB_NODES_MAX) {
         page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
         goto out;
@@ -9644,7 +10383,7 @@ static void h_onenote_page(rq *r, session *s)
         goto out;
     }
     entered = 1;
-    plat_lock(&s->work);
+    sess_work(s);
     if (!$VMS_STATUS_SUCCESS(str$concat(prof, &s->jobdir, &k_path_sep, &k_profile, DSC_END)) ||
         !$VMS_STATUS_SUCCESS(str$concat(in, &s->jobdir, &k_path_sep, &k_page, DSC_END)) ||
         !$VMS_STATUS_SUCCESS(dsc_append_u64(in, k)) || !$VMS_STATUS_SUCCESS(str$append(in, &k_dot_one)) ||
@@ -9657,9 +10396,7 @@ static void h_onenote_page(rq *r, session *s)
     }
     named = 1;
     /* the section's address and token, as its view fetched it (nb_section) */
-    if (!(nb->single ? url_parse(&csrc, &nb->node[k].url, why) && $VMS_STATUS_SUCCESS(str$copy_dx(tok, &s->token))
-                     : url_parse(&src, &s->src, why) &&
-                       child_src(&src, &nb->node[k].url, &s->token, WOPISRC_FILE, &csrc, tok, why))) {
+    if (!nb_section_src(s, &nb->node[k], &csrc, tok, why)) {
         str$concat(detail, &nb->node[k].name, &k_sep2, why, DSC_END);
         log_ref(r, LOG_WARN, &l_one_unpaged, detail);
         goto unlock_work;
@@ -9696,13 +10433,12 @@ unlock_work:
         plat_remove_tree(rpath);
         worker_forget(prof);
     }
-    plat_unlock(&s->work);
+    sess_work_done(s);
     plain(r, 200, &ct_json, answer);
 out:
     if (entered) gate_leave(s->anon);
     dsc_wipe(tok);
     url_free(&csrc);
-    url_free(&src);
     wopi_trace_free(&tr);
     cfi_free(&f);
 }
@@ -9761,6 +10497,8 @@ out:
 *   2026-12-08  Bruli       Claude       New (the OneNote view edits)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-12  Bruli       Claude       Saved through cobalt where the host offers it; its steps taken out
+*   2026-12-13  Bruli       Claude       The session's work taken in line (sess_work)
+*   2026-12-13  Bruli       Claude       The section's address derived by nb_section_src
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9795,11 +10533,10 @@ static void h_onenote_save(rq *r, session *s)
     unsigned i, k;
     int st = 0, named = 0, entered = 0, cobalt;
     buf runs;
-    url_t src, csrc;
+    url_t csrc;
     wopi_trace tr;
     cfi f;
 
-    url_init(&src);
     url_init(&csrc);
     wopi_trace_init(&tr);
     str$copy_dx(&tr.corr, rq_ref(r));
@@ -9814,9 +10551,9 @@ static void h_onenote_save(rq *r, session *s)
         page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
         goto out;
     }
-    plat_lock(&s->work);
+    sess_work(s);
     k = sec < nb->n && !nb->node[sec].group ? (unsigned) sec : NB_NODES_MAX;
-    plat_unlock(&s->work);
+    sess_work_done(s);
     if (k == NB_NODES_MAX) {
         page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
         goto out;
@@ -9844,7 +10581,7 @@ static void h_onenote_save(rq *r, session *s)
         goto out;
     }
     entered = 1;
-    plat_lock(&s->work);
+    sess_work(s);
     if (!$VMS_STATUS_SUCCESS(str$concat(prof, &s->jobdir, &k_path_sep, &k_profile, DSC_END)) ||
         !$VMS_STATUS_SUCCESS(str$concat(in, &s->jobdir, &k_path_sep, &k_save, DSC_END)) ||
         !$VMS_STATUS_SUCCESS(dsc_append_u64(in, k)) || !$VMS_STATUS_SUCCESS(str$append(in, &k_dot_one)) ||
@@ -9857,9 +10594,7 @@ static void h_onenote_save(rq *r, session *s)
     }
     named = 1;
     /* the section's address and token, as its view fetched it (nb_section) */
-    if (!(nb->single ? url_parse(&csrc, &nb->node[k].url, why) && $VMS_STATUS_SUCCESS(str$copy_dx(tok, &s->token))
-                     : url_parse(&src, &s->src, why) &&
-                       child_src(&src, &nb->node[k].url, &s->token, WOPISRC_FILE, &csrc, tok, why))) {
+    if (!nb_section_src(s, &nb->node[k], &csrc, tok, why)) {
         str$concat(detail, &nb->node[k].name, &k_sep2, why, DSC_END);
         log_ref(r, LOG_WARN, &l_one_unsaved, detail);
         goto unlock_work;
@@ -9893,13 +10628,12 @@ unlock_work:
         plat_remove_tree(rpath);
         worker_forget(prof);
     }
-    plat_unlock(&s->work);
+    sess_work_done(s);
     plain(r, 200, &ct_json, answer);
 out:
     if (entered) gate_leave(s->anon);
     dsc_wipe(tok);
     url_free(&csrc);
-    url_free(&src);
     wopi_trace_free(&tr);
     cfi_free(&f);
     buf_free(&runs);
@@ -10267,6 +11001,7 @@ static edit_worker *warm_spawn(int lo, struct dsc$descriptor *jobdir, struct dsc
 *   Date        Designer    Coder        What was changed
 *   2026-12-11  Bruli       Claude       New: the pool of warm workers is filled
 *   2026-12-12  Bruli       Claude       Control blocks (dsc.h): the head made with the block
+*   2026-12-13  Bruli       Claude       No pool is "none wanted", reached at the end, not a return at the top
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10276,15 +11011,18 @@ static void warm_fill(int lo, unsigned most)
     static const $DESCRIPTOR(l_warm, "a warm worker could not be started, documents start their own: ");
     unsigned want = 0, i = 0;
     int failed = 0;
-    if (!g_warm_ready) return;
-    plat_lock(&g_warm_mtx);
-    if (!g_warm_closed) {
-        unsigned have = g_nwarm[lo] + g_warm_coming[lo], target = warm_target(lo);
-        want = target > have ? target - have : 0;
-        if (want > most) want = most;
-        g_warm_coming[lo] += want;
+    /* no pool (the service has not set it up, or has no use for one): none
+     * is wanted, and the loop below has nothing to start */
+    if (g_warm_ready) {
+        plat_lock(&g_warm_mtx);
+        if (!g_warm_closed) {
+            unsigned have = g_nwarm[lo] + g_warm_coming[lo], target = warm_target(lo);
+            want = target > have ? target - have : 0;
+            if (want > most) want = most;
+            g_warm_coming[lo] += want;
+        }
+        plat_unlock(&g_warm_mtx);
     }
-    plat_unlock(&g_warm_mtx);
     while (i < want && !failed) {
         $DESCRIPTOR_D(err);
         warm_one one;
@@ -10341,6 +11079,7 @@ static void warm_fill(int lo, unsigned most)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-11  Bruli       Claude       New: a document takes a warm worker
+*   2026-12-13  Bruli       Claude       No pool is "no worker", reached at the end, not a return at the top
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10350,21 +11089,23 @@ static edit_worker *warm_take(int lo, struct dsc$descriptor *jobdir)
     warm_one dead[APP_WARM_MAX];
     unsigned ndead = 0, i;
     edit_worker *w = NULL;
-    if (!g_warm_ready) return NULL;
-    plat_lock(&g_warm_mtx);
-    while (!w && g_nwarm[lo] > 0) {
-        warm_one one;
-        mem_move(&one, &g_warm[lo][0], sizeof one);
-        g_nwarm[lo]--;
-        mem_move(&g_warm[lo][0], &g_warm[lo][1], g_nwarm[lo] * sizeof one);
-        if (plat_edit_alive(one.worker)) {
-            w = one.worker;
-            dsc_move(jobdir, &one.jobdir);
-        } else {
-            mem_move(&dead[ndead++], &one, sizeof one);
+    /* no pool: no worker to take */
+    if (g_warm_ready) {
+        plat_lock(&g_warm_mtx);
+        while (!w && g_nwarm[lo] > 0) {
+            warm_one one;
+            mem_move(&one, &g_warm[lo][0], sizeof one);
+            g_nwarm[lo]--;
+            mem_move(&g_warm[lo][0], &g_warm[lo][1], g_nwarm[lo] * sizeof one);
+            if (plat_edit_alive(one.worker)) {
+                w = one.worker;
+                dsc_move(jobdir, &one.jobdir);
+            } else {
+                mem_move(&dead[ndead++], &one, sizeof one);
+            }
         }
+        plat_unlock(&g_warm_mtx);
     }
-    plat_unlock(&g_warm_mtx);
     for (i = 0; i < ndead; i++) warm_end(&dead[i]);
     return w;
 }
@@ -10395,6 +11136,7 @@ static edit_worker *warm_take(int lo, struct dsc$descriptor *jobdir)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-11  Bruli       Claude       New: the pool follows the documents, and nothing in it grows old
+*   2026-12-13  Bruli       Claude       No pool is "nothing to do", reached at the end, not a return at the top
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10404,19 +11146,21 @@ static void warm_trim(int lo)
     warm_one gone[APP_WARM_MAX];
     unsigned ngone = 0, kept = 0, i, target;
     uint64_t now = plat_mono_ms();
-    if (!g_warm_ready) return;
-    plat_lock(&g_warm_mtx);
-    target = warm_target(lo);
-    for (i = 0; i < g_nwarm[lo]; i++) {
-        warm_one *o = &g_warm[lo][i];
-        if (now - o->born_ms > WARM_AGE_MS || !plat_edit_alive(o->worker)) mem_move(&gone[ngone++], o, sizeof *o);
-        else mem_move(&g_warm[lo][kept++], o, sizeof *o);
+    /* no pool: nothing to trim or to fill */
+    if (g_warm_ready) {
+        plat_lock(&g_warm_mtx);
+        target = warm_target(lo);
+        for (i = 0; i < g_nwarm[lo]; i++) {
+            warm_one *o = &g_warm[lo][i];
+            if (now - o->born_ms > WARM_AGE_MS || !plat_edit_alive(o->worker)) mem_move(&gone[ngone++], o, sizeof *o);
+            else mem_move(&g_warm[lo][kept++], o, sizeof *o);
+        }
+        g_nwarm[lo] = kept;
+        while (g_nwarm[lo] > target) mem_move(&gone[ngone++], &g_warm[lo][--g_nwarm[lo]], sizeof gone[0]);
+        plat_unlock(&g_warm_mtx);
+        for (i = 0; i < ngone; i++) warm_end(&gone[i]);
+        warm_fill(lo, APP_WARM_MAX);
     }
-    g_nwarm[lo] = kept;
-    while (g_nwarm[lo] > target) mem_move(&gone[ngone++], &g_warm[lo][--g_nwarm[lo]], sizeof gone[0]);
-    plat_unlock(&g_warm_mtx);
-    for (i = 0; i < ngone; i++) warm_end(&gone[i]);
-    warm_fill(lo, APP_WARM_MAX);
 }
 
 /*
@@ -10439,6 +11183,7 @@ static void warm_trim(int lo)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-11  Bruli       Claude       New: the warm workers end with the service
+*   2026-12-13  Bruli       Claude       No pool is "nothing to do", reached at the end, not a return at the top
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10448,15 +11193,17 @@ static void warm_stop_all(void)
     warm_one gone[2 * APP_WARM_MAX];
     unsigned ngone = 0, i;
     int lo;
-    if (!g_warm_ready) return;
-    plat_lock(&g_warm_mtx);
-    g_warm_closed = 1;
-    for (lo = 0; lo < 2; lo++) {
-        for (i = 0; i < g_nwarm[lo]; i++) mem_move(&gone[ngone++], &g_warm[lo][i], sizeof gone[0]);
-        g_nwarm[lo] = 0;
+    /* no pool: no worker to end */
+    if (g_warm_ready) {
+        plat_lock(&g_warm_mtx);
+        g_warm_closed = 1;
+        for (lo = 0; lo < 2; lo++) {
+            for (i = 0; i < g_nwarm[lo]; i++) mem_move(&gone[ngone++], &g_warm[lo][i], sizeof gone[0]);
+            g_nwarm[lo] = 0;
+        }
+        plat_unlock(&g_warm_mtx);
+        for (i = 0; i < ngone; i++) warm_end(&gone[i]);
     }
-    plat_unlock(&g_warm_mtx);
-    for (i = 0; i < ngone; i++) warm_end(&gone[i]);
 }
 
 /*
@@ -10904,13 +11651,15 @@ static void dsc_move(struct dsc$descriptor *to, struct dsc$descriptor *from)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void host_unlock(session *s, const struct dsc$descriptor *lock)
 {
-    BLK_IN_OPT(s, session);
+    BLK_IN(s, session);
     DSC_IN(lock);
     static const $DESCRIPTOR(l_unlock, "WOPI unlock failed");
     url_t src;
@@ -14610,9 +15359,6 @@ static void asset_cache(rq *r, int current)
     rq_hdr(r, &hn_cache, current && str$compare_eql(&k_commit, &k_dev) != 0 ? &hv_forever : &hv_ask);
 }
 
-static const $DESCRIPTOR(ct_css, "text/css; charset=utf-8");
-static const $DESCRIPTOR(ct_js, "text/javascript; charset=utf-8");
-
 /*
 * Function: h_static
 *
@@ -14923,7 +15669,7 @@ static int path_is_ci(const struct dsc$descriptor *p, const struct dsc$descripto
 * Side effects: Calls r->done, which the caller passed: what that does is the
 *               caller's.
 *               Through edit_call, h_attend, h_discovery, h_document, h_edit,
-*               h_edit_close and 10 more: changes dsc_nul, g_disc_mtx,
+*               h_edit_close and 11 more: changes dsc_nul, g_disc_mtx,
 *               g_docs_lo, g_docs_mtx, g_edit_busy, g_evicted, g_evsrc,
 *               g_gate_mtx and 14 more; writes files, pipes or devices;
 *               creates, moves or deletes files and directories; opens or
@@ -14936,6 +15682,9 @@ static int path_is_ci(const struct dsc$descriptor *p, const struct dsc$descripto
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Route /oo/onenote and view.html
+*   2026-12-12  Bruli       Claude       Route /onenew (a new OneNote section through cobalt)
+*   2026-12-13  Bruli       Claude       Route /onepage (a new OneNote page through cobalt)
+*   2026-12-13  Bruli       Claude       s<n>.css: the colours of a OneNote view's tabs (h_tints)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -14973,6 +15722,8 @@ void app_handle(rq *r)
     static const $DESCRIPTOR(r_sessions, "/oo/s/");
     static const $DESCRIPTOR(r_pdf, "/view.pdf");
     static const $DESCRIPTOR(r_html, "/view.html");
+    static const $DESCRIPTOR(x_html, ".html");
+    static const $DESCRIPTOR(x_css, ".css");
     static const $DESCRIPTOR(r_e_load, "/load");
     static const $DESCRIPTOR(r_e_tile, "/tile");
     static const $DESCRIPTOR(r_e_input, "/input");
@@ -15069,12 +15820,16 @@ void app_handle(rq *r)
         struct dsc$descriptor id, tail;
         dsc_part(&id, p, 6, SID_LEN);
         dsc_part(&tail, p, 6 + SID_LEN, DSC_MAX);
-        long sec_no = section_doc(&tail);
+        long sec_no = section_doc(&tail, &x_html), css_no = section_doc(&tail, &x_css);
         if ((path_is(&tail, &r_pdf) || path_is(&tail, &r_html)) && get) {
             h_document(r, &id, -1);
         } else if (sec_no >= 0 && get) {
             /* a section of a OneNote view: s<n>.html */
             h_document(r, &id, sec_no);
+        } else if (css_no >= 0 && get) {
+            /* ... and the colours of the tabs, which its page asks for
+             * while sections are still to be read ahead: s<n>.css */
+            h_tints(r, &id, css_no);
         } else {
             session *es = sess_get(&id);
             if (!es) {

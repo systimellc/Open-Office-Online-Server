@@ -3378,9 +3378,99 @@ def onenote_edit_checks(tmp):
         onenote_cobalt_save_checks(path, open_nb, keys_of, save, form, hdr, sample)
         onenote_new_section_checks(path, form, hdr, sample)
         onenote_new_page_checks(path, form, hdr, sample)
+        onenote_edit_ahead_checks(form, hdr)
     finally:
         server_stop(p)
         lf.close()
+
+
+def onenote_edit_ahead_checks(form, hdr):
+    """The colours of the tabs in the view that edits (onenote_ahead_checks
+    has the view that does not): the page does not link the stylesheet - a
+    stylesheet the parser finds holds the page's script back until it has
+    come - but says that there is one to ask for (data-ahead), and the
+    script adds the link (web/onenote.js). In Chromium: the page can be
+    edited while the sections are read ahead, and the tabs get their
+    colours when they have been."""
+    sys.path.insert(0, HERE)
+    import one_pack
+    caps = {"UserCanWrite": True, "SupportsUpdate": True, "SupportsLocks": True}
+    for fid, name, colour in (("eaA", "A Yellow.one", 0x0069D8FF), ("eaB", "B Green.one", 0x00AEBA91),
+                              ("eaC", "C Purple.one", 0x00DE9EB4)):
+        FILES[fid] = {"name": name, "child": True, "extra": dict(caps),
+                      "content": one_pack.Packer(one_pack.Sample(colour), one_pack.random.Random(1), True, False,
+                                                 []).write(True)}
+    FOLDERS["nbea"] = {"name": "Coloured For Editing",
+                       "children": [(FILES[f]["name"], f) for f in ("eaA", "eaB", "eaC")]}
+    src = "http://127.0.0.1:%d/wopi/folders/nbea" % MOCK_PORT
+
+    def open_nb():
+        st, h, html = req("POST", "/oo/onenote?WOPISrc=" + urllib.parse.quote(src, safe=""), form, hdr,
+                          port=SWITCH_PORT)
+        m = re.search(rb'<iframe src="(/oo/s/[A-Za-z0-9_-]{43}/view\.html)"', html)
+        return m.group(1).decode() if m else None
+
+    vp = open_nb()
+    st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    csp = h.get("Content-Security-Policy", "")
+    check(st == 200 and re.search(rb'<body data-sid="[A-Za-z0-9_-]{43}" data-sec="0" data-ahead="1">', body) and
+          b'rel="stylesheet"' not in body and "style-src 'unsafe-inline' 'self'; script-src 'self'" in csp and
+          "sandbox" not in csp,
+          "the view that edits: a page whose notebook has sections to read ahead says so to its script "
+          "(data-ahead) and links no stylesheet itself; its policy lets it load this server's (%s)" % csp)
+    st, h, css = req("GET", vp.rsplit("/", 1)[0] + "/s0.css", port=SWITCH_PORT) if vp else (0, {}, b"")
+    st2, h2, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    csp = h2.get("Content-Security-Policy", "")
+    check(st == 200 and css.count(b"border-color:#") == 3 and st2 == 200 and b"data-ahead" not in body and
+          "style-src 'unsafe-inline'; script-src 'self'" in csp,
+          "... and once they are read, the page says nothing of it and has the policy it had (%s)" % csp)
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - the colours of the tabs of the editing page in a browser are skipped")
+        return
+    # a session of its own: its sections are not read yet; one takes two
+    # seconds to fetch
+    SLOW["eaB"] = 2.0
+    vp = open_nb()
+    grey = "rgb(187, 187, 187)"
+    want = ["rgb(242, 168, 47)", "rgb(74, 185, 210)", "rgb(111, 69, 155)"]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1280, "height": 720})
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+        colours = lambda: pg.evaluate("[...document.querySelectorAll('.tabs a')].map(function (e) "
+                                      "{ return getComputedStyle(e).borderInlineStartColor; })")
+        t0 = time.time()
+        pg.goto("http://127.0.0.1:%d%s" % (SWITCH_PORT, vp), wait_until="commit")
+        # the script has run when a run can be edited: long before the
+        # stylesheet has come
+        editable = None
+        for _ in range(100):
+            editable = pg.evaluate("(document.querySelector('#s0-1 h3') || {}).contentEditable")
+            if editable == "true":
+                break
+            time.sleep(0.05)
+        ran = time.time() - t0
+        early = colours()
+        link = pg.evaluate("(document.querySelector('head link[rel=stylesheet]') || {}).href || ''")
+        late = early
+        for _ in range(100):
+            late = colours()
+            if late == want:
+                break
+            time.sleep(0.1)
+        b.close()
+    SLOW.pop("eaB", None)
+    # that the script ran before the stylesheet came is what the grey tabs
+    # say: the stylesheet takes the two seconds of the slow section at least
+    check(editable == "true" and early == [want[0], grey, grey] and
+          link.endswith(vp.rsplit("/", 1)[0] + "/s0.css") and late == want and not errs,
+          "in Chromium, the view that edits: the page can be edited %.1f s after it was asked for, before the "
+          "stylesheet has come (the tabs still grey) - the stylesheet its script asks for holds nothing back - "
+          "and the tabs have their colours when the sections are read %s %s %s" % (ran, early, late, errs[:1]))
 
 
 def onenote_edit_browser_checks(vp, title):
@@ -4030,6 +4120,7 @@ def onenote_view_checks(logpath):
           "the picture put together from fragments, and shown; the strokes of ink, and the one not drawn %s"
           % line[:1])
     onenote_group_checks(logpath, folder_src, open_one, view_of, doc_of, tabs_of, served)
+    onenote_ahead_checks(logpath, folder_src, open_one, view_of, doc_of, tabs_of)
     st, h, html = open_one(wopisrc("onebad"), q="")
     check(st == 200 and b"Read-only: this server shows notebooks but does not edit them yet" in html,
           "a section opened with the edit action is shown read-only, and the bar says so")
@@ -4043,6 +4134,355 @@ def onenote_view_checks(logpath):
     check(st == 400, "a folder is asked for only by the OneNote action, not by view (%s)" % st)
     st, h, html = open_one(folder_src("nb"), port=None)
     check(st == 404, "without EnableOneNote the OneNote action is not answered (%s)" % st)
+
+def onenote_ahead_checks(logpath, folder_src, open_one, view_of, doc_of, tabs_of):
+    """Sections read ahead for the colours of their tabs. A section's colour
+    is in the section, so the tab of one not read yet is grey; a page whose
+    notebook has such sections asks for their colours - the stylesheet
+    s<n>.css, linked at the end of the page - and the server reads those
+    sections ahead to answer (app.c, onenote_tints): the tabs the page shows
+    first, a section only if it fits into what may be read ahead in a
+    session (64 MB, by the sizes CheckFileInfo states), no section begun
+    after ten seconds, and a request of the user let in between two
+    sections. Sections of one_pack's sample in OneNote's colours; the bars
+    are the ones OneNote Online draws for them (app.c, k_palette)."""
+    sys.path.insert(0, HERE)
+    import one_pack
+    unref = lambda l: re.sub(r" \[ref [^\]]*\]$", "", l)
+    YELLOW, GREEN, PURPLE, GREY = 0x0069D8FF, 0x00AEBA91, 0x00DE9EB4, 0x00B79CAB
+    BAR = {YELLOW: b"f2a82f", GREEN: b"4ab9d2", PURPLE: b"6f459b", GREY: b"6f64ad"}
+    made = {}
+
+    def sec(colour):
+        if colour not in made:
+            made[colour] = one_pack.Packer(one_pack.Sample(colour), one_pack.random.Random(1), True, False,
+                                           []).write(True)
+        return made[colour]
+
+    def css_of(vp, k):
+        """the address of the colours the page of section k asks for"""
+        return vp.rsplit("/", 1)[0] + "/s%d.css" % k
+
+    def bars(body):
+        """the tabs of a page with the colours of their bars: (name, colour or None)"""
+        return [(m.group(2).decode(), m.group(1))
+                for m in re.finditer(rb'<a class="d\d(?: on)?" href="s\d+\.html"(?: style="border-color:#([0-9a-f]{6})")?>'
+                                     rb'([^<]*)</a>', body)]
+
+    def rules(css):
+        """a stylesheet of colours as (section, colour); None if it holds anything else"""
+        got = re.findall(rb'^\.tabs a\[href="s(\d+)\.html"\]\{border-color:#([0-9a-f]{6})\}$', css, re.M)
+        whole = b"".join(b'.tabs a[href="s%s.html"]{border-color:#%s}\n' % g for g in got)
+        return [(int(k), c) for k, c in got] if whole == css else None
+
+    def lines():
+        with open(logpath, errors="replace") as f:
+            return [unref(l) for l in f.read().splitlines()]
+
+    def asked(since, prefix):
+        """the files of the notebook the host was asked for since, in the order of the requests, each once"""
+        out = []
+        for m, fid, h in wopi_seen[since:]:
+            if fid.startswith(prefix) and (not out or out[-1] != fid):
+                out.append(fid)
+        return out
+
+    def page_asks(h, body, k):
+        csp = h.get("Content-Security-Policy", "")
+        return (body.endswith(b'</section>\n</div><link rel="stylesheet" href="s%d.css">\n</body></html>\n' % k) and
+                "style-src 'unsafe-inline' 'self'; sandbox" in csp and "script" not in csp)
+
+    def page_asks_not(h, body):
+        csp = h.get("Content-Security-Policy", "")
+        return (b"<link" not in body and body.endswith(b"</section>\n</div></body></html>\n") and
+                "style-src 'unsafe-inline'; sandbox" in csp)
+
+    # 1. a notebook of four sections, each in a colour of its own, no index
+    for fid, name, colour in (("ahA", "A Yellow.one", YELLOW), ("ahB", "B Green.one", GREEN),
+                              ("ahC", "C Purple.one", PURPLE), ("ahD", "D Grey.one", GREY)):
+        FILES[fid] = {"name": name, "child": True, "content": sec(colour)}
+    FOLDERS["nbah"] = {"name": "Coloured", "children": [(FILES[f]["name"], f) for f in ("ahA", "ahB", "ahC", "ahD")]}
+    getfile_calls.clear()
+    st, h, html = open_one(folder_src("nbah"))
+    vp = view_of(html)
+    st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    check(st == 200 and bars(body) == [("A Yellow", BAR[YELLOW]), ("B Green", None), ("C Purple", None),
+                                       ("D Grey", None)] and sorted(getfile_calls) == ["ahA"],
+          "sections read ahead: when a notebook's page is made, only the section it shows has been read, and "
+          "only its tab has its colour %s %s" % (bars(body), sorted(getfile_calls)))
+    check(page_asks(h, body, 0),
+          "... so the page asks for the colours of the others: a stylesheet of its own, s0.css, linked at the "
+          "end of its body, and its policy lets it load this server's stylesheets - and still no script, in a "
+          "sandbox (%s)" % h.get("Content-Security-Policy"))
+    since = len(wopi_seen)
+    st, h, css = req("GET", css_of(vp, 0), port=SWITCH_PORT) if vp else (0, {}, b"")
+    check(st == 200 and h.get("Content-Type", "").startswith("text/css") and h.get("Cache-Control") == "no-store" and
+          rules(css) == [(0, BAR[YELLOW]), (1, BAR[GREEN]), (2, BAR[PURPLE]), (3, BAR[GREY])],
+          "the stylesheet is the answer: a rule for each tab, its bar in the section's colour as OneNote Online "
+          "draws it (%s) %s" % (st, css))
+    check(asked(since, "ah") == ["ahB", "ahC", "ahD"] and
+          [getfile_calls.get(f) for f in ("ahA", "ahB", "ahC", "ahD")] == [1, 1, 1, 1],
+          "... for which the server read the three sections ahead, in the order of their tabs, each asked for "
+          "its size and fetched once %s %s" % (asked(since, "ah"), getfile_calls))
+    check(any(l.endswith("OneNote: sections read ahead for the colours of their tabs: Coloured: 3 read, 0 left "
+                         "for when their tabs are chosen, 0 not begun") for l in lines()),
+          "... and the log says so: three read, none left, none not begun")
+    since = len(wopi_seen)
+    st, h, body = req("GET", doc_of(vp, 2), port=SWITCH_PORT) if vp else (0, {}, b"")
+    check(st == 200 and bars(body) == [("A Yellow", BAR[YELLOW]), ("B Green", BAR[GREEN]), ("C Purple", BAR[PURPLE]),
+                                       ("D Grey", BAR[GREY])] and b"Read from SharePoint" in body and
+          asked(since, "ah") == [],
+          "a section read ahead is kept: its tab chosen, its page is shown without the host being asked again, "
+          "and every tab of the page has its colour %s %s" % (bars(body), asked(since, "ah")))
+    check(page_asks_not(h, body),
+          "... and a page with nothing left to read ahead asks for nothing: no link, and the policy that loads "
+          "nothing (%s)" % h.get("Content-Security-Policy"))
+    n_log = len([l for l in lines() if "OneNote: sections read ahead for the colours" in l])
+    since = len(wopi_seen)
+    st, h, css = req("GET", css_of(vp, 0), port=SWITCH_PORT) if vp else (0, {}, b"")
+    check(st == 200 and rules(css) == [(0, BAR[YELLOW]), (1, BAR[GREEN]), (2, BAR[PURPLE]), (3, BAR[GREY])] and
+          asked(since, "ah") == [] and
+          len([l for l in lines() if "OneNote: sections read ahead for the colours" in l]) == n_log,
+          "the stylesheet asked for again is the same rules, with nothing read and nothing logged %s"
+          % asked(since, "ah"))
+    st, h, body = req("GET", css_of(vp, 0).replace("/s0.css", "/s00000.css"), port=SWITCH_PORT) if vp else (0, {}, b"")
+    st2, h, body = req("GET", "/oo/s/%s/s0.css" % ("A" * 43), port=SWITCH_PORT)
+    st3, h, body = req("POST", css_of(vp, 0), b"", port=SWITCH_PORT) if vp else (0, {}, b"")
+    check((st, st2, st3) == (404, 404, 404),
+          "a number of more than four digits, a session that is none and a POST are not answered %s"
+          % [st, st2, st3])
+
+    # 2. the bounds: what is read ahead in a session is 64 MB by the sizes the
+    # host states; what does not fit, is more than the server reads at all
+    # (16 MB here), has no size, cannot be asked for or cannot be read is
+    # left for when its tab is chosen. And a section whose colour the index
+    # gives is not read ahead at all.
+    MBYTES = 1024 * 1024
+    big = {"extra": {"Size": 15 * MBYTES}}
+    for fid, name, colour, more in (
+            ("abA", "A Shown.one", YELLOW, {}),
+            ("abB", "B Fits.one", GREEN, big), ("abC", "C Fits.one", GREEN, big),
+            ("abD", "D Indexed.one", YELLOW, {}),
+            ("abE", "E Fits.one", GREY, big), ("abF", "F Fits.one", GREY, big),
+            ("abG", "G No Room.one", GREEN, big),
+            ("abI", "I Refused.one", GREY, {"fail": (500, {})}),
+            ("abJ", "J Over.one", GREY, {"extra": {"Size": 20 * MBYTES}}),
+            ("abL", "L Unsized.one", GREY, {"raw": json.dumps({"BaseFileName": "L Unsized.one", "Version": "1",
+                                                               "OwnerId": "o", "UserId": "u"})}),
+            ("abM", "M Small.one", PURPLE, {})):
+        FILES[fid] = dict({"name": name, "child": True, "content": sec(colour)}, **more)
+    FILES["abK"] = {"name": "K Broken.one", "child": True, "content": b"this is not a OneNote section"}
+    names = ["A Shown", "B Fits", "C Fits", "D Indexed", "E Fits", "F Fits", "G No Room", "H Elsewhere",
+             "I Refused", "J Over", "K Broken", "L Unsized", "M Small"]
+    FILES["abtoc"] = {"name": "Open Notebook.onetoc2", "child": True, "content": one_pack.toc_file(
+        [(n + ".one", 1 + k, PURPLE if n == "D Indexed" else None, True) for k, n in enumerate(names)])}
+    FOLDERS["nbab"] = {"name": "Bounds", "children":
+                       [("Open Notebook.onetoc2", "abtoc")] +
+                       [(n + ".one", "ab" + n[0]) for n in names if n != "H Elsewhere"] +
+                       [("H Elsewhere.one", "http://127.0.0.2:%d/wopi/files/abM?access_token=x" % MOCK_PORT)]}
+    getfile_calls.clear()
+    st, h, html = open_one(folder_src("nbab"))
+    vp = view_of(html)
+    st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    check(st == 200 and bars(body) == [(n, BAR[YELLOW] if n == "A Shown" else BAR[PURPLE] if n == "D Indexed" else None)
+                                       for n in names] and page_asks(h, body, 0),
+          "a notebook with an index: the tab of a section the index gives a colour has it before the section is "
+          "read %s" % bars(body))
+    since = len(wopi_seen)
+    st, h, css = req("GET", css_of(vp, 0), port=SWITCH_PORT) if vp else (0, {}, b"")
+    check(st == 200 and rules(css) == [(0, BAR[YELLOW]), (1, BAR[GREEN]), (2, BAR[GREEN]), (3, BAR[PURPLE]),
+                                       (4, BAR[GREY]), (5, BAR[GREY]), (12, BAR[PURPLE])],
+          "reading ahead has its bounds: the answer gives the colours of the sections that were read ahead, and "
+          "of those known before (%s) %s" % (st, css))
+    check(asked(since, "ab") == ["abB", "abC", "abE", "abF", "abG", "abI", "abJ", "abK", "abL", "abM"] and
+          sorted(k for k in getfile_calls if k.startswith("ab")) == ["abA", "abB", "abC", "abE", "abF", "abK",
+                                                                    "abM", "abtoc"],
+          "... a section whose colour the index gives is not asked for; one that does not fit, one the server "
+          "does not read at all, one without a size and one the host refuses are asked for their size and not "
+          "fetched; one on another host is not asked for at all %s %s" % (asked(since, "ab"), sorted(getfile_calls)))
+    log = lines()
+    late = "OneNote: section not read ahead, read when its tab is chosen: "
+    want = [late + "G No Room.one: 15728640 bytes, and 4194304 are left of what is read ahead in a session",
+            late + "H Elsewhere.one: the address is on another host than the notebook",
+            late + "I Refused.one: the host did not say how large it is (CheckFileInfo)",
+            late + "J Over.one: 20971520 bytes, more than this server reads (MaxFileSizeMB)",
+            late + "K Broken.one: worker exit code 17: the OneNote section could not be read",
+            late + "L Unsized.one: the host did not say how large it is (CheckFileInfo)",
+            "OneNote: sections read ahead for the colours of their tabs: Bounds: 5 read, 6 left for when their "
+            "tabs are chosen, 0 not begun"]
+    missing = [w for w in want if not any(w in l for l in log)]
+    check(not missing and not any(l.startswith("[WARN]") and "K Broken.one" in l for l in log),
+          "... and the log names each section that was left, and why: 15 MB do not fit into the 4 MB that four "
+          "times 15 MB left of 64; another host; refused; more than the server reads; could not be read - no "
+          "warning, as nobody asked to see it -; no size - five read, six left %s" % missing)
+    st, h, body = req("GET", doc_of(vp, 1), port=SWITCH_PORT) if vp else (0, {}, b"")
+    coloured = {"A Shown": BAR[YELLOW], "B Fits": BAR[GREEN], "C Fits": BAR[GREEN], "D Indexed": BAR[PURPLE],
+                "E Fits": BAR[GREY], "F Fits": BAR[GREY], "M Small": BAR[PURPLE]}
+    check(st == 200 and page_asks_not(h, body) and bars(body) == [(n, coloured.get(n)) for n in names],
+          "a section that was left is not tried ahead again: the next page does not ask, and its tab stays grey "
+          "%s" % bars(body))
+    st, h, body = req("GET", doc_of(vp, 6), port=SWITCH_PORT) if vp else (0, {}, b"")
+    st2, h2, body2 = req("GET", doc_of(vp, 10), port=SWITCH_PORT) if vp else (0, {}, b"")
+    st3, h3, body3 = req("GET", doc_of(vp, 3), port=SWITCH_PORT) if vp else (0, {}, b"")
+    got = dict(bars(body3))
+    check(st == 200 and b"Read from SharePoint" in body and (st2, st3) == (200, 200) and
+          b"This section could not be shown." in body2 and
+          any(l.startswith("[WARN] OneNote: section not shown: K Broken.one: ") for l in lines()) and
+          [getfile_calls.get(f) for f in ("abG", "abK", "abD")] == [1, 2, 1] and
+          (got.get("G No Room"), got.get("K Broken"), got.get("D Indexed")) == (BAR[GREEN], None, BAR[YELLOW]),
+          "... until its tab is chosen: then it is read as any section is - the one there was no room for "
+          "shown in its colour, the one that cannot be read tried once more, said to be unreadable and now a "
+          "warning in the log - and a section read shows the colour of its file, not the index's %s %s"
+          % (got, getfile_calls))
+
+    # 3. the tabs the asking page shows come first: the notebook's own and
+    # those of the groups that hold its section, before those in closed groups
+    for fid, name in (("aoA", "A.one"), ("aoB", "B.one"), ("aoC", "G1a.one"), ("aoD", "G1b.one"),
+                      ("aoE", "G2a.one"), ("aoF", "G2b.one")):
+        FILES[fid] = {"name": name, "child": True, "content": sec(GREEN)}
+    folder_url = lambda fid: folder_src(fid) + "?access_token=" + urllib.parse.quote(CHILD_TOKEN, safe="")
+    FOLDERS["aog1"] = {"name": "G1", "children": [("G1a.one", "aoC"), ("G1b.one", "aoD")]}
+    FOLDERS["aog2"] = {"name": "G2", "children": [("G2a.one", "aoE"), ("G2b.one", "aoF")]}
+    FOLDERS["nbao"] = {"name": "Grouped", "children": [("A.one", "aoA"), ("B.one", "aoB"),
+                                                       ("G1", folder_url("aog1")), ("G2", folder_url("aog2"))]}
+    st, h, html = open_one(folder_src("nbao"))
+    vp = view_of(html)
+    st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    num = dict((name, n) for d, kind, name, n, on, op in tabs_of(body) if kind == "S")
+    st, h, body = req("GET", doc_of(vp, num.get("G2b", 0)), port=SWITCH_PORT) if vp else (0, {}, b"")
+    since = len(wopi_seen)
+    st2, h2, css = req("GET", css_of(vp, num.get("G2b", 0)), port=SWITCH_PORT) if vp else (0, {}, b"")
+    check(st == 200 and page_asks(h, body, num.get("G2b", 0)) and st2 == 200 and len(rules(css) or []) == 6 and
+          asked(since, "ao") == ["aoB", "aoE", "aoC", "aoD"],
+          "the tabs the asking page shows are read first: for the page of a section in a group, the "
+          "notebook's own sections and that group's, and only then those of a group it shows closed %s"
+          % asked(since, "ao"))
+
+    # 4. time: no section is begun after ten seconds - the rest is read when
+    # the next page asks
+    slow = 2.6
+    for k in range(6):
+        FILES["at%d" % k] = {"name": "S%d.one" % k, "child": True, "content": sec((YELLOW, GREEN, PURPLE, GREY)[k % 4])}
+        if k:
+            SLOW["at%d" % k] = slow
+    FOLDERS["nbat"] = {"name": "Slow", "children": [("S%d.one" % k, "at%d" % k) for k in range(6)]}
+    getfile_calls.clear()
+    st, h, html = open_one(folder_src("nbat"))
+    vp = view_of(html)
+    st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    t = time.time()
+    st, h, css = req("GET", css_of(vp, 0), port=SWITCH_PORT) if vp else (0, {}, b"")
+    took = time.time() - t
+    got = rules(css) or []
+    summary = [l for l in lines() if "OneNote: sections read ahead for the colours of their tabs: Slow: " in l]
+    m = re.search(r": (\d+) read, 0 left for when their tabs are chosen, (\d+) not begun: the time of a request "
+                  r"is over, the next page asks again$", summary[-1]) if summary else None
+    n_read, n_left = (int(m.group(1)), int(m.group(2))) if m else (-1, -1)
+    check(st == 200 and m and n_read in (3, 4) and n_read + n_left == 5 and len(got) == 1 + n_read and
+          10.0 <= took < 10.0 + slow + 2.5,
+          "no section is begun after ten seconds: the request ends with the section then under way, gives the "
+          "colours of the sections read, and the log says how many were not begun and why (%d read, %d not "
+          "begun, %d rules, %.1f s)" % (n_read, n_left, len(got), took))
+    st, h, body = req("GET", doc_of(vp, 1), port=SWITCH_PORT) if vp else (0, {}, b"")
+    st2, h2, css = req("GET", css_of(vp, 1), port=SWITCH_PORT) if vp else (0, {}, b"")
+    check(st == 200 and page_asks(h, body, 1) and st2 == 200 and len(rules(css) or []) == 6 and
+          all(getfile_calls.get("at%d" % k) == 1 for k in range(6)),
+          "... and the next page asks again: what was not begun is read then, each section once in all (%s)"
+          % [getfile_calls.get("at%d" % k) for k in range(6)])
+    for k in range(6):
+        SLOW.pop("at%d" % k, None)
+
+    # 5. the user's turn: a tab chosen while sections are read ahead is read
+    # after the section under way, and the reading ahead ends there - the
+    # page that asked is gone, the new one asks again
+    slow = 2.0
+    for k in range(6):
+        FILES["au%d" % k] = {"name": "T%d.one" % k, "child": True, "content": sec((YELLOW, GREEN, PURPLE, GREY)[k % 4])}
+        if k:
+            SLOW["au%d" % k] = slow
+    FOLDERS["nbau"] = {"name": "Turns", "children": [("T%d.one" % k, "au%d" % k) for k in range(6)]}
+    getfile_calls.clear()
+    st, h, html = open_one(folder_src("nbau"))
+    vp = view_of(html)
+    st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    out = {}
+
+    def ask():
+        t = time.time()
+        out["css"] = req("GET", css_of(vp, 0), port=SWITCH_PORT)
+        out["took"] = time.time() - t
+    th = threading.Thread(target=ask)
+    th.start()
+    time.sleep(0.5)
+    t = time.time()
+    st, h, body = req("GET", doc_of(vp, 5), port=SWITCH_PORT) if vp else (0, {}, b"")
+    took = time.time() - t
+    th.join()
+    check(st == 200 and b"Read from SharePoint" in body and took < 2 * slow + 2.5 and page_asks(h, body, 5),
+          "a tab chosen while sections are read ahead has its turn after the section under way: its page comes "
+          "after that section's %.0f s and its own, not after all five (%.1f s) - and asks for the colours "
+          "itself" % (slow, took))
+    st, h, css = out.get("css", (0, {}, b""))
+    check(st == 200 and rules(css) == [(0, BAR[YELLOW]), (1, BAR[GREEN])] and out.get("took", 99) < slow + 2.5 and
+          any(l.endswith("OneNote: sections read ahead for the colours of their tabs: Turns: 1 read, 0 left for "
+                         "when their tabs are chosen, 4 not begun: another page was asked for, which asks again")
+              for l in lines()) and
+          [getfile_calls.get("au%d" % k) for k in range(6)] == [1, 1, None, None, None, 1],
+          "... and the request that read ahead ends with that section: the page it read for is gone (%.1f s, "
+          "%s, %s)" % (out.get("took", 99), rules(css), [getfile_calls.get("au%d" % k) for k in range(6)]))
+    for k in range(6):
+        SLOW.pop("au%d" % k, None)
+
+    # 6. a notebook of more sections than one request has strings for, were
+    # those of each section's read not given back (a read takes twelve of a
+    # request's 192 here): all read in one request
+    for k in range(24):
+        FILES["am%02d" % k] = {"name": "N%02d.one" % k, "child": True, "content": sec(PURPLE)}
+    FOLDERS["nbam"] = {"name": "Many", "children": [("N%02d.one" % k, "am%02d" % k) for k in range(24)]}
+    st, h, html = open_one(folder_src("nbam"))
+    vp = view_of(html)
+    st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
+    st, h, css = req("GET", css_of(vp, 0), port=SWITCH_PORT) if vp else (0, {}, b"")
+    check(st == 200 and rules(css) == [(k, BAR[PURPLE]) for k in range(24)] and
+          any(l.endswith("OneNote: sections read ahead for the colours of their tabs: Many: 23 read, 0 left for "
+                         "when their tabs are chosen, 0 not begun") for l in lines()),
+          "a request reads ahead as many sections as there are: the strings each read took are given back to "
+          "the request (23 sections, %s, %d rules)" % (st, len(rules(css) or [])))
+
+    # 7. in Chromium, under the policy of the view that runs no script: the
+    # page is shown at once, its other tabs grey; the stylesheet comes when
+    # the sections are read - one of them two seconds late here - and the
+    # tabs have their colours
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - the colours of the tabs in a browser are skipped")
+        return
+    SLOW["ahB"] = 2.0
+    st, h, html = open_one(folder_src("nbah"))
+    vp = view_of(html)
+    grey = "rgb(187, 187, 187)"
+    want = ["rgb(242, 168, 47)", "rgb(74, 185, 210)", "rgb(111, 69, 155)", "rgb(111, 100, 173)"]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1280, "height": 720})
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+        colours = lambda: pg.evaluate("[...document.querySelectorAll('.tabs a')].map(function (e) "
+                                      "{ return getComputedStyle(e).borderInlineStartColor; })")
+        pg.goto("http://127.0.0.1:%d%s" % (SWITCH_PORT, vp), wait_until="commit")
+        pg.wait_for_selector(".tabs a >> nth=3")
+        early = colours()
+        title = pg.evaluate("(document.querySelector('.page h3') || {}).textContent")
+        pg.wait_for_load_state("load")
+        late = colours()
+        b.close()
+    SLOW.pop("ahB", None)
+    check(early == [want[0], grey, grey, grey] and title == "Read from SharePoint" and late == want and not errs,
+          "in Chromium, the view that runs no script: the page is there before the sections are read ahead, its "
+          "other tabs grey; when the stylesheet has come, every tab has its colour %s %s %s"
+          % (early, late, errs[:1]))
 
 def onenote_group_checks(logpath, folder_src, open_one, view_of, doc_of, tabs_of, served):
     """A notebook with section groups, as OneNote Online shows it: the
@@ -6485,7 +6925,22 @@ def book_read_checks(tmp):
                 elif r.url.endswith("/view.pdf"):
                     pdfs.append(r.url)
             c.on("request", seen)
-            c.on("response", lambda r: bad.append((r.status, r.url)) if "/oo/s/" in r.url and r.status >= 400 else None)
+
+            # Every answer of 400 and above to the page is a finding but one:
+            # 503 with Retry-After is the server's "busy" (edit_call: too
+            # many of this document's requests wait for its worker already),
+            # and the page asks again (editor.js: tiles, the poll; the
+            # selection's text is fetched again by the copy). The ordinary
+            # run never gets there; under ThreadSanitizer, which makes the
+            # server several times slower, a repaint's tiles and the
+            # selection's text do.
+            def answered(r):
+                if "/oo/s/" not in r.url or r.status < 400:
+                    return
+                if r.status == 503 and r.headers.get("retry-after"):
+                    return
+                bad.append((r.status, r.url))
+            c.on("response", answered)
             pg.goto("http://127.0.0.1:%d/edithost.html" % MOCK_PORT)
             pg.wait_for_url("**/oo/view**", timeout=15000)
             pg.wait_for_selector("#wait", state="hidden", timeout=30000)

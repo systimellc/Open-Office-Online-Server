@@ -980,9 +980,10 @@ def sample_png():
             chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 class Sample:
-    """the same shape as Section, made up"""
+    """the same shape as Section, made up; colour is the section's (a
+    COLORREF, 0x00BBGGRR), OneNote's green-grey unless another is asked for"""
 
-    def __init__(self):
+    def __init__(self, colour=0x00AEBA91):
         png = sample_png()
         self.d = bytes(16) + hashlib.md5(b"sample file").digest() + png
         picture = gbytes("5A0D2C14-8E2B-4B64-9F13-6A1B2C3D4E5F")
@@ -1042,10 +1043,10 @@ class Sample:
               obj(g3, 4, J_ELEMENT, refs=[5], props=[(P_CHILDREN, struct.pack("<I", 1))]),
               obj(g3, 5, J_RICH, props=[sample_text("Deleted page")])]
         # the section: its page series names the two pages; its metadata
-        # gives its colour, OneNote's green-grey (a COLORREF, 0x00BBGGRR)
+        # gives its colour (a COLORREF, 0x00BBGGRR)
         sec = [obj(gs, 2, J_SECTION, refs=[3], props=[(P_CHILDREN, struct.pack("<I", 1))]),
                obj(gs, 3, J_SERIES, cells=[(g1, 1), (g2, 1)], props=[(P_SPACES, struct.pack("<I", 2))]),
-               obj(gs, 4, J_SECTION_META, props=[(P_COLOUR, struct.pack("<I", 0x00AEBA91))])]
+               obj(gs, 4, J_SECTION_META, props=[(P_COLOUR, struct.pack("<I", colour))])]
         def rev(tag, dep, root, groups):
             return {"rid": (hashlib.md5(tag).digest(), 1), "dep": dep, "roots": [(root, 1)], "groups": groups}
         r1 = rev(b"page one base", None, (g1, 2), [p1])

@@ -54,6 +54,7 @@
  * into install.log, so nothing about such a server has to be guessed.
  */
 #include "winutil.h"
+#include "wopiblk.h"   /* the server's control block ids */
 #include "app.h"
 #include "font.h"
 #include "text.h"
@@ -983,6 +984,7 @@ static int service_sid(struct dsc$descriptor *sid_w)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-13  Bruli       Claude       Its check of sid_w strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -992,7 +994,7 @@ static unsigned int sddl_with_sid(struct dsc$descriptor *w, const struct dsc$des
 {
     DSC_IN(w);
     DSC_IN(head);
-    DSC_IN_OPT(sid_w);
+    DSC_IN(sid_w);
     static const $DESCRIPTOR(k_close, ")");
     $DESCRIPTOR_D(sid);
     $DESCRIPTOR_D(sddl);
@@ -1521,6 +1523,7 @@ static unsigned int prefix_url(struct dsc$descriptor *u, unsigned port, int http
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-13  Bruli       Claude       Its check of sid_w strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1528,7 +1531,7 @@ static unsigned int prefix_url(struct dsc$descriptor *u, unsigned port, int http
 static unsigned int listen_sddl(struct dsc$descriptor *w, const struct dsc$descriptor *sid_w)
 {
     DSC_IN(w);
-    DSC_IN_OPT(sid_w);
+    DSC_IN(sid_w);
     static const $DESCRIPTOR(k_head, "D:(A;;GX;;;");
     return sddl_with_sid(w, &k_head, sid_w);
 }
@@ -3136,13 +3139,14 @@ static void computer_name(COMPUTER_NAME_FORMAT which, struct dsc$descriptor *out
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-13  Bruli       Claude       Its check of out strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void date_text(struct dsc$descriptor *out, const SYSTEMTIME *t)
 {
-    DSC_IN_OPT(out);
+    DSC_IN(out);
     static const $DESCRIPTOR(k_dash, "-");
     static const $DESCRIPTOR(k_zero, "0");
     str$free1_dx(out);
@@ -4965,7 +4969,7 @@ int setup_status(void)
 
 /* ---- the farm: wopisvc farm create | join | leave | show ----------------
  * The commands that make this server a node of a farm of WOPI servers, or
- * no longer one (winfarm.c has what a node keeps, vmsrt/src/vrt_farm.h
+ * no longer one (winfarm.c has what a node keeps, base/vmsrt/src/vrt_farm.h
  * what the farm is). They are what the PowerShell module WopiFarm calls
  * (New-WopiFarm, Join-WopiFarm, Remove-WopiFarmMachine, Get-WopiFarm), as
  * Office Online Server's cmdlets call its farm:

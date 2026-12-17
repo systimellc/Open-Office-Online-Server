@@ -21,7 +21,7 @@
 /*
  * winfarm.c - this server as a node of a farm of WOPI servers
  *
- * The farm is vmsrt's (vmsrt/src/vrt_farm.h): an OpenVMS Cluster of
+ * The farm is vmsrt's (base/vmsrt/src/vrt_farm.h): an OpenVMS Cluster of
  * servers that share nothing, with the OpenVMS distributed lock manager on
  * it. No node is its master: the farm elects the coordinator of each state
  * transition, spreads the lock directory over its members, moves every

@@ -45,7 +45,7 @@
       -->
       <TreatWarningAsError Condition="'$(WopiWarningsAsErrors)' == 'true'">true</TreatWarningAsError>
       <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_WIN32_WINNT=0x0A00;UNICODE;_UNICODE;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(SolutionDir)vmsrt\include;$(SolutionDir)vmsrt\src;$(SolutionDir)src\common;$(SolutionDir)src\worker;$(SolutionDir)src\one;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)base\vmsrt\include;$(SolutionDir)base\vmsrt\src;$(SolutionDir)src\common;$(SolutionDir)base\src\common;$(SolutionDir)src\worker;$(SolutionDir)src\one;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <!--
         -fno-builtin for ALL code, not only vmsrt's movc.c: without it the
         compiler turns byte loops back into calls of memset/memcpy/strlen,
@@ -143,14 +143,16 @@
              Text="$(ProjectName): linking with link.exe, /DEPENDENTLOADFLAG:0x800 (WopiLinker=lld links with lld-link)" />
   </Target>
   <!--
-    Code signing. Every program - not the two static libraries - is signed
+    Code signing. Every program - not the static libraries - is signed
     when its project has been built: with the code-signing certificate,
-    SHA-256, and a timestamp of an RFC 3161 server. tools\Sign-WopiFiles.ps1
-    does it and holds everything there is to set: the hash of the
-    certificate, the timestamp servers, and the rule for when to sign
-    (WOPI_SIGN; without it a Release build is signed if the certificate is
-    on the machine, a Debug build is not). The WiX project signs the
-    package with the same script, and the wizard project the wizard.
+    SHA-256, and a timestamp of an RFC 3161 server.
+    base\tools\Sign-WopiFiles.ps1 does it and holds everything there is to
+    set: the hash of the certificate, the timestamp servers, and the rule
+    for when to sign (WOPI_SIGN; without it a Release build is signed if
+    the certificate is on the machine, a Debug build is not). The script
+    is the base library's, so that Base.sln signs what it builds as this
+    solution does. The WiX project signs the package with it, and the
+    wizard project the wizard.
 
     AfterTargets="PostBuildEvent": that is the last step of a project's
     build that deals with the program. A signature covers the file as it
@@ -162,6 +164,6 @@
   -->
   <Target Name="WopiSign" AfterTargets="PostBuildEvent"
           Condition="'$(ConfigurationType)' == 'Application' or '$(ConfigurationType)' == 'DynamicLibrary'">
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(TargetPath)&quot;" />
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)base\tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(TargetPath)&quot;" />
   </Target>
 </Project>

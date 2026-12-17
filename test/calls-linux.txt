@@ -1,0 +1,22 @@
+# The calls of the C library the WOPI server's product code (src/common,
+# src/worker, src/one) makes on Linux beyond the base library's own
+# (base/test/check_calls.py, ALLOWED), each with its reason: "name reason".
+# Read by the symbol check (test/Makefile, check-syms) through
+# check_calls.py --extra. System calls, through the C library's wrappers:
+# none of them allocates; they take descriptors and memory of the caller's.
+open            file descriptor of a file the worker reads or writes
+read            system call: reads into the caller's buffer
+close           system call
+access          system call: does a file exist (the worker's notes)
+nanosleep       system call: the worker's short waits (sleep_ms)
+clock_gettime   system call: the monotonic clock (mono_ms)
+_exit           system call: ends the worker at once, without exit handlers - LibreOffice's own shutdown is what must not run
+# locks: the memory of a mutex is the program's own (a static variable)
+pthread_mutex_lock    the worker's lock around what LibreOffice's callbacks write
+pthread_mutex_unlock  the same lock
+# loading LibreOffice: the loader keeps its own memory - nothing the
+# program could hand it, and LibreOffice allocates with its own allocator
+# in any case
+dlopen          loads LibreOfficeKit (lokworker.c, Linux)
+dlsym           finds its entry point
+dlerror         says why it could not be loaded

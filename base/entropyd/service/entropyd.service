@@ -1,0 +1,54 @@
+# Copyright (C) Bruli, 2026
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# entropyd.service - the entropy daemon under systemd (make install puts it
+# into /etc/systemd/system). It starts early, before the services that may
+# want random bytes, and feeds the kernel's pool as well; the socket
+# /run/entropyd.sock serves our programs.
+#
+# Root, but with one capability only: CAP_SYS_ADMIN, which the kernel asks
+# for RNDADDENTROPY (the feed). Without --feed-kernel the daemon needs none:
+# remove the option and set CapabilityBoundingSet= (empty) - and, if you
+# like, User= a user of its own with ReadWritePaths= a directory it owns
+# for the socket.
+
+[Unit]
+Description=entropyd - random number source (CPU jitter, SP 800-90B health tests, SP 800-90A Hash_DRBG)
+Documentation=file:///usr/local/share/doc/entropyd/README.md
+DefaultDependencies=no
+After=systemd-tmpfiles-setup-dev.service
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=simple
+# add --ntp <a stratum-1 server> for the NTP offset as additional input
+ExecStart=/usr/local/sbin/entropyd --feed-kernel
+Restart=on-failure
+RestartSec=10
+
+CapabilityBoundingSet=CAP_SYS_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+
+[Install]
+WantedBy=sysinit.target

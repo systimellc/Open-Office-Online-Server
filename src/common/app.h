@@ -32,6 +32,7 @@
 #define WOPI_APP_H
 
 #include "dsc.h"
+#include "wopiblk.h"   /* the server's control block ids */
 #include "buf.h"
 #include "config.h"
 

@@ -39,7 +39,13 @@
 # often a function is called, or with what. It counts the doors, not the
 # traffic.
 #
-#   check_oscalls.py --nm NM [--by-name source.c] [--write] --list os_calls.txt object...
+# The README counts the list ("Calls into the operating system": how many
+# functions, how many by the Windows layer, by setup.c alone, by the worker,
+# by vmsrt). Those numbers are a statement about the list that is written by
+# hand, and they were out of date by the next change; --readme compares them
+# with the list and fails where they differ.
+#
+#   check_oscalls.py --nm NM [--by-name source.c] [--readme README.md] [--write] --list os_calls.txt object...
 #
 # --write: put the list in step with the objects - the entries that are
 # there keep their sections, new functions go to a section "not yet
@@ -113,12 +119,57 @@ def entry(function, objects):
     return '%-44s %s' % (function, ' '.join(sorted(objects)))
 
 
+def readme_numbers(readme, listed):
+    """What the README says of the list against what the list is: a line for
+    each number that differs. The objects are told apart by where their
+    source is: src/win (the service's Windows layer), src/worker (and what
+    the worker looks up by name), vmsrt (base/vmsrt/src, in the base library
+    the server shares with the mail client)."""
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+    def names(d):
+        return set(os.path.splitext(f)[0] for f in os.listdir(os.path.join(root, d)) if f.endswith('.c'))
+    win, vmsrt = names('src/win'), names('base/vmsrt/src')
+    worker = names('src/worker') | {'lokworker(by-name)'}
+    by_name = sum(1 for objs in listed.values() if objs == {'lokworker(by-name)'})
+    is_now = {
+        'functions': len(listed),
+        'that leave a symbol': len(listed) - by_name,
+        'looked up by name': by_name,
+        'called by the Windows layer': sum(1 for objs in listed.values() if objs & win),
+        'called by setup.c alone': sum(1 for objs in listed.values() if objs == {'setup'}),
+        'called by the worker': sum(1 for objs in listed.values() if objs & worker),
+        'called by vmsrt': sum(1 for objs in listed.values() if objs & vmsrt),
+    }
+    text = ' '.join(open(readme, encoding='utf-8').read().split())
+    said = {}
+    m = re.search(r'compiled for Windows - (\d+) at present\. (\d+) of them leave a symbol in an object; (\d+) the '
+                  r'worker looks up', text)
+    if m:
+        said['functions'], said['that leave a symbol'], said['looked up by name'] = (int(g) for g in m.groups())
+    m = re.search(r'Where the calls are: (\d+) functions are called by the service\'s Windows layer \(`src\\win`\) - '
+                  r'(\d+) of them by `setup\.c` alone.*?; (\d+) by the worker; (\d+) by vmsrt', text)
+    if m:
+        (said['called by the Windows layer'], said['called by setup.c alone'], said['called by the worker'],
+         said['called by vmsrt']) = (int(g) for g in m.groups())
+    out = []
+    for what, n in is_now.items():
+        if said.get(what) != n:
+            out.append('README.md, "Calls into the operating system": %s %s - the list has %d'
+                       % (said.get(what, 'no number of'), what if what == 'functions' else 'functions ' + what, n))
+    m = re.search(r'The (\d+) functions only it calls', text)
+    if not m or int(m.group(1)) != is_now['called by setup.c alone']:
+        out.append('README.md, "What is still to do": "The %s functions only it calls" - setup.c alone calls %d'
+                   % (m.group(1) if m else '?', is_now['called by setup.c alone']))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--nm', default='nm')
     ap.add_argument('--list', required=True)
     ap.add_argument('--write', action='store_true')
     ap.add_argument('--by-name', action='append', default=[])
+    ap.add_argument('--readme', help='README.md: its numbers about the list are compared with the list')
     ap.add_argument('objects', nargs='+')
     a = ap.parse_args()
     found = imports(a.nm, a.objects)
@@ -159,6 +210,8 @@ def main():
                        'system - do without it, or list it with what it is for' % (obj, function))
         for obj in sorted(may - have):
             bad.append('%s no longer calls %s: take the entry out of os_calls.txt' % (obj, function))
+    if a.readme and not bad:
+        bad += readme_numbers(a.readme, listed)
     for line in bad:
         print('check_oscalls: ' + line)
     if bad:

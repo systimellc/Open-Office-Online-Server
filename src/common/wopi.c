@@ -22,6 +22,7 @@
  * wopi.c - WOPI host calls (see wopi.h)
  */
 #include "wopi.h"
+#include "wopiblk.h"   /* the server's control block ids */
 #include "json.h"
 #include "text.h"
 #include "proof.h"
@@ -518,6 +519,8 @@ static unsigned int request_url(struct dsc$descriptor *out, const url_t *src, co
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of t strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -525,7 +528,7 @@ static unsigned int request_url(struct dsc$descriptor *out, const url_t *src, co
 static void signed_note(wopi_trace *t, const struct dsc$descriptor *full, size_t shown,
                         const struct dsc$descriptor *token, uint64_t ticks)
 {
-    BLK_IN_OPT(t, wopi_trace);
+    BLK_IN(t, wopi_trace);
     DSC_IN(full);
     DSC_IN(token);
     static const $DESCRIPTOR(k_what, "; the host checks this server's signature with the public key it read from "
@@ -1351,13 +1354,14 @@ static const unsigned char k_cobalt_query[] = {
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (sections read through cobalt)
+*   2026-12-13  Bruli       Claude       The constant handed over as it is: no cast that takes its const away
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void wopi_cobalt_query(struct dsc64$descriptor *out)
 {
-    dsc64_view(out, (void *) k_cobalt_query, sizeof k_cobalt_query);
+    dsc64_view(out, k_cobalt_query, sizeof k_cobalt_query);
 }
 
 /*
@@ -1421,6 +1425,7 @@ void wopi_cobalt_query(struct dsc64$descriptor *out)
 *   2026-12-12  Bruli       Claude       New: the XML of MS-FSSHTTP around the binary request
 *   2026-12-12  Bruli       Claude       Url the WOPISrc's path, no host: SharePoint refused its internal name there
 *   2026-12-13  Bruli       Claude       Url the full WOPISrc address (the published name), no query; never another name
+*   2026-12-13  Bruli       Claude       A chunk of the payload is a piece of it (dsc64_text), not pointer and offset
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1466,9 +1471,11 @@ int wopi_cobalt_body(buf *out, const url_t *src, const struct dsc64$descriptor *
     }
     while (ok && off < n) {
         unsigned short k = (unsigned short) (n - off < (uint64_t) CHUNK ? n - off : (uint64_t) CHUNK);
-        dsc_view(&in, (const uint8_t *) payload->dsc64$pq_pointer + off, k);
+        /* the chunk as a string: a piece of the payload, taken through
+         * dsc64_text, which checks it against the payload's own length */
+        ok = $VMS_STATUS_SUCCESS(dsc64_text(&in, payload, off, k)) && in.dsc$w_length == k;
         str$free1_dx(&t);
-        ok = $VMS_STATUS_SUCCESS(b64_append(&t, &in, 0)) && buf_append(out, &t);
+        ok = ok && $VMS_STATUS_SUCCESS(b64_append(&t, &in, 0)) && buf_append(out, &t);
         off += k;
     }
     ok = ok && buf_append(out, &k_tail) && !out->failed;
@@ -1705,6 +1712,7 @@ static int key_is(const struct dsc$descriptor *key, const struct dsc$descriptor 
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-12  Bruli       Claude       SupportsCobalt
+*   2026-12-13  Bruli       Claude       One chain of the members to one return, where each had a return of its own
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1736,41 +1744,63 @@ static int cfi_member(void *ctx, const struct dsc$descriptor *key, const json_va
     static const $DESCRIPTOR(k_supcobalt, "SupportsCobalt");
     static const $DESCRIPTOR(k_supgetlock, "SupportsGetLock");
     cfi *f = (cfi *) ctx;
-    if (key_is(key, &k_base)) return set_once(f, &f->base_file_name, v);
-    if (key_is(key, &k_version)) return set_once(f, &f->version, v);
-    if (key_is(key, &k_owner)) return set_once(f, &f->owner_id, v);
-    if (key_is(key, &k_user)) return set_once(f, &f->user_id, v);
-    if (key_is(key, &k_friendly)) return set_once(f, &f->user_friendly_name, v);
-    if (key_is(key, &k_brand)) return set_once(f, &f->brand, v);
-    if (key_is(key, &k_close)) return set_once(f, &f->close_url, v);
-    if (key_is(key, &k_hostedit)) return set_once(f, &f->host_edit_url, v);
-    if (key_is(key, &k_size)) {
-        if (f->have_size) { f->dup = 1; return 0; }
-        if (v->type != J_NUM || !v->is_int || v->num < 0) return 0;
-        f->size = v->num;
-        f->have_size = 1;
-        return 1;
+    int ok = 1;
+    if (key_is(key, &k_base)) {
+        ok = set_once(f, &f->base_file_name, v);
+    } else if (key_is(key, &k_version)) {
+        ok = set_once(f, &f->version, v);
+    } else if (key_is(key, &k_owner)) {
+        ok = set_once(f, &f->owner_id, v);
+    } else if (key_is(key, &k_user)) {
+        ok = set_once(f, &f->user_id, v);
+    } else if (key_is(key, &k_friendly)) {
+        ok = set_once(f, &f->user_friendly_name, v);
+    } else if (key_is(key, &k_brand)) {
+        ok = set_once(f, &f->brand, v);
+    } else if (key_is(key, &k_close)) {
+        ok = set_once(f, &f->close_url, v);
+    } else if (key_is(key, &k_hostedit)) {
+        ok = set_once(f, &f->host_edit_url, v);
+    } else if (key_is(key, &k_size)) {
+        /* once, and a whole number that is not negative */
+        if (f->have_size) {
+            f->dup = 1;
+            ok = 0;
+        } else if (v->type != J_NUM || !v->is_int || v->num < 0) {
+            ok = 0;
+        } else {
+            f->size = v->num;
+            f->have_size = 1;
+        }
+    } else if (key_is(key, &k_dprint) || key_is(key, &k_hprint)) {
+        f->disable_print |= bool_of(v);
+    } else if (key_is(key, &k_dexport) || key_is(key, &k_hexport)) {
+        f->disable_export |= bool_of(v);
+    } else if (key_is(key, &k_restricted) || key_is(key, &k_protect)) {
+        /* MS-WOPI 3.3.5.1.1.2: with RestrictedWebViewOnly the client "MUST
+         * NOT allow the user to download the file or open the file in a
+         * separate application", and with ProtectInClient it should prevent
+         * copying and printing */
+        f->restricted |= bool_of(v);
+    } else if (key_is(key, &k_noedit)) {
+        /* ... and with WebEditingDisabled it must not offer its editor -
+         * which says nothing about the user's rights (that is UserCanWrite) */
+        f->web_editing_disabled |= bool_of(v);
+    } else if (key_is(key, &k_canwrite)) {
+        /* write capability: booleans, absent means false (view only) */
+        f->user_can_write |= bool_of(v);
+    } else if (key_is(key, &k_readonly)) {
+        f->read_only |= bool_of(v);
+    } else if (key_is(key, &k_supupdate)) {
+        f->supports_update |= bool_of(v);
+    } else if (key_is(key, &k_suplocks)) {
+        f->supports_locks |= bool_of(v);
+    } else if (key_is(key, &k_supcobalt)) {
+        f->supports_cobalt |= bool_of(v);
+    } else if (key_is(key, &k_supgetlock)) {
+        f->supports_get_lock |= bool_of(v);
     }
-    if (key_is(key, &k_dprint)) { f->disable_print |= bool_of(v); return 1; }
-    if (key_is(key, &k_dexport)) { f->disable_export |= bool_of(v); return 1; }
-    if (key_is(key, &k_hprint)) { f->disable_print |= bool_of(v); return 1; }
-    if (key_is(key, &k_hexport)) { f->disable_export |= bool_of(v); return 1; }
-    /* MS-WOPI 3.3.5.1.1.2: with RestrictedWebViewOnly the client "MUST NOT
-     * allow the user to download the file or open the file in a separate
-     * application", with ProtectInClient it should prevent copying and
-     * printing, and with WebEditingDisabled it must not offer its editor -
-     * which says nothing about the user's rights (that is UserCanWrite) */
-    if (key_is(key, &k_restricted)) { f->restricted |= bool_of(v); return 1; }
-    if (key_is(key, &k_protect)) { f->restricted |= bool_of(v); return 1; }
-    if (key_is(key, &k_noedit)) { f->web_editing_disabled |= bool_of(v); return 1; }
-    /* write capability: booleans, absent means false (view only) */
-    if (key_is(key, &k_canwrite)) { f->user_can_write |= bool_of(v); return 1; }
-    if (key_is(key, &k_readonly)) { f->read_only |= bool_of(v); return 1; }
-    if (key_is(key, &k_supupdate)) { f->supports_update |= bool_of(v); return 1; }
-    if (key_is(key, &k_suplocks)) { f->supports_locks |= bool_of(v); return 1; }
-    if (key_is(key, &k_supcobalt)) { f->supports_cobalt |= bool_of(v); return 1; }
-    if (key_is(key, &k_supgetlock)) { f->supports_get_lock |= bool_of(v); return 1; }
-    return 1;
+    return ok;
 }
 
 /*
@@ -2135,13 +2165,14 @@ static int child_member(void *ctx, uint32_t index, const struct dsc$descriptor *
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups listed by their path)
+*   2026-12-13  Bruli       Claude       Its check of in strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int utf7_encode(const struct dsc$descriptor *in, struct dsc$descriptor *out)
 {
-    DSC_IN_OPT(in);
+    DSC_IN(in);
     DSC_IN(out);
     static const $DESCRIPTOR(k_b64, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
     static const $DESCRIPTOR(k_direct, "'(),-./:? ");

@@ -5,6 +5,11 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "BuildVersion", "projects\BuildVersion.vcxproj", "{7C20472E-7D2B-4454-B6D4-96AB0DAB578E}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "base", "base\projects\base.vcxproj", "{D0432FDE-55D5-524A-B1BD-0D7A7C56AB09}"
+	ProjectSection(ProjectDependencies) = postProject
+		{7C20472E-7D2B-4454-B6D4-96AB0DAB578E} = {7C20472E-7D2B-4454-B6D4-96AB0DAB578E}
+	EndProjectSection
+EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "vmsrt_core", "projects\vmsrt_core.vcxproj", "{A12127F4-0F9D-5658-B8A5-40C80502D46A}"
 	ProjectSection(ProjectDependencies) = postProject
 		{7C20472E-7D2B-4454-B6D4-96AB0DAB578E} = {7C20472E-7D2B-4454-B6D4-96AB0DAB578E}
@@ -54,6 +59,10 @@ Global
 		{7C20472E-7D2B-4454-B6D4-96AB0DAB578E}.Debug|x64.Build.0 = Debug|x64
 		{7C20472E-7D2B-4454-B6D4-96AB0DAB578E}.Release|x64.ActiveCfg = Release|x64
 		{7C20472E-7D2B-4454-B6D4-96AB0DAB578E}.Release|x64.Build.0 = Release|x64
+		{D0432FDE-55D5-524A-B1BD-0D7A7C56AB09}.Debug|x64.ActiveCfg = Debug|x64
+		{D0432FDE-55D5-524A-B1BD-0D7A7C56AB09}.Debug|x64.Build.0 = Debug|x64
+		{D0432FDE-55D5-524A-B1BD-0D7A7C56AB09}.Release|x64.ActiveCfg = Release|x64
+		{D0432FDE-55D5-524A-B1BD-0D7A7C56AB09}.Release|x64.Build.0 = Release|x64
 		{A12127F4-0F9D-5658-B8A5-40C80502D46A}.Debug|x64.ActiveCfg = Debug|x64
 		{A12127F4-0F9D-5658-B8A5-40C80502D46A}.Debug|x64.Build.0 = Debug|x64
 		{A12127F4-0F9D-5658-B8A5-40C80502D46A}.Release|x64.ActiveCfg = Release|x64

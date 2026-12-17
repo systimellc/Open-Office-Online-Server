@@ -33,6 +33,7 @@
 #define WOPI_CONFIG_H
 
 #include "dsc.h"
+#include "wopiblk.h"   /* the server's control block ids */
 #include "url.h"
 
 #define MAX_ALLOWED_HOSTS 64

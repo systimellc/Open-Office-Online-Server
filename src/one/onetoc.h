@@ -32,6 +32,7 @@
 #include <stdint.h>
 #include "onestore.h"
 #include "dsc.h"
+#include "wopiblk.h"   /* the server's control block ids */
 
 /* One register (section) of the notebook, as the index lists it. Strings are
  * class S views of UTF-8 in the document's zone; they live until the zone is

@@ -1,0 +1,40 @@
+# Copyright (C) Bruli, 2026
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# The calls of the C library the entropy daemon makes beyond the base
+# library's (test/check_calls.py, --extra): on Linux and macOS the system
+# calls are reached through the C library's wrappers. Every one is in
+# src/plat_posix.c, the daemon's only file that talks to the system; none
+# of them allocates memory for the daemon, except getaddrinfo, which says
+# so. The daemon's own memory is its contexts in the crypto zone.
+#
+# name           reason
+
+__errno_location  errno after a system call (read/write interrupted by a signal: EINTR)
+open           system call: /dev/random for the kernel feed; /proc's counters; the --raw file
+read           system call: /proc's counters into the daemon's buffer
+write          system call: log lines, --get's hex, the --raw file, a client's answer
+close          system call
+ioctl          system call: RNDADDENTROPY, the conditioned block into the kernel's pool (Linux)
+lstat          system call: what lies at the socket's path before it is bound (never follow a link)
+unlink         system call: a dead daemon's socket at start, ours at the end - nothing that is not a socket
+chmod          system call: the socket open to every local user (0666: anyone may ask for random bytes)
+socket         system call: the endpoint, the client's connection, the NTP datagram socket
+bind           system call: the endpoint's path
+listen         system call
+accept         system call: a client
+connect        system call: the client's side; the NTP server; the probe for a running daemon
+poll           system call: waits for a client or an NTP answer with a timeout
+send           system call: the NTP request
+recv           system call: the NTP answer into the daemon's buffer
+getrandom      system call: the operating system's generator - mixed in, never credited (Linux)
+getentropy     system call: the same (macOS)
+clock_gettime  system call: the wall clock for NTP, the monotonic clock for the periodic tasks
+gethostname    system call: the host name in the DRBG's personalization string
+getpid         system call: the process id in the same string
+sigaction      system call: SIGTERM and SIGINT stop the daemon, SIGPIPE and SIGHUP ignored
+sigemptyset    the empty mask of those handlers
+getaddrinfo    the NTP server's name resolved: the C library allocates the result list itself (there is no resolver without it); it is read only for the first address and freed at once
+freeaddrinfo   frees that list right after the connect
+getifaddrs     the network interfaces' counters (macOS); the list is the C library's, read and freed at once
+freeifaddrs    frees it

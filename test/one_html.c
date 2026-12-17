@@ -23,9 +23,9 @@
  * model it drives (onemodel.c, onestore.c) is pure vmsrt - zone memory, STR$
  * text, DSC64$ picture views, no libc - which is what moves into the worker.
  *
- *   cc -I ../src/common -I ../src/one -I ../vmsrt/include -o one_html \
- *      one_html.c ../src/one/onestore.c ../src/one/onemodel.c \
- *      ../src/common/dsc.c ../vmsrt/src/{movc,vm_zone,descrip,str}.c
+ *   cc -I ../src/common -I ../src/one -I ../base/src/common -I ../base/vmsrt/include \
+ *      -o one_html one_html.c ../src/one/onestore.c ../src/one/onemodel.c \
+ *      ../base/src/common/dsc.c ../base/vmsrt/src/{movc,vm_zone,descrip,str}.c
  *   ./one_html section.one [more.one ...] > notebook.html
  * (or: make -C test build/one_html)
  */

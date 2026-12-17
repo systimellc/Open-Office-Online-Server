@@ -53,6 +53,7 @@
  * every spreadsheet and every presentation.
  */
 #include "dsc.h"
+#include "wopiblk.h"   /* the server's control block ids */
 #include "buf.h"
 #include "wframe.h"
 #include "font.h"
@@ -687,6 +688,7 @@ static void quit(int code)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-13  Bruli       Claude       Its check of path strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -694,7 +696,7 @@ static void quit(int code)
 static int file_url(struct dsc$descriptor *out, const struct dsc$descriptor *path)
 {
     DSC_IN(out);
-    DSC_IN_OPT(path);
+    DSC_IN(path);
     static const $DESCRIPTOR(k_scheme, "file://");
     static const $DESCRIPTOR(k_slash, "/");
     static const $DESCRIPTOR(hx, "0123456789ABCDEF");
@@ -1262,7 +1264,8 @@ typedef int (*loop_fn)(void *arg);
 *
 *       None
 *
-* Side effects: None.
+* Side effects: Through loop_because, loop_take: changes g_loop, g_loop_done,
+*               g_loop_orig, g_loop_tid, g_loop_why and g_loop_wnd.
 *
 * Change history:
 *
@@ -2761,10 +2764,10 @@ static void diag_lo(lok_office *office, const struct dsc$descriptor *what)
 * Side effects: Stops the process with a stack dump (dsc_fatal) if lodir,
 *               profile, in or out are not a valid descriptor.
 *               Through diag, diag_lo, diag_load, fontlist_ask, fonts_ask,
-*               fonts_take and 3 more: changes dsc_nul, g_before, g_diag,
-*               g_load_dirs_err, g_load_err, g_seen, g_step_at, g_step_done and
-*               3 more; writes files, pipes or devices; opens or creates files;
-*               loads libraries into the process.
+*               fonts_take and 4 more: changes dsc_nul, g_before, g_diag,
+*               g_load_dirs_err, g_load_err, g_loop, g_loop_done, g_loop_orig
+*               and 9 more; writes files, pipes or devices; opens or creates
+*               files; loads libraries into the process.
 *
 * Change history:
 *
@@ -6298,8 +6301,8 @@ static int warm_open(unsigned int zone, const struct dsc$descriptor *profile, st
 * Side effects: Stops the process with a stack dump (dsc_fatal) if lodir,
 *               profile or in are not a valid descriptor.
 *               Through diag, diag_lo, diag_load, edit_loop, fonts_take,
-*               load_lo and 2 more: changes dsc_nul, g_all, g_before,
-*               g_cb_mark, g_cb_marked, g_diag, g_doc_h, g_doc_w and 27 more;
+*               load_lo and 3 more: changes dsc_nul, g_all, g_before,
+*               g_cb_mark, g_cb_marked, g_diag, g_doc_h, g_doc_w and 33 more;
 *               writes files, pipes or devices; opens or creates files; loads
 *               libraries into the process.
 *
@@ -6629,7 +6632,7 @@ static unsigned stack_of(HANDLE th, watch_pc *at, unsigned max)
 * Parameters:
 *
 *       Parameter  Datatype  const/volatile  Input/Output/Both
-*       m          pe_mod *  -               IN/OUT
+*       m          pe_mod *  -               OUT
 *       pc         DWORD64   -               IN
 *
 * Side effects: None.
@@ -7698,6 +7701,7 @@ done:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (MS-FSSHTTP around a cobalt answer)
+*   2026-12-13  Bruli       Claude       Its check of file strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7705,7 +7709,7 @@ done:
 static unsigned int cobalt_binary(const struct dsc64$descriptor *file, struct dsc64$descriptor *bin, int *owned,
                                   struct dsc$descriptor *code, const struct dsc$descriptor **why)
 {
-    DSC64_IN_OPT(file);
+    DSC64_IN(file);
     DSC_IN(code);
     unsigned int st = ONE_S_OK;
     *owned = 0;
@@ -7796,6 +7800,7 @@ static void diag_host(const struct dsc$descriptor *what, const struct dsc$descri
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (an answer of SharePoint the reader did not know)
+*   2026-12-13  Bruli       Claude       A byte is shown only where it was read (dsc64_get asked)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7828,8 +7833,7 @@ static void diag_begin(const struct dsc$descriptor *what, const struct dsc$descr
         str$append(&text, &k_begins);
         dsc_append_hex(&text, &shown);
         for (i = 0; i < head.dsc64$q_length; i++) {
-            (void) dsc64_get(&c, 1u, &head, i);
-            asc[i] = c >= 0x20u && c < 0x7Fu ? (char) c : '.';
+            asc[i] = dsc64_get(&c, 1u, &head, i) && c >= 0x20u && c < 0x7Fu ? (char) c : '.';
         }
         dsc_view(&shown, asc, (size_t) head.dsc64$q_length);
         str$append(&text, &k_open);
@@ -8555,6 +8559,7 @@ static int run_oneput(const struct dsc$descriptor *in, const struct dsc$descript
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*   2026-12-13  Bruli       Claude       The name without its end unit is a piece of the text (dsc64_part)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8570,7 +8575,7 @@ static int run_onenew(const struct dsc$descriptor *in, const struct dsc$descript
     static const $DESCRIPTOR(d_write, "OneNote: the request for a new section could not be written");
     buf params;
     struct dsc$descriptor line, tail;
-    struct dsc64$descriptor name16, req, detail;
+    struct dsc64$descriptor text16, name16, req, detail;
     $DESCRIPTOR_D(w16);
     const struct dsc$descriptor *why = NULL;
     uint64_t at = 0, created = 0;
@@ -8604,8 +8609,10 @@ static int run_onenew(const struct dsc$descriptor *in, const struct dsc$descript
         diag(&d_params, NULL);
         rc = WX_ONE_READ;
     } else {
-        dsc64_of(&name16, &w16);
-        name16.dsc64$q_length -= 2u;
+        /* the name without the end: a piece of the text (dsc64_part),
+         * its length never changed in place */
+        dsc64_of(&text16, &w16);
+        dsc64_part(&name16, &text16, 0, text16.dsc64$q_length - 2u);
         if (one_pkg_new_section(0, onesave_rnd, &name16, created, colour, &req, &why) != ONE_S_OK) {
             if (why) dsc64_of(&detail, why);
             diag(&d_make, why ? &detail : NULL);
@@ -8666,6 +8673,7 @@ static int run_onenew(const struct dsc$descriptor *in, const struct dsc$descript
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*   2026-12-13  Bruli       Claude       The title without its end unit is a piece of the text (dsc64_part)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8685,7 +8693,7 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
     static const $DESCRIPTOR(d_write, "OneNote: the request for a new page could not be written");
     buf params, file;
     struct dsc$descriptor line;
-    struct dsc64$descriptor title16, image, req, detail;
+    struct dsc64$descriptor text16, title16, image, req, detail;
     $DESCRIPTOR_D(ppath);
     $DESCRIPTOR_D(w16);
     $DESCRIPTOR_D(code);
@@ -8715,8 +8723,10 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
         diag_host(&d_open, why, &code);
         rc = WX_ONE_READ;
     } else {
-        dsc64_of(&title16, &w16);
-        if (title16.dsc64$q_length >= 2u) title16.dsc64$q_length -= 2u;
+        /* the title without the end: a piece of the text (dsc64_part);
+         * an empty title has no text at all */
+        dsc64_of(&text16, &w16);
+        dsc64_part(&title16, &text16, 0, text16.dsc64$q_length >= 2u ? text16.dsc64$q_length - 2u : 0u);
         if (one_pkg_new_page(0, &image, onesave_rnd, &title16, created, &req, &why) != ONE_S_OK) {
             if (why) dsc64_of(&detail, why);
             diag(&d_make, why ? &detail : NULL);
@@ -8738,165 +8748,44 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
 }
 
 /*
-* Function: is_page_request
+* Function: ends_in
 *
-* Description: 1 if the name s ends in ".onepage" (in any case): the output of
-*              a new page's request (run_onepage).
-*
-* Parameters:
-*
-*       Parameter  Datatype          const/volatile  Input/Output/Both
-*       s          dsc$descriptor *  const           IN
-*
-* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
-*               valid descriptor.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-13  Bruli       Claude       New (a new page through cobalt)
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static int is_page_request(const struct dsc$descriptor *s)
-{
-    DSC_IN(s);
-    static const $DESCRIPTOR(k_onepage, ".onepage");
-    struct dsc$descriptor tail;
-    if (s->dsc$w_length < k_onepage.dsc$w_length) return 0;
-    dsc_part(&tail, s, s->dsc$w_length - k_onepage.dsc$w_length, k_onepage.dsc$w_length);
-    return str$case_blind_compare(&tail, &k_onepage) == 0;
-}
-
-/*
-* Function: is_new_request
-*
-* Description: 1 if the worker's input s names the parameters of a new section
-*              (run_onenew): a name the service gives such a file, ending in
-*              ".onenew".
+* Description: 1 if the name s ends in suffix, its letters compared without
+*              regard to case: what a file's name ends in says what the worker
+*              is to do with it (main_utf8). suffix is an ASCII constant, and
+*              what is compared with it is a piece of s of exactly its length -
+*              the two conditions dsc.h sets for STR$CASE_BLIND_COMPARE, which
+*              pads the shorter string with blanks. A name shorter than the
+*              suffix does not end in it.
 *
 * Parameters:
 *
 *       Parameter  Datatype          const/volatile  Input/Output/Both
 *       s          dsc$descriptor *  const           IN
+*       suffix     dsc$descriptor *  const           IN
 *
-* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
-*               valid descriptor.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-12  Bruli       Claude       New (a new section through cobalt)
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static int is_new_request(const struct dsc$descriptor *s)
-{
-    DSC_IN(s);
-    static const $DESCRIPTOR(k_onenew, ".onenew");
-    struct dsc$descriptor tail;
-    if (s->dsc$w_length < k_onenew.dsc$w_length) return 0;
-    dsc_part(&tail, s, s->dsc$w_length - k_onenew.dsc$w_length, k_onenew.dsc$w_length);
-    return str$case_blind_compare(&tail, &k_onenew) == 0;
-}
-
-/*
-* Function: is_put_answer
-*
-* Description: 1 if the name s ends in ".cobalt" (in any case): the service
-*              names so the host's answer to a Put Changes it sent, for the
-*              worker to read (run_oneput).
-*
-* Parameters:
-*
-*       Parameter  Datatype          const/volatile  Input/Output/Both
-*       s          dsc$descriptor *  const           IN
-*
-* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
-*               valid descriptor.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s or suffix
+*               are not a valid descriptor.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
-*   2026-12-12  Bruli       Claude       New (saving through cobalt)
+*   2026-12-13  Bruli       Claude       New: one test of a name's ending, where five functions had one each
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int is_put_answer(const struct dsc$descriptor *s)
+static int ends_in(const struct dsc$descriptor *s, const struct dsc$descriptor *suffix)
 {
     DSC_IN(s);
-    static const $DESCRIPTOR(k_cobalt, ".cobalt");
+    DSC_IN(suffix);
     struct dsc$descriptor tail;
-    if (s->dsc$w_length < k_cobalt.dsc$w_length) return 0;
-    dsc_part(&tail, s, s->dsc$w_length - k_cobalt.dsc$w_length, k_cobalt.dsc$w_length);
-    return str$case_blind_compare(&tail, &k_cobalt) == 0;
-}
-
-/*
-* Function: is_index
-*
-* Description: 1 if s names a notebook index (ends in ".onetoc2", in any case)
-*              - the file the worker reads with run_onetoc; else 0.
-*
-* Parameters:
-*
-*       Parameter  Datatype          const/volatile  Input/Output/Both
-*       s          dsc$descriptor *  const           IN
-*
-* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
-*               valid descriptor.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-06  Bruli       Claude       New (section groups and their order)
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static int is_index(const struct dsc$descriptor *s)
-{
-    DSC_IN(s);
-    static const $DESCRIPTOR(k_toc, ".onetoc2");
-    struct dsc$descriptor tail;
-    if (s->dsc$w_length < k_toc.dsc$w_length) return 0;
-    dsc_part(&tail, s, s->dsc$w_length - k_toc.dsc$w_length, k_toc.dsc$w_length);
-    return str$case_blind_compare(&tail, &k_toc) == 0;
-}
-
-/*
-* Function: is_section
-*
-* Description: 1 if the name s ends in ".one" (in any case): the service names
-*              the section it hands over in.one (app.c, convert_onenote)
-*
-* Parameters:
-*
-*       Parameter  Datatype          const/volatile  Input/Output/Both
-*       s          dsc$descriptor *  const           IN
-*
-* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
-*               valid descriptor.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-06  Bruli       Claude       New (the OneNote view)
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static int is_section(const struct dsc$descriptor *s)
-{
-    DSC_IN(s);
-    static const $DESCRIPTOR(k_one, ".one");
-    struct dsc$descriptor tail;
-    if (s->dsc$w_length < 4) return 0;
-    dsc_part(&tail, s, s->dsc$w_length - 4u, 4u);
-    return str$case_blind_compare(&tail, &k_one) == 0;
+    int ends = 0;
+    if (s->dsc$w_length >= suffix->dsc$w_length) {
+        dsc_part(&tail, s, (size_t) s->dsc$w_length - suffix->dsc$w_length, suffix->dsc$w_length);
+        ends = str$case_blind_compare(&tail, suffix) == 0;
+    }
+    return ends;
 }
 
 /*
@@ -8904,16 +8793,20 @@ static int is_section(const struct dsc$descriptor *s)
 *
 * Description: The worker's work, with its arguments as strings: argv[1] the
 *              LibreOffice directory, argv[2] the profile (the diagnostics and
-*              notes go beside it); for a conversion argv[3] the document and
-*              argv[4] the PDF to write (run) - or, for a document whose name
-*              ends in ".one", the HTML of the OneNote section's pages
-*              (run_onenote, without LibreOffice) - or, where argv[4] ends in
-*              ".one" as well, that section saved with the edits beside the
-*              profile (run_onesave); for an editing session argv[3] "edit" and
-*              argv[4] the document (run_edit). Sets up the notes' paths and
-*              the fault report's output, starts the watch thread on Windows,
-*              and returns the exit code of the conversion or the editing
-*              session (WX_ARGS for a wrong number of arguments).
+*              notes go beside it), argv[3] and argv[4] what to do. "edit" and
+*              a document: an editing session (run_edit); "warm" and a
+*              placeholder: the same, the document named later by the service.
+*              A name ending in ".one" and another: the section saved with the
+*              edits beside the profile (run_onesave); ".one" and ".onepage":
+*              the request that adds a page to the section (run_onepage);
+*              ".cobalt": the host's answer to a Put Changes read (run_oneput);
+*              ".onenew": the request that makes a new section (run_onenew);
+*              ".one" alone: the HTML of the section's pages (run_onenote,
+*              without LibreOffice); ".onetoc2": a notebook's table of contents
+*              (run_onetoc); anything else: the document converted to argv[4],
+*              a PDF (run). Sets up the notes' paths and the fault report's
+*              output, starts the watch thread on Windows, and returns the exit
+*              code of the work (WX_ARGS for a wrong number of arguments).
 *
 * Parameters:
 *
@@ -8926,7 +8819,7 @@ static int is_section(const struct dsc$descriptor *s)
 *               Through dsc_set_fatal_output, run, run_edit, run_onenew,
 *               run_onenote, run_onepage and 4 more: changes dsc_nul, g_all,
 *               g_cb_mark, g_cb_marked, g_doc_h, g_doc_w, g_drawn, g_exe_base
-*               and 32 more; writes files, pipes or devices; opens or creates
+*               and 38 more; writes files, pipes or devices; opens or creates
 *               files; starts threads; loads libraries into the process.
 *
 * Change history:
@@ -8939,6 +8832,7 @@ static int is_section(const struct dsc$descriptor *s)
 *   2026-12-11  Bruli       Claude       Mode warm: a worker that starts LibreOffice before its document is known
 *   2026-12-12  Bruli       Claude       The answer to a Put Changes read (run_oneput)
 *   2026-12-13  Bruli       Claude       A section to a ".onepage": a new page's request (run_onepage)
+*   2026-12-13  Bruli       Claude       The work chosen in one chain to one return; name endings by ends_in
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8952,6 +8846,12 @@ static int main_utf8(int argc, struct dsc$descriptor *argv)
     static const $DESCRIPTOR(k_want, ".want");
     static const $DESCRIPTOR(k_list, ".fontlist");
     static const $DESCRIPTOR(k_alias, ".alias");
+    static const $DESCRIPTOR(x_one, ".one");
+    static const $DESCRIPTOR(x_toc, ".onetoc2");
+    static const $DESCRIPTOR(x_page, ".onepage");
+    static const $DESCRIPTOR(x_cobalt, ".cobalt");
+    static const $DESCRIPTOR(x_new, ".onenew");
+    int rc;
     if (argc != 5) return WX_ARGS;
     /* diagnostics go beside the profile directory (argv[2]), which is in
      * the job directory - the one place the worker may write to */
@@ -8974,28 +8874,45 @@ static int main_utf8(int argc, struct dsc$descriptor *argv)
 #ifdef _WIN32
     watch_start();
 #endif
-    if (str$compare_eql(&argv[3], &k_edit) == 0)
-        return run_edit(&argv[1], &argv[2], &argv[4]);
-    /* a warm worker: LibreOffice first, its document later (wframe.h,
-     * WF_OPEN); the fifth argument is a placeholder */
-    if (str$compare_eql(&argv[3], &k_warm) == 0)
-        return run_edit(&argv[1], &argv[2], NULL);
-    /* a OneNote section is read by this program, not by LibreOffice, which
-     * cannot read one; a section to a section is a save of the edits beside
-     * the profile (run_onesave) */
-    if (is_section(&argv[3]) && is_section(&argv[4])) return run_onesave(&argv[3], &argv[2], &argv[4]);
-    /* a section to a new page's request: the page added to it, its
-     * parameters beside the profile (run_onepage) */
-    if (is_section(&argv[3]) && is_page_request(&argv[4])) return run_onepage(&argv[3], &argv[2], &argv[4]);
-    /* the host's answer to a cobalt Put Changes the service sent: its
-     * outcome beside the profile (run_oneput); the output name is unused */
-    if (is_put_answer(&argv[3])) return run_oneput(&argv[3], &argv[2]);
-    /* the parameters of a new section: the request that makes it, to the
-     * output (run_onenew) */
-    if (is_new_request(&argv[3])) return run_onenew(&argv[3], &argv[4]);
-    if (is_section(&argv[3])) return run_onenote(&argv[3], &argv[4]);
-    if (is_index(&argv[3])) return run_onetoc(&argv[3], &argv[4]);
-    return run(&argv[1], &argv[2], &argv[3], &argv[4]);
+    /* What the work is, by the third argument or by what the names of the
+     * input and the output end in (ends_in) - one of them, the first that
+     * applies: */
+    if (str$compare_eql(&argv[3], &k_edit) == 0) {
+        rc = run_edit(&argv[1], &argv[2], &argv[4]);
+    } else if (str$compare_eql(&argv[3], &k_warm) == 0) {
+        /* a warm worker: LibreOffice first, its document later (wframe.h,
+         * WF_OPEN); the fifth argument is a placeholder */
+        rc = run_edit(&argv[1], &argv[2], NULL);
+    } else if (ends_in(&argv[3], &x_one) && ends_in(&argv[4], &x_one)) {
+        /* a OneNote section is read by this program, not by LibreOffice,
+         * which cannot read one; a section to a section is a save of the
+         * edits beside the profile */
+        rc = run_onesave(&argv[3], &argv[2], &argv[4]);
+    } else if (ends_in(&argv[3], &x_one) && ends_in(&argv[4], &x_page)) {
+        /* a section to a new page's request: the page added to it, its
+         * parameters beside the profile */
+        rc = run_onepage(&argv[3], &argv[2], &argv[4]);
+    } else if (ends_in(&argv[3], &x_cobalt)) {
+        /* the host's answer to a cobalt Put Changes the service sent (it
+         * names the file so): its outcome beside the profile; the output
+         * name is unused */
+        rc = run_oneput(&argv[3], &argv[2]);
+    } else if (ends_in(&argv[3], &x_new)) {
+        /* the parameters of a new section: the request that makes it, to
+         * the output */
+        rc = run_onenew(&argv[3], &argv[4]);
+    } else if (ends_in(&argv[3], &x_one)) {
+        /* a section: its pages as HTML */
+        rc = run_onenote(&argv[3], &argv[4]);
+    } else if (ends_in(&argv[3], &x_toc)) {
+        /* a notebook's table of contents: the order and colours of its
+         * sections */
+        rc = run_onetoc(&argv[3], &argv[4]);
+    } else {
+        /* any other document: LibreOffice converts it */
+        rc = run(&argv[1], &argv[2], &argv[3], &argv[4]);
+    }
+    return rc;
 }
 
 #ifdef _WIN32
@@ -9019,7 +8936,7 @@ static int main_utf8(int argc, struct dsc$descriptor *argv)
 *       argv       wchar_t **  -               IN/OUT
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
-*               g_before, g_cb_mark, g_cb_marked, g_diag, g_diag_path and 41
+*               g_before, g_cb_mark, g_cb_marked, g_diag, g_diag_path and 47
 *               more; writes files, pipes or devices; opens or creates files;
 *               starts, ends or controls processes and jobs; starts threads;
 *               loads libraries into the process; may end the process.
@@ -9078,7 +8995,7 @@ int wmain(int argc, wchar_t **argv)
 *       argv       char **   -               IN/OUT
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
-*               g_before, g_cb_mark, g_cb_marked, g_diag, g_diag_path and 41
+*               g_before, g_cb_mark, g_cb_marked, g_diag, g_diag_path and 47
 *               more; writes files, pipes or devices; opens or creates files;
 *               starts, ends or controls processes and jobs; starts threads;
 *               loads libraries into the process; may end the process.

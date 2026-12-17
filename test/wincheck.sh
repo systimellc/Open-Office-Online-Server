@@ -25,8 +25,9 @@
 #   2. symbol check: the same sources compiled with -fno-builtin to COFF
 #      objects at -O2 (release) and -O0 (debug: unoptimised code copies
 #      large structures and fills aggregates with memcpy/memset calls);
-#      none may call a function of the C runtime but those check_calls.py
-#      allows, with its reason - every function the C runtime's headers
+#      none may call a function of the C runtime but those the base
+#      library's check_calls.py allows and calls-windows.txt adds, each with
+#      its reason - every function the C runtime's headers
 #      declare counts (dsc.h, "Memory"); Windows API functions are not
 #      looked at;
 #   2b. the block instructions of vmsrt's movc.c (REP MOVSB, REP STOSB): they
@@ -68,12 +69,21 @@ sed 's/@MINGW_HAS_DDK@/#define MINGW_HAS_DDK_H 1/' "$M/crt/sdks/_mingw_ddk.h.in"
 # unless asked for.
 CF="--target=x86_64-w64-windows-gnu -std=c11 -fms-extensions -DWIN32_LEAN_AND_MEAN -DNOMINMAX -D_WIN32_WINNT=0x0A00 -DUNICODE -D_UNICODE
     -isystem $T/inc -isystem $M/crt -isystem $M/include
-    -I$ROOT/vmsrt/include -I$ROOT/vmsrt/src -I$ROOT/src/common -I$ROOT/src/worker -I$ROOT/src/one"
+    -I$ROOT/base/vmsrt/include -I$ROOT/base/vmsrt/src -I$ROOT/src/common -I$ROOT/base/src/common -I$ROOT/base/src/crypto -I$ROOT/src/worker
+    -I$ROOT/src/one"
 # src/one: the OneNote library, which the worker links (its OneNote view)
 ONE="$ROOT/src/one/onestore.c $ROOT/src/one/onepkg.c $ROOT/src/one/fsshttp.c $ROOT/src/one/onemodel.c $ROOT/src/one/onerev.c $ROOT/src/one/onehtml.c $ROOT/src/one/onetoc.c"
-SRC="$ROOT/src/win/*.c $ROOT/src/worker/lokworker.c $ROOT/src/common/*.c $ONE
-     $ROOT/vmsrt/src/movc.c $ROOT/vmsrt/src/vm_zone.c $ROOT/vmsrt/src/fatal.c $ROOT/vmsrt/src/str.c $ROOT/vmsrt/src/descrip.c
-     $ROOT/vmsrt/src/farm.c $ROOT/vmsrt/src/farm_lock.c $ROOT/vmsrt/src/farm_net.c $ROOT/vmsrt/src/farm_crypto.c"
+# the base library's modules (base/src/common), which the server shares
+# with the mail client, are compiled with the server's: the programs link
+# them
+BASEC="$ROOT/base/src/common/*.c"
+# ... and its cryptography, which is in the same static library
+# (base/projects/base.vcxproj): compiled so that the link check sees the
+# library whole; the server calls none of it yet
+CRYPTO="$ROOT/base/src/crypto/*.c"
+V=$ROOT/base/vmsrt/src
+SRC="$ROOT/src/win/*.c $ROOT/src/worker/lokworker.c $ROOT/src/common/*.c $BASEC $CRYPTO $ONE
+     $V/movc.c $V/vm_zone.c $V/fatal.c $V/str.c $V/descrip.c $V/farm.c $V/farm_lock.c $V/farm_net.c $V/farm_crypto.c"
 fail=0
 for f in $SRC; do
     extra=""
@@ -98,7 +108,7 @@ clang $CF -c -O2 -fno-builtin -o "$T/wizard/wopisetup.o" "$ROOT/installer/wrappe
 # and has code that only Windows compiles: its guard page test starts
 # itself again with CreateProcess and watches the access violation with a
 # vectored handler. Type-checked here, as the wizard is.
-if ! clang $CF -fsyntax-only -Wall -Wextra -Wno-unused-parameter "$ROOT/vmsrt/test/vrt_core_test.c"; then fail=1; fi
+if ! clang $CF -fsyntax-only -Wall -Wextra -Wno-unused-parameter "$ROOT/base/vmsrt/test/vrt_core_test.c"; then fail=1; fi
 [ $fail = 0 ] && echo "wincheck: type check clean ($(ls "$T"/obj/O2 | wc -l) sources, the wizard and vmsrt's core test)"
 NM=$(command -v llvm-nm || echo nm)
 # The C runtime's functions: every function the headers of mingw-w64's C
@@ -121,10 +131,11 @@ print("\n".join(sorted({m.group(1) for m in map(p.search, sys.stdin) if m})))' >
 # above for the link check, and are the library itself, with rules of its
 # own
 PRODUCT=""
-for f in $ROOT/src/win/*.c $ROOT/src/worker/lokworker.c $ROOT/src/common/*.c $ONE; do PRODUCT="$PRODUCT $(basename "$f" .c).o"; done
+for f in $ROOT/src/win/*.c $ROOT/src/worker/lokworker.c $ROOT/src/common/*.c $BASEC $ONE; do PRODUCT="$PRODUCT $(basename "$f" .c).o"; done
 badobj=0
 for o in O2 O0; do
-    if ! python3 -I "$HERE/check_calls.py" --platform windows --names "$T/crt.names" --nm "$NM" \
+    if ! python3 -I "$ROOT/base/test/check_calls.py" --platform windows --names "$T/crt.names" --nm "$NM" \
+            --extra "$HERE/calls-windows.txt" \
             $(for x in $PRODUCT; do echo "$T/obj/$o/$x"; done) > "$T/calls_$o.txt"; then
         cat "$T/calls_$o.txt"; badobj=1
     fi
@@ -139,7 +150,7 @@ echo "wincheck: no C library memory/string functions in the Windows objects (-O2
 # The release objects against the list of what may be called outside the
 # tree. The functions the worker looks up by name leave no symbol; they are
 # read from its source.
-python3 -I "$HERE/check_oscalls.py" --nm "$NM" --by-name "$ROOT/src/worker/lokworker.c" \
+python3 -I "$HERE/check_oscalls.py" --nm "$NM" --by-name "$ROOT/src/worker/lokworker.c" --readme "$ROOT/README.md" \
     --list "$HERE/os_calls.txt" "$T"/obj/O2/*.o > "$T/oscalls.txt" || { cat "$T/oscalls.txt"; exit 1; }
 sed 's/^check_oscalls: /wincheck: /' "$T/oscalls.txt"
 python3 -I "$HERE/check_projects.py" --objects "$T/obj/O2" --wizard-object "$T/wizard/wopisetup.o" --nm "$NM" \

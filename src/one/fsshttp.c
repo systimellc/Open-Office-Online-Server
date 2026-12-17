@@ -48,8 +48,14 @@
 #include "fsshttp.h"
 
 #define XOP_PARTS_MAX   16u   /* MIME parts of a multipart answer looked at */
-#define BOUNDARY_MAX   200u   /* a MIME boundary line, at most (RFC 2046: 70
-                               * characters, a prefix and a suffix)          */
+#define BOUNDARY_MAX   200u   /* a MIME boundary taken from a delimiter line
+                               * itself, at most (RFC 2046 allows 70
+                               * characters; a sender that names none in a
+                               * header is given more room than that)       */
+#define BOUNDARY_RFC    70u   /* a MIME boundary a Content-Type names, at
+                               * most (RFC 2046 5.1.1)                      */
+#define CID_MAX        200u   /* a Content-ID as an Include's href names it,
+                               * decoded, at most                           */
 #define CODE_MAX        64u   /* an error code's text kept for the log      */
 #define MIME_HEAD_MAX 8192u   /* a MIME message's own headers, at most: an
                                * MTOM answer's are a Content-Type and perhaps
@@ -83,8 +89,11 @@ typedef struct {
 /*
 * Function: byte_at
 *
-* Description: The byte at offset i of b (the caller has made sure that i is
-*              inside it).
+* Description: The byte at offset i of b, read through dsc64_get, which checks
+*              the offset against b's length: a place outside b reads as 0. No
+*              scan here looks for a 0 - it is not white space, not a name's
+*              byte, not a quote - so a scan that runs to the end of b stops
+*              there, whatever its own bound says.
 *
 * Parameters:
 *
@@ -99,21 +108,28 @@ typedef struct {
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
+*   2026-12-13  Bruli       Claude       Checks its offset (dsc64_get): 0 for a place outside b
+*   2026-12-13  Bruli       Claude       Its check of b strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static uint8_t byte_at(const struct dsc64$descriptor *b, size_t i)
 {
-    DSC64_IN_OPT(b);
-    return ((const uint8_t *) b->dsc64$pq_pointer)[i];
+    DSC64_IN(b);
+    uint8_t c;
+    /* a place outside b reads as 0: none of the bytes a scan here looks
+     * for, so a scan that comes to the end stops there by itself */
+    if (!dsc64_get(&c, 1u, b, (uint64_t) i)) c = 0;
+    return c;
 }
 
 /*
 * Function: bytes_at
 *
 * Description: 1 if the bytes of lit stand at offset i of b, whole and inside
-*              it.
+*              it: the piece of b there, as long as lit and no longer than b
+*              has (dsc64_part), is equal to lit.
 *
 * Parameters:
 *
@@ -129,17 +145,19 @@ static uint8_t byte_at(const struct dsc64$descriptor *b, size_t i)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
+*   2026-12-13  Bruli       Claude       One return: the piece dsc64_part gives is compared, shorter where b ends
+*   2026-12-13  Bruli       Claude       Its check of b strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int bytes_at(const struct dsc64$descriptor *b, size_t i, const struct dsc$descriptor *lit)
 {
-    DSC64_IN_OPT(b);
+    DSC64_IN(b);
     DSC_IN(lit);
     struct dsc64$descriptor here, want;
-    size_t n = (size_t) b->dsc64$q_length;
-    if (i > n || lit->dsc$w_length > n - i) return 0;
+    /* the piece of b at i, as long as lit: dsc64_part gives less where b
+     * has less, and a shorter piece is not equal */
     dsc64_part(&here, b, i, lit->dsc$w_length);
     dsc64_of(&want, lit);
     return dsc64_eq(&here, &want);
@@ -149,9 +167,8 @@ static int bytes_at(const struct dsc64$descriptor *b, size_t i, const struct dsc
 * Function: find
 *
 * Description: Where lit first stands in b at or after from, whole before to;
-*              to if it does not. A plain scan: what is looked for is a few
-*              bytes long (a tag's end, a MIME boundary), and a simple loop is
-*              the one that is plainly correct.
+*              to if it does not: dsc64_find over the piece of b that ends at
+*              to (dsc64_part), so that what is found lies inside it.
 *
 * Parameters:
 *
@@ -168,20 +185,22 @@ static int bytes_at(const struct dsc64$descriptor *b, size_t i, const struct dsc
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
+*   2026-12-13  Bruli       Claude       By dsc64_find over the piece of b before "to", not a loop of its own
+*   2026-12-13  Bruli       Claude       Its check of b strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static size_t find(const struct dsc64$descriptor *b, size_t from, size_t to, const struct dsc$descriptor *lit)
 {
-    DSC64_IN_OPT(b);
+    DSC64_IN(b);
     DSC_IN(lit);
-    size_t i = from, at = to;
-    while (at == to && i < to && lit->dsc$w_length <= to - i) {
-        if (bytes_at(b, i, lit)) at = i;
-        i++;
-    }
-    return at;
+    struct dsc64$descriptor before;
+    uint64_t at;
+    /* b up to "to": what is found in that piece lies whole before "to" */
+    dsc64_part(&before, b, 0, to);
+    at = dsc64_find(&before, from, lit);
+    return at == DSC64_NONE ? to : (size_t) at;
 }
 
 /*
@@ -290,6 +309,7 @@ static int is_name(uint8_t c)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
+*   2026-12-13  Bruli       Claude       Its check of x strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -297,7 +317,7 @@ static int is_name(uint8_t c)
 static int xml_tag(const struct dsc64$descriptor *x, size_t i, size_t end, xtok *t,
                    const struct dsc$descriptor **why)
 {
-    DSC64_IN_OPT(x);
+    DSC64_IN(x);
     size_t j = i + 1, n0;
     uint8_t q = 0;
     int closing = 0;
@@ -367,6 +387,7 @@ static int xml_tag(const struct dsc64$descriptor *x, size_t i, size_t end, xtok 
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
+*   2026-12-13  Bruli       Claude       Its check of x strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -374,7 +395,7 @@ static int xml_tag(const struct dsc64$descriptor *x, size_t i, size_t end, xtok 
 static int xml_next(const struct dsc64$descriptor *x, size_t *pos, size_t end, xtok *t,
                     const struct dsc$descriptor **why)
 {
-    DSC64_IN_OPT(x);
+    DSC64_IN(x);
     static const $DESCRIPTOR(k_lt, "<");
     static const $DESCRIPTOR(k_pi, "<?");
     static const $DESCRIPTOR(k_pi_end, "?>");
@@ -441,13 +462,14 @@ static int xml_next(const struct dsc64$descriptor *x, size_t *pos, size_t end, x
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
+*   2026-12-13  Bruli       Claude       Its check of x strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int name_is(const struct dsc64$descriptor *x, const xtok *t, const struct dsc$descriptor *name)
 {
-    DSC64_IN_OPT(x);
+    DSC64_IN(x);
     DSC_IN(name);
     return t->name_end - t->name_at == name->dsc$w_length && bytes_at(x, t->name_at, name);
 }
@@ -476,6 +498,7 @@ static int name_is(const struct dsc64$descriptor *x, const xtok *t, const struct
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
+*   2026-12-13  Bruli       Claude       Its check of x strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -483,7 +506,7 @@ static int name_is(const struct dsc64$descriptor *x, const xtok *t, const struct
 static int xml_attr(const struct dsc64$descriptor *x, const xtok *t, const struct dsc$descriptor *name,
                     size_t *at, size_t *end)
 {
-    DSC64_IN_OPT(x);
+    DSC64_IN(x);
     DSC_IN(name);
     size_t j = t->attr_at, limit = t->end - 1, a0, a1, v0;
     uint8_t q;
@@ -548,13 +571,14 @@ static int xml_attr(const struct dsc64$descriptor *x, const xtok *t, const struc
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
+*   2026-12-13  Bruli       Claude       Its check of x strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void keep_code(const struct dsc64$descriptor *x, size_t at, size_t end, struct dsc$descriptor *code)
 {
-    DSC64_IN_OPT(x);
+    DSC64_IN(x);
     DSC_IN(code);
     static const $DESCRIPTOR(k_unknown, "unknown");
     char kept[CODE_MAX];
@@ -598,6 +622,7 @@ static void keep_code(const struct dsc64$descriptor *x, size_t at, size_t end, s
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
+*   2026-12-13  Bruli       Claude       Its check of x strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -605,7 +630,7 @@ static void keep_code(const struct dsc64$descriptor *x, size_t at, size_t end, s
 static unsigned int xml_walk(const struct dsc64$descriptor *x, size_t at, size_t end, xfound *f,
                              struct dsc$descriptor *code, const struct dsc$descriptor **why)
 {
-    DSC64_IN_OPT(x);
+    DSC64_IN(x);
     DSC_IN(code);
     static const $DESCRIPTOR(n_fault, "Fault");
     static const $DESCRIPTOR(n_errorcode, "ErrorCode");
@@ -742,13 +767,14 @@ static int is_lws(uint8_t c)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a MIME message's own headers)
+*   2026-12-13  Bruli       Claude       Its check of b strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int ci_at(const struct dsc64$descriptor *b, size_t i, size_t end, const struct dsc$descriptor *lit)
 {
-    DSC64_IN_OPT(b);
+    DSC64_IN(b);
     DSC_IN(lit);
     size_t k, n = lit->dsc$w_length;
     int ok = end >= i && n <= end - i;
@@ -780,13 +806,14 @@ static int ci_at(const struct dsc64$descriptor *b, size_t i, size_t end, const s
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (SharePoint's answer, a MIME message with its headers)
+*   2026-12-13  Bruli       Claude       Its check of b strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int mime_starts(const struct dsc64$descriptor *b, size_t at)
 {
-    DSC64_IN_OPT(b);
+    DSC64_IN(b);
     static const $DESCRIPTOR(k_type, "content-type:");
     static const $DESCRIPTOR(k_version, "mime-version:");
     size_t n = (size_t) b->dsc64$q_length;
@@ -876,13 +903,14 @@ static int is_bchar(uint8_t c)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a MIME message's own headers)
+*   2026-12-13  Bruli       Claude       Its check of b strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static size_t skip_fws(const struct dsc64$descriptor *b, size_t i, size_t end)
 {
-    DSC64_IN_OPT(b);
+    DSC64_IN(b);
     while (i < end && is_space(byte_at(b, i))) i++;
     return i;
 }
@@ -909,13 +937,14 @@ static size_t skip_fws(const struct dsc64$descriptor *b, size_t i, size_t end)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a MIME message's own headers)
+*   2026-12-13  Bruli       Claude       Its check of b strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static size_t field_end(const struct dsc64$descriptor *b, size_t i, size_t end)
 {
-    DSC64_IN_OPT(b);
+    DSC64_IN(b);
     static const $DESCRIPTOR(k_crlf, "\r\n");
     size_t at = find(b, i, end, &k_crlf);
     while (at < end && end - at > 2u && is_lws(byte_at(b, at + 2u))) at = find(b, at + 2u, end, &k_crlf);
@@ -923,19 +952,55 @@ static size_t field_end(const struct dsc64$descriptor *b, size_t i, size_t end)
 }
 
 /*
+* Function: put_char
+*
+* Description: The byte c stored at place k of room; 0 if room has no such
+*              place (dsc_put checks it). For a value gathered character by
+*              character into a field of a fixed size: the bound is the field's
+*              own, wherever the count comes from.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       room       dsc$descriptor *  -               IN/OUT
+*       k          size_t            -               IN
+*       c          uint8_t           -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if room is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: a character into a field through dsc_put (the boundary a header names)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int put_char(struct dsc$descriptor *room, size_t k, uint8_t c)
+{
+    DSC_IN(room);
+    struct dsc$descriptor one;
+    dsc_view(&one, &c, 1u);
+    return dsc_put(room, k, &one);
+}
+
+/*
 * Function: mime_boundary
 *
-* Description: The boundary of a Content-Type field's value, [i, end): the
-*              media type must be multipart/related - the type of an MTOM
-*              message ([MS-FSSHTTP] 2.1; XOP) - and its parameters (RFC 2045
-*              5.1: ";" name "=" token or quoted string, names without case)
-*              must name the boundary once. A quoted string's backslash takes
-*              the next character as it is. The boundary is checked as RFC 2046
-*              (5.1.1) has it: 1 to 70 characters of its set, not ending in a
-*              blank. Other parameters (type, start, start-info) are passed
-*              over: the parts are read in their order, the first being the
-*              XML, as fsshttp_unwrap takes them. Returns 1 with the boundary
-*              in bnd (BOUNDARY_MAX bytes) and its length in *nb, or 0.
+* Description: The boundary of a Content-Type field's value, [i, end), into bnd
+*              (class D): the media type must be multipart/related - the type
+*              of an MTOM message ([MS-FSSHTTP] 2.1; XOP) - and its parameters
+*              (RFC 2045 5.1: ";" name "=" token or quoted string, names
+*              without case) must name the boundary once. A quoted string's
+*              backslash takes the next character as it is. The boundary is
+*              gathered into a field of the longest one's size (put_char) and
+*              checked as RFC 2046 (5.1.1) has it: 1 to 70 characters of its
+*              set, not ending in a blank. Other parameters (type, start,
+*              start-info) are passed over: the parts are read in their order,
+*              the first being the XML, as fsshttp_unwrap takes them. Returns
+*              ONE_S_OK with the boundary in bnd; ONE_E_CORRUPT - bnd as it was
+*              - where the field names no such boundary; ONE_E_NOMEM.
 *
 * Parameters:
 *
@@ -943,30 +1008,34 @@ static size_t field_end(const struct dsc64$descriptor *b, size_t i, size_t end)
 *       b          dsc64$descriptor *  const           IN
 *       i          size_t              -               IN
 *       end        size_t              -               IN
-*       bnd        char *              -               IN/OUT
-*       nb         size_t *            -               OUT
+*       bnd        dsc$descriptor *    -               IN/OUT
 *
-* Side effects: Stops the process with a stack dump (dsc_fatal) if b is not a
-*               valid descriptor.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if b or bnd are
+*               not a valid descriptor.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (SharePoint's answer, a MIME message with its headers)
+*   2026-12-13  Bruli       Claude       The boundary handed back as a string, not written into a caller's buffer
+*   2026-12-13  Bruli       Claude       Its check of b strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int mime_boundary(const struct dsc64$descriptor *b, size_t i, size_t end, char *bnd, size_t *nb)
+static unsigned int mime_boundary(const struct dsc64$descriptor *b, size_t i, size_t end, struct dsc$descriptor *bnd)
 {
-    DSC64_IN_OPT(b);
+    DSC64_IN(b);
+    DSC_IN(bnd);
     static const $DESCRIPTOR(k_type, "multipart/related");
     static const $DESCRIPTOR(k_name, "boundary");
-    size_t n0, n1, v0, k;
-    uint8_t c;
+    char kept[BOUNDARY_RFC];
+    struct dsc$descriptor room, value;
+    size_t n0, n1, v0, k, nb = 0;
+    unsigned int st = ONE_E_CORRUPT;
     int ok, named, found = 0;
 
-    *nb = 0;
+    dsc_view(&room, kept, sizeof kept);
     i = skip_fws(b, i, end);
     ok = ci_at(b, i, end, &k_type);
     i += k_type.dsc$w_length;
@@ -991,9 +1060,9 @@ static int mime_boundary(const struct dsc64$descriptor *b, size_t i, size_t end,
             i++;
             while (ok && i < end && byte_at(b, i) != '"') {
                 if (byte_at(b, i) == '\\' && end - i > 1u) i++;
-                c = byte_at(b, i);
-                ok = !named || k < BOUNDARY_MAX;
-                if (ok && named) bnd[k++] = (char) c;
+                /* the boundary's characters are kept; one more than the
+                 * longest boundary has no place (put_char), and ends it */
+                if (named) ok = put_char(&room, k++, byte_at(b, i));
                 i++;
             }
             /* the closing quote */
@@ -1002,21 +1071,98 @@ static int mime_boundary(const struct dsc64$descriptor *b, size_t i, size_t end,
         } else if (ok) {
             v0 = i;
             while (ok && i < end && is_tchar(byte_at(b, i))) {
-                ok = !named || k < BOUNDARY_MAX;
-                if (ok && named) bnd[k++] = (char) byte_at(b, i);
+                if (named) ok = put_char(&room, k++, byte_at(b, i));
                 i++;
             }
             ok = ok && i > v0;
         }
         if (ok && named) {
             found = 1;
-            *nb = k;
+            nb = k;
         }
         i = skip_fws(b, i, end);
     }
-    ok = ok && found && *nb >= 1u && *nb <= 70u && bnd[*nb - 1u] != ' ';
-    for (k = 0; ok && k < *nb; k++) ok = is_bchar((uint8_t) bnd[k]);
-    return ok;
+    /* what was kept, as a string: 1 to 70 characters of the boundary's set,
+     * the last not a blank (the loop is over that string, by its length) */
+    dsc_part(&value, &room, 0, nb);
+    ok = ok && found && value.dsc$w_length >= 1u && value.dsc$a_pointer[value.dsc$w_length - 1u] != ' ';
+    for (k = 0; ok && k < value.dsc$w_length; k++) ok = is_bchar((uint8_t) value.dsc$a_pointer[k]);
+    if (ok) st = $VMS_STATUS_SUCCESS(str$copy_dx(bnd, &value)) ? ONE_S_OK : ONE_E_NOMEM;
+    return st;
+}
+
+/*
+* Function: delim_at
+*
+* Description: 1 if a delimiter of the boundary bnd begins at offset i of b:
+*              "--" and the boundary (RFC 2046 5.1.1). The boundary is compared
+*              where it stands, as a descriptor: no copy of the delimiter is
+*              put together to search for.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       b          dsc64$descriptor *  const           IN
+*       i          size_t              -               IN
+*       bnd        dsc$descriptor *    const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if b or bnd are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: a delimiter compared where it stands, no copy of one built
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int delim_at(const struct dsc64$descriptor *b, size_t i, const struct dsc$descriptor *bnd)
+{
+    DSC64_IN(b);
+    DSC_IN(bnd);
+    static const $DESCRIPTOR(k_dash, "--");
+    return bytes_at(b, i, &k_dash) && bytes_at(b, i + k_dash.dsc$w_length, bnd);
+}
+
+/*
+* Function: find_delim
+*
+* Description: Where the delimiter line of a later part begins in b at or after
+*              from: the first CR LF that a delimiter of the boundary bnd
+*              follows, the whole of both before to; to if there is none. A CR
+*              LF nothing of the kind follows is the part's own - the content
+*              of a part may hold any bytes.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       b          dsc64$descriptor *  const           IN
+*       from       size_t              -               IN
+*       to         size_t              -               IN
+*       bnd        dsc$descriptor *    const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if b or bnd are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: the next delimiter line, by the boundary as a descriptor
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t find_delim(const struct dsc64$descriptor *b, size_t from, size_t to, const struct dsc$descriptor *bnd)
+{
+    DSC64_IN(b);
+    DSC_IN(bnd);
+    static const $DESCRIPTOR(k_crlf, "\r\n");
+    size_t at = find(b, from, to, &k_crlf);
+    /* CR LF, "--" and the boundary: 4 bytes and its length, before to */
+    while (at < to && !(to - at >= 4u + bnd->dsc$w_length && delim_at(b, at + 2u, bnd)))
+        at = find(b, at + 2u, to, &k_crlf);
+    return at;
 }
 
 /*
@@ -1027,82 +1173,84 @@ static int mime_boundary(const struct dsc64$descriptor *b, size_t i, size_t end,
 *              which the Content-Type, read by mime_boundary, gives the
 *              boundary; then the first delimiter line, at the start of the
 *              body or after a preamble (RFC 2046: text before the first
-*              delimiter, which is not read). Returns 1 with the boundary in
-*              bnd (BOUNDARY_MAX bytes), its length in *nb and the first
-*              delimiter line's place in *first, or 0 with the reason in *why.
+*              delimiter, which is not read). Returns ONE_S_OK with the
+*              boundary in bnd (class D) and the first delimiter line's place
+*              in *first; ONE_E_CORRUPT with the reason in *why; ONE_E_NOMEM.
 *
 * Parameters:
 *
 *       Parameter  Datatype            const/volatile  Input/Output/Both
 *       b          dsc64$descriptor *  const           IN
 *       at         size_t              -               IN
-*       bnd        char *              -               IN/OUT
-*       nb         size_t *            -               OUT
+*       bnd        dsc$descriptor *    -               IN/OUT
 *       first      size_t *            -               OUT
 *       why        dsc$descriptor **   const           OUT
 *
-* Side effects: Stops the process with a stack dump (dsc_fatal) if b is not a
-*               valid descriptor.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if b or bnd are
+*               not a valid descriptor.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (SharePoint's answer, a MIME message with its headers)
+*   2026-12-13  Bruli       Claude       The boundary a string; delimiters compared where they stand, none built
+*   2026-12-13  Bruli       Claude       Its check of b strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int mime_head(const struct dsc64$descriptor *b, size_t at, char *bnd, size_t *nb, size_t *first,
-                     const struct dsc$descriptor **why)
+static unsigned int mime_head(const struct dsc64$descriptor *b, size_t at, struct dsc$descriptor *bnd,
+                              size_t *first, const struct dsc$descriptor **why)
 {
-    DSC64_IN_OPT(b);
+    DSC64_IN(b);
+    DSC_IN(bnd);
     static const $DESCRIPTOR(k_blank, "\r\n\r\n");
     static const $DESCRIPTOR(k_type, "content-type:");
-    char delim[BOUNDARY_MAX + 4u];
-    struct dsc$descriptor d, line;
     size_t n = (size_t) b->dsc64$q_length, lim, end, i, fe;
-    int types = 0, ok = 0;
+    unsigned int st = ONE_S_OK, named = ONE_E_CORRUPT;
+    int types = 0;
 
-    *nb = 0;
     *first = n;
-    lim = n - at > MIME_HEAD_MAX ? at + MIME_HEAD_MAX : n;
+    lim = at <= n && n - at > MIME_HEAD_MAX ? at + MIME_HEAD_MAX : n;
     end = find(b, at, lim, &k_blank);
     if (end == lim) {
         ONE_WHY(why, "cobalt: the headers of the answer's MIME message do not end");
-        return 0;
-    }
-    /* the fields, each up to its CR LF that folds no further; the last ends
-     * at the empty line */
-    end += 2u;
-    i = at;
-    while (i < end) {
-        fe = field_end(b, i, end);
-        if (ci_at(b, i, fe, &k_type)) {
-            types++;
-            ok = mime_boundary(b, i + k_type.dsc$w_length, fe, bnd, nb);
+        st = ONE_E_CORRUPT;
+    } else {
+        /* the fields, each up to its CR LF that folds no further; the last
+         * ends at the empty line */
+        end += 2u;
+        i = at;
+        while (i < end) {
+            fe = field_end(b, i, end);
+            if (ci_at(b, i, fe, &k_type)) {
+                types++;
+                named = mime_boundary(b, i + k_type.dsc$w_length, fe, bnd);
+            }
+            i = fe + 2u;
         }
-        i = fe + 2u;
+        if (named == ONE_E_NOMEM) {
+            ONE_WHY(why, "out of memory");
+            st = ONE_E_NOMEM;
+        } else if (types != 1 || named != ONE_S_OK) {
+            ONE_WHY(why, "cobalt: the answer's MIME message names no multipart/related boundary, or more than one");
+            st = ONE_E_CORRUPT;
+        } else {
+            /* the first delimiter: at the body's start, or after a CR LF
+             * that ends the preamble */
+            if (delim_at(b, end + 2u, bnd)) {
+                *first = end + 2u;
+            } else {
+                i = find_delim(b, end + 2u, n, bnd);
+                if (i < n) *first = i + 2u;
+            }
+            if (*first == n) {
+                ONE_WHY(why, "cobalt: the answer's MIME message has no part");
+                st = ONE_E_CORRUPT;
+            }
+        }
     }
-    if (types != 1 || !ok) {
-        ONE_WHY(why, "cobalt: the answer's MIME message names no multipart/related boundary, or more than one");
-        return 0;
-    }
-    /* the first delimiter: at the body's start, or after a CR LF that ends
-     * the preamble */
-    delim[0] = '\r';
-    delim[1] = '\n';
-    delim[2] = '-';
-    delim[3] = '-';
-    mem_move(delim + 4, bnd, *nb);
-    dsc_view(&d, delim, (unsigned short) (*nb + 4u));
-    dsc_view(&line, delim + 2, (unsigned short) (*nb + 2u));
-    if (bytes_at(b, end + 2u, &line)) *first = end + 2u;
-    else if ((i = find(b, end + 2u, n, &d)) < n) *first = i + 2u;
-    if (*first == n) {
-        ONE_WHY(why, "cobalt: the answer's MIME message has no part");
-        return 0;
-    }
-    return 1;
+    return st;
 }
 
 /*
@@ -1112,11 +1260,12 @@ static int mime_head(const struct dsc64$descriptor *b, size_t at, char *bnd, siz
 *              delimiter line is at start: "--", the boundary, transport
 *              padding (blanks and tabs) at most. The boundary is bnd - the one
 *              the message's Content-Type names (mime_head) - or, without bnd,
-*              the rest of that first line. Every later delimiter stands after
-*              a CR LF and is followed by padding and a CR LF, or by "--" after
-*              the last part. A part is headers, an empty line, content. At
-*              most XOP_PARTS_MAX parts are recorded; a body with more, or a
-*              part without the empty line, is refused. Returns 1 with the
+*              the rest of that first line, taken as a view of the body. Every
+*              later delimiter stands after a CR LF (find_delim) and is
+*              followed by padding and a CR LF, or by "--" after the last part.
+*              A part is headers, an empty line, content. At most XOP_PARTS_MAX
+*              parts are recorded - p has room for that many; a body with more,
+*              or a part without the empty line, is refused. Returns 1 with the
 *              parts in p and their number in *np, or 0 with the reason in
 *              *why.
 *
@@ -1138,6 +1287,8 @@ static int mime_head(const struct dsc64$descriptor *b, size_t at, char *bnd, siz
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
 *   2026-12-13  Bruli       Claude       The boundary a message's headers name; transport padding
+*   2026-12-13  Bruli       Claude       The boundary a view of the body or the string given; no delimiter copied
+*   2026-12-13  Bruli       Claude       Its check of b strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1145,48 +1296,44 @@ static int mime_head(const struct dsc64$descriptor *b, size_t at, char *bnd, siz
 static int xop_parts(const struct dsc64$descriptor *b, size_t start, const struct dsc$descriptor *bnd, xpart *p,
                      size_t *np, const struct dsc$descriptor **why)
 {
-    DSC64_IN_OPT(b);
+    DSC64_IN(b);
     DSC_IN_OPT(bnd);
     static const $DESCRIPTOR(k_crlf, "\r\n");
     static const $DESCRIPTOR(k_blank, "\r\n\r\n");
     static const $DESCRIPTOR(k_dash, "--");
-    char delim[BOUNDARY_MAX + 4u];
-    struct dsc$descriptor d;
-    size_t n = (size_t) b->dsc64$q_length, eol, pos, next, blen = 0, i;
+    struct dsc$descriptor own;
+    const struct dsc$descriptor *bd = bnd;
+    size_t n = (size_t) b->dsc64$q_length, eol, pos, next, i;
     int more = 1, ok;
 
     *np = 0;
     eol = find(b, start, n, &k_crlf);
     ok = eol < n && bytes_at(b, start, &k_dash);
     if (ok && bnd) {
-        /* the line must be that boundary, and nothing after it but padding;
-         * compared byte by byte, each byte of the body through byte_at */
-        blen = bnd->dsc$w_length;
-        ok = blen > 0 && blen <= BOUNDARY_MAX;
-        for (i = 0; ok && i < blen; i++) ok = byte_at(b, start + 2u + i) == (uint8_t) bnd->dsc$a_pointer[i];
-        i = start + 2u + blen;
+        /* the line must be a delimiter of that boundary, and nothing after
+         * it but padding */
+        ok = bnd->dsc$w_length > 0 && delim_at(b, start, bnd);
+        i = start + 2u + bnd->dsc$w_length;
         while (ok && i < eol && is_lws(byte_at(b, i))) i++;
         ok = ok && i == eol;
     } else if (ok) {
-        /* the boundary is the line's rest, without its padding */
+        /* the boundary is the line's rest, without its padding: a view of
+         * it where it stands in the body (dsc64_text, which checks that it
+         * lies inside b and fits a string) */
         i = eol;
         while (i > start + 2u && is_lws(byte_at(b, i - 1u))) i--;
-        blen = i - (start + 2u);
-        ok = blen > 0 && blen <= BOUNDARY_MAX;
+        ok = i > start + 2u && i - (start + 2u) <= BOUNDARY_MAX &&
+             $VMS_STATUS_SUCCESS(dsc64_text(&own, b, start + 2u, i - (start + 2u)));
+        bd = &own;
     }
     if (!ok) {
         ONE_WHY(why, "cobalt: the answer's MIME boundary is missing or too long");
         return 0;
     }
-    /* the delimiter of every later part: CR LF, "--" and the boundary, taken
-     * from the line just checked (byte_at: within the body or a zero) */
-    delim[0] = '\r';
-    delim[1] = '\n';
-    for (i = 0; i < blen + 2u; i++) delim[2u + i] = (char) byte_at(b, start + i);
-    dsc_view(&d, delim, (unsigned short) (blen + 4u));
+    /* every later delimiter: a CR LF, "--" and the boundary (find_delim) */
     pos = eol + 2u;
     while (more) {
-        next = find(b, pos, n, &d);
+        next = find_delim(b, pos, n, bd);
         if (next == n || *np == XOP_PARTS_MAX) {
             ONE_WHY(why, "cobalt: the answer's MIME parts do not end, or are too many");
             return 0;
@@ -1200,7 +1347,7 @@ static int xop_parts(const struct dsc64$descriptor *b, size_t start, const struc
         p[*np].at = p[*np].hdr_end + 4u;
         p[*np].end = next;
         (*np)++;
-        pos = next + d.dsc$w_length;
+        pos = next + 4u + bd->dsc$w_length;
         if (bytes_at(b, pos, &k_dash)) {
             more = 0;
         } else {
@@ -1222,10 +1369,12 @@ static int xop_parts(const struct dsc64$descriptor *b, size_t start, const struc
 *              h1) of x names (XOP 1.0: href="cid:" and the Content-ID without
 *              its angle brackets; RFC 2392: "%HH" escapes in it). The href is
 *              decoded first - its five predefined XML entities, then its
-*              escapes - into a local copy; a part's Content-ID header is found
-*              case-blind and taken without white space and angle brackets.
-*              Returns the part's index, or np if none has it (or the href is
-*              not a cid: one, or holds another entity).
+*              escapes - into a local field of CID_MAX bytes; a part's
+*              Content-ID header is found case-blind (ci_at) and taken without
+*              white space and angle brackets, and the two are compared as
+*              descriptors. Returns the part's index, or np if none has it (or
+*              the href is not a cid: one, holds another entity, or names an id
+*              longer than the field).
 *
 * Parameters:
 *
@@ -1243,13 +1392,15 @@ static int xop_parts(const struct dsc64$descriptor *b, size_t start, const struc
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
+*   2026-12-13  Bruli       Claude       One return; the Content-ID compared as descriptors, not through a pointer
+*   2026-12-13  Bruli       Claude       Its check of x strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static size_t part_named(const struct dsc64$descriptor *x, size_t h0, size_t h1, const xpart *p, size_t np)
 {
-    DSC64_IN_OPT(x);
+    DSC64_IN(x);
     static const $DESCRIPTOR(k_cid, "cid:");
     static const $DESCRIPTOR(k_amp, "&amp;");
     static const $DESCRIPTOR(k_lt, "&lt;");
@@ -1257,13 +1408,15 @@ static size_t part_named(const struct dsc64$descriptor *x, size_t h0, size_t h1,
     static const $DESCRIPTOR(k_quot, "&quot;");
     static const $DESCRIPTOR(k_apos, "&apos;");
     static const $DESCRIPTOR(k_header, "content-id:");
-    char id[BOUNDARY_MAX];
-    size_t n = 0, i, k, found = np, lim;
-    int ok = 1;
+    uint8_t id[CID_MAX];
+    struct dsc64$descriptor want, here;
+    size_t n = 0, i, k, found = np, eol, v0, v1;
+    int ok;
 
-    if (!bytes_at(x, h0, &k_cid) || h1 - h0 < k_cid.dsc$w_length) return np;
+    /* the id the href names, decoded into id - a store there only where
+     * id has a place left (the first test of every turn) */
+    ok = h1 >= h0 && h1 - h0 >= k_cid.dsc$w_length && bytes_at(x, h0, &k_cid);
     i = h0 + k_cid.dsc$w_length;
-    /* the id the href names, decoded */
     while (ok && i < h1) {
         uint8_t c = byte_at(x, i);
         if (n == sizeof id) {
@@ -1275,35 +1428,34 @@ static size_t part_named(const struct dsc64$descriptor *x, size_t h0, size_t h1,
             else if (bytes_at(x, i, &k_quot)) { id[n++] = '"'; i += k_quot.dsc$w_length; }
             else if (bytes_at(x, i, &k_apos)) { id[n++] = '\''; i += k_apos.dsc$w_length; }
             else ok = 0;
-        } else if (c == '%' && i + 2 < h1) {
-            uint8_t a = lower(byte_at(x, i + 1)), b = lower(byte_at(x, i + 2));
+        } else if (c == '%' && h1 - i > 2u) {
+            uint8_t a = lower(byte_at(x, i + 1u)), b = lower(byte_at(x, i + 2u));
             unsigned hi = a >= '0' && a <= '9' ? (unsigned) (a - '0') : a >= 'a' && a <= 'f' ? (unsigned) (a - 'a' + 10) : 16u;
             unsigned lo = b >= '0' && b <= '9' ? (unsigned) (b - '0') : b >= 'a' && b <= 'f' ? (unsigned) (b - 'a' + 10) : 16u;
             if (hi == 16u || lo == 16u) ok = 0;
-            else { id[n++] = (char) ((hi << 4) | lo); i += 3; }
+            else { id[n++] = (uint8_t) ((hi << 4) | lo); i += 3u; }
         } else {
-            id[n++] = (char) c;
+            id[n++] = c;
             i++;
         }
     }
-    if (!ok || !n) return np;
+    /* the id as a descriptor: what a part's header holds is compared with
+     * it as one piece of the body with another string */
+    ok = ok && n > 0 && $VMS_STATUS_SUCCESS(dsc64_view(&want, id, n));
     /* the part whose Content-ID is that id */
-    for (k = 0; k < np && found == np; k++) {
+    for (k = 0; ok && k < np && found == np; k++) {
         i = p[k].hdr_at;
         while (i < p[k].hdr_end && found == np) {
-            size_t eol = i, v0, v1, j;
+            eol = i;
             while (eol < p[k].hdr_end && byte_at(x, eol) != '\r') eol++;
-            lim = i + k_header.dsc$w_length;
-            ok = lim <= eol;
-            for (j = i; ok && j < lim; j++)
-                if (lower(byte_at(x, j)) != (uint8_t) k_header.dsc$a_pointer[j - i]) ok = 0;
-            if (ok) {
-                v0 = lim;
+            if (ci_at(x, i, eol, &k_header)) {
+                v0 = i + k_header.dsc$w_length;
                 v1 = eol;
                 while (v0 < v1 && is_space(byte_at(x, v0))) v0++;
-                while (v1 > v0 && is_space(byte_at(x, v1 - 1))) v1--;
-                if (v1 - v0 >= 2u && byte_at(x, v0) == '<' && byte_at(x, v1 - 1) == '>') { v0++; v1--; }
-                if (v1 - v0 == n && mem_eq((const uint8_t *) x->dsc64$pq_pointer + v0, id, n)) found = k;
+                while (v1 > v0 && is_space(byte_at(x, v1 - 1u))) v1--;
+                if (v1 - v0 >= 2u && byte_at(x, v0) == '<' && byte_at(x, v1 - 1u) == '>') { v0++; v1--; }
+                dsc64_part(&here, x, v0, v1 - v0);
+                if (dsc64_eq(&here, &want)) found = k;
             }
             i = eol + 2u;
         }
@@ -1374,6 +1526,7 @@ static unsigned b64_value(uint8_t c)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
+*   2026-12-13  Bruli       Claude       Its check of x strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1381,7 +1534,7 @@ static unsigned b64_value(uint8_t c)
 static unsigned int b64_decode(unsigned int zone, const struct dsc64$descriptor *x, size_t at, size_t end,
                                struct dsc64$descriptor *bin, const struct dsc$descriptor **why)
 {
-    DSC64_IN_OPT(x);
+    DSC64_IN(x);
     DSC64_IN(bin);
     size_t i, chars = 0, pad = 0, out_n, o = 0;
     uint32_t acc = 0;
@@ -1456,6 +1609,7 @@ static unsigned int b64_decode(unsigned int zone, const struct dsc64$descriptor 
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
 *   2026-12-13  Bruli       Claude       A MIME message with its own headers (SharePoint Server 2019)
+*   2026-12-13  Bruli       Claude       One return: no body is the answer "no", reached like any other
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1466,11 +1620,14 @@ int fsshttp_is_answer(const struct dsc64$descriptor *body)
     static const $DESCRIPTOR(k_bom, "\xEF\xBB\xBF");
     static const $DESCRIPTOR(k_dash, "--");
     size_t i = 0, n;
-    if (!body || !body->dsc64$pq_pointer) return 0;
-    n = (size_t) body->dsc64$q_length;
-    if (bytes_at(body, 0, &k_bom)) i = k_bom.dsc$w_length;
-    while (i < n && i < 64u && is_space(byte_at(body, i))) i++;
-    return (i < n && byte_at(body, i) == '<') || bytes_at(body, i, &k_dash) || mime_starts(body, i);
+    int is = 0;
+    if (body && body->dsc64$pq_pointer) {
+        n = (size_t) body->dsc64$q_length;
+        if (bytes_at(body, 0, &k_bom)) i = k_bom.dsc$w_length;
+        while (i < n && i < 64u && is_space(byte_at(body, i))) i++;
+        is = byte_at(body, i) == '<' || bytes_at(body, i, &k_dash) || mime_starts(body, i);
+    }
+    return is;
 }
 
 /*
@@ -1503,6 +1660,8 @@ int fsshttp_is_answer(const struct dsc64$descriptor *body)
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
 *   2026-12-13  Bruli       Claude       A MIME message with its own headers (SharePoint Server 2019)
+*   2026-12-13  Bruli       Claude       One exit; the copy of a part checked; the boundary a string (mime_head)
+*   2026-12-13  Bruli       Claude       Its check of body strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1510,64 +1669,78 @@ int fsshttp_is_answer(const struct dsc64$descriptor *body)
 unsigned int fsshttp_unwrap(unsigned int zone, const struct dsc64$descriptor *body, struct dsc64$descriptor *bin,
                             struct dsc$descriptor *code, const struct dsc$descriptor **why)
 {
-    DSC64_IN_OPT(body);
+    DSC64_IN(body);
     DSC_IN(code);
     static const $DESCRIPTOR(k_bom, "\xEF\xBB\xBF");
     xpart parts[XOP_PARTS_MAX];
     xfound f;
     struct dsc64$descriptor part;
-    struct dsc$descriptor bd;
-    char bnd[BOUNDARY_MAX];
-    size_t n = (size_t) body->dsc64$q_length, at = 0, end = n, np = 0, k, nb = 0, first = 0;
-    unsigned int st;
+    $DESCRIPTOR_D(bnd);
+    size_t n = (size_t) body->dsc64$q_length, at = 0, end = n, np = 0, k, first = 0;
+    unsigned int st = ONE_S_OK;
 
     dsc64_init(bin);
     str$free1_dx(code);
+    mem_fill(&f, 0, sizeof f);
     if (!fsshttp_is_answer(body)) {
         ONE_WHY(why, "cobalt: not an answer of MS-FSSHTTP (XML or MIME)");
-        return ONE_E_CORRUPT;
+        st = ONE_E_CORRUPT;
+    } else {
+        if (bytes_at(body, 0, &k_bom)) at = k_bom.dsc$w_length;
+        while (at < n && is_space(byte_at(body, at))) at++;
+        if (byte_at(body, at) == '-') {
+            /* a MIME multipart: its boundary is its first line's */
+            if (!xop_parts(body, at, (const struct dsc$descriptor *) 0, parts, &np, why)) st = ONE_E_CORRUPT;
+        } else if (mime_starts(body, at)) {
+            /* the whole MIME message, its headers first (SharePoint Server
+             * 2019): the boundary from its Content-Type, then the parts */
+            st = mime_head(body, at, &bnd, &first, why);
+            if (st == ONE_S_OK && !xop_parts(body, first, &bnd, parts, &np, why)) st = ONE_E_CORRUPT;
+        }
+        /* of a multipart, the first part is the XML */
+        if (st == ONE_S_OK && np) {
+            at = parts[0].at;
+            end = parts[0].end;
+        }
     }
-    if (bytes_at(body, 0, &k_bom)) at = k_bom.dsc$w_length;
-    while (at < n && is_space(byte_at(body, at))) at++;
-    if (byte_at(body, at) == '-') {
-        if (!xop_parts(body, at, (const struct dsc$descriptor *) 0, parts, &np, why)) return ONE_E_CORRUPT;
-        at = parts[0].at;
-        end = parts[0].end;
-    } else if (mime_starts(body, at)) {
-        /* the whole MIME message, its headers first (SharePoint Server 2019):
-         * the boundary from its Content-Type, then the parts as above */
-        if (!mime_head(body, at, bnd, &nb, &first, why)) return ONE_E_CORRUPT;
-        dsc_view(&bd, bnd, (unsigned short) nb);
-        if (!xop_parts(body, first, &bd, parts, &np, why)) return ONE_E_CORRUPT;
-        at = parts[0].at;
-        end = parts[0].end;
+    if (st == ONE_S_OK) {
+        st = xml_walk(body, at, end, &f, code, why);
+        /* a code read from a fault's detail before the XML broke off is not
+         * an answer: only a refusal comes with the host's code (fsshttp.h) */
+        if (st == ONE_E_CORRUPT) str$free1_dx(code);
     }
-    st = xml_walk(body, at, end, &f, code, why);
-    /* a code read from a fault's detail before the XML broke off is not an
-     * answer: only a refusal comes with the host's code (fsshttp.h) */
-    if (st == ONE_E_CORRUPT) str$free1_dx(code);
-    if (st != ONE_S_OK) return st;
-    if (f.include) {
+    if (st == ONE_S_OK && f.include) {
+        /* the binary is the part the Include names: a copy of it */
         k = np ? part_named(body, f.href_at, f.href_end, parts, np) : np;
         if (k == np || k == 0) {
             ONE_WHY(why, "cobalt: the part an Include of the answer names is not there");
-            return ONE_E_CORRUPT;
+            st = ONE_E_CORRUPT;
+        } else {
+            dsc64_part(&part, body, parts[k].at, parts[k].end - parts[k].at);
+            if (!part.dsc64$q_length) {
+                ONE_WHY(why, "cobalt: the part an Include of the answer names is empty");
+                st = ONE_E_CORRUPT;
+            } else if (!$VMS_STATUS_SUCCESS(dsc64_get1(bin, part.dsc64$q_length, zone))) {
+                ONE_WHY(why, "out of memory");
+                st = ONE_E_NOMEM;
+            } else if (!dsc64_put(bin, 0, &part)) {
+                /* cannot be - bin was made as long as the part - and is
+                 * asked all the same: a copy that did not happen is not
+                 * handed on as the answer */
+                ONE_WHY(why, "internal: the part an Include names did not fit its copy");
+                dsc64_free1(bin, zone);
+                st = ONE_E_CORRUPT;
+            }
         }
-        dsc64_part(&part, body, parts[k].at, parts[k].end - parts[k].at);
-        if (!part.dsc64$q_length) {
-            ONE_WHY(why, "cobalt: the part an Include of the answer names is empty");
-            return ONE_E_CORRUPT;
+    } else if (st == ONE_S_OK) {
+        /* the binary is the sub-response's content, base64 text */
+        if (!f.data || f.data_end <= f.data_at) {
+            ONE_WHY(why, "cobalt: the answer's sub-response holds no data");
+            st = ONE_E_CORRUPT;
+        } else {
+            st = b64_decode(zone, body, f.data_at, f.data_end, bin, why);
         }
-        if (!$VMS_STATUS_SUCCESS(dsc64_get1(bin, part.dsc64$q_length, zone))) {
-            ONE_WHY(why, "out of memory");
-            return ONE_E_NOMEM;
-        }
-        (void) dsc64_put(bin, 0, &part);
-        return ONE_S_OK;
     }
-    if (!f.data || f.data_end <= f.data_at) {
-        ONE_WHY(why, "cobalt: the answer's sub-response holds no data");
-        return ONE_E_CORRUPT;
-    }
-    return b64_decode(zone, body, f.data_at, f.data_end, bin, why);
+    str$free1_dx(&bnd);
+    return st;
 }

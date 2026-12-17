@@ -816,10 +816,12 @@ everything above, and:
   text the Win32 API needs is also kept in STR$-allocated descriptors, so
   it gets the same checks. No C library memory/string functions (checked
   after every build), and nothing else of the C library but a handful of
-  system calls (test/check_calls.py: every function of the C library is
-  forbidden except those, each with its reason). Memory a Windows API or
+  system calls (base/test/check_calls.py with test/calls-linux.txt and
+  test/calls-windows.txt: every function of the C library is forbidden
+  except those, each with its reason). Memory a Windows API or
   LibreOffice allocates for the program goes back through the owner's own
-  function, at the place it was received (src/common/dsc.h, "Memory").
+  function, at the place it was received (base/src/common/dsc.h,
+  "Memory").
 - Request memory lives in a per-thread zone reset after every request.
 - The portable core is tested on Linux under AddressSanitizer and
   UndefinedBehaviorSanitizer (unit and end-to-end tests).

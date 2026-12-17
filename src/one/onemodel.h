@@ -56,6 +56,7 @@
 #include "onestore.h"
 #include "onepkg.h"   /* one_pkg_stats, in one_doc_info */
 #include "dsc.h"
+#include "wopiblk.h"   /* the server's control block ids */
 
 /* The kinds of node in a page tree ([MS-ONE] 2.2). The set is deliberately
  * small - the shapes a reading view and an editor actually act on. TABLE is

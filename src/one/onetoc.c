@@ -235,6 +235,7 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       An identity slot beside each entry
+*   2026-12-12  Bruli       Claude       Makes the head of the control block it fills (dsc.h, "control blocks")
 *
 * Copyright: (C) Bruli, 2026
 *

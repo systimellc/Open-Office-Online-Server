@@ -56,6 +56,7 @@
  * worker.
  */
 #include "onepkg.h"
+#include "wopiblk.h"   /* the server's control block ids */
 #include "onerev.h"
 
 /* ---- constants ----------------------------------------------------------- *
@@ -2883,13 +2884,15 @@ static int w_space(pkw *w, size_t k)
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of w strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void w_dx(pkw *w, const struct dsc64$descriptor *src)
 {
-    BLK_IN_OPT(w, pkw);
+    BLK_IN(w, pkw);
     DSC64_IN(src);
     size_t n = src->dsc64$pq_pointer ? (size_t) src->dsc64$q_length : 0;
     if (w->st != ONE_S_OK) return;
@@ -2923,13 +2926,15 @@ static void w_dx(pkw *w, const struct dsc64$descriptor *src)
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of w strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void w_bytes(pkw *w, const uint8_t *b, size_t n)
 {
-    BLK_IN_OPT(w, pkw);
+    BLK_IN(w, pkw);
     struct dsc64$descriptor v;
     dsc64_view(&v, b, n);
     w_dx(w, &v);
@@ -3097,13 +3102,15 @@ static size_t sz_xguid(const one_xguid *g)
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of w strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void w_xguid(pkw *w, const one_xguid *g)
 {
-    BLK_IN_OPT(w, pkw);
+    BLK_IN(w, pkw);
     uint8_t b[5];
     uint32_t v;
     size_t k;
@@ -3851,6 +3858,7 @@ int one_pkg_is(const struct dsc64$descriptor *file)
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New: taken out of one_pkg_read for the cobalt answer
 *   2026-12-12  Bruli       Claude       The sink may be null (the answer to a Put Changes)
+*   2026-12-13  Bruli       Claude       Its check of file strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3858,7 +3866,7 @@ int one_pkg_is(const struct dsc64$descriptor *file)
 static void pk_begin(pk *p, unsigned int zone, const struct dsc64$descriptor *file, const one_pkg_sink *sink,
                      void *user)
 {
-    DSC64_IN_OPT(file);
+    DSC64_IN(file);
     mem_fill(p, 0, sizeof *p);
     blk_init(&p->blk, pk_BID, sizeof *p);
     dsc64_part(&p->file, file, 0, file->dsc64$q_length);
@@ -4009,6 +4017,7 @@ static int pk_end(pk *p, int ok, one_pkg_stats *stats, const struct dsc$descript
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-08  Bruli       Claude       The named storage index noted for index_elem
 *   2026-12-12  Bruli       Claude       Its body shared with the cobalt answer (pk_begin, pk_body, pk_end)
+*   2026-12-13  Bruli       Claude       Its check of file strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4016,7 +4025,7 @@ static int pk_end(pk *p, int ok, one_pkg_stats *stats, const struct dsc$descript
 int one_pkg_read(unsigned int zone, const struct dsc64$descriptor *file, const one_pkg_sink *sink,
                  void *user, one_pkg_stats *stats, const struct dsc$descriptor **why)
 {
-    DSC64_IN_OPT(file);
+    DSC64_IN(file);
     static const $DESCRIPTOR(d_failed, "packaging: the file could not be read");
     pk p;
     soh h;
@@ -4334,6 +4343,7 @@ static int cobalt_envelope(pk *p, size_t *pkg)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (sections read through cobalt)
+*   2026-12-13  Bruli       Claude       One return; its first bytes through dsc64_get, not through the pointer
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4341,14 +4351,18 @@ static int cobalt_envelope(pk *p, size_t *pkg)
 int one_cobalt_is(const struct dsc64$descriptor *file)
 {
     DSC64_IN_OPT(file);
-    const uint8_t *d;
+    uint8_t d[COBALT_HDR];
     unsigned ver, min;
-    if (!file || !file->dsc64$pq_pointer || file->dsc64$q_length < COBALT_HDR) return 0;
-    d = (const uint8_t *) file->dsc64$pq_pointer;
-    /* byte by byte: the image need not be aligned (dsc.h) */
-    ver = (unsigned) d[0] | ((unsigned) d[1] << 8);
-    min = (unsigned) d[2] | ((unsigned) d[3] << 8);
-    return ver >= 12u && ver <= 14u && min == 11u && mem_eq(d + 4, K_RESPONSE_SIG, 8);
+    int is = 0;
+    /* its first bytes, taken out through dsc64_get - which has them or has
+     * not: no file, or one shorter than that, is no answer. Read byte by
+     * byte: the image need not be aligned (dsc.h) */
+    if (file && dsc64_get(d, sizeof d, file, 0)) {
+        ver = (unsigned) d[0] | ((unsigned) d[1] << 8);
+        min = (unsigned) d[2] | ((unsigned) d[3] << 8);
+        is = ver >= 12u && ver <= 14u && min == 11u && mem_eq(d + 4, K_RESPONSE_SIG, 8);
+    }
+    return is;
 }
 
 /*
@@ -4382,6 +4396,7 @@ int one_cobalt_is(const struct dsc64$descriptor *file)
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (sections read through cobalt)
 *   2026-12-12  Bruli       Claude       Its envelope read by cobalt_envelope, shared with the writer
+*   2026-12-13  Bruli       Claude       Its check of file strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4389,7 +4404,7 @@ int one_cobalt_is(const struct dsc64$descriptor *file)
 int one_pkg_read_cobalt(unsigned int zone, const struct dsc64$descriptor *file, const one_pkg_sink *sink,
                         void *user, one_pkg_stats *stats, const struct dsc$descriptor **why)
 {
-    DSC64_IN_OPT(file);
+    DSC64_IN(file);
     static const $DESCRIPTOR(d_failed, "cobalt: the answer could not be read");
     pk p;
     size_t pkg;
@@ -4563,6 +4578,7 @@ static int w_begin(pkw *w, unsigned int zone, const struct dsc64$descriptor *fil
 *   2026-12-08  Bruli       Claude       New (packaging writer), as one_pkg_append
 *   2026-12-12  Bruli       Claude       Shared with one_pkg_put_changes: a cobalt answer in, a request out
 *   2026-12-13  Bruli       Claude       Its first step out to w_begin, shared with a new page's request
+*   2026-12-13  Bruli       Claude       Its searches end by their conditions: no break, no continue
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4603,8 +4619,9 @@ static unsigned int w_save(unsigned int zone, const struct dsc64$descriptor *fil
                 W_FAIL(&w, ONE_E_BADARG, "an object is edited twice in one save");
                 goto done;
             }
-        for (i = 0; i < w.nsp; i++)
-            if (xeq(&w.sp[i].osid, &edits[k].osid)) break;
+        /* the space of this edit among those named so far, or a new one */
+        i = 0;
+        while (i < w.nsp && !xeq(&w.sp[i].osid, &edits[k].osid)) i++;
         if (i == w.nsp) mem_move(&w.sp[w.nsp++].osid, &edits[k].osid, sizeof(one_xguid));
         w.ob[k].sp = i;
     }
@@ -4625,11 +4642,13 @@ static unsigned int w_save(unsigned int zone, const struct dsc64$descriptor *fil
      * mapping names any more */
     for (i = 0; i < w.nsp; i++) w.wm[w.sp[i].map].by = i + 1;
     for (i = 0; i < w.nsp; i++) {
-        for (k = 0; k < w.nwm; k++)
-            if (w.wm[k].type == SO_SI_CELL && !w.wm[k].by && xeq(&w.wm[k].map, &w.sp[i].cm_old)) break;
-        if (k < w.nwm) continue;
-        for (k = 0; k < w.nel; k++)
-            if (w.el[k].type == DE_CELL_MANIFEST && xeq(&w.el[k].id, &w.sp[i].cm_old)) w.el[k].drop = 1;
+        /* a cell that keeps its mapping may still name the old manifest;
+         * only where none does is it left out */
+        k = 0;
+        while (k < w.nwm && !(w.wm[k].type == SO_SI_CELL && !w.wm[k].by && xeq(&w.wm[k].map, &w.sp[i].cm_old))) k++;
+        if (k == w.nwm)
+            for (k = 0; k < w.nel; k++)
+                if (w.el[k].type == DE_CELL_MANIFEST && xeq(&w.el[k].id, &w.sp[i].cm_old)) w.el[k].drop = 1;
     }
 
     /* the save's two GUIDs and the numbers of the new parts */
@@ -5040,12 +5059,57 @@ static void put_le(uint8_t *p, uint64_t v, size_t n)
 }
 
 /*
+* Function: nset_le
+*
+* Description: v as n bytes (at most 8), least significant first, stored at
+*              place *at of room, and *at moved past them; 0 - nothing stored,
+*              *at as it was - if room has no such place (dsc_put checks it
+*              against the field). The stores of a property set go through
+*              here: where the set's own counts say a value fits, the field it
+*              goes into is still asked.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       room       dsc$descriptor *  -               IN/OUT
+*       at         size_t *          -               IN/OUT
+*       v          uint64_t          -               IN
+*       n          size_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if room is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: a number into a field of a property set through dsc_put
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int nset_le(struct dsc$descriptor *room, size_t *at, uint64_t v, size_t n)
+{
+    DSC_IN(room);
+    uint8_t b[8];
+    struct dsc$descriptor d;
+    int ok = n <= sizeof b;
+    if (ok) {
+        put_le(b, v, n);
+        dsc_view(&d, b, n);
+        ok = dsc_put(room, *at, &d);
+    }
+    if (ok) *at += n;
+    return ok;
+}
+
+/*
 * Function: nset_add
 *
-* Description: One property of the set being built: its ID, and its value of n
-*              bytes, a descriptor (an empty one for a property whose value is
-*              in its ID). A value the buffers cannot hold marks the set full;
-*              nset_done refuses it.
+* Description: One property of the set being built: its ID, and its value, a
+*              descriptor (an empty one for a property whose value is in its
+*              ID). Both are stored through routines that check the place
+*              against the field (nset_le, dsc_put): an ID or a value the
+*              fields cannot hold marks the set full; nset_done refuses it.
 *
 * Parameters:
 *
@@ -5061,6 +5125,7 @@ static void put_le(uint8_t *p, uint64_t v, size_t n)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*   2026-12-13  Bruli       Claude       The ID and the value stored through checked routines (nset_le, dsc_put)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5068,16 +5133,17 @@ static void put_le(uint8_t *p, uint64_t v, size_t n)
 static void nset_add(nobj *o, uint32_t prid, const struct dsc$descriptor *value)
 {
     DSC_IN(value);
-    struct dsc$descriptor room;
-    size_t n = value->dsc$w_length;
-    if (o->nids == NSET_IDS || n > NSET_DATA - o->ndata) {
+    struct dsc$descriptor ids, data;
+    size_t at = 4u * o->nids;
+    dsc_view(&ids, o->ids, sizeof o->ids);
+    dsc_view(&data, o->data, sizeof o->data);
+    /* the ID and the value, each stored through a routine that checks the
+     * place against its field: one that has none marks the set full */
+    if (o->full || !nset_le(&ids, &at, prid, 4) || !dsc_put(&data, o->ndata, value)) {
         o->full = 1;
     } else {
-        put_le(o->ids + 4u * o->nids, prid, 4);
         o->nids++;
-        dsc_view(&room, o->data, NSET_DATA);
-        (void) dsc_put(&room, o->ndata, value);
-        o->ndata += n;
+        o->ndata += value->dsc$w_length;
     }
 }
 
@@ -5187,8 +5253,10 @@ static void nset_guid(nobj *o, uint32_t prid, const uint8_t *g)
 *              and a CompactID each - and, where it references spaces, their
 *              stream; then the PropertySet (2.6.7): the count of properties,
 *              their IDs, their values. Not padded: the packaging keeps a set
-*              at its exact length (onemodel.c says how SharePoint's are). 1,
-*              or 0 for a set marked full.
+*              at its exact length (onemodel.c says how SharePoint's are). The
+*              set's counts are checked against its fields first, and every
+*              store against the set's own field. 1, or 0 for a set marked full
+*              or one that does not fit.
 *
 * Parameters:
 *
@@ -5202,14 +5270,20 @@ static void nset_guid(nobj *o, uint32_t prid, const uint8_t *g)
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
 *   2026-12-13  Bruli       Claude       The objects and object spaces it references (a new page)
+*   2026-12-13  Bruli       Claude       Every store checked against the set (nset_le, dsc_put); the counts first
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int nset_done(nobj *o)
 {
+    struct dsc$descriptor room, part;
     size_t at = 0, i;
-    int ok = !o->full;
+    /* what the set says it holds must be what its fields can hold, before
+     * any of it is read */
+    int ok = !o->full && o->nids <= NSET_IDS && o->ndata <= NSET_DATA && o->nrefs <= NSET_REFS &&
+             o->ncells <= NSET_REFS;
+    dsc_view(&room, o->set, sizeof o->set);
     if (ok) {
         /* OIDs: the count; OsidStreamNotPresent where no space is referenced
          * ([MS-ONESTORE] 2.6.5); then a CompactID per object, in order. In
@@ -5217,22 +5291,23 @@ static int nset_done(nobj *o)
          * CompactIDs stand where the property set has them, each the
          * referenced identifier's number with GUID index 0 (a packaging has
          * no global identification table to index; the numbers here are
-         * small, every new part's being one of this request's own) */
-        put_le(o->set, (uint64_t) o->nrefs | (o->ncells ? 0u : 0x80000000u), 4);
-        at = 4;
-        for (i = 0; i < o->nrefs; i++, at += 4) put_le(o->set + at, (uint64_t) (o->refs[i].n & 0xFFu), 4);
-        if (o->ncells) {
+         * small, every new part's being one of this request's own). Every
+         * store is checked against the set's field (nset_le, dsc_put),
+         * which is sized for the most the counts above allow. */
+        ok = nset_le(&room, &at, (uint64_t) o->nrefs | (o->ncells ? 0u : 0x80000000u), 4);
+        for (i = 0; ok && i < o->nrefs; i++) ok = nset_le(&room, &at, (uint64_t) (o->refs[i].n & 0xFFu), 4);
+        if (ok && o->ncells) {
             /* OSIDs: the count, no extended streams, a CompactID a space */
-            put_le(o->set + at, (uint64_t) o->ncells, 4);
-            at += 4;
-            for (i = 0; i < o->ncells; i++, at += 4) put_le(o->set + at, (uint64_t) (o->cells[i].b.n & 0xFFu), 4);
+            ok = nset_le(&room, &at, (uint64_t) o->ncells, 4);
+            for (i = 0; ok && i < o->ncells; i++) ok = nset_le(&room, &at, (uint64_t) (o->cells[i].b.n & 0xFFu), 4);
         }
-        put_le(o->set + at, (uint64_t) o->nids, 2);
-        at += 2;
-        mem_move(o->set + at, o->ids, 4u * o->nids);
+        ok = ok && nset_le(&room, &at, (uint64_t) o->nids, 2);
+        dsc_view(&part, o->ids, 4u * o->nids);
+        ok = ok && dsc_put(&room, at, &part);
         at += 4u * o->nids;
-        mem_move(o->set + at, o->data, o->ndata);
-        o->nset = at + o->ndata;
+        dsc_view(&part, o->data, o->ndata);
+        ok = ok && dsc_put(&room, at, &part);
+        if (ok) o->nset = at + o->ndata;
     }
     return ok;
 }
@@ -5436,6 +5511,7 @@ static void w_new_cell(pkw *w, uint32_t n_rman, uint32_t n_cman, const one_xguid
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of w strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5849,6 +5925,7 @@ static void nset_small(nobj *o, uint32_t prid, uint32_t v)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*   2026-12-13  Bruli       Claude       Its stores checked against the field; an odd number of bytes refused
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5857,19 +5934,23 @@ static void nset_text(nobj *o, uint32_t prid, const struct dsc64$descriptor *tex
 {
     DSC64_IN(text);
     static const $DESCRIPTOR(k_none, "");
-    size_t n = (size_t) text->dsc64$q_length;
-    if (o->nids == NSET_IDS || n > NSET_DATA - o->ndata || NSET_DATA - o->ndata - n < 6u) {
+    static const uint8_t k_nul[2] = { 0, 0 };
+    struct dsc$descriptor data, chars, nul;
+    size_t n = (size_t) text->dsc64$q_length, at;
+    /* the ID, with no bytes of its own, through nset_add; then the value,
+     * stored here: its length (the terminator counted), the text, the
+     * terminator - each store checked against the values' field (nset_le,
+     * dsc_put). A text of an odd number of bytes is not UTF-16, and one
+     * that is no string (dsc64_text) does not fit anyway. */
+    nset_add(o, prid, &k_none);
+    at = o->ndata;
+    dsc_view(&data, o->data, sizeof o->data);
+    dsc_view(&nul, k_nul, sizeof k_nul);
+    if (o->full || (n & 1u) || !$VMS_STATUS_SUCCESS(dsc64_text(&chars, text, 0, n)) || chars.dsc$w_length != n ||
+        !nset_le(&data, &at, (uint64_t) n + 2u, 4) || !dsc_put(&data, at, &chars) || !dsc_put(&data, at + n, &nul)) {
         o->full = 1;
     } else {
-        /* the ID, with no bytes of its own through nset_add; then the value
-         * stored here: length, text (dsc64_get: within the text or not at
-         * all), terminator */
-        nset_add(o, prid, &k_none);
-        put_le(o->data + o->ndata, (uint64_t) (n + 2u), 4);
-        if (n && !dsc64_get(o->data + o->ndata + 4u, n, text, 0)) o->full = 1;
-        o->data[o->ndata + 4u + n] = 0;
-        o->data[o->ndata + 5u + n] = 0;
-        o->ndata += n + 6u;
+        o->ndata = at + n + 2u;
     }
 }
 
@@ -5894,6 +5975,7 @@ static void nset_text(nobj *o, uint32_t prid, const struct dsc64$descriptor *tex
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*   2026-12-13  Bruli       Claude       The status of the view asked: no view, no property
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5911,8 +5993,8 @@ static void nset_ascii(nobj *o, uint32_t prid, const struct dsc$descriptor *asci
             u[2u * i] = (uint8_t) ascii->dsc$a_pointer[i];
             u[2u * i + 1u] = 0;
         }
-        (void) dsc64_view(&t, u, 2u * n);
-        nset_text(o, prid, &t);
+        if ($VMS_STATUS_SUCCESS(dsc64_view(&t, u, 2u * n))) nset_text(o, prid, &t);
+        else o->full = 1;
     }
 }
 
@@ -6066,14 +6148,18 @@ enum {
 #define PG_TITLE_MAX 510u /* bytes of a title: 255 UTF-16 code units        */
 
 /* what a new page's request is made of: the page space's objects, the root
- * space's new ones, and the section node's new property set */
+ * space's new ones, and the section node's new property set. It holds a
+ * descriptor, so it is a control block (dsc.h, "control blocks"): made in
+ * one place, one_pkg_new_page, and checked where it is handed on. */
 typedef struct {
+    blk_head  blk;               /* block id, length (dsc.h, "control blocks") */
     nobj      obj[PG_OBJECTS];   /* manifest, metadata (the roots), page,
                                   * title, outline, element, text, style       */
     nobj      root[2];           /* the page series, the page's metadata      */
     struct dsc64$descriptor pset;    /* the section node's new set ...       */
     uint64_t  nref;              /* ... and how many objects it references    */
 } npage;
+#define npage_BID BLK$K_NPAGE
 
 /* what w_root_part looks for: the role, and what it found */
 typedef struct { uint32_t role; one_xguid key; int found; } wroot;
@@ -6149,6 +6235,7 @@ static int w_root_part(pk *p, const soh *h, void *ctx)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*   2026-12-13  Bruli       Claude       The search for the cell ends by its condition, not by a break
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6164,8 +6251,11 @@ static int w_root_of(pkw *w, const one_xguid *osid, uint32_t role, one_xguid *ke
     size_t i, k, nchain = 0;
     int ok = 1;
 
-    for (i = 0; i < w->nwm; i++)
-        if (w->wm[i].type == SO_SI_CELL && xis(&w->wm[i].cell.a, 1, K_ROOT_DATA) && xeq(&w->wm[i].cell.b, osid)) break;
+    /* the space's cell: the first mapping of the default context and osid */
+    i = 0;
+    while (i < w->nwm &&
+           !(w->wm[i].type == SO_SI_CELL && xis(&w->wm[i].cell.a, 1, K_ROOT_DATA) && xeq(&w->wm[i].cell.b, osid)))
+        i++;
     if (i == w->nwm) { W_FAIL(w, ONE_E_CORRUPT, "cobalt: the section's root object space has no cell"); return 0; }
     cm = find_elem(p, &w->wm[i].map, DE_CELL_MANIFEST);
     if (!cm) { W_FAIL(w, ONE_E_CORRUPT, "cobalt: the root object space's cell manifest is missing"); return 0; }
@@ -6196,8 +6286,9 @@ static int w_root_of(pkw *w, const one_xguid *osid, uint32_t role, one_xguid *ke
 }
 
 /* where the section node's arrays are split for the new page series: the
- * objects it references (count first) end at refs_end, and the new one
- * goes in at ins_at - after the last of its ElementChildNodesOfSection */
+ * objects it references begin at after_count (behind their count), the new
+ * one goes in at ins_at - after the last of its ElementChildNodesOfSection -
+ * and both arrays, the objects' and the object spaces', end at arrays_end */
 typedef struct {
     uint64_t nref;               /* the objects it references, now            */
     size_t   after_count;        /* the first Extended GUID, after the count  */
@@ -6236,12 +6327,14 @@ typedef struct {
 *       sp         wsplit *     -               OUT
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
-*               valid pkw.
+*               valid pkw or pg is not a valid npage.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*   2026-12-13  Bruli       Claude       A count of references from the file compared with what is left, then added
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6249,6 +6342,7 @@ typedef struct {
 static int w_page_section(pkw *w, npage *pg, const one_xguid *ser, wsplit *sp)
 {
     BLK_IN(w, pkw);
+    BLK_IN(pg, npage);
     const wobj *o = &w->ob[0];
     const struct dsc64$descriptor *img = &w->p.file;
     struct dsc64$descriptor part;
@@ -6306,14 +6400,21 @@ static int w_page_section(pkw *w, npage *pg, const one_xguid *ser, wsplit *sp)
         } else if (type != 0x1u && type != 0x2u && type != 0xAu && type != 0xCu) {
             ok = 0;
         }
+        /* what the properties reference adds up to the OIDs' count and no
+         * more: a count from the file is compared with what is left of that
+         * count before it is added - the sum of two such counts could wrap,
+         * and a sum that wrapped could pass for the right one below */
+        ok = ok && refs <= (h1 & 0xFFFFFFu) - oid;
         if (ok && (id & 0x7FFFFFFFu) == PRID_ELEMENT_CHILDREN) {
             found = 1;
             value_at = off;
             ins = oid + refs;
         }
-        oid += refs;
         ok = ok && vsize <= (uint64_t) (end - off);
-        off += (size_t) vsize;
+        if (ok) {
+            oid += refs;
+            off += (size_t) vsize;
+        }
     }
     if (!ok || oid != (h1 & 0xFFFFFFu) || (uint64_t) oid != o->nref || o->ncell != 0) {
         W_FAIL(w, ONE_E_UNSUPPORTED, "cobalt: the section node's property set is not one this writer can extend");
@@ -6426,12 +6527,13 @@ static int w_page_section(pkw *w, npage *pg, const one_xguid *ser, wsplit *sp)
 * Side effects: Stops the process with a stack dump (dsc_fatal) if title is not
 *               a valid descriptor.
 *               Stops the process with a stack dump (blk_fatal) if w is not a
-*               valid pkw.
+*               valid pkw or pg is not a valid npage.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6440,6 +6542,7 @@ static int w_page_objects(const pkw *w, npage *pg, const struct dsc64$descriptor
                           const uint8_t *page, const uint8_t *series)
 {
     BLK_IN(w, pkw);
+    BLK_IN(pg, npage);
     DSC64_IN(title);
     static const $DESCRIPTOR(k_style, "PageTitle");
     static const $DESCRIPTOR(k_font, "Calibri Light");
@@ -6611,12 +6714,13 @@ static int w_page_objects(const pkw *w, npage *pg, const struct dsc64$descriptor
 *       ser        one_xguid *  const           IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
-*               valid pkw.
+*               valid pkw or pg is not a valid npage.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6624,6 +6728,7 @@ static int w_page_objects(const pkw *w, npage *pg, const struct dsc64$descriptor
 static void w_page_root(pkw *w, const npage *pg, const wsplit *sp, const one_xguid *ser)
 {
     BLK_IN(w, pkw);
+    BLK_IN(pg, npage);
     const wobj *o = &w->ob[0];
     const one_xguid *key = &w->ed[0].key;
     size_t i, plen = (size_t) pg->pset.dsc64$q_length;
@@ -6694,12 +6799,13 @@ static void w_page_root(pkw *w, const npage *pg, const wsplit *sp, const one_xgu
 *       sp         wsplit *  const           IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
-*               valid pkw.
+*               valid pkw or pg is not a valid npage.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6707,6 +6813,7 @@ static void w_page_root(pkw *w, const npage *pg, const wsplit *sp, const one_xgu
 static void w_emit_page(pkw *w, const npage *pg, const wsplit *sp)
 {
     BLK_IN(w, pkw);
+    BLK_IN(pg, npage);
     const welem *old = &w->el[w->si_el];
     const wmap *m = &w->wm[w->sp[0].map];
     one_xguid si, ser, x, y, space, rev, group;
@@ -6803,6 +6910,7 @@ static void w_emit_page(pkw *w, const npage *pg, const wsplit *sp)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*   2026-12-13  Bruli       Claude       npage is a control block (it holds a descriptor): its head made and given back
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6859,6 +6967,7 @@ unsigned int one_pkg_new_page(unsigned int zone, const struct dsc64$descriptor *
     mem_fill(w.sp, 0, sizeof(wspace));
     mem_fill(w.ob, 0, sizeof(wobj));
     mem_fill(pg, 0, sizeof(npage));
+    blk_init(&pg->blk, npage_BID, sizeof *pg);
     dsc64_init(&pg->pset);
     mem_move(&w.sp[0].osid, &w.p.data_cell.b, sizeof w.sp[0].osid);
     w.nsp = 1;
@@ -6902,6 +7011,8 @@ done:
     if (w.out.dsc64$pq_pointer) dsc64_free1(&w.out, zone);
     if (pg) {
         if (pg->pset.dsc64$pq_pointer) dsc64_free1(&pg->pset, zone);
+        /* no block any more, before its memory goes back (dsc.h) */
+        mem_fill(&pg->blk, 0, sizeof pg->blk);
         zfree(zone, pg);
     }
     if (w.p.el) zfree(zone, w.p.el);

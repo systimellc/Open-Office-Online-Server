@@ -14,22 +14,26 @@ installer/wrapper/wopisetup.res
 test/build/
 test/build-tsan/
 __pycache__/
-# vmsrt's own build (make -C vmsrt, and its tests): objects, libraries,
+# vmsrt's own build (make -C base/vmsrt, and its tests): objects, libraries,
 # test programs - made from the sources next to them
-vmsrt/src/*.o
-vmsrt/*.a
-vmsrt/*.so
-vmsrt/test/syms/
-vmsrt/test/vrt_test
-vmsrt/test/vrt_test_plain
-vmsrt/test/vrt_core_test
-vmsrt/test/vrt_core_test_lib
-vmsrt/test/vrt_core_test_O0
-vmsrt/test/vrt_core_test_winsim
-vmsrt/test/ots_sdesc64_test_O0
-vmsrt/test/ots_sdesc64_test_O2
-vmsrt/test/farm_test
-vmsrt/test/vrt_test_farm
+base/vmsrt/src/*.o
+base/vmsrt/*.a
+base/vmsrt/*.so
+base/vmsrt/test/syms/
+base/vmsrt/test/vrt_test
+base/vmsrt/test/vrt_test_plain
+base/vmsrt/test/vrt_core_test
+base/vmsrt/test/vrt_core_test_lib
+base/vmsrt/test/vrt_core_test_O0
+base/vmsrt/test/vrt_core_test_winsim
+base/vmsrt/test/ots_sdesc64_test_O0
+base/vmsrt/test/ots_sdesc64_test_O2
+base/vmsrt/test/farm_test
+base/vmsrt/test/vrt_test_farm
+# the base library's test build (cd base/test && make check), and the
+# entropy daemon's
+base/test/build/
+base/entropyd/build/
 # what libFuzzer leaves in the folder it runs in when an input fails
 # (make fuzz keeps its own in test/build/fuzz/)
 test/crash-*

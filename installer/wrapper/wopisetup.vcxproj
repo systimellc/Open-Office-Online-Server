@@ -93,7 +93,7 @@
       <AdditionalOptions>-Wno-unused-parameter %(AdditionalOptions)</AdditionalOptions>
       <!-- version.h: /? names the version of the build; vmsrt's headers:
            LIB$MOVC5_64 and the 64-bit descriptor (zero_out) -->
-      <AdditionalIncludeDirectories>$(SolutionDir)src\common;$(SolutionDir)vmsrt\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)src\common;$(SolutionDir)base\vmsrt\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <ResourceCompile>
       <!-- wopisetup.rc includes version.h: the wizard carries the version
@@ -130,22 +130,22 @@
          structures through it. -fno-builtin as in common.props, for every
          source of VMSRT here: without it clang compiles a fill loop into a
          call of memset. -->
-    <ClCompile Include="..\..\vmsrt\src\movc.c">
+    <ClCompile Include="..\..\base\vmsrt\src\movc.c">
       <AdditionalOptions>/clang:-fno-builtin %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <!-- LIB$GET_VM, LIB$FREE_VM: the wizard's buffers come from VMSRT's
          default zone, not from malloc (wopisetup.c, vm_get, vm_put).
          vm_zone.c asks str.c for STR$ANALYZE_SDESC, and both report a
          program error through fatal.c. -->
-    <ClCompile Include="..\..\vmsrt\src\vm_zone.c">
+    <ClCompile Include="..\..\base\vmsrt\src\vm_zone.c">
       <AdditionalOptions>/clang:-fno-builtin %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
-    <ClCompile Include="..\..\vmsrt\src\str.c">
+    <ClCompile Include="..\..\base\vmsrt\src\str.c">
       <AdditionalOptions>/clang:-fno-builtin %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <!-- what movc.c, vm_zone.c and str.c call for a program error: the
          report and the end of the process (vrt$$fatal). -->
-    <ClCompile Include="..\..\vmsrt\src\fatal.c">
+    <ClCompile Include="..\..\base\vmsrt\src\fatal.c">
       <AdditionalOptions>/clang:-fno-builtin %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
   </ItemGroup>
@@ -229,6 +229,6 @@
     certificate, leaves a build unsigned rather than failing.
   -->
   <Target Name="WopiSign" AfterTargets="PostBuildEvent">
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(TargetPath)&quot;" />
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)base\tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(TargetPath)&quot;" />
   </Target>
 </Project>

@@ -51,6 +51,7 @@
  */
 #include "onerev.h"
 #include "dsc.h"   /* mem_move, mem_fill, zalloc, zfree */
+#include "wopiblk.h"   /* the server's control block ids */
 
 /* ---- little-endian loads and stores ------------------------------------- */
 
@@ -330,13 +331,15 @@ typedef void (*tx_visit)(uint32_t src, uint32_t sw, void *user);
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int tx_walk(const onestore *s, one_txinfo *out, tx_visit visit, void *user)
 {
-    BLK_IN_OPT(s, onestore);
+    BLK_IN(s, onestore);
     const uint8_t *d = one_bytes(s);
     uint64_t stp;
     uint32_t cb, ctx, seen = 0, bad = 0, maxid = 0, nfrag = 0;
@@ -430,13 +433,15 @@ static int tx_walk(const onestore *s, one_txinfo *out, tx_visit visit, void *use
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int one_txlog_info(const onestore *s, one_txinfo *out)
 {
-    BLK_IN_OPT(s, onestore);
+    BLK_IN(s, onestore);
     return tx_walk(s, out, (tx_visit) 0, (void *) 0);
 }
 
@@ -499,13 +504,15 @@ static void count_visit(uint32_t src, uint32_t sw, void *user)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int one_txlog_count(const onestore *s, uint32_t list_id, uint32_t *count)
 {
-    BLK_IN_OPT(s, onestore);
+    BLK_IN(s, onestore);
     one_txinfo tx;
     countq q;
     q.id = list_id; q.count = 0; q.found = 0;
@@ -1164,13 +1171,15 @@ typedef struct {
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static unsigned int list_tail(const onestore *s, one_fcr first, listtail *t, const struct dsc$descriptor **why)
 {
-    BLK_IN_OPT(s, onestore);
+    BLK_IN(s, onestore);
     const uint8_t *d = one_bytes(s);
     one_fcr frag = first;
     uint32_t n = 0, guard = 0;
@@ -1254,13 +1263,15 @@ static unsigned int list_tail(const onestore *s, one_fcr first, listtail *t, con
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static uint32_t max_list_id(const onestore *s, uint32_t from_log)
 {
-    BLK_IN_OPT(s, onestore);
+    BLK_IN(s, onestore);
     const uint8_t *d = one_bytes(s);
     uint32_t max = from_log;
     size_t i;

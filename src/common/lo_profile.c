@@ -214,8 +214,9 @@ static int alias_items(struct dsc$descriptor *out, const struct dsc$descriptor *
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if profile or
 *               aliases are not a valid descriptor.
-*               Through plat_mkdir: creates, moves or deletes files and
-*               directories.
+*               Through plat_mkdir, plat_write_text: writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files.
 *
 * Change history:
 *

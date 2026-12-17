@@ -300,6 +300,8 @@ static void stop_tick(void)
 *
 * Side effects: Creates, moves or deletes files and directories (DeleteFileW,
 *               MoveFileExW).
+*               Through plat_write_text: writes files, pipes or devices; opens
+*               or creates files.
 *
 * Change history:
 *

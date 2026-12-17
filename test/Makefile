@@ -35,11 +35,14 @@ CC      ?= gcc
 WARN     = -Wall -Wextra -Wno-unused-parameter
 CFLAGS  ?= -std=gnu11 -O1 -g $(WARN)
 SAN     ?= -fsanitize=address,undefined -fno-omit-frame-pointer
-INC      = -I../src/common -I../src/worker -I../src/one -I../vmsrt/include -I../vmsrt/src
+INC      = -I../src/common -I../src/worker -I../src/one -I../base/src/common -I../base/vmsrt/include \
+           -I../base/vmsrt/src
 B        = build
 
-VMSRT    = ../vmsrt/src/movc.c ../vmsrt/src/vm_zone.c ../vmsrt/src/fatal.c ../vmsrt/src/descrip.c ../vmsrt/src/str.c
-COMMON   = $(wildcard ../src/common/*.c)
+VMSRT    = ../base/vmsrt/src/movc.c ../base/vmsrt/src/vm_zone.c ../base/vmsrt/src/fatal.c ../base/vmsrt/src/descrip.c ../base/vmsrt/src/str.c
+# the server's modules, and the modules of the base library it shares with
+# the mail client (base/src/common: descriptors, text, buffers, URLs, JSON)
+COMMON   = $(wildcard ../src/common/*.c) $(wildcard ../base/src/common/*.c)
 # OneNote reader + object model (pass one/two). Product code: pure vmsrt, no
 # libc - checked by check-syms alongside src/common and src/worker. onemodel
 # depends on onestore and onepkg (the server packaging); onestore depends
@@ -72,32 +75,32 @@ $(B):
 	mkdir -p $(B)
 
 # vmsrt's movc.c must not be compiled back into memmove/memset calls
-$(B)/movc_san.o: ../vmsrt/src/movc.c | $(B)
+$(B)/movc_san.o: ../base/vmsrt/src/movc.c | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -c -o $@ $<
-$(B)/movc.o: ../vmsrt/src/movc.c | $(B)
+$(B)/movc.o: ../base/vmsrt/src/movc.c | $(B)
 	$(CC) $(CFLAGS) $(NOBUILTIN) $(INC) -c -o $@ $<
 
-VMSRT_REST = ../vmsrt/src/vm_zone.c ../vmsrt/src/fatal.c ../vmsrt/src/descrip.c ../vmsrt/src/str.c
+VMSRT_REST = ../base/vmsrt/src/vm_zone.c ../base/vmsrt/src/fatal.c ../base/vmsrt/src/descrip.c ../base/vmsrt/src/str.c
 
-$(B)/testsrv: $(COMMON) posix_plat.c testsrv.c $(VMSRT_REST) $(B)/movc_san.o ../src/common/*.h | $(B)
+$(B)/testsrv: $(COMMON) posix_plat.c testsrv.c $(VMSRT_REST) $(B)/movc_san.o ../src/common/*.h ../base/src/common/*.h | $(B)
 	$(CC) $(PROD) $(SAN) $(INC) -pthread -o $@ $(COMMON) posix_plat.c testsrv.c $(VMSRT_REST) $(B)/movc_san.o
 
-$(B)/unit: $(COMMON) posix_plat.c unit.c $(VMSRT_REST) $(B)/movc_san.o ../src/common/*.h | $(B)
+$(B)/unit: $(COMMON) posix_plat.c unit.c $(VMSRT_REST) $(B)/movc_san.o ../src/common/*.h ../base/src/common/*.h | $(B)
 	$(CC) $(PROD) $(SAN) $(INC) -pthread -o $@ $(COMMON) posix_plat.c unit.c $(VMSRT_REST) $(B)/movc_san.o
 
 # integration driver for the WOPI write protocol (drives the mock host)
-$(B)/twrite: $(COMMON) posix_plat.c twrite.c $(VMSRT_REST) $(B)/movc_san.o ../src/common/*.h | $(B)
+$(B)/twrite: $(COMMON) posix_plat.c twrite.c $(VMSRT_REST) $(B)/movc_san.o ../src/common/*.h ../base/src/common/*.h | $(B)
 	$(CC) $(PROD) $(SAN) $(INC) -pthread -o $@ $(COMMON) posix_plat.c twrite.c $(VMSRT_REST) $(B)/movc_san.o
 
 # a LibreOffice-free stand-in for the edit worker, for the edit end-to-end
 # test (speaks the wframe protocol; plain C, not product code). It fills
 # memory with VMSRT's vrt$$fill, not memset: movc.c, and fatal.c for what
 # movc.c reports
-$(B)/mockworker: mockworker.c ../vmsrt/src/movc.c ../vmsrt/src/fatal.c | $(B)
-	$(CC) -std=gnu11 -O1 -g $(WARN) $(NOBUILTIN) $(INC) -o $@ mockworker.c ../vmsrt/src/movc.c ../vmsrt/src/fatal.c
+$(B)/mockworker: mockworker.c ../base/vmsrt/src/movc.c ../base/vmsrt/src/fatal.c | $(B)
+	$(CC) -std=gnu11 -O1 -g $(WARN) $(NOBUILTIN) $(INC) -o $@ mockworker.c ../base/vmsrt/src/movc.c ../base/vmsrt/src/fatal.c
 
 # the worker loads LibreOffice into its process: no sanitizers there
-LOKDEP = ../src/common/dsc.c ../src/common/buf.c ../src/common/text.c ../src/common/wframe.c ../src/common/font.c $(ONE) $(ONEHTML)
+LOKDEP = ../base/src/common/dsc.c ../base/src/common/buf.c ../base/src/common/text.c ../src/common/wframe.c ../src/common/font.c $(ONE) $(ONEHTML)
 $(B)/lokworker: ../src/worker/lokworker.c ../src/worker/*.h $(LOKDEP) $(VMSRT_REST) $(B)/movc.o | $(B)
 	$(CC) $(PROD) $(INC) -pthread -o $@ ../src/worker/lokworker.c $(LOKDEP) $(VMSRT_REST) $(B)/movc.o -ldl
 
@@ -120,8 +123,8 @@ $(B)/lokworker-blank: ../src/worker/lokworker.c ../src/worker/*.h $(LOKDEP) $(VM
 # opinion, and pe_names_test reads the DLL as the loader lays it out and
 # compares - then damages it and reads again (see pe_names_test.c). The
 # export without a name and the forwarder are made on the linker's line.
-$(B)/pe_names_test: pe_names_test.c ../src/worker/pe_names.h ../src/common/dsc.c ../src/common/dsc.h $(VMSRT_REST) $(B)/movc_san.o | $(B)
-	$(CC) $(PROD) $(SAN) $(INC) -o $@ pe_names_test.c ../src/common/dsc.c $(VMSRT_REST) $(B)/movc_san.o
+$(B)/pe_names_test: pe_names_test.c ../src/worker/pe_names.h ../base/src/common/dsc.c ../base/src/common/dsc.h $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(PROD) $(SAN) $(INC) -o $@ pe_names_test.c ../base/src/common/dsc.c $(VMSRT_REST) $(B)/movc_san.o
 check-pe: $(B)/pe_names_test
 	@if command -v clang >/dev/null && command -v lld-link >/dev/null && command -v llvm-readobj >/dev/null; then \
 	    clang --target=x86_64-pc-windows-msvc -O0 -ffreestanding -fno-stack-protector -funwind-tables \
@@ -143,13 +146,13 @@ check-pe: $(B)/pe_names_test
 # because the code shares memory between two threads without a lock and
 # what orders them is exactly what that tool checks. The second build is
 # skipped, and said to be, where the compiler has no ThreadSanitizer.
-LOOPDEP = loop_call_test.c ../src/worker/loop_call.h ../src/common/dsc.c ../src/common/dsc.h
+LOOPDEP = loop_call_test.c ../src/worker/loop_call.h ../base/src/common/dsc.c ../base/src/common/dsc.h
 $(B)/loop_call_test: $(LOOPDEP) $(VMSRT_REST) $(B)/movc_san.o | $(B)
-	$(CC) $(PROD) $(SAN) $(INC) -pthread -o $@ loop_call_test.c ../src/common/dsc.c $(VMSRT_REST) $(B)/movc_san.o
+	$(CC) $(PROD) $(SAN) $(INC) -pthread -o $@ loop_call_test.c ../base/src/common/dsc.c $(VMSRT_REST) $(B)/movc_san.o
 check-loop: $(B)/loop_call_test
 	UBSAN_OPTIONS=halt_on_error=1 $(B)/loop_call_test
 	@if $(CC) $(PROD) -fsanitize=thread -fno-omit-frame-pointer $(INC) -pthread -o $(B)/loop_call_tsan \
-	        loop_call_test.c ../src/common/dsc.c $(VMSRT_REST) ../vmsrt/src/movc.c 2>$(B)/loop_call_tsan.log; then \
+	        loop_call_test.c ../base/src/common/dsc.c $(VMSRT_REST) ../base/vmsrt/src/movc.c 2>$(B)/loop_call_tsan.log; then \
 	    echo "the same with ThreadSanitizer:"; \
 	    TSAN_OPTIONS=halt_on_error=1 $(B)/loop_call_tsan; \
 	else \
@@ -161,32 +164,32 @@ check-loop: $(B)/loop_call_test
 # tools and tests that use libc to read a file and print. Built sanitized like
 # the rest, with movc as the separately-built -fno-builtin object. A model-
 # based tool links the model, dsc (mem_*/zalloc/dsc_view) and the vmsrt core.
-ONE_LINK = $(ONE) ../src/common/dsc.c $(VMSRT_REST) $(B)/movc_san.o
-ONE_HDR  = ../src/one/onestore.h ../src/one/onepkg.h ../src/one/onemodel.h ../src/one/onerev.h ../src/one/onetoc.h ../src/common/dsc.h
+ONE_LINK = $(ONE) ../base/src/common/dsc.c $(VMSRT_REST) $(B)/movc_san.o
+ONE_HDR  = ../src/one/onestore.h ../src/one/onepkg.h ../src/one/onemodel.h ../src/one/onerev.h ../src/one/onetoc.h ../base/src/common/dsc.h
 
-$(B)/one_dump: one_dump.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+$(B)/one_dump: one_dump.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_dump.c $(ONE_LINK)
-$(B)/one_html: one_html.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+$(B)/one_html: one_html.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_html.c $(ONE_LINK)
-$(B)/one_model_test: one_model_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+$(B)/one_model_test: one_model_test.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_model_test.c $(ONE_LINK)
-$(B)/one_edit_test: one_edit_test.c one_verify.h $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+$(B)/one_edit_test: one_edit_test.c one_verify.h $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_edit_test.c $(ONE_LINK) -lm
-$(B)/one_crc_test: one_crc_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+$(B)/one_crc_test: one_crc_test.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_crc_test.c $(ONE_LINK)
-$(B)/one_rev_test: one_rev_test.c one_verify.h $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+$(B)/one_rev_test: one_rev_test.c one_verify.h $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_rev_test.c $(ONE_LINK)
-$(B)/one_mutate_test: one_mutate_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+$(B)/one_mutate_test: one_mutate_test.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_mutate_test.c $(ONE_LINK)
-$(B)/one_pkg_edit_test: one_pkg_edit_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+$(B)/one_pkg_edit_test: one_pkg_edit_test.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_pkg_edit_test.c $(ONE_LINK)
-$(B)/one_new_test: one_new_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+$(B)/one_new_test: one_new_test.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_new_test.c $(ONE_LINK)
-$(B)/one_page_test: one_page_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+$(B)/one_page_test: one_page_test.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_page_test.c $(ONE_LINK)
-$(B)/one_set_text: one_set_text.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+$(B)/one_set_text: one_set_text.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_set_text.c $(ONE_LINK)
-$(B)/one_toc_test: one_toc_test.c $(ONE) ../src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+$(B)/one_toc_test: one_toc_test.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_toc_test.c $(ONE_LINK)
 
 # The OneNote tests. They need a section file that OneNote itself wrote: the
@@ -292,8 +295,10 @@ check-one-page: check-one-new $(B)/one_page_test $(B)/one_html
 
 one-tools: $(B)/one_dump $(B)/one_html $(B)/one_model_test $(B)/one_edit_test $(B)/one_crc_test $(B)/one_rev_test $(B)/one_mutate_test $(B)/one_toc_test $(B)/one_pkg_edit_test $(B)/one_set_text $(B)/one_new_test $(B)/one_page_test
 
-# Product code (src/common, src/worker) calls nothing of the C library but
-# the few system calls check_calls.py lists with their reasons - no memory
+# Product code (src/common, src/worker, src/one, and the base library's
+# modules in base/src/common) calls nothing of the C library but the few
+# system calls the base library's check_calls.py and calls-linux.txt list
+# with their reasons - no memory
 # or string function, nothing that allocates (dsc.h, "Memory"): every name
 # the C library exports counts, so also one nobody thought of. Checked at
 # -O2 (release build: the optimiser turns byte loops into library calls
@@ -312,11 +317,12 @@ check-syms: | $(B)
 	    nb="-fno-builtin"; [ $$cc = $(CC) ] && nb="$(NOBUILTIN)"; \
 	    for f in $(COMMON) ../src/worker/lokworker.c $(ONE) $(ONEHTML); do \
 	        $$cc -std=gnu11 $$o $$nb $(INC) -c -o $$d/$$(basename $$f .c).o $$f || exit 1; done; \
-	    python3 -I check_calls.py --platform linux --names $(B)/syms/libc.names $$d/*.o > $$d/calls.txt \
+	    python3 -I ../base/test/check_calls.py --platform linux --names $(B)/syms/libc.names \
+	        --extra calls-linux.txt $$d/*.o > $$d/calls.txt \
 	        || { cat $$d/calls.txt; touch $(B)/syms/FAIL; }; \
 	done; done; [ ! -e $(B)/syms/FAIL ] || exit 1
 	@sed 's/^check_calls: /check-syms: /' $(B)/syms/$$(basename $(CC))-O2/calls.txt
-	@echo "check-syms: src/common, src/worker and src/one use no C library memory/string functions (-O2, -O0)"
+	@echo "check-syms: src/common, src/worker, src/one and base/src/common use no C library memory/string functions (-O2, -O0)"
 
 # check_stamp.py: version numbers for every build - the stamping script
 # (tools/Set-BuildVersion.ps1) applied to a copy of version.h, the guard of
@@ -332,17 +338,23 @@ check-syms: | $(B)
 # zones still hold when they end. UndefinedBehaviorSanitizer only prints by
 # default; halt_on_error makes the unit run fail, and e2e.py reads the logs
 # of the servers.
+# The checks of the coding standards are the base library's, which the
+# server shares with the mail client (base/test, base/tools); where they
+# look and the server's exceptions, each with its reason, are in
+# ../standards.json (base/tools/standards.py says what that file is).
+#
 # check_dsc.py: how strings are passed - by descriptor, by reference. It
 # reads the sources of src/ and fails where the pointer and the length of
 # one descriptor are passed side by side to anything but the system or the
 # string routines, where a string constant is a C array, and where a
-# function of ours takes a C string without being listed there with the
-# reason (dsc.h, "a string's bytes, without handing out its pointer").
+# function of ours takes a C string without being listed in standards.json
+# with the reason (dsc.h, "a string's bytes, without handing out its
+# pointer").
 #
 # check_jumps.py: the jumps (README, "Coding standards", rule 17). It reads
-# the sources of src/ and vmsrt and fails where a goto leads to a label
+# the sources of src/ and fails where a goto leads to a label
 # above it, and where a label is left that no goto leads to; in the sources
-# that have been brought to the whole rule (its list STRICT) also on a
+# that have been brought to the whole rule ("strict" in standards.json) also on a
 # continue, on a break out of a loop, and on an early return that has not
 # been counted.
 #
@@ -372,7 +384,9 @@ check-syms: | $(B)
 # 3) and every descriptor it reads is checked at its head (standard 15), and
 # the parts of the header the script derives - parameters, directions, side
 # effects - still say what the function does. A function changed without
-# "python3 -I tools/fnheader.py --write" afterwards fails here.
+# "python3 -I base/tools/fnheader.py --config standards.json --write" (from
+# the root) afterwards fails here. The base library's own functions are
+# read, not written: its run keeps their headers.
 check: all check-syms check-pe check-loop check-one-pkg check-one-new check-one-page
 	python3 -I ../tools/mk_selftest_docs.py --check
 	python3 -I ../tools/mk_web_assets.py --check
@@ -381,9 +395,9 @@ check: all check-syms check-pe check-loop check-one-pkg check-one-new check-one-
 	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/unit
 	CC="$(CC)" python3 -I check_stamp.py
 	python3 -I check_projects.py
-	python3 -I check_dsc.py
-	python3 -I check_jumps.py
-	python3 -I ../tools/fnheader.py --check
+	python3 -I ../base/test/check_dsc.py --config ../standards.json
+	python3 -I ../base/test/check_jumps.py --config ../standards.json
+	python3 -I ../base/tools/fnheader.py --config ../standards.json --check
 	python3 -I e2e.py
 
 # The same tests under ThreadSanitizer, which cannot be combined with
@@ -462,12 +476,13 @@ $(FB):
 	mkdir -p $(FB)
 
 # the driver itself is not instrumented for coverage: it is not what is
-# being explored
-$(FB)/driver.o: fuzz/driver.c | $(FB)
-	$(CC) -std=gnu11 -O2 -g $(WARN) -fsanitize=address,undefined -c -o $@ $<
+# being explored. It sees the base library's headers for one declaration,
+# mem_fill (dsc.h), which it calls instead of memset.
+$(FB)/driver.o: fuzz/driver.c ../base/src/common/dsc.h | $(FB)
+	$(CC) -std=gnu11 -O2 -g $(WARN) -fsanitize=address,undefined -I../base/src/common -I../base/vmsrt/include -c -o $@ $<
 
 # the product code once, for all targets
-$(FB)/product.a: $(FUZZ_SRC) ../src/common/*.h ../src/one/*.h | $(FB)
+$(FB)/product.a: $(FUZZ_SRC) ../src/common/*.h ../base/src/common/*.h ../src/one/*.h | $(FB)
 	@rm -rf $(FB)/obj && mkdir -p $(FB)/obj
 	@for f in $(FUZZ_SRC); do b=$$(basename $$f .c); flags="$(FUZZ_FLAGS)"; \
 	    case " $(FUZZ_NOCOV) " in *" $$b "*) flags="$(FUZZ_BASE)";; esac; \

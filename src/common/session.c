@@ -88,13 +88,15 @@ void sess_set_free_hook(sess_free_fn fn)
 *   2026-12-06  Bruli       Claude       A OneNote view's notebook goes through the hook
 *   2026-12-12  Bruli       Claude       Its control block head zeroed before the memory goes back
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void free_session(session *s)
 {
-    BLK_IN_OPT(s, session);
+    BLK_IN(s, session);
     /* an edit session first releases its host lock and stops its worker
      * (the hook) - a reading view its view, and the worker when it was the
      * last reader, a OneNote view its notebook; then the ordinary teardown
@@ -119,6 +121,7 @@ static void free_session(session *s)
     str$free1_dx(&s->edit_error);
     str$free1_dx(&s->ref);
     plat_mutex_free(&s->work);
+    plat_mutex_free(&s->line);
     plat_mutex_free(&s->load);
     mem_fill(s->id, 0, SID_LEN);
     /* no block any more: a pointer to it that somebody kept finds a head
@@ -391,6 +394,7 @@ session *sess_new(int anon)
     dsc_init(&s->jobdir); dsc_init(&s->pdf); dsc_init(&s->error); dsc_init(&s->ref);
     dsc_init(&s->edit_error);
     plat_mutex_init(&s->work);
+    plat_mutex_init(&s->line);
     plat_mutex_init(&s->load);
 
     plat_lock(&g_mtx);
@@ -555,6 +559,69 @@ void sess_put(session *s)
     last = s->dead && s->refs == 0;
     plat_unlock(&g_mtx);
     if (last) free_session(s);
+}
+
+/*
+* Function: sess_work
+*
+* Description: Takes the work of the session s - one fetch, conversion or
+*              section read at a time (s->work) - through the line: first the
+*              line, then the work, and the line given back once the work is
+*              had. Whoever waits for the work so holds the line, and a thread
+*              that gave the work back and wants it again stands behind that
+*              one: it cannot take the work past a request that waits, as the
+*              platform's mutex alone would let it (it keeps no order).
+*              sess_work_done gives the work back.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       s          session *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: the work taken in line, so that reading ahead lets others in
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+void sess_work(session *s)
+{
+    BLK_IN(s, session);
+    plat_lock(&s->line);
+    plat_lock(&s->work);
+    plat_unlock(&s->line);
+}
+
+/*
+* Function: sess_work_done
+*
+* Description: Gives back the work of the session s that sess_work took.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       s          session *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: the work taken in line, so that reading ahead lets others in
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+void sess_work_done(session *s)
+{
+    BLK_IN(s, session);
+    plat_unlock(&s->work);
 }
 
 /*

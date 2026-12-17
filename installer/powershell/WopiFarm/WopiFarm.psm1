@@ -48,7 +48,7 @@
 # which holds the sealed cluster password, is readable by the
 # administrators, SYSTEM and the service only.
 #
-# The package installs this module signed (tools\Sign-WopiFiles.ps1, the
+# The package installs this module signed (base\tools\Sign-WopiFiles.ps1, the
 # certificate of the programs), so that it loads where the execution
 # policy is AllSigned.
 

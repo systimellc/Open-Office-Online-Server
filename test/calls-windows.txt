@@ -1,0 +1,9 @@
+# The calls of the C runtime the WOPI server's product code makes on
+# Windows beyond the base library's own (none: base/test/check_calls.py,
+# ALLOWED), each with its reason: "name reason". Read by
+# test/wincheck.sh through check_calls.py --extra.
+_exit                 ends the worker at once, without exit handlers - LibreOffice's own shutdown is what must not run (lokworker.c, quit)
+# compiler support: the handler the compiler names for every __try/__except
+# block (structured exception handling); called by Windows when an
+# exception passes through such a block
+__C_specific_handler  __try/__except around the worker's stack walk (lokworker.c, watch_look), compiler-generated

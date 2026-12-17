@@ -41,6 +41,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "dsc.h"     /* descriptors: reasons (ONE_WHY) are strings like any other */
+#include "wopiblk.h"   /* the server's control block ids */
 
 /* A file chunk reference ([MS-ONESTORE] 2.2.4), normalised to 64-bit. The
  * on-disk forms differ in width and may be "compressed" (stored >> 3); the

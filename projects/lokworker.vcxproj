@@ -53,8 +53,6 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="..\src\worker\lokworker.c" />
-    <ClCompile Include="..\src\common\buf.c" />
-    <ClCompile Include="..\src\common\text.c" />
     <ClCompile Include="..\src\common\wframe.c" />
     <ClCompile Include="..\src\one\onestore.c" />
     <ClCompile Include="..\src\one\onepkg.c" />
@@ -69,8 +67,6 @@
     <ClInclude Include="..\src\worker\pe_names.h" />
     <ClInclude Include="..\src\worker\loop_call.h" />
     <ClInclude Include="..\src\common\wframe.h" />
-    <ClInclude Include="..\src\common\buf.h" />
-    <ClInclude Include="..\src\common\text.h" />
     <ClInclude Include="..\src\one\onestore.h" />
     <ClInclude Include="..\src\one\onepkg.h" />
     <ClInclude Include="..\src\one\fsshttp.h" />
@@ -86,13 +82,13 @@
     <ProjectReference Include="wopicore.vcxproj">
       <Project>{415F8C38-4D05-508C-8CFD-C55314BE1E9D}</Project>
     </ProjectReference>
-    <ProjectReference Include="vmsrt_core.vcxproj">
-      <Project>{A12127F4-0F9D-5658-B8A5-40C80502D46A}</Project>
+    <ProjectReference Include="..\base\projects\base.vcxproj">
+      <Project>{D0432FDE-55D5-524A-B1BD-0D7A7C56AB09}</Project>
     </ProjectReference>
   </ItemGroup>
   <ItemDefinitionGroup>
     <PostBuildEvent>
-      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(SolutionDir)tools\check-syms.ps1" -Nm "$(LLVMInstallDir)\bin\llvm-nm.exe" -Path "$(IntDir)."</Command>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(SolutionDir)base\tools\check-syms.ps1" -Nm "$(LLVMInstallDir)\bin\llvm-nm.exe" -Path "$(IntDir)."</Command>
       <Message>check-syms: no C library memory/string functions in the objects of $(ProjectName)</Message>
     </PostBuildEvent>
   </ItemDefinitionGroup>

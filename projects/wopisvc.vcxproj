@@ -70,10 +70,13 @@
     <ProjectReference Include="vmsrt_core.vcxproj">
       <Project>{A12127F4-0F9D-5658-B8A5-40C80502D46A}</Project>
     </ProjectReference>
+    <ProjectReference Include="..\base\projects\base.vcxproj">
+      <Project>{D0432FDE-55D5-524A-B1BD-0D7A7C56AB09}</Project>
+    </ProjectReference>
   </ItemGroup>
   <ItemDefinitionGroup>
     <PostBuildEvent>
-      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(SolutionDir)tools\check-syms.ps1" -Nm "$(LLVMInstallDir)\bin\llvm-nm.exe" -Path "$(IntDir)."</Command>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(SolutionDir)base\tools\check-syms.ps1" -Nm "$(LLVMInstallDir)\bin\llvm-nm.exe" -Path "$(IntDir)."</Command>
       <Message>check-syms: no C library memory/string functions in the objects of $(ProjectName)</Message>
     </PostBuildEvent>
   </ItemDefinitionGroup>

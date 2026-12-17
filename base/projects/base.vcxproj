@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->
+<!-- base.vcxproj - the base library as one static library: the vmsrt core (zones, descriptors, STR$,
+     LIB$MOVC3/5), the common modules (src\common) and the cryptography (src\crypto). The WOPI server
+     and the mail client link it; a static library gives a program only the objects it refers to.
+     The farm (vmsrt\src\farm*.c) is not in it: only the WOPI server uses the farm, from its own
+     vmsrt_core.vcxproj. Modelled on the WOPI server's vmsrt_core.vcxproj and built with the same
+     settings (common.props: ClangCL, -fno-builtin, check-syms after the build). -->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{D0432FDE-55D5-524A-B1BD-0D7A7C56AB09}</ProjectGuid>
+    <RootNamespace>base</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <PlatformToolset>ClangCL</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <UseDebugLibraries>true</UseDebugLibraries>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+    <Import Project="common.props" />
+  </ImportGroup>
+  <ItemGroup>
+    <ClCompile Include="..\vmsrt\src\movc.c" />
+    <ClCompile Include="..\vmsrt\src\vm_zone.c" />
+    <ClCompile Include="..\vmsrt\src\fatal.c" />
+    <ClCompile Include="..\vmsrt\src\descrip.c" />
+    <ClCompile Include="..\vmsrt\src\str.c" />
+    <ClCompile Include="..\src\common\dsc.c" />
+    <ClCompile Include="..\src\common\text.c" />
+    <ClCompile Include="..\src\common\buf.c" />
+    <ClCompile Include="..\src\common\url.c" />
+    <ClCompile Include="..\src\common\json.c" />
+    <ClCompile Include="..\src\crypto\cr_ctx.c" />
+    <ClCompile Include="..\src\crypto\hash.c" />
+    <ClCompile Include="..\src\crypto\hmac.c" />
+    <ClCompile Include="..\src\crypto\kdf.c" />
+    <ClCompile Include="..\src\crypto\aes.c" />
+    <ClCompile Include="..\src\crypto\gcm.c" />
+    <ClCompile Include="..\src\crypto\aes_x64.c" />
+    <ClCompile Include="..\src\crypto\cbc.c" />
+    <ClCompile Include="..\src\crypto\krb.c" />
+    <ClCompile Include="..\src\crypto\sha3.c" />
+    <ClCompile Include="..\src\crypto\prehash.c" />
+    <ClCompile Include="..\src\crypto\mlkem.c" />
+    <ClCompile Include="..\src\crypto\mldsa.c" />
+    <ClCompile Include="..\src\crypto\slhdsa.c" />
+    <ClCompile Include="..\src\crypto\lms.c" />
+    <ClCompile Include="..\src\crypto\xmss.c" />
+    <ClCompile Include="..\src\crypto\drbg.c" />
+    <ClCompile Include="..\src\crypto\health.c" />
+    <ClCompile Include="..\src\crypto\noise.c" />
+    <ClCompile Include="..\src\crypto\chacha.c" />
+    <ClCompile Include="..\src\crypto\bn.c" />
+    <ClCompile Include="..\src\crypto\rsa.c" />
+    <ClCompile Include="..\src\crypto\rc4.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\vmsrt\src\vrt_int.h" />
+    <ClInclude Include="..\vmsrt\src\vrt_plat.h" />
+    <ClInclude Include="..\src\common\dsc.h" />
+    <ClInclude Include="..\src\common\text.h" />
+    <ClInclude Include="..\src\common\buf.h" />
+    <ClInclude Include="..\src\common\url.h" />
+    <ClInclude Include="..\src\common\json.h" />
+    <ClInclude Include="..\src\crypto\cr.h" />
+    <ClInclude Include="..\src\crypto\cr_int.h" />
+    <ClInclude Include="..\src\crypto\hash.h" />
+    <ClInclude Include="..\src\crypto\hmac.h" />
+    <ClInclude Include="..\src\crypto\kdf.h" />
+    <ClInclude Include="..\src\crypto\aes.h" />
+    <ClInclude Include="..\src\crypto\gcm.h" />
+    <ClInclude Include="..\src\crypto\cbc.h" />
+    <ClInclude Include="..\src\crypto\krb.h" />
+    <ClInclude Include="..\src\crypto\sha3.h" />
+    <ClInclude Include="..\src\crypto\mlkem.h" />
+    <ClInclude Include="..\src\crypto\mldsa.h" />
+    <ClInclude Include="..\src\crypto\slhdsa.h" />
+    <ClInclude Include="..\src\crypto\lms.h" />
+    <ClInclude Include="..\src\crypto\xmss.h" />
+    <ClInclude Include="..\src\crypto\drbg.h" />
+    <ClInclude Include="..\src\crypto\health.h" />
+    <ClInclude Include="..\src\crypto\noise.h" />
+    <ClInclude Include="..\src\crypto\chacha.h" />
+    <ClInclude Include="..\src\crypto\bn.h" />
+    <ClInclude Include="..\src\crypto\rsa.h" />
+    <ClInclude Include="..\src\crypto\rc4.h" />
+  </ItemGroup>
+  <ItemDefinitionGroup>
+    <PostBuildEvent>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(MSBuildThisFileDirectory)..\tools\check-syms.ps1" -Nm "$(LLVMInstallDir)\bin\llvm-nm.exe" -Path "$(TargetPath)"</Command>
+      <Message>check-syms: no C library memory/string functions in $(TargetFileName)</Message>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

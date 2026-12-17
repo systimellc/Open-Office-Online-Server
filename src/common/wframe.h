@@ -42,6 +42,7 @@
 #define WOPI_WFRAME_H
 
 #include "dsc.h"
+#include "wopiblk.h"   /* the server's control block ids */
 #include "buf.h"
 
 /* frame types - commands (service -> worker) are upper case, replies

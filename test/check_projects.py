@@ -30,7 +30,11 @@
 #
 #   1. each project compiles the sources that are its part of the tree:
 #      wopicore all of src/common, wopisvc all of src/win, lokworker all of
-#      src/worker, vmsrt_core the vmsrt sources the test build uses;
+#      src/worker, vmsrt_core the farm of vmsrt (base/vmsrt/src/farm*.c),
+#      and the base library's base.vcxproj - which the server shares with
+#      the mail client, and which its solution builds from base/projects -
+#      the vmsrt sources and the modules of base/src/common the test build
+#      uses;
 #   2. every file a project names exists, spelt as it is named - Windows
 #      does not tell upper from lower case, a checkout on Linux does;
 #   3. no project compiles two sources with the same name (their objects
@@ -116,10 +120,15 @@ def check(cond, msg):
         fails += 1
     return cond
 
-def rel(path):
-    """A path as a project writes it (relative to projects/, backslashes)
-    -> relative to the root of the tree, with slashes."""
-    return os.path.normpath(os.path.join("projects", path.replace("\\", "/"))).replace(os.sep, "/")
+def rel(path, where="projects"):
+    """A path as a project writes it (relative to its directory, where:
+    projects/ or base/projects/, backslashes) -> relative to the root of
+    the tree, with slashes."""
+    return os.path.normpath(os.path.join(where, path.replace("\\", "/"))).replace(os.sep, "/")
+
+# the projects of the solution's C code, and the directory each is in: the
+# server's four, and the base library's static library
+WHERE = {"base": "base/projects"}
 
 def exists_exactly(path):
     """Is there a file with exactly this spelling? (os.path.exists would
@@ -137,11 +146,12 @@ def exists_exactly(path):
 class Project:
     def __init__(self, name):
         self.name = name
-        tree = ET.parse(os.path.join(ROOT, "projects", name + ".vcxproj")).getroot()
+        self.where = WHERE.get(name, "projects")
+        tree = ET.parse(os.path.join(ROOT, self.where, name + ".vcxproj")).getroot()
         self.guid = tree.find(".//%sProjectGuid" % NS).text.upper()
         self.kind = tree.find(".//%sConfigurationType" % NS).text
-        self.sources = [rel(e.get("Include")) for e in tree.iter(NS + "ClCompile") if e.get("Include")]
-        self.named = self.sources + [rel(e.get("Include")) for tag in ("ClInclude", "ResourceCompile", "None")
+        self.sources = [rel(e.get("Include"), self.where) for e in tree.iter(NS + "ClCompile") if e.get("Include")]
+        self.named = self.sources + [rel(e.get("Include"), self.where) for tag in ("ClInclude", "ResourceCompile", "None")
                                      for e in tree.iter(NS + tag) if e.get("Include")]
         # the import libraries the linker is given by name ("a.lib;b.lib;
         # %(AdditionalDependencies)"), lower case and without ".lib"
@@ -169,6 +179,10 @@ def main():
                                                             "wopiui.vcxproj"))
     if not check(names == ["lokworker", "vmsrt_core", "wopicore", "wopisvc"], "the four C projects are there %s" % names):
         return
+    names = ["base"] + names
+    if not check(os.path.isfile(os.path.join(ROOT, "base", "projects", "base.vcxproj")),
+                 "the base library's project is there (base/projects/base.vcxproj)"):
+        return
     proj = dict((n, Project(n)) for n in names)
 
     # --- 1. each project has its part of the tree
@@ -176,15 +190,30 @@ def main():
         make = f.read()
     vmsrt = sorted(os.path.normpath(os.path.join("test", p)).replace(os.sep, "/")
                    for p in re.search(r"(?m)^VMSRT\s*=\s*(.*)$", make).group(1).split())
+    farm = sorted(p for p in c_files("base/vmsrt/src") if os.path.basename(p).startswith("farm"))
     for name, want, what in (("wopicore", c_files("src/common"), "every source in src/common"),
                              ("wopisvc", c_files("src/win"), "every source in src/win"),
                              ("lokworker", c_files("src/worker"), "every source in src/worker"),
-                             ("vmsrt_core", vmsrt, "the vmsrt sources the test build uses")):
+                             ("vmsrt_core", farm, "the farm of vmsrt (base/vmsrt/src/farm*.c)"),
+                             ("base", vmsrt + c_files("base/src/common"),
+                              "the vmsrt sources and the base modules the test build uses")):
         missing = sorted(set(want) - set(proj[name].sources))
         check(not missing, "%s compiles %s%s" % (name, what, missing and " - NOT " + ", ".join(missing) or ""))
     extra = sorted(set(proj["wopicore"].sources) - set(c_files("src/common")))
     check(not extra, "wopicore compiles nothing else: what the tests cover is what Windows gets%s"
           % (extra and " - but " + ", ".join(extra) or ""))
+    extra = sorted(set(proj["vmsrt_core"].sources) - set(farm))
+    check(not extra, "vmsrt_core compiles the farm and nothing else: the core of vmsrt is in the base library, and "
+                     "one source in two libraries of one program is one symbol defined twice%s"
+          % (extra and " - but " + ", ".join(extra) or ""))
+    in_base = set(proj["base"].sources)
+    twice = sorted(s for n in names if n != "base" for s in proj[n].sources if s in in_base)
+    check(not twice, "no project of the server compiles a source of the base library again%s"
+          % (twice and " - but " + ", ".join(twice) or ""))
+    apps = [n for n in names if proj[n].kind == "Application"]
+    unlinked = [n for n in apps if "base" not in [r for r, _ in proj[n].refs]]
+    check(apps and not unlinked, "each program links the base library (a reference to base.vcxproj)%s"
+          % (unlinked and " - NOT " + ", ".join(unlinked) or ""))
 
     # --- 2. and 3.
     for name in names:
@@ -202,12 +231,12 @@ def main():
         sln = f.read()
     listed = dict((m.group(2).replace("\\", "/"), m.group(3).upper())
                   for m in re.finditer(r'(?m)^Project\("\{[0-9A-Fa-f-]+\}"\) = "([^"]+)", "([^"]+)", "(\{[0-9A-Fa-f-]+\})"', sln))
-    check(all(listed.get("projects/%s.vcxproj" % n) == proj[n].guid for n in names) and
+    check(all(listed.get("%s/%s.vcxproj" % (proj[n].where, n)) == proj[n].guid for n in names) and
           "installer/wix/WopiServerSetupWix.wixproj" in listed and
           "installer/wrapper/wopisetup.vcxproj" in listed and "projects/BuildVersion.vcxproj" in listed and
-          "projects/languages.vcxproj" in listed and len(listed) == 8,
-          "the solution lists the four C projects, the language DLLs, the package (WiX), the wizard, and "
-          "BuildVersion - and no other package: the Visual Studio setup project is retired")
+          "projects/languages.vcxproj" in listed and len(listed) == 9,
+          "the solution lists the four C projects, the base library, the language DLLs, the package (WiX), the "
+          "wizard, and BuildVersion - and no other package: the Visual Studio setup project is retired")
     # --- 4b. the version numbers of a build come first. BuildVersion
     # stamps them in its pre-build step; every other project depends on it,
     # so nothing is compiled or packaged before - also when projects are
@@ -229,7 +258,7 @@ def main():
                          sln.replace("\r\n", "\n")):
         deps[m.group(1).replace("\\", "/")] = set(g.upper() for g in re.findall(r"(\{[0-9A-Fa-f-]+\}) = ", m.group(2)))
     late = sorted(p for p in listed if p != "projects/BuildVersion.vcxproj" and bv_guid not in deps.get(p, set()))
-    check(len(deps) == 8 and not late,
+    check(len(deps) == 9 and not late,
           "every other project of the solution depends on BuildVersion%s" % (late and " - NOT " + ", ".join(late) or ""))
     programs = set(proj[n].guid for n in names if proj[n].kind == "Application")
     check(deps.get("installer/wix/WopiServerSetupWix.wixproj", set()) >= programs and len(programs) == 2 and
@@ -241,7 +270,7 @@ def main():
     called = [(m.group(1), os.path.splitext(os.path.basename(m.group(2).replace("\\", "/")))[0])
               for m in re.finditer(r'(?m)^Project\("\{[0-9A-Fa-f-]+\}"\) = "([^"]+)", "([^"]+)", "\{[0-9A-Fa-f-]+\}"', sln)]
     misnamed = sorted("%s (file %s)" % c for c in called if c[0] != c[1])
-    check(len(called) == 8 and not misnamed and len(set(n.lower() for n, _ in called)) == 8,
+    check(len(called) == 9 and not misnamed and len(set(n.lower() for n, _ in called)) == 9,
           "each project is listed under the name of its file, and no two have the same%s"
           % (misnamed and " - NOT " + ", ".join(misnamed) or ""))
 
@@ -324,7 +353,7 @@ def main():
               [dirs[i].get("Name") for i in ("WindowsPowerShellDir", "PsModulesDir", "WopiFarmModuleDir")] ==
               ["WindowsPowerShell", "Modules", "WopiFarm"])
     wixproj_text = read("installer", "wix", "WopiServerSetupWix.wixproj")
-    signs = re.findall(r'-File &quot;\$\(MSBuildThisFileDirectory\)\.\.\\\.\.\\tools\\Sign-WopiFiles\.ps1&quot; '
+    signs = re.findall(r'-File &quot;\$\(MSBuildThisFileDirectory\)\.\.\\\.\.\\base\\tools\\Sign-WopiFiles\.ps1&quot; '
                        r'-Configuration &quot;\$\(Configuration\)&quot; -Path &quot;\$\(WopiPsModuleDir\)\\(WopiFarm\.ps[md]1)&quot;',
                        wixproj_text)
     check(nested and sorted(signs) == ["WopiFarm.psd1", "WopiFarm.psm1"] and
@@ -786,7 +815,7 @@ def main():
     check(not wiz_mem, "the wizard calls no C memory function: its buffers come from a VMSRT zone, its structures "
                        "are cleared with LIB$MOVC5_64%s" % (wiz_mem and " - but it calls " + ", ".join(wiz_mem) or ""))
     tree_c = []
-    for top in ("src", "installer", "test", os.path.join("vmsrt", "src"), os.path.join("vmsrt", "test")):
+    for top in ("src", "installer", "test", os.path.join("base", "vmsrt", "src"), os.path.join("base", "vmsrt", "test")):
         for dirpath, dirs, files in os.walk(os.path.join(ROOT, top)):
             dirs[:] = [d for d in dirs if not d.startswith("build")]
             tree_c += [os.path.join(dirpath, f) for f in files if f.endswith((".c", ".h"))]

@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->
-<!-- vmsrt_core.vcxproj - the vmsrt core (zones, descriptors, STR$, LIB$MOVC3/5), Windows port 0.4.0,
-     and the farm (farm*.c: the OpenVMS Cluster of WOPI servers - connection manager, circuits, lock
-     manager; vmsrt/src/vrt_farm.h). Only wopisvc uses the farm; lokworker links none of it, as a
-     static library gives a program only the objects it refers to. The farm uses Winsock (ws2_32)
+<!-- vmsrt_core.vcxproj - the farm of vmsrt (farm*.c: the OpenVMS Cluster of WOPI servers - connection
+     manager, circuits, lock manager; base/vmsrt/src/vrt_farm.h). The vmsrt core it runs on (zones,
+     descriptors, STR$, LIB$MOVC3/5) is in the base library the server shares with the mail client
+     (base/projects/base.vcxproj); the base leaves the farm out, as only the server uses it - so it
+     is built here, from the base's sources. Only wopisvc links it. The farm uses Winsock (ws2_32)
      and BCrypt, which wopisvc links. -->
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
@@ -40,26 +41,21 @@
     <Import Project="common.props" />
   </ImportGroup>
   <ItemGroup>
-    <ClCompile Include="..\vmsrt\src\movc.c" />
-    <ClCompile Include="..\vmsrt\src\vm_zone.c" />
-    <ClCompile Include="..\vmsrt\src\fatal.c" />
-    <ClCompile Include="..\vmsrt\src\descrip.c" />
-    <ClCompile Include="..\vmsrt\src\str.c" />
-    <ClCompile Include="..\vmsrt\src\farm.c" />
-    <ClCompile Include="..\vmsrt\src\farm_lock.c" />
-    <ClCompile Include="..\vmsrt\src\farm_net.c" />
-    <ClCompile Include="..\vmsrt\src\farm_crypto.c" />
+    <ClCompile Include="..\base\vmsrt\src\farm.c" />
+    <ClCompile Include="..\base\vmsrt\src\farm_lock.c" />
+    <ClCompile Include="..\base\vmsrt\src\farm_net.c" />
+    <ClCompile Include="..\base\vmsrt\src\farm_crypto.c" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="..\vmsrt\src\vrt_int.h" />
-    <ClInclude Include="..\vmsrt\src\vrt_plat.h" />
-    <ClInclude Include="..\vmsrt\src\vrt_farm.h" />
-    <ClInclude Include="..\vmsrt\src\vrt_sys.h" />
-    <ClInclude Include="..\vmsrt\src\vrt_dlm.h" />
+    <ClInclude Include="..\base\vmsrt\src\vrt_int.h" />
+    <ClInclude Include="..\base\vmsrt\src\vrt_plat.h" />
+    <ClInclude Include="..\base\vmsrt\src\vrt_farm.h" />
+    <ClInclude Include="..\base\vmsrt\src\vrt_sys.h" />
+    <ClInclude Include="..\base\vmsrt\src\vrt_dlm.h" />
   </ItemGroup>
   <ItemDefinitionGroup>
     <PostBuildEvent>
-      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(SolutionDir)tools\check-syms.ps1" -Nm "$(LLVMInstallDir)\bin\llvm-nm.exe" -Path "$(TargetPath)"</Command>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(SolutionDir)base\tools\check-syms.ps1" -Nm "$(LLVMInstallDir)\bin\llvm-nm.exe" -Path "$(TargetPath)"</Command>
       <Message>check-syms: no C library memory/string functions in $(TargetFileName)</Message>
     </PostBuildEvent>
   </ItemDefinitionGroup>

@@ -41,6 +41,7 @@
  * (the compiler would emit memcpy/memset); they are zalloc'd and mem_fill'd.
  */
 #include "onemodel.h"
+#include "wopiblk.h"   /* the server's control block ids */
 #include "onerev.h"   /* the revision writer one_doc_save drives */
 #include "onepkg.h"   /* the server packaging, read into the same model */
 
@@ -527,6 +528,7 @@ static size_t obj_index(builder *b, const eguid *k)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Empty 64-bit text descriptor in a new slot
+*   2026-12-12  Bruli       Claude       Makes the head of the control block it fills (dsc.h, "control blocks")
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -612,6 +614,8 @@ static const filedata *find_fd(const builder *b, const uint8_t guid[16])
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Raw bytes (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -619,7 +623,7 @@ static const filedata *find_fd(const builder *b, const uint8_t guid[16])
 static int filedata_bytes(const onestore *s, const filedata *fd, struct dsc64$descriptor *out,
                           const struct dsc$descriptor **mime)
 {
-    BLK_IN_OPT(s, onestore);
+    BLK_IN(s, onestore);
     BLK_IN(fd, filedata);
     /* the MIME type is one of three constants, handed out by address */
     static const $DESCRIPTOR(k_png, "image/png");
@@ -1176,6 +1180,7 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Emptied slot's text is a valid empty string
 *   2026-12-08  Bruli       Claude       The slot gets its identity here (the object index)
+*   2026-12-12  Bruli       Claude       Makes the head of the control block it fills (dsc.h, "control blocks")
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2768,13 +2773,14 @@ void one_doc_info_get(const one_doc *doc, one_doc_info *out)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       Reads 64-bit data
+*   2026-12-13  Bruli       Claude       Its check of text strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static unsigned u8_next(const struct dsc64$descriptor *text, uint64_t *i)
 {
-    DSC64_IN_OPT(text);
+    DSC64_IN(text);
     /* unsigned bytes: lead bytes are compared with values above 0x7F */
     const uint8_t *u = (const uint8_t *) text->dsc64$pq_pointer;
     uint64_t len = u ? text->dsc64$q_length : 0;
@@ -2829,6 +2835,7 @@ static unsigned u8_next(const struct dsc64$descriptor *text, uint64_t *i)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       Takes 64-bit data; stores checked
+*   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2836,7 +2843,7 @@ static unsigned u8_next(const struct dsc64$descriptor *text, uint64_t *i)
 static int enc_utf16le(unsigned int zone, const struct dsc64$descriptor *s, int trailing_nul,
                        struct dsc64$descriptor *out)
 {
-    DSC64_IN_OPT(s);
+    DSC64_IN(s);
     uint64_t i = 0, units = 0, p = 0, len = s->dsc64$pq_pointer ? s->dsc64$q_length : 0;
     uint8_t *buf;
     dsc64_init(out);
@@ -2939,6 +2946,7 @@ static int w1252_byte(unsigned cp)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (one-byte text is edited)
+*   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2946,7 +2954,7 @@ static int w1252_byte(unsigned cp)
 static int enc_w1252(unsigned int zone, const struct dsc64$descriptor *s, int trailing_nul,
                      struct dsc64$descriptor *out, int *bad)
 {
-    DSC64_IN_OPT(s);
+    DSC64_IN(s);
     uint64_t i = 0, n = 0, p = 0, len = s->dsc64$pq_pointer ? s->dsc64$q_length : 0;
     uint8_t *buf;
     dsc64_init(out);
@@ -3000,13 +3008,14 @@ static int enc_w1252(unsigned int zone, const struct dsc64$descriptor *s, int tr
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       64-bit text; returns whether it worked
+*   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int set_text_utf8(unsigned int zone, one_node *n, const struct dsc64$descriptor *s)
 {
-    DSC64_IN_OPT(s);
+    DSC64_IN(s);
     struct dsc64$descriptor text;
     uint64_t len = s->dsc64$pq_pointer ? s->dsc64$q_length : 0;
     dsc64_init(&text);

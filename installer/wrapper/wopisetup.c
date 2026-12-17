@@ -1014,6 +1014,7 @@ static HWND mk(const wchar_t *cls, const wchar_t *txt, DWORD style, int x, int y
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-13  Bruli       Claude       The ellipsis written as \x2026: the sources hold ASCII only
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1038,7 +1039,7 @@ static void create_controls(void)
     g_back = mk(L"BUTTON", L"Back", BS_OWNERDRAW | WS_TABSTOP, BODY_X, by + 10, 96, 34, ID_BACK);
     g_next = mk(L"BUTTON", L"Next", BS_OWNERDRAW | WS_TABSTOP, WIN_W - 224, by + 10, 96, 34, ID_NEXT);
     g_cancel = mk(L"BUTTON", L"Cancel", BS_OWNERDRAW | WS_TABSTOP, WIN_W - 120, by + 10, 96, 34, ID_CANCEL);
-    g_extract = mk(L"BUTTON", L"Extract package…", BS_OWNERDRAW | WS_TABSTOP, BODY_X + 110, by + 10, 150, 34,
+    g_extract = mk(L"BUTTON", L"Extract package\x2026", BS_OWNERDRAW | WS_TABSTOP, BODY_X + 110, by + 10, 150, 34,
                    ID_EXTRACT);
     g_status = mk(L"STATIC", L"", 0, BODY_X, BODY_TOP + 20, WIN_W - BODY_X - 40, 40, 0);
     g_progress = mk(PROGRESS_CLASSW, L"", PBS_MARQUEE, BODY_X, BODY_TOP + 70, WIN_W - BODY_X - 40, 22, 0);

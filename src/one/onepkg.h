@@ -52,6 +52,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "onestore.h"   /* one_fcr, ONE_WHY, dsc.h */
+#include "wopiblk.h"   /* the server's control block ids */
 
 /* An Extended GUID ([MS-FSSHTTPB] 2.2.1.7): a GUID, as its 16 bytes are
  * stored (the first three groups little-endian, [MS-DTYP]), and a number.

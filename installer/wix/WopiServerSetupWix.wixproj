@@ -155,23 +155,22 @@
     The PowerShell module of the farm, signed. The files are copied from
     installer\powershell\WopiFarm into this project's intermediate directory
     and signed there - with the certificate and timestamp of the programs
-    (tools\Sign-WopiFiles.ps1) - so that the sources stay as they are in the
-    repository and the package packs signed files (Product.wxs takes them
+    (base\tools\Sign-WopiFiles.ps1) - so that the sources stay as they are in
+    the repository and the package packs signed files (Product.wxs takes them
     from $(WopiPsModuleDir)). A module that is not signed does not load where
     the execution policy is AllSigned, and a signature is what tells an
-    administrator the cmdlets are the product's. Copied anew with every
-    build: a signed copy of an older source must not be packed. The script
-    leaves an already signed file alone, signs in Release when the
-    certificate is here, and fails where WOPI_SIGN=required (the pipeline)
-    and it cannot sign.
+    administrator the cmdlets are the product's. Copied anew with every build:
+    a signed copy of an older source must not be packed. The script leaves an
+    already signed file alone, signs in Release when the certificate is here,
+    and fails where WOPI_SIGN=required (the pipeline) and it cannot sign.
   -->
   <Target Name="WopiPowerShellModule" AfterTargets="WopiBuildNumbers" BeforeTargets="Compile">
     <ItemGroup>
       <WopiPsModuleFile Include="$(MSBuildThisFileDirectory)..\powershell\WopiFarm\WopiFarm.psm1;$(MSBuildThisFileDirectory)..\powershell\WopiFarm\WopiFarm.psd1" />
     </ItemGroup>
     <Copy SourceFiles="@(WopiPsModuleFile)" DestinationFolder="$(WopiPsModuleDir)" />
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(WopiPsModuleDir)\WopiFarm.psm1&quot;" />
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(WopiPsModuleDir)\WopiFarm.psd1&quot;" />
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\base\tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(WopiPsModuleDir)\WopiFarm.psm1&quot;" />
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\base\tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(WopiPsModuleDir)\WopiFarm.psd1&quot;" />
   </Target>
 
   <!-- wix.targets sets WixTargetsImported; if neither import above found it,
@@ -198,7 +197,7 @@
          is a signed package; the wrapper exe is signed in turn after its own
          build. Sign-WopiFiles.ps1 skips an already-signed file and, without the
          certificate on the machine, leaves it unsigned rather than failing. -->
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(TargetPath)&quot;" />
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\base\tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(TargetPath)&quot;" />
     <Copy SourceFiles="$(TargetPath)"
           DestinationFiles="$(MSBuildThisFileDirectory)..\wrapper\WopiServerSetup.msi" />
   </Target>

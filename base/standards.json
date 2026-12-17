@@ -1,0 +1,276 @@
+{
+  "about": "The settings of the coding-standard checks for the base library itself (tools/standards.py says what this file is). Paths are relative to this directory.",
+  "fnheader": {
+    "product": [
+      "src/common",
+      "src/crypto",
+      "entropyd/src"
+    ],
+    "product_files": [],
+    "vmsrt": [
+      "vmsrt/src",
+      "vmsrt/include"
+    ],
+    "context": [],
+    "skip": {},
+    "no_check": {
+      "dsc_ok": "the fault report: the test of a descriptor itself",
+      "dsc64_ok": "the fault report: the test of a 64-bit descriptor itself",
+      "dsc_fatal": "the fault report of an invalid descriptor (dsc.c)",
+      "dsc_bugcheck": "the fault report of a broken invariant (dsc.c)",
+      "blk_ok": "the fault report: the test of a control block itself",
+      "blk_fatal": "the fault report of an invalid control block (dsc.c)",
+      "fatal_line": "a line of the fault report (dsc.c)",
+      "frame_line": "a line of the call stack in the fault report (dsc.c)",
+      "stderr_line": "the fault report written to stderr (dsc.c)",
+      "append_x64": "an address in the fault report, built in place (dsc.c)",
+      "stack_lines": "the call stack of the fault report (dsc.c)",
+      "fl_text": "the report of a segmentation fault, its lines built in place (dsc.c)",
+      "fl_hex": "the report of a segmentation fault, its lines built in place (dsc.c)",
+      "fl_dec": "the report of a segmentation fault, its lines built in place (dsc.c)",
+      "fl_out": "the report of a segmentation fault, its lines built in place (dsc.c)",
+      "fault_head": "the report of a segmentation fault (dsc.c)",
+      "addr_where": "the report of a segmentation fault: where an address is (dsc.c)",
+      "fault_filter": "the report of a segmentation fault on Windows (dsc.c)",
+      "fault_signal": "the report of a segmentation fault on POSIX systems (dsc.c)"
+    },
+    "no_check_files": [],
+    "callers_outside": true
+  },
+  "check_dsc": {
+    "sources": [
+      "src/common",
+      "src/crypto",
+      "entropyd/src"
+    ],
+    "context": [],
+    "skip": {},
+    "pair_ok": {
+      "write": {
+        "files": [
+          "dsc.c"
+        ],
+        "why": "the system: the fault report written to stderr takes the length and reads no further"
+      },
+      "WriteFile": {
+        "files": [
+          "dsc.c"
+        ],
+        "why": "the system: the fault report written on Windows takes the length and reads no further"
+      },
+      "valid_run": {
+        "files": [
+          "text.c"
+        ],
+        "why": "the string routines taking a descriptor apart, once: inside utf8_valid_dx and utf8_valid_dx64"
+      },
+      "dsc_view": {
+        "files": [
+          "dsc.c"
+        ],
+        "why": "the string routines taking a descriptor apart, once: inside dsc64_text, a piece of 64-bit data as a string"
+      },
+      "mem_move": {
+        "files": [
+          "buf.c"
+        ],
+        "why": "the string routines taking a descriptor apart, once: the bytes appended to a buffer"
+      }
+    },
+    "cstr_ok": {
+      "z_len": "dsc.c: the length of a NUL-terminated string an API handed over",
+      "dsc64_from_z": "dsc.c: the 64-bit view made of such a string - the place such text gets its descriptor",
+      "flush": "text.c: flushes a local character buffer of url_enc_append",
+      "add": "buf.c: the one place bytes enter a buffer, behind buf_append and buf_append64"
+    },
+    "ptrlen_ok": {
+      "dsc_view": "dsc.c: a routine that MAKES a descriptor of an address and a length - where memory enters the program, with its checks",
+      "dsc64_view": "dsc.c: the same for 64-bit data",
+      "set64": {
+        "files": [
+          "dsc.c"
+        ],
+        "why": "dsc.c: the same, inside dsc64_view and its kin"
+      },
+      "dsc_copy_out": "dsc.c: bytes out of a descriptor into a fixed-size field; the bound is the field's size",
+      "dsc64_get": "dsc.c: the same for 64-bit data",
+      "mem_move": "dsc.c: the byte copy everything else is built on",
+      "mem_eq": "dsc.c: the byte comparison everything else is built on",
+      "mem_eq_ct": "dsc.c: the byte comparison in constant time, for secrets",
+      "add": {
+        "files": [
+          "buf.c"
+        ],
+        "why": "buf.c: the one place bytes enter a buffer, behind buf_append and buf_append64"
+      },
+      "utf8_seq": {
+        "files": [
+          "text.c"
+        ],
+        "why": "text.c: UTF-8 sequence by sequence, behind utf8_valid_dx and utf8_valid_dx64"
+      },
+      "valid_run": {
+        "files": [
+          "text.c"
+        ],
+        "why": "text.c: the same, a run of sequences"
+      },
+      "utf8_cp": {
+        "files": [
+          "text.c"
+        ],
+        "why": "text.c: character by character, behind utf8_to_utf16_dx, which checks its descriptors once where a helper that took the descriptor would check it again for every character"
+      }
+    }
+  },
+  "check_jumps": {
+    "sources": [
+      "src/common",
+      "src/crypto",
+      "entropyd/src",
+      "vmsrt/src"
+    ],
+    "strict": {
+      "vmsrt/src/movc.c": {
+        "returns": 7,
+        "why": "LIB$MOVC3/5 and their 64-bit forms: an argument that is missing (LIB$_WRONUMARG, SS$_ACCVIO), a length the address space cannot hold (LIB$_INVARG, SS$_ACCVIO)"
+      },
+      "vmsrt/src/ots.c": {
+        "returns": 5,
+        "why": "the OTS$ moves: a length below zero (LIB$_INVARG), an argument that is missing (LIB$_WRONUMARG, SS$_ACCVIO)"
+      },
+      "vmsrt/src/descrip.c": {
+        "returns": 31,
+        "why": "the descriptor routines: a failed status of a call handed on, no memory, a result longer than a string can be (STR$_STRTOOLON), a bound or an argument that does not fit (SS$_BADPARAM, SS$_ACCVIO, SS$_UNSUPPORTED), an element that is not there (STR$_NOELEM, STR$_INVDELIM)"
+      },
+      "vmsrt/src/str.c": {
+        "returns": 23,
+        "why": "the STR$ routines: a failed status of a call handed on, no memory, a result longer than a string can be (STR$_STRTOOLON), a bound or an argument that does not fit (SS$_BADPARAM, SS$_ACCVIO, SS$_UNSUPPORTED), an element that is not there (STR$_NOELEM, STR$_INVDELIM)"
+      },
+      "vmsrt/src/fatal.c": {
+        "returns": 0,
+        "why": "the report of a program error: it has no early return at all"
+      },
+      "src/crypto/hash.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/hmac.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/cr_ctx.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/aes_x64.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/kdf.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/aes.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/gcm.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/cbc.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/krb.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/sha3.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/prehash.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/mlkem.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/mldsa.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/slhdsa.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/lms.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/xmss.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/drbg.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/health.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/noise.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/chacha.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/rc4.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/bn.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "src/crypto/rsa.c": {
+        "returns": 0,
+        "why": "the base library's cryptography, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "entropyd/src/entropyd.c": {
+        "returns": 0,
+        "why": "the entropy daemon, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "entropyd/src/pool.c": {
+        "returns": 0,
+        "why": "the entropy daemon, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "entropyd/src/ntp.c": {
+        "returns": 0,
+        "why": "the entropy daemon, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "entropyd/src/proto.c": {
+        "returns": 0,
+        "why": "the entropy daemon, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "entropyd/src/entc.c": {
+        "returns": 0,
+        "why": "the entropy daemon, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "entropyd/src/plat_posix.c": {
+        "returns": 0,
+        "why": "the entropy daemon, written to the whole rule from its first line: no function of it leaves early"
+      },
+      "entropyd/src/plat_win.c": {
+        "returns": 0,
+        "why": "the entropy daemon, written to the whole rule from its first line: no function of it leaves early"
+      }
+    }
+  }
+}

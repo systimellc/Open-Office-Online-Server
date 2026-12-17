@@ -210,6 +210,7 @@ unsigned int dsc_from_w(struct dsc$descriptor *out, const wchar_t *w, int len)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-13  Bruli       Claude       Its check of w strict: NULL passed it, and no caller hands it one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -217,7 +218,7 @@ unsigned int dsc_from_w(struct dsc$descriptor *out, const wchar_t *w, int len)
 unsigned int dsc_from_wd(struct dsc$descriptor *out, const struct dsc$descriptor *w, int nchars)
 {
     DSC_IN(out);
-    DSC_IN_OPT(w);
+    DSC_IN(w);
     const wchar_t *p = WBUF(w);
     size_t have = WCHARS(w), n;
     if (nchars < 0) {
@@ -654,30 +655,111 @@ void plat_log_set_keep_days(int days)
 }
 
 /*
-* Function: local_yyyymmdd
+* Function: log_time_of
 *
-* Description: local date as YYYYMMDD; the rotation boundary is local midnight
+* Description: The fields of the SYSTEMTIME s as a log_time (text.h) into t:
+*              the stamp is checked and written in src/common/text.c, which
+*              knows no Windows type. The day of the week and the milliseconds
+*              are not part of a stamp.
 *
 * Parameters:
 *
-*       None
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       t          log_time *    -               OUT
+*       s          SYSTEMTIME *  const           IN
 *
 * Side effects: None.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-13  Bruli       Claude       New (log stamps in local time)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int local_yyyymmdd(void)
+static void log_time_of(log_time *t, const SYSTEMTIME *s)
 {
-    SYSTEMTIME lt;
-    GetLocalTime(&lt);
-    return lt.wYear * 10000 + lt.wMonth * 100 + lt.wDay;
+    t->year = s->wYear;
+    t->month = s->wMonth;
+    t->day = s->wDay;
+    t->hour = s->wHour;
+    t->minute = s->wMinute;
+    t->second = s->wSecond;
 }
+
+/*
+* Function: log_now
+*
+* Description: The time now, from ONE reading of the clock: the UTC time into
+*              *utc, and into *local the local time of that same instant by the
+*              time zone's rules for it (summer time included). Two readings -
+*              GetLocalTime beside GetSystemTime - could fall on either side of
+*              the change to or from summer time, and a line would carry an
+*              hour that does not go with its offset. The conversion's output
+*              is cleared first: when it fails it says nothing about it, and
+*              nothing unset is read. What the system answers is checked, not
+*              trusted (log_offset, text.c): 1 if *local is the local time of
+*              *utc - a valid time of the same second, no further from UTC than
+*              the widest time zone - else 0, and *local is not to be used.
+*              Everything the log does by the local day - the stamp, the day a
+*              line is filed under, the age of an archive - takes it from here.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       utc        log_time *  -               OUT
+*       local      log_time *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: one checked reading of the clock for all the log does by the local day
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int log_now(log_time *utc, log_time *local)
+{
+    SYSTEMTIME st, sl;
+    int converted, minutes;
+    mem_fill(&sl, 0, sizeof sl);
+    GetSystemTime(&st);
+    converted = SystemTimeToTzSpecificLocalTime(NULL, &st, &sl) != 0;
+    log_time_of(utc, &st);
+    log_time_of(local, &sl);
+    return log_offset(converted ? local : (const log_time *) 0, utc, &minutes);
+}
+
+/*
+* Function: log_ymd
+*
+* Description: The date of t as the number YYYYMMDD: the day a log file belongs
+*              to (g_logdate), whose digits are its archive's name
+*              (rotate_daily_locked).
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       t          log_time *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: a date as the number a log file is named by
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int log_ymd(const log_time *t)
+{
+    return (int) (t->year * 10000u + t->month * 100u + t->day);
+}
+
 
 static void log_put(int level, const struct dsc$descriptor *raw, int event, int try_lock);
 
@@ -738,6 +820,7 @@ static void fatal_to_log(const struct dsc$descriptor *line)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-13  Bruli       Claude       The log's day from the checked local time (log_now), or not known
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -749,6 +832,7 @@ void win_log_open(const struct dsc$descriptor *data_dir, const struct dsc$descri
     static const $DESCRIPTOR(k_logs, "\\logs");
     static const $DESCRIPTOR(k_file, "\\wopiserver.log");
     $DESCRIPTOR_D(p);
+    log_time ut, lt;
     unsigned int st;
     dsc_init(&g_logpath);
     dsc_init(&g_logdir);
@@ -767,7 +851,10 @@ void win_log_open(const struct dsc$descriptor *data_dir, const struct dsc$descri
     if (!g_logpath.dsc$w_length) return;
     g_logfile = CreateFileW(W(&g_logpath), FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
                             FILE_ATTRIBUTE_NORMAL, NULL);
-    g_logdate = local_yyyymmdd();   /* the day the live log belongs to */
+    /* the day the live log belongs to - or 0, not known: the system gave no
+     * sane local time (log_now). The first line that has one sets it then
+     * (log_put); until it does, the log is not rotated. */
+    g_logdate = log_now(&ut, &lt) ? log_ymd(&lt) : 0;
     /* from now on a fault report goes where the administrator looks */
     dsc_set_fatal_output(fatal_to_log);
 }
@@ -845,20 +932,75 @@ void win_event(int level, const struct dsc$descriptor *msg)
 }
 
 /*
+* Function: archive_day
+*
+* Description: 1 and, in *day, the number of the day (log_day) the file fd is
+*              the archive of, if its name begins as an archive's does: the
+*              eight digits of a date that exists, and a '-'
+*              (YYYYMMDD-wopiserver.log, rotate_daily_locked). The name is
+*              Windows' answer: it is read no further than those nine places of
+*              the field it stands in, and the first that is no digit - the
+*              name's own end included - ends the reading. A name whose digits
+*              are no date is not one of this program's archives, and is not
+*              touched for its age.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       fd         WIN32_FIND_DATAW *  const           IN
+*       day        long *              -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-13  Bruli       Claude       New: the day an archive is of, by its name; a name that is no date is none
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int archive_day(const WIN32_FIND_DATAW *fd, long *day)
+{
+    log_time t;
+    unsigned v[8], i;
+    int ok = 1;
+    *day = 0;
+    for (i = 0; ok && i < 8u; i++) {
+        ok = fd->cFileName[i] >= L'0' && fd->cFileName[i] <= L'9';
+        if (ok) v[i] = (unsigned) (fd->cFileName[i] - L'0');
+    }
+    ok = ok && fd->cFileName[8] == L'-';
+    if (ok) {
+        t.year = v[0] * 1000u + v[1] * 100u + v[2] * 10u + v[3];
+        t.month = v[4] * 10u + v[5];
+        t.day = v[6] * 10u + v[7];
+        t.hour = 0;
+        t.minute = 0;
+        t.second = 0;
+        ok = log_day(&t, day);
+    }
+    return ok;
+}
+
+/*
 * Function: win_log_cleanup
 *
 * Description: Delete rotated logs older than the retention window. A rotated
 *              log is named <logdir>\YYYYMMDD-wopiserver.log; the live
 *              wopiserver.log has no date prefix and so is never matched.
 *              g_log_keep is the number of days kept (0 = keep forever, nothing
-*              deleted). The cutoff date is computed with Win32 FILETIME day
-*              arithmetic, which is calendar-correct across month and year
-*              ends; each archive's own YYYYMMDD is then compared as an
-*              integer, and YYYYMMDD orders real calendar dates correctly. The
-*              enumeration mirrors plat_fonts_copy: each UTF-16 file name
-*              becomes a UTF-8 descriptor (dsc_from_w), the delete path is
-*              built with STR$, then converted back for DeleteFileW. No lock is
-*              taken: these are closed archive files, not the open handle.
+*              deleted). An archive goes when the days between its date and
+*              today are more than that: today is the local day of one checked
+*              reading of the clock (log_now), each archive's day is the date
+*              its name begins with (archive_day), and the days between the two
+*              are counted by the program itself (log_day) - calendar-correct
+*              across month and year ends, and no call into the system. Where
+*              today is not known, nothing is deleted. The enumeration mirrors
+*              plat_fonts_copy: each UTF-16 file name becomes a UTF-8
+*              descriptor (dsc_from_w), the delete path is built with STR$,
+*              then converted back for DeleteFileW. No lock is taken: these are
+*              closed archive files, not the open handle.
 *
 * Parameters:
 *
@@ -870,6 +1012,7 @@ void win_event(int level, const struct dsc$descriptor *msg)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-13  Bruli       Claude       Today from the checked local time; ages counted here, no FILETIME calls
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -882,50 +1025,38 @@ void win_log_cleanup(void)
     $DESCRIPTOR_D(wpat);
     WIN32_FIND_DATAW fd;
     HANDLE f = INVALID_HANDLE_VALUE;
-    SYSTEMTIME lt;
-    FILETIME ft;
-    ULARGE_INTEGER u;
-    int cutoff;
-    if (g_log_keep == 0 || !g_logdir.dsc$w_length) return;   /* retention disabled */
-    /* cutoff = local midnight today, minus g_log_keep days, as YYYYMMDD */
-    GetLocalTime(&lt);
-    lt.wHour = lt.wMinute = lt.wSecond = lt.wMilliseconds = 0;
-    if (!SystemTimeToFileTime(&lt, &ft)) return;
-    u.LowPart = ft.dwLowDateTime;
-    u.HighPart = ft.dwHighDateTime;
-    u.QuadPart -= (ULONGLONG) g_log_keep * 86400ULL * 10000000ULL;   /* days -> 100 ns */
-    ft.dwLowDateTime = u.LowPart;
-    ft.dwHighDateTime = u.HighPart;
-    if (!FileTimeToSystemTime(&ft, &lt)) return;
-    cutoff = lt.wYear * 10000 + lt.wMonth * 100 + lt.wDay;
-    if ($VMS_STATUS_SUCCESS(str$concat(&pat, &g_logdir, &k_glob, DSC_END)) && $VMS_STATUS_SUCCESS(dsc_to_w(&wpat, &pat)))
+    log_time ut, lt;
+    long today = 0, then = 0;
+    int more;
+    /* Nothing is looked for where no log is kept for a number of days
+     * (retention off, no log directory), and where today is not known: the
+     * system gave no sane local time (log_now), and a day that is not known
+     * ages no file. */
+    if (g_log_keep != 0 && g_logdir.dsc$w_length && log_now(&ut, &lt) && log_day(&lt, &today) &&
+        $VMS_STATUS_SUCCESS(str$concat(&pat, &g_logdir, &k_glob, DSC_END)) && $VMS_STATUS_SUCCESS(dsc_to_w(&wpat, &pat)))
         f = FindFirstFileExW(W(&wpat), FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, 0);
     str$free1_dx(&pat);
     str$free1_dx(&wpat);
-    if (f == INVALID_HANDLE_VALUE) return;
-    do {
+    more = f != INVALID_HANDLE_VALUE;
+    while (more) {
         $DESCRIPTOR_D(name);
         $DESCRIPTOR_D(path);
         $DESCRIPTOR_D(wpath);
-        const wchar_t *n = fd.cFileName;
-        int i, date = 0;
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-        /* the glob also matches e.g. "x-wopiserver.log"; require exactly eight
-         * leading digits and the '-' so only our dated archives are touched */
-        for (i = 0; i < 8; i++) {
-            if (n[i] < L'0' || n[i] > L'9') { date = -1; break; }
-            date = date * 10 + (int) (n[i] - L'0');
-        }
-        if (date < 0 || n[8] != L'-' || date >= cutoff) continue;   /* not dated, or still within the window */
-        if ($VMS_STATUS_SUCCESS(dsc_from_w(&name, fd.cFileName, -1)) &&
+        /* The glob also matches e.g. "x-wopiserver.log": only a name that
+         * begins as an archive's (archive_day) is one, and it goes when its
+         * day lies further back than the days kept - the days between two
+         * dates, counted by the program (log_day). */
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && archive_day(&fd, &then) &&
+            today - then > (long) g_log_keep && $VMS_STATUS_SUCCESS(dsc_from_w(&name, fd.cFileName, -1)) &&
             $VMS_STATUS_SUCCESS(str$concat(&path, &g_logdir, &k_bs, &name, DSC_END)) &&
             $VMS_STATUS_SUCCESS(dsc_to_w(&wpath, &path)))
             DeleteFileW(W(&wpath));
         str$free1_dx(&name);
         str$free1_dx(&path);
         str$free1_dx(&wpath);
-    } while (FindNextFileW(f, &fd));
-    FindClose(f);
+        more = FindNextFileW(f, &fd) != 0;
+    }
+    if (f != INVALID_HANDLE_VALUE) FindClose(f);
 }
 
 /*
@@ -1042,40 +1173,6 @@ void plat_log(int level, const struct dsc$descriptor *raw)
 }
 
 /*
-* Function: log_time_of
-*
-* Description: The fields of the SYSTEMTIME s as a log_time (text.h) into t:
-*              the stamp is checked and written in src/common/text.c, which
-*              knows no Windows type. The day of the week and the milliseconds
-*              are not part of a stamp.
-*
-* Parameters:
-*
-*       Parameter  Datatype      const/volatile  Input/Output/Both
-*       t          log_time *    -               OUT
-*       s          SYSTEMTIME *  const           IN
-*
-* Side effects: None.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-13  Bruli       Claude       New (log stamps in local time)
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static void log_time_of(log_time *t, const SYSTEMTIME *s)
-{
-    t->year = s->wYear;
-    t->month = s->wMonth;
-    t->day = s->wDay;
-    t->hour = s->wHour;
-    t->minute = s->wMinute;
-    t->second = s->wSecond;
-}
-
-/*
 * Function: log_put
 *
 * Description: plat_log, and the fault report: event says whether a warning or
@@ -1091,16 +1188,18 @@ static void log_time_of(log_time *t, const SYSTEMTIME *s)
 *       event      int               -               IN
 *       try_lock   int               -               IN
 *
-* Side effects: Writes files, pipes or devices (WriteFile).
-*               Through rotate_daily_locked, win_event: changes g_evsrc,
-*               g_logdate and g_logfile; creates, moves or deletes files and
-*               directories; opens or creates files; writes the Event Log.
+* Side effects: Changes g_logdate.
+*               Writes files, pipes or devices (WriteFile).
+*               Through rotate_daily_locked, win_event: changes g_evsrc and
+*               g_logfile; creates, moves or deletes files and directories;
+*               opens or creates files; writes the Event Log.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-13  Bruli       Claude       Stamp in local time with its offset, from one clock reading; rotated on its day
+*   2026-12-13  Bruli       Claude       The clock read by log_now; a day not known at the open set by the first line
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1119,9 +1218,8 @@ static void log_put(int level, const struct dsc$descriptor *raw, int event, int 
      * from 4, TRACE from 5 - so raising LoggingLevel only ever adds lines */
     static const int need[] = { 3, 2, 1, 4, 5 };
     static const $DESCRIPTOR(m_lost, "(a log message was lost: out of memory)");
-    SYSTEMTIME st, sl;
     log_time ut, lt;
-    int local_ok, minutes;
+    int local_ok;
     $DESCRIPTOR_D(stamp);
     $DESCRIPTOR_D(line);
     $DESCRIPTOR_D(clean);
@@ -1131,22 +1229,11 @@ static void log_put(int level, const struct dsc$descriptor *raw, int event, int 
     /* never the text as it came: if it cannot be cleaned, a constant says
      * that something is missing */
     if (!$VMS_STATUS_SUCCESS(log_clean(&clean, raw, LOG_LINE_MAX))) msg = &m_lost;
-    /* The stamp is the local time, with its offset from UTC. Both come from
-     * one reading of the clock: the UTC time, and the local time of that
-     * same instant by the time zone's rules for it (summer time included).
-     * Two readings - GetLocalTime besides - could fall on either side of the
-     * change to or from summer time, and the line would carry an hour that
-     * does not go with its offset. sl is cleared first: when the conversion
-     * fails it says nothing about sl, and nothing unset is read. What the
-     * system answers is checked (log_offset, log_stamp in text.c), not
-     * trusted: a local time that is not sane is not written, the UTC time
-     * with its 'Z' is, and the log is not rotated on that line. */
-    mem_fill(&sl, 0, sizeof sl);
-    GetSystemTime(&st);
-    local_ok = SystemTimeToTzSpecificLocalTime(NULL, &st, &sl) != 0;
-    log_time_of(&ut, &st);
-    log_time_of(&lt, &sl);
-    local_ok = log_offset(local_ok ? &lt : (const log_time *) 0, &ut, &minutes);
+    /* The stamp is the local time, with its offset from UTC, where the
+     * system gives a sane one (log_now: one reading of the clock, checked);
+     * else the UTC time with its 'Z', and the log is not rotated on that
+     * line. */
+    local_ok = log_now(&ut, &lt);
     /* a log line: the statuses of the stamp and the line not checked (see dsc.h) */
     log_stamp(&stamp, local_ok ? &lt : (const log_time *) 0, &ut);
     str$concat(&line, &stamp, lv[level], msg, &k_crlf, DSC_END);
@@ -1155,13 +1242,15 @@ static void log_put(int level, const struct dsc$descriptor *raw, int event, int 
             /* rotate on a day change so each day lands in its own dated file.
              * The day is the local date of the line's own stamp, so a line
              * stamped after midnight is the first line of the new file;
-             * g_logdate==0 means the log is not open yet. Not while a fault
-             * is reported: the rotation is work that may fail. Not on a line
-             * without a sane local time either: its day is not known, and
-             * the next line that has one rotates. */
-            if (!try_lock && g_logdate && local_ok) {
-                int today = (int) (lt.year * 10000u + lt.month * 100u + lt.day);
-                if (today != g_logdate) rotate_daily_locked(today);
+             * g_logdate==0 means the day was not known when the log was
+             * opened, and the first line that has one sets it. Not while a
+             * fault is reported: the rotation is work that may fail. Not on
+             * a line without a sane local time either: its day is not known,
+             * and the next line that has one rotates. */
+            if (!try_lock && local_ok) {
+                int today = log_ymd(&lt);
+                if (!g_logdate) g_logdate = today;   /* not known when the log was opened */
+                else if (today != g_logdate) rotate_daily_locked(today);
             }
             if (g_logfile != INVALID_HANDLE_VALUE)
                 WriteFile(g_logfile, line.dsc$a_pointer, (DWORD) line.dsc$w_length, &w, NULL);

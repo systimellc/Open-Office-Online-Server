@@ -300,15 +300,13 @@ SHGetKnownFolderPath                         setup wincfg
 # ---- time ------------------------------------------------------------------
 # Clocks and the calendar.
 _time64                                      vm_zone
-FileTimeToSystemTime                         setup winplat
-GetLocalTime                                 winplat
+FileTimeToSystemTime                         setup
 GetSystemTime                                winplat
 GetSystemTimeAsFileTime                      setup
 GetSystemTimePreciseAsFileTime               winplat
 GetTickCount64                               farm farm_lock farm_net lokworker winplat
 QueryPerformanceCounter                      editworker lokworker
 QueryPerformanceFrequency                    editworker lokworker
-SystemTimeToFileTime                         winplat
 SystemTimeToTzSpecificLocalTime              winplat
 
 # ---- text ------------------------------------------------------------------
