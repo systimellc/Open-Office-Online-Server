@@ -914,6 +914,7 @@ static void receive_failed(unsigned thread, ULONG rc, ULONG *last, unsigned *rep
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-19  Bruli       Claude       HTTP.sys's count of bytes checked against the buffer it was given
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -985,6 +986,20 @@ static DWORD WINAPI worker(LPVOID arg)
             receive_failed(n, rc, &last_err, &err_repeats);
             /* an error that returns at once must not become a busy loop */
             Sleep(100);
+            continue;
+        }
+        /* The count of bytes HTTP.sys says it wrote is its claim, and is
+         * not believed either (README, "What comes back is not believed"):
+         * it is what every address of the request is checked against (rb,
+         * below), so a count past the buffer it was given would let those
+         * checks pass for bytes that are not ours, and one short of the
+         * request's fixed part leaves nothing to check. Such a request is
+         * answered 400 and logged as a receive that failed with invalid
+         * data - HTTP.sys has not been seen to do it; this is defence in
+         * depth. Its number lies in the buffer, which is cap bytes long. */
+        if (got < sizeof(HTTP_REQUEST_V1) || got > cap) {
+            receive_failed(n, ERROR_INVALID_DATA, &last_err, &err_repeats);
+            simple_error(q->RequestId, 400);
             continue;
         }
 

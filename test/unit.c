@@ -1439,7 +1439,8 @@ static void t_editor(void)
         ok = ok && !wf_arg_ok(WF_KIND_SLIDES, WF_ARG_SLIDE, &v);
         v = tv("Slide 3");
         CHECK(ok && !wf_arg_ok(WF_KIND_SLIDES, WF_ARG_SLIDE, &v),
-              "a slide is gone to by its place and its name, only in a presentation, and by no command of LibreOffice's");        /* a presentation's ribbon (from 0.54.0): the values, the commands
+              "a slide is gone to by its place and its name, only in a presentation, and by no command of LibreOffice's");
+        /* a presentation's ribbon (from 0.54.0): the values, the commands
          * built of them, and what is refused */
         {
             static const char *const good[][2] = {

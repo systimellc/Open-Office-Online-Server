@@ -1,4 +1,4 @@
-# Open Office Online Server 0.54.0 – C on vmsrt, Windows service, LibreOffice back end
+# Open Office Online Server 1.0 – C on vmsrt, Windows service, LibreOffice back end
 
 A WOPI server (the protocol of Office Online Server) for SharePoint Server,
 Exchange Server and other WOPI hosts, written in C on the vmsrt runtime and
@@ -870,7 +870,15 @@ differ from it by what the compiler and the Windows SDK add of their own.
 
 **What comes back is not believed.** A count the system returns is
 compared with the room it was given before a byte is used (`WinHttpReadData`
-in `httpclient.c`: "WinHTTP's count is its claim"). Text the system wrote
+in `httpclient.c`: "WinHTTP's count is its claim"). So is what HTTP.sys
+hands back for a request (`httpsys.c`): its count of the bytes it wrote
+must lie within the buffer the service gave it - a request where it does
+not is answered 400 and logged -, and every pointer and length of the
+`HTTP_REQUEST` - the URL, each header's name and value, the table of the
+other headers, the table of the pieces of the body and each piece, the
+address of the client - is checked against those bytes (`dsc64_holds`)
+before it becomes a string; what is not inside them is taken as not there
+(a header is missing, a body cannot be had). Text the system wrote
 into a buffer is read up to its end mark, but never past the buffer
 (`dsc_from_wd`), and it is converted by the program's own strict
 converter, which refuses what is not UTF-16. The worker looks for the end
@@ -885,10 +893,6 @@ the next ones are:
   that serves requests, which never calls them. A program of its own for
   setup would take them, and the libraries they come from, out of the
   service.
-- What http.sys hands back for a request (`HTTP_REQUEST`: pointers and
-  lengths that are to lie in the buffer the service gave) is used as it
-  comes (`httpsys.c`). Each of them can be checked against that buffer
-  before it becomes a string.
 - Text of Windows whose room is known is still read to its end mark alone
   in some places (`dsc_from_w(..., -1)` and `w_len`: the name of a
   directory entry, an argument of the setup command).
@@ -1090,7 +1094,7 @@ installed anywhere therefore needs numbers of its own - a version
 it, and a new ProductCode.
 
 A Git checkout does not have them. It carries the developer values:
-version 0.54.0, commit `dev`, one ProductCode. They come from one of three
+version 1.0.0, commit `dev`, one ProductCode. They come from one of three
 places:
 
 | Built from | Numbers | Build number |
@@ -4860,6 +4864,14 @@ refused; and XML escaping took time with the square of the length. Since
 then: nothing in 300 seconds per target.
 
 ## Status
+
+**1.0.** From 1.0.0 on the version begins with 1: the server of 0.54 -
+tested on SharePoint Server Subscription Edition and SharePoint Server
+2019, single-server and multi-server - with the presentation ribbon and
+the checks of 0.54's last commits is 1.0. The third number stays the
+number of the build (`1.0.<build>`, see [Version numbers](#version-numbers)),
+and every 1.0 build is higher than every 0.54 one, so Windows Installer
+takes it as an upgrade.
 
 Done in this step:
 
