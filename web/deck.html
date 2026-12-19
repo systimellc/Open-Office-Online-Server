@@ -23,11 +23,36 @@
 <symbol id="i-fit" viewBox="0 0 20 20"><path d="M3 4v12M17 4v12M6 10h8"/><path d="M8 8 6 10l2 2M12 8l2 2-2 2"/></symbol>
 <symbol id="i-down" viewBox="0 0 20 20"><path d="M6.5 8.5 10 12l3.5-3.5"/></symbol>
 <symbol id="i-more" viewBox="0 0 20 20"><circle class="dot" cx="5" cy="10" r="1.3"/><circle class="dot" cx="10" cy="10" r="1.3"/><circle class="dot" cx="15" cy="10" r="1.3"/></symbol>
+<symbol id="i-picture" viewBox="0 0 20 20"><path d="M2.5 4.5h15v11h-15z"/><path d="M2.5 13.5l4-4 3 3 2.5-2.5 5.5 5.5"/><circle cx="13" cy="7.5" r="1.25"/></symbol>
+<symbol id="i-textbox" viewBox="0 0 20 20"><path d="M2.5 3.5h15v13h-15z" stroke-dasharray="2 1.5"/><path d="M6 7h8M10 7v7"/></symbol>
+<symbol id="i-shapes" viewBox="0 0 20 20"><circle cx="7" cy="7" r="4"/><path d="M10 11.5h7v6h-7z"/></symbol>
+<symbol id="i-table" viewBox="0 0 20 20"><path d="M2.5 3.5h15v13h-15zM2.5 8h15M2.5 12.5h15M7.5 3.5v13M12.5 3.5v13"/></symbol>
+<symbol id="i-layout" viewBox="0 0 20 20"><path d="M2.5 3.5h15v13h-15zM5 6h10M5 9h4.5v5H5zM11.5 9H15v5h-3.5z"/></symbol>
+<symbol id="i-size" viewBox="0 0 20 20"><path d="M2.5 5.5h15v9h-15z"/><path d="M5 10h10M6.5 8.5 5 10l1.5 1.5M13.5 8.5 15 10l-1.5 1.5"/></symbol>
+<symbol id="i-back" viewBox="0 0 20 20"><path d="M2.5 4.5h15v11h-15z"/><path class="fill" d="M3 5h14v10H3z" opacity=".25"/></symbol>
+<symbol id="i-trans" viewBox="0 0 20 20"><path d="M2.5 5.5h8v9h-8z"/><path d="M9.5 5.5h8v9h-8z" opacity=".5"/><path d="M12 10h3.5M14 8.5 15.5 10 14 11.5"/></symbol>
+<symbol id="i-opts" viewBox="0 0 20 20"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="7" cy="5" r="1.5"/><circle cx="13" cy="10" r="1.5"/><circle cx="9" cy="15" r="1.5"/></symbol>
+<symbol id="i-all" viewBox="0 0 20 20"><path d="M2.5 3.5h6v5h-6zM11.5 3.5h6v5h-6zM2.5 11.5h6v5h-6zM11.5 11.5h6v5h-6z"/></symbol>
+<symbol id="i-anim" viewBox="0 0 20 20"><path d="M8 3.5l6 3.5-6 3.5z"/><path d="M3 13.5c3 3 9 3 14 0M14 12l3 1.5-2 2.5"/></symbol>
+<symbol id="i-pane" viewBox="0 0 20 20"><path d="M2.5 3.5h15v13h-15zM12.5 3.5v13M14.5 7h1.5M14.5 10h1.5M14.5 13h1.5"/></symbol>
+<symbol id="i-earlier" viewBox="0 0 20 20"><path d="M10 16V4M5.5 8.5 10 4l4.5 4.5"/></symbol>
+<symbol id="i-later" viewBox="0 0 20 20"><path d="M10 4v12M5.5 11.5 10 16l4.5-4.5"/></symbol>
+<symbol id="i-remove" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5 5 15"/></symbol>
+<symbol id="i-show" viewBox="0 0 20 20"><path d="M2.5 3.5h15v10h-15zM10 13.5v3M6.5 16.5h7"/><path d="M8.5 6.5l3.5 2-3.5 2z"/></symbol>
+<symbol id="i-hide" viewBox="0 0 20 20"><path d="M2.5 4.5h12v9h-12z"/><path d="M3 17 17 3"/></symbol>
+<symbol id="i-notes" viewBox="0 0 20 20"><path d="M4.5 2.5h11v15h-11z"/><path d="M6.5 4.5h7v4h-7zM6.5 11h7M6.5 13.5h7M6.5 16h4"/></symbol>
+<symbol id="i-sorter" viewBox="0 0 20 20"><path d="M2.5 3.5h6v5h-6zM11.5 3.5h6v5h-6zM2.5 11.5h6v5h-6zM11.5 11.5h6v5h-6z"/></symbol>
+<symbol id="i-normal" viewBox="0 0 20 20"><path d="M2.5 3.5h15v13h-15zM6.5 3.5v13"/></symbol>
 </svg>
 <nav id="ribbon" aria-label="{{ed.commands}}">
 <div class="tabs" role="tablist">
 <button type="button" role="tab" id="tab-file" aria-controls="p-file" aria-selected="false">{{ed.file}}</button>
 <button type="button" role="tab" id="tab-home" aria-controls="p-home" aria-selected="true">{{ed.home}}</button>
+<button type="button" role="tab" id="tab-insert" aria-controls="p-insert" aria-selected="false">{{ed.insert}}</button>
+<button type="button" role="tab" id="tab-design" aria-controls="p-design" aria-selected="false">{{ed.design}}</button>
+<button type="button" role="tab" id="tab-trans" aria-controls="p-trans" aria-selected="false">{{ed.transitions}}</button>
+<button type="button" role="tab" id="tab-anim" aria-controls="p-anim" aria-selected="false">{{ed.animations}}</button>
+<button type="button" role="tab" id="tab-show" aria-controls="p-show" aria-selected="false">{{ed.slide_show}}</button>
 <button type="button" role="tab" id="tab-view" aria-controls="p-view" aria-selected="false">{{ed.view}}</button>
 </div>
 <div class="row" id="p-file" role="tabpanel" aria-labelledby="tab-file" hidden>
@@ -48,6 +73,7 @@
 <button type="button" class="btn text" data-uno=".uno:InsertPage" title="{{ed.new_slide}}"><svg class="ic"><use href="#i-newslide"/></svg><span>{{ed.new_slide}}</span></button>
 <button type="button" class="btn" data-uno=".uno:DuplicatePage" title="{{ed.duplicate_slide}}" aria-label="{{ed.duplicate_slide}}"><svg class="ic"><use href="#i-dupslide"/></svg></button>
 <button type="button" class="btn" id="b-delslide" data-uno=".uno:DeletePage" title="{{ed.delete_slide}}" aria-label="{{ed.delete_slide}}"><svg class="ic"><use href="#i-delslide"/></svg></button>
+<button type="button" class="btn text drop" data-menu="layout" title="{{ed.layout_tip}}" aria-haspopup="true"><svg class="ic"><use href="#i-layout"/></svg><span>{{ed.layout}}</span></button>
 </span>
 <span class="grp" role="group" aria-label="{{ed.font}}">
 <select id="f-name" class="sel name" title="{{ed.font}}" aria-label="{{ed.font}}"></select>
@@ -74,7 +100,64 @@
 </span>
 <button type="button" class="btn more" id="b-more" data-do="more" title="{{ed.show_all_commands}}" aria-label="{{ed.show_all_commands}}" aria-expanded="false" hidden><svg class="ic"><use href="#i-more"/></svg></button>
 </div>
+<div class="row" id="p-insert" role="tabpanel" aria-labelledby="tab-insert" hidden>
+<span class="grp" role="group" aria-label="{{ed.slides}}">
+<button type="button" class="btn text" data-uno=".uno:InsertPage" title="{{ed.new_slide}}"><svg class="ic"><use href="#i-newslide"/></svg><span>{{ed.new_slide}}</span></button>
+</span>
+<span class="grp" role="group" aria-label="{{ed.insert}}">
+<button type="button" class="btn text" data-do="picture" title="{{ed.picture_tip}}"><svg class="ic"><use href="#i-picture"/></svg><span>{{ed.picture}}</span></button>
+<button type="button" class="btn text" data-ins="textbox" title="{{ed.text_box_tip}}"><svg class="ic"><use href="#i-textbox"/></svg><span>{{ed.text_box}}</span></button>
+<button type="button" class="btn text drop" data-menu="shape" title="{{ed.shapes_tip}}" aria-haspopup="true"><svg class="ic"><use href="#i-shapes"/></svg><span>{{ed.shapes}}</span></button>
+<button type="button" class="btn text drop" data-menu="table" title="{{ed.table_tip}}" aria-haspopup="true"><svg class="ic"><use href="#i-table"/></svg><span>{{ed.table}}</span></button>
+</span>
+<input type="file" id="f-pic" accept="image/png,image/jpeg,image/gif,image/bmp" hidden>
+</div>
+<div class="row" id="p-design" role="tabpanel" aria-labelledby="tab-design" hidden>
+<span class="grp" role="group" aria-label="{{ed.customize}}">
+<button type="button" class="btn text drop" data-menu="size" title="{{ed.slide_size_tip}}" aria-haspopup="true"><svg class="ic"><use href="#i-size"/></svg><span>{{ed.slide_size}}</span></button>
+<button type="button" class="btn text drop" data-pal="back" title="{{ed.background_tip}}" aria-haspopup="true"><svg class="ic"><use href="#i-back"/></svg><span>{{ed.background}}</span></button>
+<button type="button" class="btn text drop" data-menu="layout" title="{{ed.layout_tip}}" aria-haspopup="true"><svg class="ic"><use href="#i-layout"/></svg><span>{{ed.layout}}</span></button>
+</span>
+</div>
+<div class="row" id="p-trans" role="tabpanel" aria-labelledby="tab-trans" hidden>
+<span class="grp" role="group" aria-label="{{ed.transition}}">
+<button type="button" class="btn text drop" data-menu="trans" title="{{ed.transition_tip}}" aria-haspopup="true"><svg class="ic"><use href="#i-trans"/></svg><span id="t-name">{{ed.transition}}</span></button>
+<button type="button" class="btn text drop" id="b-variant" data-menu="variant" title="{{ed.effect_options_tip}}" aria-haspopup="true" disabled><svg class="ic"><use href="#i-opts"/></svg><span>{{ed.effect_options}}</span></button>
+</span>
+<span class="grp" role="group" aria-label="{{ed.timing}}">
+<label class="lbl" for="t-dur">{{ed.duration}}</label><input type="number" class="num" id="t-dur" min="0.01" max="60" step="0.25" value="2" title="{{ed.duration_tip}}">
+<button type="button" class="btn text" data-do="transall" title="{{ed.apply_to_all_tip}}"><svg class="ic"><use href="#i-all"/></svg><span>{{ed.apply_to_all}}</span></button>
+<label class="lbl chk"><input type="checkbox" id="t-click" checked>{{ed.on_mouse_click}}</label>
+<label class="lbl chk"><input type="checkbox" id="t-after">{{ed.after}}</label><input type="number" class="num" id="t-afterv" min="0" max="60" step="0.5" value="5" title="{{ed.after_tip}}">
+</span>
+</div>
+<div class="row" id="p-anim" role="tabpanel" aria-labelledby="tab-anim" hidden>
+<span class="grp" role="group" aria-label="{{ed.animation}}">
+<button type="button" class="btn text drop" id="b-addanim" data-menu="anim" title="{{ed.add_animation_tip}}" aria-haspopup="true"><svg class="ic"><use href="#i-anim"/></svg><span>{{ed.add_animation}}</span></button>
+<button type="button" class="btn text" id="b-apane" data-do="apane" title="{{ed.animation_pane_tip}}" aria-pressed="false"><svg class="ic"><use href="#i-pane"/></svg><span>{{ed.animation_pane}}</span></button>
+</span>
+<span class="grp" role="group" aria-label="{{ed.timing}}">
+<label class="lbl" for="a-start">{{ed.start}}</label><select id="a-start" class="sel" title="{{ed.start_tip}}"><option value="0">{{ed.on_click}}</option><option value="1">{{ed.with_previous}}</option><option value="2">{{ed.after_previous}}</option></select>
+<label class="lbl" for="a-dur">{{ed.duration}}</label><input type="number" class="num" id="a-dur" min="0.01" max="60" step="0.25" value="0.5" title="{{ed.duration_tip}}">
+<label class="lbl" for="a-delay">{{ed.delay}}</label><input type="number" class="num" id="a-delay" min="0" max="60" step="0.25" value="0" title="{{ed.delay_tip}}">
+<button type="button" class="btn" data-anim="up" title="{{ed.move_earlier}}" aria-label="{{ed.move_earlier}}"><svg class="ic"><use href="#i-earlier"/></svg></button>
+<button type="button" class="btn" data-anim="down" title="{{ed.move_later}}" aria-label="{{ed.move_later}}"><svg class="ic"><use href="#i-later"/></svg></button>
+<button type="button" class="btn" data-anim="remove" title="{{ed.remove_animation}}" aria-label="{{ed.remove_animation}}"><svg class="ic"><use href="#i-remove"/></svg></button>
+</span>
+</div>
+<div class="row" id="p-show" role="tabpanel" aria-labelledby="tab-show" hidden>
+<span class="grp" role="group" aria-label="{{ed.slide_show}}">
+<button type="button" class="btn text" data-do="showfirst" title="{{ed.from_beginning_tip}}"><svg class="ic"><use href="#i-show"/></svg><span>{{ed.from_beginning}}</span></button>
+<button type="button" class="btn text" data-do="showhere" title="{{ed.from_current_tip}}"><svg class="ic"><use href="#i-show"/></svg><span>{{ed.from_current}}</span></button>
+<button type="button" class="btn text" id="b-hide" data-do="hide" title="{{ed.hide_slide_tip}}" aria-pressed="false"><svg class="ic"><use href="#i-hide"/></svg><span>{{ed.hide_slide}}</span></button>
+</span>
+</div>
 <div class="row" id="p-view" role="tabpanel" aria-labelledby="tab-view" hidden>
+<span class="grp" role="group" aria-label="{{ed.views}}">
+<button type="button" class="btn text" id="b-normal" data-do="normal" title="{{ed.normal_tip}}" aria-pressed="true"><svg class="ic"><use href="#i-normal"/></svg><span>{{ed.normal}}</span></button>
+<button type="button" class="btn text" id="b-sorter" data-do="sorter" title="{{ed.slide_sorter_tip}}" aria-pressed="false"><svg class="ic"><use href="#i-sorter"/></svg><span>{{ed.slide_sorter}}</span></button>
+<button type="button" class="btn text" id="b-notes" data-do="notes" title="{{ed.notes_page_tip}}" aria-pressed="false"><svg class="ic"><use href="#i-notes"/></svg><span>{{ed.notes_page}}</span></button>
+</span>
 <span class="grp" role="group" aria-label="{{ed.zoom}}">
 <button type="button" class="btn" data-do="zoomout" title="{{ed.zoom_out}}" aria-label="{{ed.zoom_out}}"><svg class="ic"><use href="#i-zoomout"/></svg></button>
 <button type="button" class="btn" data-do="zoomin" title="{{ed.zoom_in}}" aria-label="{{ed.zoom_in}}"><svg class="ic"><use href="#i-zoomin"/></svg></button>
@@ -90,8 +173,15 @@
 <div id="sheet"><canvas id="cv"></canvas></div>
 <textarea id="keys" aria-label="{{ed.document_text}}" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
 <p class="wait" id="wait">{{ed.opening_the_presentation}}</p>
+<p class="drophint" id="drophint" hidden>{{ed.drop_picture}}</p>
 </main>
+<aside id="apane" aria-label="{{ed.animation_pane}}" hidden>
+<h2>{{ed.animation_pane}}</h2>
+<ol id="a-list"></ol>
+<p class="none" id="a-none">{{ed.no_animations}}</p>
+</aside>
 </div>
+<div id="show" role="dialog" aria-label="{{ed.slide_show}}" tabindex="-1" hidden><canvas id="show-cv"></canvas><p id="show-end" hidden>{{ed.end_of_show}}</p></div>
 <div class="pal" id="pal" role="menu" hidden></div>
 <footer id="bar">
 <span id="s-page"></span>

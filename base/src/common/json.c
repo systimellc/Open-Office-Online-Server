@@ -404,6 +404,7 @@ static int lit(jp *j, const struct dsc$descriptor *w)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New: a json_val is a control block, made in one place
+*   2026-12-19  Bruli       Claude       raw, empty to begin with
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -415,6 +416,7 @@ static void json_val_init(json_val *v)
     dsc_init(&v->str);
     v->num = 0;
     v->is_int = 0;
+    dsc64_init(&v->raw);
 }
 
 static int value(jp *j, int depth, json_val *v);
@@ -542,6 +544,7 @@ static int array(jp *j, int depth)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-19  Bruli       Claude       The value's own text (raw), for a nested document
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -552,31 +555,45 @@ static int value(jp *j, int depth, json_val *v)
     static const $DESCRIPTOR(k_true, "true");
     static const $DESCRIPTOR(k_false, "false");
     static const $DESCRIPTOR(k_null, "null");
+    size_t start = j->i;                  /* where the value's text begins (raw) */
     unsigned char c;
+    int ok;
     if (j->i >= j->n) return 0;
     c = j->p[j->i];
     switch (c) {
     case '{':
         if (v) v->type = J_OBJ;
-        return object(j, depth + 1, NULL, NULL);
+        ok = object(j, depth + 1, NULL, NULL);
+        break;
     case '[':
         if (v) v->type = J_ARR;
-        return array(j, depth + 1);
+        ok = array(j, depth + 1);
+        break;
     case '"':
         if (v) v->type = J_STR;
-        return string(j, v ? &v->str : NULL);
+        ok = string(j, v ? &v->str : NULL);
+        break;
     case 't':
         if (v) v->type = J_TRUE;
-        return lit(j, &k_true);
+        ok = lit(j, &k_true);
+        break;
     case 'f':
         if (v) v->type = J_FALSE;
-        return lit(j, &k_false);
+        ok = lit(j, &k_false);
+        break;
     case 'n':
         if (v) v->type = J_NULL;
-        return lit(j, &k_null);
+        ok = lit(j, &k_null);
+        break;
     default:
-        return number(j, v);
+        ok = number(j, v);
+        break;
     }
+    /* the text the value took, as a view of the caller's document: what a
+     * nested object or array is read again from (json.h, raw). The cursor
+     * only moves forward, so j->i - start is the value's length. */
+    if (ok && v) dsc64_part(&v->raw, j->doc, start, j->i - start);
+    return ok;
 }
 
 /*
@@ -831,4 +848,113 @@ int json_elements(const struct dsc64$descriptor *doc, const struct dsc$descripto
     if (!find_elements(&j, key, &e)) return 0;
     ws(&j);
     return j.i == j.n;                    /* nothing may follow the object */
+}
+
+/* what each element of an array document is reported with (json_values):
+ * the caller's callback and context */
+typedef struct {
+    json_value_cb cb;
+    void         *ctx;
+} values_ctx;
+
+/*
+* Function: values
+*
+* Description: Parses the array at the cursor of j ('[' there) and reports each
+*              element to the caller's callback as a value, with its index. 1
+*              for a well-formed array every element of which was reported, 0
+*              if it is not one or the callback stopped.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       j          jp *          -               IN/OUT
+*       e          values_ctx *  -               IN/OUT
+*
+* Side effects: Calls the callback in e, which the caller passed: what that
+*               does is the caller's.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (LibreOfficeKit's dialog reports)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int values(jp *j, values_ctx *e)
+{
+    uint32_t index = 0;
+    j->i++;                                       /* '[' */
+    ws(j);
+    if (j->i < j->n && j->p[j->i] == ']') { j->i++; return 1; }
+    for (;;) {
+        json_val v;
+        int ok;
+        ws(j);
+        json_val_init(&v);
+        /* depth 2: the array is the first level, as an object's members
+         * are below it (json_members) */
+        ok = value(j, 2, &v);
+        if (ok) ok = e->cb(e->ctx, index, &v);
+        str$free1_dx(&v.str);
+        if (!ok) return 0;
+        /* stops at its largest value rather than wrapping, as in elements */
+        if (index < UINT32_MAX) index++;
+        ws(j);
+        if (j->i >= j->n) return 0;
+        if (j->p[j->i] == ',') { j->i++; continue; }
+        if (j->p[j->i] == ']') { j->i++; return 1; }
+        return 0;
+    }
+}
+
+/*
+* Function: json_values
+*
+* Description: The elements of the JSON document doc, which is an array - the
+*              raw text of an array member (json.h): each reported to cb with
+*              its index, whatever it is. 1 for a valid array every element of
+*              which was reported; 0 for invalid JSON, a document that is no
+*              array, or when cb stopped.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       doc        dsc64$descriptor *  const           IN
+*       cb         json_value_cb       -               IN
+*       ctx        void *              -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if doc is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (LibreOfficeKit's dialog reports)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int json_values(const struct dsc64$descriptor *doc, json_value_cb cb, void *ctx)
+{
+    DSC64_IN(doc);
+    /* the document's bytes for the parser's cursor, as in json_members;
+     * no byte order mark: the text is always a part of another document */
+    const unsigned char *p = (const unsigned char *) doc->dsc64$pq_pointer;
+    size_t n = p ? (size_t) doc->dsc64$q_length : 0;
+    values_ctx e;
+    jp j;
+    j.doc = doc;
+    j.p = p;
+    j.n = n;
+    j.i = 0;
+    e.cb = cb;
+    e.ctx = ctx;
+    if (!utf8_valid_dx64(doc)) return 0;
+    ws(&j);
+    if (j.i >= j.n || p[j.i] != '[') return 0;
+    if (!values(&j, &e)) return 0;
+    ws(&j);
+    return j.i == j.n;                    /* nothing may follow the array */
 }

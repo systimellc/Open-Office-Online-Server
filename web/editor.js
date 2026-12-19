@@ -457,9 +457,10 @@
     var sent = t.want, ep = epoch;
     t.busy = true;
     tilesOut++;
-    /* a presentation's: the slide this view shows */
+    /* a presentation's: the slide this view shows - its notes page,
+     * where the view shows that (0.54.0) */
     get('tile?part=' + (DECK ? slide : 0) + '&x=' + t.tx * tileTw + '&y=' + t.ty * tileTw + '&tw=' + tileTw + '&th=' + tileTw +
-        '&cw=' + TILE + '&ch=' + TILE + '&z=' + (t.bands ? t.bands.join('') : '0'))
+        '&cw=' + TILE + '&ch=' + TILE + '&z=' + (t.bands ? t.bands.join('') : '0') + (notesOn ? '&notes=1' : ''))
       .then(function (r) { return r && r.ok ? r.arrayBuffer() : null; })
       .then(function (b) {
         if (ep !== epoch) return;              /* the zoom (the slide) changed meanwhile: a tile of another grid */
@@ -716,7 +717,13 @@
       /* another size is another layout: the pages are asked for again -
        * and a presentation's pictures of the slides are made anew */
       if (!SHEET) getPages();
-      if (DECK) slidesKey = '';
+      /* a presentation's slide - or its notes page (0.54.0) - is fitted
+       * to the window again; the pictures of the slides are made anew
+       * where the slides changed their size */
+      if (DECK) {
+        if (!notesOn) slidesKey = '';
+        autoZoom();
+      }
     }
     /* an answer that was overtaken by a later one says nothing new */
     if (typeof j.gen === 'number' && j.gen >= gen) {
@@ -746,6 +753,7 @@
         if (SHEET && Array.isArray(j.sheets) && typeof j.part === 'number') showSheets(j.part, j.sheets);
         if (DECK) {
           gsel = Array.isArray(j.gsel) && j.gsel.length === 4 ? {x: j.gsel[0], y: j.gsel[1], w: j.gsel[2], h: j.gsel[3]} : null;
+          deckState(j);
           if (Array.isArray(j.slides) && typeof j.part === 'number') showSlides(j.part, j.slides);
         }
         showStates();
@@ -815,6 +823,12 @@
         })
         .catch(function () {})
         .then(next);
+      return;
+    }
+    if (typeof queue[0] !== 'string' && queue[0].picture) {
+      /* a picture, in parts (0.54.0): after what was typed before it */
+      item = queue.shift();
+      sendPicture(item.picture, 0, function (j) { answered(j); next(); });
       return;
     }
     if (typeof queue[0] !== 'string') {
@@ -1022,6 +1036,8 @@
   /* back to the text: whoever clicks Bold goes on typing */
   function back() {
     if (ended) return;
+    /* the slide show keeps the keyboard while it is on (0.54.0) */
+    if (showOn) { showEl.focus(); return; }
     if (keys) keys.focus({preventScroll: true});
     else if (READ) paper.focus({preventScroll: true});      /* a reading view's keys are the document's */
   }
@@ -1373,15 +1389,18 @@
     if (b) b.setAttribute('aria-expanded', 'false');
   }
   function openPal(btn, which) {
-    var list = which === 'mark' ? MARKS : which === 'fill' ? MARKS.concat(COLORS) : COLORS, i, b, r, none;
-    pal.classList.remove('menu');
+    var list = which === 'mark' ? MARKS : which === 'fill' || which === 'back' ? MARKS.concat(COLORS) : COLORS, i, b, r, none;
+    pal.className = 'pal';
     while (pal.firstChild) pal.removeChild(pal.firstChild);
-    none = document.createElement('button');
-    none.type = 'button';
-    none.className = 'none';
-    none.textContent = which === 'mark' ? T('js.no_highlight') : which === 'fill' ? T('js.no_fill') : T('js.automatic');
-    none.setAttribute('data-rgb', '-1');
-    pal.appendChild(none);
+    /* a slide's background is always a colour (0.54.0): no "none" */
+    if (which !== 'back') {
+      none = document.createElement('button');
+      none.type = 'button';
+      none.className = 'none';
+      none.textContent = which === 'mark' ? T('js.no_highlight') : which === 'fill' ? T('js.no_fill') : T('js.automatic');
+      none.setAttribute('data-rgb', '-1');
+      pal.appendChild(none);
+    }
     for (i = 0; i < list.length; i++) {
       b = document.createElement('button');
       b.type = 'button';
@@ -1402,6 +1421,7 @@
     /* a colour goes as the number LibreOffice counts it by; -1: none. The
      * cells of a spreadsheet are filled (6), the letters of a text
      * highlighted (4). */
+    if (which === 'back') { arg(18, String(parseInt(rgb, 16))); return; }
     arg(which === 'mark' ? 4 : which === 'fill' ? 6 : 3, rgb === '-1' ? '-1' : String(parseInt(rgb, 16)));
     if (rgb !== '-1') {
       if (which === 'mark') { lastMark = rgb; paint($('c-mark'), rgb); }
@@ -1411,6 +1431,13 @@
   }
   if (pal) pal.addEventListener('click', function (e) {
     var rgb = e.target.getAttribute && e.target.getAttribute('data-rgb');
+    /* a presentation's menu (deckMenu) */
+    if (e.target.getAttribute && e.target.getAttribute('data-pick')) {
+      if (!e.target.disabled) deckPick(e.target.getAttribute('data-pick'));
+      closePal();
+      back();
+      return;
+    }
     /* a menu's entry (sheetMenu) */
     if (e.target.getAttribute && e.target.getAttribute('data-act')) {
       if (!e.target.disabled) menuAct(e.target.getAttribute('data-act'));
@@ -1454,6 +1481,7 @@
       if (DECK ? zoomMode !== 'set' : zoomMode === 'fit') { zoomMode = 'set'; applyZoom(1, false); }
       else { zoomMode = 'fit'; applyZoom(fitZoom(), !DECK); }
     }
+    else if (DECK && deckAct(what)) row = null;
     else if (what === 'more') {
       row = $('p-home');
       el.setAttribute('aria-expanded', row.classList.toggle('wrap') ? 'true' : 'false');
@@ -1473,8 +1501,17 @@
       if (!pal.hidden && pal.getAttribute('data-for') === what) closePal(); else { closePal(); openPal(el, what); }
       return;
     }
+    what = el.getAttribute('data-menu');
+    if (what) {
+      if (!pal.hidden && pal.getAttribute('data-for') === what) closePal(); else { closePal(); deckMenu(el, what); }
+      return;
+    }
     closePal();
     flushFx();
+    what = el.getAttribute('data-ins');
+    if (what) arg(14, what);
+    what = el.getAttribute('data-anim');
+    if (what) arg(31, what);
     what = el.getAttribute('data-uno');
     if (what) uno(what);
     if (what === '.uno:ToggleMergeCells' && st.ToggleMergeCells === 'false') mergeAsked = Date.now();
@@ -2026,8 +2063,8 @@
   var slide = 0, slides = [], slidesKey = '', thumbs = [], thumbsEl = $('thumbs'), thumbOut = 0, thumbTimer = 0;
   var THUMB_WAIT = 600;                   /* ms after a change of a slide     */
   function thumbSize() {
-    var w = 150, h = Math.round(w * docH / docW);
-    if (h > 150) { h = 150; w = Math.round(h * docW / docH); }
+    var sw = slideW || docW, sh = slideH || docH, w = 150, h = Math.round(w * sh / sw);
+    if (h > 150) { h = 150; w = Math.round(h * sw / sh); }
     return {w: w, h: h, cw: Math.max(1, Math.round(w * S)), ch: Math.max(1, Math.round(h * S))};
   }
   function slideName(i) { return T(slides[i][1] ? 'js.slide_hidden' : 'js.slide_n', i + 1); }
@@ -2076,6 +2113,7 @@
       b = document.createElement('button');
       b.type = 'button';
       b.className = 'thumb';
+      b.draggable = true;
       b.setAttribute('data-i', String(i));
       n = document.createElement('span');
       n.className = 'n';
@@ -2108,6 +2146,7 @@
     if (on && on.scrollIntoView) on.scrollIntoView({block: 'nearest', inline: 'nearest'});
     if ($('s-page')) $('s-page').textContent = T('js.slide_of', slide + 1, slides.length);
     if ($('b-delslide')) $('b-delslide').disabled = ended || slides.length < 2;
+    if ($('b-hide')) $('b-hide').setAttribute('aria-pressed', slides[slide] && slides[slide][1] ? 'true' : 'false');
     if ($('b-prev')) $('b-prev').disabled = ended || slide <= 0;
     if ($('b-next')) $('b-next').disabled = ended || slide >= slides.length - 1;
   }
@@ -2133,7 +2172,7 @@
     var sent = t.want, list = thumbs;
     t.busy = true;
     thumbOut++;
-    get('tile?part=' + t.i + '&x=0&y=0&tw=' + docW + '&th=' + docH + '&cw=' + t.cw + '&ch=' + t.ch +
+    get('tile?part=' + t.i + '&x=0&y=0&tw=' + (slideW || docW) + '&th=' + (slideH || docH) + '&cw=' + t.cw + '&ch=' + t.ch +
         '&z=' + (t.bands ? t.bands.join('') : '0'))
       .then(function (r) { return r && r.ok ? r.arrayBuffer() : null; })
       .then(function (b) {
@@ -2152,8 +2191,8 @@
   }
   if (thumbsEl) {
     /* the keyboard stays with the slide: a click on a picture is not a
-     * place to type */
-    thumbsEl.addEventListener('mousedown', function (e) { if (e.target.closest && e.target.closest('.thumb')) e.preventDefault(); });
+     * place to type (back, after the click - the press itself is left to
+     * the browser, which starts a picture's drag with it, 0.54.0) */
     thumbsEl.addEventListener('click', function (e) {
       var b = e.target.closest ? e.target.closest('.thumb') : null;
       if (!b) return;
@@ -2163,6 +2202,483 @@
   }
   if ($('b-prev')) $('b-prev').addEventListener('click', function () { goSlide(slide - 1); back(); });
   if ($('b-next')) $('b-next').addEventListener('click', function () { goSlide(slide + 1); back(); });
+
+  /* ---- a presentation's ribbon (0.54.0) ---------------------------------- */
+  /* Insert, Design, Transitions, Animations, Slide Show and View. What is
+   * sent is a number and a value of the server's lists (wframe.h, WF_ARG):
+   * the page names a shape, a layout, a transition or an effect by its
+   * place in those lists, and the server builds what LibreOffice is told.
+   * The names the page shows are the page's texts, a list to a text with
+   * "|" between the entries (lang/en-US.lang), in the order of the lists
+   * below - which are the server's (wframe.c). */
+  var SHAPES = ['rectangle', 'round-rectangle', 'ellipse', 'isosceles-triangle', 'diamond', 'pentagon', 'hexagon',
+                'circle-pie', 'right-arrow', 'left-right-arrow', 'star5', 'smiley', 'round-rectangular-callout', 'line',
+                'arrow'];
+  var LAYOUTS = [20, 0, 1, 3, 19, 32, 12, 14, 15, 16, 18, 34, 27, 28, 29, 30];
+  var VARIANTS = [0, 4, 5, 4, 2, 2, 5, 2, 0, 3, 1, 4, 0, 4, 4, 4];
+  var EFFECTS = [[1, 2, 22, 19, 15, 18, 14, 46, 28, 30, 32], [8, 6, 9, 35, 11, 33, 27], [1, 2, 21, 18, 15, 17, 45, 26, 28]];
+  var EFFECT_NAMES = ['js.anim_entrance', 'js.anim_emphasis', 'js.anim_exit'];
+  var EFFECT_HEADS = ['js.entrance', 'js.emphasis', 'js.exit'];
+  var PIC_MAX = 16 * 1024 * 1024, PIC_PART = 60000;
+  /* the slides' own size (the view's is the notes page's while it shows
+   * them), the notes page, the slide sorter, the animation pane and the
+   * slide's animations as the server last told them, and the transition
+   * last chosen on this page - LibreOffice tells no page which one a
+   * slide has */
+  var slideW = 0, slideH = 0, notesOn = false, sorterOn = false, paneOn = false, anims = null, transEffect = -1;
+  function names(key) { return T(key).split('|'); }
+  /* a field of seconds as hundredths, within 0 and 60 s; -1 if it is none */
+  function hundredths(el) {
+    var v = el ? parseFloat(el.value) : NaN;
+    return v >= 0 ? Math.round(Math.min(60, v) * 100) : -1;
+  }
+  /* what the server tells of the presentation besides its slides */
+  function deckState(j) {
+    var on = j.notes === 1;
+    if (Array.isArray(j.slide) && j.slide.length === 2 && j.slide[0] > 0 && (j.slide[0] !== slideW || j.slide[1] !== slideH)) {
+      slideW = j.slide[0];
+      slideH = j.slide[1];
+      slidesKey = '';
+    }
+    if (on !== notesOn) {
+      notesOn = on;
+      forgetTiles();
+      needDraw();
+    }
+    if (j.anims && Array.isArray(j.anims.list)) {
+      anims = j.anims;
+      showAnims();
+    }
+    deckControls();
+  }
+  /* what can be done now: an animation needs a selected shape, its
+   * settings a chosen animation; the variants are the chosen transition's */
+  function deckControls() {
+    var chosen = !!(anims && anims.list.some(function (a) { return a[1] === 1; })), i, els;
+    if ($('b-addanim')) $('b-addanim').disabled = ended || !gsel;
+    els = ribbon.querySelectorAll('#p-anim [data-anim], #a-start, #a-dur, #a-delay');
+    for (i = 0; i < els.length; i++) els[i].disabled = ended || !chosen;
+    if ($('b-variant')) $('b-variant').disabled = ended || !(transEffect > 0 && VARIANTS[transEffect] > 0);
+    if ($('t-name')) $('t-name').textContent = transEffect >= 0 ? names('js.transitions')[transEffect] : T('js.transition');
+    if ($('b-notes')) $('b-notes').setAttribute('aria-pressed', notesOn ? 'true' : 'false');
+    if ($('b-sorter')) $('b-sorter').setAttribute('aria-pressed', sorterOn ? 'true' : 'false');
+    if ($('b-normal')) $('b-normal').setAttribute('aria-pressed', !notesOn && !sorterOn ? 'true' : 'false');
+    if ($('b-apane')) $('b-apane').setAttribute('aria-pressed', paneOn ? 'true' : 'false');
+  }
+  /* the animation pane: the slide's animations as LibreOffice names them,
+   * the chosen one marked; a click chooses one */
+  function showAnims() {
+    var list = $('a-list'), i, li, b;
+    if (!list) return;
+    while (list.firstChild) list.removeChild(list.firstChild);
+    for (i = 0; anims && i < anims.list.length; i++) {
+      li = document.createElement('li');
+      b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = (i + 1) + '. ' + anims.list[i][0];
+      b.setAttribute('data-row', String(i));
+      if (anims.list[i][1] === 1) b.setAttribute('aria-current', 'true');
+      li.appendChild(b);
+      list.appendChild(li);
+    }
+    if ($('a-none')) $('a-none').hidden = !!(anims && anims.list.length);
+  }
+  if ($('a-list')) $('a-list').addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('button') : null;
+    if (b && !ended) arg(30, b.getAttribute('data-row'));
+    back();
+  });
+  function menuEntry(pick, text, on, off) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    b.setAttribute('data-pick', pick);
+    b.setAttribute('role', 'menuitem');
+    if (on) b.className = 'on';
+    b.disabled = !!off;
+    pal.appendChild(b);
+  }
+  function menuHead(text) {
+    var p = document.createElement('p');
+    p.className = 'head';
+    p.textContent = text;
+    pal.appendChild(p);
+  }
+  /* the grid that picks a table's size: 8 columns by 6 rows, the cells up
+   * to the one under the pointer marked, and the size written above */
+  function tableGrid() {
+    var c, r, b, label = document.createElement('p');
+    pal.className = 'pal tgrid';
+    label.textContent = T('js.table_size', 1, 1);
+    pal.appendChild(label);
+    for (r = 1; r <= 6; r++) {
+      for (c = 1; c <= 8; c++) {
+        b = document.createElement('button');
+        b.type = 'button';
+        b.setAttribute('data-pick', 'table:' + c + 'x' + r);
+        b.setAttribute('aria-label', T('js.table_size', c, r));
+        pal.appendChild(b);
+      }
+    }
+    pal.onmouseover = function (e) {
+      var m = e.target.getAttribute && /^table:(\d+)x(\d+)$/.exec(e.target.getAttribute('data-pick') || ''), k, x;
+      if (!m) return;
+      label.textContent = T('js.table_size', m[1], m[2]);
+      x = pal.querySelectorAll('button');
+      for (k = 0; k < x.length; k++) x[k].classList.toggle('on', k % 8 < +m[1] && Math.floor(k / 8) < +m[2]);
+    };
+  }
+  function deckMenu(btn, which) {
+    var i, list, r, cat;
+    while (pal.firstChild) pal.removeChild(pal.firstChild);
+    pal.className = 'pal menu';
+    pal.onmouseover = null;
+    if (which === 'table') tableGrid();
+    else if (which === 'layout') {
+      list = names('js.layouts');
+      for (i = 0; i < LAYOUTS.length; i++) menuEntry('layout:' + LAYOUTS[i], list[i], false, false);
+      pal.className = 'pal menu two';
+    } else if (which === 'size') {
+      menuEntry('size:wide', T('js.size_wide'), slideW > slideH * 1.5, false);
+      menuEntry('size:standard', T('js.size_standard'), slideW && slideW <= slideH * 1.5, false);
+    } else if (which === 'shape') {
+      list = names('js.shapes');
+      for (i = 0; i < SHAPES.length; i++) menuEntry('shape:' + SHAPES[i], list[i], false, false);
+      pal.className = 'pal menu two';
+    } else if (which === 'trans') {
+      list = names('js.transitions');
+      for (i = 0; i < VARIANTS.length; i++) menuEntry('trans:' + i, list[i], i === transEffect, false);
+      pal.className = 'pal menu two';
+    } else if (which === 'variant') {
+      list = T('js.trans_variants').split('|')[transEffect];
+      list = list ? list.split(';') : [];
+      for (i = 0; i < VARIANTS[transEffect] && i < list.length; i++) menuEntry('variant:' + i, list[i], false, false);
+    } else if (which === 'anim') {
+      for (cat = 0; cat < EFFECTS.length; cat++) {
+        menuHead(T(EFFECT_HEADS[cat]));
+        list = names(EFFECT_NAMES[cat]);
+        for (i = 0; i < EFFECTS[cat].length; i++) menuEntry('anim:' + cat + ':' + EFFECTS[cat][i], list[i], false, !gsel);
+      }
+      pal.className = 'pal menu two';
+    }
+    pal.setAttribute('data-for', which);
+    pal.hidden = false;
+    r = btn.getBoundingClientRect();
+    pal.style.top = (r.bottom + 2) + 'px';
+    pal.style.left = Math.max(4, Math.min(r.left, window.innerWidth - pal.offsetWidth - 4)) + 'px';
+    btn.setAttribute('aria-expanded', 'true');
+  }
+  function deckPick(pick) {
+    var at = pick.indexOf(':'), which = pick.slice(0, at), value = pick.slice(at + 1);
+    if (ended) return;
+    if (which === 'layout') arg(16, value);
+    else if (which === 'size') arg(17, value);
+    else if (which === 'shape') arg(14, value);
+    else if (which === 'table') arg(15, value);
+    else if (which === 'trans') { transEffect = parseInt(value, 10); arg(22, value + ':0'); }
+    else if (which === 'variant') arg(22, transEffect + ':' + value);
+    else if (which === 'anim') arg(26, value);
+    deckControls();
+  }
+  /* what the buttons of the presentation's tabs do; 0 for any other */
+  function deckAct(what) {
+    var h;
+    if (what === 'picture') { if ($('f-pic')) { $('f-pic').value = ''; $('f-pic').click(); } }
+    else if (what === 'transall') arg(25, '1');
+    else if (what === 'apane') {
+      paneOn = !paneOn;
+      if ($('apane')) $('apane').hidden = !paneOn;
+      /* the worker opens the view's deck of animations: from then on the
+       * slide's animations are told with every answer */
+      if (paneOn) arg(32, '1');
+      resized();
+    }
+    else if (what === 'showfirst') startShow(0);
+    else if (what === 'showhere') startShow(slide);
+    else if (what === 'hide') { if (slides[slide]) uno(slides[slide][1] ? '.uno:ShowSlide' : '.uno:HideSlide'); }
+    else if (what === 'notes') { arg(21, notesOn ? '0' : '1'); setSorter(false); }
+    else if (what === 'normal') { if (notesOn) arg(21, '0'); setSorter(false); }
+    else if (what === 'sorter') setSorter(!sorterOn);
+    else return 0;
+    h = 1;
+    deckControls();
+    return h;
+  }
+  function setSorter(on) {
+    if (on === sorterOn) return;
+    sorterOn = on;
+    document.body.classList.toggle('sorter', on);
+    if (!on) resized();
+  }
+  /* the fields of the timing: a duration, how the next slide comes, an
+   * animation's start, duration and delay */
+  function onChange(id, fn) {
+    var el = $(id);
+    if (el) el.addEventListener('change', function () { if (!ended) fn(el); back(); });
+  }
+  onChange('t-dur', function (el) { var h = hundredths(el); if (h >= 1) arg(23, String(h)); });
+  function advance() {
+    var h = hundredths($('t-afterv'));
+    arg(24, $('t-after') && $('t-after').checked && h >= 0 ? String(h) : 'click');
+  }
+  /* LibreOffice has one of the two: on a click, or after a time */
+  onChange('t-click', function (el) { if ($('t-after')) $('t-after').checked = !el.checked; advance(); });
+  onChange('t-after', function (el) { if ($('t-click')) $('t-click').checked = !el.checked; advance(); });
+  onChange('t-afterv', function () { if ($('t-after') && $('t-after').checked) advance(); });
+  onChange('a-start', function (el) { arg(27, el.value); });
+  onChange('a-dur', function (el) { var h = hundredths(el); if (h >= 1) arg(28, String(h)); });
+  onChange('a-delay', function (el) { var h = hundredths(el); if (h >= 0) arg(29, String(h)); });
+
+  /* ---- pictures: the button, a file dropped on the slide --------------- */
+  /* A PNG, JPEG, GIF or BMP file of up to 16 MB, sent in parts of 60000
+   * bytes (app.c, h_edit_picture) in its turn in the queue of input; the
+   * server looks at it again and puts it in the middle of the slide. */
+  function addPicture(file) {
+    var rd;
+    if (!file || ended) return;
+    if (!/^image\/(png|jpeg|gif|bmp)$/.test(file.type || '')) { hint(T('js.picture_kind')); return; }
+    if (file.size > PIC_MAX) { hint(T('js.picture_size')); return; }
+    rd = new FileReader();
+    rd.onload = function () { queue.push({picture: rd.result}); pump(); };
+    rd.readAsArrayBuffer(file);
+  }
+  /* part n of a picture, and the next when it was taken; done(answer) at
+   * the end - the answer to the last part, or null. 503 (busy): the part
+   * again a little later. */
+  function sendPicture(buf, n, done) {
+    var at = n * PIC_PART, last = at + PIC_PART >= buf.byteLength;
+    post('picture?n=' + n + (last ? '&done=1' : ''), buf.slice(at, Math.min(buf.byteLength, at + PIC_PART)),
+         'application/octet-stream')
+      .then(function (r) {
+        if (r && r.status === 503) { setTimeout(function () { sendPicture(buf, n, done); }, 400); return 'again'; }
+        return r && r.ok ? r.json() : null;
+      })
+      .then(function (j) {
+        if (j === 'again') return;
+        if (!j) { hint(T('js.picture_failed')); done(null); }
+        else if (last) done(j);
+        else sendPicture(buf, n + 1, done);
+      })
+      .catch(function () { hint(T('js.picture_failed')); done(null); });
+  }
+  if ($('f-pic')) $('f-pic').addEventListener('change', function () {
+    if (this.files && this.files[0]) addPicture(this.files[0]);
+    back();
+  });
+  function hasFiles(e) {
+    var t = e.dataTransfer && e.dataTransfer.types;
+    return !!t && Array.prototype.indexOf.call(t, 'Files') >= 0;
+  }
+  if (DECK) {
+    paper.addEventListener('dragover', function (e) {
+      if (!hasFiles(e) || ended) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      paper.classList.add('dropping');
+      if ($('drophint')) $('drophint').hidden = false;
+    });
+    paper.addEventListener('dragleave', function (e) {
+      if (e.target !== paper && paper.contains(e.relatedTarget)) return;
+      paper.classList.remove('dropping');
+      if ($('drophint')) $('drophint').hidden = true;
+    });
+    paper.addEventListener('drop', function (e) {
+      var i, f;
+      paper.classList.remove('dropping');
+      if ($('drophint')) $('drophint').hidden = true;
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      f = e.dataTransfer.files;
+      for (i = 0; f && i < f.length && i < 5; i++) addPicture(f[i]);
+      back();
+    });
+  }
+
+  /* ---- slides dragged to another place --------------------------------- */
+  /* A picture of a slide is dragged before or after another one - above
+   * or below it beside the slide, left or right of it in the slide sorter;
+   * the server moves the slide named by its place and its name (wframe.h,
+   * WF_ARG_SLIDE_MOVE). */
+  var dragFrom = -1;
+  function dropPlace(e, b) {
+    var r = b.getBoundingClientRect(), i = parseInt(b.getAttribute('data-i'), 10);
+    var after = sorterOn ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2;
+    return {i: i, after: after};
+  }
+  function clearDrop() {
+    var x = thumbsEl ? thumbsEl.querySelectorAll('.before, .after') : [], k;
+    for (k = 0; k < x.length; k++) x[k].classList.remove('before', 'after');
+  }
+  if (thumbsEl) {
+    thumbsEl.addEventListener('dragstart', function (e) {
+      var b = e.target.closest ? e.target.closest('.thumb') : null;
+      if (!b || ended) { e.preventDefault(); return; }
+      dragFrom = parseInt(b.getAttribute('data-i'), 10);
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', String(dragFrom + 1));
+    });
+    thumbsEl.addEventListener('dragover', function (e) {
+      var b = e.target.closest ? e.target.closest('.thumb') : null, p;
+      if (dragFrom < 0 || !b) return;
+      e.preventDefault();
+      p = dropPlace(e, b);
+      clearDrop();
+      b.classList.add(p.after ? 'after' : 'before');
+    });
+    thumbsEl.addEventListener('dragend', function () { dragFrom = -1; clearDrop(); });
+    thumbsEl.addEventListener('drop', function (e) {
+      var b = e.target.closest ? e.target.closest('.thumb') : null, p, to;
+      clearDrop();
+      if (dragFrom < 0 || !b || !slides[dragFrom]) { dragFrom = -1; return; }
+      e.preventDefault();
+      p = dropPlace(e, b);
+      /* the place the slide takes once it is out of its own */
+      to = p.i + (p.after ? 1 : 0);
+      if (to > dragFrom) to--;
+      if (to !== dragFrom) arg(20, to + ':' + dragFrom + ':' + slides[dragFrom][0]);
+      dragFrom = -1;
+      back();
+    });
+    /* in the slide sorter a double click goes back to the slide */
+    thumbsEl.addEventListener('dblclick', function (e) {
+      if (sorterOn && e.target.closest && e.target.closest('.thumb')) { setSorter(false); deckControls(); }
+    });
+  }
+
+  /* ---- the slide show -------------------------------------------------- */
+  /* On the whole screen, from a slide; the hidden slides are passed over,
+   * as in PowerPoint. Each slide is painted by the server at the size of
+   * the screen, in tiles of at most 512 pixels, and shown when all are
+   * there, the slide before fading out. The transitions and animations
+   * of the slides are not played here: they are LibreOffice's to play, in
+   * the presentation PowerPoint or LibreOffice shows (README). Keys as
+   * PowerPoint's: on with Space, Enter, the arrows right and down, Page
+   * Down and N, or a click; back with Backspace, the arrows left and up,
+   * Page Up and P; Esc ends it. */
+  var showEl = $('show'), showCv = $('show-cv'), showAt = -1, showJob = 0, showOn = false, SHOW_TILE = 512;
+  function shownList() {
+    var out = [], i;
+    for (i = 0; i < slides.length; i++) if (!slides[i][1]) out.push(i);
+    return out;
+  }
+  function startShow(from) {
+    var req;
+    if (!showEl || ended || !slides.length) return;
+    showOn = true;
+    showEl.hidden = false;
+    req = showEl.requestFullscreen || showEl.webkitRequestFullscreen;
+    if (req) {
+      try { req.call(showEl); } catch (e) { /* the window then */ }
+    }
+    showEl.focus();
+    showGo(from, 1);
+  }
+  function endShow() {
+    var exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (!showOn) return;
+    showOn = false;
+    showJob++;
+    showEl.hidden = true;
+    if ((document.fullscreenElement || document.webkitFullscreenElement) && exit) {
+      try { exit.call(document); } catch (e) { /* left as it is */ }
+    }
+    back();
+  }
+  /* to slide i, or the next shown one in direction dir; past the last
+   * the end of the show is said, a step more ends it */
+  function showGo(i, dir) {
+    while (i >= 0 && i < slides.length && slides[i][1]) i += dir;
+    if (i < 0) return;
+    if (i >= slides.length) {
+      if (showAt >= slides.length) { endShow(); return; }
+      showAt = slides.length;
+      showJob++;
+      showCv.classList.add('fade');
+      $('show-end').hidden = false;
+      return;
+    }
+    $('show-end').hidden = true;
+    showAt = i;
+    showPaint(i);
+  }
+  /* slide i painted, tile by tile, two at a time, into a canvas of its own
+   * that replaces the one shown when it is complete */
+  function showPaint(i) {
+    var job = ++showJob, sw = slideW || docW, sh = slideH || docH, s = Math.min(2, window.devicePixelRatio || 1);
+    var W = Math.round(showEl.clientWidth * s), H = Math.round(showEl.clientHeight * s), pw, ph, todo = [], left, out = 0;
+    var off = document.createElement('canvas'), oc = off.getContext('2d'), x, y;
+    if (!sw || !sh || !W || !H) return;
+    pw = Math.min(W, Math.round(H * sw / sh));
+    ph = Math.round(pw * sh / sw);
+    off.width = pw;
+    off.height = ph;
+    for (y = 0; y < ph; y += SHOW_TILE) {
+      for (x = 0; x < pw; x += SHOW_TILE) {
+        todo.push({x: x, y: y, w: Math.min(SHOW_TILE, pw - x), h: Math.min(SHOW_TILE, ph - y), tries: 0});
+      }
+    }
+    left = todo.length;
+    function one() {
+      var t = todo.shift(), tx, ty;
+      if (!t || job !== showJob) return;
+      out++;
+      /* the twips of a tile end where those of the next begin */
+      tx = Math.round(t.x * sw / pw);
+      ty = Math.round(t.y * sh / ph);
+      get('tile?part=' + i + '&x=' + tx + '&y=' + ty + '&tw=' + (Math.round((t.x + t.w) * sw / pw) - tx) +
+          '&th=' + (Math.round((t.y + t.h) * sh / ph) - ty) + '&cw=' + t.w + '&ch=' + t.h + '&z=0')
+        .then(function (r) { return r && r.ok ? r.arrayBuffer() : null; })
+        .then(function (b) {
+          var p = {cv: null, bands: null};
+          out--;
+          if (job !== showJob) return;
+          if (b && takeTile(p, b, t.w, t.h)) {
+            oc.drawImage(p.cv, t.x, t.y);
+            left--;
+          } else if (++t.tries < 10) {
+            todo.push(t);
+          }
+          if (!left) {
+            showCv.width = pw;
+            showCv.height = ph;
+            showCv.style.width = Math.round(pw / s) + 'px';
+            showCv.style.height = Math.round(ph / s) + 'px';
+            showCv.getContext('2d').drawImage(off, 0, 0);
+            showCv.classList.remove('fade');
+          }
+          one();
+        })
+        .catch(function () { out--; if (++t.tries < 10) todo.push(t); one(); });
+    }
+    showCv.classList.add('fade');
+    one();
+    one();
+  }
+  if (showEl) {
+    showEl.addEventListener('keydown', function (e) {
+      var k = e.key;
+      e.stopPropagation();
+      if (k === 'Escape') endShow();
+      else if (k === ' ' || k === 'Enter' || k === 'ArrowRight' || k === 'ArrowDown' || k === 'PageDown' || k === 'n' || k === 'N')
+        showGo(showAt + 1, 1);
+      else if (k === 'Backspace' || k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp' || k === 'p' || k === 'P')
+        showGo(Math.min(showAt, slides.length) - 1, -1);
+      else if (k === 'Home') showGo(0, 1);
+      else return;
+      e.preventDefault();
+    });
+    showEl.addEventListener('click', function () { if (showOn) showGo(showAt + 1, 1); });
+    document.addEventListener('fullscreenchange', function () { if (showOn && !document.fullscreenElement) endShow(); });
+    document.addEventListener('webkitfullscreenchange', function () {
+      if (showOn && !document.webkitFullscreenElement) endShow();
+    });
+  }
+  /* F5 starts the slide show at the beginning, Shift+F5 at this slide */
+  if (DECK) document.addEventListener('keydown', function (e) {
+    if (e.key !== 'F5' || e.ctrlKey || e.metaKey || e.altKey || showOn || ended) return;
+    e.preventDefault();
+    startShow(e.shiftKey ? slide : 0);
+  });
 
   /* ---- a text's pages; a reading view: the page in the window, Print -- */
   /* Where the pages of a text are, the server says (pages), in twips; it

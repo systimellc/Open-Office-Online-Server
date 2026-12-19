@@ -1263,7 +1263,13 @@ def run_checks(tmp):
         return
     if ONLY == "deck":
         real_deck_checks(tmp)
+        deck_ribbon_checks(tmp)
         deck_browser_checks()
+        deck_ribbon_browser_checks()
+        return
+    if ONLY == "ribbon":
+        deck_ribbon_checks(tmp)
+        deck_ribbon_browser_checks()
         return
     if ONLY == "blank":
         blank_checks(tmp)
@@ -1285,7 +1291,9 @@ def run_checks(tmp):
         real_docm_checks(DEAF_PORT, "realdocmdeaf", "LibreOffice as on Windows")
         real_sheet_checks(tmp)
         real_deck_checks(tmp)
+        deck_ribbon_checks(tmp)
         deck_browser_checks()
+        deck_ribbon_browser_checks()
         browser_checks()
         return
     print("== discovery")
@@ -1526,7 +1534,9 @@ def run_checks(tmp):
     print("== edit: a workbook, with the REAL LibreOffice worker")
     real_sheet_checks(tmp)
     real_deck_checks(tmp)
+    deck_ribbon_checks(tmp)
     deck_browser_checks()
+    deck_ribbon_browser_checks()
 
     print("== the reading view of a text, with LibreOffice")
     reading_checks(tmp)
@@ -6959,6 +6969,269 @@ def real_deck_checks(tmp):
     j = json.loads(req("POST", b + "/load", b"", port=port)[2])
     check(j == {"ok": False, "why": "kind"}, "presentation: a text named .pptx is not edited as a presentation %s" % j)
 
+def tiny_png(w=8, h=6, rgb=(0x20, 0x80, 0xE0)):
+    """A PNG of one colour, made here (zlib and the PNG chunks): a picture
+    to insert into a slide (0.54.0)"""
+    import zlib
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+def pptx_part(data, name):
+    """the text of one part of a saved presentation, "" where there is none"""
+    z = zipfile.ZipFile(io.BytesIO(data))
+    return z.read(name).decode("utf-8") if name in z.namelist() else ""
+
+def pptx_slide_parts(data):
+    """the parts of the slides of a saved presentation, in their order"""
+    z = zipfile.ZipFile(io.BytesIO(data))
+    pres = z.read("ppt/presentation.xml").decode("utf-8")
+    rels = z.read("ppt/_rels/presentation.xml.rels").decode("utf-8")
+    target = dict(re.findall(r'<Relationship [^>]*?Id="([^"]+)"[^>]*?Target="([^"]+)"', rels))
+    target.update({k: v for v, k in re.findall(r'<Relationship [^>]*?Target="([^"]+)"[^>]*?Id="([^"]+)"', rels)})
+    return ["ppt/" + target[rid] for rid in re.findall(r'<p:sldId [^>]*?r:id="([^"]+)"', pres)]
+
+def deck_ribbon_checks(tmp):
+    """A presentation's ribbon (0.54.0) with the real worker and LibreOffice:
+    shapes, a text box, a table and a picture inserted; the layout, the
+    background, the size of the slides; a slide moved and hidden; the notes
+    page; a transition with its duration and timing, for one slide and for
+    all; animations added, set, reordered and removed - each looked for in
+    the saved file. And what is refused: values of the wrong kind, a
+    picture named by the page, an upload that is no picture."""
+    port = REAL_PORT
+    form = urllib.parse.urlencode({"access_token": TOKEN, "access_token_ttl": "0"}).encode()
+    hdr = {"Content-Type": "application/x-www-form-urlencoded"}
+    ESC = 1281
+    caps = {"UserCanWrite": True, "SupportsUpdate": True, "SupportsLocks": True, "SupportsGetLock": True}
+    deck3 = pptx_deck([("Slide %d of the deck" % (i + 1), "%02X%02X%02X" % c) for i, c in enumerate(DECK_COLOURS)])
+    for fid, name in (("ribbon", "Ribbon.pptx"), ("ribbon2", "Ribbon two.pptx"), ("ribbon3", "Ribbon three.pptx")):
+        FILES[fid] = {"name": name, "content": deck3, "extra": caps}
+        LOCKS[fid] = ""
+    print("== edit: a presentation's ribbon (0.54.0), with the REAL LibreOffice worker")
+
+    def open_editor(fid):
+        q = "WOPISrc=" + urllib.parse.quote(wopisrc(fid), safe="")
+        st, h, html = req("POST", "/oo/edit?" + q, form, hdr, port=port)
+        m = re.search(rb'data-sid="([A-Za-z0-9_-]{43})"', html)
+        b = "/oo/s/" + m.group(1).decode() if m else None
+        if b:
+            req("POST", b + "/load", b"", port=port)
+        return b
+
+    def send(b, *lines):
+        st, h, body = req("POST", b + "/input", "\n".join(lines).encode(), hdr, port=port)
+        return st, (json.loads(body) if st == 200 else None)
+
+    def arg(what, value):
+        return "t=a&a=%d&b=%s" % (what, urllib.parse.quote(value, safe=""))
+
+    def typed(text):
+        out = []
+        for ch in text:
+            out += ["t=k&a=0&b=%d&c=0" % ord(ch), "t=k&a=1&b=%d&c=0" % ord(ch)]
+        return out
+
+    def click(x, y, n=1):
+        return ["t=m&a=0&b=%d&c=%d&d=%d&e=1&f=0" % (x, y, n), "t=m&a=1&b=%d&c=%d&d=%d&e=1&f=0" % (x, y, n)]
+
+    def until(b, pred, n=30):
+        j = None
+        for _ in range(n):
+            j = json.loads(req("GET", b + "/events?vs=0", port=port)[2])
+            if pred(j):
+                return j
+            time.sleep(0.15)
+        return j
+
+    dumps = [0]
+
+    def saved(b, fid):
+        st, h, body = req("POST", b + "/save", b"", port=port)
+        data = puts.get(fid, b"")
+        if os.environ.get("WOPI_E2E_DUMP"):
+            dumps[0] += 1
+            with open(os.path.join(os.environ["WOPI_E2E_DUMP"], "%s-%d.pptx" % (fid, dumps[0])), "wb") as f:
+                f.write(data)
+        return data if st == 200 and data[:2] == b"PK" else b""
+
+    # inserting: shapes, a text box with text, a table, a picture
+    b = open_editor("ribbon")
+    j = until(b, lambda j: len(j.get("slides", [])) == 3)
+    check(j.get("slide") and abs(j["slide"][0] - 19200) <= 20 and "notes" not in j,
+          "ribbon: the page is told the slides' own size, and that the view shows the slide %s" % j.get("slide"))
+    sts = [send(b, arg(14, name))[0] for name in ("rectangle", "star5", "arrow")]
+    st_box = send(b, arg(14, "textbox"))[0]
+    time.sleep(0.4)
+    send(b, *typed("boxed words"))
+    send(b, "t=k&a=0&b=0&c=%d" % ESC, "t=k&a=0&b=0&c=%d" % ESC)
+    st_table = send(b, arg(15, "3x2"))[0]
+    send(b, "t=k&a=0&b=0&c=%d" % ESC, "t=k&a=0&b=0&c=%d" % ESC)
+    pic = tiny_png()
+    st_pic, _, body = req("POST", b + "/picture?n=0&done=1", pic, {"Content-Type": "application/octet-stream"}, port=port)
+    pj = json.loads(body) if st_pic == 200 else {}
+    data = saved(b, "ribbon")
+    s1 = pptx_part(data, pptx_slide_parts(data)[0]) if data else ""
+    media = [n for n in zipfile.ZipFile(io.BytesIO(data)).namelist() if n.startswith("ppt/media/")] if data else []
+    check(sts == [200] * 3 and st_box == 200 and st_table == 200 and st_pic == 200 and pj.get("unsaved") is True and
+          'prst="rect"' in s1 and 'prst="star5"' in s1 and 'prst="line"' in s1 and 'type="triangle"' in s1 and
+          "boxed words" in s1.lower() and
+          "<a:tbl>" in s1 and s1.count("<a:gridCol ") == 3 and s1.count("<a:tr ") == 2 and "<p:pic>" in s1 and
+          any(n.endswith(".png") for n in media),
+          "ribbon: a rectangle, a star, an arrow, a text box with its text, a table of 3 by 2 and a picture are on "
+          "the slide when it is saved %s %s %s" % (sts, [st_box, st_table, st_pic], media))
+
+    # the design of the slides: layout, background, size; hiding a slide
+    send(b, arg(13, "1:" + j["slides"][1][0]))
+    until(b, lambda j: j.get("part") == 1)
+    st_layout = send(b, arg(16, "19"))[0]
+    st_back = send(b, arg(18, "16711680"))[0]
+    st_hide = send(b, "t=u&a=" + urllib.parse.quote(".uno:HideSlide", safe=""))[0]
+    st_size = send(b, arg(17, "standard"))[0]
+    j = until(b, lambda j: j.get("slide") and abs(j["slide"][0] - 14400) <= 30)
+    data = saved(b, "ribbon")
+    parts = pptx_slide_parts(data) if data else []
+    s2 = pptx_part(data, parts[1]) if len(parts) > 1 else ""
+    rel2 = pptx_part(data, parts[1].replace("slides/", "slides/_rels/") + ".rels") if parts else ""
+    lay = re.search(r'Target="\.\./slideLayouts/([^"]+)"', rel2)
+    lay_xml = pptx_part(data, "ppt/slideLayouts/" + lay.group(1)) if lay else ""
+    pres = pptx_part(data, "ppt/presentation.xml") if data else ""
+    check([st_layout, st_back, st_hide, st_size] == [200] * 4 and 'type="titleOnly"' in lay_xml and
+          "<p:bg>" in s2 and 'val="ff0000"' in s2.split("<p:bg>")[1][:400].lower() and 'show="0"' in s2 and
+          'cx="9144000"' in pres and abs(j.get("slide", [0])[0] - 14400) <= 30,
+          "ribbon: the slide's layout is Title Only, its background red, it is hidden, and every slide is 4:3 - "
+          "the page told the new size %s" % j.get("slide"))
+    st_show = send(b, "t=u&a=" + urllib.parse.quote(".uno:ShowSlide", safe=""))[0]
+    j = until(b, lambda j: j.get("slides") and j["slides"][1][1] == 0)
+    check(st_show == 200 and j["slides"][1][1] == 0, "ribbon: ... and shown again")
+
+    # moving a slide: the third to the front
+    names = [x[0] for x in j["slides"]]
+    st_move = send(b, arg(20, "0:2:" + names[2]))[0]
+    time.sleep(0.5)
+    st_bad = send(b, arg(20, "1:2:Not its name"))[0]
+    time.sleep(0.4)
+    j2 = until(b, lambda j: True)
+    data = saved(b, "ribbon")
+    order = [t for t, hid in pptx_slides(data)] if data else []
+    # (LibreOffice names a slide that has no name of its own by its place:
+    # the names move with the slides, and only the saved file tells which
+    # slide went where)
+    check(st_move == 200 and st_bad == 200 and len(j2["slides"]) == 3 and
+          order and "Slide 3" in order[0] and "Slide 1" in order[1] and "Slide 2" in order[2],
+          "ribbon: the third slide moved to the front - and a slide named wrongly is let go %s" % order)
+    req("POST", b + "/close", b"", port=port)
+
+    # the notes page
+    b = open_editor("ribbon2")
+    j = until(b, lambda j: len(j.get("slides", [])) == 3)
+    st_notes = send(b, arg(21, "1"))[0]
+    j = until(b, lambda j: j.get("notes") == 1 and j.get("doc", [0, 0])[1] > j.get("doc", [0, 0])[0])
+    dw, dh = j.get("doc", [0, 0])
+    sw = j.get("slide", [0, 0])
+    st_tile = req("GET", b + "/tile?part=0&x=0&y=0&tw=%d&th=%d&cw=64&ch=84&notes=1" % (dw, dh), port=port)[0]
+    send(b, *click(dw // 2, int(dh * 0.73)))
+    time.sleep(0.4)
+    send(b, *typed("spoken notes"))
+    send(b, "t=k&a=0&b=0&c=%d" % ESC)
+    st_back = send(b, arg(21, "0"))[0]
+    j2 = until(b, lambda j: "notes" not in j and abs(j.get("doc", [0])[0] - 19200) <= 20)
+    data = saved(b, "ribbon2")
+    notes = [n for n in zipfile.ZipFile(io.BytesIO(data)).namelist() if n.startswith("ppt/notesSlides/notesSlide")] if data else []
+    ntext = "".join(pptx_part(data, n) for n in notes)
+    check(st_notes == 200 and dh > dw and abs(sw[0] - 19200) <= 20 and st_tile == 200 and "spoken notes" in ntext.lower() and
+          st_back == 200 and abs(j2.get("doc", [0])[0] - 19200) <= 20,
+          "ribbon: the notes page - its own size, the slides' still told -, typed into, saved with the slide; and "
+          "back to the slide %s %s" % ([dw, dh], j2.get("doc")))
+
+    # transitions
+    st_t = send(b, arg(22, "13:2"))[0]
+    st_d = send(b, arg(23, "150"))[0]
+    st_a = send(b, arg(24, "300"))[0]
+    data = saved(b, "ribbon2")
+    parts = pptx_slide_parts(data) if data else []
+    s1 = pptx_part(data, parts[0]) if parts else ""
+    s2 = pptx_part(data, parts[1]) if len(parts) > 1 else ""
+    # (LibreOffice writes an empty transition for a slide that has none)
+    check([st_t, st_d, st_a] == [200] * 3 and "<p:push" in s1 and 'dur="1500"' in s1 and 'advTm="3000"' in s1 and
+          "<p:push" not in s2 and 'advTm=' not in s2,
+          "ribbon: the slide's transition is Push, of 1.5 s, and the next slide comes after 3 s - the other slides "
+          "keep none %s" % re.findall(r"<p:transition.*?</p:transition>", s1)[:1])
+    st_all = send(b, arg(25, "1"))[0]
+    st_click = send(b, arg(24, "click"))[0]
+    st_none = send(b, arg(22, "9:0"))[0]
+    data = saved(b, "ribbon2")
+    parts = pptx_slide_parts(data) if data else []
+    xs = [pptx_part(data, p) for p in parts]
+    check(st_all == 200 and st_click == 200 and st_none == 200 and all("<p:push" in x for x in xs[1:]) and
+          "<p:fade" in xs[0] and 'advTm=' not in xs[0],
+          "ribbon: Push for every slide; then this one fades, on a click")
+    req("POST", b + "/close", b"", port=port)
+
+    # animations: a shape selected, an animation added and set
+    b = open_editor("ribbon3")
+    j = until(b, lambda j: len(j.get("slides", [])) == 3)
+    if os.environ.get("WOPI_E2E_DBG"):
+        send(b, arg(32, "1"))
+        send(b, *click(1820, 2067))
+        time.sleep(0.4)
+        send(b, "t=k&a=0&b=0&c=%d" % ESC)
+        for _ in range(12):
+            jj = json.loads(req("GET", b + "/events?vs=0", port=port)[2])
+            print("       dbg gsel", jj.get("gsel"), (jj.get("anims") or {}).get("add"))
+            time.sleep(0.25)
+    send(b, *click(1820, 2067))
+    until(b, lambda j: j.get("cur", [0])[0] == 1)
+    send(b, "t=k&a=0&b=0&c=%d" % ESC)
+    until(b, lambda j: "gsel" in j)
+    st_add = send(b, arg(26, "2:2"))[0]
+    j = until(b, lambda j: len((j.get("anims") or {}).get("list", [])) == 1)
+    a1 = (j.get("anims") or {})
+    st_opts = [send(b, arg(27, "2"))[0], send(b, arg(28, "150"))[0], send(b, arg(29, "50"))[0]]
+    st_add2 = send(b, arg(26, "0:1"))[0]
+    j = until(b, lambda j: len((j.get("anims") or {}).get("list", [])) == 2)
+    a2 = (j.get("anims") or {})
+    data = saved(b, "ribbon3")
+    s1 = pptx_part(data, pptx_slide_parts(data)[0]) if data else ""
+    check(st_add == 200 and a1.get("add") == 1 and len(a1.get("list", [])) == 1 and a1["list"][0][1] == 1 and
+          st_opts == [200] * 3 and st_add2 == 200 and len(a2.get("list", [])) == 2 and
+          'presetClass="exit"' in s1 and 'presetID="2"' in s1 and 'nodeType="afterEffect"' in s1 and
+          'dur="1500"' in s1 and 'delay="500"' in s1 and 'presetClass="entr"' in s1,
+          "ribbon: Fly Out added to the title, after the one before, 1.5 s, half a second late; then Appear - the "
+          "page is told both %s" % a2.get("list"))
+    st_pick = send(b, arg(30, "0"))[0]
+    st_down = send(b, arg(31, "down"))[0]
+    data = saved(b, "ribbon3")
+    s1 = pptx_part(data, pptx_slide_parts(data)[0]) if data else ""
+    first_entr = s1.find('presetClass="entr"') < s1.find('presetClass="exit"')
+    st_rm = send(b, arg(31, "remove"))[0]
+    j = until(b, lambda j: len((j.get("anims") or {}).get("list", [])) == 1)
+    check(st_pick == 200 and st_down == 200 and first_entr and st_rm == 200 and len(j["anims"]["list"]) == 1,
+          "ribbon: the first animation chosen and moved down - Appear comes first -, then removed")
+
+    # what is refused
+    refused = [what for what, line in (
+        ("a picture named by the page", arg(19, "pic1.png")), ("a table of none", arg(15, "0x2")),
+        ("a shape of no name", arg(14, ".uno:BasicShapes.rectangle")), ("a layout that is none", arg(16, "2")),
+        ("a transition past the gallery", arg(22, "16:0")), ("a variant it has not", arg(22, "1:4")),
+        ("a heading of the effects", arg(26, "0:0")), ("a start that is none", arg(27, "3")),
+        ("an animation past the list", arg(30, "64")), ("no such deed", arg(31, "delete")),
+        ("a time too long", arg(23, "6001")), ("the notes as words", arg(21, "yes")))
+        if send(b, line)[0] != 400]
+    st_txt = req("POST", b + "/picture?n=0&done=1", b"not a picture at all", {"Content-Type": "text/plain"}, port=port)[0]
+    st_order = req("POST", b + "/picture?n=1", pic, {"Content-Type": "image/png"}, port=port)[0]
+    check(not refused and st_txt == 400 and st_order == 400 and
+          "picture refused" in server_log(tmp),
+          "ribbon: values of the wrong kind refused, a picture the page names, an upload that is none (and the log "
+          "says so), a part out of its order %s %s %s" % (refused, st_txt, st_order))
+    req("POST", b + "/close", b"", port=port)
+    if os.environ.get("WOPI_E2E_DUMP"):
+        for line in server_log(tmp).splitlines():
+            if "did not carry out" in line and "Ribbon" in line:
+                print("       " + line)
+
 def deck_browser_checks():
     """The editor of a presentation in Chromium (0.53.0): the slide fitted
     into the window, the slides beside it with their pictures - the hidden
@@ -7054,6 +7327,159 @@ def deck_browser_checks():
             c.close()
         except Exception as e:
             check(False, "the editor of a presentation in Chromium: %s" % str(e)[:300])
+        b.close()
+
+def deck_ribbon_browser_checks():
+    """A presentation's ribbon in Chromium (0.54.0): its tabs; a shape from
+    the menu of shapes and a table from the grid; a picture from the file
+    chooser; a transition and its variants; the animation pane; the slide
+    sorter and a slide dragged in it; the notes page; the slide show,
+    started and ended - and no error on the page."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - skipped")
+        return
+    print("== a presentation's ribbon in Chromium")
+    caps = {"UserCanWrite": True, "SupportsUpdate": True, "SupportsLocks": True, "SupportsGetLock": True}
+    FILES["ribbonpage"] = {"name": "Ribbon page.pptx", "content": DECK4, "extra": caps}
+    LOCKS["ribbonpage"] = ""
+    pic = os.path.join(tempfile.mkdtemp(prefix="wopi-pic-"), "dot.png")
+    with open(pic, "wb") as f:
+        f.write(tiny_png(40, 30))
+    count = lambda pg: pg.evaluate("document.getElementById('s-page').textContent")
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        try:
+            global EDIT_HOST_PAGE
+            EDIT_HOST_PAGE = ("""<!DOCTYPE html><html><body><form id="f" method="post" action="http://127.0.0.1:%d/oo/edit?WOPISrc=%s">
+<input type="hidden" name="access_token" value="%s"><input type="hidden" name="access_token_ttl" value="0"></form>
+<script>document.getElementById('f').submit();</script></body></html>"""
+                              % (REAL_PORT, urllib.parse.quote(wopisrc("ribbonpage"), safe=""), TOKEN))
+            c = b.new_context(viewport={"width": 1280, "height": 800})
+            pg = c.new_page()
+            errs, lines = [], []
+            pg.on("pageerror", lambda e: errs.append(str(e)))
+            c.on("request", lambda r: lines.append(r.post_data or "") if "/input" in r.url else None)
+            pg.goto("http://127.0.0.1:%d/edithost.html" % MOCK_PORT)
+            pg.wait_for_url("**/oo/edit**", timeout=15000)
+
+            def wait_for(pred, secs=20):
+                t0 = time.time()
+                while not pred() and time.time() - t0 < secs:
+                    pg.wait_for_timeout(100)
+                return pred()
+
+            def sent(what):
+                return any(("t=a&a=" + what) in l for l in lines)
+            wait_for(lambda: count(pg) == "Slide 1 of 4")
+            tabs = pg.evaluate("Array.prototype.map.call(document.querySelectorAll('#ribbon [role=tab]'), function (t) { return t.textContent; })")
+            if SHOTS:
+                os.makedirs(SHOTS, exist_ok=True)
+            pg.click("#tab-insert")
+            pg.click("[data-menu=shape]")
+            menu = pg.evaluate("Array.prototype.map.call(document.querySelectorAll('#pal [data-pick]'), function (b) { return b.textContent; })")
+            if SHOTS:
+                pg.screenshot(path=os.path.join(SHOTS, "deck-shapes.png"))
+            pg.click("#pal [data-pick='shape:star5']")
+            pg.click("[data-menu=table]")
+            pg.hover("#pal [data-pick='table:3x2']")
+            label = pg.evaluate("document.querySelector('#pal p').textContent")
+            if SHOTS:
+                pg.screenshot(path=os.path.join(SHOTS, "deck-table.png"))
+            pg.click("#pal [data-pick='table:3x2']")
+            pg.keyboard.press("Escape")
+            pg.set_input_files("#f-pic", pic)
+            inserted = wait_for(lambda: sent("14&b=star5") and sent("15&b=3x2") and
+                                pg.evaluate("document.getElementById('status').textContent") == "Unsaved changes")
+            pics = wait_for(lambda: any("<p:pic>" in pptx_part(puts.get("ribbonpage", b"PK"), part)
+                                        for part in ["ppt/slides/slide1.xml"]) if puts.get("ribbonpage", b"")[:2] == b"PK"
+                            else False, 2)
+            check(tabs == ["File", "Home", "Insert", "Design", "Transitions", "Animations", "Slide show", "View"] and
+                  len(menu) == 15 and menu[10] == "Star" and label == "3 × 2 table" and inserted,
+                  "the ribbon's tabs; a star from the menu of shapes, a table of 3 by 2 from the grid, a picture "
+                  "from the file chooser %s %s %s" % (tabs, label, inserted))
+            pg.click("#tab-trans")
+            variant_off = pg.evaluate("document.getElementById('b-variant').disabled")
+            pg.click("[data-menu=trans]")
+            pg.click("#pal [data-pick='trans:13']")
+            pg.click("#b-variant")
+            variants = pg.evaluate("Array.prototype.map.call(document.querySelectorAll('#pal [data-pick]'), function (b) { return b.textContent; })")
+            if SHOTS:
+                pg.screenshot(path=os.path.join(SHOTS, "deck-variants.png"))
+            pg.click("#pal [data-pick='variant:1']")
+            pg.fill("#t-dur", "1.5")
+            pg.dispatch_event("#t-dur", "change")
+            trans = wait_for(lambda: sent("22&b=13%3A0") and sent("22&b=13%3A1") and sent("23&b=150"))
+            check(variant_off and variants == ["From Top", "From Right", "From Left", "From Bottom"] and trans and
+                  pg.evaluate("document.getElementById('t-name').textContent") == "Push",
+                  "Transitions: Push chosen, its variants offered and one taken, a duration %s" % variants)
+            pg.click("#tab-anim")
+            # nothing selected: a click on the slide where nothing is
+            r = pg.evaluate("() => { var r = document.getElementById('cv').getBoundingClientRect(); return [r.left, r.top, r.width]; }")
+            k = r[2] / 19200.0
+            pg.mouse.click(r[0] + 600 * k, r[1] + 10000 * k)
+            off = wait_for(lambda: pg.evaluate("document.getElementById('b-addanim').disabled"))
+            pg.click("#b-apane")
+            pane = wait_for(lambda: pg.evaluate("!document.getElementById('apane').hidden") and sent("32&b=1"))
+            pg.wait_for_timeout(600)              # the slide is laid out anew beside the pane
+            r = pg.evaluate("() => { var r = document.getElementById('cv').getBoundingClientRect(); return [r.left, r.top, r.width]; }")
+            k = r[2] / 19200.0
+            pg.mouse.click(r[0] + 1820 * k, r[1] + 2067 * k)
+            pg.wait_for_timeout(600)
+            # the click selected the title, or put the cursor into its text:
+            # then Escape leaves the text with the shape selected
+            sid = pg.evaluate("document.body.dataset.sid")
+            if json.loads(req("GET", "/oo/s/%s/events?vs=0" % sid, port=REAL_PORT)[2]).get("cur", [0])[0] == 1:
+                pg.keyboard.press("Escape")
+            can = wait_for(lambda: not pg.evaluate("document.getElementById('b-addanim').disabled"))
+            pg.click("#b-addanim")
+            pg.click("#pal [data-pick='anim:0:2']")
+            listed = wait_for(lambda: pg.evaluate("document.querySelectorAll('#a-list li').length") == 1)
+            if SHOTS:
+                pg.screenshot(path=os.path.join(SHOTS, "deck-pane.png"))
+            check(off and pane and can and listed and sent("26&b=0%3A2"),
+                  "Animations: none without a selected shape; with one, Fly In added and listed in the pane %s"
+                  % [off, pane, can, listed])
+            pg.click("#tab-view")
+            pg.click("#b-sorter")
+            sorter = pg.evaluate("document.body.classList.contains('sorter')")
+            if SHOTS:
+                pg.screenshot(path=os.path.join(SHOTS, "deck-sorter.png"))
+            pg.drag_and_drop("#thumbs .thumb:nth-child(1)", "#thumbs .thumb:nth-child(3)", target_position={"x": 200, "y": 10})
+            moved = wait_for(lambda: sent("20&b="))
+            pg.click("#b-normal")
+            pg.click("#b-notes")
+            # upright, and painted: the notes page is white where the slide's
+            # picture is not
+            notes = wait_for(lambda: pg.evaluate("""() => { var c = document.getElementById('cv');
+                if (!(c.height > c.width)) return false;
+                var d = c.getContext('2d').getImageData(c.width >> 1, c.height >> 1, 1, 1).data;
+                return d[3] > 0; }"""))
+            if SHOTS:
+                pg.screenshot(path=os.path.join(SHOTS, "deck-notes.png"))
+            pg.click("#b-normal")
+            back_ = wait_for(lambda: pg.evaluate("() => { var c = document.getElementById('cv'); return c.width > c.height; }"))
+            check(sorter and moved and notes and back_,
+                  "View: the slide sorter, a slide dragged in it; the notes page, upright; back to the slide %s"
+                  % [sorter, moved, notes, back_])
+            pg.click("#tab-show")
+            pg.click("[data-do=showfirst]")
+            shown = wait_for(lambda: pg.evaluate("""() => { var c = document.getElementById('show-cv');
+                if (document.getElementById('show').hidden || c.classList.contains('fade')) return false;
+                var d = c.getContext('2d').getImageData(c.width >> 1, (c.height * 7) >> 3, 1, 1).data;
+                return d[0] + d[1] + d[2] > 150; }"""))
+            if SHOTS:
+                os.makedirs(SHOTS, exist_ok=True)
+                pg.screenshot(path=os.path.join(SHOTS, "deck-show.png"))
+            pg.keyboard.press("Escape")
+            ended_ = wait_for(lambda: pg.evaluate("document.getElementById('show').hidden"))
+            check(shown and ended_, "Slide show: the first slide on the whole screen, Esc ends it %s" % [shown, ended_])
+            check(not errs, "no error on the page %s" % errs[:2])
+            leave_page(pg, REAL_PORT)
+            c.close()
+        except Exception as e:
+            check(False, "a presentation's ribbon in Chromium: %s" % str(e)[:300])
         b.close()
 
 def book_read_checks(tmp):

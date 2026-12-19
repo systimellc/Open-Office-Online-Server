@@ -8774,6 +8774,9 @@ typedef struct editdoc {
                                         on until refs and busy are both 0  */
     int        releasing;            /* its host lock is being released
                                         right now (no lock held)           */
+    unsigned   pics;                 /* a presentation's pictures put into
+                                        the job directory so far: the next
+                                        one's number (h_edit_picture)      */
     plat_mutex mtx;                  /* serialises worker access + fields   */
 } editdoc;
 #define editdoc_BID BLK$K_EDITDOC
@@ -13757,6 +13760,7 @@ static void edit_summary(session *s)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-19  Bruli       Claude       The parts of a presentation's picture counted as input
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -13771,6 +13775,7 @@ static int edit_routine(rq *r, session *s, const struct dsc$descriptor *tail)
     static const $DESCRIPTOR(t_input, "/input");
     static const $DESCRIPTOR(t_seltext, "/seltext");
     static const $DESCRIPTOR(t_state, "/state");
+    static const $DESCRIPTOR(t_picture, "/picture");
     uint64_t *n;
     if (r->status != 200 || r->oom || r->out.failed || plat_mono_ms() - r->t0 >= EDIT_LOG_SLOW_MS) return 0;
     /* a spreadsheet's page asks for its headers whenever it scrolls: those
@@ -13781,7 +13786,9 @@ static int edit_routine(rq *r, session *s, const struct dsc$descriptor *tail)
         str$compare_eql(tail, &t_state) == 0)
         n = &s->n_polls;
     else if (str$compare_eql(tail, &t_tile) == 0) n = &s->n_tiles;
-    else if (str$compare_eql(tail, &t_input) == 0) n = &s->n_input;
+    /* the parts of a picture are input as typing is: a picture of a few
+     * megabytes comes in dozens of them */
+    else if (str$compare_eql(tail, &t_input) == 0 || str$compare_eql(tail, &t_picture) == 0) n = &s->n_input;
     else if (str$compare_eql(tail, &t_seltext) == 0) n = &s->n_seltext;
     else return 0;
     __atomic_add_fetch(n, 1, __ATOMIC_RELAXED);
@@ -14550,6 +14557,7 @@ static unsigned tile_numbers(const struct dsc$descriptor *v, const struct dsc$de
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-19  Bruli       Claude       The notes page of a presentation's editor's slide (notes=1)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -14563,8 +14571,11 @@ static void h_edit_tile(rq *r, session *s, editdoc *d)
     static const $DESCRIPTOR(p_tw, "tw"); static const $DESCRIPTOR(p_th, "th");
     static const $DESCRIPTOR(p_cw, "cw"); static const $DESCRIPTOR(p_ch, "ch");
     static const $DESCRIPTOR(p_z, "z");
+    static const $DESCRIPTOR(p_notes, "notes");
+    static const $DESCRIPTOR(k_one, "1");
     struct dsc$descriptor *v = rq_dsc(r);
     uint64_t part = 0, x = 0, y = 0, tw = 0, th = 0, cw = 0, ch = 0;
+    int notes = 0;
     uint64_t has_[TILE_BANDS_MAX];
     struct dsc$descriptor_a has, known;  /* the numbers the page has, by place */
     unsigned nhas = 0;
@@ -14582,6 +14593,9 @@ static void h_edit_tile(rq *r, session *s, editdoc *d)
     if (param_get(&r->query, &p_th, 0, v) == 1) dsc_to_u64(v, &th);
     if (param_get(&r->query, &p_cw, 0, v) == 1) dsc_to_u64(v, &cw);
     if (param_get(&r->query, &p_ch, 0, v) == 1) dsc_to_u64(v, &ch);
+    /* notes=1: the notes page of a presentation's editor's slide, as its
+     * view shows it (wframe.h, WF_TILE_NOTES) */
+    if (param_get(&r->query, &p_notes, 0, v) == 1) notes = str$compare_eql(v, &k_one) == 0;
     if (param_get(&r->query, &p_z, 0, v) == 1) {
         packed = 1;
         ARR_OF(has, has_);
@@ -14595,7 +14609,7 @@ static void h_edit_tile(rq *r, session *s, editdoc *d)
     }
     buf_init(&pl, r->zone, 64);
     wf_u32(&pl, s->edit_view);
-    wf_u32(&pl, (uint32_t) part);
+    wf_u32(&pl, (uint32_t) part | (notes && d->kind == WF_KIND_SLIDES ? WF_TILE_NOTES : 0u));
     wf_i32(&pl, (int32_t) x); wf_i32(&pl, (int32_t) y);
     wf_i32(&pl, (int32_t) tw); wf_i32(&pl, (int32_t) th);
     wf_u32(&pl, (uint32_t) cw); wf_u32(&pl, (uint32_t) ch);
@@ -14687,6 +14701,7 @@ static void h_edit_tile(rq *r, session *s, editdoc *d)
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-10  Bruli       Claude       Presentations: the mouse's event, a slide to go to is no change
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-19  Bruli       Claude       Presentations: no picture named by a page; notes, pane and pick change nothing
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -14759,12 +14774,18 @@ static int input_event(const struct dsc$descriptor *form, unsigned kind, int rea
         /* a workbook's reader goes to a cell and to a sheet, and that is
          * all (wf_read_arg_ok) */
         if (reading && !wf_read_arg_ok(kind, what)) return 0;
+        /* a picture is never named by a page: the service sends it after
+         * an upload it has checked (h_edit_picture), with a name of its own */
+        if (what == WF_ARG_PICTURE) return 0;
         if (param_get(form, &p_b, 1, v) != 1 || !wf_arg_ok(kind, what, v)) return 0;
         wf_u8(pl, (unsigned) what);
         wf_str(pl, v);
         /* every value changes the document, but where to go - a cell, a
-         * sheet or a slide */
-        if (what != WF_ARG_GOTO && what != WF_ARG_SHEET && what != WF_ARG_SLIDE) *edits = 1;
+         * sheet or a slide -, the notes page a view shows, which
+         * animation is chosen, and the pane that shows them */
+        if (what != WF_ARG_GOTO && what != WF_ARG_SHEET && what != WF_ARG_SLIDE && what != WF_ARG_NOTES &&
+            what != WF_ARG_ANIM_PICK && what != WF_ARG_ANIM_PANE)
+            *edits = 1;
         *type = WF_ARG;
     } else {
         return 0;
@@ -14786,8 +14807,10 @@ static int input_event(const struct dsc$descriptor *form, unsigned kind, int rea
  *   "st":{"Bold":"true",...} the states of the commands
  *   "cell", "addr", "fx", "fxro", "part", "sheets"
  *                            a spreadsheet's cell and sheets
- *   "gsel":[x,y,w,h], "part", "slides"
- *                            a presentation's selected shape and slides
+ *   "gsel":[x,y,w,h], "part", "slides", "notes", "slide", "anims"
+ *                            a presentation's selected shape and slides,
+ *                            its notes page, the slides' size, and its
+ *                            animations
  *
  * Called with the document's lock held. wait_ms: how long the worker may
  * wait for LibreOffice to have applied what was just sent. *changed: an
@@ -14873,6 +14896,7 @@ static void sync_twips(buf *out, wfrd *rd)
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-10  Bruli       Claude       Presentations: the slides and the selected shape
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-19  Bruli       Claude       A presentation's notes page, the slides' size and its animations
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -15064,6 +15088,52 @@ static int edit_sync(rq *r, editdoc *d, session *s, unsigned wait_ms, uint64_t h
                 str$free1_dx(&esc);
             }
             buf_append(out, &j_close);
+            /* From 0.54.0 (wframe.h): "notes":1 where the view shows the
+             * slide's notes page, "slide":[w,h], the slides' own size in
+             * twips - the page's pictures of the slides keep it while the
+             * view's document is the notes page -, and, where the view's
+             * animation pane is open, "anims":{"add":0|1,"list":[["Shape
+             * 'Title': First slide",1],...]}: whether an animation can be
+             * added, and the slide's animations as LibreOffice names them -
+             * text out of the document, as the slides' names - with the
+             * one that is chosen. A worker before 0.54.0 sends none. */
+            if (!wf_done(&rd)) {
+                static const $DESCRIPTOR(j_notes, ",\"notes\":1");
+                static const $DESCRIPTOR(j_slide, ",\"slide\":[");
+                static const $DESCRIPTOR(j_anims, ",\"anims\":{\"add\":");
+                static const $DESCRIPTOR(j_list, ",\"list\":[");
+                static const $DESCRIPTOR(j_end, "]}");
+                uint32_t na;
+                if (wf_get_u8(&rd)) buf_append(out, &j_notes);
+                buf_append(out, &j_slide);
+                sync_twips(out, &rd);
+                buf_append(out, &j_comma);
+                sync_twips(out, &rd);
+                buf_append(out, &j_close);
+                if (wf_get_u8(&rd)) {
+                    buf_append(out, &j_anims);
+                    buf_append_u64(out, wf_get_u8(&rd) ? 1u : 0u);
+                    buf_append(out, &j_list);
+                    na = wf_get_u32(&rd);
+                    if (rd.bad || na > WF_ANIMS_MAX) return 0;
+                    for (i = 0; i < na; i++) {
+                        struct dsc$descriptor text;
+                        if (!wf_get_str(&rd, &text) || text.dsc$w_length > WF_ANIM_TEXT_MAX ||
+                            !$VMS_STATUS_SUCCESS(json_text_append(&esc, &text, WF_ANIM_TEXT_MAX))) {
+                            str$free1_dx(&esc);
+                            return 0;
+                        }
+                        if (i) buf_append(out, &j_comma);
+                        buf_append(out, &j_open);
+                        buf_append(out, &esc);
+                        buf_append(out, &j_mid2);
+                        buf_append_u64(out, wf_get_u8(&rd) ? 1u : 0u);
+                        buf_append(out, &j_close);
+                        str$free1_dx(&esc);
+                    }
+                    buf_append(out, &j_end);
+                }
+            }
         }
         if (blk == 1u) {
             static const $DESCRIPTOR(j_cell, ",\"cell\":[");
@@ -15523,6 +15593,347 @@ static void h_edit_paste(rq *r, session *s, editdoc *d)
     buf_append(&r->out, &j_tail);
     buf_free(&json);
 }
+
+/*
+ * A presentation's picture (from 0.54.0): the page sends the file in parts
+ * of at most RQ_MAX_FORM bytes - POST .../picture?n=0, ?n=1, ... - and the
+ * last with done=1. The parts go into the job directory, picup<view>-<n>,
+ * under names of the session's own view (two editors may upload at once);
+ * the last one has them read together - PIC_MAX bytes at most - and
+ * looked at: a PNG, a JPEG, a GIF or a BMP by its first bytes, and nothing
+ * else, as LibreOffice would hand any other file to the importer it found
+ * for it. The picture is written as pic<k>.<ext> with a number of the
+ * document's, and the worker is told that name (WF_ARG_PICTURE), which no
+ * page can send (input_event). The parts are taken away either way.
+ */
+#define PIC_MAX       (16u * MB)    /* a picture, at most                     */
+#define PIC_PARTS_MAX 1024u         /* ... in so many parts at most           */
+
+/*
+* Function: pic_part_path
+*
+* Description: The name of part i of the picture view is uploading:
+*              picup<view>-<i> in the job directory of d, into path. 1, or 0
+*              (no memory).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       d          editdoc *         const           IN
+*       view       unsigned          -               IN
+*       i          unsigned          -               IN
+*       path       dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's pictures)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int pic_part_path(const editdoc *d, unsigned view, unsigned i, struct dsc$descriptor *path)
+{
+    BLK_IN(d, editdoc);
+    DSC_IN(path);
+    static const $DESCRIPTOR(k_up, "picup");
+    static const $DESCRIPTOR(k_dash, "-");
+    return $VMS_STATUS_SUCCESS(str$concat(path, &d->jobdir, &k_path_sep, &k_up, DSC_END)) &&
+           $VMS_STATUS_SUCCESS(dsc_append_u64(path, view)) && $VMS_STATUS_SUCCESS(str$append(path, &k_dash)) &&
+           $VMS_STATUS_SUCCESS(dsc_append_u64(path, i));
+}
+
+/*
+* Function: pic_forget
+*
+* Description: The picture the session was uploading taken away: each of its
+*              parts' files, and its count and size set to none. Under the
+*              document's lock.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*       d          editdoc *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session or d is not a valid editdoc.
+*               Through plat_remove_tree: changes w_nul; creates, moves or
+*               deletes files and directories.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's pictures)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void pic_forget(rq *r, session *s, const editdoc *d)
+{
+    BLK_IN(s, session);
+    BLK_IN(d, editdoc);
+    struct dsc$descriptor *path = rq_dsc(r);
+    unsigned i;
+    for (i = 0; i < s->pic_parts; i++)
+        if (pic_part_path(d, s->edit_view, i, path)) plat_remove_tree(path);
+    s->pic_parts = 0;
+    s->pic_bytes = 0;
+}
+
+/*
+* Function: pic_kind
+*
+* Description: The extension of a picture by its first bytes: ".png" for PNG's
+*              eight (89 50 4E 47 0D 0A 1A 0A), ".jpg" for JPEG's FF D8 FF,
+*              ".gif" for "GIF87a" and "GIF89a", ".bmp" for "BM"; NULL for
+*              anything else.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       data       dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if data is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's pictures)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static const struct dsc$descriptor *pic_kind(const struct dsc64$descriptor *data)
+{
+    DSC64_IN(data);
+    static const unsigned char sig_png_[] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
+    static const unsigned char sig_jpg_[] = { 0xFF, 0xD8, 0xFF };
+    static const unsigned char sig_gif87_[] = { 'G', 'I', 'F', '8', '7', 'a' };
+    static const unsigned char sig_gif89_[] = { 'G', 'I', 'F', '8', '9', 'a' };
+    static const unsigned char sig_bmp_[] = { 'B', 'M' };
+    static const $DESCRIPTOR(k_png, ".png");
+    static const $DESCRIPTOR(k_jpg, ".jpg");
+    static const $DESCRIPTOR(k_gif, ".gif");
+    static const $DESCRIPTOR(k_bmp, ".bmp");
+    struct dsc64$descriptor head, sig;
+    const struct dsc$descriptor *kind = NULL;
+    uint64_t n = data->dsc64$q_length;
+    /* each signature against as many first bytes of the data, where it has
+     * that many (dsc64_view of a constant table, mem_eq through both) */
+    dsc64_view(&sig, sig_png_, sizeof sig_png_);
+    dsc64_part(&head, data, 0, n < sizeof sig_png_ ? n : sizeof sig_png_);
+    if (n >= sizeof sig_png_ && dsc64_eq(&head, &sig)) kind = &k_png;
+    dsc64_view(&sig, sig_jpg_, sizeof sig_jpg_);
+    dsc64_part(&head, data, 0, n < sizeof sig_jpg_ ? n : sizeof sig_jpg_);
+    if (!kind && n >= sizeof sig_jpg_ && dsc64_eq(&head, &sig)) kind = &k_jpg;
+    dsc64_view(&sig, sig_gif87_, sizeof sig_gif87_);
+    dsc64_part(&head, data, 0, n < sizeof sig_gif87_ ? n : sizeof sig_gif87_);
+    if (!kind && n >= sizeof sig_gif87_ && dsc64_eq(&head, &sig)) kind = &k_gif;
+    dsc64_view(&sig, sig_gif89_, sizeof sig_gif89_);
+    if (!kind && n >= sizeof sig_gif89_ && dsc64_eq(&head, &sig)) kind = &k_gif;
+    dsc64_view(&sig, sig_bmp_, sizeof sig_bmp_);
+    dsc64_part(&head, data, 0, n < sizeof sig_bmp_ ? n : sizeof sig_bmp_);
+    if (!kind && n >= sizeof sig_bmp_ && dsc64_eq(&head, &sig)) kind = &k_bmp;
+    return kind;
+}
+
+/*
+* Function: pic_insert
+*
+* Description: The last part of a picture has come (h_edit_picture): the parts
+*              read together, looked at (pic_kind), written as the picture
+*              under the document's next number, and the worker told its name
+*              (WF_ARG_PICTURE); answered as .../input is, with the areas it
+*              changed - or 400 where the upload is no picture or was not
+*              taken. Called with the document's lock held; gives it back.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*       d          editdoc *  -               IN/OUT
+*       have       uint64_t   -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session or d is not a valid editdoc.
+*               Through doc_keepalive, edit_check_dead, edit_sync, log_ref,
+*               pic_forget, plat_read_file and 2 more: changes g_docs_mtx,
+*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               sends on the network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's pictures)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void pic_insert(rq *r, session *s, editdoc *d, uint64_t have)
+{
+    BLK_IN(s, session);
+    BLK_IN(d, editdoc);
+    static const $DESCRIPTOR(k_pic, "pic");
+    static const $DESCRIPTOR(j_head, "{");
+    static const $DESCRIPTOR(j_was, ",\"was\":");
+    static const $DESCRIPTOR(j_gen, ",\"gen\":");
+    static const $DESCRIPTOR(j_unsaved, ",\"unsaved\":true");
+    static const $DESCRIPTOR(j_tail, "}");
+    static const $DESCRIPTOR(l_kind, "picture refused");
+    static const $DESCRIPTOR(l_kind2, ": not a PNG, JPEG, GIF or BMP file");
+    struct dsc$descriptor *path = rq_dsc(r), *name = rq_dsc(r), *why = rq_dsc(r);
+    const struct dsc$descriptor *kind = NULL;
+    uint64_t gen_was = 0, gen_now = 0;
+    unsigned char ack = 0;
+    unsigned i;
+    buf all, pl, ackbody, json;
+    int ok = 1, dead, changed = 0;
+    /* the parts read together, looked at, and written as the picture
+     * under the document's next number */
+    buf_init(&all, r->zone, (size_t) PIC_MAX);
+    for (i = 0; ok && i < s->pic_parts; i++)
+        ok = pic_part_path(d, s->edit_view, i, path) && plat_read_file(path, &all, PIC_MAX);
+    pic_forget(r, s, d);
+    if (ok) kind = pic_kind(&all.d);
+    if (ok && !kind) {
+        str$concat(why, &s->filename, &l_kind2, DSC_END);
+        log_ref(r, LOG_WARN, &l_kind, why);
+        ok = 0;
+    }
+    ok = ok && $VMS_STATUS_SUCCESS(str$copy_dx(name, &k_pic)) && $VMS_STATUS_SUCCESS(dsc_append_u64(name, d->pics + 1u)) &&
+         $VMS_STATUS_SUCCESS(str$append(name, kind)) &&
+         $VMS_STATUS_SUCCESS(str$concat(path, &d->jobdir, &k_path_sep, name, DSC_END)) && plat_write_file(path, &all.d);
+    buf_free(&all);
+    if (ok) d->pics++;
+    buf_init(&pl, r->zone, 256);
+    buf_init(&json, r->zone, 65536);
+    wf_u32(&pl, s->edit_view);
+    wf_u8(&pl, WF_ARG_PICTURE);
+    wf_str(&pl, name);
+    ok = ok && !pl.failed && worker_rpc(r, d, WF_ARG, &pl.d, &ack, &ackbody, RPC_INTERACTIVE) && ack == WF_ACK;
+    if (ok) {
+        edit_dirty(d);
+        ok = edit_sync(r, d, s, EDIT_SYNC_WAIT_MS, have, 1, &json, &changed);
+    }
+    if (ok) {
+        gen_was = d->gen;
+        if (changed) d->gen++;
+        gen_now = d->gen;
+        doc_keepalive(r, d, s);
+    }
+    dead = d->dead;
+    plat_unlock(&d->mtx);
+    buf_free(&pl);
+    if (!ok) {
+        buf_free(&json);
+        if (!edit_check_dead(r, s, d, dead)) page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+        return;
+    }
+    r->status = 200;
+    set_ctype(r, &ct_json);
+    rq_hdr(r, &hn_cache, &hv_no_store);
+    buf_append(&r->out, &j_head);
+    buf_append64(&r->out, &json.d);
+    buf_append(&r->out, &j_was);
+    buf_append_u64(&r->out, gen_was);
+    buf_append(&r->out, &j_gen);
+    buf_append_u64(&r->out, gen_now);
+    buf_append(&r->out, &j_unsaved);
+    buf_append(&r->out, &j_tail);
+    buf_free(&json);
+}
+
+/*
+* Function: h_edit_picture
+*
+* Description: POST .../picture?n=<part>[&done=1] : a part of a picture to be
+*              inserted into the view's slide (above). A part is answered
+*              {"ok":true}; the last one, once the picture was taken, as
+*              .../input is - with the areas it changed. A presentation's
+*              editor only; the parts in order, within PIC_MAX bytes and
+*              PIC_PARTS_MAX parts; part 0 begins a new picture.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*       d          editdoc *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session or d is not a valid editdoc.
+*               Through pic_forget, pic_insert, plat_remove_tree,
+*               plat_write_file: changes g_docs_mtx, g_evsrc, g_logdate,
+*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               starts, ends or controls processes and jobs; sends on the
+*               network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's pictures)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void h_edit_picture(rq *r, session *s, editdoc *d)
+{
+    BLK_IN(s, session);
+    BLK_IN(d, editdoc);
+    static const $DESCRIPTOR(p_n, "n");
+    static const $DESCRIPTOR(p_done, "done");
+    static const $DESCRIPTOR(k_one, "1");
+    static const $DESCRIPTOR(j_part, "{\"ok\":true}");
+    struct dsc$descriptor *v = rq_dsc(r), *path = rq_dsc(r);
+    uint64_t n = 0, len = r->body.dsc64$q_length, have = edit_have(r);
+    int ok, done = 0;
+    if (r->body_too_big || !len || len > RQ_MAX_FORM || d->kind != WF_KIND_SLIDES || d->reading ||
+        param_get(&r->query, &p_n, 0, v) != 1 || !dsc_to_u64(v, &n)) {
+        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+        return;
+    }
+    if (param_get(&r->query, &p_done, 0, v) == 1) done = str$compare_eql(v, &k_one) == 0;
+    plat_lock(&d->mtx);
+    if (n == 0) pic_forget(r, s, d);
+    /* the parts in order, and no more bytes than PIC_MAX in all: the sum
+     * written as what is left, which cannot wrap (README, coding standard
+     * 13; pic_bytes never exceeds PIC_MAX, this check keeps it so) */
+    ok = n == s->pic_parts && n < PIC_PARTS_MAX && s->pic_bytes <= PIC_MAX && len <= PIC_MAX - s->pic_bytes &&
+         pic_part_path(d, s->edit_view, (unsigned) n, path);
+    if (ok) {
+        plat_remove_tree(path);
+        ok = plat_write_file(path, &r->body);
+    }
+    if (ok) {
+        s->pic_parts++;
+        s->pic_bytes += len;
+    }
+    if (!ok) {
+        pic_forget(r, s, d);
+        plat_unlock(&d->mtx);
+        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+        return;
+    }
+    if (done) {
+        pic_insert(r, s, d, have);
+    } else {
+        plat_unlock(&d->mtx);
+        plain(r, 200, &ct_json, &j_part);
+    }
+}
+
 
 /*
 * Function: h_edit_seltext
@@ -17111,6 +17522,7 @@ static int path_is_ci(const struct dsc$descriptor *p, const struct dsc$descripto
 *   2026-12-13  Bruli       Claude       Route /onepage (a new OneNote page through cobalt)
 *   2026-12-13  Bruli       Claude       s<n>.css: the colours of a OneNote view's tabs (h_tints)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-19  Bruli       Claude       The upload of a presentation's picture (/picture)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -17159,6 +17571,7 @@ void app_handle(rq *r)
     static const $DESCRIPTOR(r_e_close, "/close");
     static const $DESCRIPTOR(r_e_events, "/events");
     static const $DESCRIPTOR(r_e_paste, "/paste");
+    static const $DESCRIPTOR(r_e_picture, "/picture");
     static const $DESCRIPTOR(r_e_seltext, "/seltext");
     static const $DESCRIPTOR(r_e_lists, "/lists");
     static const $DESCRIPTOR(r_e_client, "/client");
@@ -17300,6 +17713,7 @@ void app_handle(rq *r)
                 else if (path_is(&tail, &r_e_load) && r->method == M_POST) h_edit_load(r, es);
                 else if (path_is(&tail, &r_e_input) && r->method == M_POST) edit_call(r, es, h_edit_input);
                 else if (path_is(&tail, &r_e_paste) && r->method == M_POST) edit_call(r, es, h_edit_paste);
+                else if (path_is(&tail, &r_e_picture) && r->method == M_POST) edit_call(r, es, h_edit_picture);
                 else if (path_is(&tail, &r_e_seltext) && get) edit_call(r, es, h_edit_seltext);
                 else if (path_is(&tail, &r_e_lists) && get) edit_call(r, es, h_edit_lists);
                 else if (path_is(&tail, &r_e_client) && r->method == M_POST) edit_call(r, es, h_edit_client);

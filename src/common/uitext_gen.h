@@ -12,7 +12,7 @@
 #define WOPI_UITEXT_GEN_H
 
 /* the fingerprint of the catalog: string 0 of every language DLL */
-#define UI_CATALOG "cec33f2c"
+#define UI_CATALOG "086be93b"
 
 /* the texts, by their place in lang/en-US.lang */
 enum ui_id {
@@ -194,213 +194,292 @@ enum ui_id {
     UI_JS_SLIDE_OF = 175,
     UI_JS_SLIDE_HIDDEN = 176,
     UI_JS_OPEN_SLIDES = 177,
-    UI_JS_ONE_SAVING = 178,
-    UI_JS_ONE_SAVED = 179,
-    UI_JS_ONE_CONFLICT = 180,
-    UI_JS_ONE_REFUSED = 181,
-    UI_JS_ONE_LOCKED = 182,
-    UI_JS_ONE_DENIED = 183,
-    UI_JS_ONE_FAILED = 184,
-    UI_JS_ONE_NEWSECTION = 185,
-    UI_JS_ONE_CREATING = 186,
-    UI_JS_ONE_CREATED = 187,
-    UI_JS_ONE_NEWNAME = 188,
-    UI_JS_ONE_NEWEXISTS = 189,
-    UI_JS_ONE_NEWDENIED = 190,
-    UI_JS_ONE_NEWUNSUPPORTED = 191,
-    UI_JS_ONE_NEWFAILED = 192,
-    UI_JS_ONE_NEWPAGE = 193,
-    UI_JS_ONE_PAGECREATING = 194,
-    UI_JS_ONE_PAGECREATED = 195,
-    UI_JS_ONE_PAGENAME = 196,
-    UI_JS_ONE_PAGEDENIED = 197,
-    UI_JS_ONE_PAGEUNSUPPORTED = 198,
-    UI_JS_ONE_PAGECONFLICT = 199,
-    UI_JS_ONE_PAGEFAILED = 200,
-    UI_JS_ONE_CHGCONFLICT = 201,
-    UI_JS_ONE_CHGUNSUPPORTED = 202,
-    UI_JS_ONE_CHGBIG = 203,
-    UI_JS_ONE_PASTEBLOCKED = 204,
-    UI_JS_ONE_PICADDING = 205,
-    UI_JS_ONE_PICBIG = 206,
-    UI_JS_ONE_PICKIND = 207,
-    UI_JS_ONE_RIB_FILE = 208,
-    UI_JS_ONE_RIB_HOME = 209,
-    UI_JS_ONE_RIB_INSERT = 210,
-    UI_JS_ONE_RIB_DRAW = 211,
-    UI_JS_ONE_RIB_VIEW = 212,
-    UI_JS_ONE_RIB_PRINT = 213,
-    UI_JS_ONE_RIB_TELLME = 214,
-    UI_JS_ONE_RIB_LATER = 215,
-    UI_JS_ONE_RIB_COLLAPSE = 216,
-    UI_JS_ONE_RIB_GUNDO = 217,
-    UI_JS_ONE_RIB_UNDO = 218,
-    UI_JS_ONE_RIB_REDO = 219,
-    UI_JS_ONE_RIB_GCLIP = 220,
-    UI_JS_ONE_RIB_PASTE = 221,
-    UI_JS_ONE_RIB_CUT = 222,
-    UI_JS_ONE_RIB_COPY = 223,
-    UI_JS_ONE_RIB_PAINTER = 224,
-    UI_JS_ONE_RIB_GTEXT = 225,
-    UI_JS_ONE_RIB_FONT = 226,
-    UI_JS_ONE_RIB_SIZE = 227,
-    UI_JS_ONE_RIB_BULLETS = 228,
-    UI_JS_ONE_RIB_NUMBERING = 229,
-    UI_JS_ONE_RIB_CLEAR = 230,
-    UI_JS_ONE_RIB_BOLD = 231,
-    UI_JS_ONE_RIB_ITALIC = 232,
-    UI_JS_ONE_RIB_UNDERLINE = 233,
-    UI_JS_ONE_RIB_STRIKE = 234,
-    UI_JS_ONE_RIB_SUB = 235,
-    UI_JS_ONE_RIB_SUPER = 236,
-    UI_JS_ONE_RIB_HIGHLIGHT = 237,
-    UI_JS_ONE_RIB_COLOUR = 238,
-    UI_JS_ONE_RIB_OUTDENT = 239,
-    UI_JS_ONE_RIB_INDENT = 240,
-    UI_JS_ONE_RIB_ALIGN = 241,
-    UI_JS_ONE_RIB_GSTYLES = 242,
-    UI_JS_ONE_RIB_MORESTYLES = 243,
-    UI_JS_ONE_RIB_GTAGS = 244,
-    UI_JS_ONE_RIB_TAG = 245,
-    UI_JS_ONE_RIB_GSPELL = 246,
-    UI_JS_ONE_RIB_SPELLING = 247,
-    UI_JS_ONE_RIB_GINS = 248,
-    UI_JS_ONE_RIB_TABLE = 249,
-    UI_JS_ONE_RIB_PICTURE = 250,
-    UI_JS_ONE_RIB_LINK = 251,
-    UI_JS_ONE_RIB_GDRAW = 252,
-    UI_JS_ONE_RIB_PEN = 253,
-    UI_JS_ONE_RIB_GVIEW = 254,
-    UI_JS_ONE_RIB_READER = 255,
-    UI_JS_ONE_ST_P = 256,
-    UI_JS_ONE_ST_H1 = 257,
-    UI_JS_ONE_ST_H2 = 258,
-    UI_JS_ONE_ST_H3 = 259,
-    UI_JS_ONE_ST_H4 = 260,
-    UI_JS_ONE_ST_H5 = 261,
-    UI_JS_ONE_ST_H6 = 262,
-    UI_JS_ONE_ST_TITLE = 263,
-    UI_JS_ONE_ST_CITE = 264,
-    UI_JS_ONE_ST_QUOTE = 265,
-    UI_JS_ONE_ST_CODE = 266,
-    UI_ED_COMMANDS = 267,
-    UI_ED_SAVE_CTRL_S = 268,
-    UI_ED_UNDO = 269,
-    UI_ED_UNDO_CTRL_Z = 270,
-    UI_ED_REDO_CTRL_Y = 271,
-    UI_ED_REDO = 272,
-    UI_ED_CLIPBOARD = 273,
-    UI_ED_PASTE_CTRL_V = 274,
-    UI_ED_PASTE = 275,
-    UI_ED_CUT_CTRL_X = 276,
-    UI_ED_CUT = 277,
-    UI_ED_COPY_CTRL_C = 278,
-    UI_ED_COPY = 279,
-    UI_ED_FONT = 280,
-    UI_ED_FONT_SIZE = 281,
-    UI_ED_BOLD_CTRL_B = 282,
-    UI_ED_BOLD = 283,
-    UI_ED_ITALIC_CTRL_I = 284,
-    UI_ED_ITALIC = 285,
-    UI_ED_UNDERLINE_CTRL_U = 286,
-    UI_ED_UNDERLINE = 287,
-    UI_ED_STRIKETHROUGH = 288,
-    UI_ED_SUBSCRIPT = 289,
-    UI_ED_SUPERSCRIPT = 290,
-    UI_ED_FONT_COLOR = 291,
-    UI_ED_MORE_FONT_COLORS = 292,
-    UI_ED_HIGHLIGHT = 293,
-    UI_ED_MORE_HIGHLIGHT_COLORS = 294,
-    UI_ED_CLEAR_FORMATTING = 295,
-    UI_ED_PARAGRAPH = 296,
-    UI_ED_BULLETS = 297,
-    UI_ED_NUMBERING = 298,
-    UI_ED_DECREASE_INDENT = 299,
-    UI_ED_INCREASE_INDENT = 300,
-    UI_ED_ALIGN_LEFT = 301,
-    UI_ED_CENTER = 302,
-    UI_ED_ALIGN_RIGHT = 303,
-    UI_ED_JUSTIFY = 304,
-    UI_ED_STYLES = 305,
-    UI_ED_PARAGRAPH_STYLE = 306,
-    UI_ED_SHOW_ALL_COMMANDS = 307,
-    UI_ED_ZOOM = 308,
-    UI_ED_ZOOM_OUT = 309,
-    UI_ED_ZOOM_IN = 310,
-    UI_ED_ZOOM_100_DOC = 311,
-    UI_ED_PAGE_WIDTH_TIP = 312,
-    UI_ED_DOCUMENT_TEXT = 313,
-    UI_ED_ZOOM_TOGGLE_TIP = 314,
-    UI_ED_FILE = 315,
-    UI_ED_HOME = 316,
-    UI_ED_VIEW = 317,
-    UI_ED_SAVE = 318,
-    UI_ED_PAGE_WIDTH = 319,
-    UI_ED_OPENING_THE_DOCUMENT = 320,
-    UI_ED_FILL_COLOR = 321,
-    UI_ED_MORE_FILL_COLORS = 322,
-    UI_ED_ALIGNMENT = 323,
-    UI_ED_TOP_ALIGN = 324,
-    UI_ED_MIDDLE_ALIGN = 325,
-    UI_ED_BOTTOM_ALIGN = 326,
-    UI_ED_WRAP_TEXT = 327,
-    UI_ED_MERGE_AND_CENTER = 328,
-    UI_ED_NUMBER = 329,
-    UI_ED_GENERAL_NUMBER_FORMAT = 330,
-    UI_ED_CURRENCY = 331,
-    UI_ED_PERCENTAGE = 332,
-    UI_ED_DATE = 333,
-    UI_ED_INCREASE_DECIMALS = 334,
-    UI_ED_DECREASE_DECIMALS = 335,
-    UI_ED_CELLS = 336,
-    UI_ED_INSERT_ROWS_ABOVE = 337,
-    UI_ED_INSERT_COLUMNS_TO_THE_LEFT = 338,
-    UI_ED_DELETE_ROWS = 339,
-    UI_ED_DELETE_COLUMNS = 340,
-    UI_ED_EDITING = 341,
-    UI_ED_AUTOSUM = 342,
-    UI_ED_SORT_A_TO_Z = 343,
-    UI_ED_SORT_Z_TO_A = 344,
-    UI_ED_ZOOM_100_SHEET = 345,
-    UI_ED_NAME_BOX = 346,
-    UI_ED_NAME_BOX_TIP = 347,
-    UI_ED_FORMULA_BAR = 348,
-    UI_ED_FORMULA_BAR_TIP = 349,
-    UI_ED_SELECT_ALL_CELLS = 350,
-    UI_ED_CELL_CONTENT = 351,
-    UI_ED_SHEETS = 352,
-    UI_ED_NEW_SHEET = 353,
-    UI_ED_OPENING_THE_WORKBOOK = 354,
-    UI_ED_PRINT_DOC_TIP = 355,
-    UI_ED_COPY_TEXT_TIP = 356,
-    UI_ED_SELECT_ALL_TEXT_TIP = 357,
-    UI_ED_PRINT = 358,
-    UI_ED_DOCUMENT = 359,
-    UI_ED_SELECT_ALL = 360,
-    UI_ED_PRINT_BOOK_TIP = 361,
-    UI_ED_COPY_CELLS_TIP = 362,
-    UI_ED_SELECT_ALL_CELLS_TIP = 363,
-    UI_ED_CELL_CONTENT_READ = 364,
-    UI_ED_SHEET = 365,
-    UI_ED_SLIDES = 366,
-    UI_ED_SLIDE = 367,
-    UI_ED_PREVIOUS_SLIDE_TIP = 368,
-    UI_ED_PREVIOUS_SLIDE = 369,
-    UI_ED_NEXT_SLIDE_TIP = 370,
-    UI_ED_NEXT_SLIDE = 371,
-    UI_ED_SLIDE_SHOW_TIP = 372,
-    UI_ED_OPENING_THE_PRESENTATION = 373,
-    UI_ED_SLIDE_SHOW = 374,
-    UI_ED_NEW_SLIDE = 375,
-    UI_ED_DUPLICATE_SLIDE = 376,
-    UI_ED_DELETE_SLIDE = 377,
-    UI_ED_GROW_FONT = 378,
-    UI_ED_SHRINK_FONT = 379,
-    UI_ED_FIT_SLIDE = 380,
-    UI_ED_FIT_SLIDE_TIP = 381,
-    UI_ED_ZOOM_100_SLIDE = 382,
-    UI_ED_ZOOM_TOGGLE_SLIDE_TIP = 383,
-    UI_COUNT = 384
+    UI_JS_LAYOUTS = 178,
+    UI_JS_SHAPES = 179,
+    UI_JS_TRANSITIONS = 180,
+    UI_JS_TRANS_VARIANTS = 181,
+    UI_JS_TRANSITION = 182,
+    UI_JS_ENTRANCE = 183,
+    UI_JS_EMPHASIS = 184,
+    UI_JS_EXIT = 185,
+    UI_JS_ANIM_ENTRANCE = 186,
+    UI_JS_ANIM_EMPHASIS = 187,
+    UI_JS_ANIM_EXIT = 188,
+    UI_JS_SIZE_WIDE = 189,
+    UI_JS_SIZE_STANDARD = 190,
+    UI_JS_TABLE_SIZE = 191,
+    UI_JS_PICTURE_KIND = 192,
+    UI_JS_PICTURE_SIZE = 193,
+    UI_JS_PICTURE_FAILED = 194,
+    UI_JS_ONE_SAVING = 195,
+    UI_JS_ONE_SAVED = 196,
+    UI_JS_ONE_CONFLICT = 197,
+    UI_JS_ONE_REFUSED = 198,
+    UI_JS_ONE_LOCKED = 199,
+    UI_JS_ONE_DENIED = 200,
+    UI_JS_ONE_FAILED = 201,
+    UI_JS_ONE_NEWSECTION = 202,
+    UI_JS_ONE_CREATING = 203,
+    UI_JS_ONE_CREATED = 204,
+    UI_JS_ONE_NEWNAME = 205,
+    UI_JS_ONE_NEWEXISTS = 206,
+    UI_JS_ONE_NEWDENIED = 207,
+    UI_JS_ONE_NEWUNSUPPORTED = 208,
+    UI_JS_ONE_NEWFAILED = 209,
+    UI_JS_ONE_NEWPAGE = 210,
+    UI_JS_ONE_PAGECREATING = 211,
+    UI_JS_ONE_PAGECREATED = 212,
+    UI_JS_ONE_PAGENAME = 213,
+    UI_JS_ONE_PAGEDENIED = 214,
+    UI_JS_ONE_PAGEUNSUPPORTED = 215,
+    UI_JS_ONE_PAGECONFLICT = 216,
+    UI_JS_ONE_PAGEFAILED = 217,
+    UI_JS_ONE_CHGCONFLICT = 218,
+    UI_JS_ONE_CHGUNSUPPORTED = 219,
+    UI_JS_ONE_CHGBIG = 220,
+    UI_JS_ONE_PASTEBLOCKED = 221,
+    UI_JS_ONE_PICADDING = 222,
+    UI_JS_ONE_PICBIG = 223,
+    UI_JS_ONE_PICKIND = 224,
+    UI_JS_ONE_RIB_FILE = 225,
+    UI_JS_ONE_RIB_HOME = 226,
+    UI_JS_ONE_RIB_INSERT = 227,
+    UI_JS_ONE_RIB_DRAW = 228,
+    UI_JS_ONE_RIB_VIEW = 229,
+    UI_JS_ONE_RIB_PRINT = 230,
+    UI_JS_ONE_RIB_TELLME = 231,
+    UI_JS_ONE_RIB_LATER = 232,
+    UI_JS_ONE_RIB_COLLAPSE = 233,
+    UI_JS_ONE_RIB_GUNDO = 234,
+    UI_JS_ONE_RIB_UNDO = 235,
+    UI_JS_ONE_RIB_REDO = 236,
+    UI_JS_ONE_RIB_GCLIP = 237,
+    UI_JS_ONE_RIB_PASTE = 238,
+    UI_JS_ONE_RIB_CUT = 239,
+    UI_JS_ONE_RIB_COPY = 240,
+    UI_JS_ONE_RIB_PAINTER = 241,
+    UI_JS_ONE_RIB_GTEXT = 242,
+    UI_JS_ONE_RIB_FONT = 243,
+    UI_JS_ONE_RIB_SIZE = 244,
+    UI_JS_ONE_RIB_BULLETS = 245,
+    UI_JS_ONE_RIB_NUMBERING = 246,
+    UI_JS_ONE_RIB_CLEAR = 247,
+    UI_JS_ONE_RIB_BOLD = 248,
+    UI_JS_ONE_RIB_ITALIC = 249,
+    UI_JS_ONE_RIB_UNDERLINE = 250,
+    UI_JS_ONE_RIB_STRIKE = 251,
+    UI_JS_ONE_RIB_SUB = 252,
+    UI_JS_ONE_RIB_SUPER = 253,
+    UI_JS_ONE_RIB_HIGHLIGHT = 254,
+    UI_JS_ONE_RIB_COLOUR = 255,
+    UI_JS_ONE_RIB_OUTDENT = 256,
+    UI_JS_ONE_RIB_INDENT = 257,
+    UI_JS_ONE_RIB_ALIGN = 258,
+    UI_JS_ONE_RIB_GSTYLES = 259,
+    UI_JS_ONE_RIB_MORESTYLES = 260,
+    UI_JS_ONE_RIB_GTAGS = 261,
+    UI_JS_ONE_RIB_TAG = 262,
+    UI_JS_ONE_RIB_GSPELL = 263,
+    UI_JS_ONE_RIB_SPELLING = 264,
+    UI_JS_ONE_RIB_GINS = 265,
+    UI_JS_ONE_RIB_TABLE = 266,
+    UI_JS_ONE_RIB_PICTURE = 267,
+    UI_JS_ONE_RIB_LINK = 268,
+    UI_JS_ONE_RIB_GDRAW = 269,
+    UI_JS_ONE_RIB_PEN = 270,
+    UI_JS_ONE_RIB_GVIEW = 271,
+    UI_JS_ONE_RIB_READER = 272,
+    UI_JS_ONE_ST_P = 273,
+    UI_JS_ONE_ST_H1 = 274,
+    UI_JS_ONE_ST_H2 = 275,
+    UI_JS_ONE_ST_H3 = 276,
+    UI_JS_ONE_ST_H4 = 277,
+    UI_JS_ONE_ST_H5 = 278,
+    UI_JS_ONE_ST_H6 = 279,
+    UI_JS_ONE_ST_TITLE = 280,
+    UI_JS_ONE_ST_CITE = 281,
+    UI_JS_ONE_ST_QUOTE = 282,
+    UI_JS_ONE_ST_CODE = 283,
+    UI_ED_COMMANDS = 284,
+    UI_ED_SAVE_CTRL_S = 285,
+    UI_ED_UNDO = 286,
+    UI_ED_UNDO_CTRL_Z = 287,
+    UI_ED_REDO_CTRL_Y = 288,
+    UI_ED_REDO = 289,
+    UI_ED_CLIPBOARD = 290,
+    UI_ED_PASTE_CTRL_V = 291,
+    UI_ED_PASTE = 292,
+    UI_ED_CUT_CTRL_X = 293,
+    UI_ED_CUT = 294,
+    UI_ED_COPY_CTRL_C = 295,
+    UI_ED_COPY = 296,
+    UI_ED_FONT = 297,
+    UI_ED_FONT_SIZE = 298,
+    UI_ED_BOLD_CTRL_B = 299,
+    UI_ED_BOLD = 300,
+    UI_ED_ITALIC_CTRL_I = 301,
+    UI_ED_ITALIC = 302,
+    UI_ED_UNDERLINE_CTRL_U = 303,
+    UI_ED_UNDERLINE = 304,
+    UI_ED_STRIKETHROUGH = 305,
+    UI_ED_SUBSCRIPT = 306,
+    UI_ED_SUPERSCRIPT = 307,
+    UI_ED_FONT_COLOR = 308,
+    UI_ED_MORE_FONT_COLORS = 309,
+    UI_ED_HIGHLIGHT = 310,
+    UI_ED_MORE_HIGHLIGHT_COLORS = 311,
+    UI_ED_CLEAR_FORMATTING = 312,
+    UI_ED_PARAGRAPH = 313,
+    UI_ED_BULLETS = 314,
+    UI_ED_NUMBERING = 315,
+    UI_ED_DECREASE_INDENT = 316,
+    UI_ED_INCREASE_INDENT = 317,
+    UI_ED_ALIGN_LEFT = 318,
+    UI_ED_CENTER = 319,
+    UI_ED_ALIGN_RIGHT = 320,
+    UI_ED_JUSTIFY = 321,
+    UI_ED_STYLES = 322,
+    UI_ED_PARAGRAPH_STYLE = 323,
+    UI_ED_SHOW_ALL_COMMANDS = 324,
+    UI_ED_ZOOM = 325,
+    UI_ED_ZOOM_OUT = 326,
+    UI_ED_ZOOM_IN = 327,
+    UI_ED_ZOOM_100_DOC = 328,
+    UI_ED_PAGE_WIDTH_TIP = 329,
+    UI_ED_DOCUMENT_TEXT = 330,
+    UI_ED_ZOOM_TOGGLE_TIP = 331,
+    UI_ED_FILE = 332,
+    UI_ED_HOME = 333,
+    UI_ED_VIEW = 334,
+    UI_ED_SAVE = 335,
+    UI_ED_PAGE_WIDTH = 336,
+    UI_ED_OPENING_THE_DOCUMENT = 337,
+    UI_ED_FILL_COLOR = 338,
+    UI_ED_MORE_FILL_COLORS = 339,
+    UI_ED_ALIGNMENT = 340,
+    UI_ED_TOP_ALIGN = 341,
+    UI_ED_MIDDLE_ALIGN = 342,
+    UI_ED_BOTTOM_ALIGN = 343,
+    UI_ED_WRAP_TEXT = 344,
+    UI_ED_MERGE_AND_CENTER = 345,
+    UI_ED_NUMBER = 346,
+    UI_ED_GENERAL_NUMBER_FORMAT = 347,
+    UI_ED_CURRENCY = 348,
+    UI_ED_PERCENTAGE = 349,
+    UI_ED_DATE = 350,
+    UI_ED_INCREASE_DECIMALS = 351,
+    UI_ED_DECREASE_DECIMALS = 352,
+    UI_ED_CELLS = 353,
+    UI_ED_INSERT_ROWS_ABOVE = 354,
+    UI_ED_INSERT_COLUMNS_TO_THE_LEFT = 355,
+    UI_ED_DELETE_ROWS = 356,
+    UI_ED_DELETE_COLUMNS = 357,
+    UI_ED_EDITING = 358,
+    UI_ED_AUTOSUM = 359,
+    UI_ED_SORT_A_TO_Z = 360,
+    UI_ED_SORT_Z_TO_A = 361,
+    UI_ED_ZOOM_100_SHEET = 362,
+    UI_ED_NAME_BOX = 363,
+    UI_ED_NAME_BOX_TIP = 364,
+    UI_ED_FORMULA_BAR = 365,
+    UI_ED_FORMULA_BAR_TIP = 366,
+    UI_ED_SELECT_ALL_CELLS = 367,
+    UI_ED_CELL_CONTENT = 368,
+    UI_ED_SHEETS = 369,
+    UI_ED_NEW_SHEET = 370,
+    UI_ED_OPENING_THE_WORKBOOK = 371,
+    UI_ED_PRINT_DOC_TIP = 372,
+    UI_ED_COPY_TEXT_TIP = 373,
+    UI_ED_SELECT_ALL_TEXT_TIP = 374,
+    UI_ED_PRINT = 375,
+    UI_ED_DOCUMENT = 376,
+    UI_ED_SELECT_ALL = 377,
+    UI_ED_PRINT_BOOK_TIP = 378,
+    UI_ED_COPY_CELLS_TIP = 379,
+    UI_ED_SELECT_ALL_CELLS_TIP = 380,
+    UI_ED_CELL_CONTENT_READ = 381,
+    UI_ED_SHEET = 382,
+    UI_ED_SLIDES = 383,
+    UI_ED_SLIDE = 384,
+    UI_ED_PREVIOUS_SLIDE_TIP = 385,
+    UI_ED_PREVIOUS_SLIDE = 386,
+    UI_ED_NEXT_SLIDE_TIP = 387,
+    UI_ED_NEXT_SLIDE = 388,
+    UI_ED_SLIDE_SHOW_TIP = 389,
+    UI_ED_OPENING_THE_PRESENTATION = 390,
+    UI_ED_SLIDE_SHOW = 391,
+    UI_ED_NEW_SLIDE = 392,
+    UI_ED_DUPLICATE_SLIDE = 393,
+    UI_ED_DELETE_SLIDE = 394,
+    UI_ED_GROW_FONT = 395,
+    UI_ED_SHRINK_FONT = 396,
+    UI_ED_FIT_SLIDE = 397,
+    UI_ED_FIT_SLIDE_TIP = 398,
+    UI_ED_ZOOM_100_SLIDE = 399,
+    UI_ED_ZOOM_TOGGLE_SLIDE_TIP = 400,
+    UI_ED_INSERT = 401,
+    UI_ED_DESIGN = 402,
+    UI_ED_TRANSITIONS = 403,
+    UI_ED_ANIMATIONS = 404,
+    UI_ED_LAYOUT = 405,
+    UI_ED_LAYOUT_TIP = 406,
+    UI_ED_PICTURE = 407,
+    UI_ED_PICTURE_TIP = 408,
+    UI_ED_DROP_PICTURE = 409,
+    UI_ED_TEXT_BOX = 410,
+    UI_ED_TEXT_BOX_TIP = 411,
+    UI_ED_SHAPES = 412,
+    UI_ED_SHAPES_TIP = 413,
+    UI_ED_TABLE = 414,
+    UI_ED_TABLE_TIP = 415,
+    UI_ED_CUSTOMIZE = 416,
+    UI_ED_SLIDE_SIZE = 417,
+    UI_ED_SLIDE_SIZE_TIP = 418,
+    UI_ED_BACKGROUND = 419,
+    UI_ED_BACKGROUND_TIP = 420,
+    UI_ED_TRANSITION = 421,
+    UI_ED_TRANSITION_TIP = 422,
+    UI_ED_EFFECT_OPTIONS = 423,
+    UI_ED_EFFECT_OPTIONS_TIP = 424,
+    UI_ED_TIMING = 425,
+    UI_ED_DURATION = 426,
+    UI_ED_DURATION_TIP = 427,
+    UI_ED_APPLY_TO_ALL = 428,
+    UI_ED_APPLY_TO_ALL_TIP = 429,
+    UI_ED_ON_MOUSE_CLICK = 430,
+    UI_ED_AFTER = 431,
+    UI_ED_AFTER_TIP = 432,
+    UI_ED_ANIMATION = 433,
+    UI_ED_ADD_ANIMATION = 434,
+    UI_ED_ADD_ANIMATION_TIP = 435,
+    UI_ED_ANIMATION_PANE = 436,
+    UI_ED_ANIMATION_PANE_TIP = 437,
+    UI_ED_NO_ANIMATIONS = 438,
+    UI_ED_START = 439,
+    UI_ED_START_TIP = 440,
+    UI_ED_ON_CLICK = 441,
+    UI_ED_WITH_PREVIOUS = 442,
+    UI_ED_AFTER_PREVIOUS = 443,
+    UI_ED_DELAY = 444,
+    UI_ED_DELAY_TIP = 445,
+    UI_ED_MOVE_EARLIER = 446,
+    UI_ED_MOVE_LATER = 447,
+    UI_ED_REMOVE_ANIMATION = 448,
+    UI_ED_FROM_BEGINNING = 449,
+    UI_ED_FROM_BEGINNING_TIP = 450,
+    UI_ED_FROM_CURRENT = 451,
+    UI_ED_FROM_CURRENT_TIP = 452,
+    UI_ED_HIDE_SLIDE = 453,
+    UI_ED_HIDE_SLIDE_TIP = 454,
+    UI_ED_END_OF_SHOW = 455,
+    UI_ED_VIEWS = 456,
+    UI_ED_NORMAL = 457,
+    UI_ED_NORMAL_TIP = 458,
+    UI_ED_SLIDE_SORTER = 459,
+    UI_ED_SLIDE_SORTER_TIP = 460,
+    UI_ED_NOTES_PAGE = 461,
+    UI_ED_NOTES_PAGE_TIP = 462,
+    UI_COUNT = 463
 };
 
 /* the languages there are catalogs of, English first: X(index, tag,
@@ -632,6 +711,23 @@ enum ui_id {
     X(UI_JS_SLIDE_OF, "js.slide_of") \
     X(UI_JS_SLIDE_HIDDEN, "js.slide_hidden") \
     X(UI_JS_OPEN_SLIDES, "js.open_slides") \
+    X(UI_JS_LAYOUTS, "js.layouts") \
+    X(UI_JS_SHAPES, "js.shapes") \
+    X(UI_JS_TRANSITIONS, "js.transitions") \
+    X(UI_JS_TRANS_VARIANTS, "js.trans_variants") \
+    X(UI_JS_TRANSITION, "js.transition") \
+    X(UI_JS_ENTRANCE, "js.entrance") \
+    X(UI_JS_EMPHASIS, "js.emphasis") \
+    X(UI_JS_EXIT, "js.exit") \
+    X(UI_JS_ANIM_ENTRANCE, "js.anim_entrance") \
+    X(UI_JS_ANIM_EMPHASIS, "js.anim_emphasis") \
+    X(UI_JS_ANIM_EXIT, "js.anim_exit") \
+    X(UI_JS_SIZE_WIDE, "js.size_wide") \
+    X(UI_JS_SIZE_STANDARD, "js.size_standard") \
+    X(UI_JS_TABLE_SIZE, "js.table_size") \
+    X(UI_JS_PICTURE_KIND, "js.picture_kind") \
+    X(UI_JS_PICTURE_SIZE, "js.picture_size") \
+    X(UI_JS_PICTURE_FAILED, "js.picture_failed") \
     X(UI_JS_ONE_SAVING, "js.one.saving") \
     X(UI_JS_ONE_SAVED, "js.one.saved") \
     X(UI_JS_ONE_CONFLICT, "js.one.conflict") \
@@ -837,7 +933,69 @@ enum ui_id {
     X(UI_ED_FIT_SLIDE, "ed.fit_slide") \
     X(UI_ED_FIT_SLIDE_TIP, "ed.fit_slide_tip") \
     X(UI_ED_ZOOM_100_SLIDE, "ed.zoom_100_slide") \
-    X(UI_ED_ZOOM_TOGGLE_SLIDE_TIP, "ed.zoom_toggle_slide_tip")
+    X(UI_ED_ZOOM_TOGGLE_SLIDE_TIP, "ed.zoom_toggle_slide_tip") \
+    X(UI_ED_INSERT, "ed.insert") \
+    X(UI_ED_DESIGN, "ed.design") \
+    X(UI_ED_TRANSITIONS, "ed.transitions") \
+    X(UI_ED_ANIMATIONS, "ed.animations") \
+    X(UI_ED_LAYOUT, "ed.layout") \
+    X(UI_ED_LAYOUT_TIP, "ed.layout_tip") \
+    X(UI_ED_PICTURE, "ed.picture") \
+    X(UI_ED_PICTURE_TIP, "ed.picture_tip") \
+    X(UI_ED_DROP_PICTURE, "ed.drop_picture") \
+    X(UI_ED_TEXT_BOX, "ed.text_box") \
+    X(UI_ED_TEXT_BOX_TIP, "ed.text_box_tip") \
+    X(UI_ED_SHAPES, "ed.shapes") \
+    X(UI_ED_SHAPES_TIP, "ed.shapes_tip") \
+    X(UI_ED_TABLE, "ed.table") \
+    X(UI_ED_TABLE_TIP, "ed.table_tip") \
+    X(UI_ED_CUSTOMIZE, "ed.customize") \
+    X(UI_ED_SLIDE_SIZE, "ed.slide_size") \
+    X(UI_ED_SLIDE_SIZE_TIP, "ed.slide_size_tip") \
+    X(UI_ED_BACKGROUND, "ed.background") \
+    X(UI_ED_BACKGROUND_TIP, "ed.background_tip") \
+    X(UI_ED_TRANSITION, "ed.transition") \
+    X(UI_ED_TRANSITION_TIP, "ed.transition_tip") \
+    X(UI_ED_EFFECT_OPTIONS, "ed.effect_options") \
+    X(UI_ED_EFFECT_OPTIONS_TIP, "ed.effect_options_tip") \
+    X(UI_ED_TIMING, "ed.timing") \
+    X(UI_ED_DURATION, "ed.duration") \
+    X(UI_ED_DURATION_TIP, "ed.duration_tip") \
+    X(UI_ED_APPLY_TO_ALL, "ed.apply_to_all") \
+    X(UI_ED_APPLY_TO_ALL_TIP, "ed.apply_to_all_tip") \
+    X(UI_ED_ON_MOUSE_CLICK, "ed.on_mouse_click") \
+    X(UI_ED_AFTER, "ed.after") \
+    X(UI_ED_AFTER_TIP, "ed.after_tip") \
+    X(UI_ED_ANIMATION, "ed.animation") \
+    X(UI_ED_ADD_ANIMATION, "ed.add_animation") \
+    X(UI_ED_ADD_ANIMATION_TIP, "ed.add_animation_tip") \
+    X(UI_ED_ANIMATION_PANE, "ed.animation_pane") \
+    X(UI_ED_ANIMATION_PANE_TIP, "ed.animation_pane_tip") \
+    X(UI_ED_NO_ANIMATIONS, "ed.no_animations") \
+    X(UI_ED_START, "ed.start") \
+    X(UI_ED_START_TIP, "ed.start_tip") \
+    X(UI_ED_ON_CLICK, "ed.on_click") \
+    X(UI_ED_WITH_PREVIOUS, "ed.with_previous") \
+    X(UI_ED_AFTER_PREVIOUS, "ed.after_previous") \
+    X(UI_ED_DELAY, "ed.delay") \
+    X(UI_ED_DELAY_TIP, "ed.delay_tip") \
+    X(UI_ED_MOVE_EARLIER, "ed.move_earlier") \
+    X(UI_ED_MOVE_LATER, "ed.move_later") \
+    X(UI_ED_REMOVE_ANIMATION, "ed.remove_animation") \
+    X(UI_ED_FROM_BEGINNING, "ed.from_beginning") \
+    X(UI_ED_FROM_BEGINNING_TIP, "ed.from_beginning_tip") \
+    X(UI_ED_FROM_CURRENT, "ed.from_current") \
+    X(UI_ED_FROM_CURRENT_TIP, "ed.from_current_tip") \
+    X(UI_ED_HIDE_SLIDE, "ed.hide_slide") \
+    X(UI_ED_HIDE_SLIDE_TIP, "ed.hide_slide_tip") \
+    X(UI_ED_END_OF_SHOW, "ed.end_of_show") \
+    X(UI_ED_VIEWS, "ed.views") \
+    X(UI_ED_NORMAL, "ed.normal") \
+    X(UI_ED_NORMAL_TIP, "ed.normal_tip") \
+    X(UI_ED_SLIDE_SORTER, "ed.slide_sorter") \
+    X(UI_ED_SLIDE_SORTER_TIP, "ed.slide_sorter_tip") \
+    X(UI_ED_NOTES_PAGE, "ed.notes_page") \
+    X(UI_ED_NOTES_PAGE_TIP, "ed.notes_page_tip")
 
 /* the English texts, in the order of the numbers */
 #define UI_ENGLISH(X) \
@@ -1019,6 +1177,23 @@ enum ui_id {
     X(UI_JS_SLIDE_OF, "Slide {1} of {2}") \
     X(UI_JS_SLIDE_HIDDEN, "Slide {1} (hidden)") \
     X(UI_JS_OPEN_SLIDES, "This presentation has more slides than can be edited in the browser (256). Close this window to view it, or edit it in PowerPoint.") \
+    X(UI_JS_LAYOUTS, "Blank|Title Slide|Title, Content|Title and 2 Content|Title Only|Centered Text|Title, 2 Content and Content|Title, Content and 2 Content|Title, 2 Content over Content|Title, Content over Content|Title, 4 Content|Title, 6 Content|Vertical Title, Text, Chart|Vertical Title, Vertical Text|Title, Vertical Text|Title, 2 Vertical Text, Clipart") \
+    X(UI_JS_SHAPES, "Rectangle|Rounded Rectangle|Oval|Triangle|Diamond|Pentagon|Hexagon|Pie|Right Arrow|Left-Right Arrow|Star|Smiley Face|Speech Bubble|Line|Arrow") \
+    X(UI_JS_TRANSITIONS, "None|Wipe|Wheel|Uncover|Bars|Checkers|Shape|Box|Wedge|Fade|Cut|Cover|Dissolve|Push|Split|Diagonal") \
+    X(UI_JS_TRANS_VARIANTS, "|From Bottom;From Left;From Right;From Top|1 Spoke;2 Spokes;3 Spokes;4 Spokes;8 Spokes|From Top;From Right;From Left;From Bottom|Vertical;Horizontal|Down;Across|Plus;Diamond;Circle;Oval Horizontal;Oval Vertical|Out;In||Through Black;Through White;Smoothly|Through Black|From Top;From Right;From Left;From Bottom||From Top;From Right;From Left;From Bottom|Horizontal In;Horizontal Out;Vertical In;Vertical Out|From Top Right;From Bottom Right;From Top Left;From Bottom Left") \
+    X(UI_JS_TRANSITION, "Transition") \
+    X(UI_JS_ENTRANCE, "Entrance") \
+    X(UI_JS_EMPHASIS, "Emphasis") \
+    X(UI_JS_EXIT, "Exit") \
+    X(UI_JS_ANIM_ENTRANCE, "Appear|Fly In|Fade In|Wipe|Split|Wheel|Random Bars|Zoom|Swivel|Bounce|Float") \
+    X(UI_JS_ANIM_EMPHASIS, "Spin|Grow and Shrink|Transparency|Teeter|Bold Flash|Flicker|Wave") \
+    X(UI_JS_ANIM_EXIT, "Disappear|Fly Out|Fade Out|Wipe|Split|Wheel|Zoom|Swivel|Bounce") \
+    X(UI_JS_SIZE_WIDE, "Widescreen (16:9)") \
+    X(UI_JS_SIZE_STANDARD, "Standard (4:3)") \
+    X(UI_JS_TABLE_SIZE, "{1} \303\227 {2} table") \
+    X(UI_JS_PICTURE_KIND, "Only PNG, JPEG, GIF and BMP pictures can be inserted") \
+    X(UI_JS_PICTURE_SIZE, "The picture is larger than 16 MB") \
+    X(UI_JS_PICTURE_FAILED, "The picture could not be inserted") \
     X(UI_JS_ONE_SAVING, "Saving\342\200\246") \
     X(UI_JS_ONE_SAVED, "Saved") \
     X(UI_JS_ONE_CONFLICT, "Not saved: the section was changed elsewhere meanwhile. Open it again.") \
@@ -1224,6 +1399,68 @@ enum ui_id {
     X(UI_ED_FIT_SLIDE, "Fit slide") \
     X(UI_ED_FIT_SLIDE_TIP, "Fit the slide to the window") \
     X(UI_ED_ZOOM_100_SLIDE, "Show the slide at 100 %") \
-    X(UI_ED_ZOOM_TOGGLE_SLIDE_TIP, "Switch between the slide fitted to the window and 100 %")
+    X(UI_ED_ZOOM_TOGGLE_SLIDE_TIP, "Switch between the slide fitted to the window and 100 %") \
+    X(UI_ED_INSERT, "Insert") \
+    X(UI_ED_DESIGN, "Design") \
+    X(UI_ED_TRANSITIONS, "Transitions") \
+    X(UI_ED_ANIMATIONS, "Animations") \
+    X(UI_ED_LAYOUT, "Layout") \
+    X(UI_ED_LAYOUT_TIP, "Change the layout of the slide") \
+    X(UI_ED_PICTURE, "Picture") \
+    X(UI_ED_PICTURE_TIP, "Insert a picture from this device - or drop one onto the slide") \
+    X(UI_ED_DROP_PICTURE, "Drop the picture to insert it") \
+    X(UI_ED_TEXT_BOX, "Text box") \
+    X(UI_ED_TEXT_BOX_TIP, "Insert a text box and type into it") \
+    X(UI_ED_SHAPES, "Shapes") \
+    X(UI_ED_SHAPES_TIP, "Insert a shape") \
+    X(UI_ED_TABLE, "Table") \
+    X(UI_ED_TABLE_TIP, "Insert a table") \
+    X(UI_ED_CUSTOMIZE, "Customize") \
+    X(UI_ED_SLIDE_SIZE, "Slide size") \
+    X(UI_ED_SLIDE_SIZE_TIP, "The size of all slides: widescreen or standard") \
+    X(UI_ED_BACKGROUND, "Background") \
+    X(UI_ED_BACKGROUND_TIP, "The background colour of the slide") \
+    X(UI_ED_TRANSITION, "Transition") \
+    X(UI_ED_TRANSITION_TIP, "The transition to this slide") \
+    X(UI_ED_EFFECT_OPTIONS, "Effect options") \
+    X(UI_ED_EFFECT_OPTIONS_TIP, "The variant of the transition") \
+    X(UI_ED_TIMING, "Timing") \
+    X(UI_ED_DURATION, "Duration") \
+    X(UI_ED_DURATION_TIP, "Seconds") \
+    X(UI_ED_APPLY_TO_ALL, "Apply to all") \
+    X(UI_ED_APPLY_TO_ALL_TIP, "The transition of this slide for all slides") \
+    X(UI_ED_ON_MOUSE_CLICK, "On mouse click") \
+    X(UI_ED_AFTER, "After") \
+    X(UI_ED_AFTER_TIP, "The next slide comes after so many seconds") \
+    X(UI_ED_ANIMATION, "Animation") \
+    X(UI_ED_ADD_ANIMATION, "Add animation") \
+    X(UI_ED_ADD_ANIMATION_TIP, "Add an animation to the selected shape") \
+    X(UI_ED_ANIMATION_PANE, "Animation pane") \
+    X(UI_ED_ANIMATION_PANE_TIP, "Show the animations of the slide, and choose one") \
+    X(UI_ED_NO_ANIMATIONS, "The slide has no animations. Select a shape and add one.") \
+    X(UI_ED_START, "Start") \
+    X(UI_ED_START_TIP, "When the chosen animation starts") \
+    X(UI_ED_ON_CLICK, "On click") \
+    X(UI_ED_WITH_PREVIOUS, "With previous") \
+    X(UI_ED_AFTER_PREVIOUS, "After previous") \
+    X(UI_ED_DELAY, "Delay") \
+    X(UI_ED_DELAY_TIP, "Seconds before the chosen animation starts") \
+    X(UI_ED_MOVE_EARLIER, "Move earlier") \
+    X(UI_ED_MOVE_LATER, "Move later") \
+    X(UI_ED_REMOVE_ANIMATION, "Remove the animation") \
+    X(UI_ED_FROM_BEGINNING, "From beginning") \
+    X(UI_ED_FROM_BEGINNING_TIP, "Start the slide show at the first slide (F5). Esc ends it.") \
+    X(UI_ED_FROM_CURRENT, "From current slide") \
+    X(UI_ED_FROM_CURRENT_TIP, "Start the slide show at this slide (Shift+F5). Esc ends it.") \
+    X(UI_ED_HIDE_SLIDE, "Hide slide") \
+    X(UI_ED_HIDE_SLIDE_TIP, "Hide this slide in the slide show, or show it again") \
+    X(UI_ED_END_OF_SHOW, "End of slide show - click or press a key to exit") \
+    X(UI_ED_VIEWS, "Views") \
+    X(UI_ED_NORMAL, "Normal") \
+    X(UI_ED_NORMAL_TIP, "The slide, with the slides beside it") \
+    X(UI_ED_SLIDE_SORTER, "Slide sorter") \
+    X(UI_ED_SLIDE_SORTER_TIP, "All slides side by side: drag one to move it, double-click one to edit it") \
+    X(UI_ED_NOTES_PAGE, "Notes page") \
+    X(UI_ED_NOTES_PAGE_TIP, "The notes of the slide, to read and type into")
 
 #endif

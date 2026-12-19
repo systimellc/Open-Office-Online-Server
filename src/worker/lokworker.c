@@ -59,6 +59,7 @@
 #include "wframe.h"
 #include "font.h"
 #include "text.h"
+#include "json.h"     /* the sidebar's reports (sb_report) */
 #include "lok_abi.h"
 #include "fsshttp.h"
 #include "onemodel.h"
@@ -1406,10 +1407,15 @@ typedef enum lo_op {
                                        -> said: the headers                         */
     LO_PAGES,                       /* doc -> said: the page rectangles            */
     LO_TEXTSEL,                     /* doc, view, n[0..2]: what, x, y              */
-    LO_DOCSIZE,                     /* doc -> wide, high                           */
+    LO_DOCSIZE,                     /* doc, alt: the view to ask (-1: the current
+                                       one) -> wide, high                          */
     LO_THUMB,                       /* doc: a presentation's view for the pictures
                                        of its slides (g_thumb) -> view            */
     LO_SETPART,                     /* doc, view, part: the view goes to the slide */
+    LO_PARTMODE,                    /* doc, view, n0: the view shows its slides (0)
+                                       or their notes pages (1, LOK_PARTMODE_NOTES) */
+    LO_DIALOG,                      /* doc, view, text: an event for a widget of the
+                                       view's sidebar (sendDialogEvent, window 0) */
     LO_FREE                         /* office, text: a string LibreOffice returned */
 } lo_op;
 
@@ -1431,6 +1437,9 @@ typedef struct lo_call {
                                        (g_thumb); -1: none (a reading view's,
                                        which paints every slide as the part
                                        it is)                                */
+    int slide_only;                 /* LO_TILE: the editor's view shows the notes
+                                       page of its slide (WF_ARG_NOTES): its slide
+                                       is painted as the others are, by g_thumb */
     int other;                      /* LO_UNO: another view of the document,
                                        to switch from (lo, uno_other); -1:
                                        there is none                         */
@@ -1502,9 +1511,10 @@ static int uno_other(int view);
 *               getPartName, getPartPageRectangles, getParts, getTextSelection,
 *               getVersionInfo, getView, initializeForRendering, paintPartTile,
 *               paintTile, paste, postKeyEvent, postMouseEvent, postUnoCommand,
-*               registerCallback, saveAs, setClientVisibleArea, setClientZoom,
-*               setOptionalFeatures, setPart, setTextSelection, setView), which
-*               changes the document or LibreOffice's state.
+*               registerCallback, saveAs, sendDialogEvent,
+*               setClientVisibleArea, setClientZoom, setOptionalFeatures,
+*               setPart, setPartMode, setTextSelection, setView), which changes
+*               the document or LibreOffice's state.
 *               Through sheets_fill: changes g_sheets.
 *
 * Change history:
@@ -1514,6 +1524,7 @@ static int uno_other(int view);
 *   2026-12-10  Bruli       Claude       Presentations: slides painted by the right view; LO_THUMB, LO_SETPART
 *   2026-12-17  Bruli       Claude       Commands: the view switched to from another; LibreOffice's error text
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-19  Bruli       Claude       Notes pages and the sidebar (LO_PARTMODE, LO_DIALOG); the size of a named view
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1600,10 +1611,13 @@ static int lo_do(void *p)
          * editor's own view where that is on it, so that the text being
          * typed, which only that view has, is in the picture. Any other
          * slide - the pictures beside it - by the view that is there for
-         * them (g_thumb), which paintPartTile moves there and back. */
+         * them (g_thumb), which paintPartTile moves there and back - and
+         * so is the editor's slide while the editor's view shows the
+         * slide's notes page (c->slide_only, WF_ARG_NOTES): that view
+         * would paint the notes page in the picture of the slide. */
         if (c->part >= 0 && c->alt >= 0) {
             if (c->part >= c->doc->pClass->getParts(c->doc)) return 0;
-            if (c->doc->pClass->getPart(c->doc) == c->part) {
+            if (c->doc->pClass->getPart(c->doc) == c->part && !c->slide_only) {
                 c->doc->pClass->paintTile(c->doc, (unsigned char *) c->data->dsc64$pq_pointer, c->n0, c->n1,
                                           c->n2, c->n3, c->n4, c->n5);
                 return 1;
@@ -1692,6 +1706,10 @@ static int lo_do(void *p)
         c->doc->pClass->setTextSelection(c->doc, c->n0, c->n1, c->n2);
         return 1;
     case LO_DOCSIZE:
+        /* of the current view - a presentation's view, set first where
+         * the caller named one (c->alt): its size is the notes page's
+         * while it shows them (WF_ARG_NOTES), the slides' otherwise */
+        if (c->alt >= 0) c->doc->pClass->setView(c->doc, c->alt);
         c->doc->pClass->getDocumentSize(c->doc, &c->wide, &c->high);
         return 1;
     case LO_THUMB:
@@ -1712,6 +1730,22 @@ static int lo_do(void *p)
         c->doc->pClass->setView(c->doc, c->view);
         if (c->part < 0 || c->part >= c->doc->pClass->getParts(c->doc)) return 0;
         if (c->doc->pClass->getPart(c->doc) != c->part) c->doc->pClass->setPart(c->doc, c->part);
+        return 1;
+    case LO_PARTMODE:
+        /* per view: the view's document becomes the notes pages, of their
+         * own size, and the other views keep the slides (LibreOffice 24.2,
+         * two views tried); LOK_PARTMODE_NOTES is 1 */
+        c->doc->pClass->setView(c->doc, c->view);
+        c->doc->pClass->setPartMode(c->doc, c->n0);
+        return 1;
+    case LO_DIALOG:
+        /* window 0: the sidebar of the view that is current - so the view
+         * is made current first (lokworker.c, "The sidebar"). A LibreOffice
+         * without the member takes no event, and the caller refuses the
+         * command. */
+        if (!LOK_HAS(c->doc, lok_doc_class, sendDialogEvent)) return 0;
+        c->doc->pClass->setView(c->doc, c->view);
+        c->doc->pClass->sendDialogEvent(c->doc, 0ULL, c->text);
         return 1;
     case LO_FREE:
         /* A string LibreOffice returned is given back to LibreOffice, by
@@ -3237,6 +3271,31 @@ typedef struct view_state {
      * it (LOKCB_GRAPHIC_SELECTION) - "EMPTY" when none is */
     int gsel_set;
     vrect gsel;                          /* in twips of the slide              */
+    /* a presentation's, from 0.54.0. The view shows its slide's notes page
+     * (WF_ARG_NOTES): set by the frame loop under the lock before the view
+     * is switched, so that the size LibreOffice then reports is taken as
+     * this view's alone (edit_cb, LOKCB_DOC_SIZE). */
+    int notes;
+    /* The view's sidebar ("The sidebar", below): the deck that is open in
+     * it, SBD_NONE, SBD_TRANSITIONS or SBD_ANIMATIONS - the frame loop's
+     * alone - and what LibreOffice last reported of the widgets that are
+     * looked at (sb_report, under the lock): sb_seq moves with every report
+     * of the view's sidebar, and each widget keeps the sb_seq of its last
+     * report, so that a wait can tell a report that came after an event
+     * from one that came before it. */
+    int sb_deck;
+    uint32_t sb_seq;
+    int vl_n;                            /* variant_list: its entries          */
+    uint32_t vl_seq;
+    int el_n;                            /* effect_list: its rows              */
+    uint32_t el_seq;
+    int ae_on;                           /* add_effect: enabled                */
+    uint32_t ae_seq;
+    unsigned an_n;                       /* custom_animation_list: its entries, */
+    int an_sel;                          /* the one selected (-1: none)        */
+    uint32_t an_seq;
+    unsigned short an_len_[WF_ANIMS_MAX];/* each one's text: its bytes in      */
+    char an_txt_[WF_ANIMS_MAX * WF_ANIM_TEXT_MAX];  /* its slot of WF_ANIM_TEXT_MAX */
 } view_state;
 static view_state g_vs_[MAX_VIEWS];
 static const $ARRAY(g_vs, g_vs_);        /* a slot by index: arr_ref (a slot is
@@ -3298,6 +3357,13 @@ static void input_mark(void)
                                        cell is being edited                           */
 #define LOKCB_CELL_FORMULA     19   /* the cell's content as its formula bar shows it */
 #define LOKCB_CELL_ADDRESS     34   /* "B7", "A1:C4"                                  */
+/* a widget of a window LibreOffice describes as JSON - for the worker the
+ * view's sidebar ("The sidebar"): a whole window's tree, or
+ * {"jsontype": "sidebar", "action": "update", "id": 0, "control": {...}} */
+#define LOKCB_JSDIALOG         46
+
+/* the decks of a view's sidebar that are opened ("The sidebar") */
+enum { SBD_NONE = 0, SBD_TRANSITIONS = 1, SBD_ANIMATIONS = 2 };
 
 /* How long a dispatched save waits to be told by LibreOffice that it is
  * done. Up to 0.30.550 this was 120 s, as a large document may take a
@@ -4217,6 +4283,7 @@ static view_state *view_slot(uint32_t id)
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-10  Bruli       Claude       Presentations: no reading view, no shape selected to begin with
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-19  Bruli       Claude       A presentation's notes page and sidebar: none to begin with
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4244,6 +4311,12 @@ static void view_open(void *slot, int id)
     v->sheets_hash = 0;
     v->read = 0;
     v->gsel_set = 0;
+    v->notes = 0;
+    v->sb_deck = SBD_NONE;
+    v->sb_seq = v->vl_seq = v->el_seq = v->ae_seq = v->an_seq = 0;
+    v->vl_n = v->el_n = v->ae_on = 0;
+    v->an_n = 0;
+    v->an_sel = -1;
     v->id = id;
     RECT_UNLOCK();
 }
@@ -4319,6 +4392,377 @@ static int thumb_view(lok_office *office, lok_doc *doc)
 }
 
 /*
+ * The sidebar (from 0.54.0). A slide's transition and its animations are
+ * set in LibreOffice's sidebar and nowhere else: no command takes them
+ * (sd/sdi has none, 24.2 to 25.8), and LibreOffice's own pages drive the
+ * sidebar for it - each view has one, described to the view as JSON
+ * (LOKCB_JSDIALOG) and worked by events for its widgets (sendDialogEvent,
+ * window 0: the sidebar of the current view). The worker does the same
+ * for the editor's view, with a handful of widgets and fixed events of
+ * its own (sb_event); the page never names a widget or an event.
+ *
+ * What the worker reads of the reports is what tells it that an event
+ * did what it was meant to: how many variants the list of the chosen
+ * transition has, how many rows the list of effects of a category, whether
+ * an animation can be added - and, for the page, the slide's animations
+ * as LibreOffice lists them. A report of one widget is
+ *     {"jsontype": "sidebar", "action": "update", "id": 0,
+ *      "control": {"id": "variant_list", "type": "listbox", "enabled": true,
+ *                  "entries": ["Left to Right", ...], ...}}
+ * (24.2); the lists of animations and effects have objects as entries,
+ * {"text": "Shape 'Title': First slide", "selected": true, "row": 0}. A
+ * whole window's tree comes when a deck opens and is not read: the
+ * widgets that matter report themselves right after it (seen with 24.2).
+ * The JSON is read by the strict reader of the host's answers (json.h):
+ * the nested parts each as a document of its own (json_val.raw).
+ */
+
+/* what sb_report gathers of one report: whether it is an update and its
+ * control's text (a view of the payload, given by address: a descriptor
+ * stays out of the struct, README coding standard 6) */
+typedef struct sb_top {
+    int update;
+    int has_control;
+    struct dsc64$descriptor *control;
+} sb_top;
+
+/* ... of the control: its id, whether it is enabled, and its entries */
+typedef struct sb_ctl {
+    char id_[40];
+    unsigned id_len;
+    int enabled;
+    int has_entries;
+    struct dsc64$descriptor *entries;
+} sb_ctl;
+
+/* ... and of a list of animations, before it goes into the view's slot */
+typedef struct sb_list {
+    unsigned n;
+    int sel;
+    unsigned short len_[WF_ANIMS_MAX];
+    char txt_[WF_ANIMS_MAX * WF_ANIM_TEXT_MAX];
+    int cur_sel;                    /* the entry being read: "selected"     */
+} sb_list;
+
+/*
+* Function: sb_top_member
+*
+* Description: json_members callback for a report of the sidebar: notes an
+*              "action" of "update" and takes the text of its "control". Other
+*              members are passed over. Always 1: the reader goes on.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       ctx        void *            -               IN/OUT
+*       key        dsc$descriptor *  const           IN
+*       v          json_val *        const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if key is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if v is not a
+*               valid json_val.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (the sidebar)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int sb_top_member(void *ctx, const struct dsc$descriptor *key, const json_val *v)
+{
+    DSC_IN(key);
+    BLK_IN(v, json_val);
+    static const $DESCRIPTOR(k_action, "action");
+    static const $DESCRIPTOR(k_update, "update");
+    static const $DESCRIPTOR(k_control, "control");
+    sb_top *t = (sb_top *) ctx;
+    if (str$compare_eql(key, &k_action) == 0 && v->type == J_STR) t->update = str$compare_eql(&v->str, &k_update) == 0;
+    if (str$compare_eql(key, &k_control) == 0 && v->type == J_OBJ) {
+        dsc64_part(t->control, &v->raw, 0, v->raw.dsc64$q_length);
+        t->has_control = 1;
+    }
+    return 1;
+}
+
+/*
+* Function: sb_ctl_member
+*
+* Description: json_members callback for a report's control: its "id" (if it
+*              fits the field: the ids looked at are short), "enabled" and the
+*              text of its "entries". Always 1.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       ctx        void *            -               IN/OUT
+*       key        dsc$descriptor *  const           IN
+*       v          json_val *        const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if key is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if v is not a
+*               valid json_val.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (the sidebar)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int sb_ctl_member(void *ctx, const struct dsc$descriptor *key, const json_val *v)
+{
+    DSC_IN(key);
+    BLK_IN(v, json_val);
+    static const $DESCRIPTOR(k_id, "id");
+    static const $DESCRIPTOR(k_enabled, "enabled");
+    static const $DESCRIPTOR(k_entries, "entries");
+    sb_ctl *c = (sb_ctl *) ctx;
+    struct dsc64$descriptor field, from;
+    if (str$compare_eql(key, &k_id) == 0 && v->type == J_STR && v->str.dsc$w_length <= sizeof c->id_) {
+        dsc64_view(&field, c->id_, sizeof c->id_);
+        dsc64_of(&from, &v->str);
+        wr_set(&field, 0, &from);
+        c->id_len = v->str.dsc$w_length;
+    }
+    if (str$compare_eql(key, &k_enabled) == 0) c->enabled = v->type == J_TRUE;
+    if (str$compare_eql(key, &k_entries) == 0 && v->type == J_ARR) {
+        dsc64_part(c->entries, &v->raw, 0, v->raw.dsc64$q_length);
+        c->has_entries = 1;
+    }
+    return 1;
+}
+
+/*
+* Function: sb_count
+*
+* Description: json_values callback that counts the elements of an array.
+*              Always 1.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       ctx        void *      -               IN/OUT
+*       index      uint32_t    -               IN
+*       v          json_val *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if v is not a
+*               valid json_val.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (the sidebar)
+*   2026-12-19  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int sb_count(void *ctx, uint32_t index, const json_val *v)
+{
+    BLK_IN(v, json_val);
+    (void) index;
+    (void) v;
+    (*(int *) ctx)++;
+    return 1;
+}
+
+/*
+* Function: sb_anim_member
+*
+* Description: json_members callback for one entry of the list of animations:
+*              its "text" into the next slot of the list (cut at
+*              WF_ANIM_TEXT_MAX bytes between two characters), and whether it
+*              is "selected". Always 1.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       ctx        void *            -               IN/OUT
+*       key        dsc$descriptor *  const           IN
+*       v          json_val *        const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if key is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if v is not a
+*               valid json_val.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (the sidebar)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int sb_anim_member(void *ctx, const struct dsc$descriptor *key, const json_val *v)
+{
+    DSC_IN(key);
+    BLK_IN(v, json_val);
+    static const $DESCRIPTOR(k_text, "text");
+    static const $DESCRIPTOR(k_selected, "selected");
+    sb_list *l = (sb_list *) ctx;
+    struct dsc64$descriptor all, slot, from;
+    struct dsc$descriptor_a lens;
+    size_t n;
+    ARR_OF(lens, l->len_);
+    if (str$compare_eql(key, &k_text) == 0 && v->type == J_STR) {
+        /* the bytes that fit, ending where a character ends */
+        dsc64_of(&from, &v->str);
+        n = v->str.dsc$w_length;
+        if (n > WF_ANIM_TEXT_MAX) {
+            n = WF_ANIM_TEXT_MAX;
+            while (n && (rd_u8(&from, n) & 0xC0u) == 0x80u) n--;
+        }
+        dsc64_part(&from, &from, 0, n);
+        dsc64_view(&all, l->txt_, sizeof l->txt_);
+        dsc64_part(&slot, &all, (uint64_t) l->n * WF_ANIM_TEXT_MAX, WF_ANIM_TEXT_MAX);
+        wr_set(&slot, 0, &from);
+        arr_set_u16(&lens, l->n, (uint32_t) n);
+    }
+    if (str$compare_eql(key, &k_selected) == 0) l->cur_sel = v->type == J_TRUE;
+    return 1;
+}
+
+/*
+* Function: sb_anim_entry
+*
+* Description: json_values callback for the entries of the list of animations:
+*              each object read into the next slot (sb_anim_member) as long as
+*              there is one - WF_ANIMS_MAX are passed on, the rest counted out.
+*              0 for an entry that is not an object or not one JSON object.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       ctx        void *      -               IN/OUT
+*       index      uint32_t    -               IN
+*       v          json_val *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if v is not a
+*               valid json_val.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (the sidebar)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int sb_anim_entry(void *ctx, uint32_t index, const json_val *v)
+{
+    BLK_IN(v, json_val);
+    sb_list *l = (sb_list *) ctx;
+    struct dsc$descriptor_a lens;
+    int ok;
+    (void) index;
+    ARR_OF(lens, l->len_);
+    if (v->type != J_OBJ) return 0;
+    if (l->n >= WF_ANIMS_MAX) return 1;
+    arr_set_u16(&lens, l->n, 0u);
+    l->cur_sel = 0;
+    ok = json_members(&v->raw, sb_anim_member, l);
+    if (ok && l->cur_sel) l->sel = (int) l->n;
+    l->n++;
+    return ok;
+}
+
+/*
+* Function: sb_report
+*
+* Description: A report of view v's sidebar (LOKCB_JSDIALOG, its payload in
+*              pay): an update of one of the widgets the worker looks at goes
+*              into the view's slot with the next sb_seq - the number of a
+*              list's entries, whether a button is enabled, the slide's
+*              animations. Anything else, and JSON that does not read, is
+*              passed over. Called in LibreOffice's thread; the slot is written
+*              under the lock.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       v          view_state *        -               IN/OUT
+*       pay        dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if pay is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (the sidebar)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void sb_report(view_state *v, const struct dsc64$descriptor *pay)
+{
+    DSC64_IN(pay);
+    static const $DESCRIPTOR(k_variants, "variant_list");
+    static const $DESCRIPTOR(k_effects, "effect_list");
+    static const $DESCRIPTOR(k_add, "add_effect");
+    static const $DESCRIPTOR(k_anims, "custom_animation_list");
+    struct dsc64$descriptor control, entries, all, slot, from;
+    struct dsc$descriptor id;
+    struct dsc$descriptor_a lens, vlens;
+    sb_top top;
+    sb_ctl ctl;
+    sb_list list;
+    int count = 0, is_variants, is_effects, is_add, is_anims;
+    unsigned i;
+    dsc64_init(&control);
+    dsc64_init(&entries);
+    mem_fill(&top, 0, sizeof top);
+    mem_fill(&ctl, 0, sizeof ctl);
+    top.control = &control;
+    ctl.entries = &entries;
+    if (!json_members(pay, sb_top_member, &top) || !top.update || !top.has_control) return;
+    if (!json_members(&control, sb_ctl_member, &ctl)) return;
+    dsc_view(&id, ctl.id_, ctl.id_len);
+    is_variants = str$compare_eql(&id, &k_variants) == 0;
+    is_effects = str$compare_eql(&id, &k_effects) == 0;
+    is_add = str$compare_eql(&id, &k_add) == 0;
+    is_anims = str$compare_eql(&id, &k_anims) == 0;
+    if (!is_variants && !is_effects && !is_add && !is_anims) return;
+    /* the entries read before the lock is taken: the reader allocates */
+    if ((is_variants || is_effects) && ctl.has_entries && !json_values(&entries, sb_count, &count)) return;
+    if (is_anims) {
+        mem_fill(&list, 0, sizeof list);
+        list.sel = -1;
+        if (ctl.has_entries && !json_values(&entries, sb_anim_entry, &list)) return;
+    }
+    RECT_LOCK();
+    v->sb_seq++;
+    if (is_variants) { v->vl_n = count; v->vl_seq = v->sb_seq; }
+    if (is_effects) { v->el_n = count; v->el_seq = v->sb_seq; }
+    if (is_add) { v->ae_on = ctl.enabled; v->ae_seq = v->sb_seq; }
+    if (is_anims) {
+        /* the list, slot by slot, and a change of the view's state: the
+         * page shows it (WF_SYNCED) */
+        ARR_OF(lens, list.len_);
+        ARR_OF(vlens, v->an_len_);
+        dsc64_view(&all, v->an_txt_, sizeof v->an_txt_);
+        for (i = 0; i < list.n; i++) {
+            dsc64_view(&from, list.txt_, sizeof list.txt_);
+            dsc64_part(&from, &from, (uint64_t) i * WF_ANIM_TEXT_MAX, arr_u16(&lens, i));
+            dsc64_part(&slot, &all, (uint64_t) i * WF_ANIM_TEXT_MAX, WF_ANIM_TEXT_MAX);
+            wr_set(&slot, 0, &from);
+            arr_set_u16(&vlens, i, arr_u16(&lens, i));
+        }
+        v->an_n = list.n;
+        v->an_sel = list.sel;
+        v->an_seq = v->sb_seq;
+        v->seq++;
+    }
+    RECT_UNLOCK();
+}
+
+/*
 * Function: edit_cb
 *
 * Description: What LibreOffice reports while a document is edited.
@@ -4360,6 +4804,7 @@ static int thumb_view(lok_office *office, lok_doc *doc)
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-10  Bruli       Claude       Presentations: each area's slide and count, the selected shape
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-19  Bruli       Claude       The sidebar's reports (sb_report); a notes page's size is its view's alone
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4452,14 +4897,24 @@ static void edit_cb(int type, const char *payload, void *data)
         break;
     }
     case LOKCB_DOC_SIZE:
-        /* a spreadsheet says "" after a cell was cleared: nothing to take */
+        /* a spreadsheet says "" after a cell was cleared: nothing to take.
+         * The size of a view that shows the notes pages (WF_ARG_NOTES) is
+         * that view's alone: the slides stay the size they are for every
+         * other view, and for the pictures beside them. */
         w = cb_int(&pay, &at); h = cb_int(&pay, &at);
         if (w <= 0 || h <= 0) return;
         RECT_LOCK();
-        g_doc_w = w;
-        g_doc_h = h;
+        if (!v || !v->notes) {
+            g_doc_w = w;
+            g_doc_h = h;
+        }
         if (v) { v->doc_w = w; v->doc_h = h; }
         RECT_UNLOCK();
+        break;
+    case LOKCB_JSDIALOG:
+        /* the view's sidebar ("The sidebar"); the load-time view and the
+         * view of the pictures open none */
+        if (v) sb_report(v, &pay);
         break;
     case LOKCB_CELL_CURSOR: {
         /* "x, y, w, h, column, row" - the last two are not needed: the
@@ -5623,6 +6078,830 @@ static int direct_save(lok_office *office, lok_doc *doc, const struct dsc$descri
     return ok;
 }
 
+/* ---- the sidebar, driven (see "The sidebar" above) ----------------------- */
+
+#define SB_FIRST_MS  600u           /* the first report after an event        */
+#define SB_QUIET_MS  150u           /* ... and then none for this long        */
+#define SB_OPEN_MS  4000u           /* a deck that opens: at most this long   */
+#define SB_EVENT_MS 1500u           /* an event's reports: at most this long  */
+#define SB_LATE_MS   400u           /* the gallery of transitions fills itself */
+
+/* the keys of LibreOffice's that move in the gallery of transitions
+ * (vcl/keycodes.hxx): Home goes to its first effect, Down a row of three
+ * further, Right to the next one */
+#define KEY_HOME_  1028u
+#define KEY_DOWN_  1024u
+#define KEY_RIGHT_ 1027u
+
+/*
+* Function: sb_quiet
+*
+* Description: Waits until view v's sidebar has reported what came of an event:
+*              for its first report at most first_ms, and from then on until
+*              none came for SB_QUIET_MS - never longer than max_ms.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       v          view_state *  -               IN/OUT
+*       first_ms   unsigned      -               IN
+*       max_ms     unsigned      -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (the sidebar)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void sb_quiet(view_state *v, unsigned first_ms, unsigned max_ms)
+{
+    uint64_t start = fine_ms(), last = start, t;
+    uint32_t seen, now;
+    int moved = 0, done = 0;
+    RECT_LOCK();
+    seen = v->sb_seq;
+    RECT_UNLOCK();
+    while (!done && (t = fine_ms()) - start < max_ms) {
+        RECT_LOCK();
+        now = v->sb_seq;
+        RECT_UNLOCK();
+        if (now != seen) {
+            seen = now;
+            moved = 1;
+            last = t;
+        }
+        done = moved ? t - last >= SB_QUIET_MS : t - start >= first_ms;
+        if (!done) sleep_ms(5);
+    }
+}
+
+/*
+* Function: sb_event
+*
+* Description: An event for the widget id of view's sidebar: {"id": id, "cmd":
+*              cmd, "data": data, "type": type} through sendDialogEvent
+*              (LO_DIALOG). The four are the worker's own constants and numbers
+*              - nothing of a page's - and need no escaping. 1 if LibreOffice
+*              took it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       office     lok_office *      -               IN/OUT
+*       doc        lok_doc *         -               IN/OUT
+*       view       uint32_t          -               IN
+*       id         dsc$descriptor *  const           IN
+*       cmd        dsc$descriptor *  const           IN
+*       data       dsc$descriptor *  const           IN
+*       type       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if id, cmd,
+*               data or type are not a valid descriptor.
+*               Changes dsc_nul.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (the sidebar)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int sb_event(lok_office *office, lok_doc *doc, uint32_t view, const struct dsc$descriptor *id,
+                    const struct dsc$descriptor *cmd, const struct dsc$descriptor *data,
+                    const struct dsc$descriptor *type)
+{
+    DSC_IN(id);
+    DSC_IN(cmd);
+    DSC_IN(data);
+    DSC_IN(type);
+    static const $DESCRIPTOR(k_id, "{\"id\":\"");
+    static const $DESCRIPTOR(k_cmd, "\",\"cmd\":\"");
+    static const $DESCRIPTOR(k_data, "\",\"data\":\"");
+    static const $DESCRIPTOR(k_type, "\",\"type\":\"");
+    static const $DESCRIPTOR(k_end, "\"}");
+    $DESCRIPTOR_D(json);
+    lo_call c;
+    int ok = 0;
+    if ($VMS_STATUS_SUCCESS(str$concat(&json, &k_id, id, &k_cmd, cmd, &k_data, data, &k_type, type, &k_end, &dsc_nul,
+                                       DSC_END))) {
+        lo_init(&c, LO_DIALOG, office, doc);
+        c.view = (int) view;
+        c.text = dsc_z(&json);
+        ok = lo(&c);
+    }
+    str$free1_dx(&json);
+    return ok;
+}
+
+/*
+* Function: sb_number
+*
+* Description: An event whose data is a number, and a suffix after it: a key
+*              code, a row of a list ("3"), an entry of a combo box ("3;"). 1
+*              if LibreOffice took it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       office     lok_office *      -               IN/OUT
+*       doc        lok_doc *         -               IN/OUT
+*       view       uint32_t          -               IN
+*       id         dsc$descriptor *  const           IN
+*       cmd        dsc$descriptor *  const           IN
+*       n          unsigned          -               IN
+*       suffix     dsc$descriptor *  const           IN
+*       type       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if id, cmd,
+*               suffix or type are not a valid descriptor.
+*               Through sb_event: changes dsc_nul.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (the sidebar)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int sb_number(lok_office *office, lok_doc *doc, uint32_t view, const struct dsc$descriptor *id,
+                     const struct dsc$descriptor *cmd, unsigned n, const struct dsc$descriptor *suffix,
+                     const struct dsc$descriptor *type)
+{
+    DSC_IN(id);
+    DSC_IN(cmd);
+    DSC_IN(suffix);
+    DSC_IN(type);
+    $DESCRIPTOR_D(data);
+    int ok = $VMS_STATUS_SUCCESS(dsc_append_u64(&data, n)) && $VMS_STATUS_SUCCESS(str$append(&data, suffix)) &&
+             sb_event(office, doc, view, id, cmd, &data, type);
+    str$free1_dx(&data);
+    return ok;
+}
+
+/*
+* Function: sb_seconds
+*
+* Description: An event that sets a field of seconds - a duration, a delay - to
+*              n hundredths of a second: the data "<s>.<hh>", which LibreOffice
+*              reads with a point whatever its language (o3tl::toDouble,
+*              vcl/jsdialog/executor.cxx). 1 if taken.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       office     lok_office *      -               IN/OUT
+*       doc        lok_doc *         -               IN/OUT
+*       view       uint32_t          -               IN
+*       id         dsc$descriptor *  const           IN
+*       n          unsigned          -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if id is not a
+*               valid descriptor.
+*               Through sb_event: changes dsc_nul.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (the sidebar)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int sb_seconds(lok_office *office, lok_doc *doc, uint32_t view, const struct dsc$descriptor *id, unsigned n)
+{
+    DSC_IN(id);
+    static const $DESCRIPTOR(k_value, "value");
+    static const $DESCRIPTOR(k_spin, "spinfield");
+    static const $DESCRIPTOR(k_point, ".");
+    static const $DESCRIPTOR(k_zero, "0");
+    $DESCRIPTOR_D(data);
+    int ok = $VMS_STATUS_SUCCESS(dsc_append_u64(&data, n / 100u)) && $VMS_STATUS_SUCCESS(str$append(&data, &k_point)) &&
+             (n % 100u >= 10u || $VMS_STATUS_SUCCESS(str$append(&data, &k_zero))) &&
+             $VMS_STATUS_SUCCESS(dsc_append_u64(&data, n % 100u)) &&
+             sb_event(office, doc, view, id, &k_value, &data, &k_spin);
+    str$free1_dx(&data);
+    return ok;
+}
+
+/*
+* Function: sb_open
+*
+* Description: View's sidebar shows the deck (SBD_TRANSITIONS, SBD_ANIMATIONS):
+*              opened with LibreOffice's commands for it where it is not the
+*              deck that is open, and waited for until its widgets have
+*              reported themselves. 1 if the deck is open.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       office     lok_office *  -               IN/OUT
+*       doc        lok_doc *     -               IN/OUT
+*       view       uint32_t      -               IN
+*       v          view_state *  -               IN/OUT
+*       deck       int           -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (the sidebar)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int sb_open(lok_office *office, lok_doc *doc, uint32_t view, view_state *v, int deck)
+{
+    static const $DESCRIPTOR(k_show, ".uno:SidebarShow");
+    static const $DESCRIPTOR(k_trans, ".uno:SidebarDeck.SdSlideTransitionDeck");
+    static const $DESCRIPTOR(k_anim, ".uno:SidebarDeck.SdCustomAnimationDeck");
+    lo_call c;
+    int ok = 1, opening = v->sb_deck != deck;
+    /* the sidebar shown, then the deck in it (24.2: the deck alone opens
+     * no sidebar); neither asks anything. The gallery of transitions is
+     * filled by a timer of the panel (LateInitCallback), after the first
+     * reports: so the wait is for the reports to come to rest. A deck
+     * that is open already is left as it is. */
+    if (opening && v->sb_deck == SBD_NONE) {
+        lo_init(&c, LO_UNO, office, doc);
+        c.view = (int) view;
+        c.text = dsc_zk(&k_show);
+        ok = lo(&c);
+        (void) uno_refused(&c, NULL);
+    }
+    if (opening && ok) {
+        lo_init(&c, LO_UNO, office, doc);
+        c.view = (int) view;
+        c.text = dsc_zk(deck == SBD_TRANSITIONS ? &k_trans : &k_anim);
+        ok = lo(&c) && !uno_refused(&c, NULL);
+    }
+    if (opening && ok) {
+        sb_quiet(v, SB_OPEN_MS, SB_OPEN_MS);
+        /* the gallery's timer (200 ms in 24.2) may fire after the reports
+         * of the opening came to rest: it is given its time, and its own
+         * reports theirs */
+        if (deck == SBD_TRANSITIONS) {
+            sleep_ms(SB_LATE_MS);
+            sb_quiet(v, SB_QUIET_MS, SB_EVENT_MS);
+        }
+        v->sb_deck = deck;
+    }
+    return ok;
+}
+
+/*
+* Function: sb_transition
+*
+* Description: The transition of view's slide: the effect at place effect of
+*              LibreOffice's gallery, by its keys - Home to the first, Down by
+*              rows of three and Right to its column - and its variant from the
+*              list beside the gallery. Each key is a choice the panel applies
+*              at once (ValueSet without WB_NO_DIRECTSELECT, LibreOffice 24.2
+*              to 25.8); the place is reached in at most seven of them. The
+*              list's length, once the reports have come to rest, says whether
+*              the gallery is the one the page knows (wf_transition_variants):
+*              if it is not - after a second try, for a gallery that was not
+*              yet filled - why says so and 0 is returned. 1 if the transition
+*              was set.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       office     lok_office *      -               IN/OUT
+*       doc        lok_doc *         -               IN/OUT
+*       view       uint32_t          -               IN
+*       v          view_state *      -               IN/OUT
+*       effect     unsigned          -               IN
+*       variant    unsigned          -               IN
+*       why        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if why is not a
+*               valid descriptor.
+*               Through sb_number: changes dsc_nul.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (the sidebar)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int sb_transition(lok_office *office, lok_doc *doc, uint32_t view, view_state *v, unsigned effect,
+                         unsigned variant, struct dsc$descriptor *why)
+{
+    DSC_IN(why);
+    static const $DESCRIPTOR(k_icons, "transitions_icons");
+    static const $DESCRIPTOR(k_keypress, "keypress");
+    static const $DESCRIPTOR(k_area, "drawingarea");
+    static const $DESCRIPTOR(k_variants, "variant_list");
+    static const $DESCRIPTOR(k_selected, "selected");
+    static const $DESCRIPTOR(k_combo, "combobox");
+    static const $DESCRIPTOR(k_semi, ";");
+    static const $DESCRIPTOR(k_none, "");
+    static const $DESCRIPTOR(m_gallery, "the gallery of transitions is not the one of LibreOffice 24.2: the effect at "
+                                        "place ");
+    static const $DESCRIPTOR(m_has, " has variants: ");
+    static const $DESCRIPTOR(m_not, ", not ");
+    unsigned k, want = wf_transition_variants(effect), tries;
+    int ok, have = -1;
+    ok = sb_open(office, doc, view, v, SBD_TRANSITIONS);
+    /* Twice at most: keys that reached a gallery not yet filled did
+     * nothing, and the same keys again do what they are meant to; in a
+     * gallery that is another one they land where they landed the first
+     * time, and the list's length says so again. */
+    for (tries = 0; ok && (unsigned) have != want && tries < 2; tries++) {
+        if (tries) sleep_ms(SB_LATE_MS);
+        ok = sb_number(office, doc, view, &k_icons, &k_keypress, KEY_HOME_, &k_none, &k_area);
+        for (k = 0; ok && k < effect / 3u; k++)
+            ok = sb_number(office, doc, view, &k_icons, &k_keypress, KEY_DOWN_, &k_none, &k_area);
+        for (k = 0; ok && k < effect % 3u; k++)
+            ok = sb_number(office, doc, view, &k_icons, &k_keypress, KEY_RIGHT_, &k_none, &k_area);
+        if (ok) sb_quiet(v, SB_FIRST_MS, SB_EVENT_MS);
+        RECT_LOCK();
+        have = v->vl_n;
+        RECT_UNLOCK();
+    }
+    if (!ok) return 0;
+    if ((unsigned) have != want) {
+        /* a log line (app.c): STR$ statuses are not checked (see dsc.h) */
+        str$copy_dx(why, &m_gallery);
+        dsc_append_u64(why, effect);
+        str$append(why, &m_has);
+        dsc_append_u64(why, (uint64_t) have);
+        str$append(why, &m_not);
+        dsc_append_u64(why, want);
+        return 0;
+    }
+    /* the first variant is chosen with the effect (updateVariants) */
+    if (variant > 0) {
+        ok = sb_number(office, doc, view, &k_variants, &k_selected, variant, &k_semi, &k_combo);
+        if (ok) sb_quiet(v, SB_FIRST_MS, SB_EVENT_MS);
+    }
+    return ok;
+}
+
+/*
+* Function: sb_animation
+*
+* Description: An animation added to the shape selected in view: Add, which
+*              gives it LibreOffice's first effect and makes it the chosen one;
+*              the category; and the effect's row of the category's list
+*              - which is first seen to have the rows the page knows
+*              (wf_effect_rows); if it has not, the animation that was added is
+*              removed again and why says so. 0 also where no shape is selected
+*              that an animation could be added to. 1 if added.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       office     lok_office *      -               IN/OUT
+*       doc        lok_doc *         -               IN/OUT
+*       view       uint32_t          -               IN
+*       v          view_state *      -               IN/OUT
+*       category   unsigned          -               IN
+*       row        unsigned          -               IN
+*       why        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if why is not a
+*               valid descriptor.
+*               Through sb_event, sb_number: changes dsc_nul.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (the sidebar)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int sb_animation(lok_office *office, lok_doc *doc, uint32_t view, view_state *v, unsigned category,
+                        unsigned row, struct dsc$descriptor *why)
+{
+    DSC_IN(why);
+    static const $DESCRIPTOR(k_add, "add_effect");
+    static const $DESCRIPTOR(k_remove, "remove_effect");
+    static const $DESCRIPTOR(k_click, "click");
+    static const $DESCRIPTOR(k_button, "pushbutton");
+    static const $DESCRIPTOR(k_category, "categorylb");
+    static const $DESCRIPTOR(k_effects, "effect_list");
+    static const $DESCRIPTOR(k_selected, "selected");
+    static const $DESCRIPTOR(k_select, "select");
+    static const $DESCRIPTOR(k_combo, "combobox");
+    static const $DESCRIPTOR(k_tree, "treeview");
+    static const $DESCRIPTOR(k_semi, ";");
+    static const $DESCRIPTOR(k_none, "");
+    static const $DESCRIPTOR(m_shape, "no shape is selected that an animation can be added to");
+    static const $DESCRIPTOR(m_list, "the list of effects is not the one of LibreOffice 24.2: the category ");
+    static const $DESCRIPTOR(m_has, " has rows: ");
+    static const $DESCRIPTOR(m_not, ", not ");
+    unsigned want = wf_effect_rows(category);
+    int ok, can, have;
+    if (!sb_open(office, doc, view, v, SBD_ANIMATIONS)) return 0;
+    RECT_LOCK();
+    can = v->ae_on;
+    RECT_UNLOCK();
+    /* a shape selected a moment ago: the panel says that Add can be used
+     * a little later than LibreOffice says that the shape is selected -
+     * its report is waited for, once */
+    if (!can) {
+        sb_quiet(v, SB_FIRST_MS, SB_EVENT_MS);
+        RECT_LOCK();
+        can = v->ae_on;
+        RECT_UNLOCK();
+    }
+    if (!can) {
+        str$copy_dx(why, &m_shape);
+        return 0;
+    }
+    ok = sb_event(office, doc, view, &k_add, &k_click, &k_none, &k_button);
+    if (ok) sb_quiet(v, SB_FIRST_MS, SB_EVENT_MS);
+    if (ok) ok = sb_number(office, doc, view, &k_category, &k_selected, category, &k_semi, &k_combo);
+    if (ok) sb_quiet(v, SB_FIRST_MS, SB_EVENT_MS);
+    if (!ok) return 0;
+    RECT_LOCK();
+    have = v->el_n;
+    RECT_UNLOCK();
+    if ((unsigned) have != want) {
+        (void) sb_event(office, doc, view, &k_remove, &k_click, &k_none, &k_button);
+        sb_quiet(v, SB_FIRST_MS, SB_EVENT_MS);
+        str$copy_dx(why, &m_list);
+        dsc_append_u64(why, category);
+        str$append(why, &m_has);
+        dsc_append_u64(why, (uint64_t) have);
+        str$append(why, &m_not);
+        dsc_append_u64(why, want);
+        return 0;
+    }
+    ok = sb_number(office, doc, view, &k_effects, &k_select, row, &k_none, &k_tree);
+    if (ok) sb_quiet(v, SB_FIRST_MS, SB_EVENT_MS);
+    return ok;
+}
+
+/*
+* Function: sb_command
+*
+* Description: The other widgets of the two decks, each set from a value
+*              wf_arg_ok has taken (wframe.h): the transition's duration, how
+*              the next slide comes, the transition for every slide; the chosen
+*              animation's start, duration and delay, which animation is
+*              chosen, its removal and its place in the order; the animation
+*              pane, which is the deck open and nothing more. 1 if LibreOffice
+*              took the events; 0 where the value names an animation the slide
+*              does not have.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       office     lok_office *      -               IN/OUT
+*       doc        lok_doc *         -               IN/OUT
+*       view       uint32_t          -               IN
+*       v          view_state *      -               IN/OUT
+*       what       unsigned          -               IN
+*       value      dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
+*               a valid descriptor.
+*               Through sb_event, sb_number, sb_seconds: changes dsc_nul.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (the sidebar)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int sb_command(lok_office *office, lok_doc *doc, uint32_t view, view_state *v, unsigned what,
+                      const struct dsc$descriptor *value)
+{
+    DSC_IN(value);
+    static const $DESCRIPTOR(k_duration, "transition_duration");
+    static const $DESCRIPTOR(k_on_click, "rb_mouse_click");
+    static const $DESCRIPTOR(k_after, "rb_auto_after");
+    static const $DESCRIPTOR(k_after_value, "auto_after_value");
+    static const $DESCRIPTOR(k_all, "apply_to_all");
+    static const $DESCRIPTOR(k_start, "start_effect_list");
+    static const $DESCRIPTOR(k_anim_time, "anim_duration");
+    static const $DESCRIPTOR(k_delay, "delay_value");
+    static const $DESCRIPTOR(k_list, "custom_animation_list");
+    static const $DESCRIPTOR(k_remove_id, "remove_effect");
+    static const $DESCRIPTOR(k_up_id, "move_up");
+    static const $DESCRIPTOR(k_down_id, "move_down");
+    static const $DESCRIPTOR(k_click, "click");
+    static const $DESCRIPTOR(k_change, "change");
+    static const $DESCRIPTOR(k_selected, "selected");
+    static const $DESCRIPTOR(k_select, "select");
+    static const $DESCRIPTOR(k_true, "true");
+    static const $DESCRIPTOR(k_button, "pushbutton");
+    static const $DESCRIPTOR(k_radio, "radiobutton");
+    static const $DESCRIPTOR(k_combo, "combobox");
+    static const $DESCRIPTOR(k_tree, "treeview");
+    static const $DESCRIPTOR(k_semi, ";");
+    static const $DESCRIPTOR(k_none, "");
+    static const $DESCRIPTOR(k_click_value, "click");
+    static const $DESCRIPTOR(k_remove, "remove");
+    static const $DESCRIPTOR(k_up, "up");
+    unsigned n = 0;
+    uint64_t row = 0;
+    int ok, transitions = what >= WF_ARG_TRANSITION_TIME && what <= WF_ARG_TRANSITION_ALL;
+    ok = sb_open(office, doc, view, v, transitions ? SBD_TRANSITIONS : SBD_ANIMATIONS);
+    if (!ok) return 0;
+    switch (what) {
+    case WF_ARG_TRANSITION_TIME:
+        (void) wf_hundredths(value, &n);
+        ok = sb_seconds(office, doc, view, &k_duration, n);
+        break;
+    case WF_ARG_ADVANCE:
+        if (str$compare_eql(value, &k_click_value) == 0) {
+            ok = sb_event(office, doc, view, &k_on_click, &k_change, &k_true, &k_radio);
+        } else {
+            (void) wf_hundredths(value, &n);
+            ok = sb_event(office, doc, view, &k_after, &k_change, &k_true, &k_radio) &&
+                 sb_seconds(office, doc, view, &k_after_value, n);
+        }
+        break;
+    case WF_ARG_TRANSITION_ALL:
+        ok = sb_event(office, doc, view, &k_all, &k_click, &k_none, &k_button);
+        break;
+    case WF_ARG_ANIM_START:
+        (void) dsc_to_u64(value, &row);            /* 0 to 2, checked */
+        ok = sb_number(office, doc, view, &k_start, &k_selected, (unsigned) row, &k_semi, &k_combo);
+        break;
+    case WF_ARG_ANIM_TIME:
+    case WF_ARG_ANIM_DELAY:
+        (void) wf_hundredths(value, &n);
+        ok = sb_seconds(office, doc, view, what == WF_ARG_ANIM_TIME ? &k_anim_time : &k_delay, n);
+        break;
+    case WF_ARG_ANIM_PICK:
+        /* a row of the list as this view last saw it: one beyond it is
+         * an animation that is gone (another editor removed it) */
+        (void) dsc_to_u64(value, &row);            /* below WF_ANIMS_MAX, checked */
+        RECT_LOCK();
+        ok = row < v->an_n;
+        RECT_UNLOCK();
+        if (ok) ok = sb_number(office, doc, view, &k_list, &k_select, (unsigned) row, &k_none, &k_tree);
+        break;
+    case WF_ARG_ANIM_PANE:
+        /* the deck open (above) is all: the slide's animations are told */
+        break;
+    default:                                       /* WF_ARG_ANIM_DO */
+        ok = sb_event(office, doc, view, str$compare_eql(value, &k_remove) == 0 ? &k_remove_id
+                                         : str$compare_eql(value, &k_up) == 0 ? &k_up_id : &k_down_id,
+                      &k_click, &k_none, &k_button);
+        break;
+    }
+    if (ok) sb_quiet(v, SB_FIRST_MS, SB_EVENT_MS);
+    return ok;
+}
+
+/* The folder of the document being edited - the edit session's own
+ * (app.c: <jobdir>/in.<ext>) - where the service puts the pictures that
+ * are inserted (WF_ARG_PICTURE): taken from the path the worker loads,
+ * up to its last separator (run_edit). */
+static struct dsc$descriptor g_dir = { 0, DSC$K_DTYPE_T, DSC$K_CLASS_D, NULL };
+
+/*
+* Function: slide_named
+*
+* Description: Whether the slide at place has the name, as view sees the
+*              presentation now (sheets_take) - the check every command on a
+*              slide named by the page makes first: another editor may have
+*              moved, added or deleted slides meanwhile. 1 if it has.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       office     lok_office *      -               IN/OUT
+*       doc        lok_doc *         -               IN/OUT
+*       view       uint32_t          -               IN
+*       place      unsigned          -               IN
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (moving slides)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int slide_named(lok_office *office, lok_doc *doc, uint32_t view, unsigned place,
+                       const struct dsc$descriptor *name)
+{
+    DSC_IN(name);
+    struct dsc$descriptor have;
+    wsheet sh;
+    int same = 0;
+    (void) sheets_take(office, doc, view);
+    if (place < g_sheets.n) {
+        arr_get(&sh, sizeof sh, &g_sheet, place);
+        dsc_view(&have, sh.name, sh.len);
+        same = str$compare_eql(&have, name) == 0;
+    }
+    return same;
+}
+
+/*
+* Function: uno_on
+*
+* Description: The command cmd - a constant of this file's - with the arguments
+*              args (NULL: none; else a string that ends in a NUL, as
+*              wf_arg_command makes them) dispatched to view, as WF_UNO does; 1
+*              if LibreOffice did not say it refused it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       office     lok_office *      -               IN/OUT
+*       doc        lok_doc *         -               IN/OUT
+*       view       uint32_t          -               IN
+*       cmd        dsc$descriptor *  const           IN
+*       args       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if cmd or args
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's ribbon)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int uno_on(lok_office *office, lok_doc *doc, uint32_t view, const struct dsc$descriptor *cmd,
+                  const struct dsc$descriptor *args)
+{
+    DSC_IN(cmd);
+    DSC_IN_OPT(args);
+    lo_call c;
+    lo_init(&c, LO_UNO, office, doc);
+    c.view = (int) view;
+    /* postUnoCommand takes C strings: the constant's literal ends in a NUL
+     * (dsc_zk), and so do the arguments (dsc_z checks it) */
+    c.text = dsc_zk(cmd);
+    c.more = args ? dsc_z(args) : NULL;
+    lo(&c);
+    return !uno_refused(&c, NULL);
+}
+
+/*
+* Function: deck_arg
+*
+* Description: The arguments of a presentation the worker acts on itself
+*              (wf_arg_worker), but for the slide to go to (WF_ARG_SLIDE, in
+*              the frame loop): a picture of the session's folder inserted; a
+*              slide moved to another place, by LibreOffice's commands that
+*              move the view's slide a place at a time; the notes page shown or
+*              left; the sidebar's transitions and animations (sb_*). The value
+*              has been checked (wf_arg_ok). Answers the frame: WF_ACK, or
+*              WF_ACK with the byte 2 and why where it was not done
+*              (reply_refused - the service logs it). Returns 1 if the answer
+*              was written.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       office     lok_office *      -               IN/OUT
+*       doc        lok_doc *         -               IN/OUT
+*       zone       unsigned int      -               IN
+*       view       uint32_t          -               IN
+*       what       unsigned          -               IN
+*       value      dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
+*               a valid descriptor.
+*               Changes dsc_nul and g_input_pending.
+*               Through input_mark, reply_err, reply_refused, reply_simple,
+*               sb_animation, sb_command and 1 more: changes g_cb_mark and
+*               g_cb_marked; writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's ribbon)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int deck_arg(lok_office *office, lok_doc *doc, unsigned int zone, uint32_t view, unsigned what,
+                    const struct dsc$descriptor *value)
+{
+    DSC_IN(value);
+    static const $DESCRIPTOR(k_up, ".uno:MovePageUp");
+    static const $DESCRIPTOR(k_down, ".uno:MovePageDown");
+    static const $DESCRIPTOR(k_first, ".uno:MovePageFirst");
+    static const $DESCRIPTOR(k_last, ".uno:MovePageLast");
+    static const $DESCRIPTOR(k_graphic, ".uno:InsertGraphic");
+    static const $DESCRIPTOR(k_file, "{\"FileName\":{\"type\":\"string\",\"value\":\"");
+    static const $DESCRIPTOR(k_end, "\"}}");
+    static const $DESCRIPTOR(k_one, "1");
+    static const $DESCRIPTOR(m_failed, "LibreOffice did not take the sidebar's events, or has no sidebar to take them");
+    static const $DESCRIPTOR(m_picture, "the picture could not be named for LibreOffice");
+    static const $DESCRIPTOR(m_moved, "the slide was moved only part of the way");
+    view_state *v = view_slot(view);
+    $DESCRIPTOR_D(why);
+    $DESCRIPTOR_D(path);
+    $DESCRIPTOR_D(url);
+    $DESCRIPTOR_D(args);
+    struct dsc$descriptor name;
+    unsigned to = 0, place = 0, a = 0, b = 0, k;
+    lo_call c;
+    int ok = 1, sent;
+    if (!v) return reply_err(zone, &e_unknown_view);
+    input_mark();
+    switch (what) {
+    case WF_ARG_PICTURE:
+        /* <folder>/<name>: the name is the service's (wf_picture_name_ok),
+         * the folder the session's; as a file URL it is percent-encoded
+         * and needs no escaping in the JSON */
+        ok = g_dir.dsc$w_length && $VMS_STATUS_SUCCESS(str$concat(&path, &g_dir, value, DSC_END)) &&
+             file_url(&url, &path) &&
+             $VMS_STATUS_SUCCESS(str$concat(&args, &k_file, &url, &k_end, &dsc_nul, DSC_END));
+        if (!ok) str$copy_dx(&why, &m_picture);
+        if (ok) ok = uno_on(office, doc, view, &k_graphic, &args);
+        break;
+    case WF_ARG_SLIDE_MOVE:
+        /* the slide as the page named it, made the view's, and moved: to
+         * the first or the last place at once, elsewhere a place at a time
+         * (LibreOffice's own pages move slides with selectPart and
+         * moveSelectedParts, which ended the process in 24.2 - lok_abi.h).
+         * A slide that is no longer where it was named is let go, as
+         * WF_ARG_SLIDE does: the page shows the slides as they are. */
+        (void) wf_slide_move_ref(value, &to, &place, &name);
+        if (slide_named(office, doc, view, place, &name) && to < g_sheets.n && to != place) {
+            lo_init(&c, LO_SETPART, office, doc);
+            c.view = (int) view;
+            c.part = (int) place;
+            ok = lo(&c);
+            if (ok && to == 0) {
+                ok = uno_on(office, doc, view, &k_first, NULL);
+            } else if (ok && to + 1u == g_sheets.n) {
+                ok = uno_on(office, doc, view, &k_last, NULL);
+            } else {
+                for (k = 0; ok && k < (to > place ? to - place : place - to); k++)
+                    ok = uno_on(office, doc, view, to > place ? &k_down : &k_up, NULL);
+            }
+            if (!ok) str$copy_dx(&why, &m_moved);
+        }
+        break;
+    case WF_ARG_NOTES:
+        /* the flag first, so that the size LibreOffice reports when the
+         * mode changes is taken as this view's (edit_cb); the view's
+         * state has changed - the page is told (WF_SYNCED) */
+        a = str$compare_eql(value, &k_one) == 0;
+        RECT_LOCK();
+        v->notes = (int) a;
+        v->seq++;
+        RECT_UNLOCK();
+        lo_init(&c, LO_PARTMODE, office, doc);
+        c.view = (int) view;
+        c.n0 = (int) a;
+        ok = lo(&c);
+        /* the view's size now - the notes page's, or the slide's again:
+         * asked, as LibreOffice 24.2 reports no size when the mode changes */
+        lo_init(&c, LO_DOCSIZE, office, doc);
+        c.alt = (int) view;
+        if (ok && lo(&c) && c.wide > 0 && c.high > 0) {
+            RECT_LOCK();
+            v->doc_w = c.wide;
+            v->doc_h = c.high;
+            v->seq++;
+            RECT_UNLOCK();
+        }
+        break;
+    case WF_ARG_TRANSITION:
+        (void) wf_transition_ref(value, &a, &b);
+        ok = sb_transition(office, doc, view, v, a, b, &why);
+        break;
+    case WF_ARG_ANIMATION:
+        (void) wf_animation_ok(value, &a, &b);
+        ok = sb_animation(office, doc, view, v, a, b, &why);
+        break;
+    default:
+        ok = sb_command(office, doc, view, v, what, value);
+        break;
+    }
+    g_input_pending = 1;
+    if (!ok && why.dsc$w_length == 0) str$copy_dx(&why, &m_failed);
+    sent = ok ? reply_simple(zone, WF_ACK) : reply_refused(zone, &why);
+    str$free1_dx(&why);
+    str$free1_dx(&path);
+    str$free1_dx(&url);
+    str$free1_dx(&args);
+    return sent;
+}
+
 /*
 * Function: edit_loop
 *
@@ -5645,8 +6924,8 @@ static int direct_save(lok_office *office, lok_doc *doc, const struct dsc$descri
 *               g_input_pending, g_kind, g_nrect, g_nviews, g_part_name_len,
 *               g_parts, g_save_direct, g_test_nosheet, g_thumb, g_view0 and
 *               g_views_.
-*               Through direct_save, frame_write, input_mark, pages_take,
-*               reply_err, reply_refused and 6 more: changes g_cb_mark,
+*               Through deck_arg, direct_save, frame_write, input_mark,
+*               pages_take, reply_err and 7 more: changes g_cb_mark,
 *               g_cb_marked, g_prect_, g_prect_h, g_prect_w, g_save_done and
 *               g_save_ok; writes files, pipes or devices.
 *
@@ -5658,6 +6937,7 @@ static int direct_save(lok_office *office, lok_doc *doc, const struct dsc$descri
 *   2026-12-12  Bruli       Claude       A pixel channel no longer hides the frame buffer b (check_dsc, control blocks)
 *   2026-12-17  Bruli       Claude       A command LibreOffice did not carry out answered WF_ACK 2
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-19  Bruli       Claude       A presentation's ribbon (deck_arg); notes pages; the slides' size asked
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5812,6 +7092,9 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
         case WF_TILE: {
             uint32_t view = wf_get_u32(&r);
             uint32_t part = wf_get_u32(&r);
+            /* the notes page of the editor's slide, or the slide itself
+             * (wframe.h, WF_TILE_NOTES) */
+            int notes_tile = (part & WF_TILE_NOTES) != 0;
             int tx = wf_get_i32(&r), ty = wf_get_i32(&r), tw = wf_get_i32(&r), th = wf_get_i32(&r);
             uint32_t cw = wf_get_u32(&r), ch = wf_get_u32(&r);
             size_t px = (size_t) cw * ch * 4;
@@ -5831,6 +7114,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                 break;
             }
             if (!view_known(view)) { reply_err(zone, &e_unknown_view); break; }
+            part &= ~WF_TILE_NOTES;
             /* a presentation's slide, one of those there are; in the
              * other documents the part is not used (one view, one part) */
             if (g_kind == WF_KIND_SLIDES && part >= g_parts) { reply_err(zone, &e_no_such_slide); break; }
@@ -5847,6 +7131,13 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             c.n2 = tx; c.n3 = ty; c.n4 = tw; c.n5 = th;
             if (g_kind == WF_KIND_SLIDES) c.part = (int) part;
             c.alt = alt;
+            /* a view that shows the notes page paints it only where the
+             * page asked for that; its slide, for the picture beside it,
+             * is painted as the other slides are (lo_do, LO_TILE) */
+            if (g_kind == WF_KIND_SLIDES && !notes_tile) {
+                const view_state *vt = view_slot(view);
+                c.slide_only = vt && vt->notes;
+            }
             lo(&c);
             if (g_kind == WF_KIND_TEXT || g_kind == WF_KIND_SLIDES) {
                 struct dsc$descriptor_a pages;
@@ -6096,7 +7387,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             view_state *v = wf_ok(&r) && view_known(view) ? view_slot(view) : NULL;
             buf b;
             unsigned i, n;
-            int whole, sheet = g_kind == WF_KIND_SHEET, deck;
+            int whole, sheet = g_kind == WF_KIND_SHEET, deck, notes;
             long sw, sh;
             uint64_t sheets = 0;
             if (!v) { if (!reply_err(zone, &e_unknown_view)) return 0; break; }
@@ -6118,9 +7409,14 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
              * reader exists. A size that changed this way is a layout
              * that changed: all of it is to be painted again, as after a
              * report that names no area. */
-            if (g_kind == WF_KIND_TEXT) {
+            /* A presentation's slides change their size with Slide Size
+             * (WF_ARG_SLIDE_SIZE), and LibreOffice 24.2 reports none: their
+             * size is asked of the view that paints their pictures
+             * (thumb_view), which shows slides and never notes pages. */
+            if (g_kind == WF_KIND_TEXT || deck) {
                 lo_init(&c, LO_DOCSIZE, office, doc);
-                if (lo(&c) && c.wide > 0 && c.high > 0) {
+                if (deck) c.alt = thumb_view(office, doc);
+                if ((!deck || c.alt >= 0) && lo(&c) && c.wide > 0 && c.high > 0) {
                     RECT_LOCK();
                     if (c.wide != g_doc_w || c.high != g_doc_h) {
                         g_doc_w = c.wide;
@@ -6132,7 +7428,8 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             }
             buf_init(&b, zone, (size_t) MAX_RECT * 16 + (size_t) WF_SEL_MAX * 16 +
                                (size_t) WF_STATES * (WF_STATE_VALUE_MAX + 8) + WF_ADDR_MAX + WF_FX_MAX + 96 +
-                               (size_t) WF_PARTS_MAX * (WF_SHEET_NAME_MAX + 9));
+                               (size_t) WF_PARTS_MAX * (WF_SHEET_NAME_MAX + 9) +
+                               (size_t) WF_ANIMS_MAX * (WF_ANIM_TEXT_MAX + 5) + 32);
             RECT_LOCK();
             /* a slide whose count of changes moved is a change of the
              * view's state: the page paints its picture again */
@@ -6154,9 +7451,15 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
              * the others are their pictures', whose counts of changes the
              * page is sent below. */
             for (n = 0, i = 0; i < (unsigned) g_nrect; i++) n += rect_mine(i, sheet, deck, v);
-            whole = g_all || (sheet && g_nrect && !n);
-            sw = sheet && v->doc_w > 0 ? v->doc_w : g_doc_w;
-            sh = sheet && v->doc_h > 0 ? v->doc_h : g_doc_h;
+            /* A view that shows the notes page (WF_ARG_NOTES) has its own
+             * size; and an area of its slide is taken as all of the page:
+             * LibreOffice's reports of it are in the slide's twips or the
+             * notes page's (by a mode in the report), and repainting the
+             * whole page is the one answer right for both. */
+            notes = deck && v->notes;
+            whole = g_all || (sheet && g_nrect && !n) || (notes && n);
+            sw = (sheet || notes) && v->doc_w > 0 ? v->doc_w : g_doc_w;
+            sh = (sheet || notes) && v->doc_h > 0 ? v->doc_h : g_doc_h;
             wf_u8(&b, WF_SYNCED);
             wf_u32(&b, whole ? 1u : n);
             if (whole && sheet) {
@@ -6164,7 +7467,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                  * the size LibreOffice names (editor.js) */
                 wf_i32(&b, 0); wf_i32(&b, 0); wf_i32(&b, (int32_t) WF_COORD_MAX); wf_i32(&b, (int32_t) WF_COORD_MAX);
             } else if (whole) {
-                wf_i32(&b, 0); wf_i32(&b, 0); wf_i32(&b, (int32_t) g_doc_w); wf_i32(&b, (int32_t) g_doc_h);
+                wf_i32(&b, 0); wf_i32(&b, 0); wf_i32(&b, (int32_t) sw); wf_i32(&b, (int32_t) sh);
             } else {
                 for (i = 0; i < (unsigned) g_nrect; i++) {
                     if (rect_mine(i, sheet, deck, v)) {
@@ -6229,6 +7532,27 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                         wf_u8(&b, sh.hidden);
                         wf_u32(&b, arr_u32(&g_slide_chg, i));
                     }
+                    /* from 0.54.0: the notes page, the slides' own size
+                     * (the view's may be the notes page's), and the
+                     * animation pane where the view uses it (wframe.h) */
+                    wf_u8(&b, (unsigned) v->notes);
+                    wf_u32(&b, (uint32_t) g_doc_w);
+                    wf_u32(&b, (uint32_t) g_doc_h);
+                    wf_u8(&b, v->sb_deck == SBD_ANIMATIONS);
+                    if (v->sb_deck == SBD_ANIMATIONS) {
+                        struct dsc$descriptor_a lens;
+                        struct dsc64$descriptor all, one;
+                        ARR_OF(lens, v->an_len_);
+                        dsc64_view(&all, v->an_txt_, sizeof v->an_txt_);
+                        wf_u8(&b, (unsigned) v->ae_on);
+                        wf_u32(&b, v->an_n);
+                        for (i = 0; i < v->an_n; i++) {
+                            dsc64_part(&one, &all, (uint64_t) i * WF_ANIM_TEXT_MAX, arr_u16(&lens, i));
+                            dsc64_text(&t, &one, 0, WF_ANIM_TEXT_MAX);
+                            wf_str(&b, &t);
+                            wf_u8(&b, v->an_sel >= 0 && (unsigned) v->an_sel == i);
+                        }
+                    }
                 }
                 if (sheet) {
                     struct dsc$descriptor t;
@@ -6270,9 +7594,15 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             $DESCRIPTOR_D(said);                     /* LibreOffice's words where it refused */
             int refused = 0, sent;
             if (!wf_get_str(&r, &value) || !wf_ok(&r) || !view_known(view) ||
-                (what == WF_ARG_SLIDE ? !wf_arg_ok(g_kind, what, &value)
-                                      : !wf_arg_command(g_kind, what, &value, &cmd, &args))) {
+                (wf_arg_worker(what) ? !wf_arg_ok(g_kind, what, &value)
+                                     : !wf_arg_command(g_kind, what, &value, &cmd, &args))) {
                 if (!reply_err(zone, &e_command_refused)) return 0;
+                break;
+            }
+            /* a presentation's ribbon that the worker acts on itself - a
+             * slide moved, the notes, a picture, the sidebar (deck_arg) */
+            if (wf_arg_worker(what) && what != WF_ARG_SLIDE) {
+                if (!deck_arg(office, doc, zone, view, what, &value)) return 0;
                 break;
             }
             /* A slide to go to (WF_ARG_SLIDE), by its place and its name
@@ -6344,7 +7674,8 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             lo_init(&c, LO_UNO, office, doc);
             c.view = (int) view;
             c.text = dsc_z(&cmd);
-            c.more = dsc_z(&args);
+            /* a shape takes no arguments: its args are the NUL alone */
+            c.more = args.dsc$w_length > 1 ? dsc_z(&args) : NULL;
 #ifdef WOPI_TEST_DEAF
             /* Only in the test build "as on Windows" (lokworker-deaf): the
              * first way of adding a sheet does nothing, as "+" did on the
@@ -6793,6 +8124,7 @@ static int warm_open(unsigned int zone, const struct dsc$descriptor *profile, st
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-11  Bruli       Claude       in NULL: a warm worker - LibreOffice started, the document from WF_OPEN
+*   2026-12-19  Bruli       Claude       The session's folder kept, for a presentation's pictures (g_dir)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6846,6 +8178,20 @@ static int run_edit(const struct dsc$descriptor *lodir, const struct dsc$descrip
         in = &opened;
     }
     if (!file_url(&in_url, in) || !with_nul(&zin, &in_url)) return WX_ARGS;
+    /* the session's folder, with its separator: the document's path up
+     * to its last one (g_dir, WF_ARG_PICTURE); none without one */
+    {
+        size_t k = in->dsc$w_length, cut = 0;
+        while (k > 0 && !cut) {
+            k--;
+            if (ch_at(in, k) == '/' || ch_at(in, k) == '\\') cut = k + 1;
+        }
+        if (cut) {
+            struct dsc$descriptor dir;
+            dsc_part(&dir, in, 0, cut);
+            if (!$VMS_STATUS_SUCCESS(str$copy_dx(&g_dir, &dir))) return WX_ARGS;
+        }
+    }
     step(&s_doc, &s_doc_done, 1);
     lo_init(&c, LO_LOAD, office, NULL);
     c.text = dsc_z(&zin);

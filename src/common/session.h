@@ -188,6 +188,11 @@ typedef struct session {
      * its release counts as a change (app.c, h_edit_input). Changed under
      * the document's lock. */
     int        edit_drag;
+    /* a presentation's picture on its way up (from 0.54.0, app.c,
+     * h_edit_picture): the parts that have come, and their bytes. Changed
+     * under the document's lock. */
+    unsigned   pic_parts;
+    uint64_t   pic_bytes;
     /* Skype for Business broadcast: a presentation shown in sync, driven by
      * the presenter and followed by attendees (app.c bshow) */
     int        broadcast;            /* 0 none, 1 presenter, 2 attendee     */

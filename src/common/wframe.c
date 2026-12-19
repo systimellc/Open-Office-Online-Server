@@ -1078,6 +1078,7 @@ static int cmd_in(const struct dsc$descriptor *cmd, const struct dsc$descriptor_
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-10  Bruli       Claude       Presentations: their own list of commands
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-19  Bruli       Claude       Presentations: the slide hidden in the slide show and shown again
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1171,9 +1172,13 @@ int wf_uno_allowed(unsigned kind, const struct dsc$descriptor *cmd)
     static const $DESCRIPTOR(p_new, ".uno:InsertPage");
     static const $DESCRIPTOR(p_dup, ".uno:DuplicatePage");
     static const $DESCRIPTOR(p_del, ".uno:DeletePage");
+    /* from 0.54.0: the view's slide hidden in the slide show and shown
+     * again (LibreOffice 24.2 sets and clears show="0" of the slide) */
+    static const $DESCRIPTOR(p_hide, ".uno:HideSlide");
+    static const $DESCRIPTOR(p_show, ".uno:ShowSlide");
     static const struct dsc$descriptor *const slides_[] = { &u_bold, &u_italic, &u_underline, &u_undo, &u_redo,
         &u_strike, &u_all, &u_super, &u_sub, &u_left, &u_center, &u_right, &u_justify, &u_bullet, &u_number,
-        &p_default, &p_grow, &p_shrink, &p_new, &p_dup, &p_del };
+        &p_default, &p_grow, &p_shrink, &p_new, &p_dup, &p_del, &p_hide, &p_show };
     static const $ARRAY(both, both_);
     static const $ARRAY(text, text_);
     static const $ARRAY(sheet, sheet_);
@@ -2106,6 +2111,505 @@ int wf_sheet_name_ok(const struct dsc$descriptor *name)
     return chars <= 31;
 }
 
+/* ---- a presentation's ribbon (wframe.h, from 0.54.0) --------------------- */
+
+/* What WF_ARG_INSERT puts on the slide, by the page's name, and the command
+ * that does it. Each was sent to LibreOffice 24.2 through LibreOfficeKit
+ * and made its object in the middle of the view's slide at once, with no
+ * dialog and no drag of the mouse - LibreOfficeKit's way for a shape. A
+ * text box is the exception: .uno:Text without arguments waits for a drag,
+ * and with the key modifier LibreOffice's own pages send (8192, KEY_MOD1)
+ * it makes the box and puts the cursor into it; an empty one goes again
+ * when it is left. Two lists of the same length - names and commands -
+ * because a table of pairs would be a struct of descriptors (README,
+ * coding standard 6). */
+static const $DESCRIPTOR(ins_textbox, "textbox");
+static const $DESCRIPTOR(ins_rect, "rectangle");
+static const $DESCRIPTOR(ins_rrect, "round-rectangle");
+static const $DESCRIPTOR(ins_ellipse, "ellipse");
+static const $DESCRIPTOR(ins_triangle, "isosceles-triangle");
+static const $DESCRIPTOR(ins_diamond, "diamond");
+static const $DESCRIPTOR(ins_pentagon, "pentagon");
+static const $DESCRIPTOR(ins_hexagon, "hexagon");
+static const $DESCRIPTOR(ins_pie, "circle-pie");
+static const $DESCRIPTOR(ins_rarrow, "right-arrow");
+static const $DESCRIPTOR(ins_lrarrow, "left-right-arrow");
+static const $DESCRIPTOR(ins_star, "star5");
+static const $DESCRIPTOR(ins_smiley, "smiley");
+static const $DESCRIPTOR(ins_callout, "round-rectangular-callout");
+static const $DESCRIPTOR(ins_line, "line");
+static const $DESCRIPTOR(ins_arrow, "arrow");
+static const struct dsc$descriptor *const ins_name_[] = { &ins_textbox, &ins_rect, &ins_rrect, &ins_ellipse,
+    &ins_triangle, &ins_diamond, &ins_pentagon, &ins_hexagon, &ins_pie, &ins_rarrow, &ins_lrarrow, &ins_star,
+    &ins_smiley, &ins_callout, &ins_line, &ins_arrow };
+static const $ARRAY(ins_name, ins_name_);
+static const $DESCRIPTOR(insc_textbox, ".uno:Text");
+static const $DESCRIPTOR(insc_rect, ".uno:BasicShapes.rectangle");
+static const $DESCRIPTOR(insc_rrect, ".uno:BasicShapes.round-rectangle");
+static const $DESCRIPTOR(insc_ellipse, ".uno:BasicShapes.ellipse");
+static const $DESCRIPTOR(insc_triangle, ".uno:BasicShapes.isosceles-triangle");
+static const $DESCRIPTOR(insc_diamond, ".uno:BasicShapes.diamond");
+static const $DESCRIPTOR(insc_pentagon, ".uno:BasicShapes.pentagon");
+static const $DESCRIPTOR(insc_hexagon, ".uno:BasicShapes.hexagon");
+static const $DESCRIPTOR(insc_pie, ".uno:BasicShapes.circle-pie");
+static const $DESCRIPTOR(insc_rarrow, ".uno:ArrowShapes.right-arrow");
+static const $DESCRIPTOR(insc_lrarrow, ".uno:ArrowShapes.left-right-arrow");
+static const $DESCRIPTOR(insc_star, ".uno:StarShapes.star5");
+static const $DESCRIPTOR(insc_smiley, ".uno:SymbolShapes.smiley");
+static const $DESCRIPTOR(insc_callout, ".uno:CalloutShapes.round-rectangular-callout");
+static const $DESCRIPTOR(insc_line, ".uno:Line");
+static const $DESCRIPTOR(insc_arrow, ".uno:LineArrowEnd");
+static const struct dsc$descriptor *const ins_cmd_[] = { &insc_textbox, &insc_rect, &insc_rrect, &insc_ellipse,
+    &insc_triangle, &insc_diamond, &insc_pentagon, &insc_hexagon, &insc_pie, &insc_rarrow, &insc_lrarrow, &insc_star,
+    &insc_smiley, &insc_callout, &insc_line, &insc_arrow };
+static const $ARRAY(ins_cmd, ins_cmd_);
+
+/* LibreOffice's numbers of the layouts its menu "Layout" offers (24.2,
+ * officecfg's registry: AutoLayout), in the order of that menu: Blank,
+ * Title Slide, Title and Content, Title and 2 Content, Title Only,
+ * Centered Text, Title and 2 Content and Content, Title and 2 Content over
+ * Content, Title and Content and 2 Content, Title and 2 Content over
+ * Content, Title and Content over Content, Title and 4 Content, Title and
+ * 6 Content, Vertical Title and Text, Vertical Title, Text and Chart,
+ * Title and Vertical Text, Title and 2 Vertical Text and Clipart. The page
+ * names them (lang, ed.layout_*). */
+static const uint16_t layouts_[] = { 20, 0, 1, 3, 19, 32, 12, 14, 15, 16, 18, 34, 27, 28, 29, 30 };
+static const $ARRAY(layouts, layouts_);
+
+/* The transition gallery's variants, effect by effect (wframe.h,
+ * WF_TRANSITIONS): None; Wipe; Wheel; Uncover; Bars; Checkers; Shape;
+ * Box; Wedge; Fade; Cut; Cover; Dissolve; Push; Split; Diagonal - as the
+ * panel of LibreOffice 24.2 lists them, counted from its list beside the
+ * gallery. */
+static const uint8_t trans_variants_[WF_TRANSITIONS] = { 0, 4, 5, 4, 2, 2, 5, 2, 0, 3, 1, 4, 0, 4, 4, 4 };
+static const $ARRAY(trans_variants, trans_variants_);
+
+/* LibreOffice's lists of effects (24.2): so many rows a category, its
+ * headings ("Basic", "Special", ...) among them. And the rows the page
+ * offers - the effects PowerPoint's gallery shows first, where LibreOffice
+ * has them: Appear, Fly In, Fade In, Wipe, Split, Wheel, Random Bars,
+ * Zoom, Swivel, Bounce, Float; Spin, Grow and Shrink, Transparency,
+ * Teeter, Bold Flash, Flicker, Wave; Disappear, Fly Out, Fade Out, Wipe,
+ * Split, Wheel, Zoom, Swivel, Bounce. A heading is no effect: a row the
+ * list does not offer is refused before it reaches LibreOffice. */
+static const uint16_t effect_rows_[WF_ANIM_CATEGORIES] = { 57, 37, 56 };
+static const $ARRAY(effect_rows, effect_rows_);
+static const uint8_t anim_in_[] = { 1, 2, 22, 19, 15, 18, 14, 46, 28, 30, 32 };
+static const uint8_t anim_em_[] = { 8, 6, 9, 35, 11, 33, 27 };
+static const uint8_t anim_out_[] = { 1, 2, 21, 18, 15, 17, 45, 26, 28 };
+static const $ARRAY(anim_in, anim_in_);
+static const $ARRAY(anim_em, anim_em_);
+static const $ARRAY(anim_out, anim_out_);
+
+/*
+* Function: dec_at
+*
+* Description: A decimal number at offset at of v: at least one and at most
+*              max_digits digits, no leading zero but for 0 itself, into *n;
+*              *used: how many characters it took. 1 if there is one, else 0.
+*
+* Parameters:
+*
+*       Parameter   Datatype          const/volatile  Input/Output/Both
+*       v           dsc$descriptor *  const           IN
+*       at          size_t            -               IN
+*       max_digits  size_t            -               IN
+*       n           unsigned *        -               OUT
+*       used        size_t *          -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if v is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's ribbon)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int dec_at(const struct dsc$descriptor *v, size_t at, size_t max_digits, unsigned *n, size_t *used)
+{
+    DSC_IN(v);
+    size_t len = v->dsc$w_length, i = at;
+    unsigned x = 0;
+    while (i < len && i - at < max_digits && ch_at(v, i) >= '0' && ch_at(v, i) <= '9')
+        x = x * 10u + (unsigned) (ch_at(v, i++) - '0');
+    if (i == at || (i - at > 1 && ch_at(v, at) == '0')) return 0;
+    *n = x;
+    *used = i - at;
+    return 1;
+}
+
+/*
+* Function: dec_value
+*
+* Description: v is a decimal number and nothing else (dec_at, at most
+*              max_digits digits) not above max: 1 and the number in *n, else
+*              0.
+*
+* Parameters:
+*
+*       Parameter   Datatype          const/volatile  Input/Output/Both
+*       v           dsc$descriptor *  const           IN
+*       max_digits  size_t            -               IN
+*       max         unsigned          -               IN
+*       n           unsigned *        -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if v is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's ribbon)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int dec_value(const struct dsc$descriptor *v, size_t max_digits, unsigned max, unsigned *n)
+{
+    DSC_IN(v);
+    size_t used = 0;
+    unsigned x = 0;
+    if (!dec_at(v, 0, max_digits, &x, &used) || used != v->dsc$w_length || x > max) return 0;
+    *n = x;
+    return 1;
+}
+
+/*
+* Function: pair_value
+*
+* Description: "<a><sep><b>" - two decimal numbers (dec_at, at most four digits
+*              each) around the character sep, and nothing more - into *a and
+*              *b. 1 if v is one, else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       v          dsc$descriptor *  const           IN
+*       sep        unsigned int      -               IN
+*       a          unsigned *        -               OUT
+*       b          unsigned *        -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if v is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's ribbon)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int pair_value(const struct dsc$descriptor *v, unsigned int sep, unsigned *a, unsigned *b)
+{
+    DSC_IN(v);
+    size_t n = v->dsc$w_length, ua = 0, ub = 0;
+    if (!dec_at(v, 0, 4, a, &ua) || ua >= n || ch_at(v, ua) != sep) return 0;
+    return dec_at(v, ua + 1, 4, b, &ub) && ua + 1 + ub == n;
+}
+
+/*
+* Function: wf_insert_name
+*
+* Description: The i-th name WF_ARG_INSERT takes, in the order of the page's
+*              gallery (wframe.h); NULL past the last.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       i          unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's ribbon)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+const struct dsc$descriptor *wf_insert_name(unsigned i)
+{
+    return i < arr_count(&ins_name) ? (const struct dsc$descriptor *) arr_ptr(&ins_name, i) : NULL;
+}
+
+/*
+* Function: wf_picture_name_ok
+*
+* Description: "pic", 1 to 9 digits without a leading zero, a point and png,
+*              jpg, gif or bmp: a picture's name as the service makes it in the
+*              edit session's folder (WF_ARG_PICTURE). 1 if name is one, else
+*              0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's pictures)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int wf_picture_name_ok(const struct dsc$descriptor *name)
+{
+    DSC_IN(name);
+    static const $DESCRIPTOR(k_pic, "pic");
+    static const $DESCRIPTOR(k_png, ".png");
+    static const $DESCRIPTOR(k_jpg, ".jpg");
+    static const $DESCRIPTOR(k_gif, ".gif");
+    static const $DESCRIPTOR(k_bmp, ".bmp");
+    struct dsc$descriptor head, ext;
+    size_t n = name->dsc$w_length, used = 0;
+    unsigned num = 0;
+    if (n < 8) return 0;
+    dsc_part(&head, name, 0, 3);
+    if (str$compare_eql(&head, &k_pic) != 0 || !dec_at(name, 3, 9, &num, &used) || 3 + used + 4 != n) return 0;
+    dsc_part(&ext, name, n - 4, 4);
+    return str$compare_eql(&ext, &k_png) == 0 || str$compare_eql(&ext, &k_jpg) == 0 ||
+           str$compare_eql(&ext, &k_gif) == 0 || str$compare_eql(&ext, &k_bmp) == 0;
+}
+
+/*
+* Function: wf_transition_variants
+*
+* Description: How many variants the transition effect at place effect of
+*              LibreOffice's gallery has (wframe.h, WF_TRANSITIONS); 0 for none
+*              and for a place past the gallery.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       effect     unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's transitions)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned wf_transition_variants(unsigned effect)
+{
+    return effect < WF_TRANSITIONS ? arr_u8(&trans_variants, effect) : 0u;
+}
+
+/*
+* Function: wf_transition_ref
+*
+* Description: "<effect>:<variant>" (WF_ARG_TRANSITION): an effect of the
+*              gallery, and a variant it has - 0 where it has none, so that
+*              every value names one choice. 1 and both numbers, else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       value      dsc$descriptor *  const           IN
+*       effect     unsigned *        -               OUT
+*       variant    unsigned *        -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's transitions)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int wf_transition_ref(const struct dsc$descriptor *value, unsigned *effect, unsigned *variant)
+{
+    DSC_IN(value);
+    unsigned a = 0, b = 0;
+    int ok = pair_value(value, ':', &a, &b) && a < WF_TRANSITIONS &&
+             (b < wf_transition_variants(a) || (b == 0 && wf_transition_variants(a) == 0));
+    if (ok) {
+        *effect = a;
+        *variant = b;
+    }
+    return ok;
+}
+
+/*
+* Function: wf_effect_rows
+*
+* Description: The rows of LibreOffice's list of effects of the category (0
+*              entrance, 1 emphasis, 2 exit), headings among them; 0 for
+*              another category.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       category   unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's animations)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned wf_effect_rows(unsigned category)
+{
+    return category < WF_ANIM_CATEGORIES ? arr_u16(&effect_rows, category) : 0u;
+}
+
+/*
+* Function: wf_animation_ok
+*
+* Description: "<category>:<row>": a category of effects and a row of its list
+*              that the page offers (the lists above). 1 and both numbers, else
+*              0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       value      dsc$descriptor *  const           IN
+*       category   unsigned *        -               OUT
+*       row        unsigned *        -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's animations)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int wf_animation_ok(const struct dsc$descriptor *value, unsigned *category, unsigned *row)
+{
+    DSC_IN(value);
+    const struct dsc$descriptor_a *list;
+    unsigned c = 0, r = 0;
+    size_t i;
+    int found = 0;
+    if (!pair_value(value, ':', &c, &r) || c >= WF_ANIM_CATEGORIES) return 0;
+    list = c == 0 ? &anim_in : c == 1 ? &anim_em : &anim_out;
+    for (i = 0; !found && i < arr_count(list); i++) found = arr_u8(list, i) == r;
+    if (found) {
+        *category = c;
+        *row = r;
+    }
+    return found;
+}
+
+/*
+* Function: wf_arg_worker
+*
+* Description: 1 if the worker acts on the argument what itself, with no
+*              command wf_arg_command could make: a slide gone to or moved, the
+*              notes page, a picture of the session's folder, the sidebar's
+*              transitions and animations. Else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       what       unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's ribbon)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int wf_arg_worker(unsigned what)
+{
+    return what == WF_ARG_SLIDE || what == WF_ARG_PICTURE || (what >= WF_ARG_SLIDE_MOVE && what <= WF_ARG_ANIM_PANE);
+}
+
+/*
+* Function: wf_slide_move_ref
+*
+* Description: "<to>:<place>:<name>" (WF_ARG_SLIDE_MOVE): the place to move to,
+*              below WF_PARTS_MAX, and the slide as wf_sheet_ref reads
+*              "<place>:<name>". 1 if value is one, else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       value      dsc$descriptor *  const           IN
+*       to         unsigned *        -               OUT
+*       place      unsigned *        -               OUT
+*       name       dsc$descriptor *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (moving slides)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int wf_slide_move_ref(const struct dsc$descriptor *value, unsigned *to, unsigned *place, struct dsc$descriptor *name)
+{
+    DSC_IN(value);
+    struct dsc$descriptor rest;
+    size_t n = value->dsc$w_length, used = 0;
+    unsigned t = 0;
+    if (!dec_at(value, 0, 3, &t, &used) || t >= WF_PARTS_MAX || used >= n || ch_at(value, used) != ':') return 0;
+    dsc_part(&rest, value, used + 1, n - used - 1);
+    if (!wf_sheet_ref(&rest, place, name)) return 0;
+    *to = t;
+    return 1;
+}
+
+/*
+* Function: wf_hundredths
+*
+* Description: A time in hundredths of a second: 0 to WF_SECONDS_MAX * 100
+*              without leading zeros. 1 and the number in *n, else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       value      dsc$descriptor *  const           IN
+*       n          unsigned *        -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (transitions and animations)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int wf_hundredths(const struct dsc$descriptor *value, unsigned *n)
+{
+    DSC_IN(value);
+    return dec_value(value, 4, WF_SECONDS_MAX * 100u, n);
+}
+
 /*
 * Function: arg_kind_ok
 *
@@ -2128,6 +2632,7 @@ int wf_sheet_name_ok(const struct dsc$descriptor *name)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-10  Bruli       Claude       Presentations: font, size, colours, the slide to go to
+*   2026-12-19  Bruli       Claude       A presentation's ribbon: insert, design, transitions, animations
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2141,7 +2646,11 @@ static int arg_kind_ok(unsigned kind, uint64_t what)
         return kind == WF_KIND_TEXT || kind == WF_KIND_SLIDES;
     case WF_ARG_STYLE:
         return kind == WF_KIND_TEXT;
-    case WF_ARG_SLIDE:
+    case WF_ARG_SLIDE: case WF_ARG_INSERT: case WF_ARG_TABLE: case WF_ARG_LAYOUT: case WF_ARG_SLIDE_SIZE:
+    case WF_ARG_BACKGROUND: case WF_ARG_PICTURE: case WF_ARG_SLIDE_MOVE: case WF_ARG_NOTES: case WF_ARG_TRANSITION:
+    case WF_ARG_TRANSITION_TIME: case WF_ARG_ADVANCE: case WF_ARG_TRANSITION_ALL: case WF_ARG_ANIMATION:
+    case WF_ARG_ANIM_START: case WF_ARG_ANIM_TIME: case WF_ARG_ANIM_DELAY: case WF_ARG_ANIM_PICK: case WF_ARG_ANIM_DO:
+    case WF_ARG_ANIM_PANE:
         return kind == WF_KIND_SLIDES;
     case WF_ARG_FILL: case WF_ARG_CELL: case WF_ARG_GOTO:
     case WF_ARG_SHEET: case WF_ARG_SHEET_NEW: case WF_ARG_SHEET_NAME: case WF_ARG_SHEET_DEL:
@@ -2149,6 +2658,109 @@ static int arg_kind_ok(unsigned kind, uint64_t what)
     default:
         return 0;
     }
+}
+
+/*
+* Function: slides_arg_ok
+*
+* Description: The values of a presentation's ribbon (wframe.h, from
+*              WF_ARG_INSERT on): 1 if value is one for what, else 0 - and 0
+*              for any other what.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       what       uint64_t          -               IN
+*       value      dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's ribbon)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int slides_arg_ok(uint64_t what, const struct dsc$descriptor *value)
+{
+    DSC_IN(value);
+    static const $DESCRIPTOR(k_wide, "wide");
+    static const $DESCRIPTOR(k_standard, "standard");
+    static const $DESCRIPTOR(k_click, "click");
+    static const $DESCRIPTOR(k_one, "1");
+    static const $DESCRIPTOR(k_zero, "0");
+    static const $DESCRIPTOR(k_remove, "remove");
+    static const $DESCRIPTOR(k_up, "up");
+    static const $DESCRIPTOR(k_down, "down");
+    struct dsc$descriptor name;
+    unsigned a = 0, b = 0, c = 0;
+    size_t i;
+    int ok = 0;
+    switch (what) {
+    case WF_ARG_INSERT:
+        ok = cmd_in(value, &ins_name);
+        break;
+    case WF_ARG_TABLE:
+        ok = pair_value(value, 'x', &a, &b) && a >= 1 && a <= WF_TABLE_COLS_MAX && b >= 1 && b <= WF_TABLE_ROWS_MAX;
+        break;
+    case WF_ARG_LAYOUT:
+        if (dec_value(value, 2, 99, &a))
+            for (i = 0; !ok && i < arr_count(&layouts); i++) ok = arr_u16(&layouts, i) == a;
+        break;
+    case WF_ARG_SLIDE_SIZE:
+        ok = str$compare_eql(value, &k_wide) == 0 || str$compare_eql(value, &k_standard) == 0;
+        break;
+    case WF_ARG_BACKGROUND:
+        /* a colour, and not "automatic": a slide's background is always one */
+        ok = color_ok(value) && ch_at(value, 0) != '-';
+        break;
+    case WF_ARG_PICTURE:
+        ok = wf_picture_name_ok(value);
+        break;
+    case WF_ARG_SLIDE_MOVE:
+        ok = wf_slide_move_ref(value, &a, &b, &name);
+        break;
+    case WF_ARG_NOTES:
+        ok = str$compare_eql(value, &k_one) == 0 || str$compare_eql(value, &k_zero) == 0;
+        break;
+    case WF_ARG_TRANSITION:
+        ok = wf_transition_ref(value, &a, &b);
+        break;
+    case WF_ARG_TRANSITION_TIME:
+    case WF_ARG_ANIM_TIME:
+        ok = wf_hundredths(value, &a) && a >= 1;
+        break;
+    case WF_ARG_ADVANCE:
+        ok = str$compare_eql(value, &k_click) == 0 || wf_hundredths(value, &a);
+        break;
+    case WF_ARG_ANIM_DELAY:
+        ok = wf_hundredths(value, &a);
+        break;
+    case WF_ARG_TRANSITION_ALL:
+    case WF_ARG_ANIM_PANE:
+        ok = str$compare_eql(value, &k_one) == 0;
+        break;
+    case WF_ARG_ANIMATION:
+        ok = wf_animation_ok(value, &a, &b);
+        break;
+    case WF_ARG_ANIM_START:
+        ok = dec_value(value, 1, 2, &c);
+        break;
+    case WF_ARG_ANIM_PICK:
+        ok = dec_value(value, 2, WF_ANIMS_MAX - 1u, &c);
+        break;
+    case WF_ARG_ANIM_DO:
+        ok = str$compare_eql(value, &k_remove) == 0 || str$compare_eql(value, &k_up) == 0 ||
+             str$compare_eql(value, &k_down) == 0;
+        break;
+    default:
+        ok = 0;
+        break;
+    }
+    return ok;
 }
 
 /*
@@ -2172,6 +2784,7 @@ static int arg_kind_ok(unsigned kind, uint64_t what)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-10  Bruli       Claude       Presentations: the slide to go to, checked as a sheet
+*   2026-12-19  Bruli       Claude       A presentation's ribbon (slides_arg_ok)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2200,8 +2813,116 @@ int wf_arg_ok(unsigned kind, uint64_t what, const struct dsc$descriptor *value)
         return wf_sheet_ref(value, &place, &name);
     }
     case WF_ARG_SHEET_NAME: return wf_sheet_name_ok(value);
-    default:               return 0;
+    default:               return slides_arg_ok(what, value);
     }
+}
+
+/*
+* Function: slides_command
+*
+* Description: The command and its JSON arguments for a value of a
+*              presentation's ribbon that wf_arg_ok has taken (WF_ARG_INSERT to
+*              WF_ARG_BACKGROUND), into cmd and args, both ending in a NUL. 1,
+*              or 0 with both empty when there is no memory or what has no
+*              command.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       what       unsigned          -               IN
+*       value      dsc$descriptor *  const           IN
+*       cmd        dsc$descriptor *  -               IN/OUT
+*       args       dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value, cmd
+*               or args are not a valid descriptor.
+*               Changes dsc_nul.
+*               Can give the memory of args and cmd back (they are empty then).
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a presentation's ribbon)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int slides_command(unsigned what, const struct dsc$descriptor *value, struct dsc$descriptor *cmd,
+                          struct dsc$descriptor *args)
+{
+    DSC_IN(value);
+    DSC_IN(cmd);
+    DSC_IN(args);
+    /* Each sent to LibreOffice 24.2 through LibreOfficeKit and seen to do
+     * what it says, with these arguments and no others, and without a
+     * dialog: a table of so many columns and rows (with other names of the
+     * arguments LibreOffice asks for them); the layout of the view's slide
+     * by its number; the size of every slide in 1/100 mm - its objects
+     * scaled with it - PowerPoint's 13.333 by 7.5 inches for 16:9 and 10
+     * by 7.5 for 4:3; the view's slide's background (FillPageColor with
+     * the colour as "FillColor": with "Color" or as a "FillPageColor"
+     * item nothing changed). */
+    static const $DESCRIPTOR(c_table, ".uno:InsertTable");
+    static const $DESCRIPTOR(a_table, "{\"Columns\":{\"type\":\"long\",\"value\":");
+    static const $DESCRIPTOR(a_rows, "},\"Rows\":{\"type\":\"long\",\"value\":");
+    static const $DESCRIPTOR(c_layout, ".uno:AssignLayout");
+    static const $DESCRIPTOR(a_layout, "{\"WhatLayout\":{\"type\":\"long\",\"value\":");
+    static const $DESCRIPTOR(c_size, ".uno:AttributePageSize");
+    static const $DESCRIPTOR(a_wide, "{\"AttributePageSize.Width\":{\"type\":\"long\",\"value\":33867},"
+                                     "\"AttributePageSize.Height\":{\"type\":\"long\",\"value\":19050}}");
+    static const $DESCRIPTOR(a_standard, "{\"AttributePageSize.Width\":{\"type\":\"long\",\"value\":25400},"
+                                         "\"AttributePageSize.Height\":{\"type\":\"long\",\"value\":19050}}");
+    static const $DESCRIPTOR(k_wide, "wide");
+    static const $DESCRIPTOR(c_back, ".uno:FillPageColor");
+    static const $DESCRIPTOR(a_back, "{\"FillColor\":{\"type\":\"long\",\"value\":");
+    static const $DESCRIPTOR(a_textbox, "{\"KeyModifier\":{\"type\":\"unsigned short\",\"value\":8192}}");
+    static const $DESCRIPTOR(a_num_end, "}}");
+    unsigned a = 0, b = 0;
+    size_t i;
+    unsigned int st = SS$_NORMAL;
+    switch (what) {
+    case WF_ARG_INSERT:
+        /* the command at the name's place in the list beside the names; a
+         * shape takes no argument, a text box the key modifier */
+        for (i = 0; i < arr_count(&ins_name); i++) {
+            if (str$compare_eql(value, (const struct dsc$descriptor *) arr_ptr(&ins_name, i)) == 0) {
+                st = str$concat(cmd, (const struct dsc$descriptor *) arr_ptr(&ins_cmd, i), &dsc_nul, DSC_END);
+                if ($VMS_STATUS_SUCCESS(st)) st = i == 0 ? str$concat(args, &a_textbox, &dsc_nul, DSC_END)
+                                                         : str$copy_dx(args, &dsc_nul);
+            }
+        }
+        break;
+    case WF_ARG_TABLE:
+        (void) pair_value(value, 'x', &a, &b);
+        st = str$concat(cmd, &c_table, &dsc_nul, DSC_END);
+        if ($VMS_STATUS_SUCCESS(st)) st = str$copy_dx(args, &a_table);
+        if ($VMS_STATUS_SUCCESS(st)) st = dsc_append_u64(args, a);
+        if ($VMS_STATUS_SUCCESS(st)) st = str$append(args, &a_rows);
+        if ($VMS_STATUS_SUCCESS(st)) st = dsc_append_u64(args, b);
+        if ($VMS_STATUS_SUCCESS(st)) st = str$concat(args, args, &a_num_end, &dsc_nul, DSC_END);
+        break;
+    case WF_ARG_LAYOUT:
+    case WF_ARG_BACKGROUND:
+        /* digits wf_arg_ok has checked go in as they are */
+        st = str$concat(cmd, what == WF_ARG_LAYOUT ? &c_layout : &c_back, &dsc_nul, DSC_END);
+        if ($VMS_STATUS_SUCCESS(st))
+            st = str$concat(args, what == WF_ARG_LAYOUT ? &a_layout : &a_back, value, &a_num_end, &dsc_nul, DSC_END);
+        break;
+    case WF_ARG_SLIDE_SIZE:
+        st = str$concat(cmd, &c_size, &dsc_nul, DSC_END);
+        if ($VMS_STATUS_SUCCESS(st))
+            st = str$concat(args, str$compare_eql(value, &k_wide) == 0 ? &a_wide : &a_standard, &dsc_nul, DSC_END);
+        break;
+    default:
+        st = SS$_BADPARAM;
+        break;
+    }
+    if (!$VMS_STATUS_SUCCESS(st) || cmd->dsc$w_length == 0) {
+        str$free1_dx(cmd);
+        str$free1_dx(args);
+        return 0;
+    }
+    return 1;
 }
 
 /*
@@ -2231,6 +2952,7 @@ int wf_arg_ok(unsigned kind, uint64_t what, const struct dsc$descriptor *value)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-10  Bruli       Claude       Presentations: no command for the slide to go to
+*   2026-12-19  Bruli       Claude       A presentation's ribbon (slides_command)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2289,8 +3011,10 @@ int wf_arg_command(unsigned kind, unsigned what, const struct dsc$descriptor *va
     str$free1_dx(cmd);
     str$free1_dx(args);
     /* a slide is gone to by LibreOfficeKit's setPart, not by a command
-     * (lokworker.c, WF_ARG): there is none to make */
-    if (what == WF_ARG_SLIDE || !wf_arg_ok(kind, what, value)) return 0;
+     * (lokworker.c, WF_ARG), and the other arguments the worker acts on
+     * itself have none either (wf_arg_worker) */
+    if (wf_arg_worker(what) || !wf_arg_ok(kind, what, value)) return 0;
+    if (what >= WF_ARG_INSERT) return slides_command(what, value, cmd, args);
     if (what == WF_ARG_SHEET || what == WF_ARG_SHEET_NEW || what == WF_ARG_SHEET_DEL) {
         /* a number of LibreOffice's: the place from 1, and a new sheet
          * after the one named, at the place after it */

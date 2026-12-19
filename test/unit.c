@@ -1439,7 +1439,80 @@ static void t_editor(void)
         ok = ok && !wf_arg_ok(WF_KIND_SLIDES, WF_ARG_SLIDE, &v);
         v = tv("Slide 3");
         CHECK(ok && !wf_arg_ok(WF_KIND_SLIDES, WF_ARG_SLIDE, &v),
-              "a slide is gone to by its place and its name, only in a presentation, and by no command of LibreOffice's");
+              "a slide is gone to by its place and its name, only in a presentation, and by no command of LibreOffice's");        /* a presentation's ribbon (from 0.54.0): the values, the commands
+         * built of them, and what is refused */
+        {
+            static const char *const good[][2] = {
+                { "14", "textbox" }, { "14", "rectangle" }, { "14", "arrow" }, { "15", "1x1" }, { "15", "20x50" },
+                { "16", "20" }, { "16", "34" }, { "17", "wide" }, { "17", "standard" }, { "18", "0" },
+                { "18", "16777215" }, { "19", "pic1.png" }, { "19", "pic123456789.jpg" }, { "20", "0:3:Slide 4" },
+                { "21", "1" }, { "21", "0" }, { "22", "0:0" }, { "22", "2:4" }, { "22", "10:0" }, { "22", "8:0" },
+                { "23", "75" }, { "23", "6000" }, { "24", "click" }, { "24", "0" }, { "24", "250" }, { "25", "1" },
+                { "26", "0:1" }, { "26", "1:8" }, { "26", "2:21" }, { "27", "2" }, { "28", "150" }, { "29", "0" },
+                { "30", "63" }, { "31", "remove" }, { "31", "up" }, { "31", "down" }, { "32", "1" } };
+            static const char *const bad[][2] = {
+                { "14", "Rectangle" }, { "14", ".uno:BasicShapes.rectangle" }, { "14", "" }, { "15", "0x3" },
+                { "15", "21x2" }, { "15", "3x51" }, { "15", "03x2" }, { "15", "3x" }, { "16", "2" }, { "16", "020" },
+                { "17", "4:3" }, { "18", "-1" }, { "18", "16777216" }, { "19", "pic00.png" }, { "19", "pic1.svg" },
+                { "19", "../pic1.png" }, { "19", "pic01.png" }, { "20", "256:0:x" }, { "20", "1:0" }, { "21", "2" },
+                { "22", "16:0" }, { "22", "1:4" }, { "22", "0:1" }, { "22", "2" }, { "23", "0" }, { "23", "6001" },
+                { "24", "Click" }, { "24", "-1" }, { "25", "0" }, { "26", "0:0" }, { "26", "0:21" }, { "26", "3:1" },
+                { "26", "1:10" }, { "27", "3" }, { "28", "0" }, { "29", "6001" }, { "30", "64" }, { "30", "01" },
+                { "31", "delete" }, { "32", "0" }, { "33", "1" } };
+            size_t i;
+            ok = 1;
+            for (i = 0; i < sizeof good / sizeof good[0]; i++) {
+                v = tv(good[i][1]);
+                if (!wf_arg_ok(WF_KIND_SLIDES, (uint64_t) atoi(good[i][0]), &v) ||
+                    wf_arg_ok(WF_KIND_TEXT, (uint64_t) atoi(good[i][0]), &v)) {
+                    printf("       taken wrongly: %s %s\n", good[i][0], good[i][1]);
+                    ok = 0;
+                }
+            }
+            for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+                v = tv(bad[i][1]);
+                if (wf_arg_ok(WF_KIND_SLIDES, (uint64_t) atoi(bad[i][0]), &v)) {
+                    printf("       not refused: %s %s\n", bad[i][0], bad[i][1]);
+                    ok = 0;
+                }
+            }
+            CHECK(ok, "a presentation's ribbon: what to insert, a table, a layout, the size, the background, a picture, "
+                      "a slide moved, the notes, transitions and animations - each value taken, and its neighbours "
+                      "refused; none in a text");
+            v = tv("textbox");
+            ok = wf_arg_command(WF_KIND_SLIDES, WF_ARG_INSERT, &v, &cmd, &args) && !strcmp(cmd.dsc$a_pointer, ".uno:Text") &&
+                 !strcmp(args.dsc$a_pointer, "{\"KeyModifier\":{\"type\":\"unsigned short\",\"value\":8192}}");
+            v = tv("star5");
+            ok = ok && wf_arg_command(WF_KIND_SLIDES, WF_ARG_INSERT, &v, &cmd, &args) &&
+                 !strcmp(cmd.dsc$a_pointer, ".uno:StarShapes.star5") && args.dsc$a_pointer[0] == 0;
+            v = tv("4x3");
+            ok = ok && wf_arg_command(WF_KIND_SLIDES, WF_ARG_TABLE, &v, &cmd, &args) &&
+                 !strcmp(cmd.dsc$a_pointer, ".uno:InsertTable") &&
+                 !strcmp(args.dsc$a_pointer, "{\"Columns\":{\"type\":\"long\",\"value\":4},\"Rows\":{\"type\":\"long\",\"value\":3}}");
+            v = tv("19");
+            ok = ok && wf_arg_command(WF_KIND_SLIDES, WF_ARG_LAYOUT, &v, &cmd, &args) &&
+                 !strcmp(args.dsc$a_pointer, "{\"WhatLayout\":{\"type\":\"long\",\"value\":19}}");
+            v = tv("standard");
+            ok = ok && wf_arg_command(WF_KIND_SLIDES, WF_ARG_SLIDE_SIZE, &v, &cmd, &args) &&
+                 strstr(args.dsc$a_pointer, "\"value\":25400}") != NULL;
+            v = tv("255");
+            ok = ok && wf_arg_command(WF_KIND_SLIDES, WF_ARG_BACKGROUND, &v, &cmd, &args) &&
+                 !strcmp(cmd.dsc$a_pointer, ".uno:FillPageColor") &&
+                 !strcmp(args.dsc$a_pointer, "{\"FillColor\":{\"type\":\"long\",\"value\":255}}");
+            v = tv("2:4");
+            ok = ok && !wf_arg_command(WF_KIND_SLIDES, WF_ARG_TRANSITION, &v, &cmd, &args) && cmd.dsc$w_length == 0;
+            v = tv("pic1.png");
+            ok = ok && !wf_arg_command(WF_KIND_SLIDES, WF_ARG_PICTURE, &v, &cmd, &args);
+            CHECK(ok && wf_arg_worker(WF_ARG_SLIDE_MOVE) && wf_arg_worker(WF_ARG_ANIM_DO) && !wf_arg_worker(WF_ARG_TABLE),
+                  "... the commands built of them; the worker's own (moves, notes, sidebar, pictures) have none");
+            v = tv(".uno:HideSlide");
+            ok = wf_uno_allowed(WF_KIND_SLIDES, &v) && !wf_uno_allowed(WF_KIND_TEXT, &v);
+            v = tv(".uno:ShowSlide");
+            CHECK(ok && wf_uno_allowed(WF_KIND_SLIDES, &v), "a slide is hidden and shown again - in a presentation only");
+            ok = wf_transition_variants(2) == 5 && wf_transition_variants(16) == 0 && wf_effect_rows(1) == 37 &&
+                 wf_effect_rows(3) == 0 && wf_insert_name(0) && wf_insert_name(15) && !wf_insert_name(16);
+            CHECK(ok, "the gallery's tables: variants, rows, the names to insert");
+        }
     }
     /* text pasted into cells: a table of the worker's own making */
     {
@@ -2864,6 +2937,67 @@ static int log_elem(void *ctx, uint32_t index, const struct dsc$descriptor *key,
     return 1;
 }
 
+/* raw and json_values: LibreOfficeKit's dialog reports, a document in a
+ * document - {"control": {"entries": [...]}} - read level by level */
+typedef struct { char seen[512]; size_t n; struct dsc64$descriptor control, entries; } nest_log;
+
+static int nest_member(void *ctx, const struct dsc$descriptor *key, const json_val *v)
+{
+    nest_log *l = (nest_log *) ctx;
+    if (key->dsc$w_length == 7 && memcmp(key->dsc$a_pointer, "control", 7) == 0 && v->type == J_OBJ) l->control = v->raw;
+    if (key->dsc$w_length == 7 && memcmp(key->dsc$a_pointer, "entries", 7) == 0 && v->type == J_ARR) l->entries = v->raw;
+    return 1;
+}
+
+static int nest_value(void *ctx, uint32_t index, const json_val *v)
+{
+    nest_log *l = (nest_log *) ctx;
+    int k = snprintf(l->seen + l->n, sizeof l->seen - l->n, "%u:%d:%.*s;", (unsigned) index, v->type,
+                     (int) v->raw.dsc64$q_length, (const char *) v->raw.dsc64$pq_pointer);
+    if (k > 0 && (size_t) k < sizeof l->seen - l->n) l->n += (size_t) k;
+    return index < 9;
+}
+
+static void t_json_nested(void)
+{
+    static const char doc[] = "{\"jsontype\":\"sidebar\",\"action\":\"update\",\"control\": {\"id\":\"variant_list\","
+                              "\"entries\": [ \"Top\" ,\"B\\u00e9\",{\"text\":\"x\",\"selected\":true},[1,2],-3.5,null ] } }";
+    static const char ten[] = "[0,1,2,3,4,5,6,7,8,9]";
+    static const char bad[] = "[1,2";
+    static const char obj[] = "{\"a\":1}";
+    static const $DESCRIPTOR(k_entries, "entries");
+    struct dsc64$descriptor d;
+    nest_log l;
+    elem_log e;
+    printf("== JSON in JSON: a value's own text, the elements of an array\n");
+    mem_fill(&l, 0, sizeof l);
+    dsc64_view(&d, doc, sizeof doc - 1);
+    CHECK(json_members(&d, nest_member, &l) && l.control.dsc64$q_length > 0 &&
+              memcmp(l.control.dsc64$pq_pointer, "{\"id\"", 5) == 0 &&
+              ((const char *) l.control.dsc64$pq_pointer)[l.control.dsc64$q_length - 1] == '}',
+          "raw: an object member's text, from its brace to its brace, without the space around it");
+    CHECK(json_members(&l.control, nest_member, &l) && l.entries.dsc64$q_length > 0 &&
+              ((const char *) l.entries.dsc64$pq_pointer)[0] == '[',
+          "raw: the object read again as a document of its own, and its array member's text taken");
+    CHECK(json_values(&l.entries, nest_value, &l) &&
+              strcmp(l.seen, "0:4:\"Top\";1:4:\"B\\u00e9\";2:5:{\"text\":\"x\",\"selected\":true};3:6:[1,2];"
+                             "4:3:-3.5;5:0:null;") == 0,
+          "json_values: every element with its place and kind, strings, an object, an array, a number, null");
+    if (strcmp(l.seen, "0:4:\"Top\";1:4:\"B\\u00e9\";2:5:{\"text\":\"x\",\"selected\":true};3:6:[1,2];4:3:-3.5;5:0:null;"))
+        printf("       %s\n", l.seen);
+    e.n = 0;
+    e.seen[0] = 0;
+    CHECK(json_elements(&l.control, &k_entries, log_elem, &e) && strcmp(e.seen, "2.text=x;2.selected=#;") == 0,
+          "json_elements on a nested object: the members of the array's object, at its place");
+    l.n = 0;
+    dsc64_view(&d, ten, sizeof ten - 1);
+    CHECK(!json_values(&d, nest_value, &l) && l.n > 0, "json_values: the callback stops it (the tenth element), 0");
+    dsc64_view(&d, bad, sizeof bad - 1);
+    CHECK(!json_values(&d, nest_value, &l), "json_values: an array cut short is refused");
+    dsc64_view(&d, obj, sizeof obj - 1);
+    CHECK(!json_values(&d, nest_value, &l), "json_values: a document that is an object and no array is refused");
+}
+
 static void t_onenote_host(void)
 {
     static const char doc1[] = "{\"Size\":3,\"Children\":[{\"Name\":\"a.one\",\"Url\":\"u1\"},{\"Name\":\"b\"},5,"
@@ -3104,6 +3238,7 @@ int main(void)
     t_stamp();
     t_json();
     t_onenote_host();
+    t_json_nested();
     t_url();
     t_warm_size();
     t_blk();

@@ -41,6 +41,14 @@ typedef struct json_val {
                                     (valid in the callback)                */
     int64_t num;       /* J_NUM: the value, if is_int                       */
     int     is_int;    /* J_NUM without fraction/exponent, fits in int64    */
+    /* the value's own text in the document, as it stands there - an
+     * object from its '{' to its '}', a string with its quotes: a view
+     * (dsc64_part) of the caller's document, valid as long as that is.
+     * An object or an array is read further by handing raw to
+     * json_members, json_elements or json_values: a document nested in
+     * another (LibreOfficeKit's dialog reports, {"control": {"entries":
+     * [...]}}), each level checked again as the whole was. */
+    struct dsc64$descriptor raw;
 } json_val;
 #define json_val_BID BLK$K_JSON_VAL
 
@@ -62,5 +70,13 @@ int json_members(const struct dsc64$descriptor *doc, json_cb cb, void *ctx);
  * stopped. */
 typedef int (*json_elem_cb)(void *ctx, uint32_t index, const struct dsc$descriptor *key, const json_val *v);
 int json_elements(const struct dsc64$descriptor *doc, const struct dsc$descriptor *key, json_elem_cb cb, void *ctx);
+
+/* The elements of a document that is an array - the raw text of an array
+ * member: each element, whatever it is, reported to cb with its index
+ * (0-based); an object or an array as J_OBJ or J_ARR with its raw text.
+ * Return 0 from cb to stop. 1: a valid array, every element reported; 0:
+ * invalid, not an array, or stopped. */
+typedef int (*json_value_cb)(void *ctx, uint32_t index, const json_val *v);
+int json_values(const struct dsc64$descriptor *doc, json_value_cb cb, void *ctx);
 
 #endif

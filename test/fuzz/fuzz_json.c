@@ -19,7 +19,8 @@
  */
 
 /*
- * fuzz_json.c - json_members(), the reader of CheckFileInfo
+ * fuzz_json.c - json_members(), the reader of CheckFileInfo (and, through
+ * each value's own text, json_values)
  *
  * The one structured document the server reads from outside: what a WOPI
  * host answers to CheckFileInfo. The input is that answer.
@@ -185,10 +186,31 @@ static void check_text(const struct dsc$descriptor *s)
     FZ_REQUIRE(!fz_has_byte(s, 0, 0), "and without a NUL");
 }
 
+/* json_value_cb that counts the elements it is given and never stops */
+static int count_value(void *ctx, uint32_t index, const json_val *v)
+{
+    (void) index;
+    (void) v;
+    (*(unsigned *) ctx)++;
+    return 1;
+}
+
+/* a value's own text (json.h, raw) is a document of its own: an object
+ * that json_members takes, an array that json_values takes - and nothing
+ * else is either */
+static void check_raw(const json_val *v)
+{
+    unsigned n = 0;
+    FZ_REQUIRE(v->raw.dsc64$q_length > 0, "every value has its own text");
+    FZ_REQUIRE(json_members(&v->raw, NULL, NULL) == (v->type == J_OBJ), "an object's text, and only that, is an object");
+    FZ_REQUIRE(json_values(&v->raw, count_value, &n) == (v->type == J_ARR), "an array's text, and only that, is an array");
+}
+
 static int listen(void *ctx, const struct dsc$descriptor *key, const json_val *v)
 {
     seen *s = (seen *) ctx;
     check_text(key);
+    check_raw(v);
     FZ_REQUIRE(v->type >= J_NULL && v->type <= J_ARR, "a value has one of the seven types");
     if (v->type == J_STR) check_text(&v->str);
     else FZ_REQUIRE(v->str.dsc$w_length == 0, "only a string value has a string");

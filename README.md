@@ -37,15 +37,42 @@ type a font's exact name ([Microsoft Q&A,
 A Word document in the fonts of a company or a school is shown here in
 those fonts; Office Online Server, as a rule, shows it in others.
 
-**Who does what.** This server is a showcase of how a designer can have
-secure code written by an AI. Bruli designs: the architecture, the rules
-the code is written to ([Coding standards](#coding-standards)), what each
-change is to do, and the review of what comes back. Claude writes the code
-to that design. The change history of every function names both (rule 3
-of the coding standards): the designer designed the change, the coder
-wrote it. The rules are made so that a tool can hold the code to them -
-the checks named with each rule run in `make check` - rather than so that
-anyone has to take it on trust that they were kept.
+**How the code is written.** The project is run as a software project of
+a large team would be, with an AI doing the work that repeats:
+
+- **Bruli designs**: the architecture, what each change is to do, and the
+  rules the code is written to - Systime's coding standards
+  ([Coding standards](#coding-standards)).
+- **Claude writes the code** to that design and to those standards: the
+  code, its comments, its tests and its documentation.
+- **The architect reviews it** at the end, before it is published.
+
+The change history of every function names the designer and the coder
+(rule 3 of the coding standards). The standards are strict on purpose.
+Code written to them is tight, reads well, and can be reviewed by a human
+software engineer line by line: every string goes by its descriptor,
+memory only comes from the runtime's zones, a program error stops the
+process, and there are no jumps but on the way out of an error. That is
+what keeps the risks of code written by an AI small: nothing in it has to
+be taken on trust, and what a reviewer would have to guess at is not
+allowed. The code is structured and commented so that the gap between
+what it says and what it does is as small as it can be: each function
+has a header that says what it does and why, and each comment says why
+the code is as it is. A fault is then found, understood and corrected
+quickly, by whoever reads it. The standards are also made so that a tool
+can hold the code to them - the checks named with each rule run in
+`make check` - rather than so that anyone has to take it on trust that
+they were kept.
+
+The work follows DevOps and SecOps in an agile way: it is done in sprints,
+each with a goal and a time it is to be done in, and each ends with a
+result that can be reviewed - the code with its tests passing, a source
+archive that builds as it is, and the documentation brought up to date.
+Security is part of every sprint, not a step after it: what the server
+takes from outside is checked where it comes in, the operating system is
+called as little as possible ([Calls into the operating system](#calls-into-the-operating-system)),
+and every update is tested on SharePoint before it is published (see
+*Tested* below).
 
 | | |
 |---|---|
@@ -3048,20 +3075,56 @@ workbooks is installed.
 From 0.53.0 on `.pptx` and `.odp` presentations are edited - by
 LibreOffice Impress on the server, as texts and workbooks are by Writer
 and Calc. The page (`web/deck.html`, with `editor.js`) is PowerPoint's
-for the web in this product's colours:
+for the web in this product's colours, and from 0.54.0 it has
+PowerPoint's ribbon:
 
 - **the slide** in the middle of the window, as large as the window lets
   it be (the zoom of the View tab and of the status bar change that;
   *Fit slide* goes back), and **the slides beside it** as small pictures -
   a hidden slide paler, its number struck through; a click on one goes
   there, and so do the arrows of the status bar, Page Up and Page Down;
-  the status bar says which slide it is (*Slide 3 of 12*);
+  the status bar says which slide it is (*Slide 3 of 12*). A small
+  picture is **dragged** above or below another to move its slide there;
 - **Home**: undo and redo; paste, cut and copy (of text); *New slide*
-  (after this one, in its layout), *Duplicate slide* and *Delete slide*;
-  font, size, larger and smaller by a step, bold, italic, underline,
-  strikethrough, subscript and superscript, the colour of the letters and
-  of the highlight, clear formatting; bullets, numbering and the
-  alignment of the paragraph;
+  (after this one, in its layout), *Duplicate slide*, *Delete slide* and
+  *Layout* (sixteen layouts, as LibreOffice's menu has them); font, size,
+  larger and smaller by a step, bold, italic, underline, strikethrough,
+  subscript and superscript, the colour of the letters and of the
+  highlight, clear formatting; bullets, numbering and the alignment of the
+  paragraph;
+- **Insert**: *New slide*; *Picture* - a PNG, JPEG, GIF or BMP file of up
+  to 16 MB from the file chooser, or **dropped onto the slide** from the
+  desktop; *Text box*, put in the middle of the slide with the cursor in
+  it; *Shapes* - rectangle, rounded rectangle, oval, triangle, diamond,
+  pentagon, hexagon, pie, two arrows, star, smiley face, speech bubble,
+  line and arrow; *Table*, its size picked in a grid of 8 by 6, as in
+  PowerPoint (up to 20 columns and 50 rows go through the server);
+- **Design**: *Slide size* - widescreen (16:9) or standard (4:3), for
+  every slide, what is on them scaled with them; *Background*, the colour
+  of the slide; *Layout*;
+- **Transitions**: the transition to the slide - none, wipe, wheel,
+  uncover, bars, checkers, shape, box, wedge, fade, cut, cover, dissolve,
+  push, split, diagonal - and its *Effect options* (from the left, from
+  the top ...); its duration; *Apply to all*; whether the next slide comes
+  on a mouse click or after so many seconds;
+- **Animations**: *Add animation* to the selected shape - entrance
+  (appear, fly in, fade in, wipe, split, wheel, random bars, zoom, swivel,
+  bounce, float), emphasis (spin, grow and shrink, transparency, teeter,
+  bold flash, flicker, wave) and exit (disappear, fly out, fade out, wipe,
+  split, wheel, zoom, swivel, bounce); the *Animation pane* beside the
+  slide lists the slide's animations as LibreOffice names them, and a
+  click chooses one; the chosen one's start (on click, with previous,
+  after previous), duration and delay; *Move earlier*, *Move later* and
+  remove;
+- **Slide show**: *From beginning* (F5) and *From current slide*
+  (Shift+F5), on the whole screen; Space, Return, the arrows, Page Up and
+  Page Down and a click go on and back, Escape ends it; hidden slides are
+  passed over. *Hide slide* hides this slide in the slide show, and shows
+  it again;
+- **View**: *Normal*, *Slide sorter* - all slides side by side, dragged to
+  another place there, a double click goes back to the slide -, and
+  *Notes page* - the slide's notes page as LibreOffice lays it out, typed
+  into as the slide is; the zoom;
 - a click into the text of a shape puts the cursor there, and what is
   typed goes there; a click on a shape selects it - the page draws its
   frame and handles -, the mouse drags it elsewhere or by a handle larger
@@ -3080,11 +3143,16 @@ Backspace, Return, the arrow keys - they move a selected shape, and the
 server cannot tell that from moving the cursor in a text -, and a drag
 with the mouse - which may have moved a shape, or only selected some text
 (`wframe.h`). Going from slide to slide, Page Up and Down, Home and End,
-Tab, F2, Escape and a click change nothing.
+Tab, F2, Escape, a click, the notes page, the animation pane and the
+choice of an animation in it change nothing.
 
 **How.** A slide is gone to by its place and its name together, as a
 sheet is (`WF_ARG_SLIDE`, wframe.h): with others adding and deleting
-slides, a place alone may be another slide's by the time it arrives. The
+slides, a place alone may be another slide's by the time it arrives. A
+slide that is moved is named the same way (`WF_ARG_SLIDE_MOVE`), and
+moved with LibreOffice's commands that move the view's slide a place at
+a time - its own pages move slides with `selectPart` and
+`moveSelectedParts`, which ended the process in LibreOffice 24.2. The
 answers tell the page the slides - each name, whether it is hidden, and a
 count of the changes LibreOffice reported for it - and the slide its view
 is on; LibreOffice names the slide of every area it reports as changed
@@ -3099,6 +3167,33 @@ view, that was an editor's: the shape the editor had selected was
 deselected, and the cursor of the one typing was reported hidden (tried
 with LibreOffice 24.2; `lokworker.c`, `g_thumb`).
 
+What the ribbon sends is a number and a value of the server's lists - a
+shape, a layout, a transition and its variant, an effect, by their place
+in those lists (`wframe.h`, `WF_ARG_INSERT` to `WF_ARG_ANIM_PANE`) -,
+checked by the service and again by the worker; the command and its
+arguments for LibreOffice are made by the server and never taken from the
+page. A picture is uploaded in parts and looked at by the service (its
+first bytes must be a PNG's, a JPEG's, a GIF's or a BMP's), written into
+the edit session's own folder under a name of the service's, and only
+that name reaches the worker (`app.c`, `h_edit_picture`); no page can name
+a picture. **The notes page** is LibreOffice's notes mode for the editor's
+view alone (`setPartMode`): the view's document becomes the notes pages,
+of their own size, the other editors keep the slides, and the small
+pictures go on showing the slides (`WF_TILE_NOTES`). **Transitions and
+animations** are set in LibreOffice's sidebar and nowhere else - no
+command of LibreOffice's takes them -, so the worker drives the sidebar of
+the editor's view as LibreOffice's own pages do, with events for its
+widgets (`sendDialogEvent`), and reads what the sidebar reports
+(`LOK_CALLBACK_JSDIALOG`) with the strict JSON reader of the host's
+answers (`json.h`, each nested part read as a document of its own). It
+reads the length of the list of variants after it chose a transition and
+the number of rows of the list of effects after it chose a category: a
+gallery that is not the one of LibreOffice 24.2 to 25.8 is then refused
+and said in the log, rather than a transition chosen that nobody asked
+for. A transition is chosen in LibreOffice's gallery with its keys, each a
+choice the panel makes at once: *Undo* after a transition therefore goes
+back through the transitions passed on the way to it (at most seven).
+
 A presentation has at least one slide - the last one is not deleted - and
 at most 256 in the editor (`WF_PARTS_MAX`): one of more is not edited, and
 the page says so (the log too: *The presentation has 300 slides; editing
@@ -3110,13 +3205,17 @@ Presentations are edited by the LibreOffice of
 `WorkbookLibreOfficeProgramDir` where that is set, as they are read
 ([Workbooks on Windows](#workbooks-on-windows)).
 
-**Not built:** animations and transitions, the notes, the slide sorter and
-moving slides, the layouts and designs of the Design tab, pictures,
-tables and charts (LibreOffice shows and keeps them; there are no controls
-to insert them), other people's cursors and selections, a slide show from
-the editor (the reading view has it). What is saved is LibreOffice's
-`.pptx` - checked here with LibreOffice 24.2 (`e2e.py`: the slides in
-their order, what two editors typed, a hidden slide still hidden), and
+**Not built:** charts and SmartArt, themes and the master slides of the
+Design tab, motion paths and the rarer effects of LibreOffice's lists,
+sounds, other people's cursors and selections. The slide show of the
+editor shows the slides, not their transitions and animations - those are
+played by PowerPoint or LibreOffice when the presentation is shown there.
+What is saved is LibreOffice's `.pptx` - checked here with LibreOffice
+24.2 (`e2e.py`: the slides in their order, what two editors typed, a
+hidden slide still hidden; the shapes, the text box, the table and the
+picture inserted; the layout, the background and the size of the slides;
+a slide moved; the notes typed; the transitions with their durations and
+timing; the animations with their start, duration, delay and order), and
 not yet against PowerPoint.
 
 The page is four files, written and read as what they are: `web/editor.html`
@@ -4833,7 +4932,11 @@ Done in this step:
 - **presentations are edited** (0.53.0): `.pptx` and `.odp`, a slide at a
   time with the slides beside it, by several people at once, each on a
   slide of their own; typing into shapes, moving them, new, duplicated
-  and deleted slides ([Presentations that are edited](#presentations-that-are-edited)).
+  and deleted slides. From 0.54.0 with PowerPoint's ribbon: pictures (by
+  dropping them too), text boxes, shapes and tables; layouts, the size and
+  the background of the slides; slides dragged to another place and
+  hidden; transitions and animations; the slide sorter, the notes page and
+  a slide show from the editor ([Presentations that are edited](#presentations-that-are-edited)).
 
 - **OneNote pages are edited** (0.54.0): in a section read through cobalt,
   a ribbon as OneNote Online's above the page, outlines edited as a whole -

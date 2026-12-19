@@ -100,7 +100,7 @@ $(B)/mockworker: mockworker.c ../base/vmsrt/src/movc.c ../base/vmsrt/src/fatal.c
 	$(CC) -std=gnu11 -O1 -g $(WARN) $(NOBUILTIN) $(INC) -o $@ mockworker.c ../base/vmsrt/src/movc.c ../base/vmsrt/src/fatal.c
 
 # the worker loads LibreOffice into its process: no sanitizers there
-LOKDEP = ../base/src/common/dsc.c ../base/src/common/buf.c ../base/src/common/text.c ../src/common/wframe.c ../src/common/font.c $(ONE) $(ONEHTML)
+LOKDEP = ../base/src/common/dsc.c ../base/src/common/buf.c ../base/src/common/text.c ../base/src/common/json.c ../src/common/wframe.c ../src/common/font.c $(ONE) $(ONEHTML)
 $(B)/lokworker: ../src/worker/lokworker.c ../src/worker/*.h $(LOKDEP) $(VMSRT_REST) $(B)/movc.o | $(B)
 	$(CC) $(PROD) $(INC) -pthread -o $@ ../src/worker/lokworker.c $(LOKDEP) $(VMSRT_REST) $(B)/movc.o -ldl
 

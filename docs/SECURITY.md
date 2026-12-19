@@ -494,9 +494,19 @@ what editing does and does not do yet). What is built:
     characters, none of `[ ] : * ? / \`); a presentation's slide to go to
     (from 0.53.0), named as a sheet is and gone to only where the slide at
     that place has that name - by the view's part (`setPart`), not by a
-    command. A text takes a text's, a spreadsheet a spreadsheet's, a
-    presentation its own: the font, the size, the two colours and the
-    slide. The page says *which* and the
+    command. From 0.54.0 a presentation's ribbon: a shape or a text box
+    by a name of the server's list, a table of at most 20 by 50, a layout
+    of LibreOffice's sixteen, the slides' size (one of two), a slide's
+    background colour, a slide moved (named as above), the notes page, a
+    transition and its variant by their places in LibreOffice's gallery,
+    a duration or a time of 0.01 to 60 seconds, an animation by its
+    category and its row of the effects the page offers - each checked
+    against those lists by the service and by the worker. Transitions and
+    animations are set by events for the widgets of the view's sidebar,
+    which the worker writes from those numbers alone; no page names a
+    widget or an event. A text takes a text's, a spreadsheet a
+    spreadsheet's, a presentation its own: the font, the size, the two
+    colours, the slide and the ribbon's. The page says *which* and the
     value; the command and its arguments are written by the worker
     (`wf_arg_command`), a name as the inside of a JSON string. No command
     name and no argument name ever comes from a page - that is how
@@ -511,6 +521,14 @@ what editing does and does not do yet). What is built:
     holds besides - HTML, pictures - would be content of unknown origin
     for LibreOffice's importers in a session that already has a
     document, and is not passed on;
+  - *a presentation's picture* (from 0.54.0): uploaded in parts of at
+    most 64 KB, in order, at most 16 MB in all, into the edit session's
+    own folder under names of the service's; then looked at - its first
+    bytes must be a PNG's, a JPEG's, a GIF's or a BMP's, or it is refused
+    and the log says so - and written as `pic<n>.<ext>`, the one name the
+    worker is told. A page cannot name a picture (the service refuses
+    `WF_ARG_PICTURE` from it): what LibreOffice inserts is a file the
+    service wrote and looked at, never a path of a page's;
   - *a spreadsheet's zoom and window* (`client`): a tile's zoom and an
     area below 2^30 twips, from which the worker writes the request for
     the headers itself;

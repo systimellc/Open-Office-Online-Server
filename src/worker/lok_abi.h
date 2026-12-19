@@ -33,7 +33,8 @@
  * documentLoadWithOptions and saveAs, early members of the two classes;
  * editing goes as far as getView, and a workbook's sheets as far as
  * getPartInfo (whether a sheet is hidden; without it, none is taken for
- * hidden). The members between are declared so that the offsets are
+ * hidden), and a presentation's sidebar as far as sendDialogEvent (without
+ * it, the transitions and animations are refused). The members between are declared so that the offsets are
  * right, as upstream's ABI test numbers them (getPartInfo is the 42nd
  * function, desktop/qa/desktop_lib/test_desktop_lib.cxx), and are not
  * called. The entry point is libreofficekit_hook_2, the one that takes
@@ -113,6 +114,33 @@ typedef struct lok_doc_class {
     void (*setViewLanguage)(lok_doc *, int id, const char *language);
     void (*postWindowExtTextInputEvent)(lok_doc *, unsigned id, int type, const char *text);
     char *(*getPartInfo)(lok_doc *, int part);
+    /* from here to sendDialogEvent declared for their offsets only, as
+     * LibreOffice 24.2's header has them; not called. selectPart and
+     * moveSelectedParts are what LibreOffice's own pages move slides
+     * with - and in 24.2 through LibreOfficeKit they ended the process
+     * ("Unspecified Application Error", tried): the worker moves a slide
+     * with .uno:MovePageUp and its relatives instead (lokworker.c). */
+    void (*paintWindowDPI)(lok_doc *, unsigned id, unsigned char *buf, const int x, const int y, const int w,
+                           const int h, const double dpi);
+    bool (*insertCertificate)(lok_doc *, const unsigned char *, const int, const unsigned char *, const int);
+    bool (*addCertificate)(lok_doc *, const unsigned char *, const int);
+    int (*getSignatureState)(lok_doc *);
+    size_t (*renderShapeSelection)(lok_doc *, char **);
+    void (*postWindowGestureEvent)(lok_doc *, unsigned id, const char *type, int x, int y, int offset);
+    int (*createViewWithOptions)(lok_doc *, const char *options);
+    void (*selectPart)(lok_doc *, int part, int select);
+    void (*moveSelectedParts)(lok_doc *, int position, bool duplicate);
+    void (*resizeWindow)(lok_doc *, unsigned id, const int w, const int h);
+    int (*getClipboard)(lok_doc *, const char **, size_t *, char ***, size_t **, char ***);
+    int (*setClipboard)(lok_doc *, const size_t, const char **, const size_t *, const char **);
+    int (*getSelectionType)(lok_doc *);
+    void (*removeTextContext)(lok_doc *, unsigned id, int before, int after);
+    /* An event for a widget of a window LibreOffice describes to its pages
+     * as JSON (LOK_CALLBACK_JSDIALOG): {"id": <widget>, "cmd": ..., "data":
+     * ..., "type": <its kind>}. Window 0 is the sidebar of the view that is
+     * current (setView) - the transitions and the animations of a slide
+     * are set there, and nowhere else (lokworker.c, "The sidebar"). */
+    void (*sendDialogEvent)(lok_doc *, unsigned long long id, const char *args);
 } lok_doc_class;
 struct lok_doc { lok_doc_class *pClass; };
 typedef lok_office *(*lok_hook2)(const char *installPath, const char *userProfileUrl);

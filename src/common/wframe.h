@@ -149,6 +149,10 @@ enum { WF_KIND_TEXT = 0, WF_KIND_SHEET = 1, WF_KIND_SLIDES = 2, WF_KIND_DRAWING 
 int      wf_ext_kind(const struct dsc$descriptor *ext);
 #define WF_PART_NAME_MAX 256u
 #define WF_PARTS_MAX 256u
+/* WF_TILE's part, with this added (from 0.54.0): the editor's slide as its
+ * view shows it while that shows the notes page (WF_ARG_NOTES) - the notes
+ * page; without it the slide itself, as the picture beside the slide */
+#define WF_TILE_NOTES 0x10000u
 #define WF_SHEET_NAME_MAX 100u
 
 /*
@@ -208,6 +212,25 @@ int      wf_ext_kind(const struct dsc$descriptor *ext);
  *                                                 moved, the page paints the
  *                                                 slide's picture beside the
  *                                                 slide again
+ *                     u8  notes                   1: the view shows the
+ *                                                 slide's notes page (from
+ *                                                 0.54.0, WF_ARG_NOTES)
+ *                     u32 width, u32 height       the slides' own size, twips
+ *                                                 - the size above is the
+ *                                                 notes page's while the view
+ *                                                 shows it
+ *                     u8  pane                    1: the view's animation
+ *                                                 pane is open (it was used,
+ *                                                 WF_ARG_ANIMATION...), and
+ *                       u8  can_add               1: an animation can be
+ *                                                 added - a shape is selected
+ *                       u32 n, n * (str text, u8 chosen)
+ *                                                 the slide's animations as
+ *                                                 LibreOffice lists them, in
+ *                                                 their order (WF_ANIMS_MAX,
+ *                                                 each cut at
+ *                                                 WF_ANIM_TEXT_MAX bytes),
+ *                                                 and the one chosen
  *
  * A presentation's areas are those of the view's slide: LibreOffice names
  * the slide of every area it reports (lokworker.c, edit_cb), and an area
@@ -330,7 +353,58 @@ enum {
      * sheet is ("2:Slide 3", wf_sheet_ref) and gone to only if the slide
      * at that place still has that name. Not a command: the worker sets
      * the view's part (setPart), and wf_arg_command makes none. */
-    WF_ARG_SLIDE = 13
+    WF_ARG_SLIDE = 13,
+    /* a presentation's ribbon, from 0.54.0 (README, "Presentations that
+     * are edited"). With a command of LibreOffice's, built here: */
+    WF_ARG_INSERT = 14,     /* a text box or a shape on the view's slide: a
+                               name of wf_insert_name ("textbox",
+                               "rectangle", "right-arrow", ...)             */
+    WF_ARG_TABLE = 15,      /* a table: "<columns>x<rows>", 1 to
+                               WF_TABLE_COLS_MAX by 1 to WF_TABLE_ROWS_MAX  */
+    WF_ARG_LAYOUT = 16,     /* the slide's layout: LibreOffice's number of
+                               one (wf_layout_ok)                          */
+    WF_ARG_SLIDE_SIZE = 17, /* every slide's size: "wide" (16:9) or
+                               "standard" (4:3)                            */
+    WF_ARG_BACKGROUND = 18, /* the slide's background colour: 0 to 16777215 */
+    WF_ARG_PICTURE = 19,    /* a picture from the edit session's folder: the
+                               service's name of it, "pic<n>.<png|jpg|gif|
+                               bmp>" (wf_picture_name_ok) - never taken from
+                               a page: the service sends it after an upload
+                               it has checked (app.c, h_edit_picture)       */
+    /* Without a command - the worker acts itself (wf_arg_worker): */
+    WF_ARG_SLIDE_MOVE = 20, /* the slide to another place:
+                               "<to>:<place>:<name>" - the slide named as
+                               for WF_ARG_SLIDE, moved only if it still has
+                               that name there                              */
+    WF_ARG_NOTES = 21,      /* "1": the view shows its slide's notes page
+                               (LibreOfficeKit's notes mode), "0": the slide */
+    /* the sidebar of the view, driven as LibreOffice's own pages are
+     * (lokworker.c, "The sidebar"): */
+    WF_ARG_TRANSITION = 22, /* the slide's transition: "<effect>:<variant>",
+                               the effect's place in LibreOffice's gallery
+                               (0: none) and a variant of it
+                               (wf_transition_variants)                    */
+    WF_ARG_TRANSITION_TIME = 23, /* its duration, in hundredths of a second:
+                               1 to WF_SECONDS_MAX * 100                    */
+    WF_ARG_ADVANCE = 24,    /* the next slide comes "click" - on a click -,
+                               or after so many hundredths of a second,
+                               0 to WF_SECONDS_MAX * 100                    */
+    WF_ARG_TRANSITION_ALL = 25, /* "1": the slide's transition for every slide */
+    WF_ARG_ANIMATION = 26,  /* an animation added to the selected shape:
+                               "<category>:<row>" of LibreOffice's list of
+                               effects (wf_animation_ok)                   */
+    WF_ARG_ANIM_START = 27, /* the chosen animation starts: "0" on a click,
+                               "1" with the one before, "2" after it        */
+    WF_ARG_ANIM_TIME = 28,  /* its duration, as WF_ARG_TRANSITION_TIME     */
+    WF_ARG_ANIM_DELAY = 29, /* its delay, as WF_ARG_ADVANCE's time          */
+    WF_ARG_ANIM_PICK = 30,  /* the animation the three above, and the next,
+                               act on: its row in the slide's list, from 0
+                               below WF_ANIMS_MAX                           */
+    WF_ARG_ANIM_DO = 31,    /* "remove" it, or move it "up" or "down" in
+                               the order                                    */
+    WF_ARG_ANIM_PANE = 32   /* "1": the page shows the animation pane - the
+                               worker opens the view's deck, so that the
+                               slide's animations are told (WF_SYNCED)      */
     /* WF_ARG_SHEET_NEW is answered WF_ACK and a byte 1 (from 0.30.650)
      * where LibreOffice added no sheet, by any of three ways
      * (lokworker.c, sheets_grew); a WF_ACK alone where it did.
@@ -351,6 +425,44 @@ int      wf_sheet_ref(const struct dsc$descriptor *value, unsigned *place, struc
  * a name LibreOffice would refuse, or that Excel would not open, is not
  * passed on. 1 if it is one. */
 int      wf_sheet_name_ok(const struct dsc$descriptor *name);
+#define WF_TABLE_COLS_MAX 20u
+#define WF_TABLE_ROWS_MAX 50u
+#define WF_SECONDS_MAX    60u
+/* The names of WF_ARG_INSERT, in the order the page's gallery shows them:
+ * NULL past the last. */
+const struct dsc$descriptor *wf_insert_name(unsigned i);
+/* "pic" and 1 to 9 digits, a point and one of four extensions: a name the
+ * service made (WF_ARG_PICTURE). 1 if it is one. */
+int      wf_picture_name_ok(const struct dsc$descriptor *name);
+/* LibreOffice's transition gallery as 24.2 to 25.8 show it without
+ * OpenGL: WF_TRANSITIONS effects, the first "none", and how many variants
+ * each has in the list beside it (0: no list). The worker sees the list's
+ * length after it chose an effect and takes another one for a gallery
+ * that is not this one (lokworker.c, sb_transition). */
+#define WF_TRANSITIONS 16u
+unsigned wf_transition_variants(unsigned effect);
+/* "<effect>:<variant>" (WF_ARG_TRANSITION): an effect of the gallery and
+ * one of its variants - 0 where it has none. 1 and both numbers, or 0. */
+int      wf_transition_ref(const struct dsc$descriptor *value, unsigned *effect, unsigned *variant);
+/* LibreOffice's list of effects of a category - 0 entrance, 1 emphasis,
+ * 2 exit - has so many rows, headings among them (24.2); wf_animation_ok:
+ * is "<category>:<row>" one of the effects the page offers? */
+#define WF_ANIM_CATEGORIES 3u
+unsigned wf_effect_rows(unsigned category);
+int      wf_animation_ok(const struct dsc$descriptor *value, unsigned *category, unsigned *row);
+/* A presentation's animations that WF_SYNCED passes on, and the bytes of
+ * each one's text there */
+#define WF_ANIMS_MAX      64u
+#define WF_ANIM_TEXT_MAX  120u
+/* 1 if the worker acts on the argument itself, without a command of
+ * LibreOffice's (WF_ARG_SLIDE, WF_ARG_SLIDE_MOVE, the sidebar's) */
+int      wf_arg_worker(unsigned what);
+/* "<to>:<place>:<name>" (WF_ARG_SLIDE_MOVE): the place to move to, and the
+ * slide as wf_sheet_ref reads it. 1 if it is one. */
+int      wf_slide_move_ref(const struct dsc$descriptor *value, unsigned *to, unsigned *place, struct dsc$descriptor *name);
+/* a number of hundredths of a second, 0 to WF_SECONDS_MAX * 100, without
+ * leading zeros: 1 and the number, or 0 */
+int      wf_hundredths(const struct dsc$descriptor *value, unsigned *n);
 int      wf_arg_ok(unsigned kind, uint64_t what, const struct dsc$descriptor *value);
 int      wf_arg_command(unsigned kind, unsigned what, const struct dsc$descriptor *value, struct dsc$descriptor *cmd,
                         struct dsc$descriptor *args);

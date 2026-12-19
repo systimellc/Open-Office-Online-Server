@@ -251,6 +251,55 @@ body.edit[data-kind=deck] main#paper{min-width:0;cursor:default;scrollbar-gutter
 /* a phone held upright has no room for the pictures beside the slide */
 @media (max-width:600px){body.edit[data-kind=deck] #thumbs{display:none}}
 
+/* ---- a presentation's ribbon (0.54.0): number fields and their labels in
+   the ribbon; the menus of layouts, shapes, transitions and effects; the
+   grid that picks a table's size; the animation pane beside the slide; the
+   slide sorter (the pictures of the slides fill the window); the place a
+   dragged slide goes; the hint while a picture is dragged over the slide;
+   and the slide show, which covers the screen. */
+#ribbon .lbl{font-size:13px;color:#323130;padding:0 2px 0 6px}
+#ribbon .lbl.chk{display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+#ribbon .num{box-sizing:border-box;width:64px;height:30px;font:inherit;padding:0 4px;color:#1f1f1f;background:#fff;
+border:1px solid #8a8886;border-radius:2px}
+#ribbon .num:focus-visible,#ribbon .lbl.chk input:focus-visible{outline:2px solid #006d75;outline-offset:-2px}
+#ribbon .btn.drop span{white-space:nowrap}
+.pal.menu.two{display:grid;grid-template-columns:1fr 1fr}
+.pal.menu.two p{grid-column:1/-1}
+.pal.menu button.on{font-weight:600;background:#cce8ea}
+.pal.menu p.head{margin:8px 8px 2px;font-weight:600;color:#006d75}
+.pal.tgrid{display:grid;grid-template-columns:repeat(8,22px);gap:3px;width:auto;padding:8px}
+.pal.tgrid button{width:22px;height:18px;background:#fff;border:1px solid #8a8886;border-radius:1px}
+.pal.tgrid button.on{background:#cce8ea;border-color:#008c95}
+.pal.tgrid p{grid-column:1/-1;margin:0 0 4px;font-size:13px;color:#323130}
+body.edit[data-kind=deck] #apane{flex:none;width:240px;overflow-y:auto;background:#faf9f8;border-left:1px solid #d2d0ce;
+padding:8px 10px}
+#apane h2{margin:2px 0 8px;font-size:14px;font-weight:600}
+#apane ol{margin:0;padding:0;list-style:none}
+#apane li button{display:block;width:100%;margin:0 0 4px;padding:6px 8px;text-align:left;font:inherit;font-size:13px;
+color:#1f1f1f;background:#fff;border:1px solid #d2d0ce;border-radius:2px;cursor:pointer}
+#apane li button[aria-current=true]{border-color:#008c95;background:#e6f4f5}
+#apane li button:focus-visible{outline:2px solid #006d75;outline-offset:1px}
+#apane .none{font-size:13px;color:#605e5c}
+body.edit[data-kind=deck].sorter main#paper,body.edit[data-kind=deck].sorter #apane{display:none}
+body.edit[data-kind=deck].sorter #thumbs{flex:1;width:auto;display:flex;flex-wrap:wrap;align-content:flex-start;
+gap:6px 10px;padding:16px 16px 16px 8px}
+body.edit[data-kind=deck].sorter #thumbs .thumb{margin:0 0 18px 28px}
+body.edit[data-kind=deck].sorter #thumbs canvas{width:240px!important;height:auto!important}
+body.edit[data-kind=deck] #thumbs .thumb.before{box-shadow:0 -4px 0 -1px #008c95}
+body.edit[data-kind=deck] #thumbs .thumb.after{box-shadow:0 4px 0 -1px #008c95}
+body.edit[data-kind=deck].sorter #thumbs .thumb.before{box-shadow:-5px 0 0 -1px #008c95}
+body.edit[data-kind=deck].sorter #thumbs .thumb.after{box-shadow:5px 0 0 -1px #008c95}
+#paper .drophint{position:absolute;left:50%;top:12px;transform:translateX(-50%);margin:0;padding:6px 14px;
+font-size:13px;color:#fff;background:#006d75;border-radius:3px;pointer-events:none}
+#paper.dropping{outline:3px dashed #008c95;outline-offset:-6px}
+#show{position:fixed;top:0;right:0;bottom:0;left:0;z-index:50;background:#000;display:flex;align-items:center;justify-content:center;
+outline:0;cursor:none}
+#show[hidden]{display:none}
+#show canvas{display:block;max-width:100%;max-height:100%;transition:opacity .25s}
+#show canvas.fade{opacity:0}
+#show p{position:absolute;margin:0;color:#ccc;font-size:16px;cursor:default}
+@media (max-width:600px){body.edit[data-kind=deck] #apane{display:none}}
+
 /* ---- a pointer that can be over something without pressing it: what it is
    over is shown. Not for a finger - there the last thing touched would
    stay marked. */
