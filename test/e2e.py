@@ -3218,7 +3218,7 @@ def onenote_edit_checks(tmp):
     The section is one_pack.py's sample in SharePoint's packaging, made here."""
     env = dict(BASE_ENV, WOPI_LISTEN_PORT=str(SWITCH_PORT), WOPI_EXTERNAL_URL="http://127.0.0.1:%d" % SWITCH_PORT,
                WOPI_DATA_DIR=os.path.join(tmp, "data-onenote-edit"), WOPI_ONENOTE="1", WOPI_ONENOTE_EDIT="1",
-               WOPI_EDITING="1", WOPI_MAX_FILE_MB="16")
+               WOPI_EDITING="1", WOPI_MAX_FILE_MB="16", WOPI_TICK_MS="500")
     os.makedirs(env["WOPI_DATA_DIR"])
     path = os.path.join(tmp, "onenote-edit.log")
     lf = open(path, "w")
@@ -3376,10 +3376,15 @@ def onenote_edit_checks(tmp):
                             ("a line feed in the text", [(1, keys[new_title], new_title, "two\nlines")]),
                             ("page 0", [(0, keys[new_title], new_title, "a")])):
             st, a = save(vp, edits)
-            check(st == 400, "a request with %s is refused (%s)" % (what, st))
+            check(st == 400 and a == {"ok": False, "why": "bad"},
+                  "a request with %s is refused, the page told so as this server's refusal (%s %s)" % (what, st, a))
         st, a = save(vp, [(1, keys[new_title], new_title, "a")], sec="7")
-        check(st == 400, "a section the view does not have is refused (%s)" % st)
+        check(st == 400 and a == {"ok": False, "why": "bad"}, "a section the view does not have is refused (%s)" % st)
         check("PUT" not in calls(), "... and none of them reaches the host")
+        log = open(path).read()
+        check("OneNote: request refused: a save of text: it is not of the form the editing page sends" in log and
+              "OneNote: request refused: a save of text: the notebook has no such section" in log,
+              "each refusal is in the log, with why (from 1.0: before, nothing was)")
 
         # the view action of the same notebook does not edit; nor does the
         # edit action of a server that is not told to (onenote_checks)
@@ -3390,7 +3395,32 @@ def onenote_edit_checks(tmp):
         check(st == 200 and "sandbox" in h.get("Content-Security-Policy", "") and b"<script" not in body,
               "the view action shows the same notebook read-only: no script, a sandbox")
         st, a = save(vv, [(1, keys[new_title], new_title, "From a view")])
-        check(st == 404, "a view's session has no onesave (%s)" % st)
+        check(st == 404 and a == {"ok": False, "why": "session"} and
+              "OneNote: request refused: the notebook was opened to be viewed, not edited: /onesave" in open(path).read(),
+              "a view's session has no onesave: refused as no editing session, and logged (%s %s)" % (st, a))
+        # a session this server does not have: the page is told so, and the
+        # log says once a minute how many there were and the two reasons
+        lost = "/oo/s/" + "A" * 43 + "/"
+        st, h, b = req("POST", lost + "onechange?s=0", b"remove x y\n", {"Content-Type": "text/plain"},
+                       port=SWITCH_PORT)
+        st2, h2, b2 = req("POST", lost + "onesave", b"s=0&n=1", hdr, port=SWITCH_PORT)
+        answers = []
+        for x in (b, b2):
+            try:
+                answers.append(json.loads(x))
+            except ValueError:
+                answers.append(x[:40])
+        said = None
+        for _ in range(100):
+            said = re.search(r"OneNote: changes refused in the last minute, as their editing session is not this "
+                             r"server's: (\d+) \(the session ended", open(path).read())
+            if said:
+                break
+            time.sleep(0.1)
+        check(st == 404 and st2 == 404 and answers == [{"ok": False, "why": "session"}] * 2 and said and
+              said.group(1) == "2",
+              "changes for a session this server does not have: \"session\" to the page, counted in the log "
+              "with why (%s %s %s %s)" % (st, st2, answers, said and said.group(1)))
         onenote_edit_browser_checks(vp, new_title)
         onenote_cobalt_save_checks(path, open_nb, keys_of, save, form, hdr, sample)
         onenote_new_section_checks(path, form, hdr, sample)
@@ -3893,7 +3923,9 @@ def onenote_change_checks(logpath, form, hdr, sample):
           "a PNG named .jpg: refused before the host is asked, and the log says why (%s)" % a)
     ups = upload([b"x", b"y"])
     st, h, b = req("POST", base + "oneup?s=0&n=5", b"z", {"Content-Type": "application/octet-stream"}, port=SWITCH_PORT)
-    check(ups == [200, 200] and st == 400, "a part out of order is refused (%s %s)" % (ups, st))
+    check(ups == [200, 200] and st == 400 and json.loads(b) == {"ok": False, "why": "bad"} and
+          "OneNote: request refused: a part of a picture: a part out of order" in open(logpath).read(),
+          "a part out of order is refused, and logged (%s %s)" % (ups, st))
     if pic:
         st, a = change("remove %s %s\n" % (g, pic.group(1).decode()))
         st2, g2, art = page1()
@@ -3903,9 +3935,12 @@ def onenote_change_checks(logpath, form, hdr, sample):
     content = FILES["chsec"]["content"]
     bad = [change(t) for t in ("outline %s new 1 1 1\npara 1 0 0" % g, "delete %s\n" % g,
                                "outline %s new 1 1 1\npara 1 0 0\nrun 0 a\x01b\n" % g)]
-    check(all(r[0] == 400 for r in bad) and FILES["chsec"]["content"] == content,
+    check(all(r[0] == 400 and r[1] == {"ok": False, "why": "bad"} for r in bad) and
+          FILES["chsec"]["content"] == content and
+          open(logpath).read().count("OneNote: request refused: a change to a page: it is not of the form the editing "
+                                     "page sends") >= 3,
           "a body not of a change's form - no line feed at its end, an unknown change, a control character - is "
-          "refused before the host is asked (%s)" % [r[0] for r in bad])
+          "refused before the host is asked, and logged (%s)" % [r[0] for r in bad])
     st, a = change("remove %s %s\n" % (g, okey), 1)
     check(st == 200 and a == {"ok": False, "why": "unsupported"} and
           "OneNote: page not changed: B Without Cobalt.one: the host does not offer cobalt for the section" in
@@ -3918,11 +3953,12 @@ def onenote_change_checks(logpath, form, hdr, sample):
 def onenote_change_browser_checks(base):
     """The editor in Chromium (web/onenote.js): the ribbon above the page as
     OneNote Online has it - six tabs, Home shown, what is not done yet
-    greyed -; a word of an outline made bold with the ribbon is saved
-    (POST onechange) and shown bold when the page is read again; a paragraph
-    given Heading 2 and bullets the same way; a click on an empty place
-    opens a new outline, its text saved when it is left; text dropped on the
-    page becomes an outline; a picture chosen with Insert, Pictures is
+    greyed, File with Save and Print -; a word of an outline made bold with
+    the ribbon is saved (POST onechange) and shown bold when the page is
+    read again; a paragraph given Heading 2 and bullets the same way; text
+    typed and Ctrl+S, sent at once and said in the tab row; a click on an
+    empty place opens a new outline, its text saved when it is left; text
+    dropped on the page becomes an outline; a picture chosen with Insert, Pictures is
     uploaded and put on the page; an outline dragged by the bar above it
     and that picture dragged by itself are saved where they were let go,
     without the page being read again (1.0)."""
@@ -3952,7 +3988,7 @@ def onenote_change_browser_checks(base):
             return [t, Math.round(r.height), g, document.querySelectorAll('.rtb')[1].querySelectorAll('button:disabled').length];
           })()""")
         check(len(ribbon[0]) == 6 and [x[0] for x in ribbon[0]] == ["File", "Home", "Insert", "Draw", "View", "Print"] and
-              ribbon[0][1][1] == "rtab on" and ribbon[0][0][2] and ribbon[1] == 124 and
+              ribbon[0][1][1] == "rtab on" and not ribbon[0][0][2] and ribbon[1] == 124 and
               ribbon[2] == ["Undo", "Clipboard", "Basic Text", "Styles", "Tags", "Spelling"] and ribbon[3] >= 2,
               "in Chromium the ribbon stands above the page, 124 px high: File, Home (shown), Insert, Draw, View, "
               "Print; Home's groups as OneNote Online's; what is not done yet greyed %s" % ribbon)
@@ -4011,6 +4047,79 @@ def onenote_change_browser_checks(base):
         check(st == 200 and a == {"ok": True} and look == ["2", "b", "\u2022"],
               "a paragraph given Heading 2 and bullets with the ribbon: saved, and so when the page is read again "
               "(%s %s %s)" % (st, a, look))
+        # saving now (1.0): text typed into an outline and Ctrl+S - the
+        # change goes at once, not after the 1.5 seconds the typing waits
+        # for; how it went is said in the tab row, where nothing covers it;
+        # Save with nothing left to save says so; File has Save and Print
+        def state():
+            return pg.evaluate("""(function () {
+                var s = document.getElementById('onestat'), r = s.getBoundingClientRect();
+                var at = r.width ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
+                return [s.textContent, !!s.parentNode && s.parentNode.className === 'rstate',
+                        at === s || (!!at && s.contains(at))]; })()""")
+        last = pg.locator(".page:first-of-type .el[data-o]").first.locator("p").last
+        last.click()
+        pg.keyboard.press("End")
+        pg.keyboard.type(" kept by Ctrl+S")
+        st, a, now = None, None, None
+        try:
+            with pg.expect_request(lambda r: "/onechange" in r.url, timeout=1000) as rq:
+                pg.keyboard.press("Control+s")
+            r = rq.value.response()
+            st, a = r.status, r.json()
+            pg.wait_for_function("document.getElementById('onestat').textContent === 'Saved'", timeout=30000)
+            now = state()
+        except Exception as e:
+            errs.append("Ctrl+S: %s" % e)
+        pg.click(".rib .rsave")
+        nothing = state()
+        pg.click(".rib .rtab:text-is('File')")
+        filetab = pg.evaluate("""[].map.call(document.querySelectorAll('.rtb')[0].querySelectorAll('button'),
+                                             function (x) { return x.textContent; })""")
+        pg.goto(url)
+        kept = pg.evaluate("[].some.call(document.querySelectorAll('.el[data-o] p'), function (p) {"
+                           " return / kept by Ctrl\\+S$/.test(p.textContent); })")
+        check(st == 200 and a == {"ok": True} and now == ["Saved", True, True] and kept,
+              "Ctrl+S sends an outline's change at once; the tab row says it is saved, visible above the page; "
+              "it is there when the page is read again (%s %s %s %s)" % (st, a, now, kept))
+        check(nothing == ["All changes are saved", True, True] and filetab == ["Save", "Print"],
+              "Save with nothing left to save says that every change is saved; File has Save and Print "
+              "(%s %s)" % (nothing, filetab))
+        # an answer that is not this server's - a firewall's page, here
+        # made by the browser - is said as such, with its status
+        pg.route("**/onechange*", lambda route: route.fulfill(status=403, content_type="text/html",
+                                                              body="<html><body>Request blocked</body></html>"))
+        last = pg.locator(".page:first-of-type .el[data-o]").first.locator("p").last
+        last.click()
+        pg.keyboard.press("End")
+        pg.keyboard.type(" blocked")
+        pg.keyboard.press("Control+s")
+        notours = None
+        try:
+            pg.wait_for_function("/HTTP 403/.test(document.getElementById('onestat').textContent)", timeout=30000)
+            notours = state()
+        except Exception as e:
+            errs.append("no word of the blocked change: %s" % e)
+        pg.unroute("**/onechange*")
+        # the browser's own note of the 403 is what was asked for here
+        errs[:] = [e for e in errs if "status of 403" not in e]
+        check(notours and notours[0] == "Not saved: the answer (HTTP 403) is not this server's - a proxy or a "
+              "firewall between the browser and the server may have refused the request." and notours[2],
+              "an answer that is not this server's (a firewall's page): the tab row says so, with its status "
+              "(%s)" % notours)
+        # Save sends it again, and the outline is no longer marked unsaved
+        st, a, cls = None, None, None
+        try:
+            with pg.expect_response(lambda r: "/onechange" in r.url, timeout=60000) as info:
+                pg.click(".rib .rsave")
+            st, a = info.value.status, info.value.json()
+            pg.wait_for_function("document.getElementById('onestat').textContent === 'Saved'", timeout=30000)
+            cls = pg.evaluate("document.querySelector('.page:first-of-type .el[data-o]').className")
+        except Exception as e:
+            errs.append("Save after a refusal: %s" % e)
+        check(st == 200 and a == {"ok": True} and cls is not None and "unsaved" not in cls,
+              "Save sends again what did not save before, and the outline is no longer marked unsaved "
+              "(%s %s %r)" % (st, a, cls))
         # a click on an empty place - one the window shows - a new outline,
         # saved when it is left
         pt = pg.evaluate("""(function () {
@@ -4051,7 +4160,7 @@ def onenote_change_browser_checks(base):
         check(dropped == ["Dropped line one", "Dropped line two"],
               "text dropped on the page becomes an outline there, a paragraph a line (%s)" % dropped)
         # a picture with Insert, Pictures
-        pg.click(".rib .rtab:nth-child(3)")
+        pg.click(".rib .rtab:text-is('Insert')")
         try:
             with pg.expect_event("load", timeout=60000):
                 pg.set_input_files("input[type=file]", files=[{"name": "dot.png", "mimeType": "image/png",

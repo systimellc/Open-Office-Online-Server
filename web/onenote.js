@@ -3,11 +3,11 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  *
  * onenote.js - the script of the OneNote view's section pages where the
- * view edits (app.c, onenote_document; README, "The OneNote view"). A test
- * version: the text of the paragraphs and titles the page marks can be
- * changed, and a change is saved when the paragraph is left - into the
- * section on the host (POST onesave: app.c, h_onenote_save, which hands it
- * to the worker's writer, lokworker.c, run_onesave).
+ * view edits (app.c, onenote_document; README, "The OneNote view"). The
+ * text of the paragraphs and titles the page marks can be changed, and a
+ * change is saved when the paragraph is left - into the section on the
+ * host (POST onesave: app.c, h_onenote_save, which hands it to the
+ * worker's writer, lokworker.c, run_onesave).
  *
  * What the page gives it. The view marks every run whose text the writer
  * can save with its identity: data-k on the <p> of a paragraph and on the
@@ -64,11 +64,15 @@
  * [MS-ONE] asks); a picture clicked and Delete takes it away, and so does
  * an outline whose text is all deleted. An outline is moved by the bar
  * above it, a picture by dragging it (POST onechange, "move"). After a new
- * outline or picture, or
- * a removal, the page is read again (the new things' identities are the
- * section's); after an outline's change it is not - what was sent as new
- * text loses its identity on the page, so that it is not kept by an
- * identity the section no longer gives it.
+ * outline or picture, or a removal, the page is read again (the new
+ * things' identities are the section's); after an outline's change it is
+ * not - what was sent as new text loses its identity on the page, so that
+ * it is not kept by an identity the section no longer gives it.
+ *
+ * Saving. Everything is saved by itself, as in OneNote Online; Save - the
+ * button at the start of the tab row, File, Save, or Ctrl+S - sends at
+ * once what is not saved yet (below, "saving now"). How the last save
+ * went is said in the tab row, beside the arrow that folds the ribbon.
  *
  * The tabs' colours. A section's colour is in its file, so the tab of a
  * section the server has not read is grey. Where the page says that there
@@ -108,10 +112,32 @@
     conflict: 'js.one.conflict', refused: 'js.one.refused', locked: 'js.one.locked',
     denied: 'js.one.denied', failed: 'js.one.failed'
   };
+  /* how a save went; in the tab row a long text may be cut short, so it
+   * is the tooltip too */
   function say(text, bad) {
     stat.textContent = text;
+    stat.title = text;
     stat.className = bad ? 'stat bad' : 'stat';
   }
+  /* why a request was not done, as far as the page can tell (from 1.0):
+   * this server's answer names it - in the words of map for this kind of
+   * request, "bad" and "session" alike for all -; an answer that is not
+   * this server's JSON (a proxy's or a firewall's page) is said as such,
+   * with its HTTP status; no answer at all, as that */
+  function whyText(x, a, map) {
+    if (a && typeof a.why === 'string') {
+      if (a.why === 'session') return T('js.one.session');
+      if (a.why === 'bad') return T('js.one.bad');
+      return T(map[a.why] || map.failed);
+    }
+    if (!x.status) return T('js.one.unreachable');
+    return T('js.one.notours').replace('{1}', String(x.status));
+  }
+  /* a fault of this script: said where a save's outcome is, so that a page
+   * whose changes go nowhere says so (the browser's console has the rest) */
+  window.addEventListener('error', function (e) {
+    say(T('js.one.scripterr').replace('{1}', String((e && e.message) || '')), true);
+  });
 
   /* ---- a run's text, as the view writes it ---------------------------- */
   /* the element's text: text nodes as they are, <br> as the vertical tab
@@ -237,7 +263,7 @@
       } else {
         for (j = 0; j < batch.length; j++)
           if (!/(^| )unsaved\b/.test(batch[j].el.className)) batch[j].el.className += ' unsaved';
-        say(T(WHY[a && a.why] || WHY.failed), true);
+        say(whyText(x, a, WHY), true);
       }
       send();
     };
@@ -294,7 +320,7 @@
         say(T('js.one.created'), false);
       } else {
         close();
-        say(T(NEWWHY[a && a.why] || NEWWHY.failed), true);
+        say(whyText(x, a, NEWWHY), true);
       }
     };
     x.send('name=' + encodeURIComponent(name));
@@ -383,7 +409,7 @@
         if (window.history && history.replaceState) history.replaceState(null, '', '#s' + SEC + '-' + n);
         location.reload();
       } else {
-        say(T(PAGEWHY[a && a.why] || PAGEWHY.failed), true);
+        say(whyText(x, a, PAGEWHY), true);
       }
     };
     x.send('s=' + SEC + '&name=' + encodeURIComponent(title));
@@ -454,7 +480,8 @@
     picture: 'M3 4h14v12H3zM3 13l4-4 4 4 2-2 4 4M13 7h.1', table: 'M3 4h14v12H3zM3 8h14M3 12h14M8 4v12M12 4v12',
     link: 'M8 12l4-4M7 9l-2 2a2.5 2.5 0 004 4l2-2M13 11l2-2a2.5 2.5 0 00-4-4l-2 2',
     pen: 'M4 16l2-6 8-8 4 4-8 8zM4 16l4-2', reader: 'M3 5h6v11H3zM11 5h6v11h-6zM9 5c1 0 1 1 2 0',
-    collapse: 'M5 12l5-5 5 5'
+    collapse: 'M5 12l5-5 5 5', save: 'M4 3h10l3 3v11H4zM7 3v4h6V3M7 17v-5h7v5',
+    print: 'M6 8V3h8v5M6 14H3V8h14v6h-3M6 11h8v6H6z'
   };
   function icon(name) {
     var ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), path;
@@ -692,7 +719,18 @@
     button(g, 'js.one.rib.reader', 'reader', true, null, true);
   }
 
-  tab('js.one.rib.file', null, null);
+  /* File: Save and Print, as far as this version has them */
+  function buildFile(b) {
+    var save = button(group(b, 'js.one.rib.save'), 'js.one.rib.save', 'save', true, function () { saveNow(); },
+                      true);
+    save.title = T('js.one.rib.savetip');
+    button(group(b, 'js.one.rib.print'), 'js.one.rib.print', 'print', true, function () { window.print(); }, true);
+  }
+  /* Save at the start of the tab row, where Office keeps it */
+  var quickSave = button(tabs, 'js.one.rib.save', 'save', null, function () { saveNow(); });
+  quickSave.className = 'rbtn rsave';
+  quickSave.title = T('js.one.rib.savetip');
+  tab('js.one.rib.file', buildFile);
   var homeTab = tab('js.one.rib.home', buildHome);
   tab('js.one.rib.insert', buildInsert);
   tab('js.one.rib.draw', buildDraw);
@@ -703,6 +741,14 @@
   tell.textContent = T('js.one.rib.tellme');
   tell.title = T('js.one.rib.tellme') + ' - ' + T('js.one.rib.later');
   tabs.appendChild(tell);
+  /* how the last save went: in the tab row, before the arrow - fixed at
+   * the window's corner, the ribbon would cover it. Its place (rstate)
+   * takes the row's free width even when it says nothing, so the arrow
+   * stays at the row's end. */
+  var state = document.createElement('span');
+  state.className = 'rstate';
+  state.appendChild(stat);
+  tabs.appendChild(state);
   var shut = button(tabs, 'js.one.rib.collapse', 'collapse', null, function () {
     if (/(^| )ribshut\b/.test(body.className)) body.className = body.className.replace(/(^| )ribshut\b/g, '');
     else body.className += ' ribshut';
@@ -1144,12 +1190,14 @@
       if (ok && /^remove /.test(text)) {
         if (box.parentNode) box.parentNode.removeChild(box);
       } else if (ok) {
-        /* what went as new text has an identity the page does not know */
+        /* what went as new text has an identity the page does not know;
+         * an outline not saved before is now */
         for (k = 0; k < used.length; k++) {
           used[k].removeAttribute('data-k');
           used[k].oneShown = undefined;
         }
-      } else if (dirty.indexOf(box) < 0) {
+        box.className = box.className.replace(/ unsaved\b/g, '');
+      } else if (dirty.indexOf(box) < 0 && !/ unsaved\b/.test(box.className)) {
         box.className += ' unsaved';
       }
       flush();
@@ -1179,7 +1227,7 @@
         }
         done(true);
       } else {
-        say(T(CHGWHY[a && a.why] || CHGWHY.failed), true);
+        say(whyText(x, a, CHGWHY), true);
         done(false);
       }
     };
@@ -1314,8 +1362,8 @@
           c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
           web = dataBytes(c.toDataURL(file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.85));
         }
-        upload(web ? concat(orig, web) : orig, function (ok) {
-          if (!ok) { say(T('js.one.failed'), true); return; }
+        upload(web ? concat(orig, web) : orig, function (ok, why) {
+          if (!ok) { say(why, true); return; }
           sendChange('picture ' + g + ' ' + at.hx + ' ' + at.hy + ' ' + hi(sw) + ' ' + hi(sh) + ' ' + hi(w) + ' ' +
                      hi(h) + ' ' + ext + ' ' + orig.length + '\n', function () {}, true);
         });
@@ -1336,17 +1384,21 @@
     out.set(b, a.length);
     return out;
   }
+  /* the picture's file in parts, one after the other; a part is taken
+   * when the server says so ({"ok":true}), else done says why not */
   function upload(bytes, done) {
     var n = 0;
     function next() {
       var x;
-      if (n * PART >= bytes.length) { done(true); return; }
+      if (n * PART >= bytes.length) { done(true, ''); return; }
       x = new XMLHttpRequest();
       x.open('POST', '/oo/s/' + SID + '/oneup?s=' + SEC + '&n=' + n, true);
       x.setRequestHeader('Content-Type', 'application/octet-stream');
       x.onreadystatechange = function () {
+        var a = null;
         if (x.readyState !== 4) return;
-        if (x.status !== 200) { done(false); return; }
+        try { a = JSON.parse(x.responseText); } catch (e) { a = null; }
+        if (x.status !== 200 || !a || a.ok !== true) { done(false, whyText(x, a, CHGWHY)); return; }
         n++;
         next();
       };
@@ -1511,6 +1563,37 @@
   document.addEventListener('dragstart', function (e) {
     var box = movable(e.target);
     if (box && box.getAttribute('data-p')) e.preventDefault();
+  });
+
+  /* ---- saving now: Save, File, Save, Ctrl+S ---------------------------- */
+  /* What is not sent yet goes at once, and where the cursor is stays: the
+   * run the cursor is in, as if it were left (onLeave); the outlines
+   * changed, their timer cut short, then the moves (flush); and what did
+   * not save before - an outline or a run marked unsaved - is sent again.
+   * A new outline is saved when it is left, and then the page is read
+   * again, so Save leaves it. With nothing to send and nothing under way,
+   * the page says that every change is saved. */
+  function saveNow() {
+    var a = document.activeElement, k, bs;
+    if (a && a.className && / newbox\b/.test(' ' + a.className) && a.getAttribute('contenteditable') === 'true') {
+      a.blur();
+      return;
+    }
+    if (a && a.getAttribute && a.getAttribute('data-k') && a.getAttribute('contenteditable') === 'true') {
+      onLeave.call(a);
+    }
+    bs = document.querySelectorAll('.el[data-o].unsaved');
+    for (k = 0; k < bs.length; k++) if (dirty.indexOf(bs[k]) < 0) dirty.push(bs[k]);
+    for (k = 0; k < runs.length; k++)
+      if (/(^| )unsaved\b/.test(runs[k].className) && runs[k] !== a) onLeave.call(runs[k]);
+    if (dirty.length || moves.length) flush();
+    if (!outlinesPending() && !busy && !queue.length) say(T('js.one.allsaved'), false);
+  }
+  document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.keyCode === 83 || e.key === 's' || e.key === 'S')) {
+      e.preventDefault();
+      saveNow();
+    }
   });
 
   /* leaving the page with a change not yet saved: the browser asks */

@@ -153,6 +153,10 @@ static int        g_gate_ready;
 static unsigned   g_slow, g_slow_anon;         /* requests inside, now      */
 static unsigned   g_slow_max, g_slow_anon_max;
 static unsigned   g_turned_away;               /* since the last app_tick   */
+/* requests of a OneNote editing page for a session this server does not
+ * have, since the last app_tick (atomic operations, no lock: counted where
+ * the request is answered, taken and logged once a minute) */
+static unsigned   g_one_lost;
 /* requests of open editors in progress, and how many there may be: in all,
  * and for one document (gate_init). Under g_docs_mtx. */
 static unsigned   g_edit_busy, g_edit_max, g_edit_doc_max;
@@ -7597,6 +7601,7 @@ done:
 *   2026-12-13  Bruli       Claude       Counts the page: reading ahead for an earlier page ends (nb->pages)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-19  Bruli       Claude       Styles for moving: the bar above an outline, a picture dragged
+*   2026-12-19  Bruli       Claude       Save state in the tab row (the ribbon covered it), Save at its start
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7790,7 +7795,14 @@ static void onenote_document(rq *r, session *s, long want)
                                       ".rtab.on{background:#fff;color:#7719aa}"
                                       ".rtab:disabled{color:#a6a6a6;cursor:default}"
                                       ".rtell{margin-inline-start:40px;color:#a6a6a6;white-space:nowrap}"
-                                      ".rshut{margin-inline-start:auto;margin-inline-end:180px}"
+                                      /* how the last save went, in the row's free width before the
+                                       * arrow (onenote.js, say: a long text cut short, whole in its
+                                       * tooltip); Save at the row's start */
+                                      ".rstate{flex:1;min-width:0;display:flex;justify-content:flex-end}"
+                                      ".rtabs .stat{position:static;overflow:hidden;text-overflow:ellipsis;"
+                                      "white-space:nowrap;background:none;padding:0 12px;font-size:13px}"
+                                      ".rsave{margin-inline-start:4px;height:26px}"
+                                      ".rshut{margin-inline-end:8px}"
                                       ".ribshut .ribb{display:none}"
                                       ".rtb{display:flex;height:93px;align-items:stretch}"
                                       ".rgrp{position:relative;display:flex;flex-direction:column;"
@@ -9290,6 +9302,64 @@ static const $DESCRIPTOR(j_one_refused, "{\"ok\":false,\"why\":\"refused\"}");
 static const $DESCRIPTOR(j_one_locked, "{\"ok\":false,\"why\":\"locked\"}");
 static const $DESCRIPTOR(j_one_denied, "{\"ok\":false,\"why\":\"denied\"}");
 static const $DESCRIPTOR(j_one_failed, "{\"ok\":false,\"why\":\"failed\"}");
+/* ... a request the page does not make as it makes them, and one for a
+ * session this server does not have (or that does not edit): JSON as well,
+ * so that the page can tell this server's refusal from an answer that is
+ * not this server's at all - a proxy's or a firewall's page - and say
+ * which (web/onenote.js, why) */
+static const $DESCRIPTOR(j_one_bad, "{\"ok\":false,\"why\":\"bad\"}");
+static const $DESCRIPTOR(j_one_session, "{\"ok\":false,\"why\":\"session\"}");
+/* why a request of the editing page is refused before anything is asked
+ * of the host (one_refuse) */
+static const $DESCRIPTOR(r_one_form, "it is not of the form the editing page sends");
+static const $DESCRIPTOR(r_one_section, "the notebook has no such section");
+static const $DESCRIPTOR(r_one_view, "the notebook's view does not edit, or has not read the notebook yet");
+
+/*
+* Function: one_refuse
+*
+* Description: A request of the editing page (onesave, onechange, oneup,
+*              onenew, onepage) refused before anything was asked of the host:
+*              logged as a warning (what it was and why, with the request's
+*              reference) and answered 400 with {"ok":false,"why":"bad"}, which
+*              the page says as this server's refusal. Before 1.0 such a
+*              request had a message page and left no trace in the log: a
+*              change that never arrived as the page sent it could not be told
+*              from one that never arrived at all.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       what       dsc$descriptor *  const           IN
+*       why        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if what or why
+*               are not a valid descriptor.
+*               Through log_ref: changes g_evsrc, g_logdate and g_logfile;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (refusals of the editing page logged)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void one_refuse(rq *r, const struct dsc$descriptor *what, const struct dsc$descriptor *why)
+{
+    DSC_IN(what);
+    DSC_IN(why);
+    static const $DESCRIPTOR(l_refused, "OneNote: request refused");
+    static const $DESCRIPTOR(k_sep2, ": ");
+    struct dsc$descriptor *detail = rq_dsc(r);
+    /* a log line: its STR$ status is not checked (see dsc.h) */
+    str$concat(detail, what, &k_sep2, why, DSC_END);
+    log_ref(r, LOG_WARN, &l_refused, detail);
+    plain(r, 400, &ct_json, &j_one_bad);
+}
 /* the log lines of a save */
 static const $DESCRIPTOR(l_one_unsaved, "OneNote: section not saved");
 static const $DESCRIPTOR(l_one_saved, "OneNote: section saved");
@@ -10176,9 +10246,9 @@ static int onenew_found(void *ctx, const struct dsc$descriptor *name, const stru
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
-*               Through gate_enter, gate_leave, log_ref, log_wopi,
-*               onenew_params_file, plat_read_file and 6 more: changes dsc_nul,
-*               g_evsrc, g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
+*               Through gate_enter, gate_leave, log_ref, log_wopi, one_refuse,
+*               onenew_params_file and 7 more: changes dsc_nul, g_evsrc,
+*               g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
 *               g_turned_away and 1 more; writes files, pipes or devices;
 *               creates, moves or deletes files and directories; opens or
 *               creates files; starts, ends or controls processes and jobs;
@@ -10193,6 +10263,7 @@ static int onenew_found(void *ctx, const struct dsc$descriptor *name, const stru
 *   2026-12-13  Bruli       Claude       Names by nb_same_name; the sections counted without a continue
 *   2026-12-13  Bruli       Claude       The session's work taken in line (sess_work)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-19  Bruli       Claude       A refusal logged and answered as JSON (one_refuse)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10201,6 +10272,8 @@ static void h_onenote_new(rq *r, session *s)
 {
     BLK_IN(s, session);
     static const $DESCRIPTOR(p_name, "name");
+    static const $DESCRIPTOR(w_what, "a new section");
+    static const $DESCRIPTOR(r_single, "the notebook was opened as a single section, which has no folder to add to");
     static const $DESCRIPTOR(k_dot_one, ".one");
     static const $DESCRIPTOR(k_profile, "profile");
     static const $DESCRIPTOR(k_params, "new.onenew");
@@ -10253,10 +10326,18 @@ static void h_onenote_new(rq *r, session *s)
     blk_init(&fnd.blk, onenew_find_BID, sizeof fnd);
 
     /* the form, and a notebook listed as a folder (one opened as a single
-     * section has no folder to add to) */
+     * section has no folder to add to); a refusal is logged (one_refuse) */
+    if (!nb || s->onenote != 2) {
+        one_refuse(r, &w_what, &r_one_view);
+        goto out;
+    }
+    if (nb->single) {
+        one_refuse(r, &w_what, &r_single);
+        goto out;
+    }
     if (r->body_too_big || !$VMS_STATUS_SUCCESS(dsc64_text(&form, &r->body, 0, r->body.dsc64$q_length)) ||
-        param_get(&form, &p_name, 1, v) != 1 || !nb || nb->single || s->onenote != 2) {
-        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+        param_get(&form, &p_name, 1, v) != 1) {
+        one_refuse(r, &w_what, &r_one_form);
         goto out;
     }
     if (!onenew_name_ok(v)) {
@@ -10745,9 +10826,9 @@ static const struct dsc$descriptor *onepage_cobalt(rq *r, session *s, unsigned k
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
-*               Through gate_enter, gate_leave, log_ref, log_wopi,
-*               onepage_cobalt, plat_remove_tree and 2 more: changes dsc_nul,
-*               g_evsrc, g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
+*               Through gate_enter, gate_leave, log_ref, log_wopi, one_refuse,
+*               onepage_cobalt and 3 more: changes dsc_nul, g_evsrc,
+*               g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
 *               g_turned_away and 1 more; writes files, pipes or devices;
 *               creates, moves or deletes files and directories; opens or
 *               creates files; starts, ends or controls processes and jobs;
@@ -10761,6 +10842,7 @@ static const struct dsc$descriptor *onepage_cobalt(rq *r, session *s, unsigned k
 *   2026-12-13  Bruli       Claude       The session's work taken in line (sess_work)
 *   2026-12-13  Bruli       Claude       The section's address derived by nb_section_src
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-19  Bruli       Claude       A refusal logged and answered as JSON (one_refuse)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10768,6 +10850,7 @@ static const struct dsc$descriptor *onepage_cobalt(rq *r, session *s, unsigned k
 static void h_onenote_page(rq *r, session *s)
 {
     BLK_IN(s, session);
+    static const $DESCRIPTOR(w_what, "a new page");
     static const $DESCRIPTOR(p_s, "s");
     static const $DESCRIPTOR(p_name, "name");
     static const $DESCRIPTOR(l_cfi, "CheckFileInfo failed");
@@ -10800,18 +10883,22 @@ static void h_onenote_page(rq *r, session *s)
     str$copy_dx(&tr.corr, rq_ref(r));
     cfi_init(&f);
 
-    /* the form, in the editing view of a notebook */
+    /* the form, in the editing view of a notebook; a refusal is logged
+     * (one_refuse) */
+    if (!nb || s->onenote != 2) {
+        one_refuse(r, &w_what, &r_one_view);
+        goto out;
+    }
     if (r->body_too_big || !$VMS_STATUS_SUCCESS(dsc64_text(&form, &r->body, 0, r->body.dsc64$q_length)) ||
-        param_get(&form, &p_s, 1, v) != 1 || !dsc_to_u64(v, &sec) || param_get(&form, &p_name, 1, title) != 1 ||
-        !nb || s->onenote != 2) {
-        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+        param_get(&form, &p_s, 1, v) != 1 || !dsc_to_u64(v, &sec) || param_get(&form, &p_name, 1, title) != 1) {
+        one_refuse(r, &w_what, &r_one_form);
         goto out;
     }
     sess_work(s);
     k = sec < nb->n && !nb_node_at(nb, sec)->group ? (unsigned) sec : NB_NODES_MAX;
     sess_work_done(s);
     if (k == NB_NODES_MAX) {
-        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+        one_refuse(r, &w_what, &r_one_section);
         goto out;
     }
     if (!onepage_title_ok(title)) {
@@ -11475,9 +11562,11 @@ static const struct dsc$descriptor *onechange_cobalt(rq *r, session *s, unsigned
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
-*               Through oneup_forget, plat_remove_tree, plat_write_file:
-*               changes w_nul; writes files, pipes or devices; creates, moves
-*               or deletes files and directories; opens or creates files.
+*               Through one_refuse, oneup_forget, plat_remove_tree,
+*               plat_write_file: changes g_evsrc, g_logdate, g_logfile and
+*               w_nul; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; writes
+*               the Event Log.
 *
 * Change history:
 *
@@ -11485,6 +11574,7 @@ static const struct dsc$descriptor *onechange_cobalt(rq *r, session *s, unsigned
 *   2026-12-18  Bruli       Claude       New (pictures uploaded in parts)
 *   2026-12-18  Bruli       Claude       The size limit written as what is left (rule 13)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-19  Bruli       Claude       A refusal logged and answered as JSON (one_refuse)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11494,15 +11584,25 @@ static void h_onenote_upload(rq *r, session *s)
     BLK_IN(s, session);
     static const $DESCRIPTOR(p_s, "s");
     static const $DESCRIPTOR(p_n, "n");
+    static const $DESCRIPTOR(w_what, "a part of a picture");
+    static const $DESCRIPTOR(r_order, "a part out of order, or more than a picture's upload may hold");
     notebook *nb = (notebook *) s->notebook;
     struct dsc$descriptor *v = rq_dsc(r), *path = rq_dsc(r);
     uint64_t sec = 0, n = 0, len = r->body.dsc64$q_length;
     int ok;
 
+    /* a refusal is logged (one_refuse) */
+    if (!nb || s->onenote != 2) {
+        one_refuse(r, &w_what, &r_one_view);
+        return;
+    }
     if (r->body_too_big || !len || len > RQ_MAX_FORM || param_get(&r->query, &p_s, 0, v) != 1 ||
-        !dsc_to_u64(v, &sec) || param_get(&r->query, &p_n, 0, v) != 1 || !dsc_to_u64(v, &n) || !nb ||
-        s->onenote != 2 || sec >= nb->n || nb_node_at(nb, sec)->group) {
-        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+        !dsc_to_u64(v, &sec) || param_get(&r->query, &p_n, 0, v) != 1 || !dsc_to_u64(v, &n)) {
+        one_refuse(r, &w_what, &r_one_form);
+        return;
+    }
+    if (sec >= nb->n || nb_node_at(nb, sec)->group) {
+        one_refuse(r, &w_what, &r_one_section);
         return;
     }
     sess_work(s);
@@ -11513,7 +11613,7 @@ static void h_onenote_upload(rq *r, session *s)
     ok = n == nb->up_parts && n < ONEUP_PARTS_MAX && nb->up_bytes <= ONEUP_MAX && len <= ONEUP_MAX - nb->up_bytes;
     if (!ok) {
         sess_work_done(s);
-        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+        one_refuse(r, &w_what, &r_order);
         return;
     }
     ok = oneup_part_path(s, (unsigned) n, path);
@@ -11551,12 +11651,12 @@ static void h_onenote_upload(rq *r, session *s)
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
-*               Through gate_enter, gate_leave, log_ref, log_wopi,
-*               onechange_cobalt, onechange_pictures and 4 more: changes
-*               dsc_nul, g_evsrc, g_gate_mtx, g_logdate, g_logfile, g_slow,
-*               g_slow_anon, g_turned_away and 1 more; writes files, pipes or
-*               devices; creates, moves or deletes files and directories; opens
-*               or creates files; starts, ends or controls processes and jobs;
+*               Through gate_enter, gate_leave, log_ref, log_wopi, one_refuse,
+*               onechange_cobalt and 5 more: changes dsc_nul, g_evsrc,
+*               g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
+*               g_turned_away and 1 more; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
 *               writes the Event Log; may end the process.
 *
@@ -11567,6 +11667,7 @@ static void h_onenote_upload(rq *r, session *s)
 *   2026-12-18  Bruli       Claude       The picture extension's copy checked (rule 14)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-19  Bruli       Claude       A move logged as an outline or a picture moved
+*   2026-12-19  Bruli       Claude       A refusal logged and answered as JSON (one_refuse)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11575,6 +11676,7 @@ static void h_onenote_change(rq *r, session *s)
 {
     BLK_IN(s, session);
     static const $DESCRIPTOR(p_s, "s");
+    static const $DESCRIPTOR(w_what, "a change to a page");
     static const $DESCRIPTOR(l_cfi, "CheckFileInfo failed");
     static const $DESCRIPTOR(r_denied, "the document library does not let this user change the section "
                                        "(UserCanWrite, ReadOnly)");
@@ -11617,10 +11719,15 @@ static void h_onenote_change(rq *r, session *s)
     str$copy_dx(&tr.corr, rq_ref(r));
     cfi_init(&f);
 
-    /* the change, in the editing view of a notebook */
+    /* the change, in the editing view of a notebook; a refusal is logged
+     * (one_refuse) */
+    if (!nb || s->onenote != 2) {
+        one_refuse(r, &w_what, &r_one_view);
+        goto out;
+    }
     if (r->body_too_big || !onechange_body_ok(&r->body, &body) || param_get(&r->query, &p_s, 0, v) != 1 ||
-        !dsc_to_u64(v, &sec) || !nb || s->onenote != 2) {
-        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+        !dsc_to_u64(v, &sec)) {
+        one_refuse(r, &w_what, &r_one_form);
         goto out;
     }
     /* which change, for the log; a picture's extension and size: the two
@@ -11636,7 +11743,7 @@ static void h_onenote_change(rq *r, session *s)
         while (a > 0 && ch_at(&body, a - 1) != ' ') a--;
         dsc_part(&word, &body, b, (size_t) (e - b));
         if (b < 2u || !dsc_to_u64(&word, &olen) || !olen) {
-            page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+            one_refuse(r, &w_what, &r_one_form);
             goto out;
         }
         dsc_part(&word, &body, a, (size_t) (b - 1u - a));
@@ -11661,7 +11768,7 @@ static void h_onenote_change(rq *r, session *s)
     k = sec < nb->n && !nb_node_at(nb, sec)->group ? (unsigned) sec : NB_NODES_MAX;
     sess_work_done(s);
     if (k == NB_NODES_MAX) {
-        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+        one_refuse(r, &w_what, &r_one_section);
         goto out;
     }
 
@@ -11780,9 +11887,9 @@ out:
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
-*               Through gate_enter, gate_leave, log_ref, log_wopi,
-*               onesave_cobalt, onesave_locked and 3 more: changes dsc_nul,
-*               g_evsrc, g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
+*               Through gate_enter, gate_leave, log_ref, log_wopi, one_refuse,
+*               onesave_cobalt and 4 more: changes dsc_nul, g_evsrc,
+*               g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
 *               g_turned_away and 1 more; writes files, pipes or devices;
 *               creates, moves or deletes files and directories; opens or
 *               creates files; starts, ends or controls processes and jobs;
@@ -11798,6 +11905,7 @@ out:
 *   2026-12-13  Bruli       Claude       The session's work taken in line (sess_work)
 *   2026-12-13  Bruli       Claude       The section's address derived by nb_section_src
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-19  Bruli       Claude       A refusal logged and answered as JSON (one_refuse)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11806,6 +11914,7 @@ static void h_onenote_save(rq *r, session *s)
 {
     BLK_IN(s, session);
     static const $DESCRIPTOR(p_s, "s");
+    static const $DESCRIPTOR(w_what, "a save of text");
     static const $DESCRIPTOR(p_n, "n");
     static const $DESCRIPTOR(p_p, "p");
     static const $DESCRIPTOR(p_k, "k");
@@ -11843,18 +11952,22 @@ static void h_onenote_save(rq *r, session *s)
     buf_init(&runs, r->zone, (size_t) 64u * MB);
 
     /* the form: s, n, and n times p, k, o, t - every one checked before
-     * anything is asked of the host */
+     * anything is asked of the host; a refusal is logged (one_refuse) */
+    if (!nb) {
+        one_refuse(r, &w_what, &r_one_view);
+        goto out;
+    }
     if (r->body_too_big || !$VMS_STATUS_SUCCESS(dsc64_text(&form, &r->body, 0, r->body.dsc64$q_length)) ||
         param_get(&form, &p_s, 1, v) != 1 || !dsc_to_u64(v, &sec) || param_get(&form, &p_n, 1, v) != 1 ||
-        !dsc_to_u64(v, &n) || n == 0 || n > ONESAVE_MAX_EDITS || !nb) {
-        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+        !dsc_to_u64(v, &n) || n == 0 || n > ONESAVE_MAX_EDITS) {
+        one_refuse(r, &w_what, &r_one_form);
         goto out;
     }
     sess_work(s);
     k = sec < nb->n && !nb_node_at(nb, sec)->group ? (unsigned) sec : NB_NODES_MAX;
     sess_work_done(s);
     if (k == NB_NODES_MAX) {
-        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+        one_refuse(r, &w_what, &r_one_section);
         goto out;
     }
     /* the runs, four lines each, as the edits file has them after its head
@@ -11868,7 +11981,7 @@ static void h_onenote_save(rq *r, session *s)
             !buf_append(&runs, &k_nl) ||
             !onesave_field(&form, &p_t, i, v) || !onesave_text_ok(v) || !buf_append(&runs, v) ||
             !buf_append(&runs, &k_nl)) {
-            page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+            one_refuse(r, &w_what, &r_one_form);
             goto out;
         }
     }
@@ -17518,10 +17631,11 @@ static int path_is_ci(const struct dsc$descriptor *p, const struct dsc$descripto
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       r          rq *      -               IN/OUT
 *
-* Side effects: Calls r->done, which the caller passed: what that does is the
+* Side effects: Changes g_one_lost.
+*               Calls r->done, which the caller passed: what that does is the
 *               caller's.
 *               Through edit_call, h_attend, h_discovery, h_document, h_edit,
-*               h_edit_close and 13 more: changes dsc_nul, g_disc_mtx,
+*               h_edit_close and 14 more: changes dsc_nul, g_disc_mtx,
 *               g_docs_lo_, g_docs_mtx, g_edit_busy, g_evicted, g_evsrc,
 *               g_gate_mtx and 14 more; writes files, pipes or devices;
 *               creates, moves or deletes files and directories; opens or
@@ -17539,6 +17653,7 @@ static int path_is_ci(const struct dsc$descriptor *p, const struct dsc$descripto
 *   2026-12-13  Bruli       Claude       s<n>.css: the colours of a OneNote view's tabs (h_tints)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-19  Bruli       Claude       The upload of a presentation's picture (/picture)
+*   2026-12-19  Bruli       Claude       OneNote changes for a lost or viewing session: JSON, counted, logged
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -17570,6 +17685,7 @@ void app_handle(rq *r)
     static const $DESCRIPTOR(r_one_page, "/onepage");
     static const $DESCRIPTOR(r_one_change, "/onechange");
     static const $DESCRIPTOR(r_one_up, "/oneup");
+    static const $DESCRIPTOR(l_one_view, "OneNote: request refused: the notebook was opened to be viewed, not edited");
     static const $DESCRIPTOR(n_logo, "systime-logo.png");
     static const $DESCRIPTOR(n_favicon, "favicon.ico");
     static const $DESCRIPTOR(r_favicon, "/favicon.ico");
@@ -17689,7 +17805,20 @@ void app_handle(rq *r)
             h_tints(r, &id, css_no);
         } else {
             session *es = sess_get(&id);
-            if (!es) {
+            /* a request of a OneNote editing page (web/onenote.js), which
+             * reads this server's JSON - also where it names no session
+             * that edits (below) */
+            int one_post = r->method == M_POST &&
+                           (path_is(&tail, &r_one_save) || path_is(&tail, &r_one_new) || path_is(&tail, &r_one_page) ||
+                            path_is(&tail, &r_one_change) || path_is(&tail, &r_one_up));
+            if (!es && one_post) {
+                /* its session is gone - ended, or never this server's (a
+                 * load balancer that sent the request to another server of
+                 * the farm): counted, and said once a minute (app_tick), as
+                 * anyone can make such a request; the page says it */
+                __atomic_add_fetch(&g_one_lost, 1, __ATOMIC_RELAXED);
+                plain(r, 404, &ct_json, &j_one_session);
+            } else if (!es) {
                 page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
             } else if (es->reading) {
                 /* A reading view: the document is shown, its text can be
@@ -17758,6 +17887,13 @@ void app_handle(rq *r)
                 else if (path_is(&tail, &r_e_close) && r->method == M_POST) h_edit_close(r, es);
                 else page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
                 sess_put(es);
+            } else if (one_post) {
+                /* a session of this server that does not edit (a view of a
+                 * notebook): its page sends nothing, so whatever sent this
+                 * knew the session - logged, with its reference */
+                log_ref(r, LOG_WARN, &l_one_view, &tail);
+                sess_put(es);
+                plain(r, 404, &ct_json, &j_one_session);
             } else {
                 sess_put(es);
                 page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
@@ -17958,7 +18094,7 @@ int app_start(config *c, struct dsc$descriptor *err)
 *
 *       None
 *
-* Side effects: Changes g_gate_mtx and g_turned_away.
+* Side effects: Changes g_gate_mtx, g_one_lost and g_turned_away.
 *               Through plat_log, sess_sweep, sess_take_evicted, warm_trim:
 *               changes dsc_nul, g_evicted, g_evsrc, g_logdate, g_logfile,
 *               g_nwarm_, g_slots, g_warm_ and 4 more; writes files, pipes or
@@ -17972,6 +18108,7 @@ int app_start(config *c, struct dsc$descriptor *err)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-11  Bruli       Claude       The pool of warm workers trimmed, renewed and filled
+*   2026-12-19  Bruli       Claude       Changes for sessions this server does not have, said once a minute
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -17984,6 +18121,12 @@ void app_tick(void)
                                      "documents, in the last minute: ");
     static const $DESCRIPTOR(m_away_hint, " (documents are prepared by at most Threads - 2 requests at a time, "
                                           "half of them for the Online Viewers)");
+    static const $DESCRIPTOR(m_one_lost, "OneNote: changes refused in the last minute, as their editing session is "
+                                         "not this server's: ");
+    static const $DESCRIPTOR(m_one_hint, " (the session ended - after SessionIdleMinutes without a request, or "
+                                         "when the access token expired: the notebook must be opened again - or "
+                                         "another server of the farm has it: the load balancer must keep a "
+                                         "user's requests on one server)");
     unsigned n;
     sess_sweep();
     /* the warm workers follow the documents open now, and are renewed */
@@ -18013,6 +18156,19 @@ void app_tick(void)
         str$copy_dx(&line, &m_evicted);
         dsc_append_u64(&line, n);
         str$append(&line, &m_hint);
+        plat_log(LOG_WARN, &line);
+        str$free1_dx(&line);
+    }
+    /* the same for changes of OneNote pages whose session this server does
+     * not have: a page's changes that are lost, and the two reasons there
+     * can be */
+    n = __atomic_exchange_n(&g_one_lost, 0u, __ATOMIC_RELAXED);
+    if (n) {
+        $DESCRIPTOR_D(line);
+        /* a log line: its STR$ status is not checked (see dsc.h) */
+        str$copy_dx(&line, &m_one_lost);
+        dsc_append_u64(&line, n);
+        str$append(&line, &m_one_hint);
         plat_log(LOG_WARN, &line);
         str$free1_dx(&line);
     }

@@ -4628,10 +4628,43 @@ Superscript, Text Highlight Color, Font Color, Decrease and Increase
 Indent), **Styles** (Normal, Heading 1 to 4, and Heading 5 and 6, Page
 Title, Citation, Quote and Code under More Styles), **Tags** and
 **Spelling** (the browser's spelling check on and off). **Insert**,
-**Pictures** adds a picture; **Print** prints the page. What this version
-cannot do yet - paragraph alignment, tags, tables, links, drawing, the
-Immersive Reader, the File tab - is greyed, its tooltip saying so. Tab and
-Shift+Tab move a paragraph a level in and out, as in OneNote.
+**Pictures** adds a picture; **Print** prints the page; **File** has
+**Save** and **Print**. What this version cannot do yet - paragraph
+alignment, tags, tables, links, drawing, the Immersive Reader - is greyed,
+its tooltip saying so. Tab and Shift+Tab move a paragraph a level in and
+out, as in OneNote.
+
+**Saving.** Every change is saved by itself, as in OneNote Online: a run
+when it is left, an outline 1.5 seconds after the typing stops and when it
+is left, a new outline when it is left, a move when it is let go. **Save**
+- the button at the start of the tab row, **File, Save**, or Ctrl+S -
+sends at once what is not saved yet, the cursor staying where it is (a new
+outline is left, since the page is read again after it), and sends again
+what did not save before; with nothing to send it says that every change
+is saved. How the last save went - "Saving…", "Saved", or why not - is
+said in the tab row, before the arrow that folds the ribbon (before 1.0
+the ribbon covered it); a long reason is cut short there and whole in its
+tooltip. Leaving the page with a change not yet saved, the browser asks.
+
+**When a change is not saved**, the tab row says why, as far as the page
+can tell (from 1.0): this server's reason (the page changed meanwhile, the
+user may not change the section, the host has no cobalt for it, ...); that
+the server refused the request as not of the editing page's form; that it
+no longer has the editing session - it ended, after `SessionIdleMinutes`
+without a request or when the access token expired, or another server of
+the farm has it (the load balancer must keep a user's requests on one
+server); that the answer was not this server's at all, with its HTTP
+status - a proxy or a firewall between the browser and the server; that
+the server could not be reached; or that the page's script failed. Every
+refusal is in the server's log, `OneNote: request refused: <what>: <why>`
+(before 1.0 a refused request left no trace there); changes for an editing
+session the server does not have - which anyone could send - are counted
+and said once a minute, `OneNote: changes refused in the last minute, as
+their editing session is not this server's: <n> (...)`. A change that
+reaches the worker is logged as before, `OneNote: page changed` or `page
+not changed`, `section saved` or `not saved`. So a page that saves nothing
+and a log that says nothing means that the requests do not reach this
+server: the tab row then says what answered instead.
 
 **Outlines.** The view marks each outline it can rebuild with its identity
 (`data-o`; `onehtml.c`, `outline_simple`: nothing in it but paragraphs of
@@ -4731,7 +4764,8 @@ back with the server's own view. The end-to-end test makes the changes
 through the test host - a conflict, a mislabeled picture, parts out of
 order, a host without cobalt and a user who may not write among them -
 and in Chromium: a word made bold with the ribbon, a paragraph made a
-Heading 2 with bullets, a new outline by a click, text dropped, a picture
+Heading 2 with bullets, text saved at once with Ctrl+S (the tab row saying
+so, visible), Save with nothing to save, a new outline by a click, text dropped, a picture
 inserted, an outline moved by its bar and a picture by itself. Not verified here: that SharePoint and OneNote take the
 changes - try them on a copy of a notebook.
 

@@ -512,7 +512,7 @@ static DWORD WINAPI selftest_main(LPVOID arg)
 *               Through app_start, app_stop, app_tick, clean_jobs,
 *               config_finish, event_msg and 17 more: changes dsc_nul,
 *               g_anon_max, g_data_, g_disc, g_disc_mtx, g_docs_mtx,
-*               g_docs_ready, g_edit_busy and 52 more; writes files, pipes or
+*               g_docs_ready, g_edit_busy and 53 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               changes services or the service status; changes the HTTP.sys
@@ -720,7 +720,7 @@ static DWORD WINAPI ctrl(DWORD code, DWORD type, LPVOID data, LPVOID ctx)
 *               Changes services or the service status
 *               (RegisterServiceCtrlHandlerExW).
 *               Through report, run_server: changes dsc_nul, g_anon_max, g_cfg,
-*               g_data_, g_disc, g_disc_mtx, g_docs_mtx, g_docs_ready and 55
+*               g_data_, g_disc, g_disc_mtx, g_docs_mtx, g_docs_ready and 56
 *               more; writes files, pipes or devices; creates, moves or deletes
 *               files and directories; opens or creates files; starts, ends or
 *               controls processes and jobs; starts threads; changes the
@@ -867,7 +867,7 @@ static void usage(void)
 *               Through run_server, setup_farm, setup_install, setup_rotate,
 *               setup_selftest, setup_start and 3 more: changes buf, dsc_nul,
 *               g_anon_max, g_cfg, g_data_, g_disc, g_disc_mtx, g_docs_mtx and
-*               57 more; writes files, pipes or devices; creates, moves or
+*               58 more; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; changes
 *               the registry; starts, ends or controls processes and jobs;
 *               starts threads; changes the HTTP.sys configuration; changes
