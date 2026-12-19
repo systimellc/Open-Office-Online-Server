@@ -35,6 +35,20 @@
 #   callers_outside  true for a library: its callers are in the programs,
 #                  outside its tree, so a check already written as _OPT is
 #                  the interface's statement that NULL is allowed (below)
+#   copy_ok        functions besides mem_move that copy a whole block into
+#                  the place their first argument points to (the WOPI
+#                  server's arr_get: an element copied out of its table),
+#                  with why: a function whose first use of a block
+#                  parameter hands it to one of them, with the block's
+#                  whole size (sizeof *p), makes the block - as
+#                  check_dsc.py's setting of the same name says for a
+#                  local
+#   writes_through functions that write the memory their first argument
+#                  describes although they take it as a pointer to const
+#                  (the WOPI server's wr_le32, arr_set_ptr, ...: the
+#                  descriptor is only read, what it describes is written),
+#                  with why: a function that hands &g of a file-scope g to
+#                  one of them changes g
 #
 # Every function of the product and of vmsrt carries
 # a header in one form: Function, Description, Parameters, Side effects,
@@ -147,12 +161,14 @@ SKIP = set()
 NO_CHECK = set()
 NO_CHECK_FILES = []
 CALLERS_OUTSIDE = False
+COPY_OK = set()
+WRITES_THROUGH = set()
 
 
 def settings(path):
     """the tree and its settings, from the program's standards.json"""
     global ROOT, PRODUCT_DIRS, PRODUCT_EXTRA, VMSRT_DIRS, CONTEXT_DIRS, SKIP, NO_CHECK, NO_CHECK_FILES, \
-        CALLERS_OUTSIDE
+        CALLERS_OUTSIDE, COPY_OK, WRITES_THROUGH
     root, s = standards.load(path, 'fnheader')
     ROOT = root
     PRODUCT_DIRS = list(s.get('product', []))
@@ -163,6 +179,8 @@ def settings(path):
     NO_CHECK = set(standards.reasons(s, 'no_check', 'fnheader'))
     NO_CHECK_FILES = list(s.get('no_check_files', []))
     CALLERS_OUTSIDE = bool(s.get('callers_outside', False))
+    COPY_OK = set(standards.reasons(s, 'copy_ok', 'fnheader'))
+    WRITES_THROUGH = set(standards.reasons(s, 'writes_through', 'fnheader'))
     for d in PRODUCT_DIRS + VMSRT_DIRS + CONTEXT_DIRS:
         if not os.path.isdir(os.path.join(ROOT, d)):
             sys.exit('fnheader: %s names %s, which is no directory under %s' % (path, d, ROOT))
@@ -869,6 +887,26 @@ class Project:
             fn.pinfo = [param_info(p) for p in fn.params]
             fn.names = [pi[0] for pi in fn.pinfo]
             fn.calls = calls_in(fn.body)
+        # Accessors: functions that hand out a writable pointer into a
+        # table of the file, found by its array descriptor g (a function
+        # returning a pointer, not to const, from arr_ref(&g, ...)). A
+        # caller that writes through what one returns - a store into it,
+        # or handing it to a parameter that is not const - changes g, as if
+        # it had written g itself (direct_effects).
+        # A table declared with its descriptor - $ARRAY(g, g_) or
+        # $BYTES64(g, g_) at file scope - is the variable g_ that g
+        # describes: a write through g is a write of g_.
+        self.alias = {}
+        for f in self.files:
+            self.alias[f] = {d: s for d, s in re.findall(r'^\s*static\s+(?:const\s+)?\$(?:ARRAY|BYTES64)\s*\(\s*'
+                                                         r'(\w+)\s*,\s*(\w+)\s*\)', self.masked[f], re.M)}
+        self.access = {}
+        for fn in self.all:
+            if '*' in fn.ret and not re.search(r'\bconst\b', fn.ret):
+                tables = set(self.alias[fn.file].get(t, t)
+                             for t in re.findall(r'\barr_ref\s*\(\s*&\s*(\w+)\b', fn.body))
+                if tables:
+                    self.access[fn.name] = tables
         # Direction, to a fixed point: OUT parameters of functions are found
         # from the OUT parameters of the functions they hand them to. A
         # pointer parameter is OUT if every use of it initialises it, or if
@@ -1028,8 +1066,9 @@ class Project:
     def makes_block(self, fn, nm, makes):
         """does fn make the control block nm points to? Its first use of nm
         - not a NULL test, not a check, not a mem_fill of the whole block -
-        is blk_init(&nm->blk, ...), or hands nm to a function that makes
-        it"""
+        is blk_init(&nm->blk, ...), a copy of a whole block into it (a
+        copy_ok function given nm and sizeof *nm), or hands nm to a function
+        that makes it"""
         body = fn.body
         for at in self.uses(fn, nm):
             pre = body[max(0, at - 24):at]
@@ -1040,6 +1079,9 @@ class Project:
                 continue
             if re.search(r'\bblk_init\s*\(\s*&\s*\(?\s*$', pre) and \
                     re.match(re.escape(nm) + r'\s*\)?\s*->\s*blk\b', post):
+                return True
+            if COPY_OK and re.search(r'\b(?:' + '|'.join(map(re.escape, sorted(COPY_OK))) + r')\s*\(\s*$', pre) and \
+                    re.match(re.escape(nm) + r'\s*,\s*sizeof\s*\(?\s*\*\s*' + re.escape(nm) + r'\b', post):
                 return True
             for callee, args, off in fn.calls:
                 if not (off <= at < off + len(callee) + 2 + sum(len(x) + 2 for x in args)):
@@ -1119,17 +1161,30 @@ class Project:
         for g in file_vars:
             if g in params or g in locks or g in local_decl:
                 continue
-            gg = re.escape(g)
-            if not re.search(r'\b' + gg + r'\b', body):
+            # g by its own name, or by the descriptor that describes it
+            # ($ARRAY, analyse)
+            gg = '(?:' + '|'.join(map(re.escape, [g] + sorted(d for d, s in self.alias[fn.file].items()
+                                                                if s == g))) + ')'
+            # the accessors of g (analyse): what one returns is g's memory
+            accs = [a for a, tables in self.access.items() if g in tables and a != fn.name]
+            acc = '(?:' + '|'.join(map(re.escape, accs)) + ')' if accs else None
+            if not re.search(r'\b' + gg + r'\b', body) and not (acc and re.search(r'\b' + acc + r'\s*\(', body)):
                 continue
             w = re.search(r'(?<![\w.>$])' + gg + r'\s*(\[[^\]]*\]\s*|\.\s*\w+\s*|->\s*[\w$]+\s*)*'
                                                  r'([+\-*/%&|^]|<<|>>)?=(?!=)', body) or \
                 re.search(r'(\+\+|--)\s*' + gg + r'\b', body) or \
                 re.search(r'(?<![\w.>$])' + gg + r'\s*(\[[^\]]*\]|\.\w+)*\s*(\+\+|--)', body)
+            # a store through what an accessor returns, or (below) what it
+            # returns handed on to be written
+            if not w and acc:
+                w = re.search(r'\*\s*' + acc + r'\s*\([^;]*?\)\s*=(?!=)', body) or \
+                    re.search(r'\b' + acc + r'\s*\([^;]*?\)\s*->\s*[\w$]+\s*(\[[^\]]*\]\s*|\.\s*\w+\s*)*'
+                              r'([+\-*/%&|^]|<<|>>)?=(?!=)', body)
             if not w:
                 for callee, args, off in fn.calls:
                     for j, a in enumerate(args):
-                        if re.match(r'^\(?\s*(\([^()]*\)\s*)?&\s*' + gg + r'\b', a.strip()):
+                        if re.match(r'^\(?\s*(\([^()]*\)\s*)?&\s*' + gg + r'\b', a.strip()) or \
+                                (acc and re.match(r'^\(?\s*(\([^()]*\)\s*)?&?\s*' + acc + r'\s*\(', a.strip())):
                             if callee.startswith('__atomic_load') or callee in READ_MACROS:
                                 continue
                             sig = None
@@ -1138,7 +1193,10 @@ class Project:
                                 sig = [(is_pointer(p), pointee_const(p)) for p in cs[0].params]
                             elif callee in self.sig:
                                 sig = self.sig[callee]
-                            if sig is not None and j < len(sig) and sig[j][1]:
+                            # a const descriptor whose memory is written
+                            # (writes_through) is no hand-over to be read
+                            if sig is not None and j < len(sig) and sig[j][1] and \
+                                    not (j == 0 and callee in WRITES_THROUGH):
                                 continue        # handed over to be read
                             w = True
             if w:

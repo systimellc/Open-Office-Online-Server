@@ -30,7 +30,14 @@
  * result, not an out-of-range access.
  */
 #include "wframe.h"
+#include "dscacc.h"   /* every byte through its descriptor (README, coding standard 21) */
 #include "text.h"
+
+/* a worker's exit code and what it usually means (wx_text) */
+typedef struct exit_text {
+    unsigned long code;
+    const struct dsc$descriptor *text;
+} exit_text;
 
 /*
 * Function: wx_text
@@ -58,6 +65,7 @@
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       OneNote reader's own codes (17, 18)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -98,7 +106,7 @@ void wx_text(struct dsc$descriptor *out, unsigned long code, int sig)
     static const $DESCRIPTOR(m_image, "a DLL or the program is not a 64-bit image");
     static const $DESCRIPTOR(m_denied, "access was denied while it started");
     static const $DESCRIPTOR(m_nomem, "out of memory (WorkerMemoryMB?)");
-    static const struct { unsigned long code; const struct dsc$descriptor *text; } known[] = {
+    static const exit_text known_[] = {
         { WX_ARGS, &m_args }, { WX_LOAD_LO, &m_load }, { WX_NO_HOOK, &m_hook }, { WX_INIT, &m_init },
         { WX_LOAD_DOC, &m_doc }, { WX_EXPORT, &m_export }, { WX_OLD_LO, &m_old },
         { WX_ONE_READ, &m_one_read }, { WX_ONE_WRITE, &m_one_write },
@@ -111,7 +119,10 @@ void wx_text(struct dsc$descriptor *out, unsigned long code, int sig)
         { 0xC000007Bul, &m_image }, { 0xC0000022ul, &m_denied },
         { 0xC0000017ul, &m_nomem }, { 0xC000012Dul, &m_nomem }
     };
-    unsigned i;
+    static const $ARRAY(known, known_);
+    const exit_text *e;
+    size_t i;
+    int found = 0;
     /* text for a log line: STR$ statuses are not checked (see dsc.h) */
     if (sig) {
         str$copy_dx(out, &k_sig);
@@ -120,23 +131,23 @@ void wx_text(struct dsc$descriptor *out, unsigned long code, int sig)
     }
     str$copy_dx(out, &k_head);
     if (code >= 0x80000000ul) {
-        unsigned char b[4];
+        /* an NTSTATUS in hex as Windows writes it: its four bytes from the
+         * highest on, written through b and read as a string */
+        unsigned char b_[4];
+        struct dsc64$descriptor b;
         struct dsc$descriptor four;
-        b[0] = (unsigned char) (code >> 24);
-        b[1] = (unsigned char) (code >> 16);
-        b[2] = (unsigned char) (code >> 8);
-        b[3] = (unsigned char) code;
+        dsc64_view(&b, b_, sizeof b_);
+        wr_be32(&b, 0, (uint32_t) code);
         str$append(out, &k_hex);
-        dsc_view(&four, b, sizeof b);
+        dsc_view(&four, b_, sizeof b_);
         dsc_append_hex(out, &four);
     } else {
         dsc_append_u64(out, code);
     }
-    for (i = 0; i < sizeof known / sizeof known[0]; i++) {
-        if (known[i].code == code) {
-            str$concat(out, out, &k_sep, known[i].text, DSC_END);
-            break;
-        }
+    for (i = 0; !found && i < arr_count(&known); i++) {
+        e = (const exit_text *) arr_ref(&known, i, sizeof(exit_text));
+        found = e->code == code;
+        if (found) str$concat(out, out, &k_sep, e->text, DSC_END);
     }
 }
 
@@ -193,6 +204,7 @@ int wf_u8(buf *b, unsigned v)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -200,14 +212,11 @@ int wf_u8(buf *b, unsigned v)
 int wf_u32(buf *b, uint32_t v)
 {
     BLK_IN(b, buf);
-    unsigned char t[4];
-    struct dsc$descriptor four;
-    t[0] = (unsigned char) (v >> 24);
-    t[1] = (unsigned char) (v >> 16);
-    t[2] = (unsigned char) (v >> 8);
-    t[3] = (unsigned char) v;
-    dsc_view(&four, t, sizeof t);
-    return buf_append(b, &four);
+    unsigned char t_[4];
+    struct dsc64$descriptor four;      /* the four bytes, written through it */
+    dsc64_view(&four, t_, sizeof t_);
+    wr_be32(&four, 0, v);
+    return buf_append64(b, &four);
 }
 
 /*
@@ -437,6 +446,7 @@ unsigned wf_get_u8(wfrd *r)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -445,9 +455,10 @@ uint32_t wf_get_u32(wfrd *r)
 {
     BLK_IN(r, wfrd);
     struct dsc64$descriptor v;
-    unsigned char p[4];
-    if (!take(r, 4, &v) || !dsc64_get(p, 4, &v, 0)) return 0;
-    return ((uint32_t) p[0] << 24) | ((uint32_t) p[1] << 16) | ((uint32_t) p[2] << 8) | (uint32_t) p[3];
+    /* take gives the four bytes as a part of the frame, or reports that
+     * fewer are left (and the frame bad) */
+    if (!take(r, 4, &v)) return 0;
+    return rd_be32(&v, 0);
 }
 
 /*
@@ -616,12 +627,16 @@ int wf_done(const wfrd *r)
  * kind: what LibreOffice has to find in a file of the format for it to be
  * edited (WF_KIND_*) */
 #define FMT(ext, filter, kind, offered) \
-    { { sizeof(ext) - 1, DSC$K_DTYPE_T, DSC$K_CLASS_S, (char *) (ext) }, \
-      { sizeof(filter) - 1, DSC$K_DTYPE_T, DSC$K_CLASS_S, (char *) (filter) }, (kind), (offered) }
-static const struct {
-    struct dsc$descriptor ext, filter;
+    { &(const struct dsc$descriptor){ sizeof(ext) - 1, DSC$K_DTYPE_T, DSC$K_CLASS_S, (char *) (ext) }, \
+      &(const struct dsc$descriptor){ sizeof(filter) - 1, DSC$K_DTYPE_T, DSC$K_CLASS_S, (char *) (filter) }, \
+      (kind), (offered) }
+/* the descriptors themselves are constants of their own (the compound
+ * literals of FMT, static at file scope); the table holds their addresses */
+typedef struct edit_fmt {
+    const struct dsc$descriptor *ext, *filter;
     int kind, offered;
-} edit_formats[] = {
+} edit_fmt;
+static const edit_fmt edit_formats_[] = {
     FMT("docx", "MS Word 2007 XML", WF_KIND_TEXT, 1),
     FMT("docm", "MS Word 2007 XML VBA", WF_KIND_TEXT, 1),       /* the macros kept, unsigned (wframe.h) */
     FMT("odt", "writer8", WF_KIND_TEXT, 1),
@@ -635,6 +650,34 @@ static const struct {
     FMT("pptx", "Impress MS PowerPoint 2007 XML", WF_KIND_SLIDES, 1),
     FMT("odp", "impress8", WF_KIND_SLIDES, 1),
 };
+static const $ARRAY(edit_formats, edit_formats_);
+
+/*
+* Function: fmt_at
+*
+* Description: Format i of the formats of editing - an index edit_format gave,
+*              tested against the table by arr_ref.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       i          int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New: every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static const edit_fmt *fmt_at(int i)
+{
+    PROGRAM_ERROR_IF(i < 0, "no format of editing");
+    return (const edit_fmt *) arr_ref(&edit_formats, (size_t) i, sizeof(edit_fmt));
+}
 
 /*
 * Function: edit_format
@@ -655,6 +698,7 @@ static const struct {
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -662,14 +706,15 @@ static const struct {
 static int edit_format(const struct dsc$descriptor *ext)
 {
     DSC_IN(ext);
-    unsigned i;
-    for (i = 0; i < sizeof edit_formats / sizeof edit_formats[0]; i++) {
-        const struct dsc$descriptor *k = &edit_formats[i].ext;
+    size_t i;
+    int found = -1;
+    for (i = 0; found < 0 && i < arr_count(&edit_formats); i++) {
+        const struct dsc$descriptor *k = fmt_at((int) i)->ext;
         /* ASCII constants: the case-blind comparison is exact once the
          * lengths match (it would pad a shorter string) */
-        if (ext->dsc$w_length == k->dsc$w_length && str$case_blind_compare(ext, k) == 0) return (int) i;
+        if (ext->dsc$w_length == k->dsc$w_length && str$case_blind_compare(ext, k) == 0) found = (int) i;
     }
-    return -1;
+    return found;
 }
 
 /*
@@ -725,6 +770,7 @@ static int edit_format(const struct dsc$descriptor *ext)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-10  Bruli       Claude       Presentations offered for editing
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -733,7 +779,7 @@ const struct dsc$descriptor *wf_save_filter(const struct dsc$descriptor *ext)
 {
     DSC_IN(ext);
     int i = edit_format(ext);
-    return i < 0 ? NULL : &edit_formats[i].filter;
+    return i < 0 ? NULL : fmt_at(i)->filter;
 }
 
 /*
@@ -754,6 +800,7 @@ const struct dsc$descriptor *wf_save_filter(const struct dsc$descriptor *ext)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -762,7 +809,7 @@ int wf_editable(const struct dsc$descriptor *ext)
 {
     DSC_IN(ext);
     int i = edit_format(ext);
-    return i >= 0 && edit_formats[i].offered;
+    return i >= 0 && fmt_at(i)->offered;
 }
 
 /*
@@ -783,6 +830,7 @@ int wf_editable(const struct dsc$descriptor *ext)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -791,7 +839,7 @@ int wf_ext_kind(const struct dsc$descriptor *ext)
 {
     DSC_IN(ext);
     int i = edit_format(ext);
-    return i >= 0 && edit_formats[i].offered ? edit_formats[i].kind : -1;
+    return i >= 0 && fmt_at(i)->offered ? fmt_at(i)->kind : -1;
 }
 
 /*
@@ -963,6 +1011,41 @@ int wf_mouse_ok(uint64_t type, uint64_t x, uint64_t y, uint64_t count, uint64_t 
 }
 
 /*
+* Function: cmd_in
+*
+* Description: Whether cmd is one of the commands of list, an array descriptor
+*              of descriptor addresses. Compared exactly (str$compare_eql):
+*              case-sensitive, as dispatch URLs are.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       cmd        dsc$descriptor *    const           IN
+*       list       dsc$descriptor_a *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if cmd is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New: every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int cmd_in(const struct dsc$descriptor *cmd, const struct dsc$descriptor_a *list)
+{
+    DSC_IN(cmd);
+    ARR_IN(list);
+    size_t i;
+    int hit = 0;
+    for (i = 0; !hit && i < arr_count(list); i++)
+        hit = str$compare_eql(cmd, (const struct dsc$descriptor *) arr_ptr(list, i)) == 0;
+    return hit;
+}
+
+/*
 * Function: wf_uno_allowed
 *
 * Description: The UNO commands an editor may send (WF_UNO). An exact-match
@@ -994,6 +1077,7 @@ int wf_mouse_ok(uint64_t type, uint64_t x, uint64_t y, uint64_t count, uint64_t 
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-10  Bruli       Claude       Presentations: their own list of commands
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1010,7 +1094,7 @@ int wf_uno_allowed(unsigned kind, const struct dsc$descriptor *cmd)
     static const $DESCRIPTOR(u_strike, ".uno:Strikeout");
     static const $DESCRIPTOR(u_reset, ".uno:ResetAttributes");
     static const $DESCRIPTOR(u_all, ".uno:SelectAll");
-    static const struct dsc$descriptor *const both[] = { &u_bold, &u_italic, &u_underline, &u_undo, &u_redo,
+    static const struct dsc$descriptor *const both_[] = { &u_bold, &u_italic, &u_underline, &u_undo, &u_redo,
         &u_strike, &u_reset, &u_all };
     /* a text's - the ribbon of 0.30: each was sent to LibreOffice 24.2 by
      * hand and watched - it changes the text or the selection and opens
@@ -1031,7 +1115,7 @@ int wf_uno_allowed(unsigned kind, const struct dsc$descriptor *cmd)
      * commands against the text's list */
     static const $DESCRIPTOR(u_word, ".uno:SelectWord");
     static const $DESCRIPTOR(u_sentence, ".uno:SelectSentence");
-    static const struct dsc$descriptor *const text[] = { &u_super, &u_sub, &u_left, &u_center, &u_right,
+    static const struct dsc$descriptor *const text_[] = { &u_super, &u_sub, &u_left, &u_center, &u_right,
         &u_justify, &u_bullet, &u_number, &u_indent, &u_outdent, &u_break, &u_word, &u_sentence };
     /* A spreadsheet's, for the ribbon of 0.30.580 - each sent to
      * LibreOffice 24.2 by hand and watched as those above. Left out after
@@ -1067,7 +1151,7 @@ int wf_uno_allowed(unsigned kind, const struct dsc$descriptor *cmd)
     static const $DESCRIPTOR(s_desc, ".uno:SortDescending");
     static const $DESCRIPTOR(s_col, ".uno:SelectColumn");
     static const $DESCRIPTOR(s_row, ".uno:SelectRow");
-    static const struct dsc$descriptor *const sheet[] = { &s_left, &s_center, &s_right, &s_top, &s_middle,
+    static const struct dsc$descriptor *const sheet_[] = { &s_left, &s_center, &s_right, &s_top, &s_middle,
         &s_bottom, &s_wrap, &s_merge, &s_general, &s_currency, &s_percent, &s_date, &s_more, &s_less, &s_rowsup,
         &s_colsleft, &s_rowsdel, &s_colsdel, &s_sum, &s_asc, &s_desc, &s_col, &s_row };
     /* A presentation's, for the ribbon of 0.53.0 - each sent to LibreOffice
@@ -1087,26 +1171,21 @@ int wf_uno_allowed(unsigned kind, const struct dsc$descriptor *cmd)
     static const $DESCRIPTOR(p_new, ".uno:InsertPage");
     static const $DESCRIPTOR(p_dup, ".uno:DuplicatePage");
     static const $DESCRIPTOR(p_del, ".uno:DeletePage");
-    static const struct dsc$descriptor *const slides[] = { &u_bold, &u_italic, &u_underline, &u_undo, &u_redo,
+    static const struct dsc$descriptor *const slides_[] = { &u_bold, &u_italic, &u_underline, &u_undo, &u_redo,
         &u_strike, &u_all, &u_super, &u_sub, &u_left, &u_center, &u_right, &u_justify, &u_bullet, &u_number,
         &p_default, &p_grow, &p_shrink, &p_new, &p_dup, &p_del };
-    size_t i;
-    /* case-sensitive on purpose: dispatch URLs are, and an exact match
-     * leaves no room for a "?arguments" suffix or another scheme */
-    if (kind == WF_KIND_SLIDES) {
-        for (i = 0; i < sizeof slides / sizeof slides[0]; i++)
-            if (str$compare_eql(cmd, slides[i]) == 0) return 1;
-        return 0;
-    }
-    for (i = 0; i < sizeof both / sizeof both[0]; i++)
-        if (str$compare_eql(cmd, both[i]) == 0) return kind == WF_KIND_TEXT || kind == WF_KIND_SHEET;
-    if (kind == WF_KIND_TEXT)
-        for (i = 0; i < sizeof text / sizeof text[0]; i++)
-            if (str$compare_eql(cmd, text[i]) == 0) return 1;
-    if (kind == WF_KIND_SHEET)
-        for (i = 0; i < sizeof sheet / sizeof sheet[0]; i++)
-            if (str$compare_eql(cmd, sheet[i]) == 0) return 1;
-    return 0;
+    static const $ARRAY(both, both_);
+    static const $ARRAY(text, text_);
+    static const $ARRAY(sheet, sheet_);
+    static const $ARRAY(slides, slides_);
+    int allowed = 0;
+    /* case-sensitive on purpose (cmd_in): dispatch URLs are, and an exact
+     * match leaves no room for a "?arguments" suffix or another scheme */
+    if (kind == WF_KIND_SLIDES) allowed = cmd_in(cmd, &slides);
+    else if (cmd_in(cmd, &both)) allowed = kind == WF_KIND_TEXT || kind == WF_KIND_SHEET;
+    else if (kind == WF_KIND_TEXT) allowed = cmd_in(cmd, &text);
+    else if (kind == WF_KIND_SHEET) allowed = cmd_in(cmd, &sheet);
+    return allowed;
 }
 
 /*
@@ -1459,13 +1538,14 @@ static const $DESCRIPTOR(st_date, "NumberFormatDate");
 static const $DESCRIPTOR(st_fill, "BackgroundColor");
 static const $DESCRIPTOR(st_sum, "StateTableCell");
 static const $DESCRIPTOR(st_count, "RowColSelCount");
-static const struct dsc$descriptor *const wf_states[WF_STATES] = {
+static const struct dsc$descriptor *const wf_states_[WF_STATES] = {
     &st_bold, &st_italic, &st_underline, &st_strike, &st_super, &st_sub, &st_font, &st_size, &st_color, &st_back,
     &st_left, &st_center, &st_right, &st_justify, &st_bullet, &st_number, &st_style, &st_undo, &st_redo, &st_cut,
     &st_copy, &st_page, &st_words, &st_modified,
     &st_aleft, &st_acenter, &st_aright, &st_wrap, &st_merge, &st_currency, &st_percent, &st_date, &st_fill, &st_sum,
     &st_count
 };
+static const $ARRAY(wf_states, wf_states_);
 
 /*
 * Function: wf_state_index
@@ -1485,6 +1565,7 @@ static const struct dsc$descriptor *const wf_states[WF_STATES] = {
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1492,10 +1573,11 @@ static const struct dsc$descriptor *const wf_states[WF_STATES] = {
 int wf_state_index(const struct dsc$descriptor *name)
 {
     DSC_IN(name);
-    int i;
-    for (i = 0; i < WF_STATES; i++)
-        if (str$compare_eql(name, wf_states[i]) == 0) return i;
-    return -1;
+    size_t i;
+    int found = -1;
+    for (i = 0; found < 0 && i < arr_count(&wf_states); i++)
+        if (str$compare_eql(name, (const struct dsc$descriptor *) arr_ptr(&wf_states, i)) == 0) found = (int) i;
+    return found;
 }
 
 /*
@@ -1515,13 +1597,14 @@ int wf_state_index(const struct dsc$descriptor *name)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 const struct dsc$descriptor *wf_state_name(unsigned i)
 {
-    return i < WF_STATES ? wf_states[i] : NULL;
+    return i < WF_STATES ? (const struct dsc$descriptor *) arr_ptr(&wf_states, i) : NULL;
 }
 
 /* ---- commands with a value (wframe.h) ------------------------------------ */
@@ -1545,6 +1628,7 @@ const struct dsc$descriptor *wf_state_name(unsigned i)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1552,11 +1636,10 @@ const struct dsc$descriptor *wf_state_name(unsigned i)
 static int name_ok(const struct dsc$descriptor *v, size_t max)
 {
     DSC_IN(v);
-    const unsigned char *p = (const unsigned char *) v->dsc$a_pointer;
     size_t n = v->dsc$w_length, i;
     if (n == 0 || n > max || !utf8_valid_dx(v)) return 0;
     for (i = 0; i < n; i++)
-        if (p[i] < 0x20 || p[i] == 0x7F) return 0;
+        if (ch_at(v, i) < 0x20 || ch_at(v, i) == 0x7F) return 0;
     return 1;
 }
 
@@ -1580,6 +1663,7 @@ static int name_ok(const struct dsc$descriptor *v, size_t max)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1587,11 +1671,10 @@ static int name_ok(const struct dsc$descriptor *v, size_t max)
 int wf_paste_ok(const struct dsc$descriptor *text)
 {
     DSC_IN(text);
-    const unsigned char *p = (const unsigned char *) text->dsc$a_pointer;
     size_t n = text->dsc$w_length, i;
     if (n == 0 || n > WF_PASTE_MAX || !utf8_valid_dx(text)) return 0;
     for (i = 0; i < n; i++)
-        if ((p[i] < 0x20 && p[i] != '\t' && p[i] != '\n') || p[i] == 0x7F) return 0;
+        if ((ch_at(text, i) < 0x20 && ch_at(text, i) != '\t' && ch_at(text, i) != '\n') || ch_at(text, i) == 0x7F) return 0;
     return 1;
 }
 
@@ -1629,6 +1712,7 @@ int wf_paste_ok(const struct dsc$descriptor *text)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1638,7 +1722,7 @@ int wf_paste_is_table(const struct dsc$descriptor *text)
     DSC_IN(text);
     size_t i;
     for (i = 0; i < text->dsc$w_length; i++)
-        if (text->dsc$a_pointer[i] == '\t' || text->dsc$a_pointer[i] == '\n') return 1;
+        if (ch_at(text, i) == '\t' || ch_at(text, i) == '\n') return 1;
     return 0;
 }
 
@@ -1666,6 +1750,7 @@ int wf_paste_is_table(const struct dsc$descriptor *text)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1685,16 +1770,15 @@ int wf_paste_table(buf *out, const struct dsc$descriptor *text)
     static const $DESCRIPTOR(e_lt, "&lt;");
     static const $DESCRIPTOR(e_gt, "&gt;");
     static const $DESCRIPTOR(e_quot, "&quot;");
-    const char *p = text->dsc$a_pointer;
     size_t n = text->dsc$w_length, i, from = 0;
     struct dsc$descriptor plain;
     /* the line feed that ends the last line begins no row */
-    if (n && p[n - 1] == '\n') n--;
+    if (n && ch_at(text, n - 1) == '\n') n--;
     buf_append(out, &h_head);
     for (i = 0; i <= n; i++) {
         const struct dsc$descriptor *put = NULL;
         if (i < n) {
-            switch (p[i]) {
+            switch (ch_at(text, i)) {
             case '\t': put = &h_cell; break;
             case '\n': put = &h_row; break;
             case '&':  put = &e_amp; break;
@@ -1730,7 +1814,7 @@ int wf_paste_table(buf *out, const struct dsc$descriptor *text)
 *       Parameter  Datatype            const/volatile  Input/Output/Both
 *       list       dsc64$descriptor *  const           IN
 *       at         size_t *            -               IN/OUT
-*       r          uint32_t[4]         -               IN/OUT
+*       r          wf_rect *           -               OUT
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if list is not
 *               a valid descriptor.
@@ -1739,50 +1823,67 @@ int wf_paste_table(buf *out, const struct dsc$descriptor *text)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-int wf_page_next(const struct dsc64$descriptor *list, size_t *at, uint32_t r[4])
+int wf_page_next(const struct dsc64$descriptor *list, size_t *at, wf_rect *r)
 {
     DSC64_IN(list);
-    /* one string, read a character at a time inside this function, every
-     * index tested against its length */
-    const char *s = list->dsc64$pq_pointer;
-    size_t n = s ? (size_t) list->dsc64$q_length : 0;
+    /* one string, read a character at a time through its descriptor, every
+     * index tested against its length; the four numbers of a rectangle in
+     * a table of four, set by index through its descriptor */
+    size_t n = list->dsc64$pq_pointer ? (size_t) list->dsc64$q_length : 0;
     size_t i = *at;
-    for (;;) {
-        unsigned k = 0;
+    uint32_t num_[4];
+    struct dsc$descriptor_a num;
+    uint64_t v;
+    unsigned k, digits;
+    int neg, more, found = 0, ended = 0;
+    ARR_OF(num, num_);
+    while (!found && !ended) {
         /* four numbers, between which there may be blanks and commas; a
          * semicolon ends a rectangle */
-        while (k < 4) {
-            uint64_t v = 0;
-            unsigned digits = 0;
-            int neg = 0;
-            while (i < n && (s[i] == ' ' || s[i] == ',')) i++;
-            if (i < n && s[i] == '-') { neg = 1; i++; }
-            while (i < n && s[i] >= '0' && s[i] <= '9') {
+        k = 0;
+        more = 1;
+        while (more && k < 4u) {
+            v = 0;
+            digits = 0;
+            neg = 0;
+            while (i < n && (rd_u8(list, i) == ' ' || rd_u8(list, i) == ',')) i++;
+            if (i < n && rd_u8(list, i) == '-') {
+                neg = 1;
+                i++;
+            }
+            while (i < n && rd_u8(list, i) >= '0' && rd_u8(list, i) <= '9') {
                 /* ten digits are below 2^34: no overflow, and more than
                  * WF_COORD_MAX already */
-                if (digits < 10) v = v * 10u + (uint64_t) (s[i] - '0');
+                if (digits < 10) v = v * 10u + (uint64_t) (rd_u8(list, i) - '0');
                 digits++;
                 i++;
             }
-            if (!digits) break;
-            r[k++] = neg ? 0u : v > WF_COORD_MAX || digits > 10 ? WF_COORD_MAX : (uint32_t) v;
+            more = digits != 0;
+            if (more) arr_set_u32(&num, k++, neg ? 0u : v > WF_COORD_MAX || digits > 10 ? WF_COORD_MAX : (uint32_t) v);
         }
-        while (i < n && s[i] == ' ') i++;
-        if (k < 4 || (i < n && s[i] != ';')) {
+        while (i < n && rd_u8(list, i) == ' ') i++;
+        if (k < 4u || (i < n && rd_u8(list, i) != ';')) {
             /* not four numbers, or something after them that is no
              * semicolon: the list ends here - also for the next call */
-            *at = n;
-            return 0;
+            i = n;
+            ended = 1;
+        } else {
+            if (i < n) i++;                /* the semicolon */
+            r->x = arr_u32(&num, 0);
+            r->y = arr_u32(&num, 1);
+            r->w = arr_u32(&num, 2);
+            r->h = arr_u32(&num, 3);
+            /* an empty rectangle is none; the next one is looked at */
+            found = r->w && r->h;
         }
-        if (i < n) i++;                    /* the semicolon */
-        *at = i;
-        if (r[2] && r[3]) return 1;
-        /* an empty rectangle is none; the next one is looked at */
     }
+    *at = i;
+    return found;
 }
 
 /*
@@ -1803,6 +1904,7 @@ int wf_page_next(const struct dsc64$descriptor *list, size_t *at, uint32_t r[4])
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1810,12 +1912,11 @@ int wf_page_next(const struct dsc64$descriptor *list, size_t *at, uint32_t r[4])
 static int size_ok(const struct dsc$descriptor *v)
 {
     DSC_IN(v);
-    const char *p = v->dsc$a_pointer;
     size_t n = v->dsc$w_length, i = 0;
-    while (i < n && p[i] >= '0' && p[i] <= '9') i++;
-    if (i == 0 || i > 3 || p[0] == '0') return 0;
+    while (i < n && ch_at(v, i) >= '0' && ch_at(v, i) <= '9') i++;
+    if (i == 0 || i > 3 || ch_at(v, 0) == '0') return 0;
     if (i == n) return 1;
-    return p[i] == '.' && i + 2 == n && p[i + 1] >= '0' && p[i + 1] <= '9';
+    return ch_at(v, i) == '.' && i + 2 == n && ch_at(v, i + 1) >= '0' && ch_at(v, i + 1) <= '9';
 }
 
 /*
@@ -1873,6 +1974,7 @@ static int color_ok(const struct dsc$descriptor *v)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1880,11 +1982,10 @@ static int color_ok(const struct dsc$descriptor *v)
 static int cell_ref(const struct dsc$descriptor *ref, size_t *used)
 {
     DSC_IN(ref);
-    const char *p = ref->dsc$a_pointer;
     size_t n = ref->dsc$w_length, i = 0, d;
-    while (i < n && i < 3 && ((p[i] >= 'A' && p[i] <= 'Z') || (p[i] >= 'a' && p[i] <= 'z'))) i++;
-    if (i == 0 || i >= n || p[i] < '1' || p[i] > '9') return 0;
-    for (d = i; d < n && d - i < 7 && p[d] >= '0' && p[d] <= '9'; d++) {}
+    while (i < n && i < 3 && ((ch_at(ref, i) >= 'A' && ch_at(ref, i) <= 'Z') || (ch_at(ref, i) >= 'a' && ch_at(ref, i) <= 'z'))) i++;
+    if (i == 0 || i >= n || ch_at(ref, i) < '1' || ch_at(ref, i) > '9') return 0;
+    for (d = i; d < n && d - i < 7 && ch_at(ref, d) >= '0' && ch_at(ref, d) <= '9'; d++) {}
     *used = d;
     return 1;
 }
@@ -1907,6 +2008,7 @@ static int cell_ref(const struct dsc$descriptor *ref, size_t *used)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1918,7 +2020,7 @@ static int goto_ok(const struct dsc$descriptor *v)
     struct dsc$descriptor second;
     if (!cell_ref(v, &a)) return 0;
     if (a == n) return 1;
-    if (v->dsc$a_pointer[a] != ':') return 0;
+    if (ch_at(v, a) != ':') return 0;
     /* what follows the colon, as a string of its own, must be a second
      * address and nothing more */
     dsc_part(&second, v, a + 1, n - a - 1);
@@ -1947,6 +2049,7 @@ static int goto_ok(const struct dsc$descriptor *v)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1954,11 +2057,10 @@ static int goto_ok(const struct dsc$descriptor *v)
 int wf_sheet_ref(const struct dsc$descriptor *value, unsigned *place, struct dsc$descriptor *name)
 {
     DSC_IN(value);
-    const char *p = value->dsc$a_pointer;
     size_t n = value->dsc$w_length, i = 0;
     unsigned v = 0;
-    while (i < n && i < 4 && p[i] >= '0' && p[i] <= '9') v = v * 10u + (unsigned) (p[i++] - '0');
-    if (i == 0 || i >= n || p[i] != ':' || (i > 1 && p[0] == '0') || v >= WF_PARTS_MAX) return 0;
+    while (i < n && i < 4 && ch_at(value, i) >= '0' && ch_at(value, i) <= '9') v = v * 10u + (unsigned) (ch_at(value, i++) - '0');
+    if (i == 0 || i >= n || ch_at(value, i) != ':' || (i > 1 && ch_at(value, 0) == '0') || v >= WF_PARTS_MAX) return 0;
     dsc_part(name, value, i + 1, n - i - 1);
     if (!name_ok(name, WF_SHEET_NAME_MAX)) return 0;
     *place = v;
@@ -1985,6 +2087,7 @@ int wf_sheet_ref(const struct dsc$descriptor *value, unsigned *place, struct dsc
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1992,14 +2095,13 @@ int wf_sheet_ref(const struct dsc$descriptor *value, unsigned *place, struct dsc
 int wf_sheet_name_ok(const struct dsc$descriptor *name)
 {
     DSC_IN(name);
-    const unsigned char *p = (const unsigned char *) name->dsc$a_pointer;
     size_t n = name->dsc$w_length, i, chars = 0;
-    if (!name_ok(name, 31u * 4u) || p[0] == '\'' || p[n - 1] == '\'') return 0;
+    if (!name_ok(name, 31u * 4u) || ch_at(name, 0) == '\'' || ch_at(name, n - 1) == '\'') return 0;
     for (i = 0; i < n; i++) {
-        if (p[i] == '[' || p[i] == ']' || p[i] == ':' || p[i] == '*' || p[i] == '?' || p[i] == '/' || p[i] == '\\')
+        if (ch_at(name, i) == '[' || ch_at(name, i) == ']' || ch_at(name, i) == ':' || ch_at(name, i) == '*' || ch_at(name, i) == '?' || ch_at(name, i) == '/' || ch_at(name, i) == '\\')
             return 0;
         /* a character is a byte that does not continue one (10xxxxxx) */
-        chars += (p[i] & 0xC0) != 0x80;
+        chars += (ch_at(name, i) & 0xC0) != 0x80;
     }
     return chars <= 31;
 }

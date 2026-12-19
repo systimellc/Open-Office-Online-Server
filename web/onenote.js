@@ -45,6 +45,29 @@
  * (POST onepage: app.c, h_onenote_page), and the page is read again with
  * the new page shown.
  *
+ * The outlines. Where the view marks an outline as one the page may
+ * rebuild (data-o: onehtml.c, outline_simple), the whole outline is edited
+ * as OneNote Online edits it: new paragraphs (Enter), the look of runs,
+ * paragraph styles, bullets, numbers and levels, through the ribbon above
+ * the page (the tabs File, Home, Insert, Draw, View, Print, as OneNote
+ * Online has them; what this version cannot do yet is shown greyed, with a
+ * tooltip that says so). A change is sent a moment after the typing stops
+ * and when the outline is left (POST onechange: app.c, h_onenote_change;
+ * lokworker.c, run_onechange): the outline's paragraphs, each with its
+ * level, style and list, and either its text with its runs and their
+ * formats - each as the browser draws it, measured against its paragraph -
+ * or, for a paragraph that is as it was shown, its identity, which keeps it
+ * as it is. A click on an empty place of the page opens a new outline
+ * there; text dropped there becomes one, a PNG or JPEG dropped there - or
+ * chosen with Insert, Pictures - a picture (uploaded first in parts, POST
+ * oneup, with a web version of at most 1024 pixels where it is larger, as
+ * [MS-ONE] asks); a picture clicked and Delete takes it away, and so does
+ * an outline whose text is all deleted. After a new outline or picture, or
+ * a removal, the page is read again (the new things' identities are the
+ * section's); after an outline's change it is not - what was sent as new
+ * text loses its identity on the page, so that it is not kept by an
+ * identity the section no longer gives it.
+ *
  * The tabs' colours. A section's colour is in its file, so the tab of a
  * section the server has not read is grey. Where the page says that there
  * are such (data-ahead on its body), the script asks for the stylesheet
@@ -104,6 +127,13 @@
     })(el);
     return out.join('').replace(/[ \t\r\n\u000b]+$/, '');
   }
+  /* the outline a paragraph is in, where the page may rebuild it (data-o),
+   * or null */
+  function boxOf(el) {
+    var a = el;
+    while (a && a.nodeType === 1 && !(a.className === 'el' && a.getAttribute('data-o'))) a = a.parentNode;
+    return a && a.nodeType === 1 ? a : null;
+  }
   /* the page of a run: the number at the end of its <article>'s id */
   function pageOf(el) {
     var a = el;
@@ -118,6 +148,9 @@
   for (i = 0; i < runs.length; i++) {
     var el = runs[i];
     if (!/^[0-9a-f]{32}\.[0-9]{1,10}$/.test(el.getAttribute('data-k')) || pageOf(el) === null) continue;
+    /* a paragraph of an outline the page rebuilds is edited with its
+     * outline (below, "the outlines"), not on its own */
+    if (boxOf(el)) continue;
     /* the text the server has: what the view showed, then what was saved */
     el.oneSaved = textOf(el);
     el.setAttribute('contenteditable', 'true');
@@ -355,9 +388,988 @@
   }
   if (addPage) addPage.addEventListener('click', function () { nameBox(addPage, T('js.one.newpage'), makePage); });
 
+  /* ==== the editor: the ribbon, the outlines, pictures ===================== */
+
+  /* OneNote's paragraph styles in the order of the writer's (onepkg.h,
+   * ONE_STYLE_*), as it writes them: the font, the size in points, the
+   * colour (null: automatic), italic. A paragraph shows its style in its
+   * style attribute (onehtml.c, para_open); one given another style here
+   * gets that look, and its runs are measured against it. */
+  var STYLES = [
+    { f: 'Calibri', s: 11, c: null, i: false }, { f: 'Calibri', s: 16, c: '#1e4e79', i: false },
+    { f: 'Calibri', s: 14, c: '#2e75b5', i: false }, { f: 'Calibri', s: 12, c: '#5b9bd5', i: false },
+    { f: 'Calibri', s: 12, c: '#5b9bd5', i: true }, { f: 'Calibri', s: 11, c: '#2e75b5', i: false },
+    { f: 'Calibri', s: 11, c: '#2e75b5', i: true }, { f: 'Calibri Light', s: 20, c: null, i: false },
+    { f: 'Calibri', s: 9, c: '#595959', i: false }, { f: 'Calibri', s: 11, c: '#595959', i: true },
+    { f: 'Consolas', s: 11, c: null, i: false }
+  ];
+  var STYLE_NAMES = ['js.one.st.p', 'js.one.st.h1', 'js.one.st.h2', 'js.one.st.h3', 'js.one.st.h4', 'js.one.st.h5',
+                     'js.one.st.h6', 'js.one.st.title', 'js.one.st.cite', 'js.one.st.quote', 'js.one.st.code'];
+  var FONTS = ['Calibri', 'Calibri Light', 'Arial', 'Cambria', 'Consolas', 'Courier New', 'Georgia', 'Segoe UI',
+               'Tahoma', 'Times New Roman', 'Verdana'];
+  var SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
+  var LEVEL_PX = 36, HALF_INCH = 48, PART = 60000, PIC_MAX = 60 * 1024 * 1024, WEB_MAX = 1024;
+  var CHGWHY = {
+    conflict: 'js.one.chgconflict', denied: 'js.one.denied', unsupported: 'js.one.chgunsupported',
+    failed: 'js.one.failed'
+  };
+  var canvases = document.querySelectorAll('.cv');
+  var boxes = document.querySelectorAll('.el[data-o]');
+  var article = null;
+  /* the page shown, and its identity (data-g): without one the section is
+   * not one the page may change (it was not read through cobalt) */
+  function shownArticle() {
+    var t = document.querySelector('.page:target') || document.querySelector('.page');
+    return t && t.getAttribute('data-g') ? t : null;
+  }
+  function pageKey(a) { return a ? a.getAttribute('data-g') : null; }
+  function elOf(node, test) {
+    var a = node;
+    while (a && a !== body) {
+      if (a.nodeType === 1 && test(a)) return a;
+      a = a.parentNode;
+    }
+    return null;
+  }
+
+  /* ---- the ribbon ------------------------------------------------------ */
+  var rib = document.createElement('div'), ribBody = document.createElement('div');
+  var savedRange = null, painter = null, controls = {};
+  rib.className = 'rib';
+  rib.setAttribute('role', 'toolbar');
+  ribBody.className = 'ribb';
+  /* a small drawing for a button: SVG paths in a 20 x 20 box, in the
+   * button's colour */
+  var ICONS = {
+    undo: 'M7 5L3 9l4 4M3 9h9a4 4 0 010 8H8', redo: 'M13 5l4 4-4 4M17 9H8a4 4 0 000 8h4',
+    cut: 'M6 3l8 11M14 3L6 14M6 17a2 2 0 100-.1M14 17a2 2 0 100-.1',
+    copy: 'M7 6h9v11H7zM4 3h9v3M4 3v11h3', painter: 'M4 3h10v5H4zM14 5h2v5H9v3M8 13h2v5H8z',
+    paste: 'M5 4h10v14H5zM8 2h4v3H8zM8 9h4M8 12h4',
+    bullets: 'M4 5h1M4 10h1M4 15h1M8 5h9M8 10h9M8 15h9', numbers: 'M3 4h2v3M3 9h2l-2 3h2M8 5h9M8 10h9M8 15h9',
+    clear: 'M5 4h10M10 4L7 16M4 16l12-12', outdent: 'M8 5h9M8 10h9M8 15h9M5 7L2 10l3 3',
+    indent: 'M8 5h9M8 10h9M8 15h9M2 7l3 3-3 3', align: 'M3 5h14M3 10h9M3 15h14',
+    tag: 'M3 3h7l7 7-7 7-7-7zM7 7h.1', spell: 'M3 15l3-10 3 10M4 12h4M11 11l3 3 5-7',
+    picture: 'M3 4h14v12H3zM3 13l4-4 4 4 2-2 4 4M13 7h.1', table: 'M3 4h14v12H3zM3 8h14M3 12h14M8 4v12M12 4v12',
+    link: 'M8 12l4-4M7 9l-2 2a2.5 2.5 0 004 4l2-2M13 11l2-2a2.5 2.5 0 00-4-4l-2 2',
+    pen: 'M4 16l2-6 8-8 4 4-8 8zM4 16l4-2', reader: 'M3 5h6v11H3zM11 5h6v11h-6zM9 5c1 0 1 1 2 0',
+    collapse: 'M5 12l5-5 5 5'
+  };
+  function icon(name) {
+    var ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), path;
+    svg.setAttribute('viewBox', '0 0 20 20');
+    svg.setAttribute('width', '20');
+    svg.setAttribute('height', '20');
+    svg.setAttribute('aria-hidden', 'true');
+    path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', ICONS[name] || '');
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '1.4');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(path);
+    return svg;
+  }
+  /* a button of the ribbon: its tooltip and label the text of key; what it
+   * does, or nothing - greyed, its tooltip saying that this version does
+   * not do that yet. The text selected stays selected: the button takes no
+   * focus from it (mousedown is not let through). */
+  function button(parent, key, draw, text, act, big) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = big ? 'rbtn big' : 'rbtn';
+    b.title = T(key);
+    b.setAttribute('aria-label', T(key));
+    if (draw) b.appendChild(icon(draw));
+    if (text) {
+      var t = document.createElement('span');
+      t.textContent = text === true ? T(key) : text;
+      b.appendChild(t);
+    }
+    if (act) {
+      b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+      b.addEventListener('click', function () { restoreRange(); act(b); });
+    } else {
+      b.disabled = true;
+      b.title = T(key) + ' - ' + T('js.one.rib.later');
+    }
+    parent.appendChild(b);
+    return b;
+  }
+  /* a group: its rows of controls and its name below them */
+  function group(parent, key) {
+    var g = document.createElement('div'), rows = document.createElement('div'), name = document.createElement('div');
+    g.className = 'rgrp';
+    rows.className = 'rrows';
+    name.className = 'rname';
+    name.textContent = T(key);
+    g.appendChild(rows);
+    g.appendChild(name);
+    parent.appendChild(g);
+    return rows;
+  }
+  function row(parent) {
+    var r = document.createElement('div');
+    r.className = 'rrow';
+    parent.appendChild(r);
+    return r;
+  }
+  function choice(parent, key, values, act, cls) {
+    var sel = document.createElement('select'), k, o;
+    sel.className = cls;
+    sel.title = T(key);
+    sel.setAttribute('aria-label', T(key));
+    for (k = 0; k < values.length; k++) {
+      o = document.createElement('option');
+      o.value = String(values[k]);
+      o.textContent = String(values[k]);
+      sel.appendChild(o);
+    }
+    sel.addEventListener('change', function () { restoreRange(); act(sel.value); });
+    parent.appendChild(sel);
+    return sel;
+  }
+  /* a colour button: the colour chosen last drawn under its letter, and a
+   * list of OneNote's colours to choose another from */
+  var PALETTE = ['#000000', '#ffffff', '#ff0000', '#ffc000', '#ffff00', '#92d050', '#00b050', '#00b0f0', '#0070c0',
+                 '#7030a0', '#7f7f7f', '#c00000'];
+  function colourButton(parent, key, letter, first, act) {
+    var wrap = document.createElement('span'), b, bar, menu = document.createElement('div'), k;
+    var current = first;
+    wrap.className = 'rcol';
+    b = button(wrap, key, null, letter, function () { act(current); });
+    bar = document.createElement('i');
+    bar.style.background = current;
+    b.appendChild(bar);
+    menu.className = 'rmenu';
+    for (k = 0; k < PALETTE.length; k++) {
+      (function (c) {
+        var sw = document.createElement('button');
+        sw.type = 'button';
+        sw.className = 'rsw';
+        sw.title = c;
+        sw.style.background = c;
+        sw.addEventListener('mousedown', function (e) { e.preventDefault(); });
+        sw.addEventListener('click', function () {
+          current = c;
+          bar.style.background = c;
+          menu.style.display = 'none';
+          restoreRange();
+          act(c);
+        });
+        menu.appendChild(sw);
+      })(PALETTE[k]);
+    }
+    var more = button(wrap, key, null, '\u25be', function () {
+      menu.style.display = menu.style.display === 'block' ? 'none' : 'block';
+    });
+    more.className = 'rbtn rdrop';
+    wrap.appendChild(menu);
+    parent.appendChild(wrap);
+    return b;
+  }
+
+  var tabs = document.createElement('div'), tabBodies = {}, tabRow = [];
+  tabs.className = 'rtabs';
+  function tab(key, build, act) {
+    var t = document.createElement('button'), b = document.createElement('div');
+    t.type = 'button';
+    t.className = 'rtab';
+    t.textContent = T(key);
+    t.setAttribute('role', 'tab');
+    b.className = 'rtb';
+    if (build) build(b);
+    t.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    t.addEventListener('click', function () {
+      var k;
+      if (act) { act(); return; }
+      for (k = 0; k < tabRow.length; k++) {
+        tabRow[k].t.className = tabRow[k].t === t ? 'rtab on' : 'rtab';
+        tabRow[k].b.style.display = tabRow[k].t === t ? '' : 'none';
+      }
+      body.className = body.className.replace(/(^| )ribshut\b/g, '');
+    });
+    if (!build && !act) {
+      t.disabled = true;
+      t.title = T(key) + ' - ' + T('js.one.rib.later');
+    }
+    tabs.appendChild(t);
+    ribBody.appendChild(b);
+    tabRow.push({ t: t, b: b });
+    return t;
+  }
+
+  function buildHome(b) {
+    var g, r1, r2;
+    g = group(b, 'js.one.rib.gundo');
+    button(row(g), 'js.one.rib.undo', 'undo', null, function () { exec('undo'); });
+    button(row(g), 'js.one.rib.redo', 'redo', null, function () { exec('redo'); });
+    g = group(b, 'js.one.rib.gclip');
+    r1 = document.createElement('div');
+    r1.className = 'rcols';
+    g.appendChild(r1);
+    button(r1, 'js.one.rib.paste', 'paste', true, paste, true);
+    r2 = document.createElement('div');
+    r2.className = 'rstack';
+    r1.appendChild(r2);
+    button(row(r2), 'js.one.rib.cut', 'cut', true, function () { exec('cut'); });
+    button(row(r2), 'js.one.rib.copy', 'copy', true, function () { exec('copy'); });
+    controls.painter = button(row(r2), 'js.one.rib.painter', 'painter', true, takeLook);
+    g = group(b, 'js.one.rib.gtext');
+    r1 = row(g);
+    controls.font = choice(r1, 'js.one.rib.font', FONTS, function (v) { exec('fontName', v); }, 'rfont');
+    controls.size = choice(r1, 'js.one.rib.size', SIZES, setSize, 'rsize');
+    button(r1, 'js.one.rib.bullets', 'bullets', null, function () { setList('b'); });
+    button(r1, 'js.one.rib.numbering', 'numbers', null, function () { setList('n'); });
+    button(r1, 'js.one.rib.clear', 'clear', null, clearLook);
+    r2 = row(g);
+    controls.bold = button(r2, 'js.one.rib.bold', null, 'B', function () { exec('bold'); });
+    controls.italic = button(r2, 'js.one.rib.italic', null, 'I', function () { exec('italic'); });
+    controls.underline = button(r2, 'js.one.rib.underline', null, 'U', function () { exec('underline'); });
+    controls.strike = button(r2, 'js.one.rib.strike', null, 'abc', function () { exec('strikeThrough'); });
+    controls.sub = button(r2, 'js.one.rib.sub', null, 'x\u2082', function () { exec('subscript'); });
+    controls.sup = button(r2, 'js.one.rib.super', null, 'x\u00b2', function () { exec('superscript'); });
+    controls.bold.className += ' rb';
+    controls.italic.className += ' ri';
+    controls.underline.className += ' ru';
+    controls.strike.className += ' rs';
+    colourButton(r2, 'js.one.rib.highlight', 'ab', '#ffff00', function (c) { exec('hiliteColor', c); });
+    colourButton(r2, 'js.one.rib.colour', 'A', '#ff0000', function (c) { exec('foreColor', c); });
+    button(r2, 'js.one.rib.outdent', 'outdent', null, function () { setLevel(-1); });
+    button(r2, 'js.one.rib.indent', 'indent', null, function () { setLevel(1); });
+    button(r2, 'js.one.rib.align', 'align', null, null);
+    g = group(b, 'js.one.rib.gstyles');
+    r1 = document.createElement('div');
+    r1.className = 'rgal';
+    g.appendChild(r1);
+    controls.styles = [];
+    var k;
+    for (k = 0; k < 5; k++) controls.styles.push(styleTile(r1, k));
+    var more = document.createElement('div');
+    more.className = 'rmenu rstyles';
+    for (k = 5; k < STYLES.length; k++) styleTile(more, k);
+    r1.appendChild(more);
+    button(r1, 'js.one.rib.morestyles', null, '\u25be', function () {
+      more.style.display = more.style.display === 'block' ? 'none' : 'block';
+    }).className = 'rbtn rmore';
+    g = group(b, 'js.one.rib.gtags');
+    button(g, 'js.one.rib.tag', 'tag', true, null, true);
+    g = group(b, 'js.one.rib.gspell');
+    controls.spell = button(g, 'js.one.rib.spelling', 'spell', true, toggleSpelling, true);
+  }
+  function styleTile(parent, k) {
+    var t = document.createElement('button'), st = STYLES[k];
+    t.type = 'button';
+    t.className = 'rtile';
+    t.textContent = T(STYLE_NAMES[k]);
+    t.title = T(STYLE_NAMES[k]);
+    t.style.fontFamily = "'" + st.f + "'";
+    t.style.fontStyle = st.i ? 'italic' : 'normal';
+    if (st.c) t.style.color = st.c;
+    t.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    t.addEventListener('click', function () {
+      if (parent.className.indexOf('rmenu') >= 0) parent.style.display = 'none';
+      restoreRange();
+      setStyle(k);
+    });
+    parent.appendChild(t);
+    return t;
+  }
+  function buildInsert(b) {
+    var g = group(b, 'js.one.rib.gins');
+    button(g, 'js.one.rib.table', 'table', true, null, true);
+    button(g, 'js.one.rib.picture', 'picture', true, choosePicture, true);
+    button(g, 'js.one.rib.link', 'link', true, null, true);
+  }
+  function buildDraw(b) {
+    var g = group(b, 'js.one.rib.gdraw');
+    button(g, 'js.one.rib.pen', 'pen', true, null, true);
+  }
+  function buildView(b) {
+    var g = group(b, 'js.one.rib.gview');
+    button(g, 'js.one.rib.reader', 'reader', true, null, true);
+  }
+
+  tab('js.one.rib.file', null, null);
+  var homeTab = tab('js.one.rib.home', buildHome);
+  tab('js.one.rib.insert', buildInsert);
+  tab('js.one.rib.draw', buildDraw);
+  tab('js.one.rib.view', buildView);
+  tab('js.one.rib.print', null, function () { window.print(); });
+  var tell = document.createElement('span');
+  tell.className = 'rtell';
+  tell.textContent = T('js.one.rib.tellme');
+  tell.title = T('js.one.rib.tellme') + ' - ' + T('js.one.rib.later');
+  tabs.appendChild(tell);
+  var shut = button(tabs, 'js.one.rib.collapse', 'collapse', null, function () {
+    if (/(^| )ribshut\b/.test(body.className)) body.className = body.className.replace(/(^| )ribshut\b/g, '');
+    else body.className += ' ribshut';
+  });
+  shut.className = 'rbtn rshut';
+  rib.appendChild(tabs);
+  rib.appendChild(ribBody);
+  /* the Home tab first, as OneNote Online opens */
+  (function () {
+    var k;
+    for (k = 0; k < tabRow.length; k++) {
+      tabRow[k].t.className = tabRow[k].t === homeTab ? 'rtab on' : 'rtab';
+      tabRow[k].b.style.display = tabRow[k].t === homeTab ? '' : 'none';
+    }
+  })();
+  var one = document.querySelector('.one');
+  if (one) {
+    one.insertBefore(rib, one.firstChild);
+    body.className += ' ribbed';
+  }
+
+  /* ---- the selection, and the commands on it --------------------------- */
+  function editableOf(node) {
+    return elOf(node, function (a) { return a.getAttribute('contenteditable') === 'true'; });
+  }
+  document.addEventListener('selectionchange', function () {
+    var sel = window.getSelection && window.getSelection();
+    if (sel && sel.rangeCount && editableOf(sel.anchorNode)) {
+      savedRange = sel.getRangeAt(0).cloneRange();
+      showLook();
+    }
+  });
+  function restoreRange() {
+    var sel = window.getSelection && window.getSelection(), ed;
+    if (!savedRange || !sel) return;
+    ed = editableOf(savedRange.startContainer);
+    if (ed && document.activeElement !== ed) ed.focus();
+    sel.removeAllRanges();
+    sel.addRange(savedRange);
+  }
+  function exec(cmd, value) {
+    if (!savedRange || !editableOf(savedRange.startContainer)) return;
+    try { document.execCommand('styleWithCSS', false, true); } catch (e) { /* older browsers */ }
+    document.execCommand(cmd, false, value === undefined ? null : value);
+    touched(editableOf(savedRange.startContainer));
+  }
+  function paste() {
+    if (navigator.clipboard && navigator.clipboard.readText) {
+      navigator.clipboard.readText().then(function (t) {
+        restoreRange();
+        document.execCommand('insertText', false, String(t).replace(/\r\n?/g, '\n'));
+      }, function () { say(T('js.one.pasteblocked'), true); });
+    } else {
+      say(T('js.one.pasteblocked'), true);
+    }
+  }
+  /* a size in points: the browser's largest step first, then that span
+   * given the size asked for (execCommand knows sizes 1 to 7 only) */
+  function setSize(v) {
+    var ed = savedRange && editableOf(savedRange.startContainer), k, spans;
+    if (!ed) return;
+    exec('fontSize', '7');
+    spans = ed.querySelectorAll('span[style*="xxx-large"], font[size="7"]');
+    for (k = 0; k < spans.length; k++) {
+      spans[k].removeAttribute('size');
+      spans[k].style.fontSize = v + 'pt';
+    }
+    touched(ed);
+  }
+  function clearLook() {
+    exec('removeFormat');
+    exec('hiliteColor', 'transparent');
+  }
+  /* Format Painter: the look of the text at the caret taken, and given to
+   * the next text selected */
+  function takeLook() {
+    var n = savedRange && savedRange.startContainer, el;
+    if (!n) return;
+    el = n.nodeType === 1 ? n : n.parentNode;
+    painter = lookOf(el, paraOf(el));
+    controls.painter.className += ' on';
+  }
+  document.addEventListener('mouseup', function () {
+    var sel = window.getSelection && window.getSelection(), p = painter;
+    if (!p || !sel || sel.isCollapsed || !editableOf(sel.anchorNode)) return;
+    painter = null;
+    controls.painter.className = controls.painter.className.replace(/ on\b/g, '');
+    savedRange = sel.getRangeAt(0).cloneRange();
+    clearLook();
+    if (p.flags & 1) exec('bold');
+    if (p.flags & 2) exec('italic');
+    if (p.flags & 4) exec('underline');
+    if (p.flags & 8) exec('strikeThrough');
+    if (p.flags & 16) exec('superscript');
+    if (p.flags & 32) exec('subscript');
+    if (p.colour !== '-') exec('foreColor', '#' + p.colour);
+    if (p.highlight !== '-') exec('hiliteColor', '#' + p.highlight);
+    if (p.font !== '-') exec('fontName', p.font);
+    if (p.size) setSize(p.size / 2);
+  });
+  function toggleSpelling(b) {
+    var on = !/ on\b/.test(b.className), k, eds = document.querySelectorAll('[contenteditable="true"]');
+    b.className = on ? b.className + ' on' : b.className.replace(/ on\b/g, '');
+    for (k = 0; k < eds.length; k++) eds[k].setAttribute('spellcheck', on ? 'true' : 'false');
+  }
+  /* the paragraphs the selection touches, in an outline the page rebuilds */
+  function selectedParas() {
+    var r = savedRange, out = [], box, ps, k;
+    if (!r) return out;
+    box = elOf(r.startContainer, function (a) { return /(^| )el\b/.test(a.className); });
+    if (!box || box.getAttribute('contenteditable') !== 'true') return out;
+    ps = paras(box);
+    for (k = 0; k < ps.length; k++)
+      if (r.intersectsNode ? r.intersectsNode(ps[k]) : ps[k].contains(r.startContainer)) out.push(ps[k]);
+    return out;
+  }
+  function setStyle(k) {
+    var ps = selectedParas(), j;
+    for (j = 0; j < ps.length; j++) styleParagraph(ps[j], k);
+    if (ps.length) touched(boxOfPara(ps[0]));
+  }
+  function styleParagraph(p, k) {
+    var st = STYLES[k];
+    p.setAttribute('data-s', String(k));
+    p.style.fontFamily = "'" + st.f + "'";
+    p.style.fontSize = st.s + 'pt';
+    p.style.fontStyle = st.i ? 'italic' : '';
+    p.style.color = st.c || '';
+  }
+  function setList(kind) {
+    var ps = selectedParas(), all = ps.length > 0, j;
+    for (j = 0; j < ps.length; j++) if (ps[j].getAttribute('data-li') !== kind) all = false;
+    for (j = 0; j < ps.length; j++) {
+      if (all) {
+        ps[j].removeAttribute('data-li');
+        ps[j].removeAttribute('data-n');
+      } else {
+        ps[j].setAttribute('data-li', kind);
+      }
+    }
+    if (ps.length) {
+      renumber(boxOfPara(ps[0]));
+      touched(boxOfPara(ps[0]));
+    }
+  }
+  function setLevel(step) {
+    var ps = selectedParas(), j, l;
+    for (j = 0; j < ps.length; j++) {
+      l = levelOf(ps[j]) + step;
+      ps[j].setAttribute('data-l', String(l < 1 ? 1 : l > 9 ? 9 : l));
+    }
+    if (ps.length) {
+      renumber(boxOfPara(ps[0]));
+      touched(boxOfPara(ps[0]));
+    }
+  }
+  /* what the ribbon shows for the text at the caret: its font and size,
+   * whether it is bold, italic, underlined, struck through, its style */
+  function showLook() {
+    var n = savedRange && savedRange.startContainer, el, cs, p, k, fam;
+    if (!n || !controls.font) return;
+    el = n.nodeType === 1 ? n : n.parentNode;
+    cs = window.getComputedStyle(el);
+    fam = String(cs.fontFamily).split(',')[0].replace(/["']/g, '').replace(/^\s+|\s+$/g, '');
+    controls.font.value = FONTS.indexOf(fam) >= 0 ? fam : '';
+    k = Math.round(parseFloat(cs.fontSize) * 0.75 * 2) / 2;
+    controls.size.value = SIZES.indexOf(k) >= 0 ? String(k) : '';
+    p = lookOf(el, paraOf(el));
+    mark(controls.bold, parseInt(cs.fontWeight, 10) >= 600);
+    mark(controls.italic, cs.fontStyle === 'italic');
+    mark(controls.underline, (p.flags & 4) !== 0);
+    mark(controls.strike, (p.flags & 8) !== 0);
+    mark(controls.sup, (p.flags & 16) !== 0);
+    mark(controls.sub, (p.flags & 32) !== 0);
+    var para = paraOf(el), s = para ? parseInt(para.getAttribute('data-s') || '0', 10) : -1;
+    for (k = 0; k < controls.styles.length; k++) mark(controls.styles[k], k === s);
+  }
+  function mark(b, on) {
+    if (!b) return;
+    b.className = b.className.replace(/ on\b/g, '') + (on ? ' on' : '');
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+
+  /* ---- an outline's paragraphs, and their look ------------------------- */
+  function paras(box) {
+    var out = [], c;
+    for (c = box.firstChild; c; c = c.nextSibling)
+      if (c.nodeType === 1 && (c.nodeName === 'P' || c.nodeName === 'DIV' || c.nodeName === 'IMG')) out.push(c);
+    return out;
+  }
+  function paraOf(el) {
+    return elOf(el, function (a) {
+      return (a.nodeName === 'P' || a.nodeName === 'DIV') && a.parentNode && /(^| )el\b/.test(a.parentNode.className);
+    });
+  }
+  function boxOfPara(p) { return p ? p.parentNode : null; }
+  function levelOf(p) {
+    var l = parseInt(p.getAttribute('data-l') || '1', 10);
+    return l >= 1 && l <= 9 ? l : 1;
+  }
+  /* each paragraph's level kept from one deeper than the one before it,
+   * its indent, and the markers of its list: a number counts on while the
+   * items of a number list follow each other at one level */
+  function renumber(box) {
+    var ps = paras(box), count = [], prev = 0, k, l, li;
+    if (!box) return;
+    for (k = 0; k < ps.length; k++) {
+      l = levelOf(ps[k]);
+      if (l > prev + 1) l = prev + 1;
+      ps[k].setAttribute('data-l', String(l));
+      ps[k].style.marginLeft = ((l - 1) * LEVEL_PX) + 'px';
+      count.length = l + 1;
+      li = ps[k].getAttribute('data-li');
+      if (li === 'n') {
+        count[l] = (count[l] || 0) + 1;
+        ps[k].setAttribute('data-n', count[l] + '.');
+      } else {
+        count[l] = 0;
+        if (li === 'b') ps[k].setAttribute('data-n', ps[k].getAttribute('data-n') === null ||
+                                                     /^[0-9]+\.$/.test(ps[k].getAttribute('data-n'))
+                                                     ? '\u2022' : ps[k].getAttribute('data-n'));
+        else ps[k].removeAttribute('data-n');
+      }
+      prev = l;
+    }
+  }
+  function hex(c) {
+    var m = /rgba?\(\s*([0-9]+)\s*,\s*([0-9]+)\s*,\s*([0-9]+)(?:\s*,\s*([0-9.]+))?/.exec(String(c));
+    if (!m || (m[4] !== undefined && parseFloat(m[4]) === 0)) return null;
+    return [m[1], m[2], m[3]].map(function (v) {
+      var h = (+v).toString(16);
+      return h.length < 2 ? '0' + h : h;
+    }).join('');
+  }
+  function family(cs) {
+    return String(cs.fontFamily).split(',')[0].replace(/["']/g, '').replace(/^\s+|\s+$/g, '');
+  }
+  /* how the text in element el looks where it differs from its paragraph
+   * p, as the writer takes it: flags (bold 1, italic 2, underline 4,
+   * strike 8, superscript 16, subscript 32), the size in half-points, the
+   * colour and the highlight as rrggbb, the font ("-": the paragraph's) */
+  function lookOf(el, p) {
+    var f = { flags: 0, size: 0, colour: '-', highlight: '-', font: '-' }, a, cs, pcs, d, v, raised = false;
+    if (!p) return f;
+    cs = window.getComputedStyle(el);
+    pcs = window.getComputedStyle(p);
+    if (parseInt(cs.fontWeight, 10) >= 600 && parseInt(pcs.fontWeight, 10) < 600) f.flags |= 1;
+    if (cs.fontStyle === 'italic' && pcs.fontStyle !== 'italic') f.flags |= 2;
+    for (a = el; a && a !== p; a = a.parentNode) {
+      d = window.getComputedStyle(a);
+      v = String(d.textDecorationLine || d.textDecoration || '');
+      if (/underline/.test(v) || a.nodeName === 'U') f.flags |= 4;
+      if (/line-through/.test(v) || a.nodeName === 'S' || a.nodeName === 'STRIKE') f.flags |= 8;
+      if (d.verticalAlign === 'super' || a.nodeName === 'SUP') { f.flags |= 16; raised = true; }
+      if (d.verticalAlign === 'sub' || a.nodeName === 'SUB') { f.flags |= 32; raised = true; }
+      if (f.highlight === '-' && hex(d.backgroundColor)) f.highlight = hex(d.backgroundColor);
+    }
+    if ((f.flags & 48) === 48) f.flags &= ~32;
+    if (!raised && Math.abs(parseFloat(cs.fontSize) - parseFloat(pcs.fontSize)) > 0.2)
+      f.size = Math.round(parseFloat(cs.fontSize) * 0.75 * 2);
+    if (f.size && (f.size < 2 || f.size > 400)) f.size = 0;
+    if (family(cs) !== family(pcs) && /^[A-Za-z0-9 _-]{1,31}$/.test(family(cs))) f.font = family(cs);
+    if (hex(cs.color) && hex(cs.color) !== hex(pcs.color)) f.colour = hex(cs.color);
+    return f;
+  }
+  function fmtLine(f) {
+    return 'fmt ' + f.flags + ' ' + f.size + ' ' + f.colour + ' ' + f.highlight + ' ' + f.font;
+  }
+  /* a paragraph's runs: its text nodes, a <br> as a vertical tab, each
+   * with its look; runs of one look joined; blanks and line breaks at the
+   * end left out, as the view leaves them out (onehtml.c, shown_len) */
+  function runsOf(p) {
+    var out = [];
+    (function walk(n) {
+      var c, t, f, last;
+      for (c = n.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType === 3 || (c.nodeType === 1 && c.nodeName === 'BR')) {
+          t = c.nodeType === 3 ? String(c.nodeValue).replace(/[\r\n]+/g, ' ') : '\u000b';
+          if (!t) continue;
+          f = fmtLine(lookOf(c.nodeType === 3 ? c.parentNode : n, p));
+          last = out[out.length - 1];
+          if (last && last.f === f) last.t += t;
+          else out.push({ f: f, t: t });
+        } else if (c.nodeType === 1) {
+          walk(c);
+        }
+      }
+    })(p);
+    while (out.length) {
+      var l = out[out.length - 1];
+      l.t = l.t.replace(/[ \t\u000b]+$/, '');
+      if (l.t) break;
+      out.pop();
+    }
+    return out;
+  }
+  /* what a paragraph holds, as a string: its style and runs - what decides
+   * whether it is as it was shown (and kept by its identity) */
+  function contentOf(p) {
+    var r = runsOf(p), s = (p.getAttribute('data-s') || '0'), k;
+    for (k = 0; k < r.length; k++) s += '\n' + r[k].f + '\n' + r[k].t;
+    return s;
+  }
+
+  /* ---- the outlines the page rebuilds ----------------------------------- */
+  var dirty = [], sending = false, timer = null;
+  function outlinesPending() { return dirty.length > 0 || sending; }
+  function prepare(box) {
+    var ps = paras(box), k;
+    box.setAttribute('contenteditable', 'true');
+    box.setAttribute('spellcheck', 'true');
+    for (k = 0; k < ps.length; k++) {
+      if (ps[k].nodeName === 'IMG') ps[k].setAttribute('contenteditable', 'false');
+      else if (ps[k].getAttribute('data-k')) ps[k].oneShown = contentOf(ps[k]);
+    }
+    box.addEventListener('input', function () { touched(box); });
+    box.addEventListener('focusout', function () { if (dirty.indexOf(box) >= 0) flush(); });
+    box.addEventListener('keydown', function (e) {
+      /* Tab a level in, Shift+Tab a level out, as in OneNote */
+      if (e.keyCode === 9) {
+        e.preventDefault();
+        var sel = window.getSelection();
+        if (sel && sel.rangeCount) savedRange = sel.getRangeAt(0).cloneRange();
+        setLevel(e.shiftKey ? -1 : 1);
+      }
+    });
+    box.addEventListener('paste', function (e) {
+      /* pasted as text: its lines as paragraphs the browser makes */
+      var data = e.clipboardData || window.clipboardData, t;
+      if (!data) return;
+      e.preventDefault();
+      t = String(data.getData('text/plain') || data.getData('Text') || '').replace(/\r\n?/g, '\n');
+      document.execCommand('insertText', false, t);
+    });
+  }
+  var k0;
+  try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) { /* older browsers */ }
+  for (k0 = 0; k0 < boxes.length; k0++) prepare(boxes[k0]);
+  function touched(box) {
+    if (!box || !box.getAttribute('data-o')) return;
+    if (dirty.indexOf(box) < 0) dirty.push(box);
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(flush, 1500);
+  }
+  /* the change of an outline as run_onechange reads it: the formats its
+   * runs use, then each paragraph - a picture and a paragraph as it was
+   * shown by its identity, any other with its runs */
+  function describe(box, used) {
+    var g = pageKey(elOf(box, function (a) { return a.nodeName === 'ARTICLE'; }));
+    var lines = ['outline ' + g + ' ' + box.getAttribute('data-o') + ' 0 0 0'];
+    return describeParas(box, lines, used);
+  }
+  /* text the browser put straight into the outline - after all of it was
+   * deleted and typed anew - gathered into paragraphs of its own, so that
+   * every line of the outline is a paragraph. The line breaks between the
+   * view's paragraphs (onehtml.c writes each on a line) are no text of the
+   * outline: they go. */
+  function normalize(box) {
+    var c = box.firstChild, p = null, next;
+    while (c) {
+      next = c.nextSibling;
+      if (c.nodeType === 1 && (c.nodeName === 'P' || c.nodeName === 'DIV' || c.nodeName === 'IMG')) {
+        p = null;
+      } else if (c.nodeType === 3 && !p && /^[ \t\r\n]*$/.test(c.nodeValue)) {
+        box.removeChild(c);
+      } else if (c.nodeType === 3 || c.nodeType === 1) {
+        if (!p) {
+          p = document.createElement('p');
+          p.setAttribute('data-l', '1');
+          p.setAttribute('data-s', '0');
+          styleParagraph(p, 0);
+          box.insertBefore(p, c);
+        }
+        p.appendChild(c);
+      }
+      c = next;
+    }
+  }
+  function describeParas(box, lines, used) {
+    var ps, fmts = [], plines = [], kept = {}, k, j, p, r, head, key, li, idx;
+    normalize(box);
+    ps = paras(box);
+    renumber(box);
+    for (k = 0; k < ps.length; k++) {
+      p = ps[k];
+      li = p.getAttribute('data-li') === 'b' ? 1 : p.getAttribute('data-li') === 'n' ? 2 : 0;
+      head = 'para ' + levelOf(p) + ' ' + (parseInt(p.getAttribute('data-s') || '0', 10) || 0) + ' ' + li;
+      key = p.getAttribute(p.nodeName === 'IMG' ? 'data-c' : 'data-k');
+      if (p.nodeName === 'IMG') {
+        if (!key) continue;
+        plines.push('para ' + levelOf(p) + ' 0 0 ' + key);
+        continue;
+      }
+      if (key && !kept[key] && typeof p.oneShown === 'string' && contentOf(p) === p.oneShown) {
+        kept[key] = 1;
+        plines.push(head + ' ' + key);
+        continue;
+      }
+      used.push(p);
+      plines.push(head);
+      r = runsOf(p);
+      for (j = 0; j < r.length; j++) {
+        idx = fmts.indexOf(r[j].f);
+        if (idx < 0) { fmts.push(r[j].f); idx = fmts.length - 1; }
+        plines.push('run ' + idx + ' ' + r[j].t);
+      }
+    }
+    return lines.concat(fmts, plines).join('\n') + '\n';
+  }
+  function blank(box) {
+    var ps, k;
+    normalize(box);
+    ps = paras(box);
+    for (k = 0; k < ps.length; k++) if (ps[k].nodeName === 'IMG' || runsOf(ps[k]).length) return false;
+    return true;
+  }
+  /* the outlines changed, one after another */
+  function flush() {
+    var box, text, used = [], g;
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (sending || !dirty.length) return;
+    box = dirty.shift();
+    g = pageKey(elOf(box, function (a) { return a.nodeName === 'ARTICLE'; }));
+    if (!g) return;
+    if (blank(box)) {
+      text = 'remove ' + g + ' ' + box.getAttribute('data-o') + '\n';
+    } else {
+      text = describe(box, used);
+    }
+    sendChange(text, function (ok) {
+      var k;
+      if (ok && /^remove /.test(text)) {
+        if (box.parentNode) box.parentNode.removeChild(box);
+      } else if (ok) {
+        /* what went as new text has an identity the page does not know */
+        for (k = 0; k < used.length; k++) {
+          used[k].removeAttribute('data-k');
+          used[k].oneShown = undefined;
+        }
+      } else if (dirty.indexOf(box) < 0) {
+        box.className += ' unsaved';
+      }
+      flush();
+    });
+  }
+  function sendChange(text, done, reload) {
+    var x = new XMLHttpRequest();
+    if (unescape(encodeURIComponent(text)).length > 65535) {
+      say(T('js.one.chgbig'), true);
+      done(false);
+      return;
+    }
+    sending = true;
+    say(T('js.one.saving'), false);
+    x.open('POST', '/oo/s/' + SID + '/onechange?s=' + SEC, true);
+    x.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');
+    x.onreadystatechange = function () {
+      var a = null;
+      if (x.readyState !== 4) return;
+      sending = false;
+      try { a = JSON.parse(x.responseText); } catch (e) { a = null; }
+      if (x.status === 200 && a && a.ok === true) {
+        say(T('js.one.saved'), false);
+        if (reload) {
+          location.reload();
+          return;
+        }
+        done(true);
+      } else {
+        say(T(CHGWHY[a && a.why] || CHGWHY.failed), true);
+        done(false);
+      }
+    };
+    x.send(text);
+  }
+
+  /* ---- a new outline: a click on an empty place, text dropped --------- */
+  function placeOf(cv, e) {
+    var r = cv.getBoundingClientRect();
+    var x = Math.max(0, e.clientX - r.left), y = Math.max(0, e.clientY - r.top);
+    return { x: x, y: y, hx: (x / HALF_INCH).toFixed(2), hy: (y / HALF_INCH).toFixed(2) };
+  }
+  function newBox(cv, at, text) {
+    var box = document.createElement('div'), lines = String(text || '').split('\n'), k, p, g;
+    box.className = 'el newbox';
+    box.style.margin = at.y + 'px 0 0 ' + at.x + 'px';
+    box.style.width = (12 * HALF_INCH) + 'px';
+    box.setAttribute('contenteditable', 'true');
+    box.setAttribute('spellcheck', 'true');
+    for (k = 0; k < lines.length; k++) {
+      p = document.createElement('p');
+      p.setAttribute('data-l', '1');
+      p.setAttribute('data-s', '0');
+      styleParagraph(p, 0);
+      if (lines[k]) p.textContent = lines[k].replace(/\t/g, ' ');
+      else p.appendChild(document.createElement('br'));
+      box.appendChild(p);
+    }
+    cv.appendChild(box);
+    g = pageKey(elOf(cv, function (a) { return a.nodeName === 'ARTICLE'; }));
+    function send() {
+      var used = [];
+      if (blank(box)) {
+        if (box.parentNode) box.parentNode.removeChild(box);
+        return;
+      }
+      box.removeAttribute('contenteditable');
+      sendChange(describeParas(box, ['outline ' + g + ' new ' + at.hx + ' ' + at.hy + ' 12'], used),
+                 function (ok) { if (!ok) box.className += ' unsaved'; }, true);
+    }
+    if (text) {
+      send();
+    } else {
+      box.addEventListener('focusout', function () { setTimeout(send, 0); });
+      box.focus();
+    }
+    return box;
+  }
+  function emptyPlace(e, cv) {
+    var t = e.target;
+    return t === cv || (t.nodeName === 'ARTICLE' && t.contains(cv));
+  }
+  var c0;
+  for (c0 = 0; c0 < canvases.length; c0++) {
+    (function (cv) {
+      var art = elOf(cv, function (a) { return a.nodeName === 'ARTICLE'; });
+      if (!art || !art.getAttribute('data-g')) return;
+      cv.addEventListener('click', function (e) {
+        if (emptyPlace(e, cv) && !document.querySelector('.newbox[contenteditable]')) newBox(cv, placeOf(cv, e), '');
+      });
+      cv.addEventListener('dragover', function (e) {
+        if (elOf(e.target, function (a) { return a.getAttribute('contenteditable') === 'true'; }) &&
+            !(e.dataTransfer && e.dataTransfer.types && hasFiles(e.dataTransfer))) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      });
+      cv.addEventListener('drop', function (e) {
+        var dt = e.dataTransfer, at = placeOf(cv, e), f, k, text;
+        if (!dt) return;
+        if (hasFiles(dt)) {
+          e.preventDefault();
+          for (k = 0; k < dt.files.length; k++) {
+            f = dt.files[k];
+            if (/^image\/(png|jpeg)$/.test(f.type)) { addPicture(cv, at, f); return; }
+          }
+          say(T('js.one.pickind'), true);
+          return;
+        }
+        if (editableOf(e.target)) return;
+        text = String(dt.getData('text/plain') || dt.getData('Text') || '').replace(/\r\n?/g, '\n');
+        if (!text) return;
+        e.preventDefault();
+        newBox(cv, at, text);
+      });
+    })(canvases[c0]);
+  }
+  function hasFiles(dt) {
+    var k;
+    if (!dt.types) return false;
+    for (k = 0; k < dt.types.length; k++) if (dt.types[k] === 'Files') return true;
+    return false;
+  }
+
+  /* ---- pictures -------------------------------------------------------- */
+  var chooser = document.createElement('input');
+  chooser.type = 'file';
+  chooser.accept = 'image/png,image/jpeg';
+  chooser.style.display = 'none';
+  body.appendChild(chooser);
+  function choosePicture() {
+    chooser.value = '';
+    chooser.click();
+  }
+  chooser.addEventListener('change', function () {
+    var art = shownArticle(), cv = art && art.querySelector('.cv'), f = chooser.files && chooser.files[0];
+    if (!cv || !f) return;
+    if (!/^image\/(png|jpeg)$/.test(f.type)) { say(T('js.one.pickind'), true); return; }
+    /* below what the page has, at the left of its text */
+    addPicture(cv, { x: HALF_INCH, y: cv.scrollHeight + 12, hx: '1.00', hy: ((cv.scrollHeight + 12) / HALF_INCH).toFixed(2) }, f);
+  });
+  /* a picture: its bytes and its size read, a web version made where it is
+   * larger than 1024 pixels, both uploaded in parts, then the change sent;
+   * the page is read again with it */
+  function addPicture(cv, at, file) {
+    var art = elOf(cv, function (a) { return a.nodeName === 'ARTICLE'; }), g = pageKey(art);
+    var ext = file.type === 'image/png' ? '.png' : '.jpg', rd = new FileReader();
+    if (!g) return;
+    if (file.size > PIC_MAX) { say(T('js.one.picbig'), true); return; }
+    say(T('js.one.picadding'), false);
+    rd.onload = function () {
+      var url = String(rd.result), img = new Image();
+      img.onload = function () {
+        var w = img.naturalWidth, h = img.naturalHeight, sw = Math.min(w, 600), sh = Math.round(h * sw / w);
+        /* half-inches, at least a tenth of one (5 px): the writer takes no
+         * smaller size (onepkg.c, PIC_SIZE_MIN) */
+        function hi(px) { return Math.max(0.1, px / HALF_INCH).toFixed(2); }
+        var orig = dataBytes(url), web = null;
+        if (Math.max(w, h) > WEB_MAX) {
+          var scale = WEB_MAX / Math.max(w, h), c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(w * scale));
+          c.height = Math.max(1, Math.round(h * scale));
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          web = dataBytes(c.toDataURL(file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.85));
+        }
+        upload(web ? concat(orig, web) : orig, function (ok) {
+          if (!ok) { say(T('js.one.failed'), true); return; }
+          sendChange('picture ' + g + ' ' + at.hx + ' ' + at.hy + ' ' + hi(sw) + ' ' + hi(sh) + ' ' + hi(w) + ' ' +
+                     hi(h) + ' ' + ext + ' ' + orig.length + '\n', function () {}, true);
+        });
+      };
+      img.onerror = function () { say(T('js.one.pickind'), true); };
+      img.src = url;
+    };
+    rd.readAsDataURL(file);
+  }
+  function dataBytes(url) {
+    var b = atob(url.slice(url.indexOf(',') + 1)), out = new Uint8Array(b.length), k;
+    for (k = 0; k < b.length; k++) out[k] = b.charCodeAt(k);
+    return out;
+  }
+  function concat(a, b) {
+    var out = new Uint8Array(a.length + b.length);
+    out.set(a, 0);
+    out.set(b, a.length);
+    return out;
+  }
+  function upload(bytes, done) {
+    var n = 0;
+    function next() {
+      var x;
+      if (n * PART >= bytes.length) { done(true); return; }
+      x = new XMLHttpRequest();
+      x.open('POST', '/oo/s/' + SID + '/oneup?s=' + SEC + '&n=' + n, true);
+      x.setRequestHeader('Content-Type', 'application/octet-stream');
+      x.onreadystatechange = function () {
+        if (x.readyState !== 4) return;
+        if (x.status !== 200) { done(false); return; }
+        n++;
+        next();
+      };
+      x.send(bytes.subarray(n * PART, Math.min(bytes.length, (n + 1) * PART)));
+    }
+    next();
+  }
+  /* a picture on the page: chosen by a click, taken away with Delete */
+  var picked = null;
+  document.addEventListener('click', function (e) {
+    var box = elOf(e.target, function (a) { return a.className.indexOf && /(^| )el\b/.test(a.className) &&
+                                                      a.getAttribute('data-p'); });
+    if (picked && picked !== box) picked.className = picked.className.replace(/ picked\b/g, '');
+    picked = box;
+    if (box && !/ picked\b/.test(box.className)) box.className += ' picked';
+  });
+  document.addEventListener('keydown', function (e) {
+    var g;
+    if (!picked || (e.keyCode !== 46 && e.keyCode !== 8) || editableOf(document.activeElement)) return;
+    e.preventDefault();
+    g = pageKey(elOf(picked, function (a) { return a.nodeName === 'ARTICLE'; }));
+    if (g) sendChange('remove ' + g + ' ' + picked.getAttribute('data-p') + '\n', function () {}, true);
+  });
+
   /* leaving the page with a change not yet saved: the browser asks */
   window.addEventListener('beforeunload', function (e) {
     var k;
+    if (outlinesPending()) {
+      e.preventDefault();
+      e.returnValue = '';
+      return '';
+    }
     for (k = 0; k < runs.length; k++)
       if (typeof runs[k].oneSaved === 'string' && textOf(runs[k]) !== runs[k].oneSaved) {
         e.preventDefault();

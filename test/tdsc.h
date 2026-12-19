@@ -40,6 +40,12 @@
  * written in. Tests only; product code builds its views with dsc_view /
  * dsc64_view, which check their arguments. */
 #define T64(p, n) (&(struct dsc64$descriptor){ 1, DSC$K_DTYPE_T, DSC$K_CLASS_S, -1, (uint64_t) (n), (char *) (p) })
+/* n elements of a C array from p on as an array descriptor (README, coding
+ * standard 21: what the product takes for a table) */
+#ifndef TA
+#define TA(p, n) (&(struct dsc$descriptor_a){ (unsigned short) sizeof *(p), DSC$K_DTYPE_Z, DSC$K_CLASS_A, \
+                                              (char *) (p), 0, 0, { 0 }, 1, (unsigned int) ((n) * sizeof *(p)) })
+#endif
 #define T32(p, n) (&(struct dsc$descriptor){ (unsigned short) (n), DSC$K_DTYPE_T, DSC$K_CLASS_S, (char *) (p) })
 /* what a 64-bit string holds, as the tests compare it with memcmp */
 #define D64P(d) ((const unsigned char *) (d).dsc64$pq_pointer)

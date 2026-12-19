@@ -662,11 +662,26 @@ same tree the mail client holds; it has no copy of anything here.
      callers it cannot see (this one): only there does a check already
      written as `_OPT` count as the interface's word; in a program, where
      every caller is in view, an `_OPT` no caller needs is made strict.
+     `copy_ok` names a program's functions that copy a whole block into
+     their first argument besides `mem_move` (the server's `arr_get`, its
+     checked copy of an element out of an array descriptor): a function
+     that hands its block parameter to one, with the block's whole size,
+     makes the block and gets no check of it. `writes_through` names the
+     functions that write the memory their first argument describes
+     although they take the descriptor as a pointer to const (the
+     server's `wr_le32`, `arr_set_ptr` ...): a function that hands them
+     `&g` of a file-scope table changes `g`. A table declared with its
+     descriptor (`$ARRAY(g, g_)`) is the variable `g_`, and a function
+     that hands out a writable pointer into it (`arr_ref(&g, ...)`) is its
+     accessor: a caller that stores through what the accessor returns, or
+     hands it to a parameter that is not const, changes `g_`.
    - `check_dsc.py --config FILE`: the sources, the context (whose
      control block types and makers a program uses), and the exceptions
      of rules 1, 3 and 4, each with its reason and, where it is allowed in
-     some files only, those files; the README sentence that counts the
-     program's control block types.
+     some files only, those files; `copy_ok` as for `fnheader.py` - a
+     local block whose first use is such a copy is made, as one copied
+     with `mem_move` is; the README sentence that counts the program's
+     control block types.
    - `check_jumps.py --config FILE`: the sources, those held to the whole
      rule with their early returns and why, and the README passage that
      names them.

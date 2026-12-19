@@ -572,6 +572,7 @@ static int xml_attr(const struct dsc64$descriptor *x, const xtok *t, const struc
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
 *   2026-12-13  Bruli       Claude       Its check of x strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -581,14 +582,16 @@ static void keep_code(const struct dsc64$descriptor *x, size_t at, size_t end, s
     DSC64_IN(x);
     DSC_IN(code);
     static const $DESCRIPTOR(k_unknown, "unknown");
-    char kept[CODE_MAX];
+    char kept_[CODE_MAX];
     unsigned short n = 0;
-    struct dsc$descriptor v;
+    struct dsc$descriptor kept, v;
+    /* the letters and digits, written through a descriptor of the field */
+    dsc_view(&kept, kept_, sizeof kept_);
     while (at < end && n < CODE_MAX) {
         uint8_t c = byte_at(x, at++);
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) kept[n++] = (char) c;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) ch_put(&kept, n++, c);
     }
-    dsc_view(&v, kept, n);
+    dsc_part(&v, &kept, 0, n);
     str$copy_dx(code, n ? &v : &k_unknown);
 }
 
@@ -768,6 +771,7 @@ static int is_lws(uint8_t c)
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a MIME message's own headers)
 *   2026-12-13  Bruli       Claude       Its check of b strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -778,7 +782,7 @@ static int ci_at(const struct dsc64$descriptor *b, size_t i, size_t end, const s
     DSC_IN(lit);
     size_t k, n = lit->dsc$w_length;
     int ok = end >= i && n <= end - i;
-    for (k = 0; ok && k < n; k++) ok = lower(byte_at(b, i + k)) == (uint8_t) lit->dsc$a_pointer[k];
+    for (k = 0; ok && k < n; k++) ok = lower(byte_at(b, i + k)) == ch_at(lit, k);
     return ok;
 }
 
@@ -837,6 +841,7 @@ static int mime_starts(const struct dsc64$descriptor *b, size_t at)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a MIME message's own headers)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -846,7 +851,7 @@ static int is_tchar(uint8_t c)
     static const $DESCRIPTOR(k_special, "()<>@,;:\\\"/[]?=");
     size_t k;
     int ok = c > 0x20u && c < 0x7Fu;
-    for (k = 0; ok && k < k_special.dsc$w_length; k++) ok = c != (uint8_t) k_special.dsc$a_pointer[k];
+    for (k = 0; ok && k < k_special.dsc$w_length; k++) ok = c != ch_at(&k_special, k);
     return ok;
 }
 
@@ -867,6 +872,7 @@ static int is_tchar(uint8_t c)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a MIME message's own headers)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -876,7 +882,7 @@ static int is_bchar(uint8_t c)
     static const $DESCRIPTOR(k_more, "'()+_,-./:=? ");
     size_t k;
     int ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
-    for (k = 0; !ok && k < k_more.dsc$w_length; k++) ok = c == (uint8_t) k_more.dsc$a_pointer[k];
+    for (k = 0; !ok && k < k_more.dsc$w_length; k++) ok = c == ch_at(&k_more, k);
     return ok;
 }
 
@@ -1085,8 +1091,8 @@ static unsigned int mime_boundary(const struct dsc64$descriptor *b, size_t i, si
     /* what was kept, as a string: 1 to 70 characters of the boundary's set,
      * the last not a blank (the loop is over that string, by its length) */
     dsc_part(&value, &room, 0, nb);
-    ok = ok && found && value.dsc$w_length >= 1u && value.dsc$a_pointer[value.dsc$w_length - 1u] != ' ';
-    for (k = 0; ok && k < value.dsc$w_length; k++) ok = is_bchar((uint8_t) value.dsc$a_pointer[k]);
+    ok = ok && found && value.dsc$w_length >= 1u && ch_at(&value, value.dsc$w_length - 1u) != ' ';
+    for (k = 0; ok && k < value.dsc$w_length; k++) ok = is_bchar((uint8_t) ch_at(&value, k));
     if (ok) st = $VMS_STATUS_SUCCESS(str$copy_dx(bnd, &value)) ? ONE_S_OK : ONE_E_NOMEM;
     return st;
 }
@@ -1275,7 +1281,7 @@ static unsigned int mime_head(const struct dsc64$descriptor *b, size_t at, struc
 *       b          dsc64$descriptor *  const           IN
 *       start      size_t              -               IN
 *       bnd        dsc$descriptor *    const           IN
-*       p          xpart *             -               OUT
+*       p          dsc$descriptor_a *  const           IN
 *       np         size_t *            -               OUT
 *       why        dsc$descriptor **   const           OUT
 *
@@ -1289,15 +1295,18 @@ static unsigned int mime_head(const struct dsc64$descriptor *b, size_t at, struc
 *   2026-12-13  Bruli       Claude       The boundary a message's headers name; transport padding
 *   2026-12-13  Bruli       Claude       The boundary a view of the body or the string given; no delimiter copied
 *   2026-12-13  Bruli       Claude       Its check of b strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int xop_parts(const struct dsc64$descriptor *b, size_t start, const struct dsc$descriptor *bnd, xpart *p,
-                     size_t *np, const struct dsc$descriptor **why)
+static int xop_parts(const struct dsc64$descriptor *b, size_t start, const struct dsc$descriptor *bnd,
+                     const struct dsc$descriptor_a *p, size_t *np, const struct dsc$descriptor **why)
 {
     DSC64_IN(b);
     DSC_IN_OPT(bnd);
+    ARR_IN(p);
+    xpart x;
     static const $DESCRIPTOR(k_crlf, "\r\n");
     static const $DESCRIPTOR(k_blank, "\r\n\r\n");
     static const $DESCRIPTOR(k_dash, "--");
@@ -1334,19 +1343,19 @@ static int xop_parts(const struct dsc64$descriptor *b, size_t start, const struc
     pos = eol + 2u;
     while (more) {
         next = find_delim(b, pos, n, bd);
-        if (next == n || *np == XOP_PARTS_MAX) {
+        if (next == n || *np == arr_count(p)) {
             ONE_WHY(why, "cobalt: the answer's MIME parts do not end, or are too many");
             return 0;
         }
-        p[*np].hdr_at = pos;
-        p[*np].hdr_end = find(b, pos, next, &k_blank);
-        if (p[*np].hdr_end == next) {
+        x.hdr_at = pos;
+        x.hdr_end = find(b, pos, next, &k_blank);
+        if (x.hdr_end == next) {
             ONE_WHY(why, "cobalt: an answer's MIME part has no end to its headers");
             return 0;
         }
-        p[*np].at = p[*np].hdr_end + 4u;
-        p[*np].end = next;
-        (*np)++;
+        x.at = x.hdr_end + 4u;
+        x.end = next;
+        arr_put(p, (*np)++, &x, sizeof x);
         pos = next + 4u + bd->dsc$w_length;
         if (bytes_at(b, pos, &k_dash)) {
             more = 0;
@@ -1382,7 +1391,7 @@ static int xop_parts(const struct dsc64$descriptor *b, size_t start, const struc
 *       x          dsc64$descriptor *  const           IN
 *       h0         size_t              -               IN
 *       h1         size_t              -               IN
-*       p          xpart *             const           IN
+*       p          dsc$descriptor_a *  const           IN
 *       np         size_t              -               IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if x is not a
@@ -1394,13 +1403,16 @@ static int xop_parts(const struct dsc64$descriptor *b, size_t start, const struc
 *   2026-12-12  Bruli       Claude       New (the XML around a cobalt answer)
 *   2026-12-13  Bruli       Claude       One return; the Content-ID compared as descriptors, not through a pointer
 *   2026-12-13  Bruli       Claude       Its check of x strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static size_t part_named(const struct dsc64$descriptor *x, size_t h0, size_t h1, const xpart *p, size_t np)
+static size_t part_named(const struct dsc64$descriptor *x, size_t h0, size_t h1, const struct dsc$descriptor_a *p,
+                         size_t np)
 {
     DSC64_IN(x);
+    ARR_IN(p);
     static const $DESCRIPTOR(k_cid, "cid:");
     static const $DESCRIPTOR(k_amp, "&amp;");
     static const $DESCRIPTOR(k_lt, "&lt;");
@@ -1408,10 +1420,13 @@ static size_t part_named(const struct dsc64$descriptor *x, size_t h0, size_t h1,
     static const $DESCRIPTOR(k_quot, "&quot;");
     static const $DESCRIPTOR(k_apos, "&apos;");
     static const $DESCRIPTOR(k_header, "content-id:");
-    uint8_t id[CID_MAX];
-    struct dsc64$descriptor want, here;
+    uint8_t id_[CID_MAX];
+    struct dsc64$descriptor id, want, here;
+    xpart xp;
     size_t n = 0, i, k, found = np, eol, v0, v1;
     int ok;
+
+    dsc64_view(&id, id_, sizeof id_);
 
     /* the id the href names, decoded into id - a store there only where
      * id has a place left (the first test of every turn) */
@@ -1419,35 +1434,37 @@ static size_t part_named(const struct dsc64$descriptor *x, size_t h0, size_t h1,
     i = h0 + k_cid.dsc$w_length;
     while (ok && i < h1) {
         uint8_t c = byte_at(x, i);
-        if (n == sizeof id) {
+        if (n == sizeof id_) {
             ok = 0;
         } else if (c == '&') {
-            if (bytes_at(x, i, &k_amp)) { id[n++] = '&'; i += k_amp.dsc$w_length; }
-            else if (bytes_at(x, i, &k_lt)) { id[n++] = '<'; i += k_lt.dsc$w_length; }
-            else if (bytes_at(x, i, &k_gt)) { id[n++] = '>'; i += k_gt.dsc$w_length; }
-            else if (bytes_at(x, i, &k_quot)) { id[n++] = '"'; i += k_quot.dsc$w_length; }
-            else if (bytes_at(x, i, &k_apos)) { id[n++] = '\''; i += k_apos.dsc$w_length; }
+            if (bytes_at(x, i, &k_amp)) { wr_u8(&id, n++, '&'); i += k_amp.dsc$w_length; }
+            else if (bytes_at(x, i, &k_lt)) { wr_u8(&id, n++, '<'); i += k_lt.dsc$w_length; }
+            else if (bytes_at(x, i, &k_gt)) { wr_u8(&id, n++, '>'); i += k_gt.dsc$w_length; }
+            else if (bytes_at(x, i, &k_quot)) { wr_u8(&id, n++, '"'); i += k_quot.dsc$w_length; }
+            else if (bytes_at(x, i, &k_apos)) { wr_u8(&id, n++, '\''); i += k_apos.dsc$w_length; }
             else ok = 0;
         } else if (c == '%' && h1 - i > 2u) {
             uint8_t a = lower(byte_at(x, i + 1u)), b = lower(byte_at(x, i + 2u));
             unsigned hi = a >= '0' && a <= '9' ? (unsigned) (a - '0') : a >= 'a' && a <= 'f' ? (unsigned) (a - 'a' + 10) : 16u;
             unsigned lo = b >= '0' && b <= '9' ? (unsigned) (b - '0') : b >= 'a' && b <= 'f' ? (unsigned) (b - 'a' + 10) : 16u;
             if (hi == 16u || lo == 16u) ok = 0;
-            else { id[n++] = (uint8_t) ((hi << 4) | lo); i += 3u; }
+            else { wr_u8(&id, n++, (hi << 4) | lo); i += 3u; }
         } else {
-            id[n++] = c;
+            wr_u8(&id, n++, c);
             i++;
         }
     }
     /* the id as a descriptor: what a part's header holds is compared with
      * it as one piece of the body with another string */
-    ok = ok && n > 0 && $VMS_STATUS_SUCCESS(dsc64_view(&want, id, n));
+    ok = ok && n > 0;
+    dsc64_part(&want, &id, 0, n);
     /* the part whose Content-ID is that id */
     for (k = 0; ok && k < np && found == np; k++) {
-        i = p[k].hdr_at;
-        while (i < p[k].hdr_end && found == np) {
+        arr_get(&xp, sizeof xp, p, k);
+        i = xp.hdr_at;
+        while (i < xp.hdr_end && found == np) {
             eol = i;
-            while (eol < p[k].hdr_end && byte_at(x, eol) != '\r') eol++;
+            while (eol < xp.hdr_end && byte_at(x, eol) != '\r') eol++;
             if (ci_at(x, i, eol, &k_header)) {
                 v0 = i + k_header.dsc$w_length;
                 v1 = eol;
@@ -1539,7 +1556,6 @@ static unsigned int b64_decode(unsigned int zone, const struct dsc64$descriptor 
     size_t i, chars = 0, pad = 0, out_n, o = 0;
     uint32_t acc = 0;
     unsigned v, k = 0;
-    uint8_t *w;
 
     for (i = at; i < end; i++) {
         v = b64_value(byte_at(x, i));
@@ -1559,16 +1575,16 @@ static unsigned int b64_decode(unsigned int zone, const struct dsc64$descriptor 
         ONE_WHY(why, "out of memory");
         return ONE_E_NOMEM;
     }
-    w = (uint8_t *) bin->dsc64$pq_pointer;
+    /* the bytes written through bin, which is out_n long (wr_u8) */
     for (i = at; i < end; i++) {
         v = b64_value(byte_at(x, i));
         if (v < 64u) {
             acc = (acc << 6) | v;
             k++;
             if (k == 4u) {
-                if (o < out_n) w[o++] = (uint8_t) (acc >> 16);
-                if (o < out_n) w[o++] = (uint8_t) (acc >> 8);
-                if (o < out_n) w[o++] = (uint8_t) acc;
+                if (o < out_n) wr_u8(bin, o++, acc >> 16);
+                if (o < out_n) wr_u8(bin, o++, acc >> 8);
+                if (o < out_n) wr_u8(bin, o++, acc);
                 acc = 0;
                 k = 0;
             }
@@ -1578,8 +1594,8 @@ static unsigned int b64_decode(unsigned int zone, const struct dsc64$descriptor 
             acc <<= 6;
             k++;
             if (k == 4u) {
-                if (o < out_n) w[o++] = (uint8_t) (acc >> 16);
-                if (o < out_n) w[o++] = (uint8_t) (acc >> 8);
+                if (o < out_n) wr_u8(bin, o++, acc >> 16);
+                if (o < out_n) wr_u8(bin, o++, acc >> 8);
                 acc = 0;
                 k = 0;
             }
@@ -1672,7 +1688,9 @@ unsigned int fsshttp_unwrap(unsigned int zone, const struct dsc64$descriptor *bo
     DSC64_IN(body);
     DSC_IN(code);
     static const $DESCRIPTOR(k_bom, "\xEF\xBB\xBF");
-    xpart parts[XOP_PARTS_MAX];
+    xpart parts_[XOP_PARTS_MAX];
+    struct dsc$descriptor_a parts;
+    xpart xp;
     xfound f;
     struct dsc64$descriptor part;
     $DESCRIPTOR_D(bnd);
@@ -1682,6 +1700,7 @@ unsigned int fsshttp_unwrap(unsigned int zone, const struct dsc64$descriptor *bo
     dsc64_init(bin);
     str$free1_dx(code);
     mem_fill(&f, 0, sizeof f);
+    ARR_OF(parts, parts_);
     if (!fsshttp_is_answer(body)) {
         ONE_WHY(why, "cobalt: not an answer of MS-FSSHTTP (XML or MIME)");
         st = ONE_E_CORRUPT;
@@ -1690,17 +1709,18 @@ unsigned int fsshttp_unwrap(unsigned int zone, const struct dsc64$descriptor *bo
         while (at < n && is_space(byte_at(body, at))) at++;
         if (byte_at(body, at) == '-') {
             /* a MIME multipart: its boundary is its first line's */
-            if (!xop_parts(body, at, (const struct dsc$descriptor *) 0, parts, &np, why)) st = ONE_E_CORRUPT;
+            if (!xop_parts(body, at, (const struct dsc$descriptor *) 0, &parts, &np, why)) st = ONE_E_CORRUPT;
         } else if (mime_starts(body, at)) {
             /* the whole MIME message, its headers first (SharePoint Server
              * 2019): the boundary from its Content-Type, then the parts */
             st = mime_head(body, at, &bnd, &first, why);
-            if (st == ONE_S_OK && !xop_parts(body, first, &bnd, parts, &np, why)) st = ONE_E_CORRUPT;
+            if (st == ONE_S_OK && !xop_parts(body, first, &bnd, &parts, &np, why)) st = ONE_E_CORRUPT;
         }
         /* of a multipart, the first part is the XML */
         if (st == ONE_S_OK && np) {
-            at = parts[0].at;
-            end = parts[0].end;
+            arr_get(&xp, sizeof xp, &parts, 0);
+            at = xp.at;
+            end = xp.end;
         }
     }
     if (st == ONE_S_OK) {
@@ -1711,12 +1731,13 @@ unsigned int fsshttp_unwrap(unsigned int zone, const struct dsc64$descriptor *bo
     }
     if (st == ONE_S_OK && f.include) {
         /* the binary is the part the Include names: a copy of it */
-        k = np ? part_named(body, f.href_at, f.href_end, parts, np) : np;
+        k = np ? part_named(body, f.href_at, f.href_end, &parts, np) : np;
         if (k == np || k == 0) {
             ONE_WHY(why, "cobalt: the part an Include of the answer names is not there");
             st = ONE_E_CORRUPT;
         } else {
-            dsc64_part(&part, body, parts[k].at, parts[k].end - parts[k].at);
+            arr_get(&xp, sizeof xp, &parts, k);
+            dsc64_part(&part, body, xp.at, xp.end - xp.at);
             if (!part.dsc64$q_length) {
                 ONE_WHY(why, "cobalt: the part an Include of the answer names is empty");
                 st = ONE_E_CORRUPT;

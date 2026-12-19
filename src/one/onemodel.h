@@ -114,7 +114,8 @@ typedef struct {
  * In the real files the container sits at offset 0, and OneNote Online
  * draws the points at exactly those coordinates from the page's corner. */
 typedef struct {
-    int32_t *xy;            /* the points: x0, y0, x1, y1, ... (HIMETRIC)    */
+    struct dsc$descriptor_a xy; /* int32_t elements, the points: x0, y0, x1,
+                             * y1, ... (HIMETRIC); from the document's zone  */
     uint32_t n;             /* how many points; 0 = nothing to draw (no path,
                              * or one this reader could not decode)           */
     int32_t  min_x, min_y, max_x, max_y;  /* the points' bounding box        */
@@ -154,6 +155,34 @@ struct one_node {
                                          * ([MS-ONE] 2.3.59/60) in .x/.y -
                                          * where the title block begins     */
 
+    /* How a paragraph looks ([MS-ONE] 2.2.25, 2.2.43, 2.2.44, 2.2.76,
+     * 2.2.77), as its objects say:
+     *   ONE_RICH_TEXT: its paragraph style - which of OneNote's (style,
+     *     ONE_STYLE_*; ONE_STYLE_P where it is none of them or there is
+     *     none) and what that style object sets (pstyle; has_pstyle 0 where
+     *     the text names no style that was read) -, and its runs where they
+     *     differ in look: nruns of them, each ending (element i of runs:
+     *     its end, in UTF-16
+     *     code units of the text) where the next begins, the last at the
+     *     text's end, each with what its format object sets (run_fmts[i],
+     *     runs[i].fmt being i). nruns 0: the text has its style's look
+     *     throughout - or its runs did not add up (a run index that does
+     *     not match its formats, a run past the text's end), and the text
+     *     is shown in its style rather than formatted wrongly.
+     *   ONE_OUTLINE_ELEMENT: its list item - list ONE_LIST_BULLET (with the
+     *     bullet's UTF-16 code unit in list_char) or ONE_LIST_NUMBER, or
+     *     ONE_LIST_NONE. */
+    uint32_t style;
+    one_fmt  pstyle;
+    uint32_t has_pstyle;
+    uint32_t nruns;
+    struct dsc$descriptor_a runs;       /* one_run elements, nruns of them,
+                                         * zone memory                      */
+    struct dsc$descriptor_a run_fmts;   /* one_fmt elements, nruns of them,
+                                         * zone memory                      */
+    uint32_t list;
+    uint32_t list_char;
+
     uint8_t  oid_guid[16];     /* the object's ExtendedGUID (identity)...   */
     uint32_t oid_n;            /*   ...and its n                            */
     uint32_t jcid;             /* the raw JCID, for diagnostics / fallback  */
@@ -182,7 +211,8 @@ struct one_node {
      *                  RichEditTextUnicode, or - src_text_ascii set - its
      *                  TextExtendedAscii, one byte a character, which an
      *                  edit replaces with one-byte text again;
-     *   - src_pos_off  the four position/size floats inside it (0 = absent);
+     *   - src_pos_x/y/w/h  the four position/size floats inside it (0 =
+     *                  absent);
      *   - src_run_max  the largest character position in the object's
      *                  TextRunIndex (0 if it has a single text run): new
      *                  text must not be shorter than this, or a formatting
@@ -197,7 +227,8 @@ struct one_node {
     one_fcr  src_pset;
     uint32_t src_text_off, src_text_len;   /* the text value's bytes          */
     unsigned char src_text_ascii;          /*   ... TextExtendedAscii         */
-    uint32_t src_pos_off[4];               /* offsets of x, y, w, h floats    */
+    uint32_t src_pos_x, src_pos_y;         /* offsets of the x, y, w, h floats */
+    uint32_t src_pos_w, src_pos_h;         /*   (four fields, not an array)    */
     uint32_t src_run_max;                  /* last text-run boundary (CP)     */
     struct dsc64$descriptor edit_text;     /* pending UTF-16LE, when EDIT_TEXT:
                                             * a 64-bit string in the document's
@@ -239,6 +270,12 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
  * ONE_PAGE; its subtree is the page's positioned content. */
 size_t    one_doc_page_count(const one_doc *);
 one_node *one_doc_page(const one_doc *, size_t i);
+
+/* The identities something is added to page i under (one_pkg_new_outline):
+ * the page's object space and its page node, as the section holds them. 1,
+ * or 0 - with nothing set - where the page is not there or the section was
+ * not read from the server packaging or a cobalt answer. */
+int one_doc_page_ids(const one_doc *doc, size_t i, one_xguid *space, one_xguid *node);
 
 /* The level of page i: 1 a page, 2 a subpage of the page before it, 3 a
  * subpage of that one ([MS-ONE] PageLevel, in the page's metadata). */

@@ -48,6 +48,7 @@
  * OOS. The URLs come from the configuration only.
  */
 #include "discovery.h"
+#include "dscacc.h"   /* every element of a table through its descriptor (rule 21) */
 #include "proof.h"
 #include "wframe.h"
 #include "version.h"
@@ -404,6 +405,7 @@ static int onenote_app(buf *b, const url_t *base, const config *c)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -428,17 +430,17 @@ static int zone_block(buf *b, const struct dsc$descriptor *zname, const url_t *b
         ok = buf_append(b, &x_app) && buf_append(b, app_name(app)) && buf_append(b, &x_app_icon) &&
              buf_append_esc(b, &base->origin) && buf_append(b, &k_icon_path) && buf_append(b, &x_app_end);
         for (i = 0; ok && i < policy_nexts; i++) {
-            if (policy_exts[i].app != app) continue;
-            ok = action(b, &a_view, &policy_exts[i].ext, 1, &base->origin, &ep_view, 0) &&
-                 action(b, &a_embedview, &policy_exts[i].ext, 0, &base->origin, &ep_view, 1) &&
-                 action(b, &a_preview, &policy_exts[i].ext, 0, &base->origin, &ep_view, 1) &&
-                 action(b, &a_mobile, &policy_exts[i].ext, 0, &base->origin, &ep_view, 0);
-            if (ok && c->editing && wf_editable(&policy_exts[i].ext))
-                ok = action_x(b, &a_edit, &policy_exts[i].ext, 0, &base->origin, &ep_edit, 0, 1);
+            if (policy_ext(i)->app != app) continue;
+            ok = action(b, &a_view, &policy_ext(i)->ext, 1, &base->origin, &ep_view, 0) &&
+                 action(b, &a_embedview, &policy_ext(i)->ext, 0, &base->origin, &ep_view, 1) &&
+                 action(b, &a_preview, &policy_ext(i)->ext, 0, &base->origin, &ep_view, 1) &&
+                 action(b, &a_mobile, &policy_ext(i)->ext, 0, &base->origin, &ep_view, 0);
+            if (ok && c->editing && wf_editable(&policy_ext(i)->ext))
+                ok = action_x(b, &a_edit, &policy_ext(i)->ext, 0, &base->origin, &ep_edit, 0, 1);
             /* present/attend: PowerPoint shown in a Skype for Business meeting */
             if (ok && c->broadcast && app == APP_POWERPOINT)
-                ok = action(b, &a_present, &policy_exts[i].ext, 0, &base->origin, &ep_present, 0) &&
-                     action(b, &a_attend, &policy_exts[i].ext, 0, &base->origin, &ep_attend, 0);
+                ok = action(b, &a_present, &policy_ext(i)->ext, 0, &base->origin, &ep_present, 0) &&
+                     action(b, &a_attend, &policy_ext(i)->ext, 0, &base->origin, &ep_attend, 0);
         }
         ok = ok && buf_append(b, &x_app_close);
     }

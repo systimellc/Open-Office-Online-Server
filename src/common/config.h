@@ -228,14 +228,14 @@ int  policy_viewer_host(const config *c, const struct dsc$descriptor *host, int 
  */
 int  policy_log_dir(const struct dsc$descriptor *dir);
 
-/* May the server connect to this address? family 4: addr is 4 bytes,
- * family 6: 16 bytes. Refused: unspecified, loopback (unless
+/* May the server connect to this address? family 4: addr holds 4 bytes,
+ * family 6: 16 bytes (fewer is a program error). Refused: unspecified, loopback (unless
  * allow_loopback), link-local (169.254/16 with cloud metadata services,
  * fe80::/10), multicast, broadcast, 0/8. An IPv6 address that carries an
  * IPv4 address (IPv4-mapped, NAT64, 6to4) is judged by the IPv4 address
  * inside. Private ranges are allowed: WOPI hosts are usually internal
  * servers. */
-int  policy_ip_allowed(const config *c, int family, const unsigned char *addr);
+int  policy_ip_allowed(const config *c, int family, const struct dsc64$descriptor *addr);
 
 /* APP_ONENOTE is no entry of the extension table below: OneNote is not one
  * of the file apps discovery lists per extension (discovery.c, onenote_app) */
@@ -250,7 +250,8 @@ typedef struct ext_entry {
     int                   app;
 } ext_entry;
 #define ext_entry_BID BLK$K_EXT_ENTRY
-extern const ext_entry policy_exts[];
+/* the table of extensions: policy_nexts entries, each by its place */
+const ext_entry *policy_ext(unsigned i);
 extern const unsigned  policy_nexts;
 
 #endif

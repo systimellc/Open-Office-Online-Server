@@ -23,6 +23,7 @@
  */
 #define _GNU_SOURCE
 #include "dsc.h"
+#include "dscacc.h"
 #include "tdsc.h"
 #include "buf.h"
 #include "text.h"
@@ -668,45 +669,45 @@ static void t_policy(void)
     CHECK(tis(&c.frame_ancestors, "https://contoso.com https://*.contoso.com https://fabrikam.net https://*.fabrikam.net "
                                  "https://sp.example.org https://*.sp.example.org"), "CSP frame-ancestors list");
     ip[0] = 127; ip[1] = 0; ip[2] = 0; ip[3] = 1;
-    CHECK(!policy_ip_allowed(&c, 4, ip), "loopback refused");
+    CHECK(!policy_ip_allowed(&c, 4, T64(ip, sizeof ip)), "loopback refused");
     ip[0] = 169; ip[1] = 254; ip[2] = 169; ip[3] = 254;
-    CHECK(!policy_ip_allowed(&c, 4, ip), "metadata/link-local refused");
+    CHECK(!policy_ip_allowed(&c, 4, T64(ip, sizeof ip)), "metadata/link-local refused");
     ip[0] = 10; ip[1] = 1;
-    CHECK(policy_ip_allowed(&c, 4, ip), "private range allowed");
+    CHECK(policy_ip_allowed(&c, 4, T64(ip, sizeof ip)), "private range allowed");
     mem_fill(ip, 0, 16); ip[10] = 0xFF; ip[11] = 0xFF; ip[12] = 127; ip[15] = 1;
-    CHECK(!policy_ip_allowed(&c, 6, ip), "IPv4-mapped loopback refused");
+    CHECK(!policy_ip_allowed(&c, 6, T64(ip, sizeof ip)), "IPv4-mapped loopback refused");
     mem_fill(ip, 0, 16); ip[15] = 1;
-    CHECK(!policy_ip_allowed(&c, 6, ip), "::1 refused");
+    CHECK(!policy_ip_allowed(&c, 6, T64(ip, sizeof ip)), "::1 refused");
     ip[0] = 0xFE; ip[1] = 0x80; ip[15] = 5;
-    CHECK(!policy_ip_allowed(&c, 6, ip), "fe80::/10 refused");
+    CHECK(!policy_ip_allowed(&c, 6, T64(ip, sizeof ip)), "fe80::/10 refused");
     /* the same IPv4 addresses in the other IPv6 forms that carry one */
     mem_fill(ip, 0, 16); ip[1] = 0x64; ip[2] = 0xFF; ip[3] = 0x9B; ip[12] = 127; ip[15] = 1;
-    CHECK(!policy_ip_allowed(&c, 6, ip), "64:ff9b::127.0.0.1 (NAT64) refused");
+    CHECK(!policy_ip_allowed(&c, 6, T64(ip, sizeof ip)), "64:ff9b::127.0.0.1 (NAT64) refused");
     ip[12] = 169; ip[13] = 254; ip[14] = 169; ip[15] = 254;
-    CHECK(!policy_ip_allowed(&c, 6, ip), "64:ff9b::169.254.169.254 refused");
+    CHECK(!policy_ip_allowed(&c, 6, T64(ip, sizeof ip)), "64:ff9b::169.254.169.254 refused");
     ip[12] = 10; ip[13] = 1; ip[14] = 2; ip[15] = 3;
-    CHECK(policy_ip_allowed(&c, 6, ip), "64:ff9b::10.1.2.3 allowed, as 10.1.2.3 is");
+    CHECK(policy_ip_allowed(&c, 6, T64(ip, sizeof ip)), "64:ff9b::10.1.2.3 allowed, as 10.1.2.3 is");
     mem_fill(ip, 0, 16); ip[0] = 0x20; ip[1] = 0x02; ip[2] = 127; ip[5] = 1;
-    CHECK(!policy_ip_allowed(&c, 6, ip), "2002:7f00:1:: (6to4 to 127.0.0.1) refused");
+    CHECK(!policy_ip_allowed(&c, 6, T64(ip, sizeof ip)), "2002:7f00:1:: (6to4 to 127.0.0.1) refused");
     ip[2] = 169; ip[3] = 254; ip[4] = 169; ip[5] = 254;
-    CHECK(!policy_ip_allowed(&c, 6, ip), "2002:a9fe:a9fe:: (6to4 to 169.254.169.254) refused");
+    CHECK(!policy_ip_allowed(&c, 6, T64(ip, sizeof ip)), "2002:a9fe:a9fe:: (6to4 to 169.254.169.254) refused");
     ip[2] = 192; ip[3] = 0; ip[4] = 2; ip[5] = 7;
-    CHECK(policy_ip_allowed(&c, 6, ip), "2002:c000:207:: (6to4 to a public address) allowed");
+    CHECK(policy_ip_allowed(&c, 6, T64(ip, sizeof ip)), "2002:c000:207:: (6to4 to a public address) allowed");
     mem_fill(ip, 0, 16); ip[12] = 127; ip[15] = 1;
-    CHECK(!policy_ip_allowed(&c, 6, ip), "::127.0.0.1 (IPv4-compatible) refused");
+    CHECK(!policy_ip_allowed(&c, 6, T64(ip, sizeof ip)), "::127.0.0.1 (IPv4-compatible) refused");
     ip[12] = 10; ip[13] = 1;
-    CHECK(!policy_ip_allowed(&c, 6, ip), "::10.1.0.1 refused: nothing has such an address");
+    CHECK(!policy_ip_allowed(&c, 6, T64(ip, sizeof ip)), "::10.1.0.1 refused: nothing has such an address");
     mem_fill(ip, 0, 16);
-    CHECK(!policy_ip_allowed(&c, 6, ip), ":: refused");
+    CHECK(!policy_ip_allowed(&c, 6, T64(ip, sizeof ip)), ":: refused");
     mem_fill(ip, 0, 16); ip[0] = 0x20; ip[1] = 0x01; ip[2] = 0x0d; ip[3] = 0xb8; ip[15] = 1;
-    CHECK(policy_ip_allowed(&c, 6, ip), "an ordinary global IPv6 address allowed");
+    CHECK(policy_ip_allowed(&c, 6, T64(ip, sizeof ip)), "an ordinary global IPv6 address allowed");
     mem_fill(ip, 0, 16); ip[0] = 0xFD; ip[15] = 1;
-    CHECK(policy_ip_allowed(&c, 6, ip), "a unique local IPv6 address (fd00::/8) allowed, like a private IPv4 one");
+    CHECK(policy_ip_allowed(&c, 6, T64(ip, sizeof ip)), "a unique local IPv6 address (fd00::/8) allowed, like a private IPv4 one");
     c.allow_loopback = 1;
     mem_fill(ip, 0, 16); ip[15] = 1;
-    CHECK(policy_ip_allowed(&c, 6, ip), "::1 allowed with AllowLoopbackHosts (tests)");
+    CHECK(policy_ip_allowed(&c, 6, T64(ip, sizeof ip)), "::1 allowed with AllowLoopbackHosts (tests)");
     mem_fill(ip, 0, 16); ip[1] = 0x64; ip[2] = 0xFF; ip[3] = 0x9B; ip[12] = 127; ip[15] = 1;
-    CHECK(policy_ip_allowed(&c, 6, ip), "... and so is 127.0.0.1 in any of its forms");
+    CHECK(policy_ip_allowed(&c, 6, T64(ip, sizeof ip)), "... and so is 127.0.0.1 in any of its forms");
     c.allow_loopback = 0;
     {
         /* WOPISrc: only the address of a WOPI file */
@@ -1528,7 +1529,7 @@ static void t_editor(void)
         buf_free(&b);
         /* the answer for a tile: its bands, and of those only the ones asked for */
         buf_init(&b, zone, 0);
-        sent = tile_bands(&b, T64(px, (size_t) (W) * (H) * 4), W, H, NULL, 0);
+        sent = tile_bands(&b, T64(px, (size_t) (W) * (H) * 4), W, H, NULL);
         ok = sent == 3 && D64N(b.d) > 1 && D64P(b.d)[0] == 3;
         for (at = 1, i = 0; ok && i < 3; i++) {
             size_t rows = i < 2 ? 32 : H - 64, len;
@@ -1545,18 +1546,18 @@ static void t_editor(void)
         }
         CHECK(ok && at == D64N(b.d), "a tile of 70 rows is answered in three bands - 32, 32 and 6 rows - each with its number and its pixels");
         buf_init(&same, zone, 0);
-        CHECK(tile_bands(&same, T64(px, (size_t) (W) * (H) * 4), W, H, has, 3) == 0 && D64N(same.d) == 1 + 3 * 9,
+        CHECK(tile_bands(&same, T64(px, (size_t) (W) * (H) * 4), W, H, TA(has, 3)) == 0 && D64N(same.d) == 1 + 3 * 9,
               "asked for again with the three numbers, no band has pixels in the answer");
         buf_free(&same);
         px[4 * (40 * W + 5)] ^= 1;                                /* one pixel in the second band */
         buf_init(&same, zone, 0);
-        sent = tile_bands(&same, T64(px, (size_t) (W) * (H) * 4), W, H, has, 3);
+        sent = tile_bands(&same, T64(px, (size_t) (W) * (H) * 4), W, H, TA(has, 3));
         CHECK(sent == 1 && D64P(same.d)[1 + 8] == 0 && D64P(same.d)[1 + 9 + 8] == 1 && D64P(same.d)[D64N(same.d) - 1 - 8] != 1 && D64P(same.d)[D64N(same.d) - 1] == 0,
               "one pixel changed: the band it is in, and no other, is sent");
         buf_free(&same);
         buf_init(&same, zone, 0);
-        CHECK(tile_bands(&same, T64(px, (size_t) (W) * (H) * 4), W, H, has, 2) == 2 && tile_bands(&same, T64(px, (size_t) (0) * (H) * 4), 0, H, NULL, 0) == -1 &&
-              tile_bands(&same, T64(px, (size_t) (W) * (1025) * 4), W, 1025, NULL, 0) == -1 && tile_hash(T64(px, 0)) != 0 && tile_hash(T64(px, 8)) != tile_hash(T64(px, 9)),
+        CHECK(tile_bands(&same, T64(px, (size_t) (W) * (H) * 4), W, H, TA(has, 2)) == 2 && tile_bands(&same, T64(px, (size_t) (0) * (H) * 4), 0, H, NULL) == -1 &&
+              tile_bands(&same, T64(px, (size_t) (W) * (1025) * 4), W, 1025, NULL) == -1 && tile_hash(T64(px, 0)) != 0 && tile_hash(T64(px, 8)) != tile_hash(T64(px, 9)),
               "fewer numbers than bands: the rest is sent; a tile without pixels or with too many rows is none");
         buf_free(&same);
         buf_free(&b);
@@ -1646,23 +1647,23 @@ static void t_wframe(void)
         static const char lo[] = "284, 284, 12240, 15840; 284, 16408, 12240, 15840";
         static const char odd[] = "1, 2, 3, 4;5,6,0,8; -7, 99999999999999, 9, 10 ; 11, 12, 13";
         static const char junk[] = "1, 2, 3, 4; x, 2, 3, 4; 5, 6, 7, 8";
-        uint32_t rc[4];
+        wf_rect rc;
         size_t at = 0;
-        int ok = wf_page_next(T64(lo, sizeof lo - 1), &at, rc) && rc[0] == 284 && rc[1] == 284 && rc[2] == 12240 &&
-                 rc[3] == 15840 && wf_page_next(T64(lo, sizeof lo - 1), &at, rc) && rc[1] == 16408 &&
-                 !wf_page_next(T64(lo, sizeof lo - 1), &at, rc) && !wf_page_next(T64(lo, sizeof lo - 1), &at, rc);
+        int ok = wf_page_next(T64(lo, sizeof lo - 1), &at, &rc) && rc.x == 284 && rc.y == 284 && rc.w == 12240 &&
+                 rc.h == 15840 && wf_page_next(T64(lo, sizeof lo - 1), &at, &rc) && rc.y == 16408 &&
+                 !wf_page_next(T64(lo, sizeof lo - 1), &at, &rc) && !wf_page_next(T64(lo, sizeof lo - 1), &at, &rc);
         CHECK(ok, "wf_page_next: LibreOffice's page rectangles, one after the other, then none");
         at = 0;
-        ok = wf_page_next(T64(odd, sizeof odd - 1), &at, rc) && rc[0] == 1 && rc[3] == 4 &&
-             wf_page_next(T64(odd, sizeof odd - 1), &at, rc) && rc[0] == 0 && rc[1] == WF_COORD_MAX && rc[2] == 9 &&
-             rc[3] == 10 && !wf_page_next(T64(odd, sizeof odd - 1), &at, rc);
+        ok = wf_page_next(T64(odd, sizeof odd - 1), &at, &rc) && rc.x == 1 && rc.h == 4 &&
+             wf_page_next(T64(odd, sizeof odd - 1), &at, &rc) && rc.x == 0 && rc.y == WF_COORD_MAX && rc.w == 9 &&
+             rc.h == 10 && !wf_page_next(T64(odd, sizeof odd - 1), &at, &rc);
         CHECK(ok, "wf_page_next: an empty rectangle is skipped, a minus sign is 0, a number beyond WF_COORD_MAX is "
                   "WF_COORD_MAX, three numbers are no rectangle");
         at = 0;
-        ok = wf_page_next(T64(junk, sizeof junk - 1), &at, rc) && !wf_page_next(T64(junk, sizeof junk - 1), &at, rc) &&
-             at == sizeof junk - 1 && !wf_page_next(T64(junk, sizeof junk - 1), &at, rc) && !wf_page_next(T64(NULL, 0), &at, rc);
+        ok = wf_page_next(T64(junk, sizeof junk - 1), &at, &rc) && !wf_page_next(T64(junk, sizeof junk - 1), &at, &rc) &&
+             at == sizeof junk - 1 && !wf_page_next(T64(junk, sizeof junk - 1), &at, &rc) && !wf_page_next(T64(NULL, 0), &at, &rc);
         at = 0;
-        CHECK(ok && !wf_page_next(T64("", 0), &at, rc), "wf_page_next: anything else ends the list, for good");
+        CHECK(ok && !wf_page_next(T64("", 0), &at, &rc), "wf_page_next: anything else ends the list, for good");
     }
     lib$delete_vm_zone(&zone);
 }
@@ -1775,12 +1776,12 @@ static void t_http_get(void)
     mem_fill(&g, 0xA5, sizeof g);
     http_get_init(&g);
     for (i = 0; i < HTTP_MAX_XHDR; i++)
-        if (g.hname[i] || g.hval[i]) clean = 0;
+        if (g.hname_[i] || g.hval_[i]) clean = 0;
     CHECK(!g.url && !g.full && g.nh == 0 && clean && g.max_body == 0 && !g.body && !g.file && g.plain_ok == 0,
           "http_get_init: the request fields are empty");
     clean = 1;
     for (i = 0; i < HTTP_MAX_WANT; i++)
-        if (g.want_hdr[i] || g.got_hdr[i]) clean = 0;
+        if (g.want_[i] || g.got_[i]) clean = 0;
     CHECK(!g.method && !g.req_file && g.req_len == 0 && g.nwant == 0 && clean,
           "http_get_init: the write path is off (a plain GET), no response header is asked for");
     CHECK(g.status == 0 && g.body_len == 0 && g.err.dsc$w_length == 0 && g.err.dsc$a_pointer == NULL &&
@@ -2638,6 +2639,124 @@ static void t_segv_report(void)
 #endif
 }
 
+/* the faults of the accessors (dscacc.h), each in a child of its own */
+static void acc_read_past(void)
+{
+    static const uint8_t k[4] = { 1, 2, 3, 4 };
+    struct dsc64$descriptor s;
+    dsc64_view(&s, k, sizeof k);
+    (void) rd_le32(&s, 1);
+}
+static void acc_write_past(void)
+{
+    uint8_t b[2] = { 0, 0 };
+    struct dsc64$descriptor d;
+    dsc64_view(&d, b, sizeof b);
+    wr_le16(&d, 1, 7);
+}
+static void acc_char_past(void)
+{
+    struct dsc$descriptor s = tv("abc");
+    (void) ch_at(&s, 3);
+}
+static void acc_index_past(void)
+{
+    uint32_t st[3];
+    struct dsc$descriptor_a a;
+    ARR_OF(a, st);
+    arr_set_u32(&a, 3, 1);
+}
+static void acc_wrong_type(void)
+{
+    uint32_t st[3];
+    struct dsc$descriptor_a a;
+    ARR_OF(a, st);
+    (void) arr_u64(&a, 0);
+}
+static void acc_bad_array(void)
+{
+    uint32_t st[3];
+    struct dsc$descriptor_a a;
+    ARR_OF(a, st);
+    a.dsc$l_arsize = 13;
+    (void) arr_count(&a);
+}
+
+static void t_dscacc(void)
+{
+    static char report[8192];
+    static const uint8_t k[8] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08 };
+    static const uint16_t tab_[] = { 10, 20, 30 };
+    static const $ARRAY(tab, tab_);
+    uint8_t out[8];
+    uint32_t st[4];
+    struct dsc64$descriptor s, d, e;
+    struct dsc$descriptor t;
+    struct dsc$descriptor_a a, z;
+    int sig;
+    printf("== accesses through descriptors (dscacc.h, coding standard 21)\n");
+
+    dsc64_view(&s, k, sizeof k);
+    CHECK(rd_u8(&s, 7) == 8 && rd_le16(&s, 0) == 0x0201u && rd_be16(&s, 0) == 0x0102u, "bytes and 16-bit numbers");
+    CHECK(rd_le32(&s, 4) == 0x08070605u && rd_be32(&s, 4) == 0x05060708u, "32-bit numbers, both orders");
+    CHECK(rd_le64(&s, 0) == 0x0807060504030201ull && rd_be64(&s, 0) == 0x0102030405060708ull,
+          "64-bit numbers, both orders");
+    dsc64_view(&e, k + 2, 3);
+    CHECK(rd_eq(&s, 2, &e) && !rd_eq(&s, 3, &e) && !rd_eq(&s, 6, &e), "rd_eq: equal, different, cut short");
+    dsc64_view(&d, out, sizeof out);
+    wr_le32(&d, 0, 0x11223344u);
+    wr_be32(&d, 4, 0x11223344u);
+    CHECK(out[0] == 0x44 && out[3] == 0x11 && out[4] == 0x11 && out[7] == 0x44, "writes in both orders");
+    wr_le64(&d, 0, 0x0102030405060708ull);
+    wr_u8(&d, 7, 0x1FF);
+    CHECK(out[0] == 0x08 && out[6] == 0x02 && out[7] == 0xFF, "a 64-bit write; a byte keeps its low 8 bits");
+
+    t = tv("abc");
+    CHECK(ch_at(&t, 0) == 'a' && ch_at(&t, 2) == 'c', "characters of a text");
+
+    ARR_OF(a, st);
+    CHECK(arr_count(&a) == 4 && a.dsc$w_length == 4 && a.dsc$l_arsize == 16, "ARR_OF: the compiler's count and length");
+    arr_set_u32(&a, 0, 7);
+    arr_set_u32(&a, 3, 9);
+    CHECK(arr_u32(&a, 0) == 7 && arr_u32(&a, 3) == 9, "elements written and read by index");
+    CHECK(arr_count(&tab) == 3 && arr_u16(&tab, 2) == 30, "$ARRAY: a constant table");
+
+    arr_view(&z, NULL, sizeof(uint64_t), 0);
+    CHECK(arr_count(&z) == 0, "an empty array");
+    CHECK(arr_get1(&z, sizeof(uint64_t), 3, 0) == SS$_NORMAL && arr_count(&z) == 3 && arr_u64(&z, 2) == 0,
+          "arr_get1: three zeros from the zone");
+    arr_set_u64(&z, 1, 5);
+    CHECK(arr_grow(&z, 10, 0) == SS$_NORMAL && arr_count(&z) == 10 && arr_u64(&z, 1) == 5 && arr_u64(&z, 9) == 0,
+          "arr_grow: the elements kept, the new ones zero");
+    arr_elem(&e, &z, 1);
+    CHECK(e.dsc64$q_length == 8 && rd_le64(&e, 0) == 5, "arr_elem: one element as a 64-bit descriptor");
+    arr_free1(&z, 0);
+    CHECK(arr_count(&z) == 0 && z.dsc$a_pointer == NULL, "arr_free1 empties the descriptor");
+    CHECK(arr_get1(&z, sizeof(uint64_t), (size_t) 0x80000000u, 0) == LIB$_BADBLOSIZ && arr_count(&z) == 0,
+          "more than a 32-bit size can describe: refused, the array empty");
+
+    /* every access outside its descriptor ends the process */
+    dsc_set_fatal_output(NULL);
+    sig = fault_child(acc_read_past, report, sizeof report);
+    CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "%DSC-F-BUGCHECK") && strstr(report, "a read outside"),
+          "a read past the descriptor: a program error");
+    sig = fault_child(acc_write_past, report, sizeof report);
+    CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "a write outside"),
+          "a write past the descriptor: a program error");
+    sig = fault_child(acc_char_past, report, sizeof report);
+    CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "a character outside"),
+          "a character past the text: a program error");
+    sig = fault_child(acc_index_past, report, sizeof report);
+    CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "an index outside"),
+          "an index past the array: a program error");
+    sig = fault_child(acc_wrong_type, report, sizeof report);
+    CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "another length"),
+          "an element read as another type: a program error");
+    sig = fault_child(acc_bad_array, report, sizeof report);
+    CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "an invalid array descriptor"),
+          "a size that is not whole elements: an invalid array descriptor");
+}
+
 static void t_dsccheck(void)
 {
     static char report[8192];
@@ -2979,6 +3098,7 @@ int main(void)
     t_ds64();
     t_utf16();
     t_dsccheck();
+    t_dscacc();
     t_segv_report();
     t_text();
     t_stamp();

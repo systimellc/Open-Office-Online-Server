@@ -52,78 +52,6 @@ static int in_bounds(size_t n, uint64_t off, uint64_t len)
     return off <= n && len <= n - off;
 }
 
-/*
-* Function: ld_u16
-*
-* Description: The little-endian 16-bit number at p, read a byte at a time.
-*
-* Parameters:
-*
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       p          uint8_t *  const           IN
-*
-* Side effects: None.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static uint16_t ld_u16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
-
-/*
-* Function: ld_u32
-*
-* Description: The little-endian 32-bit number at p, read a byte at a time.
-*
-* Parameters:
-*
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       p          uint8_t *  const           IN
-*
-* Side effects: None.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static uint32_t ld_u32(const uint8_t *p)
-{
-    return (uint32_t) p[0] | ((uint32_t) p[1] << 8) | ((uint32_t) p[2] << 16) | ((uint32_t) p[3] << 24);
-}
-
-/*
-* Function: ld_u64
-*
-* Description: The little-endian 64-bit number at p, read a byte at a time.
-*
-* Parameters:
-*
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       p          uint8_t *  const           IN
-*
-* Side effects: None.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static uint64_t ld_u64(const uint8_t *p)
-{
-    return (uint64_t) ld_u32(p) | ((uint64_t) ld_u32(p + 4) << 32);
-}
-
 /* ---- header ------------------------------------------------------------ *
  * Offsets within the 1024-byte Header ([MS-ONESTORE] 2.3.1). The file node
  * list root, the free list, the transaction log and the hashed list are all
@@ -143,10 +71,13 @@ static uint64_t ld_u64(const uint8_t *p)
  * first three groups are stored byte-swapped, so these are the raw bytes as
  * they appear in the file, not the textual GUID. .one is a section, .onetoc2
  * a notebook table of contents. */
-static const uint8_t GUID_ONE[16] = {
+static const uint8_t GUID_ONE_[16] = {
     0xE4,0x52,0x5C,0x7B, 0x8C,0xD8, 0xA7,0x4D, 0xAE,0xB1, 0x53,0x78,0xD0,0x29,0x96,0xD3 };
-static const uint8_t GUID_ONETOC2[16] = {
+static const uint8_t GUID_ONETOC2_[16] = {
     0xA1,0x2F,0xFF,0x43, 0xD9,0xEF, 0x76,0x4C, 0x9E,0xE2, 0x10,0xEA,0x57,0x22,0x76,0x5F };
+/* ... and as descriptors, which the comparisons take (dscacc.h) */
+static const $BYTES64(GUID_ONE, GUID_ONE_);
+static const $BYTES64(GUID_ONETOC2, GUID_ONETOC2_);
 
 /* guidFileFormat of the alternative packaging ([MS-ONESTORE] 2.8.1),
  * {638DE92F-A6D4-4bc1-9A36-B3FC2511A5B7}, raw bytes as above. A section kept
@@ -158,8 +89,9 @@ static const uint8_t GUID_ONETOC2[16] = {
  * missing or invalid", which reads like a damaged file; it is a different
  * format, and the reason now says so. (A desktop file has
  * {109ADD3F-911B-49F5-A5D0-1791EDC8AED8} at the same place.) */
-static const uint8_t GUID_PACKAGED[16] = {
+static const uint8_t GUID_PACKAGED_[16] = {
     0x2F,0xE9,0x8D,0x63, 0xD4,0xA6, 0xC1,0x4B, 0x9A,0x36, 0xB3,0xFC,0x25,0x11,0xA5,0xB7 };
+static const $BYTES64(GUID_PACKAGED, GUID_PACKAGED_);
 
 /*
 * Function: read_fcr64x32
@@ -181,6 +113,7 @@ static const uint8_t GUID_PACKAGED[16] = {
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Reads the image through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -188,10 +121,9 @@ static const uint8_t GUID_PACKAGED[16] = {
 static one_fcr read_fcr64x32(const onestore *s, size_t off)
 {
     BLK_IN(s, onestore);
-    const uint8_t *d = one_bytes(s);
     one_fcr r;
-    r.stp = ld_u64(d + off);
-    r.cb  = ld_u32(d + off + 8);
+    r.stp = rd_le64(&s->file, off);
+    r.cb  = rd_le32(&s->file, off + 8);
     return r;
 }
 
@@ -279,6 +211,7 @@ int one_fcr_is_real(const onestore *s, one_fcr fcr)
 *   2026-12-06  Bruli       Claude       Server packaging recognised and named
 *   2026-12-12  Bruli       Claude       Makes the head of the control block it fills (dsc.h, "control blocks")
 *   2026-12-13  Bruli       Claude       Its check of file strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Reads the image through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -286,19 +219,17 @@ int one_fcr_is_real(const onestore *s, one_fcr fcr)
 int onestore_open(onestore *s, const struct dsc64$descriptor *file, const struct dsc$descriptor **why)
 {
     DSC64_IN(file);
-    const uint8_t *d;
     size_t n;
     blk_init(&s->blk, onestore_BID, sizeof *s);
     /* the container keeps a view of the caller's image: the same memory,
      * described once more so the caller's descriptor need not outlive the
      * call */
     dsc64_part(&s->file, file, 0, file->dsc64$q_length);
-    d = one_bytes(s);
     n = one_len(s);
     if (n < HDR_SIZE) { ONE_WHY(why, "file shorter than the OneNote header"); return 0; }
 
-    if (mem_eq(d + OFF_GUID_FILETYPE, GUID_ONE, 16)) s->is_toc = 0;
-    else if (mem_eq(d + OFF_GUID_FILETYPE, GUID_ONETOC2, 16)) s->is_toc = 1;
+    if (rd_eq(&s->file, OFF_GUID_FILETYPE, &GUID_ONE)) s->is_toc = 0;
+    else if (rd_eq(&s->file, OFF_GUID_FILETYPE, &GUID_ONETOC2)) s->is_toc = 1;
     else { ONE_WHY(why, "not a OneNote file (guidFileType)"); return 0; }
 
     /* the packaged form begins with the same guidFileType, so it is told
@@ -309,13 +240,13 @@ int onestore_open(onestore *s, const struct dsc64$descriptor *file, const struct
      * root list test below, which is the test that matters and which a file
      * this reader can walk passes whatever the field says. HDR_SIZE was
      * checked, so the 16 bytes are in bounds. */
-    if (mem_eq(d + OFF_GUID_FORMAT, GUID_PACKAGED, 16)) {
+    if (rd_eq(&s->file, OFF_GUID_FORMAT, &GUID_PACKAGED)) {
         ONE_WHY(why, "the section is in the server packaging of [MS-ONESTORE] 2.8 "
                      "(as SharePoint and OneDrive store it), which onepkg reads, not onestore");
         return 0;
     }
 
-    mem_move(s->guid_file, d + OFF_GUID_FILE, 16);
+    rd_get(s->guid_file, sizeof s->guid_file, &s->file, OFF_GUID_FILE);
     s->root_list    = read_fcr64x32(s, OFF_FCR_ROOT);
     s->free_list    = read_fcr64x32(s, OFF_FCR_FREE);
     s->transact_log = read_fcr64x32(s, OFF_FCR_TRANSACT);
@@ -327,7 +258,7 @@ int onestore_open(onestore *s, const struct dsc64$descriptor *file, const struct
      * would fail loudly rather than the reader limping on with garbage. */
     if (!one_fcr_is_real(s, s->root_list) || s->root_list.cb < FRAG_MIN ||
         !in_bounds(n, s->root_list.stp, FRAG_HDR) ||
-        ld_u64(d + s->root_list.stp) != FRAG_MAGIC) {
+        rd_le64(&s->file, s->root_list.stp) != FRAG_MAGIC) {
         ONE_WHY(why, "root file node list is missing or invalid");
         return 0;
     }
@@ -395,6 +326,7 @@ void onestore_view(onestore *s, const struct dsc64$descriptor *file)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Reads the image through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -402,10 +334,9 @@ void onestore_view(onestore *s, const struct dsc64$descriptor *file)
 static int decode_node(const onestore *s, size_t off, size_t area_end, one_filenode *node)
 {
     BLK_IN(s, onestore);
-    const uint8_t *d = one_bytes(s);
     uint32_t h;
     if (off + 4 > area_end) return 0;
-    h = ld_u32(d + off);
+    h = rd_le32(&s->file, off);
     node->id         = (uint16_t)(h & 0x3FF);          /* bits 0..9  */
     node->size       = (uint16_t)((h >> 10) & 0x1FFF); /* bits 10..22 */
     node->stp_format = (uint8_t)((h >> 23) & 0x3);      /* bits 23..24 */
@@ -496,6 +427,7 @@ int one_node_decode(const onestore *s, size_t off, size_t area_end, one_filenode
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Reads the image through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -517,8 +449,8 @@ int onestore_walk(const onestore *s, one_fcr first, one_node_cb cb, void *user,
         if (total < FRAG_MIN || !in_bounds(one_len(s), start, total)) {
             ONE_WHY(why, "fragment out of bounds"); return 0;
         }
-        if (ld_u64(one_bytes(s) + start) != FRAG_MAGIC) { ONE_WHY(why, "bad fragment magic"); return 0; }
-        if (ld_u64(one_bytes(s) + start + total - FRAG_FOOT) != FRAG_FOOTER) {
+        if (rd_le64(&s->file, start) != FRAG_MAGIC) { ONE_WHY(why, "bad fragment magic"); return 0; }
+        if (rd_le64(&s->file, start + total - FRAG_FOOT) != FRAG_FOOTER) {
             ONE_WHY(why, "bad fragment footer"); return 0;
         }
 
@@ -535,7 +467,7 @@ int onestore_walk(const onestore *s, one_fcr first, one_node_cb cb, void *user,
              * (id 0) header marks the end of the node list, not corruption.
              * Peek before decoding so the zero header is read as "end" and
              * not as a size-0 node. */
-            if ((ld_u32(one_bytes(s) + off) & 0x3FF) == 0) break;
+            if ((rd_le32(&s->file, off) & 0x3FF) == 0) break;
             if (!decode_node(s, off, area_end, &node)) {
                 ONE_WHY(why, "corrupt file node"); return 0;
             }
@@ -577,6 +509,7 @@ int onestore_walk(const onestore *s, one_fcr first, one_node_cb cb, void *user,
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Reads the image through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -584,14 +517,18 @@ int onestore_walk(const onestore *s, one_fcr first, one_node_cb cb, void *user,
 static int rd_stp(const onestore *s, size_t off, size_t avail, int fmt, uint64_t *out, size_t *used)
 {
     BLK_IN(s, onestore);
-    const uint8_t *d = one_bytes(s);
-    switch (fmt) {
-    case 0: if (avail < 8) return 0; *out = ld_u64(d + off);              *used = 8; break;
-    case 1: if (avail < 4) return 0; { uint32_t v = ld_u32(d + off); *out = v == 0xFFFFFFFFu ? UINT64_MAX : v;             *used = 4; } break;
-    case 2: if (avail < 2) return 0; { uint16_t v = ld_u16(d + off); *out = v == 0xFFFFu       ? UINT64_MAX : (uint64_t) v * 8; *used = 2; } break;
-    default:if (avail < 4) return 0; { uint32_t v = ld_u32(d + off); *out = v == 0xFFFFFFFFu ? UINT64_MAX : (uint64_t) v * 8; *used = 4; } break;
+    /* the field's width by its format ([MS-ONESTORE] 2.2.4): 8 bytes as
+     * they are (0); 4 bytes as they are (1); 2 or 4 bytes counting units of
+     * 8 bytes (2, 3). All ones in a short field: none (UINT64_MAX) */
+    unsigned int n = fmt == 0 ? 8u : fmt == 2 ? 2u : 4u;
+    uint64_t v, none = n == 2u ? 0xFFFFu : 0xFFFFFFFFu;
+    int ok = avail >= n;
+    if (ok) {
+        v = rd_bytes(&s->file, off, n);
+        *out = fmt == 0 ? v : v == none ? UINT64_MAX : fmt == 1 ? v : v * 8u;
+        *used = n;
     }
-    return 1;
+    return ok;
 }
 
 /*
@@ -621,6 +558,7 @@ static int rd_stp(const onestore *s, size_t off, size_t avail, int fmt, uint64_t
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Reads the image through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -628,12 +566,11 @@ static int rd_stp(const onestore *s, size_t off, size_t avail, int fmt, uint64_t
 static int rd_cb(const onestore *s, size_t off, size_t avail, int fmt, uint64_t *out, size_t *used)
 {
     BLK_IN(s, onestore);
-    const uint8_t *d = one_bytes(s);
     switch (fmt) {
-    case 0: if (avail < 4) return 0; *out = ld_u32(d + off);     *used = 4; break;
-    case 1: if (avail < 8) return 0; *out = ld_u64(d + off);     *used = 8; break;
-    case 2: if (avail < 1) return 0; *out = (uint64_t) d[off] * 8; *used = 1; break;
-    default:if (avail < 2) return 0; *out = (uint64_t) ld_u16(d + off) * 8; *used = 2; break;
+    case 0: if (avail < 4) return 0; *out = rd_le32(&s->file, off);     *used = 4; break;
+    case 1: if (avail < 8) return 0; *out = rd_le64(&s->file, off);     *used = 8; break;
+    case 2: if (avail < 1) return 0; *out = (uint64_t) rd_u8(&s->file, off) * 8; *used = 1; break;
+    default:if (avail < 2) return 0; *out = (uint64_t) rd_le16(&s->file, off) * 8; *used = 2; break;
     }
     return 1;
 }
@@ -709,9 +646,13 @@ one_fcr one_fnd_ref(const onestore *s, const one_filenode *node, size_t *consume
 *              bytes used, which is what lets a nested set (type 0x11) or an
 *              array of sets (type 0x10) advance the outer sweep. The callback
 *              fires only for inline-data types; reference types advance but
-*              carry no bytes here. Depth is capped because a crafted file
-*              could nest sets without end, and the sandbox holds no recursion
-*              budget to spare.
+*              carry no bytes here - unless all is set (one_propset_walk): then
+*              it fires for every property but the two that hold properties, a
+*              boolean or a reference with its value empty (an array's value
+*              its four-byte count), and a property inside another with
+*              ONE_PT_NESTED added to its type. Depth is capped because a
+*              crafted file could nest sets without end, and the sandbox holds
+*              no recursion budget to spare.
 *
 * Parameters:
 *
@@ -722,6 +663,7 @@ one_fcr one_fnd_ref(const onestore *s, const one_filenode *node, size_t *consume
 *       cb         one_prop_cb        -               IN
 *       user       void *             -               IN/OUT
 *       depth      int                -               IN
+*       all        int                -               IN
 *       consumed   size_t *           -               OUT
 *       why        dsc$descriptor **  const           IN/OUT
 *
@@ -735,21 +677,22 @@ one_fcr one_fnd_ref(const onestore *s, const one_filenode *node, size_t *consume
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every property reported where all is set (one_propset_walk)
+*   2026-12-18  Bruli       Claude       Reads the image through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int parse_props(const onestore *s, size_t off, size_t end, one_prop_cb cb, void *user,
-                       int depth, size_t *consumed, const struct dsc$descriptor **why)
+                       int depth, int all, size_t *consumed, const struct dsc$descriptor **why)
 {
     BLK_IN(s, onestore);
-    const uint8_t *d = one_bytes(s);
     size_t start = off, prids_off;
     uint32_t i, cprops;
 
     if (depth > 16) { ONE_WHY(why, "property set nested too deep"); return 0; }
     if (off + 2 > end) { ONE_WHY(why, "truncated property set"); return 0; }
-    cprops = ld_u16(d + off);
+    cprops = rd_le16(&s->file, off);
     off += 2;
     /* a real object has a handful of properties; a huge count is a sign the
      * stream alignment is wrong, so reject it rather than read megabytes */
@@ -759,7 +702,7 @@ static int parse_props(const onestore *s, size_t off, size_t end, one_prop_cb cb
     off += (size_t) cprops * 4;   /* values begin after all the ids */
 
     for (i = 0; i < cprops; i++) {
-        uint32_t prid = ld_u32(d + prids_off + (size_t) i * 4);
+        uint32_t prid = rd_le32(&s->file, prids_off + (size_t) i * 4);
         uint8_t  type = (uint8_t)((prid >> 26) & 0x1F);
         /* the value's place in the image, turned into a view (a part of
          * the image's descriptor) where it is handed to the callback */
@@ -775,7 +718,7 @@ static int parse_props(const onestore *s, size_t off, size_t end, one_prop_cb cb
         case ONE_PT_LEN_DATA: {
             uint32_t cbv;
             if (off + 4 > end) goto oob;
-            cbv = ld_u32(d + off);
+            cbv = rd_le32(&s->file, off);
             if ((uint64_t) off + 4 + cbv > end) goto oob;
             data = off + 4; len = cbv; off += 4 + (size_t) cbv;
             break;
@@ -787,14 +730,14 @@ static int parse_props(const onestore *s, size_t off, size_t end, one_prop_cb cb
         case ONE_PT_ARRAY_PROPVALS: {                /* prtArrayOfPropertyValues (2.6.9) */
             uint32_t cp, k;
             if (off + 4 > end) goto oob;
-            cp = ld_u32(d + off); off += 4;
+            cp = rd_le32(&s->file, off); off += 4;
             if (cp > 0) {
                 if (off + 4 > end) goto oob;          /* a single shared PropertyID */
                 off += 4;
                 if (cp > 0x4000) { ONE_WHY(why, "implausible array count"); return 0; }
                 for (k = 0; k < cp; k++) {
                     size_t used;
-                    if (!parse_props(s, off, end, cb, user, depth + 1, &used, why)) return 0;
+                    if (!parse_props(s, off, end, cb, user, depth + 1, all, &used, why)) return 0;
                     off += used;
                 }
             }
@@ -802,7 +745,7 @@ static int parse_props(const onestore *s, size_t off, size_t end, one_prop_cb cb
         }
         case ONE_PT_PROPSET: {                        /* a nested PropertySet */
             size_t used;
-            if (!parse_props(s, off, end, cb, user, depth + 1, &used, why)) return 0;
+            if (!parse_props(s, off, end, cb, user, depth + 1, all, &used, why)) return 0;
             off += used;
             break;
         }
@@ -812,7 +755,23 @@ static int parse_props(const onestore *s, size_t off, size_t end, one_prop_cb cb
         if (type >= ONE_PT_1BYTE && type <= ONE_PT_LEN_DATA && cb) {
             struct dsc64$descriptor value;
             dsc64_part(&value, &s->file, data, len);
-            if (!cb(prid, type, &value, data, user)) { if (consumed) *consumed = off - start; return 1; }
+            if (!cb(prid, (uint8_t) (type | (all && depth ? ONE_PT_NESTED : 0u)), &value, data, user)) {
+                if (consumed) *consumed = off - start;
+                return 1;
+            }
+        } else if (all && cb && type != ONE_PT_ARRAY_PROPVALS && type != ONE_PT_PROPSET) {
+            /* one_propset_walk: the types without inline bytes too - a
+             * boolean (its value is the ID's top bit), a reference (an
+             * array's value is its count: the four bytes just passed), so
+             * that a caller can count references in the order the OIDs
+             * stream has them ([MS-ONESTORE] 2.6.1) */
+            struct dsc64$descriptor value;
+            int counted = type == ONE_PT_ARRAY_OID || type == ONE_PT_ARRAY_OSID || type == ONE_PT_ARRAY_CTX;
+            dsc64_part(&value, &s->file, counted ? off - 4u : off, counted ? 4u : 0u);
+            if (!cb(prid, (uint8_t) (type | (depth ? ONE_PT_NESTED : 0u)), &value, counted ? off - 4u : off, user)) {
+                if (consumed) *consumed = off - start;
+                return 1;
+            }
         }
     }
     if (consumed) *consumed = off - start;
@@ -850,6 +809,7 @@ oob:
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Reads the image through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -859,7 +819,7 @@ static int skip_ref_stream(const onestore *s, size_t *off, size_t end, int *ext,
     BLK_IN(s, onestore);
     uint32_t h, count;
     if (*off + 4 > end) return 0;
-    h = ld_u32(one_bytes(s) + *off);
+    h = rd_le32(&s->file, *off);
     *off += 4;
     count = h & 0xFFFFFFu;
     if (ext) *ext = (int)((h >> 30) & 1);            /* ExtendedStreamsPresent -> ContextIDs follow */
@@ -872,10 +832,10 @@ static int skip_ref_stream(const onestore *s, size_t *off, size_t end, int *ext,
 /*
 * Function: sweep_propset
 *
-* Description: The sweep both public calls share: skip the reference streams,
-*              then size the PropertySet. *content_end receives the image
-*              offset one past the last content byte (the padding, if any,
-*              starts there).
+* Description: The sweep the public calls share: skip the reference streams,
+*              then size the PropertySet (with all, every property reported:
+*              parse_props). *content_end receives the image offset one past
+*              the last content byte (the padding, if any, starts there).
 *
 * Parameters:
 *
@@ -884,6 +844,7 @@ static int skip_ref_stream(const onestore *s, size_t *off, size_t end, int *ext,
 *       pset         one_fcr            -               IN
 *       cb           one_prop_cb        -               IN
 *       user         void *             -               IN/OUT
+*       all          int                -               IN
 *       content_end  size_t *           -               OUT
 *       why          dsc$descriptor **  const           IN/OUT
 *
@@ -895,11 +856,12 @@ static int skip_ref_stream(const onestore *s, size_t *off, size_t end, int *ext,
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       all: every property reported (one_propset_walk)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int sweep_propset(const onestore *s, one_fcr pset, one_prop_cb cb, void *user,
+static int sweep_propset(const onestore *s, one_fcr pset, one_prop_cb cb, void *user, int all,
                          size_t *content_end, const struct dsc$descriptor **why)
 {
     BLK_IN(s, onestore);
@@ -922,7 +884,7 @@ static int sweep_propset(const onestore *s, one_fcr pset, one_prop_cb cb, void *
     if (ext) {
         if (!skip_ref_stream(s, &off, end, (int *) 0, (int *) 0)) { ONE_WHY(why, "bad ContextIDs stream"); return 0; }
     }
-    if (!parse_props(s, off, end, cb, user, 0, &used, why)) return 0;
+    if (!parse_props(s, off, end, cb, user, 0, all, &used, why)) return 0;
     if (content_end) *content_end = off + used;
     return 1;
 }
@@ -959,7 +921,42 @@ int one_propset_parse(const onestore *s, one_fcr pset, one_prop_cb cb, void *use
                       const struct dsc$descriptor **why)
 {
     BLK_IN(s, onestore);
-    return sweep_propset(s, pset, cb, user, (size_t *) 0, why);
+    return sweep_propset(s, pset, cb, user, 0, (size_t *) 0, why);
+}
+
+/*
+* Function: one_propset_walk
+*
+* Description: As one_propset_parse, but cb is called for every property, not
+*              only those with bytes of their own (onestore.h says what it is
+*              handed for each). The model reads a paragraph's formatting so:
+*              which object a property references is known only by counting the
+*              references before it, booleans and all.
+*
+* Parameters:
+*
+*       Parameter  Datatype           const/volatile  Input/Output/Both
+*       s          onestore *         const           IN
+*       pset       one_fcr            -               IN
+*       cb         one_prop_cb        -               IN
+*       user       void *             -               IN/OUT
+*       why        dsc$descriptor **  const           IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid onestore.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (the formatting of paragraphs read)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int one_propset_walk(const onestore *s, one_fcr pset, one_prop_cb cb, void *user, const struct dsc$descriptor **why)
+{
+    BLK_IN(s, onestore);
+    return sweep_propset(s, pset, cb, user, 1, (size_t *) 0, why);
 }
 
 /*
@@ -998,6 +995,7 @@ int one_propset_parse(const onestore *s, one_fcr pset, one_prop_cb cb, void *use
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Reads the image through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1010,11 +1008,11 @@ int one_propset_extent(const onestore *s, one_fcr pset, size_t *content,
     /* no callback: every value is sized, none is looked at. A callback that
      * returns 0 would stop the sweep early and leave the extent short, which
      * is why this is its own call and not a flag on one_propset_parse. */
-    if (!sweep_propset(s, pset, (one_prop_cb) 0, (void *) 0, &content_end, why)) return 0;
+    if (!sweep_propset(s, pset, (one_prop_cb) 0, (void *) 0, 0, &content_end, why)) return 0;
     end = (size_t) pset.stp + (size_t) pset.cb;
     if (end - content_end > 7) { ONE_WHY(why, "property set has more than padding after its content"); return 0; }
     for (i = content_end; i < end; i++)
-        if (one_bytes(s)[i] != 0) { ONE_WHY(why, "property set padding is not zero"); return 0; }
+        if (rd_u8(&s->file, i) != 0) { ONE_WHY(why, "property set padding is not zero"); return 0; }
     *content = content_end - (size_t) pset.stp;
     return 1;
 }
@@ -1037,13 +1035,12 @@ int one_propset_extent(const onestore *s, one_fcr pset, size_t *content,
 *
 * Parameters:
 *
-*       Parameter  Datatype           const/volatile  Input/Output/Both
-*       s          onestore *         const           IN
-*       pset       one_fcr            -               IN
-*       out        uint32_t *         -               OUT
-*       max        size_t             -               IN
-*       count      size_t *           -               OUT
-*       why        dsc$descriptor **  const           OUT
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       s          onestore *          const           IN
+*       pset       one_fcr             -               IN
+*       out        dsc$descriptor_a *  const           IN
+*       count      size_t *            -               OUT
+*       why        dsc$descriptor **   const           OUT
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid onestore.
@@ -1055,11 +1052,12 @@ int one_propset_extent(const onestore *s, one_fcr pset, size_t *content,
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Reads the image through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-int one_propset_oids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
+int one_propset_oids(const onestore *s, one_fcr pset, const struct dsc$descriptor_a *out,
                      size_t *count, const struct dsc$descriptor **why)
 {
     BLK_IN(s, onestore);
@@ -1070,13 +1068,12 @@ int one_propset_oids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
     off = (size_t) pset.stp;
     end = off + (size_t) pset.cb;
     if (end > one_len(s) || off + 4 > end) { ONE_WHY(why, "property set out of bounds"); return 0; }
-    h = ld_u32(one_bytes(s) + off);
+    h = rd_le32(&s->file, off);
     off += 4;
     cnt = h & 0xFFFFFFu;                              /* OIDs header Count */
     if (off + (size_t) cnt * 4 > end) { ONE_WHY(why, "OIDs stream out of bounds"); return 0; }
-    for (i = 0; i < cnt; i++) {
-        if (i < max) out[i] = ld_u32(one_bytes(s) + off + i * 4);
-    }
+    /* as many as out holds; the count is the stream's */
+    for (i = 0; i < cnt && i < arr_count(out); i++) arr_set_u32(out, i, rd_le32(&s->file, off + i * 4));
     *count = cnt;
     return 1;
 }
@@ -1096,13 +1093,12 @@ int one_propset_oids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
 *
 * Parameters:
 *
-*       Parameter  Datatype           const/volatile  Input/Output/Both
-*       s          onestore *         const           IN
-*       pset       one_fcr            -               IN
-*       out        uint32_t *         -               OUT
-*       max        size_t             -               IN
-*       count      size_t *           -               OUT
-*       why        dsc$descriptor **  const           OUT
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       s          onestore *          const           IN
+*       pset       one_fcr             -               IN
+*       out        dsc$descriptor_a *  const           IN
+*       count      size_t *            -               OUT
+*       why        dsc$descriptor **   const           OUT
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid onestore.
@@ -1114,11 +1110,12 @@ int one_propset_oids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Reads the image through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-int one_propset_osids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
+int one_propset_osids(const onestore *s, one_fcr pset, const struct dsc$descriptor_a *out,
                       size_t *count, const struct dsc$descriptor **why)
 {
     BLK_IN(s, onestore);
@@ -1134,13 +1131,12 @@ int one_propset_osids(const onestore *s, one_fcr pset, uint32_t *out, size_t max
     if (!skip_ref_stream(s, &off, end, (int *) 0, &osids_absent)) { ONE_WHY(why, "bad OIDs stream"); return 0; }
     if (osids_absent) return 1;
     if (off + 4 > end) { ONE_WHY(why, "OSIDs stream out of bounds"); return 0; }
-    h = ld_u32(one_bytes(s) + off);
+    h = rd_le32(&s->file, off);
     off += 4;
     cnt = h & 0xFFFFFFu;                              /* OSIDs header Count */
     if (off + (size_t) cnt * 4 > end) { ONE_WHY(why, "OSIDs stream out of bounds"); return 0; }
-    for (i = 0; i < cnt; i++) {
-        if (i < max) out[i] = ld_u32(one_bytes(s) + off + i * 4);
-    }
+    /* as many as out holds; the count is the stream's */
+    for (i = 0; i < cnt && i < arr_count(out); i++) arr_set_u32(out, i, rd_le32(&s->file, off + i * 4));
     *count = cnt;
     return 1;
 }

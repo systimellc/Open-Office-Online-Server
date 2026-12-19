@@ -130,15 +130,20 @@ def server_stop(p):
     raise AssertionError("server_stop: not started by server_start")
 
 def server_verdicts():
-    """Three checks over all servers of the run. Call when every server
+    """Four checks over all servers of the run. Call when every server
     has been stopped and before the logs are deleted."""
     bad_exit = ["%s (%s)" % (s[0], s[3]) for s in SERVERS if s[3] != 0]
     check(not bad_exit, "all %d servers stop on SIGTERM and exit with 0%s"
           % (len(SERVERS), bad_exit and ": NOT " + ", ".join(bad_exit) or ""))
-    found, unclean = [], []
+    found, unclean, refused = [], [], []
     for path in sorted(set(s[2] for s in SERVERS)):
         with open(path, errors="replace") as f:
             text = f.read()
+        # the one command not carried out is the mock's (edit_checks:
+        # Strikeout in Edit.docx); one of the real LibreOffice would be the
+        # view switch before each command (lokworker.c, LO_UNO) failing
+        refused += [l[:200] for l in text.splitlines()
+                    if "did not carry out an editor's command" in l and ": Edit.docx (" not in l]
         hits = [l for l in text.splitlines() if FOUND_RE.search(l)]
         if hits:
             found.append("%s: %s" % (os.path.basename(path), hits[0][:160]))
@@ -152,6 +157,8 @@ def server_verdicts():
           % (found and ": " + "; ".join(found) or ""))
     check(not unclean, "every server had given back all memory of its zones when it stopped%s"
           % (unclean and ": " + "; ".join(unclean) or ""))
+    check(not refused, "LibreOffice carried out every command the editors gave it - no server log says otherwise%s"
+          % (refused and ": " + "; ".join(refused[:2]) or ""))
 
 # ---------------------------------------------------------------- fixtures
 def docx(body_xml, rels_extra="", ct_extra="", parts=None):
@@ -1269,7 +1276,7 @@ def run_checks(tmp):
         onenote_edit_checks(tmp)
         return
     if ONLY == "edit":
-        edit_checks()
+        edit_checks(tmp)
         protocol_checks()
         host_edit_checks(tmp)
         real_edit_checks()
@@ -1478,7 +1485,7 @@ def run_checks(tmp):
     write_checks(tmp)
 
     print("== edit: in-browser editing (edit session, mock worker)")
-    edit_checks()
+    edit_checks(tmp)
     print("== the editor's protocol: state of the view, values, text, tiles in bands")
     protocol_checks()
     print("== a view offers the host's edit page where the document can be edited")
@@ -3378,6 +3385,7 @@ def onenote_edit_checks(tmp):
         onenote_cobalt_save_checks(path, open_nb, keys_of, save, form, hdr, sample)
         onenote_new_section_checks(path, form, hdr, sample)
         onenote_new_page_checks(path, form, hdr, sample)
+        onenote_change_checks(path, form, hdr, sample)
         onenote_edit_ahead_checks(form, hdr)
     finally:
         server_stop(p)
@@ -3755,6 +3763,293 @@ def onenote_new_page_checks(logpath, form, hdr, sample):
     onenote_new_page_browser_checks(base, len(after3))
 
 
+def onenote_change_checks(logpath, form, hdr, sample):
+    """Changes to a page as the editing view sends them (app.c,
+    h_onenote_change, h_onenote_upload): the section read through cobalt, the
+    worker making the request (lokworker.c, run_onechange; onepkg.c,
+    "changes to a page"), the test host applying it as a host does
+    (one_pack.cobalt_apply), the section read again. A new outline with a
+    heading and a bold red bullet; the outline rewritten, its heading kept
+    by its identity; a rewrite that keeps a paragraph that is not there (a
+    conflict, nothing sent); a picture uploaded in parts with its web version
+    and put on the page; a picture whose name does not match its bytes
+    (refused); the picture taken away; bodies not of the change's form, a
+    part out of order, a host without cobalt and a user who may not write,
+    refused before anything changes."""
+    caps = {"UserCanWrite": True, "SupportsCobalt": True}
+    FILES["chsec"] = {"name": "A Changes.one", "child": True, "content": sample, "extra": dict(caps),
+                      "cobalt": one_pack.cobalt_answer(sample)}
+    FILES["chplain"] = {"name": "B Without Cobalt.one", "child": True, "content": sample,
+                        "extra": {"UserCanWrite": True, "SupportsUpdate": True, "SupportsLocks": True}}
+    FILES["chro"] = {"name": "C Read Only.one", "child": True, "content": sample,
+                     "extra": {"UserCanWrite": False, "SupportsCobalt": True}, "cobalt": one_pack.cobalt_answer(sample)}
+    FOLDERS["nbchange"] = {"name": "Gets Changes", "children": [("A Changes.one", "chsec"),
+                                                                ("B Without Cobalt.one", "chplain"),
+                                                                ("C Read Only.one", "chro")]}
+    src = "http://127.0.0.1:%d/wopi/folders/nbchange" % MOCK_PORT
+    st, h, html = req("POST", "/oo/onenote?WOPISrc=" + urllib.parse.quote(src, safe=""), form, hdr, port=SWITCH_PORT)
+    vp = re.search(rb'<iframe src="(/oo/s/([A-Za-z0-9_-]{43})/view\.html)"', html)
+    base = "/oo/s/%s/" % vp.group(2).decode() if vp else "/oo/s/none/"
+    plain_hdr = {"Content-Type": "text/plain; charset=utf-8"}
+
+    def page1(k=0):
+        st, h, body = req("GET", base + "s%d.html" % k, port=SWITCH_PORT)
+        art = re.search(rb'<article class="page" id="s%d-1"( data-g="([0-9a-f]{32}\.[0-9]+)")?>(.*?)</article>' % k,
+                        body, re.S)
+        return st, (art.group(2).decode() if art and art.group(2) else None), (art.group(3) if art else b"")
+
+    def change(text, k=0):
+        st, h, b = req("POST", base + "onechange?s=%d" % k, text.encode("utf-8"), plain_hdr, port=SWITCH_PORT)
+        try:
+            return st, json.loads(b)
+        except ValueError:
+            return st, b
+
+    def upload(parts, k=0):
+        out = []
+        for i, part in enumerate(parts):
+            st, h, b = req("POST", base + "oneup?s=%d&n=%d" % (k, i), part, {"Content-Type": "application/octet-stream"},
+                           port=SWITCH_PORT)
+            out.append(st)
+        return out
+
+    st, g, art = page1()
+    check(st == 200 and g is not None and b'data-o="' in art,
+          "the editing view names the page (data-g) and each outline it can rebuild (data-o) %s" % g)
+    if g is None:
+        return
+    del cobalt_applied[:]
+    st, a = change("outline %s new 2 20 14\nfmt 0 0 - - -\nfmt 1 0 ff0000 - -\npara 1 1 0\nrun 0 Typed heading\n"
+                   "para 1 0 1\nrun 0 a \nrun 1 bold red\n" % g)
+    log = open(logpath).read()
+    st2, g2, art = page1()
+    box = re.search(rb'<div class="el" data-o="([0-9a-f]{32}\.[0-9]+)" style="margin:960px 0 0 96px;width:672px">\n'
+                    rb'(.*?)</div>', art, re.S)
+    paras = re.findall(rb'<p data-k="([0-9a-f]{32}\.[0-9]+)"([^>]*)>(.*?)</p>', box.group(2)) if box else []
+    check(st == 200 and a == {"ok": True} and cobalt_applied == [("chsec", "applied")] and len(paras) == 2 and
+          paras[0][2] == b"Typed heading" and b'data-s="1"' in paras[0][1] and b'data-li="b"' in paras[1][1] and
+          paras[1][2] == b'a <span style="font-weight:bold;color:#ff0000;">bold red</span>' and
+          "OneNote: page changed: A Changes.one: an outline added (" in log,
+          "a new outline: the section read through cobalt, the request applied by the host, the section read again "
+          "with the outline where it was put - a Heading 1, a bullet with a bold red run -, the log says so (%s %s)"
+          % (st, a))
+    if not box or len(paras) != 2:
+        return
+    okey, hkey = box.group(1).decode(), paras[0][0].decode()
+    st, a = change("outline %s %s 0 0 0\nfmt 0 0 - - -\npara 1 1 0 %s\npara 2 0 2\nrun 0 Rewritten second\n"
+                   % (g, okey, hkey))
+    st2, g2, art = page1()
+    box = re.search(rb'<div class="el" data-o="%s" style="margin:960px 0 0 96px;width:672px">\n(.*?)</div>'
+                    % okey.encode(), art, re.S)
+    paras = re.findall(rb'<p data-k="([0-9a-f]{32}\.[0-9]+)"([^>]*)>(.*?)</p>', box.group(1)) if box else []
+    check(st == 200 and a == {"ok": True} and len(paras) == 2 and paras[0][0].decode() == hkey and
+          paras[0][2] == b"Typed heading" and paras[1][2] == b"Rewritten second" and b'data-li="n"' in paras[1][1] and
+          b'data-l="2"' in paras[1][1] and
+          "OneNote: page changed: A Changes.one: an outline changed (" in open(logpath).read(),
+          "the outline rewritten: its heading kept by its identity, a numbered paragraph a level in after it (%s %s)"
+          % (st, a))
+    content = FILES["chsec"]["content"]
+    st, a = change("outline %s %s 0 0 0\npara 1 1 0 %s\n" % (g, okey, "0" * 32 + ".7"))
+    check(st == 200 and a == {"ok": False, "why": "conflict"} and FILES["chsec"]["content"] == content and
+          "was taken away meanwhile: nothing changed" in open(logpath).read(),
+          "a paragraph to be kept that the outline does not have: a conflict, nothing sent (%s)" % a)
+
+    # a picture: 150000 bytes in three parts, its web version after it
+    big = bytearray(150000)
+    big[:8] = b"\x89PNG\r\n\x1a\n"
+    for i in range(8, len(big)):
+        big[i] = (i * 13 + (i >> 7)) & 0xFF
+    # a 1 x 1 PNG as its web version
+    small = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c4944415478"
+                          "9c6328975c05000245013b5dbb1d030000000049454e44ae426082")
+    data = bytes(big) + small
+    ups = upload([data[i:i + 60000] for i in range(0, len(data), 60000)])
+    st, a = change("picture %s 3 30 4 2 8 4 .png %d\n" % (g, len(big)))
+    st2, g2, art = page1()
+    pic = re.search(rb'<div class="el" data-p="([0-9a-f]{32}\.[0-9]+)" style="margin:1440px 0 0 144px;width:192px">\n'
+                    rb'<img alt="" src="data:image/png;base64,([A-Za-z0-9+/=]+)" style="width:192px;height:96px">',
+                    art)
+    import base64
+    check(ups == [200, 200, 200] and st == 200 and a == {"ok": True} and pic is not None and
+          base64.b64decode(pic.group(2)) == bytes(big) and
+          "OneNote: page changed: A Changes.one: a picture added (" in open(logpath).read(),
+          "a picture uploaded in three parts with its web version, put on the page: shown where it was put, at its "
+          "size, with the file's own bytes (%s %s %s)" % (ups, st, a))
+    content = FILES["chsec"]["content"]
+    upload([bytes(big[i:i + 60000]) for i in range(0, len(big), 60000)])
+    st, a = change("picture %s 3 40 4 2 8 4 .jpg %d\n" % (g, len(big)))
+    check(st == 200 and a == {"ok": False, "why": "failed"} and FILES["chsec"]["content"] == content and
+          "the picture is not a PNG or a JPEG as its name says" in open(logpath).read(),
+          "a PNG named .jpg: refused before the host is asked, and the log says why (%s)" % a)
+    ups = upload([b"x", b"y"])
+    st, h, b = req("POST", base + "oneup?s=0&n=5", b"z", {"Content-Type": "application/octet-stream"}, port=SWITCH_PORT)
+    check(ups == [200, 200] and st == 400, "a part out of order is refused (%s %s)" % (ups, st))
+    if pic:
+        st, a = change("remove %s %s\n" % (g, pic.group(1).decode()))
+        st2, g2, art = page1()
+        check(st == 200 and a == {"ok": True} and b'data-p="' not in art and b"Typed heading" in art and
+              "OneNote: page changed: A Changes.one: an outline or a picture taken away (" in open(logpath).read(),
+              "the picture taken away: the page shows it no more, everything else as it was (%s %s)" % (st, a))
+    content = FILES["chsec"]["content"]
+    bad = [change(t) for t in ("outline %s new 1 1 1\npara 1 0 0" % g, "delete %s\n" % g,
+                               "outline %s new 1 1 1\npara 1 0 0\nrun 0 a\x01b\n" % g)]
+    check(all(r[0] == 400 for r in bad) and FILES["chsec"]["content"] == content,
+          "a body not of a change's form - no line feed at its end, an unknown change, a control character - is "
+          "refused before the host is asked (%s)" % [r[0] for r in bad])
+    st, a = change("remove %s %s\n" % (g, okey), 1)
+    check(st == 200 and a == {"ok": False, "why": "unsupported"} and
+          "OneNote: page not changed: B Without Cobalt.one: the host does not offer cobalt for the section" in
+          open(logpath).read(),
+          "a host that does not offer cobalt for the section: \"unsupported\", logged (%s)" % a)
+    st, a = change("remove %s %s\n" % (g, okey), 2)
+    check(st == 200 and a == {"ok": False, "why": "denied"}, "a section this user may not change: \"denied\" (%s)" % a)
+    onenote_change_browser_checks(base)
+
+def onenote_change_browser_checks(base):
+    """The editor in Chromium (web/onenote.js): the ribbon above the page as
+    OneNote Online has it - six tabs, Home shown, what is not done yet
+    greyed -; a word of an outline made bold with the ribbon is saved
+    (POST onechange) and shown bold when the page is read again; a paragraph
+    given Heading 2 and bullets the same way; a click on an empty place
+    opens a new outline, its text saved when it is left; text dropped on the
+    page becomes an outline; a picture chosen with Insert, Pictures is
+    uploaded and put on the page."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - the OneNote editor in a browser is skipped")
+        return
+    png = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c4944415478"
+                        "9c6328975c05000245013b5dbb1d030000000049454e44ae426082")
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1400, "height": 900})
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+        url = "http://127.0.0.1:%d%s" % (SWITCH_PORT, base + "s0.html")
+        pg.goto(url)
+        pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+        ribbon = pg.evaluate("""(function () {
+            var t = [].map.call(document.querySelectorAll('.rib .rtab'), function (x) {
+              return [x.textContent, x.className, x.disabled]; });
+            var r = document.querySelector('.rib').getBoundingClientRect();
+            var g = [].map.call(document.querySelectorAll('.rtb')[1].querySelectorAll('.rname'),
+                                function (x) { return x.textContent; });
+            return [t, Math.round(r.height), g, document.querySelectorAll('.rtb')[1].querySelectorAll('button:disabled').length];
+          })()""")
+        check(len(ribbon[0]) == 6 and [x[0] for x in ribbon[0]] == ["File", "Home", "Insert", "Draw", "View", "Print"] and
+              ribbon[0][1][1] == "rtab on" and ribbon[0][0][2] and ribbon[1] == 124 and
+              ribbon[2] == ["Undo", "Clipboard", "Basic Text", "Styles", "Tags", "Spelling"] and ribbon[3] >= 2,
+              "in Chromium the ribbon stands above the page, 124 px high: File, Home (shown), Insert, Draw, View, "
+              "Print; Home's groups as OneNote Online's; what is not done yet greyed %s" % ribbon)
+
+        def saved(action):
+            try:
+                with pg.expect_response(lambda r: "/onechange" in r.url, timeout=60000) as info:
+                    action()
+                return info.value.status, info.value.json()
+            except Exception as e:
+                errs.append("no change sent: %s" % e)
+                return None, None
+
+        # a word made bold: double click on the first word of the first
+        # paragraph of an outline that begins with a word of letters
+        at = pg.evaluate("""(function () {
+            var bs = document.querySelectorAll('.page:first-of-type .el[data-o]'), i, j, ps;
+            for (i = 0; i < bs.length; i++) {
+              ps = bs[i].querySelectorAll('p');
+              for (j = 0; j < ps.length; j++)
+                if (/^[A-Za-z]{2,}( |$)/.test(ps[j].textContent) && !ps[j].querySelector('span') &&
+                    ps[j].firstChild && ps[j].firstChild.nodeType === 3) {
+                  /* where its first letter is drawn, from the paragraph's
+                   * corner: past a list's marker */
+                  var r = document.createRange(), pr = ps[j].getBoundingClientRect(), cr;
+                  r.setStart(ps[j].firstChild, 0);
+                  r.setEnd(ps[j].firstChild, 1);
+                  cr = r.getBoundingClientRect();
+                  return [i, j, Math.round(cr.left - pr.left + 2), Math.round(cr.top - pr.top + cr.height / 2)];
+                }
+            }
+            return null; })()""")
+        word, st, a, bold = None, None, None, None
+        if at:
+            para = pg.locator(".page:first-of-type .el[data-o]").nth(at[0]).locator("p").nth(at[1])
+            word = para.evaluate("p => p.textContent.split(' ')[0]")
+            para.dblclick(position={"x": at[2], "y": at[3]})
+            st, a = saved(lambda: pg.click(".rib .rbtn.rb"))
+            pg.goto(url)
+            bold = pg.evaluate("""(function (at) {
+                var p = document.querySelectorAll('.page:first-of-type .el[data-o]')[at[0]].querySelectorAll('p')[at[1]];
+                var s = p && p.querySelector('span[style*="font-weight:bold"]');
+                return s ? s.textContent : null; })""", at)
+        check(st == 200 and a == {"ok": True} and bold == word,
+              "a word double-clicked and made bold with the ribbon: saved, and bold when the page is read again "
+              "(%s %s %r %r)" % (st, a, word, bold))
+        # Heading 2 and bullets for the first paragraph of the first outline
+        box = pg.locator(".page:first-of-type .el[data-o]").first
+        box.locator("p").first.click(position={"x": 5, "y": 8})
+        pg.click(".rib .rtile:nth-child(3)")
+        st, a = saved(lambda: pg.click(".rib .rbtn[aria-label='Bullets']"))
+        pg.goto(url)
+        look = pg.evaluate("""(function () {
+            var p = document.querySelectorAll('.page:first-of-type .el[data-o]')[0].querySelector('p');
+            return [p.getAttribute('data-s'), p.getAttribute('data-li'), p.getAttribute('data-n')]; })()""")
+        check(st == 200 and a == {"ok": True} and look == ["2", "b", "\u2022"],
+              "a paragraph given Heading 2 and bullets with the ribbon: saved, and so when the page is read again "
+              "(%s %s %s)" % (st, a, look))
+        # a click on an empty place - one the window shows - a new outline,
+        # saved when it is left
+        pt = pg.evaluate("""(function () {
+            var cv = document.querySelector('.page:first-of-type .cv'), r = cv.getBoundingClientRect(), x, y;
+            for (y = Math.max(r.top, 0) + 40; y < Math.min(r.bottom, innerHeight) - 10; y += 23)
+              for (x = r.left + 300; x < Math.min(r.right, innerWidth) - 10; x += 37)
+                if (document.elementFromPoint(x, y) === cv) return [x, y];
+            return null; })()""")
+        if pt:
+            pg.mouse.click(pt[0], pt[1])
+        opened = pg.evaluate("!!document.querySelector('.el.newbox[contenteditable]')")
+        pg.keyboard.type("Typed in the browser")
+        try:
+            with pg.expect_event("load", timeout=60000):
+                pg.click(".rib .rtell")
+        except Exception as e:
+            errs.append("no reload after a new outline: %s" % e)
+        typed = pg.evaluate("[].some.call(document.querySelectorAll('.el[data-o] p'), function (p) {"
+                            " return p.textContent === 'Typed in the browser'; })")
+        check(opened and typed, "a click on an empty place opens a new outline; its text is saved when it is left, "
+              "and the page read again shows it (%s %s)" % (opened, typed))
+        # text dropped on the page
+        try:
+            with pg.expect_event("load", timeout=60000):
+                pg.evaluate("""(function () {
+                    var cv = document.querySelector('.page:first-of-type .cv'), r = cv.getBoundingClientRect();
+                    var dt = new DataTransfer();
+                    dt.setData('text/plain', 'Dropped line one\\nDropped line two');
+                    cv.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt,
+                                                              clientX: r.left + 700, clientY: r.top + 300 }));
+                  })()""")
+        except Exception as e:
+            errs.append("no reload after a drop: %s" % e)
+        dropped = pg.evaluate("""(function () {
+            var b = [].filter.call(document.querySelectorAll('.el[data-o]'), function (x) {
+              return x.textContent.indexOf('Dropped line one') >= 0; })[0];
+            return b ? [].map.call(b.querySelectorAll('p'), function (p) { return p.textContent; }) : null; })()""")
+        check(dropped == ["Dropped line one", "Dropped line two"],
+              "text dropped on the page becomes an outline there, a paragraph a line (%s)" % dropped)
+        # a picture with Insert, Pictures
+        pg.click(".rib .rtab:nth-child(3)")
+        try:
+            with pg.expect_event("load", timeout=60000):
+                pg.set_input_files("input[type=file]", files=[{"name": "dot.png", "mimeType": "image/png",
+                                                                "buffer": png}])
+        except Exception as e:
+            errs.append("no reload after a picture: %s" % e)
+        pics = pg.evaluate("document.querySelectorAll('.el[data-p] img').length")
+        b.close()
+    check(pics >= 1 and not errs, "a picture chosen with Insert, Pictures is uploaded and put on the page "
+          "(%s pictures, errors %s)" % (pics, errs))
+
 def onenote_new_page_browser_checks(base, pages):
     """The page column's button in Chromium: a click opens the box with the
     title of a new page, Enter adds the page, and the page is read again
@@ -4059,7 +4354,7 @@ def onenote_view_checks(logpath):
     # every run whose text the writer can save carries its identity (onehtml.c,
     # key_attr), in the view as in the editing view; the checks of the markup
     # below look at the page without it
-    keys = re.findall(rb'<(h3|p) data-k="([0-9a-f]{32}\.[0-9]+)">([^<]*)<', body)
+    keys = re.findall(rb'<(h3|p) data-k="([0-9a-f]{32}\.[0-9]+)"[^>]*>([^<]*)<', body)
     check(len(keys) == 4 and [k[2] for k in keys] ==
           [b"Read from SharePoint", b"Text of the second revision, which replaces the first.", b"Second page",
            "Plain text on the second page: K\u00e4se for \u20ac 5.".encode()] and
@@ -4067,6 +4362,14 @@ def onenote_view_checks(logpath):
           "each title and paragraph is marked with its run's identity (data-k) - the one-byte text of a page made "
           "in a browser too -, and nothing is editable in the view %s" % [k[:2] for k in keys])
     body = re.sub(rb' data-k="[0-9a-f]{32}\.[0-9]+"', b"", body)
+    # a paragraph's look - its level, style and list, the style's font -
+    # and what the editing page may change (onehtml.c, para_open,
+    # page_html) are checked with the editing view; here they are left out
+    looks = re.findall(rb'<p data-l="1" data-s="0" style="margin-left:0px;[^"]*">', body)
+    body = re.sub(rb'<p data-l="[0-9]+" data-s="[0-9]+"(?: data-li="[bn]" data-n="[^"]*")? style="[^"]*">', b"<p>",
+                  body)
+    body = re.sub(rb' data-[opg]="[0-9a-f]{32}\.[0-9]+"', b"", body)
+    check(len(looks) == 2, "the view's paragraphs say their level (1), style (Normal) and look %s" % looks)
     check(st == 200 and b'<nav class="tabs">\n<a class="d0 on" href="s0.html" style="border-color:#4ab9d2">'
           b'Server Copy</a>' in body and
           b'<nav class="plist">\n<a href="#s0-1">Read from SharePoint</a>\n<a class="l2" href="#s0-2">Second page</a>\n'
@@ -7798,7 +8101,7 @@ def coauth_checks():
     req("POST", bB + "/close", b"", port=port)
     check(LOCKS.get("coauth") == "", "the lock is released when the last editor leaves")
 
-def edit_checks():
+def edit_checks(tmp):
     port = EDIT_PORT
     # discovery advertises the edit action when editing is enabled
     st, h, body = req("GET", "/hosting/discovery", port=port)
@@ -7860,6 +8163,19 @@ def edit_checks():
     st, h, body = req("POST", b + "/input", b"t=u&a=.uno%3ABold",
                       {"Content-Type": "application/x-www-form-urlencoded"}, port=port)
     check(st == 200 and "inval" in json.loads(body), "input is accepted and returns the invalidated areas")
+
+    # A command LibreOffice says it did not carry out (the mock answers
+    # Strikeout so, as the Windows server's LibreOffice answered every
+    # command of the ribbon): taken - the page goes on -, and the log says
+    # it, with LibreOffice's words, once for the document
+    refused = [req("POST", b + "/input", b"t=u&a=.uno%3AStrikeout",
+                   {"Content-Type": "application/x-www-form-urlencoded"}, port=port) for _ in range(2)]
+    said = [l for l in server_log(tmp).splitlines() if "did not carry out" in l]
+    check(all(st == 200 and "inval" in json.loads(body) for st, h, body in refused) and len(said) == 1
+          and "LibreOffice did not carry out an editor's command: Edit.docx (said once per document); "
+              "LibreOffice said: Failed to dispatch .uno:Strikeout" in said[0],
+          "a command LibreOffice did not carry out is taken, and the log says so once per document, with its words %s"
+          % said[:2])
 
     # save: the worker writes the document, the server PutFiles it under the lock
     st, h, body = req("POST", b + "/save", b"", port=port)
@@ -8739,11 +9055,28 @@ def browser_checks():
             painted = [n for st, n in got_tiles if n > 145]
             if SHOTS:
                 rp.screenshot(path=os.path.join(SHOTS, "edit-libreoffice.png"))
+            # the typed line selected, and another font chosen from the
+            # ribbon's list: the font box is what a user changes the font
+            # with, and nothing had tried it with LibreOffice behind it
+            rp.keyboard.press("Shift+Home")
+            rp.wait_for_timeout(500)
+            fonts = rv("Array.prototype.map.call(document.getElementById('f-name').options, function (o) { return o.value; })")
+            chosen = ([f for f in fonts if f == "DejaVu Serif"] + [f for f in fonts if f != ribbon_says[0]] + [""])[0]
+            rp.select_option("#f-name", chosen)
+            t0 = time.time()
+            while rv("document.getElementById('f-name').value") != chosen and time.time() - t0 < 10:
+                rp.wait_for_timeout(100)
+            shown = rv("document.getElementById('f-name').value")
             rp.click("#b-save")
             t0 = time.time()
             while rv("document.getElementById('status').textContent") != "Saved" and time.time() - t0 < 30:
                 rp.wait_for_timeout(100)
             saved = puts.get("realpage", b"")
+            with zipfile.ZipFile(io.BytesIO(saved)) as z:
+                fonts_saved = set(re.findall(r'w:ascii="([^"]*)"', z.read("word/document.xml").decode("utf-8", "replace")))
+            check(chosen != "" and shown == chosen and chosen in fonts_saved,
+                  "editor page with LibreOffice: a font chosen in the ribbon is applied to the selected text - the ribbon "
+                  "says it, and the saved document has it (%r, %r, %s)" % (chosen, shown, sorted(fonts_saved)))
             check(ribbon_says[0] != "" and ribbon_says[1] not in ("", "0") and ribbon_says[2].startswith("Page 1 of") and ribbon_says[3] > 3
                   and ribbon_says[4] == "" and painted and max(painted) < 100000 and len(got_tiles) > len(painted)
                   and saved[:2] == b"PK" and "Typed in the page. " in docx_text_bytes(saved) and not errs,

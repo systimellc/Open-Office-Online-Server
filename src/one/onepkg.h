@@ -66,20 +66,21 @@ typedef struct {
 } one_xguid;
 
 /* One object of the current state of an object space, as the package
- * declares it. The pointers live until the callback returns. */
+ * declares it. The two arrays are views of the reader's tables and live
+ * until the callback returns. */
 typedef struct {
     blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     one_xguid        key;    /* the object's identity                        */
     uint32_t         jcid;   /* its JCID ([MS-ONESTORE] 2.6.14)              */
     one_fcr          pset;   /* its ObjectSpaceObjectPropSet in the image    */
-    const one_xguid *refs;   /* the objects it references, in the order of
-                              * its OIDs stream; null entries left out        */
-    size_t           nrefs;
-    const one_xguid *spaces; /* the object spaces it references (its Cell
-                              * ID array, the space of each - a page series
-                              * names its pages so), in their order; entries
-                              * that name no space left out                 */
-    size_t           nspaces;
+    struct dsc$descriptor_a refs;   /* one_xguid elements: the objects it
+                              * references, in the order of its OIDs stream;
+                              * null entries left out                        */
+    struct dsc$descriptor_a spaces; /* one_xguid elements: the object spaces
+                              * it references (its Cell ID array, the space
+                              * of each - a page series names its pages so),
+                              * in their order; entries that name no space
+                              * left out                                     */
     struct dsc64$descriptor blob; /* a file data object (JCID.IsFileData):
                               * a view of the file's bytes - in the image,
                               * or, where the package carries them in
@@ -182,7 +183,8 @@ typedef struct {
 #define one_pkg_edit_BID BLK$K_ONE_PKG_EDIT
 
 /* Write the section image file (a .one in the server packaging) with the
- * nedits edits saved: one new revision per object space they name, all in
+ * edits saved (an array descriptor of one_pkg_edit elements, at least one):
+ * one new revision per object space they name, all in
  * one new image. out receives it as a 64-bit string allocated in zone with
  * LIB$GET_VM_64 (dsc64_get1; dsc64_free1(out, zone) or the zone gives it
  * back); out is emptied first and stays empty on failure. rnd supplies the
@@ -202,7 +204,7 @@ typedef struct {
  * Not verified here: that SharePoint and OneNote accept the result. It is
  * read back by one_pkg_read; test on a copy of a notebook. */
 unsigned int one_pkg_append(unsigned int zone, const struct dsc64$descriptor *file,
-                            const one_pkg_edit *edits, size_t nedits, one_rand_fn rnd,
+                            const struct dsc$descriptor_a *edits, one_rand_fn rnd,
                             struct dsc64$descriptor *out, const struct dsc$descriptor **why);
 
 /* ---- saving through cobalt ---------------------------------------------------
@@ -216,13 +218,13 @@ unsigned int one_pkg_append(unsigned int zone, const struct dsc64$descriptor *fi
  * where the section changed after it was read (onepkg.c, w_emit_put, has the
  * layout and the reasons). */
 
-/* The Put Changes request saving the nedits edits of the section read from
+/* The Put Changes request saving the edits of the section read from
  * the cobalt answer file, in out (allocated as one_pkg_append's image is);
  * edits, rnd, the returns and the failures as for one_pkg_append, the
  * answer's envelope as one_pkg_read_cobalt reads it, and ONE_E_UNSUPPORTED
  * also for an answer whose storage manifest is not a section's. */
 unsigned int one_pkg_put_changes(unsigned int zone, const struct dsc64$descriptor *file,
-                                 const one_pkg_edit *edits, size_t nedits, one_rand_fn rnd,
+                                 const struct dsc$descriptor_a *edits, one_rand_fn rnd,
                                  struct dsc64$descriptor *out, const struct dsc$descriptor **why);
 
 /* What the host answered to that request: ONE_S_OK if it holds the one Put
@@ -281,5 +283,158 @@ unsigned int one_pkg_new_section(unsigned int zone, one_rand_fn rnd, const struc
 unsigned int one_pkg_new_page(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
                               const struct dsc64$descriptor *title, uint64_t created,
                               struct dsc64$descriptor *out, const struct dsc$descriptor **why);
+
+/* ---- changes to a page through cobalt ------------------------------------------
+ *
+ * What the editing view changes on a page, as OneNote makes such changes: a
+ * Put Changes on the section's file, built on the section as the host's
+ * Query Changes answer gives it, with that answer's storage index as the
+ * expected one - a section changed meanwhile is refused (coherency failure)
+ * and read again, as a save is. Each adds a new revision of the page's object
+ * space with the node it changes declared again and the new objects
+ * (onepkg.c, "changes to a page", has the layouts and the reasons):
+ *
+ *   a new outline       text typed on an empty place of the page, or dropped
+ *                       onto it: the page node with one more child, the
+ *                       outline, its paragraphs and what they need;
+ *   a rewritten outline its paragraphs as the editor has them now - their
+ *                       text, the formatting of its runs, their style, list
+ *                       and level: the outline with new children; paragraphs
+ *                       the editor did not change keep their content as it is;
+ *   a new picture       a picture dropped onto the page: the page node with
+ *                       one more child, the picture and its file data;
+ *   something removed   an outline or a picture taken off the page: the page
+ *                       node without it.
+ *
+ * The answer to each is read by one_cobalt_put_result. */
+
+/* the formatting of a run of text (one_fmt.flags) */
+#define ONE_FMT_BOLD      0x01u
+#define ONE_FMT_ITALIC    0x02u
+#define ONE_FMT_UNDERLINE 0x04u
+#define ONE_FMT_STRIKE    0x08u
+#define ONE_FMT_SUPER     0x10u
+#define ONE_FMT_SUB       0x20u
+#define ONE_FMT_ALL       0x3Fu
+#define ONE_FMT_FONT_MAX  32u          /* bytes of a font's name, at most     */
+#define ONE_FMT_COLOUR_NONE 0xFFFFFFFFu  /* colour: the style's; highlight: none */
+
+/* How a run of text looks where it differs from its paragraph's style: the
+ * flags set (ONE_FMT_*), a colour and a highlight (COLORREF, 0x00BBGGRR, or
+ * ONE_FMT_COLOUR_NONE), a size in half-points (0: the style's) and a font's
+ * name in ASCII, padded with zeros (empty: the style's). Plain numbers and
+ * bytes - no descriptor: an array of them is passed in one_outline_spec, as
+ * an array descriptor. */
+typedef struct {
+    uint32_t flags;
+    uint32_t colour;
+    uint32_t highlight;
+    uint32_t size2;
+    uint8_t  font[ONE_FMT_FONT_MAX];
+} one_fmt;
+
+/* A run of a paragraph's text: where it ends, in UTF-16 code units from the
+ * paragraph's start, and its formatting (an index into the spec's fmts). */
+typedef struct {
+    uint32_t end;
+    uint32_t fmt;
+} one_run;
+
+/* the paragraph styles OneNote offers (one_para.style), in the order of its
+ * style gallery: Normal, Heading 1 to 6, Page Title, Citation, Quote, Code */
+enum {
+    ONE_STYLE_P = 0, ONE_STYLE_H1, ONE_STYLE_H2, ONE_STYLE_H3, ONE_STYLE_H4, ONE_STYLE_H5, ONE_STYLE_H6,
+    ONE_STYLE_TITLE, ONE_STYLE_CITE, ONE_STYLE_QUOTE, ONE_STYLE_CODE, ONE_STYLE_COUNT
+};
+/* a paragraph's list (one_para.list) */
+enum { ONE_LIST_NONE = 0, ONE_LIST_BULLET, ONE_LIST_NUMBER };
+#define ONE_LEVEL_MAX 9u     /* how deep paragraphs nest in an outline       */
+
+/* One paragraph of an outline as the editor has it: its level (1 at the
+ * outline's edge, one more for each step in), style and list; either its
+ * content kept (keep set: content is the identity of the paragraph's
+ * content as the section holds it - a text, a picture, a table - left as it
+ * is) or its text - text_len bytes of UTF-16LE at text_at in the spec's
+ * text, without a terminating null - and its runs, nruns of the spec's runs
+ * from run_at on (none for an empty paragraph; one for text of one look). */
+typedef struct {
+    uint32_t  level;
+    uint32_t  style;
+    uint32_t  list;
+    uint32_t  keep;
+    one_xguid content;
+    uint64_t  text_at, text_len;
+    uint32_t  run_at, nruns;
+} one_para;
+
+/* An outline as the editor has it: its paragraphs in order, their text one
+ * after another, their runs, the formats the runs name. It holds
+ * descriptors, so it is a control block (dsc.h, "control blocks"); the
+ * arrays are array descriptors of the caller's memory, each as long as what
+ * it holds (arr_head of a larger table), read by index through them. */
+typedef struct {
+    blk_head  blk;                /* block id, length (dsc.h, "control blocks") */
+    struct dsc64$descriptor text; /* the paragraphs' UTF-16LE text             */
+    struct dsc$descriptor_a paras;  /* one_para elements                      */
+    struct dsc$descriptor_a runs;   /* one_run elements                       */
+    struct dsc$descriptor_a fmts;   /* one_fmt elements                       */
+} one_outline_spec;
+#define one_outline_spec_BID BLK$K_ONE_OUTLINE_SPEC
+
+/* The request putting the outline spec on the page whose object space is
+ * space and whose page node is page (their identities as the reader handed
+ * them on: one_pkg_sink.space, one_pkg_object.key), in the section read
+ * from the cobalt answer file. outline NULL: a new outline at x, y from the
+ * page's corner, growing to width before its text wraps (half-inch
+ * increments, as [MS-ONE] keeps them: at most 1000 from the corner, 1 to 100
+ * wide). outline the identity of an outline of the page: that outline with
+ * the spec's paragraphs in place of its own (x, y and width are not used).
+ * At most 200 paragraphs, each at most 8000 code units in at most 64 runs,
+ * at most 48 formats; a kept content must be one of the outline's own (the
+ * caller has checked that in the section the request is built on). Made at
+ * the FILETIME created, GUIDs from rnd; in out, allocated from zone
+ * (dsc64_free1(out, zone)). ONE_S_OK; ONE_E_BADARG (no answer, a place or
+ * width out of bounds, a spec that breaks the rules above, more new parts
+ * than one request numbers, no random bytes); ONE_E_CORRUPT (an answer that
+ * cannot be read); ONE_E_GONE (the page or the outline is not in its space's
+ * current revision); ONE_E_UNSUPPORTED (a node whose property set this
+ * writer cannot extend); ONE_E_NOMEM. */
+unsigned int one_pkg_put_outline(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                                 const one_xguid *space, const one_xguid *page, const one_xguid *outline,
+                                 float x, float y, float width, const one_outline_spec *spec, uint64_t created,
+                                 struct dsc64$descriptor *out, const struct dsc$descriptor **why);
+
+/* one_pkg_put_outline for a new outline of plain text: text UTF-16LE without
+ * a terminating null, its paragraphs separated by a line feed (U+000A), each
+ * in the style Normal - at most 200 paragraphs of at most 8000 code units. */
+unsigned int one_pkg_new_outline(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                                 const one_xguid *space, const one_xguid *page, float x, float y, float width,
+                                 const struct dsc64$descriptor *text, uint64_t created,
+                                 struct dsc64$descriptor *out, const struct dsc$descriptor **why);
+
+/* The request putting a picture on the page (space, page as above) at x, y,
+ * shown w wide and h high, its own size nat_w by nat_h (half-inch
+ * increments: at most 1000 from the corner, each size 0.1 to 1000): its
+ * file pic, a PNG or JPEG (ext ".png" or ".jpg"), and - for a picture wider
+ * or higher than 1024 pixels, which [MS-ONE] 2.2.24 asks a web version of -
+ * web, that version (an empty descriptor: none). Made at created, GUIDs
+ * from rnd; in out, from zone. ONE_S_OK; ONE_E_BADARG (no answer, a place or
+ * size out of bounds, an empty picture, an extension that is neither,
+ * no random bytes); ONE_E_CORRUPT; ONE_E_GONE (the page is not there);
+ * ONE_E_UNSUPPORTED; ONE_E_NOMEM. */
+unsigned int one_pkg_new_picture(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                                 const one_xguid *space, const one_xguid *page, float x, float y, float w,
+                                 float h, float nat_w, float nat_h, const struct dsc64$descriptor *pic,
+                                 const struct dsc$descriptor *ext, const struct dsc64$descriptor *web,
+                                 uint64_t created, struct dsc64$descriptor *out,
+                                 const struct dsc$descriptor **why);
+
+/* The request taking child - an outline or a picture of the page (space,
+ * page as above) - off the page. ONE_S_OK; ONE_E_BADARG; ONE_E_CORRUPT;
+ * ONE_E_GONE (the page is not there, or child is not on it);
+ * ONE_E_UNSUPPORTED; ONE_E_NOMEM. */
+unsigned int one_pkg_remove(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                            const one_xguid *space, const one_xguid *page, const one_xguid *child,
+                            struct dsc64$descriptor *out, const struct dsc$descriptor **why);
 
 #endif /* WOPI_ONEPKG_H */

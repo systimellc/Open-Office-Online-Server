@@ -116,11 +116,11 @@ static void check_app(const struct dsc$descriptor *name)
      * without regard to case - ASCII case, the table holds nothing else */
     if (dot < n) {
         for (k = 0; k < policy_nexts; k++) {
-            const struct dsc$descriptor *e = &policy_exts[k].ext;
+            const struct dsc$descriptor *e = &policy_ext(k)->ext;
             if (e->dsc$w_length != n - dot - 1) continue;
             for (i = 0; i < e->dsc$w_length && lower(p[dot + 1 + i]) == e->dsc$a_pointer[i]; i++)
                 ;
-            if (i == e->dsc$w_length) { want = policy_exts[k].app; hit = e; break; }
+            if (i == e->dsc$w_length) { want = policy_ext(k)->app; hit = e; break; }
         }
     }
     FZ_REQUIRE(app == want, "policy_app_for knows a file name by the extension after its last dot");
@@ -145,7 +145,11 @@ static void check_ip(const uint8_t *a)
     for (i = 0; i < 2; i++) {
         const config *c = cfg[i];
         uint8_t six[16];
-        int four = policy_ip_allowed(c, 4, a);
+        struct dsc64$descriptor av, sv;   /* the input's twenty bytes; six */
+        int four;
+        dsc64_view(&av, a, 20);
+        dsc64_view(&sv, six, sizeof six);
+        four = policy_ip_allowed(c, 4, &av);
         /* the ranges config.h names */
         if (a[0] == 0) FZ_REQUIRE(!four, "0.0.0.0/8 is refused");
         if (a[0] == 127) FZ_REQUIRE(four == c->allow_loopback, "loopback only with AllowLoopbackHosts");
@@ -156,26 +160,26 @@ static void check_ip(const uint8_t *a)
         mem_fill(six, 0, sizeof six);
         six[10] = six[11] = 0xFF;
         memcpy(six + 12, a, 4);
-        FZ_REQUIRE(policy_ip_allowed(c, 6, six) == four, "::ffff:a.b.c.d is judged as a.b.c.d");
+        FZ_REQUIRE(policy_ip_allowed(c, 6, &sv) == four, "::ffff:a.b.c.d is judged as a.b.c.d");
         mem_fill(six, 0, sizeof six);
         six[1] = 0x64; six[2] = 0xFF; six[3] = 0x9B;
         memcpy(six + 12, a, 4);
-        FZ_REQUIRE(policy_ip_allowed(c, 6, six) == four, "64:ff9b::a.b.c.d is judged as a.b.c.d");
+        FZ_REQUIRE(policy_ip_allowed(c, 6, &sv) == four, "64:ff9b::a.b.c.d is judged as a.b.c.d");
         memcpy(six, a + 4, 16);              /* any tail behind the prefix */
         six[0] = 0x20; six[1] = 0x02;
         memcpy(six + 2, a, 4);
-        FZ_REQUIRE(policy_ip_allowed(c, 6, six) == four, "2002:AABB:CCDD::/48 is judged as a.b.c.d");
+        FZ_REQUIRE(policy_ip_allowed(c, 6, &sv) == four, "2002:AABB:CCDD::/48 is judged as a.b.c.d");
         /* IPv6 ranges of their own */
         memcpy(six, a, 16);
         six[0] = 0xFE; six[1] = (uint8_t) (0x80 | (six[1] & 0x3F));
-        FZ_REQUIRE(!policy_ip_allowed(c, 6, six), "fe80::/10 is refused");
+        FZ_REQUIRE(!policy_ip_allowed(c, 6, &sv), "fe80::/10 is refused");
         six[0] = 0xFF;
-        FZ_REQUIRE(!policy_ip_allowed(c, 6, six), "ff00::/8 is refused");
+        FZ_REQUIRE(!policy_ip_allowed(c, 6, &sv), "ff00::/8 is refused");
         mem_fill(six, 0, 12);                  /* ::a.b.c.d */
-        FZ_REQUIRE(policy_ip_allowed(c, 6, six) ==
+        FZ_REQUIRE(policy_ip_allowed(c, 6, &sv) ==
                    (c->allow_loopback && six[12] == 0 && six[13] == 0 && six[14] == 0 && six[15] == 1),
                    "of ::/96 only ::1 is an address, and that one is loopback");
-        FZ_REQUIRE(!policy_ip_allowed(c, 5, a) && !policy_ip_allowed(c, 0, a), "only families 4 and 6 exist");
+        FZ_REQUIRE(!policy_ip_allowed(c, 5, &av) && !policy_ip_allowed(c, 0, &av), "only families 4 and 6 exist");
     }
 }
 

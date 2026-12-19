@@ -1,4 +1,4 @@
-# Open Office Online Server 0.53.0 – C on vmsrt, Windows service, LibreOffice back end
+# Open Office Online Server 0.54.0 – C on vmsrt, Windows service, LibreOffice back end
 
 A WOPI server (the protocol of Office Online Server) for SharePoint Server,
 Exchange Server and other WOPI hosts, written in C on the vmsrt runtime and
@@ -49,10 +49,11 @@ anyone has to take it on trust that they were kept.
 
 | | |
 |---|---|
-| Hosts | SharePoint Server (view, embedview), Exchange Server (attachment preview) |
+| Hosts | SharePoint Server (view, embedview; edit with `EnableEditing`), Exchange Server (attachment preview) |
 | Start page | **Open Office Online Server**: links and embed code for documents on web servers and file shares (Online Viewers, off by default) |
 | Formats | doc docm docx dot dotm dotx odt rtf · ods xls xlsb xlsm xlsx · odp pot potm potx pps ppsm ppsx ppt pptm pptx · pdf · one onetoc2 (OneNote, read by the server itself; `EnableOneNote`; the text of paragraphs and titles editable as a test, `EnableOneNoteEditing`) |
 | Platform | Windows Server 2025, Full Desktop, x64 (Server Core unsupported - LibreOffice's DLLs will not load there) |
+| Tested | every update, before it is published to the GitHub repository: on Windows Server 2025 with SharePoint Server Subscription Edition and SharePoint Server 2019, each in a single-server and in a multi-server deployment ([On Windows, with SharePoint](#on-windows-with-sharepoint)) |
 | Build | Visual Studio 2022 or 2026, ClangCL toolset, WiX Toolset v3 |
 | Licence | LGPL-2.1-or-later, Copyright (C) Bruli, 2026 |
 
@@ -83,7 +84,8 @@ base\                          the base library the server shares with the mail 
                                standards (base\tools\fnheader.py, base\test\check_*.py, base\tools\check-syms.ps1);
                                code signing (base\tools\Sign-WopiFiles.ps1, see "Code signing");
                                base\projects\base.vcxproj builds it as one static library
-src\common\                    portable server core (also built and tested on Linux); wopiblk.h: its control block ids
+src\common\                    portable server core (also built and tested on Linux); wopiblk.h: its control block ids;
+                               dscacc.h: the accessors every byte and element is reached through (coding standard 21)
 src\win\                       Windows layer: service, HTTP.sys, WinHTTP, CNG, sandbox, setup
 src\worker\                    lokworker: one LibreOfficeKit conversion per process, or one document that is edited
 web\                           the page of the editor: editor.html, sheet.html, deck.html, reader.html, editor.css, editor.js
@@ -665,12 +667,16 @@ process stops with the same kind of report (rule 15):
 object whose slot was zeroed again without its head.) OpenVMS answers
 such a block with `RMS$_FAB` to a program that can still decide; here
 the error is in this program's own code, and there is nobody to decide.
-In the server 36 types are control blocks (`check_dsc.py` counts the
+A block copied whole out of a table (`arr_get`, rule 21) is made as one
+copied with `mem_move` is: its head comes with it (`check_dsc.py` is told
+so in `standards.json`, "copy_ok").
+In the server 43 types are control blocks (`check_dsc.py` counts the
 server's against this sentence): `rq`, `session`, `config`,
 `cfi`, `wopi_trace`, `http_get`, the frame reader `wfrd`, the documents,
 shows, warm workers and notebooks of `app.c`, the OneNote library's
-stores, nodes, documents, packages and what a new page's request is made
-of, and the setup's options. The base library has its own - `url_t`,
+stores, nodes, documents, packages, tables of contents, the builders and
+walks that hold its tables (rule 21) and what a new page's request is
+made of, and the setup's options. The base library has its own - `url_t`,
 `buf` and `json_val`, and the contexts of its cryptography - numbered
 below `BLK$K_PROGRAM`, so that no type of the server has the id of one of
 the base's, nor of the mail client's, which numbers its own the same
@@ -683,18 +689,96 @@ release build does not, because clang then calls `memset` for larger
 locals, and rule 11 forbids that - there the head and `check_dsc.py` do
 the work.
 
+**20. A program error is never handled; only data errors are.** What
+comes from outside - a request, a host's answer, a file, the worker's
+output - and is not what it should be is a data error: a status, a
+refusal, a reason in the log. A condition that only this program's own
+code can bring about - a writer whose two passes disagree, more objects
+than were counted, a property set that does not fit the limits the
+caller checked, an invalid descriptor or control block - is a program
+error: it is not turned into a status nobody could act on, it ends the
+process with a report and a stack dump (`PROGRAM_ERROR_IF` in `dsc.h`,
+`%DSC-F-BUGCHECK`), so that the fault is found and fixed (the base
+library's README, "Program errors and data errors"). Such a check names
+the invariant and why it holds where it stands.
+
+**21. Memory is reached through its descriptor, never through an address
+with an offset.** A buffer overflow is an address and an offset that
+nobody held against the length - `p[i]`, `p + n`, `*p++`. So the product
+has none of them: no subscript, no pointer arithmetic, no address handed
+on with a count beside it. What it reads and writes it reaches through the
+descriptor of the memory, with the accessors of `src/common/dscacc.h`:
+
+- bytes and numbers of a string or an image: `rd_u8`, `rd_le32`, `rd_be16`,
+  ... and `wr_u8`, `wr_le32`, ... - one byte at a time, so that no value is
+  read from an address that may not be aligned for it (rule 6); `rd_eq`
+  compares a part, `rd_get` copies one into a local object (a GUID, a
+  record), `wr_set` stores one; `rd_try` reads where the place comes from
+  a file and may be wrong;
+- characters of a 32-bit descriptor: `ch_at`, `ch_put`; the UTF-16 units
+  of a wide text of Windows: `w_at`, `w_put`; a wide text the system
+  hands over with a NUL and no length is measured once, by `wz_len`, and
+  from then on its length travels with it;
+- an address the system writes into a block of ours together with what
+  it points to (HTTP.sys's request: its headers, its URL and its body are
+  in the receive buffer) is taken only once `dsc64_holds` has found what
+  it points to inside the bytes the system wrote; one that leaves them is
+  a request without that part, never memory that is read;
+- a table is an array descriptor (`DSC$K_CLASS_A`: the element length and
+  the size in bytes beside the address), made by `arr_view` (the caller's
+  storage, `ARR_OF` for a fixed array, `$ARRAY` for a constant table) or
+  `arr_get1` (zone memory; `arr_grow`, `arr_free1`); an element is copied
+  out with `arr_get` and back with `arr_put`, a number with `arr_u32`,
+  `arr_sz`, ...; a part of a table is a view of its own (`arr_head`,
+  `arr_tail`); a table of elements too large to copy (a new object of a
+  property set, some 45 KB) hands out the address of one element by
+  `arr_ref`, which is used as that one object, by its fields.
+
+Every accessor holds the offset or the index against the descriptor, and
+one outside it is a program error (rule 20): the process stops with
+`%DSC-F-BUGCHECK` and a stack dump ("a read outside its descriptor", "an
+index outside its array"). Where the place comes from outside - an offset
+in a file, a count in a request - the code checks it first and the data
+error is a status (`rd_try` and `rd_eq` answer "no" there), as always.
+
+An address is still passed where it names one object: a control block, a
+record, a GUID (`const uint8_t (*g)[16]`, an array of a fixed size by its
+address). It goes into a view (`dsc64_view`, `arr_view`) and into the
+system's calls (rule 13) - nowhere else is it combined with a number.
+
+The accessors' own subscripts stand between `#pragma clang unsafe_buffer_usage
+begin` and `end` in `dscacc.h`, and nowhere else. (Checked by
+`test/check_buffers.py` in `make check`: it compiles the sources with
+clang's `-Wunsafe-buffer-usage`, which reports every subscript and every
+piece of pointer arithmetic, and fails on any in the sources brought to the
+rule - the list "strict" in `standards.json` under "check_buffers" - and on
+the pragma outside the accessors.)
+
+How far the code is: the whole product is brought to the rule - the
+OneNote library (`src/one`: the readers of the files a host sends, the
+model, the writers and the page HTML), the worker (`src/worker`), the
+service (`src/common`: requests, sessions, configuration, discovery, proof
+keys, tiles, the editing frames, the texts of the pages, the notebooks)
+and its Windows code (`src/win`: the HTTP.sys listener, the HTTP client,
+the sandbox, the proof keys, setup, the log and the service).
+`check_buffers.py` holds every one of them to it (on Linux in `make
+check`, for Windows in `test/wincheck.sh`). The base library
+(`base/src/common`) has its own review to come.
+
 **Outside the rules, on purpose:** the setup wizard
 (`installer/wrapper/wopisetup.c`), a user interface around `msiexec` that
 uses the C runtime for text, keeps to rules 1 to 3 and to rule 11 (its
 memory is VMSRT's, see "Strings and memory"); the tests are plain C
 harnesses - which fill memory with `mem_fill` or VMSRT's `vrt$$fill`,
 never with `memset` (`test/check_projects.py` looks at every C source of
-the tree for it).
+the tree for it), and index what they check by hand (rule 21 is the
+product's: `test/one_test.h` gives the OneNote tests the image's address,
+which the library no longer hands out).
 
-**Status of these rules.** All of them are what the code is - rule 17 in
-full only in the sources its check lists so far, as said there - and the
-checks named with them enforce them in `make check` (and `test/wincheck.sh`
-for the Windows code).
+**Status of these rules.** All of them are what the code is - rules 17
+and 21 in full only in the sources their checks list so far, as said there
+- and the checks named with them enforce them in `make check` (and
+`test/wincheck.sh` for the Windows code).
 
 ## Calls into the operating system
 
@@ -979,7 +1063,7 @@ installed anywhere therefore needs numbers of its own - a version
 it, and a new ProductCode.
 
 A Git checkout does not have them. It carries the developer values:
-version 0.53.0, commit `dev`, one ProductCode. They come from one of three
+version 0.54.0, commit `dev`, one ProductCode. They come from one of three
 places:
 
 | Built from | Numbers | Build number |
@@ -2693,6 +2777,28 @@ The log says it once per document:
 [INFO] LibreOffice did not say in 10 s that a save was done; the editor saved again and saves without asking from now on: Report.docx
 ```
 
+**Where LibreOffice does not carry out the commands.** On the Windows
+server the commands of the ribbon did nothing in a text - Bold, Italic,
+Underline, the font, its size - in any browser, while typing worked.
+LibreOfficeKit does not send a command to the current view: it
+dispatches it to the desktop's *active frame*, and to the desktop itself
+where there is none, which takes none of these commands. `setView` makes
+the view's frame the active one only when it switches from another view;
+for the view that is current already it does nothing, and an editor's
+view is current from its creation on - which does not set the active
+frame either. On Linux the commands arrived all the same; on Windows
+nothing did, and the dispatcher's save above was never answered: both
+are what a command that went to the desktop looks like. Since 0.53.1200
+the worker switches to the editor's view from another one before each
+command - the view the document was loaded with, which no editor has -,
+so that `setView` makes its frame the active one. Where LibreOffice still
+says it did not carry out a command, the command counts as taken, and the
+log says so once per document, with LibreOffice's words:
+
+```
+[WARN] LibreOffice did not carry out an editor's command: Report.docx (said once per document); LibreOffice said: Failed to dispatch .uno:Bold
+```
+
 A library that asks for editing where one of these does not hold gets the
 document read-only, as a view. From 0.30.500 on the bar of that view says
 why (*Read-only: the document library does not let you change this
@@ -3244,6 +3350,12 @@ The short version (details: [docs/SECURITY.md](docs/SECURITY.md)):
 
 ## Testing
 
+Every update is tested on Windows with SharePoint before it is published
+to the GitHub repository
+([systimellc/Open-Office-Online-Server](https://github.com/systimellc/Open-Office-Online-Server)):
+[On Windows, with SharePoint](#on-windows-with-sharepoint). The tests of
+the source tree below run with every change.
+
 On Linux (the portable core with the real LibreOffice and a mock WOPI host):
 
 ```
@@ -3692,9 +3804,10 @@ make check
   allowed - it must still answer, and the document must save. At the end
   every server of the run - forty - is stopped the way the service is
   stopped and examined: it must exit by itself with status 0, with no
-  report of a sanitizer or of the runtime's heap check in its log, and
-  with nothing left in its zones. (The one a test kills on purpose cannot
-  stop in order; its log is examined like the others.)
+  report of a sanitizer or of the runtime's heap check in its log, with
+  nothing left in its zones, and with no command LibreOffice did not carry
+  out in its log but the mock worker's one. (The one a test kills on
+  purpose cannot stop in order; its log is examined like the others.)
 - `check-syms`: nothing of the C library in the product code and the base
   library's modules but the system calls `base/test/check_calls.py` and
   `test/calls-linux.txt` allow with their reasons, at -O2 and
@@ -3797,6 +3910,17 @@ file it is in. And it holds the release objects against `test/os_calls.txt`
 (`check_oscalls.py`): what they call outside the tree is what the list
 says, no more and no less ([Calls into the operating
 system](#calls-into-the-operating-system)).
+
+### On Windows, with SharePoint
+
+Every update is tested on Windows before the GitHub repository is updated
+with it: the build runs on **Windows Server 2025** (Desktop Experience)
+with **SharePoint Server Subscription Edition** and **SharePoint Server
+2019** as its hosts, each of them in a **single-server** and in a
+**multi-server** deployment - four deployments in all. An update that has
+not passed all four is not published. The tests above cannot stand in
+for this: they run the portable core on Linux against a mock host, and
+`wincheck.sh` compiles the Windows code without running it.
 
 ### The OneNote view
 
@@ -4194,12 +4318,17 @@ paragraph typed into, left, and saved on the host.
 With `EnableOneNoteEditing` (and `EnableOneNote` and `EnableEditing`) the
 edit action shows the same view, and the text of a section's paragraphs
 and titles can be changed in it. It is a test version, and the bar says
-so: a paragraph is one run of text, so Enter does not begin a new one
-(Shift+Enter is a line break in it, as in OneNote), nothing is formatted,
-and nothing is added to a page, moved or deleted - but a section can be
-added to the notebook ([Adding a section](#adding-a-section)). The view
-action, and an embedded view (which has no bar to say so in), stay
-read-only.
+so. In a section read through cobalt, outlines, pictures and the ribbon
+are edited as in OneNote Online ([Editing pages: the ribbon, outlines,
+pictures](#editing-pages-the-ribbon-outlines-pictures)); what follows here
+is the editing of single runs - titles, and the paragraphs of outlines the
+page cannot rebuild (a table, ink or a tag in them) or of a section not
+read through cobalt: a paragraph is one run of text there, so Enter does
+not begin a new one (Shift+Enter is a line break in it, as in OneNote),
+nothing is formatted, and nothing is added to a page, moved or deleted. A
+section can be added to the notebook ([Adding a section](#adding-a-section)),
+a page to a section ([Adding a page](#adding-a-page)). The view action, and
+an embedded view (which has no bar to say so in), stay read-only.
 
 What can be edited is what the section writer can save
 ([The OneNote library](#the-onenote-library)): a run of rich text whose
@@ -4380,6 +4509,115 @@ was. The same was checked locally with two real sections from SharePoint
 test host, with SharePoint's answer form, after a coherency failure, and
 in Chromium. Not verified here: that SharePoint and OneNote take the new
 page - try it on a copy of a notebook.
+
+#### Editing pages: the ribbon, outlines, pictures
+
+In the edit action, where a section is read through cobalt, a ribbon
+stands above the page as in OneNote Online (`web/onenote.js`; its look in
+`app.c`, `onenote_document`): a tab row 30 px high - **File**, **Home**,
+**Insert**, **Draw**, **View**, **Print** and the inactive "Tell me what
+you want to do" box - and a body of 93 px, folded up by the arrow at the
+row's end. **Home** has OneNote Online's groups: **Undo** (Undo, Redo),
+**Clipboard** (Paste - from the clipboard where the browser allows it, Cut,
+Copy, Format Painter), **Basic Text** (font and size, Bullets, Numbering,
+Clear All Formatting, Bold, Italic, Underline, Strikethrough, Subscript,
+Superscript, Text Highlight Color, Font Color, Decrease and Increase
+Indent), **Styles** (Normal, Heading 1 to 4, and Heading 5 and 6, Page
+Title, Citation, Quote and Code under More Styles), **Tags** and
+**Spelling** (the browser's spelling check on and off). **Insert**,
+**Pictures** adds a picture; **Print** prints the page. What this version
+cannot do yet - paragraph alignment, tags, tables, links, drawing, the
+Immersive Reader, the File tab - is greyed, its tooltip saying so. Tab and
+Shift+Tab move a paragraph a level in and out, as in OneNote.
+
+**Outlines.** The view marks each outline it can rebuild with its identity
+(`data-o`; `onehtml.c`, `outline_simple`: nothing in it but paragraphs of
+text and pictures, their styles, formats and list items) and each page
+with its page node's (`data-g`). Such an outline is edited as a whole:
+paragraphs begin with Enter, runs take the look the ribbon gives them,
+paragraphs take styles, bullets, numbers and levels. A change is sent 1.5
+seconds after the typing stops, and when the outline is left
+(`POST /oo/s/<session>/onechange?s=<section>`; `app.c`,
+`h_onenote_change`): the outline's paragraphs in order, each with its
+level, style and list, and either its text with its runs - each run's look
+as the browser draws it, measured against its paragraph: bold, italic,
+underline, strike, super- and subscript, size, font, colour, highlight -
+or, for a paragraph that is as it was shown, and for a picture in the
+outline, the identity of its content, which keeps it as it is (its text,
+its runs, whatever else it holds). An outline whose text is all deleted is
+taken off the page.
+
+**New outlines.** A click on an empty place of the page opens a new
+outline there, saved when it is left; text dropped on the page becomes an
+outline where it was dropped, a paragraph a line. It is placed in
+half-inch increments from the page's corner and grows to 12 of them (6
+inches) before its text wraps. The page is then read again: the new
+outline's identities are the section's.
+
+**Pictures.** A PNG or JPEG dropped on the page, or chosen with **Insert,
+Pictures**, is put where it was dropped (or below what the page has),
+shown at most 600 px wide. Its file is uploaded first in parts of 60 000
+bytes (`POST /oo/s/<session>/oneup?s=<section>&n=<i>`; `h_onenote_upload`:
+each part a file of the job directory, at most 64 MB in all), and for a
+picture of more than 1024 pixels a web version of at most 1024 after it,
+which [MS-ONE] 2.2.24 asks for; the change names the file's size, and the
+server splits the upload there and checks each part by its first bytes -
+a PNG or a JPEG, the file's matching its name. A picture on the page is
+chosen with a click and taken away with Delete.
+
+**How a change is made** is how a new page is: through cobalt only (a
+host without it for the section is told so, as is one that does not let
+the user change it), the section read by a Query Changes, the worker
+writing a Put Changes on it (`lokworker.c`, `run_onechange`, which reads
+the change as the page sent it, in its sandbox; `onepkg.c`, "changes to a
+page"), the request sent with the answer's storage index as the expected
+one - a section that changed meanwhile is read again and the change made
+anew, up to three times. Each request is one new revision of the page's
+object space with one node declared again, its children changed and
+everything else as it was: the page node with a new outline or picture at
+the end of its children, or without the one taken away; an outline with
+its new paragraphs. A paragraph's element is always new (so that the tree
+of levels can be built anew), its text new where it changed. The new
+objects are what [MS-ONE] asks and what sections OneNote wrote have: the
+eleven paragraph styles with the font, size, colour and next style OneNote
+writes for each in every section seen; a format object for each look a
+run has; a bullet ("•", Calibri) or a number ("1.", decimal) list item;
+for a picture the image node with its place, its shown and its own size,
+and a file data object for its file and its web version, the bytes in an
+Object Data BLOB. Before it writes a rewritten outline the worker finds
+the page, the outline and every paragraph to be kept in the section as it
+is now: where one of them was taken away meanwhile, nothing is sent and
+the page says that someone changed it (`conflict`). The log says
+`OneNote: page changed: <section>: <what> (<n> bytes by a Put Changes
+through cobalt)` - an outline added, an outline changed, a picture added,
+an outline or a picture taken away - or `OneNote: page not changed:
+<section>: <why>`.
+
+The view shows what the model reads of a paragraph's look in every
+section, whether it edits or not: its runs as spans with their look, its
+style's font, size and colour, its list's marker (a bullet as the file
+gives it, a number counting on while the items of a number list follow
+each other) and its level, a step of 36 px in.
+
+Limits of this version: an outline of more than 200 paragraphs, or a
+change of more than 248 new objects (a new paragraph takes two: its
+element and its text) or 65 535 bytes, is not saved; a paragraph's
+alignment, its authors and the times it was made are not kept for a
+paragraph whose element is new; a number list's restart is not written.
+
+`make check-one-change` makes the four kinds of request on the sample
+section - a new outline with every style, look, list and level, that
+outline rewritten with its first paragraph kept, a picture with a web
+version of 120 000 bytes (past a stream object's short header), the
+picture taken away - applies each as a host does, checks that only the
+page's cell changed (a new revision on the old one) and reads the page
+back with the server's own view. The end-to-end test makes the changes
+through the test host - a conflict, a mislabeled picture, parts out of
+order, a host without cobalt and a user who may not write among them -
+and in Chromium: a word made bold with the ribbon, a paragraph made a
+Heading 2 with bullets, a new outline by a click, text dropped, a picture
+inserted. Not verified here: that SharePoint and OneNote take the
+changes - try them on a copy of a notebook.
 
 ### The OneNote library
 
@@ -4597,6 +4835,17 @@ Done in this step:
   slide of their own; typing into shapes, moving them, new, duplicated
   and deleted slides ([Presentations that are edited](#presentations-that-are-edited)).
 
+- **OneNote pages are edited** (0.54.0): in a section read through cobalt,
+  a ribbon as OneNote Online's above the page, outlines edited as a whole -
+  new paragraphs, the look of runs, styles, bullets, numbers, levels -, new
+  outlines by a click on an empty place or by dropping text, pictures by
+  dropping or inserting them, outlines and pictures taken away; every change
+  a Put Changes on the section, as OneNote Online makes it. The view shows
+  the look of paragraphs in every section
+  ([Editing pages: the ribbon, outlines, pictures](#editing-pages-the-ribbon-outlines-pictures)).
+  Not verified yet: that SharePoint and OneNote take every change - try it
+  on a copy of a notebook.
+
 - **warm workers** (0.53.0): LibreOffices started before a document needs
   them, at least `WarmWorkers` (3) and `WarmWorkersPercent` (10) of the
   open documents; a document takes one and opens without waiting for
@@ -4786,12 +5035,17 @@ Not yet:
   what was checked and what was not - above all, **no OneNote has opened
   a file this writer produced**.
 
-Verified here: everything in `src/common` and `src/worker` on Linux
-(tests above), the start page in Chromium; the Windows code compiles
-cleanly against independent headers.
+Verified: every update on Windows Server 2025 with SharePoint Server
+Subscription Edition and SharePoint Server 2019, each in a single-server
+and in a multi-server deployment, before it is published to the GitHub repository ([On Windows,
+with SharePoint](#on-windows-with-sharepoint)); everything in `src/common`
+and `src/worker` on Linux as well (tests above), and the start page in
+Chromium; the Windows code is also compiled against independent headers
+(`test/wincheck.sh`).
 
-**Seen on Windows** - one installation, Windows Server 2025, up to version
-0.2.450, as its administrator reported it: the solution builds in Visual
+**The first reports from Windows** - one installation, Windows Server
+2025, up to version 0.2.450, as its administrator reported it, before
+every update was tested with SharePoint as above: the solution builds in Visual
 Studio 2022, and the build signs the programs and the package; the package
 installs through Endpoint Configuration Manager; the service starts and
 answers through HTTP.sys with its certificate (start page, discovery,

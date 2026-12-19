@@ -49,15 +49,45 @@
 
 static const DESCRIPTOR_W(w_key_a, L"Open Office Online Server Proof Key A");
 static const DESCRIPTOR_W(w_key_b, L"Open Office Online Server Proof Key B");
-static const struct dsc$descriptor *const key_name[2] = { &w_key_a, &w_key_b };
+static const struct dsc$descriptor *const key_names_[2] = { &w_key_a, &w_key_b };
+static const $ARRAY(key_names, key_names_);     /* by slot: key_name */
 static const $DESCRIPTOR(m_provider, "cannot open the key storage provider");
 
 static SRWLOCK           g_mtx = SRWLOCK_INIT;
 static NCRYPT_PROV_HANDLE g_prov;
-static NCRYPT_KEY_HANDLE g_key[2];       /* [0] current, [1] old           */
+/* the keys the service signs with: the current one and the old one */
+static NCRYPT_KEY_HANDLE g_key_cur, g_key_old;
 static BCRYPT_ALG_HANDLE g_sha;
 
 /* index of the current key: 0 = A, 1 = B */
+/*
+* Function: key_name
+*
+* Description: The name of the proof key in slot slot (0: A, 1: B) in the
+*              machine key store, as a wide text. A slot other than 0 and 1 is
+*              a program error.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       slot       int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New: every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static const struct dsc$descriptor *key_name(int slot)
+{
+    PROGRAM_ERROR_IF(slot != 0 && slot != 1, "no slot of a proof key");
+    return (const struct dsc$descriptor *) arr_ptr(&key_names, (size_t) slot);
+}
+
 /*
 * Function: read_current
 *
@@ -75,6 +105,7 @@ static BCRYPT_ALG_HANDLE g_sha;
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -88,7 +119,7 @@ static int read_current(wchar_t *first)
     sz = v.dsc$w_length;
     if (RegGetValueW(HKEY_LOCAL_MACHINE, W(&w_reg_key), W(&rv_proof_current), RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
                      NULL, WBUF(&v), &sz) == ERROR_SUCCESS) {
-        *first = WBUF(&v)[0];        /* the buffer has 8 characters; the first is read */
+        *first = (wchar_t) w_at(&v, 0);    /* the buffer has 8 characters; the first is read */
         ok = 1;
     }
     str$free1_dx(&v);
@@ -163,24 +194,24 @@ static int set_current_slot(int slot)
 *
 *       None
 *
-* Side effects: Changes g_key, g_prov and g_sha.
+* Side effects: Changes g_key_cur, g_key_old, g_prov and g_sha.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void proofkeys_unload(void)
 {
-    int i;
     AcquireSRWLockExclusive(&g_mtx);
-    for (i = 0; i < 2; i++) {
-        if (g_key[i]) NCryptFreeObject(g_key[i]);
-        g_key[i] = 0;
-    }
+    if (g_key_cur) NCryptFreeObject(g_key_cur);
+    g_key_cur = 0;
+    if (g_key_old) NCryptFreeObject(g_key_old);
+    g_key_old = 0;
     if (g_prov) NCryptFreeObject(g_prov);
     g_prov = 0;
     if (g_sha) BCryptCloseAlgorithmProvider(g_sha, 0);
@@ -203,12 +234,13 @@ void proofkeys_unload(void)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
 *               valid descriptor.
-*               Changes g_key, g_prov and g_sha.
+*               Changes g_key_cur, g_key_old, g_prov and g_sha.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -218,37 +250,28 @@ int proofkeys_load(struct dsc$descriptor *err)
     DSC_IN(err);
     static const $DESCRIPTOR(m_open, "cannot open a proof key (run \"wopisvc install\" as administrator)");
     static const $DESCRIPTOR(m_sha, "SHA-256 not available");
-    int cur = current_slot(), i;
+    int cur = current_slot();
     SECURITY_STATUS st;
-    NCRYPT_KEY_HANDLE k[2];
+    NCRYPT_KEY_HANDLE k_cur = 0, k_old = 0;
     NCRYPT_PROV_HANDLE prov = 0;
     BCRYPT_ALG_HANDLE sha = NULL;
 
-    {
-        /* Both handles 0 through LIB$MOVC5 with a source length of 0 (a
-         * pure fill): the initialiser "= { 0, 0 }" becomes a memset call
-         * when the compiler does not optimise (Debug builds). */
-        static const char nul = 0;
-        const unsigned short none = 0, len = (unsigned short) sizeof k;
-        lib$movc5(&none, NULL, &nul, &len, k);
-    }
     st = NCryptOpenStorageProvider(&prov, MS_KEY_STORAGE_PROVIDER, 0);
     if (st != ERROR_SUCCESS) { win_error(err, &m_provider, (DWORD) st); return 0; }
-    for (i = 0; i < 2; i++) {
-        /* [0] = current, [1] = old */
-        int slot = i == 0 ? cur : 1 - cur;
-        st = NCryptOpenKey(prov, &k[i], W(key_name[slot]), 0, NCRYPT_MACHINE_KEY_FLAG | NCRYPT_SILENT_FLAG);
-        if (st != ERROR_SUCCESS) {
-            win_error(err, &m_open, (DWORD) st);
-            if (k[0]) NCryptFreeObject(k[0]);
-            NCryptFreeObject(prov);
-            return 0;
-        }
+    /* the current key is in the current slot, the old one in the other */
+    st = NCryptOpenKey(prov, &k_cur, W(key_name(cur)), 0, NCRYPT_MACHINE_KEY_FLAG | NCRYPT_SILENT_FLAG);
+    if (st == ERROR_SUCCESS)
+        st = NCryptOpenKey(prov, &k_old, W(key_name(1 - cur)), 0, NCRYPT_MACHINE_KEY_FLAG | NCRYPT_SILENT_FLAG);
+    if (st != ERROR_SUCCESS) {
+        win_error(err, &m_open, (DWORD) st);
+        if (k_cur) NCryptFreeObject(k_cur);
+        NCryptFreeObject(prov);
+        return 0;
     }
     if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&sha, BCRYPT_SHA256_ALGORITHM, NULL, 0))) {
         str$copy_dx(err, &m_sha);
-        NCryptFreeObject(k[0]);
-        NCryptFreeObject(k[1]);
+        NCryptFreeObject(k_cur);
+        NCryptFreeObject(k_old);
         NCryptFreeObject(prov);
         return 0;
     }
@@ -260,13 +283,13 @@ int proofkeys_load(struct dsc$descriptor *err)
         NCRYPT_PROV_HANDLE op;
         BCRYPT_ALG_HANDLE os;
         AcquireSRWLockExclusive(&g_mtx);
-        o0 = g_key[0];
-        o1 = g_key[1];
+        o0 = g_key_cur;
+        o1 = g_key_old;
         op = g_prov;
         os = g_sha;
         g_prov = prov;
-        g_key[0] = k[0];
-        g_key[1] = k[1];
+        g_key_cur = k_cur;
+        g_key_old = k_old;
         g_sha = sha;
         ReleaseSRWLockExclusive(&g_mtx);
         if (o0) NCryptFreeObject(o0);
@@ -339,6 +362,7 @@ static int sha256(BCRYPT_ALG_HANDLE alg, const struct dsc64$descriptor *data, un
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -358,8 +382,8 @@ int plat_proof_sign(int old, const struct dsc64$descriptor *data, struct dsc$des
     pad.pszAlgId = BCRYPT_SHA256_ALGORITHM;
     str$free1_dx(sig);                  /* empty on every failure below */
     AcquireSRWLockExclusive(&g_mtx);
-    if (g_key[old ? 1 : 0] && sha256(g_sha, data, hash))
-        st = NCryptSignHash(g_key[old ? 1 : 0], &pad, hash, sizeof hash, out, (DWORD) sizeof out, &got,
+    if ((old ? g_key_old : g_key_cur) && sha256(g_sha, data, hash))
+        st = NCryptSignHash(old ? g_key_old : g_key_cur, &pad, hash, sizeof hash, out, (DWORD) sizeof out, &got,
                             BCRYPT_PAD_PKCS1 | NCRYPT_SILENT_FLAG);
     ReleaseSRWLockExclusive(&g_mtx);
     /* CNG's count against the block it was given, then the bytes as a
@@ -391,6 +415,7 @@ int plat_proof_sign(int old, const struct dsc64$descriptor *data, struct dsc$des
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -409,8 +434,9 @@ int plat_proof_public(int old, struct dsc$descriptor *modulus, struct dsc$descri
     SECURITY_STATUS st = NTE_INVALID_HANDLE;
     const BCRYPT_RSAKEY_BLOB *h = (const BCRYPT_RSAKEY_BLOB *) blob;
     AcquireSRWLockExclusive(&g_mtx);
-    if (g_key[old ? 1 : 0])
-        st = NCryptExportKey(g_key[old ? 1 : 0], 0, BCRYPT_RSAPUBLIC_BLOB, NULL, (PBYTE) blob, sizeof blob, &got, 0);
+    if (old ? g_key_old : g_key_cur)
+        st = NCryptExportKey(old ? g_key_old : g_key_cur, 0, BCRYPT_RSAPUBLIC_BLOB, NULL, (PBYTE) blob, sizeof blob,
+                             &got, 0);
     ReleaseSRWLockExclusive(&g_mtx);
     if (st != ERROR_SUCCESS || got < sizeof *h || h->Magic != BCRYPT_RSAPUBLIC_MAGIC ||
         sizeof *h + (size_t) h->cbPublicExp + h->cbModulus > got)
@@ -520,6 +546,7 @@ int key_grant_service(ULONG_PTR key, const struct dsc$descriptor *service_sid, s
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -534,7 +561,7 @@ static int create_key(NCRYPT_PROV_HANDLE prov, int slot, const struct dsc$descri
     NCRYPT_KEY_HANDLE k = 0;
     DWORD bits = 2048, policy = 0, usage = NCRYPT_ALLOW_SIGNING_FLAG;
     SECURITY_STATUS st;
-    st = NCryptCreatePersistedKey(prov, &k, BCRYPT_RSA_ALGORITHM, W(key_name[slot]), 0,
+    st = NCryptCreatePersistedKey(prov, &k, BCRYPT_RSA_ALGORITHM, W(key_name(slot)), 0,
                                   NCRYPT_MACHINE_KEY_FLAG | NCRYPT_OVERWRITE_KEY_FLAG);
     if (st != ERROR_SUCCESS) { win_error(err, &m_create, (DWORD) st); return 0; }
     /* export policy 0: neither exportable nor archivable */
@@ -577,6 +604,7 @@ static int create_key(NCRYPT_PROV_HANDLE prov, int slot, const struct dsc$descri
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -593,7 +621,7 @@ int proofkeys_create(const struct dsc$descriptor *service_sid, struct dsc$descri
     }
     for (slot = 0; ok && slot < 2; slot++) {
         NCRYPT_KEY_HANDLE k = 0;
-        if (NCryptOpenKey(prov, &k, W(key_name[slot]), 0, NCRYPT_MACHINE_KEY_FLAG | NCRYPT_SILENT_FLAG) ==
+        if (NCryptOpenKey(prov, &k, W(key_name(slot)), 0, NCRYPT_MACHINE_KEY_FLAG | NCRYPT_SILENT_FLAG) ==
             ERROR_SUCCESS) {
             ok = key_grant_service(k, service_sid, err);
             NCryptFreeObject(k);
@@ -668,6 +696,7 @@ int proofkeys_rotate(const struct dsc$descriptor *service_sid, struct dsc$descri
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -679,7 +708,7 @@ void proofkeys_delete(void)
     if (NCryptOpenStorageProvider(&prov, MS_KEY_STORAGE_PROVIDER, 0) != ERROR_SUCCESS) return;
     for (slot = 0; slot < 2; slot++) {
         NCRYPT_KEY_HANDLE k = 0;
-        if (NCryptOpenKey(prov, &k, W(key_name[slot]), 0, NCRYPT_MACHINE_KEY_FLAG | NCRYPT_SILENT_FLAG) ==
+        if (NCryptOpenKey(prov, &k, W(key_name(slot)), 0, NCRYPT_MACHINE_KEY_FLAG | NCRYPT_SILENT_FLAG) ==
             ERROR_SUCCESS)
             NCryptDeleteKey(k, NCRYPT_SILENT_FLAG);      /* frees the handle */
     }

@@ -41,6 +41,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "dsc.h"     /* descriptors: reasons (ONE_WHY) are strings like any other */
+#include "dscacc.h"  /* every read of the image through its descriptor */
 #include "wopiblk.h"   /* the server's control block ids */
 
 /* A file chunk reference ([MS-ONESTORE] 2.2.4), normalised to 64-bit. The
@@ -62,9 +63,10 @@ typedef struct {
  * The image is kept as what it was passed as: a 64-bit descriptor (dsc.h,
  * "data past 65535 bytes" - a section file is megabytes). Every function of
  * this library takes the container, or a descriptor, and never an address
- * with a length beside it; a reader reaches the bytes through one_bytes()
- * at offsets it has checked against one_len(), which are the two halves of
- * that one descriptor. */
+ * with a length beside it; a reader reaches the bytes through the
+ * descriptor itself (file), with the accessors of dscacc.h, at offsets it
+ * has checked against one_len() - no address of the image is taken out of
+ * it (README, coding standard 21). */
 typedef struct {
     blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     struct dsc64$descriptor file;  /* the whole file image (a view: borrowed) */
@@ -109,6 +111,9 @@ typedef struct {
                                  * read (cell error 12); read it again and redo */
 #define ONE_E_REJECTED    12u   /* cobalt: the host refused the change, for another
                                  * reason (the reason names the error)          */
+#define ONE_E_GONE        14u   /* what a change is for - a page, an outline, a
+                                 * paragraph - is not in the section any more
+                                 * (someone else took it away meanwhile)        */
 
 /* Why a call failed. The reason is not copied into a buffer the caller
  * sizes: every reason is a constant string, so a call that can fail takes
@@ -208,39 +213,11 @@ int onestore_open(onestore *s, const struct dsc64$descriptor *file, const struct
 void onestore_view(onestore *s, const struct dsc64$descriptor *file);
 
 /*
-* Function: one_bytes
-*
-* Description: The image's bytes and its length, for this library's readers
-*              (see the comment at onestore). unsigned bytes: every field is
-*              put together from them by shifting.
-*
-* Parameters:
-*
-*       Parameter  Datatype    const/volatile  Input/Output/Both
-*       s          onestore *  const           IN
-*
-* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
-*               valid onestore.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static inline const uint8_t *one_bytes(const onestore *s)
-{
-    BLK_IN(s, onestore);
-    return (const uint8_t *) s->file.dsc64$pq_pointer;
-}
-/*
 * Function: one_len
 *
 * Description: The length of the container's image - 0 for an image without
-*              memory; see one_bytes.
+*              memory. The bytes themselves are read through s->file, with the
+*              accessors of dscacc.h, at offsets checked against this length.
 *
 * Parameters:
 *
@@ -329,6 +306,17 @@ typedef int (*one_prop_cb)(uint32_t prid, uint8_t type, const struct dsc64$descr
 int one_propset_parse(const onestore *s, one_fcr pset, one_prop_cb cb, void *user,
                       const struct dsc$descriptor **why);
 
+/* The same sweep with the callback invoked for every property but the two
+ * that hold properties (0x10, 0x11, whose properties are reported in
+ * turn): a boolean (no bytes: its value is the ID's top bit) and a single
+ * reference with an empty value, an array of references with its four-byte
+ * count as its value. A property inside another comes with ONE_PT_NESTED
+ * added to its type. What a property references is known only by counting
+ * the references of the properties before it ([MS-ONESTORE] 2.6.1: the OIDs
+ * stream has them in that order), which this makes possible. */
+#define ONE_PT_NESTED 0x40u
+int one_propset_walk(const onestore *s, one_fcr pset, one_prop_cb cb, void *user, const struct dsc$descriptor **why);
+
 /* The number of bytes of pset that are CONTENT - the reference streams and the
  * PropertySet - as opposed to the trailing padding. [MS-ONESTORE] 2.6.1 pads a
  * property set to a multiple of 8 bytes with up to 7 zero bytes, and the size
@@ -351,12 +339,13 @@ int one_propset_extent(const onestore *s, one_fcr pset, size_t *content,
  * objects that this object's ObjectID / ArrayOfObjectIDs properties point at,
  * so it is how the tree is walked: a page's references are its title and
  * outlines, an outline's are its elements, an element's are its rich text.
- * The raw 4-byte CompactID values are written to out (up to max); *count gets
- * how many the stream held (which may exceed max - then only max were
- * stored). A CompactID resolves to an object identity through the revision's
- * global id table (n = low 8 bits, guidIndex = high 24). Returns 1, or 0 with
+ * The raw 4-byte CompactID values are written to out, an array descriptor of
+ * 32-bit elements (as many as it has); *count gets how many the stream held
+ * (which may exceed out's count - then only that many were stored). A
+ * CompactID resolves to an object identity through the revision's global id
+ * table (n = low 8 bits, guidIndex = high 24). Returns 1, or 0 with
  * *why set on a malformed stream. */
-int one_propset_oids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
+int one_propset_oids(const onestore *s, one_fcr pset, const struct dsc$descriptor_a *out,
                      size_t *count, const struct dsc$descriptor **why);
 
 /* The same for the object spaces an object references - the CompactIDs of
@@ -365,7 +354,7 @@ int one_propset_oids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
  * object spaces of its pages so, in the order the section shows them; a
  * CompactID resolves to the space's identity through the global id table, as
  * an object's does. *count is 0 when the object has no such stream. */
-int one_propset_osids(const onestore *s, one_fcr pset, uint32_t *out, size_t max,
+int one_propset_osids(const onestore *s, one_fcr pset, const struct dsc$descriptor_a *out,
                       size_t *count, const struct dsc$descriptor **why);
 
 /* PropertyID.type values ([MS-ONESTORE] 2.6.6) that carry inline data. */

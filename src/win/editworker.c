@@ -81,6 +81,7 @@ struct edit_worker {
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -93,7 +94,7 @@ static int add_arg(struct dsc$descriptor *cmd, const struct dsc$descriptor *a)
     static const $DESCRIPTOR(k_blank_quote, " \"");
     size_t n = a->dsc$w_length;
     if (str$find_first_in_set(a, &k_quote)) return 0;
-    if (n && a->dsc$a_pointer[n - 1] == '\\') return 0;
+    if (n && ch_at(a, n - 1) == '\\') return 0;
     return $VMS_STATUS_SUCCESS(
         str$concat(cmd, cmd, cmd->dsc$w_length ? &k_blank_quote : &k_quote, a, &k_quote, DSC_END));
 }
@@ -202,6 +203,7 @@ out:
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-11  Bruli       Claude       in NULL: a warm worker (mode warm), its document named later
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -238,7 +240,8 @@ edit_worker *plat_edit_start(const config *c, const struct dsc$descriptor *lodir
     SIZE_T asz = 0;
     HANDLE in_rd = INVALID_HANDLE_VALUE, in_wr = INVALID_HANDLE_VALUE;
     HANDLE out_rd = INVALID_HANDLE_VALUE, out_wr = INVALID_HANDLE_VALUE;
-    HANDLE nul = INVALID_HANDLE_VALUE, inherit[3];
+    HANDLE nul = INVALID_HANDLE_VALUE, inherit_[3];
+    struct dsc$descriptor_a inherit;   /* the handles the child gets, by place */
     HANDLE job = NULL;
     sandbox sb;
     DWORD64 mitigation;
@@ -304,8 +307,12 @@ edit_worker *plat_edit_start(const config *c, const struct dsc$descriptor *lodir
     attrs = (LPPROC_THREAD_ATTRIBUTE_LIST) zalloc(0, asz);
     if (!attrs || !InitializeProcThreadAttributeList(attrs, (DWORD) nattr, 0, &asz)) { str$copy_dx(err, &m_setup); goto done; }
     si.lpAttributeList = attrs;
-    inherit[0] = in_rd; inherit[1] = out_wr; inherit[2] = nul;
-    if (!UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit, sizeof inherit, NULL, NULL)) {
+    ARR_OF(inherit, inherit_);
+    arr_set_ptr(&inherit, 0, in_rd);
+    arr_set_ptr(&inherit, 1, out_wr);
+    arr_set_ptr(&inherit, 2, nul);
+    if (!UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit_, sizeof inherit_, NULL,
+                                   NULL)) {
         str$copy_dx(err, &m_setup);
         goto done;
     }
@@ -393,6 +400,7 @@ done:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -401,10 +409,12 @@ static int write_all(HANDLE h, const struct dsc64$descriptor *data)
 {
     DSC64_IN(data);
     uint64_t n = data->dsc64$pq_pointer ? data->dsc64$q_length : 0, put = 0;
+    struct dsc64$descriptor rest;      /* what is still to be written */
     while (put < n) {
         DWORD k = 0;
         DWORD ask = n - put > 0x40000000u ? 0x40000000u : (DWORD) (n - put);
-        if (!WriteFile(h, data->dsc64$pq_pointer + put, ask, &k, NULL) || k == 0) return 0;
+        dsc64_part(&rest, data, put, ask);
+        if (!WriteFile(h, rest.dsc64$pq_pointer, ask, &k, NULL) || k == 0) return 0;
         put += k;
     }
     return 1;
@@ -518,6 +528,7 @@ static int wait_readable(HANDLE h, uint64_t deadline)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -526,12 +537,14 @@ static int read_all_dl(HANDLE h, struct dsc64$descriptor *into, uint64_t deadlin
 {
     DSC64_IN(into);
     uint64_t n = into->dsc64$pq_pointer ? into->dsc64$q_length : 0, got = 0;
+    struct dsc64$descriptor rest;      /* what is still to be filled */
     while (got < n) {
         DWORD k = 0;
         DWORD ask = n - got > 0x40000000u ? 0x40000000u : (DWORD) (n - got);
         int rdy = wait_readable(h, deadline);
         if (rdy <= 0) return rdy;
-        if (!ReadFile(h, into->dsc64$pq_pointer + got, ask, &k, NULL) || k == 0) return 0;
+        dsc64_part(&rest, into, got, ask);
+        if (!ReadFile(h, rest.dsc64$pq_pointer, ask, &k, NULL) || k == 0) return 0;
         got += k;
     }
     return 1;
@@ -561,6 +574,7 @@ static int read_all_dl(HANDLE h, struct dsc64$descriptor *into, uint64_t deadlin
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -573,17 +587,16 @@ int plat_edit_send(edit_worker *w, unsigned char type, const struct dsc64$descri
     static const $DESCRIPTOR(m_write, "edit worker write failed");
     static const $DESCRIPTOR(m_big, "edit worker frame too large");
     unsigned char head[5];
-    struct dsc64$descriptor head_d;
+    struct dsc64$descriptor head_d;    /* the five bytes, written through it */
     uint64_t n = payload->dsc64$pq_pointer ? payload->dsc64$q_length : 0;
     uint32_t len;
     /* the frame's length is 32 bits and counts the type byte: a payload
      * that does not fit is refused, not sent with a length that wrapped */
     if (n > 0xFFFFFFFEu) { str$copy_dx(err, &m_big); return 0; }
     len = (uint32_t) (n + 1);
-    head[0] = (unsigned char) (len >> 24); head[1] = (unsigned char) (len >> 16);
-    head[2] = (unsigned char) (len >> 8);  head[3] = (unsigned char) len;
-    head[4] = type;
     dsc64_view(&head_d, head, sizeof head);
+    wr_be32(&head_d, 0, len);
+    wr_u8(&head_d, 4, type);
     /* two writes: the five bytes in front, then the payload as it is */
     if (!write_all(w->wr, &head_d) || !write_all(w->wr, payload)) {
         str$copy_dx(err, &m_write);
@@ -621,6 +634,7 @@ int plat_edit_send(edit_worker *w, unsigned char type, const struct dsc64$descri
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -643,7 +657,7 @@ int plat_edit_recv(edit_worker *w, unsigned char *type, buf *body, size_t max, u
     int k;
     dsc64_view(&part, len4, sizeof len4);
     if ((k = read_all_dl(w->rd, &part, deadline)) <= 0) goto fail;
-    len = ((uint32_t) len4[0] << 24) | ((uint32_t) len4[1] << 16) | ((uint32_t) len4[2] << 8) | len4[3];
+    len = rd_be32(&part, 0);
     if (len < 1 || len - 1 > max) { str$copy_dx(err, &m_big); return 0; }
     dsc64_view(&part, type, 1);
     if ((k = read_all_dl(w->rd, &part, deadline)) <= 0) goto fail;

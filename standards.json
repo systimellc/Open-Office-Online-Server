@@ -1,5 +1,5 @@
 {
-  "about": "The settings of the coding-standard checks for the WOPI server. The checks are the base library's (base/tools/fnheader.py, base/test/check_dsc.py, base/test/check_jumps.py); base/tools/standards.py says what this file is. Paths are relative to this directory.",
+  "about": "The settings of the coding-standard checks for the WOPI server. The checks are the base library's (base/tools/fnheader.py, base/test/check_dsc.py, base/test/check_jumps.py; base/tools/standards.py says what this file is) and the server's own test/check_buffers.py (README, coding standard 21). Paths are relative to this directory.",
   "fnheader": {
     "product": [
       "src/common",
@@ -29,6 +29,31 @@
       "fatal_to_log": "the fault report written into the service's log (winplat.c)",
       "fatal_to_note": "the fault report written into the worker's note (lokworker.c)",
       "log_put": "the log line the fault report is written through (winplat.c)"
+    },
+    "copy_ok": {
+      "arr_get": "dscacc.h: element i of an array descriptor copied whole into the block the parameter points to - for a table of control blocks a copy of a whole block, its head included (as check_dsc's copy_ok)"
+    },
+    "writes_through": {
+      "wr_bytes": "dscacc.h: writes into what its (const) descriptor describes",
+      "wr_u8": "dscacc.h: writes into what its (const) descriptor describes",
+      "wr_le16": "dscacc.h: writes into what its (const) descriptor describes",
+      "wr_le32": "dscacc.h: writes into what its (const) descriptor describes",
+      "wr_le64": "dscacc.h: writes into what its (const) descriptor describes",
+      "wr_be16": "dscacc.h: writes into what its (const) descriptor describes",
+      "wr_be32": "dscacc.h: writes into what its (const) descriptor describes",
+      "wr_be64": "dscacc.h: writes into what its (const) descriptor describes",
+      "wr_set": "dscacc.h: writes into what its (const) descriptor describes",
+      "ch_put": "dscacc.h: writes into what its (const) descriptor describes",
+      "arr_put": "dscacc.h: writes into what its (const) descriptor describes",
+      "wr_utf8": "dscacc.h: writes into what its (const) descriptor describes",
+      "arr_set_u8": "dscacc.h: writes into what its (const) descriptor describes",
+      "arr_set_u16": "dscacc.h: writes into what its (const) descriptor describes",
+      "arr_set_u32": "dscacc.h: writes into what its (const) descriptor describes",
+      "arr_set_u64": "dscacc.h: writes into what its (const) descriptor describes",
+      "arr_set_int": "dscacc.h: writes into what its (const) descriptor describes",
+      "arr_set_sz": "dscacc.h: writes into what its (const) descriptor describes",
+      "arr_set_ptr": "dscacc.h: writes into what its (const) descriptor describes",
+      "w_put": "dscacc.h: writes into what its (const) descriptor describes"
     },
     "no_check_files": [
       "installer/"
@@ -70,11 +95,23 @@
         ],
         "why": "the system: writes no more than the length"
       },
+      "read": {
+        "files": [
+          "lokworker.c"
+        ],
+        "why": "the system: writes no more than the length (the part of the frame still to come, as a view: README, coding standard 21)"
+      },
       "WinHttpReadData": {
         "files": [
           "httpclient.c"
         ],
         "why": "the system: writes no more than the length"
+      },
+      "HttpReceiveRequestEntityBody": {
+        "files": [
+          "httpsys.c"
+        ],
+        "why": "the system: writes no more than the length (the room of the body still free, as a view: README, coding standard 21)"
       },
       "RegSetValueExW": {
         "files": [
@@ -114,23 +151,53 @@
       "diag_z": "lokworker.c: the detail of an error text as dlerror and getError return it"
     },
     "ptrlen_ok": {
-      "put": {
+      "rd_get": {
         "files": [
-          "onerev.c"
+          "dscacc.h"
         ],
-        "why": "onerev.c: a field built in a local array (a number, a GUID, a log entry) gets its descriptor here, before it is stored or summed"
+        "why": "dscacc.h: copies n bytes at an offset of a descriptor, checked against it, into one local object (a GUID, a record) - the one place where such a copy is made"
       },
-      "crc_bytes": {
+      "arr_view": {
         "files": [
-          "onerev.c"
+          "dscacc.h"
         ],
-        "why": "onerev.c: the same, before it is summed"
+        "why": "dscacc.h: makes the array descriptor of storage the caller has (a table, zone memory) - the one place where an address and a count become a descriptor of an array (README, coding standard 21)"
       },
-      "w_bytes": {
+      "arr_get": {
         "files": [
-          "onepkg.c"
+          "dscacc.h"
         ],
-        "why": "onepkg.c: the writer does the same with a header, a compact number or a GUID before it is appended"
+        "why": "dscacc.h: copies element i of an array descriptor, checked against it, into one local object of the element's length"
+      },
+      "arr_put": {
+        "files": [
+          "dscacc.h"
+        ],
+        "why": "dscacc.h: copies one local object of the element's length into element i of an array descriptor, checked against it"
+      },
+      "dsc64_holds": {
+        "files": [
+          "dscacc.h"
+        ],
+        "why": "dscacc.h: whether n bytes at an address the system wrote into a block of ours lie inside it - the one place where such an address is compared with the block, before anything is read there (README, coding standard 21)"
+      },
+      "wz_len": {
+        "files": [
+          "dscacc.h"
+        ],
+        "why": "dscacc.h: measures a wide text the system hands over with a NUL and no length, up to a bound - the one place where such a text is measured (README, coding standard 21)"
+      },
+      "req_text": {
+        "files": [
+          "httpsys.c"
+        ],
+        "why": "Windows: a text HTTP.sys points to in the request (a header, the URL) becomes a view - only once dsc64_holds has found it inside the bytes HTTP.sys wrote"
+      },
+      "req_table": {
+        "files": [
+          "httpsys.c"
+        ],
+        "why": "Windows: a table HTTP.sys points to in the request (the other headers, the pieces of the body) becomes an array descriptor - only once dsc64_holds has found it inside the bytes HTTP.sys wrote"
       },
       "dsc_from_w": {
         "files": [
@@ -139,18 +206,15 @@
         ],
         "why": "Windows: UTF-16 text an API wrote into a local array, with the count the API returned - converted to a string here"
       },
-      "add_w": {
-        "files": [
-          "lokworker.c"
-        ],
-        "why": "Windows: the same, in the worker"
-      },
       "peek": {
         "files": [
           "lokworker.c"
         ],
         "why": "lokworker.c (pe_names.h): reads n bytes of this process' own image at an address - the callback pe_names.h asks its includer for"
       }
+    },
+    "copy_ok": {
+      "arr_get": "dscacc.h: element i of an array descriptor copied whole into a local object of the element's type - for a table of control blocks a copy of a whole block, its head included, as mem_move makes one (README, coding standard 21)"
     },
     "readme": {
       "file": "README.md",
@@ -181,6 +245,43 @@
     "readme": {
       "file": "README.md",
       "passage": "How far the code is:(.*?)\\*\\*18\\."
+    }
+  },
+  "check_buffers": {
+    "sources": [
+      "src/common",
+      "src/worker",
+      "src/one"
+    ],
+    "includes": [
+      "src/common",
+      "src/worker",
+      "src/one",
+      "base/src/common",
+      "base/vmsrt/include",
+      "base/vmsrt/src"
+    ],
+    "windows": [
+      "src/win",
+      "src/worker/lokworker.c"
+    ],
+    "windows_extra": {
+      "src/win/setup.c": [
+        "-include",
+        "windows.h",
+        "-include",
+        "{root}/test/winshim/sni_shim.h"
+      ]
+    },
+    "accessors": {
+      "src/common/dscacc.h": "the accessors: the one place where an offset or an index meets an address - each read, write and copy checked against its descriptor, and a place outside it a program error (README, coding standard 21)"
+    },
+    "strict": {
+      "src/one": "the OneNote library - the readers of .one, .onetoc2 and the server packaging, the model, the writers of revisions, packages and cobalt requests, the page HTML: the files a host sends are read here, so every byte is reached through its descriptor (stage 1 and 2 of 0.54's descriptor work)",
+      "src/common/dscacc.h": "the accessors themselves: what they do between the pragmas is theirs, and nothing outside them",
+      "src/common": "the service: requests, sessions, configuration, discovery, proof keys, tiles, the editing frames, the texts of the pages, the notebooks - every byte, element and character through its descriptor (stage 4 of 0.54's descriptor work)",
+      "src/win": "the Windows code: the HTTP.sys listener - every address HTTP.sys writes into a request is checked against the bytes it wrote (dsc64_holds) before it is read -, the HTTP client, the sandbox, the proof keys, setup, the log and the service - every byte, element and character through its descriptor (stage 5 of 0.54's descriptor work)",
+      "src/worker": "the worker: LibreOffice's strings, the frames of the pipe, the tiles' pixels, the views' rectangles and states, the watchdog's tables - every one through its descriptor (stage 3 of 0.54's descriptor work); its Windows code is counted by test/wincheck.sh"
     }
   }
 }

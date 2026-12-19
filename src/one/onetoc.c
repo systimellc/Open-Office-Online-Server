@@ -26,48 +26,28 @@
 #define PKG_SCAN_MAX        (1024u * 1024u)
 
 struct one_toc {
+    blk_head blk;                  /* block id, length (dsc.h, "control blocks") */
     unsigned int  zone;
-    one_register *regs;
-    size_t        nreg;
+    struct dsc$descriptor_a regs;  /* one_register elements, from the zone   */
+    size_t        nreg;            /* ... of which in use                    */
 };
 
+/* The entries as they are read. Every table is an array descriptor of the
+ * zone, as long as its room, with the count in use beside it: nothing here
+ * is reached by an address and an index (README, coding standard 21). */
 typedef struct {
+    blk_head blk;                  /* block id, length (dsc.h, "control blocks") */
     unsigned int  zone;
     const onestore *s;
-    one_register *regs;
-    size_t nreg, capreg;
+    struct dsc$descriptor_a regs;  /* one_register elements                  */
+    size_t nreg;
     /* the packaged form: each entry's object identity (beside regs, same
      * index), and the entries the index's own object lists, in its order */
-    one_xguid *keys;
-    one_xguid *order;
-    size_t     norder;
+    struct dsc$descriptor_a keys;  /* one_xguid elements, as long as regs    */
+    struct dsc$descriptor_a order; /* one_xguid elements, all in use         */
     int oom;
 } tbuilder;
-
-/*
-* Function: rd32
-*
-* Description: The little-endian 32-bit number at p, read a byte at a time.
-*
-* Parameters:
-*
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       p          uint8_t *  const           IN
-*
-* Side effects: None.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static uint32_t rd32(const uint8_t *p)
-{
-    return (uint32_t) p[0] | ((uint32_t) p[1] << 8) | ((uint32_t) p[2] << 16) | ((uint32_t) p[3] << 24);
-}
+#define tbuilder_BID BLK$K_TBUILDER
 
 /*
 * Function: set_name
@@ -86,39 +66,61 @@ static uint32_t rd32(const uint8_t *p)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
 *               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid tbuilder.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void set_name(tbuilder *b, struct dsc$descriptor *out, const struct dsc64$descriptor *value)
 {
+    BLK_IN(b, tbuilder);
     DSC64_IN(value);
-    /* the value's bytes, read in this function only, every index against len */
-    const uint8_t *data = (const uint8_t *) value->dsc64$pq_pointer;
-    size_t len = data ? (size_t) value->dsc64$q_length : 0;
+    /* the value's code units, read through its descriptor, every offset
+     * below len (README, coding standard 21) */
+    size_t len = value->dsc64$pq_pointer ? (size_t) value->dsc64$q_length : 0;
     size_t i, n = 0, p = 0;
+    struct dsc$descriptor o;
     char *buf;
     /* drop a trailing UTF-16 NUL */
-    while (len >= 2 && data[len - 2] == 0 && data[len - 1] == 0) len -= 2;
+    while (len >= 2 && rd_le16(value, len - 2) == 0) len -= 2;
     for (i = 0; i + 1 < len; i += 2) {
-        unsigned c = (unsigned) data[i] | ((unsigned) data[i + 1] << 8);
+        unsigned c = rd_le16(value, i);
         n += c < 0x80 ? 1 : c < 0x800 ? 2 : 3;
     }
-    if (n == 0) { dsc_view(out, "", 0); return; }
-    buf = (char *) zalloc(b->zone, n);
-    if (!buf) { b->oom = 1; return; }
-    for (i = 0; i + 1 < len; i += 2) {
-        unsigned c = (unsigned) data[i] | ((unsigned) data[i + 1] << 8);
-        if (c < 0x80) buf[p++] = (char) c;
-        else if (c < 0x800) { buf[p++] = (char) (0xC0 | (c >> 6)); buf[p++] = (char) (0x80 | (c & 0x3F)); }
-        else { buf[p++] = (char) (0xE0 | (c >> 12)); buf[p++] = (char) (0x80 | ((c >> 6) & 0x3F)); buf[p++] = (char) (0x80 | (c & 0x3F)); }
+    /* a name a 32-bit descriptor cannot hold is no name (a data error:
+     * the entry is left out for want of one) */
+    if (n == 0 || n > 0xFFFFu) {
+        dsc_view(out, "", 0);
+    } else {
+        buf = (char *) zalloc(b->zone, n);
+        if (!buf) {
+            b->oom = 1;
+        } else {
+            /* the UTF-8, written through a descriptor of the block n long */
+            dsc_view(&o, buf, n);
+            for (i = 0; i + 1 < len; i += 2) {
+                unsigned c = rd_le16(value, i);
+                if (c < 0x80) {
+                    ch_put(&o, p++, c);
+                } else if (c < 0x800) {
+                    ch_put(&o, p++, 0xC0 | (c >> 6));
+                    ch_put(&o, p++, 0x80 | (c & 0x3F));
+                } else {
+                    ch_put(&o, p++, 0xE0 | (c >> 12));
+                    ch_put(&o, p++, 0x80 | ((c >> 6) & 0x3F));
+                    ch_put(&o, p++, 0x80 | (c & 0x3F));
+                }
+            }
+            dsc_view(out, buf, p);
+        }
     }
-    dsc_view(out, buf, p);
 }
 
 /*
@@ -165,7 +167,12 @@ static void derive_display(struct dsc$descriptor *name, const struct dsc$descrip
     dsc_part(name, filename, 0, n);
 }
 
-typedef struct { tbuilder *b; one_register *r; } capctx;
+typedef struct {
+    blk_head blk;                  /* block id, length (dsc.h, "control blocks") */
+    tbuilder *b;
+    one_register *r;
+} capctx;
+#define capctx_BID BLK$K_TOC_CAPCTX
 
 static int is_group_name(const struct dsc$descriptor *filename);
 
@@ -194,6 +201,7 @@ static int is_group_name(const struct dsc$descriptor *filename);
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -202,33 +210,35 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
 {
     DSC64_IN(value);
     capctx *c = (capctx *) user;
-    /* the value's bytes for the fixed-size reads below, each behind a test
-     * of len */
-    const uint8_t *data = (const uint8_t *) value->dsc64$pq_pointer;
-    size_t len = data ? (size_t) value->dsc64$q_length : 0;
+    BLK_IN(c, capctx);
+    /* the value's length, which each read below is checked against */
+    size_t len = value->dsc64$pq_pointer ? (size_t) value->dsc64$q_length : 0;
     (void) at;      /* where the value lives: only the writer needs that */
     if (prid == PRID_FILE_NAME && type == ONE_PT_LEN_DATA) set_name(c->b, &c->r->filename, value);
-    else if (prid == PRID_FILE_GUID && type == ONE_PT_LEN_DATA && len == 16) {
-        mem_move(c->r->guid, data, 16);
+    else if (prid == PRID_FILE_GUID && type == ONE_PT_LEN_DATA && len == sizeof c->r->guid) {
+        rd_get(c->r->guid, sizeof c->r->guid, value, 0);
         c->r->has_guid = 1;
     }
-    else if (prid == PRID_ORDER && type == ONE_PT_4BYTES && len == 4) c->r->order = rd32(data);
-    else if (prid == PRID_COLOUR && type == ONE_PT_4BYTES && len == 4) c->r->colour = rd32(data);
+    else if (prid == PRID_ORDER && type == ONE_PT_4BYTES && len == 4) c->r->order = rd_le32(value, 0);
+    else if (prid == PRID_COLOUR && type == ONE_PT_4BYTES && len == 4) c->r->colour = rd_le32(value, 0);
     return 1;
 }
 
 /*
-* Function: reg_slot
+* Function: reg_add
 *
-* Description: grow the register array by doubling (no libc: zalloc + mem_move
-*              + zfree)
+* Description: The index of a new, zeroed entry of b - its register and its
+*              identity, in the two tables that grow together, doubling
+*              (arr_grow) - or (size_t) -1 with b->oom set where the zone has
+*              no room.
 *
 * Parameters:
 *
 *       Parameter  Datatype    const/volatile  Input/Output/Both
 *       b          tbuilder *  -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid tbuilder.
 *
 * Change history:
 *
@@ -240,30 +250,20 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
 * Copyright: (C) Bruli, 2026
 *
 */
-static one_register *reg_slot(tbuilder *b)
+static size_t reg_add(tbuilder *b)
 {
-    if (b->nreg == b->capreg) {
-        size_t nc = b->capreg ? b->capreg * 2 : 16;
-        one_register *na = (one_register *) zalloc(b->zone, nc * sizeof(one_register));
-        one_xguid *nk = (one_xguid *) zalloc(b->zone, nc * sizeof(one_xguid));
-        if (!na || !nk) {
-            if (na) zfree(b->zone, na);
-            if (nk) zfree(b->zone, nk);
-            b->oom = 1;
-            return (one_register *) 0;
-        }
-        if (b->regs) { mem_move(na, b->regs, b->nreg * sizeof(one_register)); zfree(b->zone, b->regs); }
-        if (b->keys) { mem_move(nk, b->keys, b->nreg * sizeof(one_xguid)); zfree(b->zone, b->keys); }
-        b->regs = na;
-        b->keys = nk;
-        b->capreg = nc;
+    BLK_IN(b, tbuilder);
+    size_t at = (size_t) -1, room = arr_count(&b->regs);
+    unsigned int st = SS$_NORMAL;
+    /* both tables grow together: keys[i] is the identity of regs[i] */
+    if (b->nreg == room) {
+        size_t nc = room ? room * 2u : 16u;
+        st = arr_grow(&b->regs, nc, b->zone);
+        if ($VMS_STATUS_SUCCESS(st)) st = arr_grow(&b->keys, nc, b->zone);
     }
-    {
-        one_register *r = &b->regs[b->nreg++];   /* take the slot and count it */
-        mem_fill(r, 0, sizeof *r);
-        blk_init(&r->blk, one_register_BID, sizeof *r);
-        return r;
-    }
+    if ($VMS_STATUS_SUCCESS(st)) at = b->nreg++;
+    else b->oom = 1;
+    return at;
 }
 
 /*
@@ -275,26 +275,34 @@ static one_register *reg_slot(tbuilder *b)
 *
 * Parameters:
 *
-*       Parameter  Datatype     const/volatile  Input/Output/Both
-*       b          tbuilder *   const           IN
-*       g          uint8_t[16]  const           IN
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       b          tbuilder *      const           IN
+*       r          one_register *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid tbuilder or r is not a valid one_register.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int have_guid(const tbuilder *b, const uint8_t g[16])
+static int have_guid(const tbuilder *b, const one_register *r)
 {
+    BLK_IN(b, tbuilder);
+    BLK_IN(r, one_register);
+    one_register x;
     size_t i;
-    for (i = 0; i < b->nreg; i++)
-        if (b->regs[i].has_guid && mem_eq(b->regs[i].guid, g, 16)) return 1;
-    return 0;
+    int have = 0;
+    for (i = 0; !have && i < b->nreg; i++) {
+        arr_get(&x, sizeof x, &b->regs, i);
+        have = x.has_guid && mem_eq(x.guid, r->guid, sizeof x.guid);
+    }
+    return have;
 }
 
 /*
@@ -324,6 +332,7 @@ static int have_guid(const tbuilder *b, const uint8_t g[16])
 *   2026-12-06  Bruli       Claude       Says whether an entry is a section group
 *   2026-12-06  Bruli       Claude       An entry without a colour has none, not black
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -332,31 +341,33 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
 {
     BLK_IN(s, onestore);
     tbuilder *b = (tbuilder *) user;
+    BLK_IN(b, tbuilder);
     if (node->id == 0x02D || node->id == 0x02E || node->id == 0x0A4 || node->id == 0x0A5) {
-        size_t used = 0;
+        size_t used = 0, at;
         one_fcr pset = one_fnd_ref(s, node, &used);
         if (used + 8 <= node->fnd_len) {
-            uint32_t jcid = rd32(one_bytes(s) + node->fnd_off + used + 4);
+            uint32_t jcid = rd_le32(&s->file, node->fnd_off + used + 4);
             if (jcid == JCID_TOC_REGISTER) {
                 one_register tmp;
                 capctx cx;
                 mem_fill(&tmp, 0, sizeof tmp);
                 blk_init(&tmp.blk, one_register_BID, sizeof tmp);
                 tmp.colour = TOC_NO_COLOUR;      /* until the entry gives one */
-                cx.b = b; cx.r = &tmp;
+                mem_fill(&cx, 0, sizeof cx);
+                blk_init(&cx.blk, capctx_BID, sizeof cx);
+                cx.b = b;
+                cx.r = &tmp;
                 one_propset_parse(s, pset, cap_cb, &cx, (const struct dsc$descriptor **) 0);
                 /* a register must have a file name; dedupe by identity GUID */
-                if (tmp.filename.dsc$w_length && !(tmp.has_guid && have_guid(b, tmp.guid))) {
-                    one_register *r = reg_slot(b);
-                    if (r) {
-                        /* copy via mem_move, not a struct assignment: one_register
-                         * is larger than the size at which the compiler would turn
-                         * "=" into a libc memcpy. mem_move (LIB$MOVC5, DSC/DSC64)
-                         * has no such size limit. */
-                        mem_move(r, &tmp, sizeof tmp);
-                        derive_display(&r->name, &r->filename);
-                        r->group = is_group_name(&r->filename);
-                    }
+                if (tmp.filename.dsc$w_length && !(tmp.has_guid && have_guid(b, &tmp))) {
+                    derive_display(&tmp.name, &tmp.filename);
+                    tmp.group = is_group_name(&tmp.filename);
+                    /* copied into its slot by arr_put (mem_move, LIB$MOVC5),
+                     * not by a struct assignment: one_register is larger than
+                     * the size at which the compiler would turn "=" into a
+                     * libc memcpy */
+                    at = reg_add(b);
+                    if (at != (size_t) -1) arr_put(&b->regs, at, &tmp, sizeof tmp);
                 }
             }
         }
@@ -374,14 +385,15 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
 * Function: sort_by_order
 *
 * Description: insertion sort by order (notebooks have few registers); stable
-*              enough. The element moves go through mem_move, not struct
-*              assignment, for the same no-libc reason as in reg_slot's caller.
+*              enough. The elements move by index through the array descriptor
+*              r (arr_get/arr_put, mem_move inside), not by struct assignment,
+*              for the same no-libc reason as in build_cb.
 *
 * Parameters:
 *
-*       Parameter  Datatype        const/volatile  Input/Output/Both
-*       r          one_register *  -               IN/OUT
-*       n          size_t          -               IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       r          dsc$descriptor_a *  const           IN
+*       n          size_t              -               IN
 *
 * Side effects: None.
 *
@@ -389,18 +401,31 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void sort_by_order(one_register *r, size_t n)
+static void sort_by_order(const struct dsc$descriptor_a *r, size_t n)
 {
+    ARR_IN(r);
     size_t i, j;
-    one_register key;
+    one_register key, prev;
+    int more;
+    /* an insertion sort, each element moved by index through r */
     for (i = 1; i < n; i++) {
-        mem_move(&key, &r[i], sizeof key);
-        for (j = i; j > 0 && r[j - 1].order > key.order; j--) mem_move(&r[j], &r[j - 1], sizeof r[j]);
-        mem_move(&r[j], &key, sizeof key);
+        arr_get(&key, sizeof key, r, i);
+        j = i;
+        more = 1;
+        while (more && j > 0) {
+            arr_get(&prev, sizeof prev, r, j - 1u);
+            more = prev.order > key.order;
+            if (more) {
+                arr_put(r, j, &prev, sizeof prev);
+                j--;
+            }
+        }
+        arr_put(r, j, &key, sizeof key);
     }
 }
 
@@ -492,6 +517,7 @@ static int pkg_space_cb(void *user, const one_xguid *osid)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (an index as SharePoint keeps it)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -500,46 +526,56 @@ static int pkg_object_cb(void *user, const one_pkg_object *po)
 {
     BLK_IN(po, one_pkg_object);
     tbuilder *b = (tbuilder *) user;
+    BLK_IN(b, tbuilder);
     one_register tmp;
+    one_xguid x;
     capctx cx;
-    size_t i;
+    size_t i, nrefs = arr_count(&po->refs);
+    int found = 0, ok = 1;
     /* the packaging gives the whole JCID; the index's objects have the
      * index 1 in it, as the desktop form's declarations say (build_cb) */
     if ((po->jcid & 0xFFFFu) != JCID_TOC_REGISTER) return 1;
     mem_fill(&tmp, 0, sizeof tmp);
     blk_init(&tmp.blk, one_register_BID, sizeof tmp);
     tmp.colour = TOC_NO_COLOUR;                  /* until the entry gives one */
+    mem_fill(&cx, 0, sizeof cx);
+    blk_init(&cx.blk, capctx_BID, sizeof cx);
     cx.b = b;
     cx.r = &tmp;
     one_propset_parse(b->s, po->pset, cap_cb, &cx, (const struct dsc$descriptor **) 0);
     if (b->oom) return 0;
     /* The index's own object is the one that references objects - its
      * entries, in their order (its property 0x24001CF6, an array of object
-     * ids); an entry references none and has a file name */
-    if (po->nrefs && !tmp.filename.dsc$w_length) {
-        if (b->order) zfree(b->zone, b->order);
-        b->order = (one_xguid *) 0;
-        b->norder = 0;
-        if (po->nrefs) {
-            b->order = (one_xguid *) zalloc(b->zone, po->nrefs * sizeof(one_xguid));
-            if (!b->order) { b->oom = 1; return 0; }
-            mem_move(b->order, po->refs, po->nrefs * sizeof(one_xguid));
-            b->norder = po->nrefs;
+     * ids); an entry references none and has a file name. Its references
+     * are copied element by element: the reader's table is gone when this
+     * callback returns. */
+    if (nrefs && !tmp.filename.dsc$w_length) {
+        arr_free1(&b->order, b->zone);
+        ok = $VMS_STATUS_SUCCESS(arr_get1(&b->order, sizeof(one_xguid), nrefs, b->zone));
+        if (!ok) b->oom = 1;
+        for (i = 0; ok && i < nrefs; i++) {
+            arr_get(&x, sizeof x, &po->refs, i);
+            arr_put(&b->order, i, &x, sizeof x);
         }
     }
-    if (!tmp.filename.dsc$w_length) return 1;
-    for (i = 0; i < b->nreg; i++)
-        if (b->keys[i].n == po->key.n && mem_eq(b->keys[i].guid, po->key.guid, 16)) break;
-    if (i == b->nreg) {
-        if (!reg_slot(b)) return 0;
-        i = b->nreg - 1;
+    if (ok && tmp.filename.dsc$w_length) {
+        derive_display(&tmp.name, &tmp.filename);
+        tmp.group = is_group_name(&tmp.filename);
+        /* the entry of the same identity, where one was read already */
+        for (i = 0; !found && i < b->nreg; i++) {
+            arr_get(&x, sizeof x, &b->keys, i);
+            found = x.n == po->key.n && mem_eq(x.guid, po->key.guid, sizeof x.guid);
+        }
+        if (found) i--;
+        else i = reg_add(b);
+        ok = i != (size_t) -1;
+        /* arr_put, not an assignment: see build_cb */
+        if (ok) {
+            arr_put(&b->regs, i, &tmp, sizeof tmp);
+            arr_put(&b->keys, i, &po->key, sizeof po->key);
+        }
     }
-    /* mem_move, not an assignment: see build_cb */
-    mem_move(&b->regs[i], &tmp, sizeof tmp);
-    mem_move(&b->keys[i], &po->key, sizeof po->key);
-    derive_display(&b->regs[i].name, &b->regs[i].filename);
-    b->regs[i].group = is_group_name(&b->regs[i].filename);
-    return 1;
+    return ok;
 }
 
 /*
@@ -558,43 +594,56 @@ static int pkg_object_cb(void *user, const one_pkg_object *po)
 *       Parameter  Datatype    const/volatile  Input/Output/Both
 *       b          tbuilder *  -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid tbuilder.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (an index as SharePoint keeps it)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void in_index_order(tbuilder *b)
 {
-    one_register *na;
-    unsigned char *used;
-    size_t i, j, n = 0;
-    if (!b->norder || !b->nreg) { sort_by_order(b->regs, b->nreg); return; }
-    na = (one_register *) zalloc(b->zone, b->nreg * sizeof(one_register));
-    used = (unsigned char *) zalloc(b->zone, b->nreg);
-    if (!na || !used) {
-        if (na) zfree(b->zone, na);
-        if (used) zfree(b->zone, used);
+    BLK_IN(b, tbuilder);
+    struct dsc$descriptor_a na, used;
+    one_register r;
+    one_xguid want, key;
+    size_t i, j, n = 0, norder = arr_count(&b->order);
+    int found;
+    arr_view(&na, (void *) 0, sizeof(one_register), 0);
+    arr_view(&used, (void *) 0, 1, 0);
+    if (!norder || !b->nreg) {
+        sort_by_order(&b->regs, b->nreg);
+    } else if (!$VMS_STATUS_SUCCESS(arr_get1(&na, sizeof(one_register), b->nreg, b->zone)) ||
+               !$VMS_STATUS_SUCCESS(arr_get1(&used, 1, b->nreg, b->zone))) {
+        arr_free1(&na, b->zone);
+        arr_free1(&used, b->zone);
         b->oom = 1;
-        return;
+    } else {
+        /* each identity of the index's own list, in its order: the first
+         * entry of that identity not taken yet (arr_get1 zeroed used) */
+        for (i = 0; i < norder; i++) {
+            arr_get(&want, sizeof want, &b->order, i);
+            found = 0;
+            for (j = 0; !found && j < b->nreg; j++) {
+                arr_get(&key, sizeof key, &b->keys, j);
+                found = !arr_u8(&used, j) && key.n == want.n && mem_eq(key.guid, want.guid, sizeof key.guid);
+            }
+            if (found) {
+                arr_set_u8(&used, j - 1u, 1);
+                arr_get(&r, sizeof r, &b->regs, j - 1u);
+                arr_put(&na, n++, &r, sizeof r);
+            }
+        }
+        arr_free1(&used, b->zone);
+        arr_free1(&b->regs, b->zone);
+        mem_move(&b->regs, &na, sizeof na);
+        b->nreg = n;
     }
-    mem_fill(used, 0, b->nreg);
-    for (i = 0; i < b->norder; i++) {
-        for (j = 0; j < b->nreg; j++)
-            if (!used[j] && b->keys[j].n == b->order[i].n && mem_eq(b->keys[j].guid, b->order[i].guid, 16)) break;
-        if (j == b->nreg) continue;
-        used[j] = 1;
-        mem_move(&na[n++], &b->regs[j], sizeof na[0]);
-    }
-    zfree(b->zone, used);
-    zfree(b->zone, b->regs);
-    b->regs = na;
-    b->nreg = n;
-    b->capreg = n;
 }
 
 /*
@@ -620,6 +669,7 @@ static void in_index_order(tbuilder *b)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       The index as SharePoint keeps it (packaging)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -632,7 +682,11 @@ one_toc *one_toc_open(unsigned int zone, const struct dsc64$descriptor *file, co
     one_toc *toc;
 
     mem_fill(&b, 0, sizeof b);
+    blk_init(&b.blk, tbuilder_BID, sizeof b);
     b.zone = zone;
+    arr_view(&b.regs, (void *) 0, sizeof(one_register), 0);
+    arr_view(&b.keys, (void *) 0, sizeof(one_xguid), 0);
+    arr_view(&b.order, (void *) 0, sizeof(one_xguid), 0);
     if (!file) { ONE_WHY(why, "no image"); return (one_toc *) 0; }
     /* An index SharePoint keeps is a desktop index of no entries - a 1216-byte
      * shell, its one object space without a revision - followed by the
@@ -674,7 +728,7 @@ one_toc *one_toc_open(unsigned int zone, const struct dsc64$descriptor *file, co
             if (b.oom) { ONE_WHY(why, "out of memory"); return (one_toc *) 0; }
             in_index_order(&b);
         } else {
-            sort_by_order(b.regs, b.nreg);
+            sort_by_order(&b.regs, b.nreg);
         }
     }
     if (b.oom) { ONE_WHY(why, "out of memory"); return (one_toc *) 0; }
@@ -682,9 +736,14 @@ one_toc *one_toc_open(unsigned int zone, const struct dsc64$descriptor *file, co
     toc = (one_toc *) zalloc(zone, sizeof *toc);
     if (!toc) { ONE_WHY(why, "out of memory"); return (one_toc *) 0; }
     mem_fill(toc, 0, sizeof *toc);
+    blk_init(&toc->blk, one_toc_BID, sizeof *toc);
     toc->zone = zone;
-    toc->regs = b.regs;
+    /* the table goes to the result as it is (its descriptor moved, the zone
+     * keeps the memory); the scratch tables go back */
+    mem_move(&toc->regs, &b.regs, sizeof b.regs);
     toc->nreg = b.nreg;
+    arr_free1(&b.keys, zone);
+    arr_free1(&b.order, zone);
     return toc;
 }
 
@@ -705,23 +764,29 @@ one_toc *one_toc_open(unsigned int zone, const struct dsc64$descriptor *file, co
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-size_t one_toc_count(const one_toc *toc) { return toc ? toc->nreg : 0; }
+size_t one_toc_count(const one_toc *toc)
+{
+    return toc ? toc->nreg : 0;
+}
 
 /*
 * Function: one_toc_reg
 *
-* Description: The i-th section of the table of contents toc, or NULL if there
-*              is none.
+* Description: Copies the i-th entry of the table of contents toc into *out
+*              (its descriptors are views of the zone's memory, which lives as
+*              long as toc): 1, or 0 - out untouched - if there is none.
 *
 * Parameters:
 *
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       toc        one_toc *  const           IN
-*       i          size_t     -               IN
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       toc        one_toc *       const           IN
+*       i          size_t          -               IN
+*       out        one_register *  -               OUT
 *
 * Side effects: None.
 *
@@ -729,11 +794,15 @@ size_t one_toc_count(const one_toc *toc) { return toc ? toc->nreg : 0; }
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-const one_register *one_toc_reg(const one_toc *toc, size_t i)
+int one_toc_reg(const one_toc *toc, size_t i, one_register *out)
 {
-    return (toc && i < toc->nreg) ? &toc->regs[i] : (const one_register *) 0;
+    int have = i < toc->nreg;
+    /* the entry copied whole out of the table (its head comes with it) */
+    if (have) arr_get(out, sizeof *out, &toc->regs, i);
+    return have;
 }

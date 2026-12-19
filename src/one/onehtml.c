@@ -30,6 +30,14 @@
 /* nesting deeper than this is not drawn: the tree comes from a file, and
  * each level is a frame of the stack here */
 #define DEPTH_MAX    64
+/* a paragraph a level deeper is indented by this many pixels: 0.75 of a
+ * half-inch, the step of RgOutlineIndentDistance in OneNote's outlines */
+#define LEVEL_PX     36u
+/* objects an outline holds besides its elements and texts that the
+ * editing page can rebuild (outline_simple): a text's style or format
+ * ([MS-ONE] 2.2.43, 2.2.44: the same JCID), an element's list item */
+#define JCID_STYLE      0x0012004Du
+#define JCID_LIST_ITEM  0x00060012u
 
 static const $DESCRIPTOR(k_br, "<br>");
 /* A page's place in the view: "{{@}}-<n>", n from 1 in the section's
@@ -119,6 +127,7 @@ static uint64_t px_round(double px)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-18  Bruli       Claude       Bytes read through the descriptor (dsc64_get, rule 13)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -126,12 +135,22 @@ static uint64_t px_round(double px)
 static uint64_t shown_len(const struct dsc64$descriptor *t)
 {
     DSC64_IN(t);
-    const uint8_t *p = (const uint8_t *) t->dsc64$pq_pointer;
-    uint64_t n = p ? t->dsc64$q_length : 0, k = 0;
-    while (k < n && p[k] != 0) k++;
-    while (k > 0 && (p[k - 1] == ' ' || p[k - 1] == '\t' || p[k - 1] == '\r' || p[k - 1] == '\n' ||
-                     p[k - 1] == 0x0B))
-        k--;
+    uint8_t c[1];
+    uint64_t n = t->dsc64$pq_pointer ? t->dsc64$q_length : 0, k = 0;
+    int more = 1;
+    /* up to the first null - each byte read through the descriptor, not a
+     * pointer into it (README, coding standard 13) */
+    while (more && k < n) {
+        more = dsc64_get(c, 1, t, k) && c[0] != 0;
+        if (more) k++;
+    }
+    /* then without the white space at its end */
+    more = 1;
+    while (more && k > 0) {
+        more = dsc64_get(c, 1, t, k - 1u) &&
+               (c[0] == ' ' || c[0] == '\t' || c[0] == '\r' || c[0] == '\n' || c[0] == 0x0B);
+        if (more) k--;
+    }
     return k;
 }
 
@@ -160,6 +179,7 @@ static uint64_t shown_len(const struct dsc64$descriptor *t)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -169,19 +189,23 @@ static int esc_braces(buf *out, const struct dsc$descriptor *s)
     BLK_IN(out, buf);
     DSC_IN(s);
     static const $DESCRIPTOR(k_brace, "&#123;");
+    struct dsc$descriptor part;
     unsigned short i, from = 0;
-    for (i = 0; i < s->dsc$w_length; i++) {
-        struct dsc$descriptor part;
-        if (s->dsc$a_pointer[i] != '{') continue;
-        dsc_part(&part, s, from, i - from);
-        if (!buf_append_esc(out, &part) || !buf_append(out, &k_brace)) return 0;
-        from = (unsigned short) (i + 1);
+    int ok = 1;
+    /* each brace through the text's descriptor (ch_at); the text before it
+     * escaped as it is, the brace as its entity */
+    for (i = 0; ok && i < s->dsc$w_length; i++) {
+        if (ch_at(s, i) == '{') {
+            dsc_part(&part, s, from, i - from);
+            ok = buf_append_esc(out, &part) && buf_append(out, &k_brace);
+            from = (unsigned short) (i + 1);
+        }
     }
-    {
-        struct dsc$descriptor rest;
-        dsc_part(&rest, s, from, s->dsc$w_length - from);
-        return buf_append_esc(out, &rest);
+    if (ok) {
+        dsc_part(&part, s, from, s->dsc$w_length - from);
+        ok = buf_append_esc(out, &part);
     }
+    return ok;
 }
 
 /*
@@ -210,6 +234,7 @@ static int esc_braces(buf *out, const struct dsc$descriptor *s)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Bytes read through the descriptor (rule 13); one course (rule 17)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -218,31 +243,84 @@ static int esc_part(buf *out, const struct dsc64$descriptor *t, uint64_t off, ui
 {
     BLK_IN(out, buf);
     DSC64_IN(t);
-    const uint8_t *p = (const uint8_t *) t->dsc64$pq_pointer;
+    uint8_t c[1];
     struct dsc$descriptor piece;
-    while (len > 0) {
+    int ok = 1;
+    while (ok && len > 0) {
         uint64_t k = len > PIECE ? PIECE : len;
         /* back to the start of a character, but never to an empty piece:
          * a run of continuation bytes longer than a character is damage,
-         * and it is cut where it is */
+         * and it is cut where it is (the bytes read through the descriptor,
+         * README, coding standard 13) */
         if (k < len) {
             uint64_t b = k;
-            while (b > k - 3 && (p[off + b] & 0xC0) == 0x80) b--;
-            if ((p[off + b] & 0xC0) != 0x80) k = b;
+            while (b > k - 3 && dsc64_get(c, 1, t, off + b) && (c[0] & 0xC0) == 0x80) b--;
+            if (dsc64_get(c, 1, t, off + b) && (c[0] & 0xC0) != 0x80) k = b;
         }
-        if (!$VMS_STATUS_SUCCESS(dsc64_text(&piece, t, off, k)) || !esc_braces(out, &piece)) return 0;
+        ok = $VMS_STATUS_SUCCESS(dsc64_text(&piece, t, off, k)) && esc_braces(out, &piece);
         off += k;
         len -= k;
     }
-    return 1;
+    return ok;
+}
+
+/*
+* Function: text_part
+*
+* Description: Appends the bytes from..to of the run t, escaped; a vertical tab
+*              (a line break within a paragraph, [MS-ONE] 2.2.23) as <br>.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       out        buf *               -               IN/OUT
+*       t          dsc64$descriptor *  const           IN
+*       from       uint64_t            -               IN
+*       to         uint64_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if t is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view), as text_append
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Any part of a run (the runs of a formatted paragraph)
+*   2026-12-18  Bruli       Claude       Bounded by the run's own length too; one course (rule 17)
+*   2026-12-18  Bruli       Claude       Bytes read through the descriptor (dsc64_get, rule 13)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int text_part(buf *out, const struct dsc64$descriptor *t, uint64_t from, uint64_t to)
+{
+    BLK_IN(out, buf);
+    DSC64_IN(t);
+    uint8_t c[1];
+    uint64_t i, n = t->dsc64$pq_pointer ? t->dsc64$q_length : 0;
+    int ok = 1;
+    /* a byte loop over this one run, bounded by its own length as well as
+     * by to, each byte read through the descriptor (README, coding standard
+     * 13): each vertical tab ends a piece, and the end of the part ends the
+     * last one */
+    for (i = from; ok && i <= to && i <= n; i++) {
+        int vt = i < to && i < n && dsc64_get(c, 1, t, i) && c[0] == 0x0B;
+        if (i == to || i == n || vt) {
+            ok = (i == from || esc_part(out, t, from, i - from)) && (i == to || i == n || buf_append(out, &k_br));
+            from = i + 1;
+        }
+    }
+    return ok;
 }
 
 /*
 * Function: text_append
 *
 * Description: Appends the first n bytes of the run t, escaped; a vertical tab
-*              - the line break inside a paragraph (Shift+Enter in OneNote) -
-*              becomes <br>.
+*              as <br> (text_part).
 *
 * Parameters:
 *
@@ -261,6 +339,7 @@ static int esc_part(buf *out, const struct dsc64$descriptor *t, uint64_t off, ui
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Through text_part
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -269,31 +348,78 @@ static int text_append(buf *out, const struct dsc64$descriptor *t, uint64_t n)
 {
     BLK_IN(out, buf);
     DSC64_IN(t);
-    const uint8_t *p = (const uint8_t *) t->dsc64$pq_pointer;
-    uint64_t i, from = 0;
-    for (i = 0; i <= n; i++) {
-        if (i < n && p[i] != 0x0B) continue;
-        if (i > from && !esc_part(out, t, from, i - from)) return 0;
-        if (i < n && !buf_append(out, &k_br)) return 0;
-        from = i + 1;
+    return text_part(out, t, 0, n);
+}
+
+/*
+* Function: id_attr
+*
+* Description: Appends the attribute name="<GUID>.<n>" with the object identity
+*              of n - its GUID's 16 bytes as 32 lower-case hex digits, in the
+*              order they are stored, and its number. name is a constant of
+*              this file, with its leading space and its "=\"". 1, or 0 if out
+*              has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        buf *             -               IN/OUT
+*       name       dsc$descriptor *  const           IN
+*       n          one_node *        const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-08  Bruli       Claude       New (the OneNote view edits), as key_attr
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Any attribute name (an outline's, a picture's identity)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int id_attr(buf *out, const struct dsc$descriptor *name, const one_node *n)
+{
+    BLK_IN(out, buf);
+    DSC_IN(name);
+    static const $DESCRIPTOR(k_dot, ".");
+    static const $DESCRIPTOR(k_q, "\"");
+    static const $DESCRIPTOR(k_hexd, "0123456789abcdef");
+    char hex_[32];
+    struct dsc$descriptor hex;
+    struct dsc64$descriptor guid;
+    unsigned i, b;
+    /* each byte of the GUID two hex digits, read and written through the
+     * two descriptors */
+    dsc_view(&hex, hex_, sizeof hex_);
+    dsc64_view(&guid, n->oid_guid, sizeof n->oid_guid);
+    for (i = 0; i < 16u; i++) {
+        b = rd_u8(&guid, i);
+        ch_put(&hex, 2u * i, ch_at(&k_hexd, b >> 4));
+        ch_put(&hex, 2u * i + 1u, ch_at(&k_hexd, b & 0xFu));
     }
-    return 1;
+    return buf_append(out, name) && buf_append(out, &hex) && buf_append(out, &k_dot) &&
+           buf_append_u64(out, (uint64_t) n->oid_n) && buf_append(out, &k_q);
 }
 
 /*
 * Function: key_attr
 *
 * Description: Appends the attribute that marks a run whose text can be edited
-*              (one_node_editable): data-k="<GUID>.<n>", the run's object
-*              identity - its GUID's 16 bytes as 32 lower-case hex digits, in
-*              the order they are stored, and its number. An editing page
-*              (web/onenote.js) sends the identity back with a change, and the
-*              worker finds the run by it in a freshly fetched copy of the
-*              section (lokworker.c, run_onesave): by identity, not by place,
-*              so that a run is still found where the section changed around
-*              it. Nothing for a run that cannot be edited - a page without
-*              script ignores the attribute, a page with it offers no edit that
-*              a save could not carry. 1, or 0 if out has failed.
+*              (one_node_editable): data-k, the run's object identity
+*              (id_attr). An editing page (web/onenote.js) sends the identity
+*              back with a change, and the worker finds the run by it in a
+*              freshly fetched copy of the section (lokworker.c, run_onesave):
+*              by identity, not by place, so that a run is still found where
+*              the section changed around it. Nothing for a run that cannot be
+*              edited - a page without script ignores the attribute, a page
+*              with it offers no edit that a save could not carry. 1, or 0 if
+*              out has failed.
 *
 * Parameters:
 *
@@ -309,6 +435,8 @@ static int text_append(buf *out, const struct dsc64$descriptor *t, uint64_t n)
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (the OneNote view edits)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Through id_attr
+*   2026-12-18  Bruli       Claude       One course: no early return (rule 17)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -317,20 +445,433 @@ static int key_attr(buf *out, const one_node *n)
 {
     BLK_IN(out, buf);
     static const $DESCRIPTOR(k_attr, " data-k=\"");
-    static const $DESCRIPTOR(k_dot, ".");
-    static const $DESCRIPTOR(k_q, "\"");
+    int ok = 1;
+    if (one_node_editable(n)) ok = id_attr(out, &k_attr, n);
+    return ok;
+}
+
+/*
+* Function: rgb_hex
+*
+* Description: The colour c, a COLORREF (0x00BBGGRR: red the low byte), as six
+*              hex digits RRGGBB into v from at on - each digit written through
+*              v's descriptor (ch_put; a place outside v is a program error).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       v          dsc$descriptor *  const           IN
+*       at         size_t            -               IN
+*       c          uint32_t          -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if v is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void rgb_hex(const struct dsc$descriptor *v, size_t at, uint32_t c)
+{
+    DSC_IN(v);
     static const $DESCRIPTOR(k_hexd, "0123456789abcdef");
-    char hex[32];
-    struct dsc$descriptor v;
-    unsigned i;
-    if (!one_node_editable(n)) return 1;
-    for (i = 0; i < 16u; i++) {
-        hex[2 * i] = k_hexd.dsc$a_pointer[n->oid_guid[i] >> 4];
-        hex[2 * i + 1] = k_hexd.dsc$a_pointer[n->oid_guid[i] & 0xFu];
+    unsigned i, byte;
+    for (i = 0; i < 3u; i++) {
+        byte = (unsigned) (c >> (8u * i)) & 0xFFu;           /* red, green, blue */
+        ch_put(v, at + 2u * i, ch_at(&k_hexd, byte >> 4));
+        ch_put(v, at + 2u * i + 1u, ch_at(&k_hexd, byte & 0xFu));
     }
-    return $VMS_STATUS_SUCCESS(dsc_view(&v, hex, sizeof hex)) && buf_append(out, &k_attr) &&
-           buf_append(out, &v) && buf_append(out, &k_dot) && buf_append_u64(out, (uint64_t) n->oid_n) &&
-           buf_append(out, &k_q);
+}
+
+/*
+* Function: css_colour
+*
+* Description: Appends the COLORREF c (0x00BBGGRR) as a CSS colour, #rrggbb.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       out        buf *     -               IN/OUT
+*       c          uint32_t  -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (the formatting of paragraphs shown)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int css_colour(buf *out, uint32_t c)
+{
+    BLK_IN(out, buf);
+    char v_[7];
+    struct dsc$descriptor v;
+    dsc_view(&v, v_, sizeof v_);
+    ch_put(&v, 0, '#');
+    rgb_hex(&v, 1, c);
+    return buf_append(out, &v);
+}
+
+/*
+* Function: css_fmt
+*
+* Description: Appends the CSS declarations of what the format f sets - bold,
+*              italic, underline and strike, super- and subscript, the size (a
+*              half-point is half a CSS point), the font, the colour and the
+*              highlight -, each ending in ";". A font's name goes in only of
+*              letters, digits, spaces, hyphens and underscores: anything else
+*              could end the attribute, and such a name is left out (the
+*              style's font shows instead).
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       out        buf *      -               IN/OUT
+*       f          one_fmt *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (the formatting of paragraphs shown)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int css_fmt(buf *out, const one_fmt *f)
+{
+    BLK_IN(out, buf);
+    static const $DESCRIPTOR(k_bold, "font-weight:bold;");
+    static const $DESCRIPTOR(k_italic, "font-style:italic;");
+    static const $DESCRIPTOR(k_deco, "text-decoration:");
+    static const $DESCRIPTOR(k_under, " underline");
+    static const $DESCRIPTOR(k_strike, " line-through");
+    static const $DESCRIPTOR(k_semi, ";");
+    static const $DESCRIPTOR(k_super, "vertical-align:super;font-size:smaller;");
+    static const $DESCRIPTOR(k_sub, "vertical-align:sub;font-size:smaller;");
+    static const $DESCRIPTOR(k_size, "font-size:");
+    static const $DESCRIPTOR(k_half, ".5");
+    static const $DESCRIPTOR(k_pt, "pt;");
+    static const $DESCRIPTOR(k_font, "font-family:'");
+    static const $DESCRIPTOR(k_font_end, "';");
+    static const $DESCRIPTOR(k_colour, "color:");
+    static const $DESCRIPTOR(k_back, "background-color:");
+    struct dsc64$descriptor font;
+    struct dsc$descriptor name;
+    size_t n = 0;
+    unsigned int c;
+    int ok = 1, name_ok = 1;
+    dsc64_view(&font, f->font, sizeof f->font);
+    if (f->flags & ONE_FMT_BOLD) ok = buf_append(out, &k_bold);
+    if (ok && (f->flags & ONE_FMT_ITALIC)) ok = buf_append(out, &k_italic);
+    if (ok && (f->flags & (ONE_FMT_UNDERLINE | ONE_FMT_STRIKE))) {
+        ok = buf_append(out, &k_deco) && (!(f->flags & ONE_FMT_UNDERLINE) || buf_append(out, &k_under)) &&
+             (!(f->flags & ONE_FMT_STRIKE) || buf_append(out, &k_strike)) && buf_append(out, &k_semi);
+    }
+    if (ok && (f->flags & ONE_FMT_SUPER)) ok = buf_append(out, &k_super);
+    else if (ok && (f->flags & ONE_FMT_SUB)) ok = buf_append(out, &k_sub);
+    if (ok && f->size2 >= 2u && f->size2 <= 800u)
+        ok = buf_append(out, &k_size) && buf_append_u64(out, (uint64_t) (f->size2 / 2u)) &&
+             (!(f->size2 & 1u) || buf_append(out, &k_half)) && buf_append(out, &k_pt);
+    /* the font's name up to its first zero, each byte through the field's
+     * descriptor; only a name of these characters is written into the
+     * style attribute */
+    while (n < sizeof f->font && rd_u8(&font, n) != 0u) {
+        c = rd_u8(&font, n);
+        name_ok = name_ok && ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                              c == ' ' || c == '-' || c == '_');
+        n++;
+    }
+    if (ok && n && name_ok) {
+        ok = $VMS_STATUS_SUCCESS(dsc_view(&name, f->font, n)) && buf_append(out, &k_font) &&
+             buf_append(out, &name) && buf_append(out, &k_font_end);
+    }
+    if (ok && f->colour != ONE_FMT_COLOUR_NONE)
+        ok = buf_append(out, &k_colour) && css_colour(out, f->colour) && buf_append(out, &k_semi);
+    if (ok && f->highlight != ONE_FMT_COLOUR_NONE)
+        ok = buf_append(out, &k_back) && css_colour(out, f->highlight) && buf_append(out, &k_semi);
+    return ok;
+}
+
+/*
+* Function: fmt_any
+*
+* Description: 1 if the format f sets anything css_fmt writes.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       f          one_fmt *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (the formatting of paragraphs shown)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int fmt_any(const one_fmt *f)
+{
+    return f->flags != 0 || f->size2 != 0 || f->font[0] != 0 || f->colour != ONE_FMT_COLOUR_NONE ||
+           f->highlight != ONE_FMT_COLOUR_NONE;
+}
+
+/*
+* Function: unit_offset
+*
+* Description: The byte offset in the UTF-8 run t at which the UTF-16 code unit
+*              u begins (a character beyond the Basic Multilingual Plane, four
+*              bytes, counts two), at most n - the run's shown length.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       t          dsc64$descriptor *  const           IN
+*       u          uint64_t            -               IN
+*       n          uint64_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if t is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (the formatting of paragraphs shown)
+*   2026-12-18  Bruli       Claude       Bytes read through the descriptor (dsc64_get, rule 13)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint64_t unit_offset(const struct dsc64$descriptor *t, uint64_t u, uint64_t n)
+{
+    DSC64_IN(t);
+    uint8_t c[1];
+    uint64_t i = 0, units = 0;
+    int ok = 1, more;
+    /* each byte read through the descriptor (README, coding standard 13):
+     * a read past t ends the walk where it stands */
+    while (ok && i < n && units < u) {
+        ok = dsc64_get(c, 1, t, i);
+        if (ok) {
+            /* a lead byte: one code unit, two for a character of four */
+            units += c[0] >= 0xF0u ? 2u : 1u;
+            i++;
+            /* its continuation bytes */
+            more = 1;
+            while (more && i < n) {
+                more = dsc64_get(c, 1, t, i) && (c[0] & 0xC0u) == 0x80u;
+                if (more) i++;
+            }
+        }
+    }
+    return i;
+}
+
+/*
+* Function: runs_append
+*
+* Description: Appends the first n bytes of the text of the run node t as its
+*              runs show it: each run of a look of its own (fmt_any) in a
+*              <span> with that look as its style (css_fmt), each other run as
+*              it is; where t has no runs, its text as it is (text_append). A
+*              run's place is given in UTF-16 code units (onemodel.h) and found
+*              in the UTF-8 text by unit_offset.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       out        buf *       -               IN/OUT
+*       t          one_node *  const           IN
+*       n          uint64_t    -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (the formatting of paragraphs shown)
+*   2026-12-18  Bruli       Claude       One course: no early return, no continue (rule 17)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int runs_append(buf *out, const one_node *t, uint64_t n)
+{
+    BLK_IN(out, buf);
+    static const $DESCRIPTOR(k_span, "<span style=\"");
+    static const $DESCRIPTOR(k_gt, "\">");
+    static const $DESCRIPTOR(k_span_end, "</span>");
+    uint64_t from = 0, to;
+    uint32_t k;
+    one_run r;
+    one_fmt f;
+    int ok = 1;
+    if (!t->nruns) {
+        ok = text_append(out, &t->text, n);
+    } else {
+        /* each run from where the one before ended; a run that ends where
+         * it begins (past the shown text, which leaves out blanks at the
+         * end) has nothing to show. The run and its format copied out of
+         * the node's tables by index */
+        for (k = 0; ok && k < t->nruns && from < n; k++) {
+            arr_get(&r, sizeof r, &t->runs, k);
+            arr_get(&f, sizeof f, &t->run_fmts, r.fmt);
+            to = k + 1u == t->nruns ? n : unit_offset(&t->text, r.end, n);
+            if (to > from && fmt_any(&f)) {
+                ok = buf_append(out, &k_span) && css_fmt(out, &f) && buf_append(out, &k_gt) &&
+                     text_part(out, &t->text, from, to) && buf_append(out, &k_span_end);
+            } else if (to > from) {
+                ok = text_part(out, &t->text, from, to);
+            }
+            if (to > from) from = to;
+        }
+    }
+    return ok;
+}
+
+/*
+* Function: outline_simple
+*
+* Description: 1 if the outline n holds nothing but what the editing page can
+*              rebuild (web/onenote.js; lokworker.c, run_onechange): elements,
+*              their texts and pictures, their list items, the texts' styles
+*              and formats - so that its paragraphs can be written anew
+*              (onepkg.h, one_pkg_put_outline) without losing a table, a tag,
+*              ink or anything else this reader does not know. Its identity is
+*              offered to the page only then (data-o).
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       n          one_node *  const           IN
+*       depth      int         -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (outlines rewritten through cobalt)
+*   2026-12-18  Bruli       Claude       One course: the search ends by its condition (rule 17)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int outline_simple(const one_node *n, int depth)
+{
+    const one_node *c;
+    /* deeper than the view draws: not one the page can rebuild either */
+    int ok = depth <= DEPTH_MAX;
+    for (c = n->first_child; ok && c; c = c->next) {
+        if (c->kind == ONE_OUTLINE_ELEMENT) ok = outline_simple(c, depth + 1);
+        else if (c->kind == ONE_RICH_TEXT) ok = n->kind == ONE_OUTLINE_ELEMENT && outline_simple(c, depth + 1);
+        else if (c->kind == ONE_IMAGE) ok = n->kind == ONE_OUTLINE_ELEMENT;
+        else ok = c->kind == ONE_UNKNOWN && (c->jcid == JCID_STYLE || c->jcid == JCID_LIST_ITEM) && !c->first_child;
+    }
+    return ok;
+}
+
+/*
+* Function: para_open
+*
+* Description: Appends the opening tag of the paragraph of the run node t: <p>
+*              with the run's identity where it can be edited (key_attr) and,
+*              in an outline (level from 1 on): its level (data-l), its style
+*              (data-s, ONE_STYLE_*), its list (data-li "b" or "n") with the
+*              marker the view draws in front of it (data-n: the bullet, or the
+*              number and a full stop; the view's style sheet puts it there,
+*              app.c) and a style attribute - indented a step a level, and the
+*              look its paragraph style sets (css_fmt). The editing page reads
+*              level, style and list back from these (web/onenote.js). A bullet
+*              of a symbol font (a code unit from 0x80 to 0xFF: Wingdings and
+*              the like draw something else there) is shown as "•", and so is
+*              one that is no printable character, half of a surrogate pair, or
+*              a character HTML gives a meaning in an attribute (the quotation
+*              marks, the ampersand, the angle brackets) - the marker goes into
+*              the attribute as it is, unescaped.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       out        buf *       -               IN/OUT
+*       t          one_node *  const           IN
+*       el         one_node *  const           IN
+*       level      unsigned    -               IN
+*       num        uint32_t    -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (paragraphs shown with their style, list and level)
+*   2026-12-18  Bruli       Claude       One course: no early return (rule 17); the comment names all it replaces
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int para_open(buf *out, const one_node *t, const one_node *el, unsigned level, uint32_t num)
+{
+    BLK_IN(out, buf);
+    static const $DESCRIPTOR(k_p, "<p");
+    static const $DESCRIPTOR(k_level, " data-l=\"");
+    static const $DESCRIPTOR(k_style, "\" data-s=\"");
+    static const $DESCRIPTOR(k_bullet, "\" data-li=\"b\" data-n=\"");
+    static const $DESCRIPTOR(k_number, "\" data-li=\"n\" data-n=\"");
+    static const $DESCRIPTOR(k_dot, ".");
+    static const $DESCRIPTOR(k_css, "\" style=\"");
+    static const $DESCRIPTOR(k_margin, "margin-left:");
+    static const $DESCRIPTOR(k_px, "px;");
+    static const $DESCRIPTOR(k_q, "\"");
+    static const $DESCRIPTOR(k_gt, ">");
+    uint32_t list = el ? el->list : ONE_LIST_NONE;
+    int ok = buf_append(out, &k_p) && key_attr(out, t);
+    /* in an outline: the level, the style, the list's marker, the indent
+     * and the style's look; outside one (a title's runs) the tag alone */
+    if (ok && level) {
+        ok = buf_append(out, &k_level) && buf_append_u64(out, level) && buf_append(out, &k_style) &&
+             buf_append_u64(out, t->style < ONE_STYLE_COUNT ? t->style : ONE_STYLE_P);
+        if (ok && list == ONE_LIST_BULLET) {
+            /* the bullet in UTF-8 (a code unit of the BMP: one to three
+             * bytes, written through the field's descriptor by wr_utf8) */
+            uint32_t c = el->list_char;
+            uint8_t u_[4];
+            struct dsc64$descriptor u;
+            struct dsc$descriptor d;
+            unsigned int n;
+            if (c < 0x21u || c == 0x22u || c == 0x26u || c == 0x3Cu || c == 0x3Eu || c == 0x27u || c == 0x7Fu ||
+                (c >= 0x80u && c <= 0xFFu) || (c >= 0xD800u && c <= 0xDFFFu))
+                c = 0x2022u;
+            dsc64_view(&u, u_, sizeof u_);
+            n = wr_utf8(&u, 0, c);
+            ok = $VMS_STATUS_SUCCESS(dsc64_text(&d, &u, 0, n)) && buf_append(out, &k_bullet) && buf_append(out, &d);
+        } else if (ok && list == ONE_LIST_NUMBER) {
+            ok = buf_append(out, &k_number) && buf_append_u64(out, num) && buf_append(out, &k_dot);
+        }
+        ok = ok && buf_append(out, &k_css) && buf_append(out, &k_margin) &&
+             buf_append_u64(out, (uint64_t) (level - 1u) * LEVEL_PX) && buf_append(out, &k_px) &&
+             (!t->has_pstyle || css_fmt(out, &t->pstyle)) && buf_append(out, &k_q);
+    }
+    return ok && buf_append(out, &k_gt);
 }
 
 /*
@@ -357,6 +898,7 @@ static int key_attr(buf *out, const one_node *n)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -366,35 +908,41 @@ static int b64_data(buf *out, const struct dsc64$descriptor *d)
     BLK_IN(out, buf);
     DSC64_IN(d);
     static const $DESCRIPTOR(k_abc, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
-    const char *abc = k_abc.dsc$a_pointer;
     uint64_t n = d->dsc64$pq_pointer ? d->dsc64$q_length : 0, off = 0;
-    uint8_t in[3072];
-    char enc[4096];
-    struct dsc$descriptor piece;
-    while (off < n) {
-        size_t k = n - off > sizeof in ? sizeof in : (size_t) (n - off), i, o = 0;
-        if (!dsc64_get(in, k, d, off)) return 0;
+    char enc_[4096];
+    struct dsc$descriptor enc, piece;
+    size_t k, i, o;
+    unsigned v;
+    int ok = 1;
+    dsc_view(&enc, enc_, sizeof enc_);
+    /* pieces of 3072 bytes, 4096 characters each: every byte read and every
+     * character written through its descriptor (rd_u8, ch_put; the
+     * alphabet's characters by ch_at) */
+    while (ok && off < n) {
+        k = n - off > 3072u ? 3072u : (size_t) (n - off);
+        o = 0;
         for (i = 0; i + 3 <= k; i += 3) {
-            unsigned v = ((unsigned) in[i] << 16) | ((unsigned) in[i + 1] << 8) | in[i + 2];
-            enc[o++] = abc[(v >> 18) & 63];
-            enc[o++] = abc[(v >> 12) & 63];
-            enc[o++] = abc[(v >> 6) & 63];
-            enc[o++] = abc[v & 63];
+            v = (rd_u8(d, off + i) << 16) | (rd_u8(d, off + i + 1u) << 8) | rd_u8(d, off + i + 2u);
+            ch_put(&enc, o++, ch_at(&k_abc, (v >> 18) & 63u));
+            ch_put(&enc, o++, ch_at(&k_abc, (v >> 12) & 63u));
+            ch_put(&enc, o++, ch_at(&k_abc, (v >> 6) & 63u));
+            ch_put(&enc, o++, ch_at(&k_abc, v & 63u));
         }
         /* only the last piece can end in one or two bytes: every other
          * one is 3072 bytes, a multiple of three */
         if (i < k) {
-            unsigned v = (unsigned) in[i] << 16;
-            if (i + 1 < k) v |= (unsigned) in[i + 1] << 8;
-            enc[o++] = abc[(v >> 18) & 63];
-            enc[o++] = abc[(v >> 12) & 63];
-            enc[o++] = i + 1 < k ? abc[(v >> 6) & 63] : '=';
-            enc[o++] = '=';
+            v = rd_u8(d, off + i) << 16;
+            if (i + 1 < k) v |= rd_u8(d, off + i + 1u) << 8;
+            ch_put(&enc, o++, ch_at(&k_abc, (v >> 18) & 63u));
+            ch_put(&enc, o++, ch_at(&k_abc, (v >> 12) & 63u));
+            ch_put(&enc, o++, i + 1 < k ? ch_at(&k_abc, (v >> 6) & 63u) : '=');
+            ch_put(&enc, o++, '=');
         }
-        if (!$VMS_STATUS_SUCCESS(dsc_view(&piece, enc, o)) || !buf_append(out, &piece)) return 0;
+        dsc_part(&piece, &enc, 0, (unsigned short) o);
+        ok = buf_append(out, &piece);
         off += k;
     }
-    return 1;
+    return ok;
 }
 
 /*
@@ -463,21 +1011,28 @@ static int64_t ink_pen(const one_stroke *st)
     return (int64_t) (w + 0.5f);
 }
 
+/* the box ink_box widens: least x, least y, greatest x, greatest y, in
+ * HIMETRIC, and how many strokes it holds (none: the four are not set) */
+typedef struct {
+    int64_t x0, y0, x1, y1;
+    size_t  count;
+} inkbox;
+
 /*
 * Function: ink_box
 *
 * Description: Widens box (least x, least y, greatest x, greatest y, in
 *              HIMETRIC) by every stroke with points in the subtree n, with
 *              half its pen's width around it - so the drawing's edge does not
-*              cut a line along its middle - and counts them in *count. The box
-*              is only read once *count is above 0: the first stroke sets it.
+*              cut a line along its middle - and counts them in box->count. The
+*              box is only read once its count is above 0: the first stroke
+*              sets it.
 *
 * Parameters:
 *
 *       Parameter  Datatype    const/volatile  Input/Output/Both
 *       n          one_node *  const           IN
-*       box        int64_t *   -               IN/OUT
-*       count      size_t *    -               IN/OUT
+*       box        inkbox *    -               IN/OUT
 *       depth      int         -               IN
 *
 * Side effects: None.
@@ -486,26 +1041,30 @@ static int64_t ink_pen(const one_stroke *st)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void ink_box(const one_node *n, int64_t *box, size_t *count, int depth)
+static void ink_box(const one_node *n, inkbox *box, int depth)
 {
     const one_node *c;
-    if (!n || depth > DEPTH_MAX) return;
-    if (n->kind == ONE_INK_STROKE) {
-        const one_stroke *st = &n->stroke;
-        int64_t half = (ink_pen(st) + 1) / 2;
-        if (!st->n || !st->xy) return;
-        if (!*count || st->min_x - half < box[0]) box[0] = st->min_x - half;
-        if (!*count || st->min_y - half < box[1]) box[1] = st->min_y - half;
-        if (!*count || st->max_x + half > box[2]) box[2] = st->max_x + half;
-        if (!*count || st->max_y + half > box[3]) box[3] = st->max_y + half;
-        (*count)++;
-        return;
+    const one_stroke *st;
+    int64_t half;
+    if (n && depth <= DEPTH_MAX && n->kind == ONE_INK_STROKE) {
+        st = &n->stroke;
+        half = (ink_pen(st) + 1) / 2;
+        /* a stroke whose table does not hold its points is left out */
+        if (st->n && arr_count(&st->xy) >= 2u * (size_t) st->n) {
+            if (!box->count || st->min_x - half < box->x0) box->x0 = st->min_x - half;
+            if (!box->count || st->min_y - half < box->y0) box->y0 = st->min_y - half;
+            if (!box->count || st->max_x + half > box->x1) box->x1 = st->max_x + half;
+            if (!box->count || st->max_y + half > box->y1) box->y1 = st->max_y + half;
+            box->count++;
+        }
+    } else if (n && depth <= DEPTH_MAX) {
+        for (c = n->first_child; c; c = c->next) ink_box(c, box, depth + 1);
     }
-    for (c = n->first_child; c; c = c->next) ink_box(c, box, count, depth + 1);
 }
 
 /*
@@ -570,6 +1129,7 @@ static int ink_lost(const one_node *n, int depth)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -586,7 +1146,6 @@ static int ink_lines(buf *out, const one_node *n, int64_t x0, int64_t y0, int de
     static const $DESCRIPTOR(k_zero, "0");
     static const $DESCRIPTOR(k_square, "\" class=\"sq");
     static const $DESCRIPTOR(k_end, "\"/>\n");
-    static const $DESCRIPTOR(k_hex, "0123456789abcdef");
     const one_node *c;
     if (!n || depth > DEPTH_MAX) return 1;
     if (n->kind == ONE_INK_STROKE) {
@@ -594,24 +1153,22 @@ static int ink_lines(buf *out, const one_node *n, int64_t x0, int64_t y0, int de
         uint32_t i, m = st->n == 1 ? 2u : st->n;
         char rgb[6];
         struct dsc$descriptor hex;
-        int k;
-        if (!st->n || !st->xy) return 1;
+        /* a stroke whose table does not hold its points is left out (as
+         * ink_box does) */
+        if (!st->n || arr_count(&st->xy) < 2u * (size_t) st->n) return 1;
         if (!buf_append(out, &k_line)) return 0;
         for (i = 0; i < m; i++) {
             uint32_t j = i < st->n ? i : 0;
             if ((i && !buf_append(out, &k_space)) ||
-                !buf_append_u64(out, (uint64_t) ((int64_t) st->xy[2 * j] - x0)) || !buf_append(out, &k_comma) ||
-                !buf_append_u64(out, (uint64_t) ((int64_t) st->xy[2 * j + 1] - y0)))
+                !buf_append_u64(out, (uint64_t) ((int64_t) arr_int(&st->xy, 2u * j) - x0)) ||
+                !buf_append(out, &k_comma) ||
+                !buf_append_u64(out, (uint64_t) ((int64_t) arr_int(&st->xy, 2u * j + 1u) - y0)))
                 return 0;
         }
-        /* a COLORREF is 0x00BBGGRR: red is the low byte */
-        for (k = 0; k < 3; k++) {
-            unsigned v = (unsigned) (st->colour >> (8 * k)) & 0xFFu;
-            rgb[2 * k] = k_hex.dsc$a_pointer[v >> 4];
-            rgb[2 * k + 1] = k_hex.dsc$a_pointer[v & 15u];
-        }
-        if (!$VMS_STATUS_SUCCESS(dsc_view(&hex, rgb, sizeof rgb)) || !buf_append(out, &k_colour) ||
-            !buf_append(out, &hex) || !buf_append(out, &k_width) || !buf_append_u64(out, (uint64_t) ink_pen(st)))
+        dsc_view(&hex, rgb, sizeof rgb);
+        rgb_hex(&hex, 0, st->colour);
+        if (!buf_append(out, &k_colour) || !buf_append(out, &hex) || !buf_append(out, &k_width) ||
+            !buf_append_u64(out, (uint64_t) ink_pen(st)))
             return 0;
         if (st->transparency) {
             /* opacity in hundredths, written "0.nn" */
@@ -662,6 +1219,7 @@ static int ink_lines(buf *out, const one_node *n, int64_t x0, int64_t y0, int de
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -679,25 +1237,24 @@ static int ink_svg(buf *out, const one_node *n, int placed)
     static const $DESCRIPTOR(k_height, "px;height:");
     static const $DESCRIPTOR(k_open_end, "px\">\n");
     static const $DESCRIPTOR(k_svg_end, "</svg>\n");
-    int64_t box[4];
-    size_t count = 0;
+    inkbox box;
     double sx = n->ink_sx, sy = n->ink_sy;
     uint64_t w, h;
-    box[0] = box[1] = box[2] = box[3] = 0;
-    ink_box(n, box, &count, 0);
-    if (!count) return 1;
+    mem_fill(&box, 0, sizeof box);
+    ink_box(n, &box, 0);
+    if (!box.count) return 1;
     /* a scale that is not a number of sense (none, 0, a NaN, a
      * hundredfold) is taken as none */
     if (!(sx > 0.0 && sx < 100.0)) sx = 1.0;
     if (!(sy > 0.0 && sy < 100.0)) sy = 1.0;
-    w = (uint64_t) (box[2] - box[0]);
-    h = (uint64_t) (box[3] - box[1]);
+    w = (uint64_t) (box.x1 - box.x0);
+    h = (uint64_t) (box.y1 - box.y0);
     if (!(buf_append(out, &k_svg) && buf_append_u64(out, w) && buf_append(out, &k_space) &&
           buf_append_u64(out, h) && buf_append(out, &k_style)))
         return 0;
     if (placed) {
-        double left = (n->pos.has_x ? (double) n->pos.x * HALF_INCH_PX : 0.0) + (double) box[0] * sx / HIMETRIC_PX;
-        double top = (n->pos.has_y ? (double) n->pos.y * HALF_INCH_PX : 0.0) + (double) box[1] * sy / HIMETRIC_PX;
+        double left = (n->pos.has_x ? (double) n->pos.x * HALF_INCH_PX : 0.0) + (double) box.x0 * sx / HIMETRIC_PX;
+        double top = (n->pos.has_y ? (double) n->pos.y * HALF_INCH_PX : 0.0) + (double) box.y0 * sy / HIMETRIC_PX;
         if (!(buf_append(out, &k_margin) && buf_append_u64(out, px_round(top)) && buf_append(out, &k_px_0) &&
               buf_append_u64(out, px_round(left)) && buf_append(out, &k_px_sep)))
             return 0;
@@ -710,16 +1267,24 @@ static int ink_svg(buf *out, const one_node *n, int placed)
               buf_append_u64(out, hpx ? hpx : 1u) && buf_append(out, &k_open_end)))
             return 0;
     }
-    return ink_lines(out, n, box[0], box[1], 0) && buf_append(out, &k_svg_end);
+    return ink_lines(out, n, box.x0, box.y0, 0) && buf_append(out, &k_svg_end);
 }
 
 /*
 * Function: items
 *
-* Description: Appends the text runs, pictures and ink of the subtree n in
+* Description: Appends what n holds as the paragraphs and pictures of a box, in
 *              document order: a run as a paragraph (an empty one as an empty
-*              line), a picture as an <img> at its display size, an ink
-*              container as its drawing (ink_svg) where it stands.
+*              line) with its look (para_open, runs_append), a picture as an
+*              <img> at its display size, an ink container as its drawing
+*              (ink_svg) where it stands. el is the element whose content n is
+*              (NULL outside one), level its depth in its outline (1 at the
+*              outline's edge, 0 outside an outline), num its place among the
+*              numbered list items before it under the same parent (a number
+*              list counts on while its items follow each other). rich: the
+*              outline's paragraphs may be rewritten by the editing page
+*              (outline_simple) - their level, style and list, and a picture's
+*              identity (data-c) and level, go into the markup for it.
 *
 * Parameters:
 *
@@ -727,6 +1292,10 @@ static int ink_svg(buf *out, const one_node *n, int placed)
 *       out        buf *       -               IN/OUT
 *       n          one_node *  const           IN
 *       depth      int         -               IN
+*       el         one_node *  const           IN
+*       level      unsigned    -               IN
+*       num        uint32_t    -               IN
+*       rich       int         -               IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
 *               valid buf.
@@ -737,52 +1306,65 @@ static int ink_svg(buf *out, const one_node *n, int placed)
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-06  Bruli       Claude       Ink drawn; sizes in half-inches
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Runs, styles, lists and levels shown; what the editor rewrites marked
+*   2026-12-18  Bruli       Claude       One course: no early return (rule 17)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int items(buf *out, const one_node *n, int depth)
+static int items(buf *out, const one_node *n, int depth, const one_node *el, unsigned level, uint32_t num,
+                 int rich)
 {
     BLK_IN(out, buf);
-    static const $DESCRIPTOR(k_p, "<p");
-    static const $DESCRIPTOR(k_gt, ">");
     static const $DESCRIPTOR(k_p_end, "</p>\n");
-    static const $DESCRIPTOR(k_img, "<img alt=\"\" src=\"data:");
+    static const $DESCRIPTOR(k_img, "<img alt=\"\"");
+    static const $DESCRIPTOR(k_pic, " data-c=\"");
+    static const $DESCRIPTOR(k_pic_level, " data-l=\"");
+    static const $DESCRIPTOR(k_q, "\"");
+    static const $DESCRIPTOR(k_src, " src=\"data:");
     static const $DESCRIPTOR(k_b64, ";base64,");
     static const $DESCRIPTOR(k_size, "\" style=\"width:");
     static const $DESCRIPTOR(k_h, "px;height:");
     static const $DESCRIPTOR(k_px_end, "px\">\n");
     static const $DESCRIPTOR(k_end, "\">\n");
     const one_node *c;
-    if (!n || depth > DEPTH_MAX) return 1;
-    if (n->kind == ONE_INK) return ink_svg(out, n, 0);
-    if (n->kind == ONE_RICH_TEXT) {
-        /* an empty paragraph is an empty line, as on OneNote's page: the
-         * real pages keep one between two pictures, and without it they
-         * would touch */
-        uint64_t m = shown_len(&n->text);
-        if (!(buf_append(out, &k_p) && key_attr(out, n) && buf_append(out, &k_gt) &&
-              (m ? text_append(out, &n->text, m) : buf_append(out, &k_br)) && buf_append(out, &k_p_end)))
-            return 0;
-    } else if (n->kind == ONE_IMAGE && n->image.dsc64$q_length) {
-        const struct dsc$descriptor *mime = shown_mime(n->image_mime);
-        if (mime) {
+    uint32_t seq = 0;
+    int ok = 1;
+    /* nothing, or nesting deeper than is drawn: nothing to show; ink: its
+     * drawing, whose strokes are its children (ink_svg walks them) */
+    if (n && depth <= DEPTH_MAX && n->kind == ONE_INK) {
+        ok = ink_svg(out, n, 0);
+    } else if (n && depth <= DEPTH_MAX) {
+        if (n->kind == ONE_RICH_TEXT) {
+            /* an empty paragraph is an empty line, as on OneNote's page: the
+             * real pages keep one between two pictures, and without it they
+             * would touch */
+            uint64_t m = shown_len(&n->text);
+            ok = para_open(out, n, el, level, num) && (m ? runs_append(out, n, m) : buf_append(out, &k_br)) &&
+                 buf_append(out, &k_p_end);
+        } else if (n->kind == ONE_IMAGE && n->image.dsc64$q_length && shown_mime(n->image_mime)) {
             uint64_t w = n->pos.has_w ? px_of(n->pos.w) : 0, h = n->pos.has_h ? px_of(n->pos.h) : 0;
-            if (!(buf_append(out, &k_img) && buf_append(out, mime) && buf_append(out, &k_b64) &&
-                  b64_data(out, &n->image)))
-                return 0;
-            if (w && h) {
-                if (!(buf_append(out, &k_size) && buf_append_u64(out, w) && buf_append(out, &k_h) &&
-                      buf_append_u64(out, h) && buf_append(out, &k_px_end)))
-                    return 0;
-            } else if (!buf_append(out, &k_end)) {
-                return 0;
+            ok = buf_append(out, &k_img) &&
+                 (!(rich && level) || (id_attr(out, &k_pic, n) && buf_append(out, &k_pic_level) &&
+                                       buf_append_u64(out, level) && buf_append(out, &k_q))) &&
+                 buf_append(out, &k_src) && buf_append(out, shown_mime(n->image_mime)) &&
+                 buf_append(out, &k_b64) && b64_data(out, &n->image) &&
+                 (w && h ? buf_append(out, &k_size) && buf_append_u64(out, w) && buf_append(out, &k_h) &&
+                               buf_append_u64(out, h) && buf_append(out, &k_px_end)
+                         : buf_append(out, &k_end));
+        }
+        for (c = n->first_child; ok && c; c = c->next) {
+            if (c->kind == ONE_OUTLINE_ELEMENT && (n->kind == ONE_OUTLINE || n->kind == ONE_OUTLINE_ELEMENT)) {
+                /* an element: its content at its level, a number counting on
+                 * from the numbered item just before it */
+                seq = c->list == ONE_LIST_NUMBER ? seq + 1u : 0u;
+                ok = items(out, c, depth + 1, c, n->kind == ONE_OUTLINE ? 1u : level + 1u, seq, rich);
+            } else {
+                ok = items(out, c, depth + 1, el, level, num, rich);
             }
         }
     }
-    for (c = n->first_child; c; c = c->next)
-        if (!items(out, c, depth + 1)) return 0;
-    return 1;
+    return ok;
 }
 
 /*
@@ -943,16 +1525,17 @@ static const one_node *page_title(const one_node *page)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int ink_shown(const one_node *n)
 {
-    int64_t box[4];
-    size_t count = 0;
-    ink_box(n, box, &count, 0);
-    return count != 0;
+    inkbox box;
+    mem_fill(&box, 0, sizeof box);
+    ink_box(n, &box, 0);
+    return box.count != 0;
 }
 
 /*
@@ -1031,6 +1614,7 @@ static int place(buf *out, float x, float y)
 *   2026-12-06  Bruli       Claude       Its place in the view (id)
 *   2026-12-06  Bruli       Claude       Laid out as OneNote does: placed elements, ink
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       What the editing page may change is marked (data-o, data-p)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1039,7 +1623,9 @@ static int page_html(buf *out, const one_node *page, size_t n)
 {
     BLK_IN(out, buf);
     static const $DESCRIPTOR(k_art, "<article class=\"page\" id=\"");
-    static const $DESCRIPTOR(k_art_cv, "\"><div class=\"cv\">\n<div class=\"ttl\" style=\"");
+    static const $DESCRIPTOR(k_art_id_end, "\"");
+    static const $DESCRIPTOR(k_art_page, " data-g=\"");
+    static const $DESCRIPTOR(k_art_cv, "><div class=\"cv\">\n<div class=\"ttl\" style=\"");
     static const $DESCRIPTOR(k_ttl_h3, "\"><h3");
     static const $DESCRIPTOR(k_gt, ">");
     static const $DESCRIPTOR(k_h3_end, "</h3>");
@@ -1048,7 +1634,10 @@ static int page_html(buf *out, const one_node *page, size_t n)
      * service in the language of the page (esc_braces says why the
      * section's own text cannot look like them) */
     static const $DESCRIPTOR(k_untitled, "{{one.untitled}}");
-    static const $DESCRIPTOR(k_el, "<div class=\"el\" style=\"");
+    static const $DESCRIPTOR(k_el, "<div class=\"el\"");
+    static const $DESCRIPTOR(k_el_outline, " data-o=\"");
+    static const $DESCRIPTOR(k_el_picture, " data-p=\"");
+    static const $DESCRIPTOR(k_el_style, " style=\"");
     static const $DESCRIPTOR(k_w, ";width:");
     static const $DESCRIPTOR(k_px_end, "px\">\n");
     static const $DESCRIPTOR(k_open_end, "\">\n");
@@ -1058,13 +1647,18 @@ static int page_html(buf *out, const one_node *page, size_t n)
     static const $DESCRIPTOR(k_art_end, "</article>\n");
     const one_node *c, *title = NULL, *run;
     uint64_t last_y = 0, last_i = 0;
-    int first = 1;
+    int first = 1, rich;
     float mx = page->margin.has_x ? page->margin.x : MARGIN_X;
     float my = page->margin.has_y ? page->margin.y : MARGIN_Y;
     title = page_title(page);
     run = first_shown_run(title, 0);
+    /* a page of a section the editing page may change through cobalt: its
+     * identity, which a change names it by (data-g) */
     if (!(buf_append(out, &k_art) && buf_append(out, &k_page_id) && buf_append_u64(out, (uint64_t) n) &&
-          buf_append(out, &k_art_cv) &&
+          buf_append(out, &k_art_id_end)))
+        return 0;
+    if (page->src_decl_id == ONE_DECL_PKG && !id_attr(out, &k_art_page, page)) return 0;
+    if (!(buf_append(out, &k_art_cv) &&
           place(out, mx + (title && title->pos.has_x ? title->pos.x : 0.0f),
                 my + (title && title->pos.has_y ? title->pos.y : 0.0f)) &&
           buf_append(out, &k_ttl_h3) && key_attr(out, run) && buf_append(out, &k_gt)))
@@ -1098,8 +1692,17 @@ static int page_html(buf *out, const one_node *page, size_t n)
         last_i = next_i;
         /* nothing a reader would see (an empty outline): no box */
         if (!first_shown_run(next, 0) && !has_picture(next, 0) && !ink_shown(next)) continue;
-        if (!(buf_append(out, &k_el) && place(out, next->pos.has_x ? next->pos.x : 0.0f,
-                                               next->pos.has_y ? next->pos.y : 0.0f)))
+        /* what the editing page may change through cobalt (a section read
+         * from the server packaging or a cobalt answer): an outline it can
+         * rebuild (outline_simple) - its identity, to rewrite it or take it
+         * away -, a picture on the page - its identity, to take it away */
+        rich = next->src_decl_id == ONE_DECL_PKG && next->kind == ONE_OUTLINE && outline_simple(next, 0);
+        if (!buf_append(out, &k_el)) return 0;
+        if (rich && !id_attr(out, &k_el_outline, next)) return 0;
+        if (next->src_decl_id == ONE_DECL_PKG && next->kind == ONE_IMAGE && !id_attr(out, &k_el_picture, next))
+            return 0;
+        if (!(buf_append(out, &k_el_style) && place(out, next->pos.has_x ? next->pos.x : 0.0f,
+                                                     next->pos.has_y ? next->pos.y : 0.0f)))
             return 0;
         if (next->pos.has_w && px_of(next->pos.w)) {
             if (!(buf_append(out, &k_w) && buf_append_u64(out, px_of(next->pos.w)) && buf_append(out, &k_px_end)))
@@ -1107,7 +1710,7 @@ static int page_html(buf *out, const one_node *page, size_t n)
         } else if (!buf_append(out, &k_open_end)) {
             return 0;
         }
-        if (!(items(out, next, 0) && buf_append(out, &k_div_end))) return 0;
+        if (!(items(out, next, 0, (const one_node *) 0, 0u, 0u, rich) && buf_append(out, &k_div_end))) return 0;
     }
     for (c = page->first_child; c; c = c->next)
         if (c->kind == ONE_INK && !ink_svg(out, c, 1)) return 0;
@@ -1149,6 +1752,7 @@ static int page_html(buf *out, const one_node *page, size_t n)
 *   2026-12-06  Bruli       Claude       A page list and one page at a time (as OneNote Online)
 *   2026-12-06  Bruli       Claude       The section's colour first; a subpage's level
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1189,18 +1793,11 @@ int one_html_pages(const one_doc *doc, buf *out)
 
     if (colour != ONE_NO_COLOUR) {
         /* a COLORREF is 0x00BBGGRR: written as RRGGBB */
-        static const $DESCRIPTOR(k_hexd, "0123456789abcdef");
         char rgb[6];
         struct dsc$descriptor v;
-        unsigned k, c;
-        for (k = 0; k < 3; k++) {
-            c = (colour >> (8u * k)) & 0xFFu;
-            rgb[2 * k] = k_hexd.dsc$a_pointer[c >> 4];
-            rgb[2 * k + 1] = k_hexd.dsc$a_pointer[c & 0xFu];
-        }
-        if (!$VMS_STATUS_SUCCESS(dsc_view(&v, rgb, sizeof rgb)) ||
-            !(buf_append(out, &k_colour) && buf_append(out, &v) && buf_append(out, &k_colour_end)))
-            return 0;
+        dsc_view(&v, rgb, sizeof rgb);
+        rgb_hex(&v, 0, colour);
+        if (!(buf_append(out, &k_colour) && buf_append(out, &v) && buf_append(out, &k_colour_end))) return 0;
     }
     /* the page list: OneNote's second column, a page's title as its link */
     if (!buf_append(out, &k_list)) return 0;

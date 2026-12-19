@@ -23,9 +23,12 @@
  */
 #include "session.h"
 #include "text.h"
+#include "dscacc.h"   /* the table of sessions: an array descriptor (rule 21) */
 
 static plat_mutex     g_mtx;
-static session      **g_slot;
+/* the sessions by slot, g_max of them (NULL: a free slot), reached only
+ * through arr_ptr/arr_set_ptr, which test the slot against the table */
+static struct dsc$descriptor_a g_slots;
 static unsigned       g_max;
 static unsigned       g_anon_max;   /* slots Online Viewer sessions may hold */
 static unsigned       g_evicted;    /* since the last sess_take_evicted()  */
@@ -147,14 +150,15 @@ static void free_session(session *s)
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config.
-*               Changes g_anon_max, g_evicted, g_idle_ms, g_slot, g_started and
-*               g_zone.
+*               Changes g_anon_max, g_evicted, g_idle_ms, g_max, g_slots,
+*               g_started and g_zone.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -162,16 +166,16 @@ static void free_session(session *s)
 int sess_start(const config *c, unsigned int zone)
 {
     BLK_IN(c, config);
-    size_t bytes;
     g_zone = zone;
     g_max = c->max_sessions;
     g_anon_max = g_max / ANON_SHARE ? g_max / ANON_SHARE : 1;
     g_evicted = 0;
     g_idle_ms = (uint64_t) c->session_idle_min * 60u * 1000u;
-    bytes = sizeof(session *) * g_max;
-    g_slot = (session **) zalloc(zone, bytes);
-    if (!g_slot) return 0;
-    mem_fill(g_slot, 0, bytes);
+    /* a valid, empty array first: arr_get1 takes no zeroed descriptor -
+     * and gives the slots zeroed, every one free */
+    arr_view(&g_slots, (void *) 0, sizeof(session *), 0);
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&g_slots, sizeof(session *), g_max, zone)) || arr_count(&g_slots) != g_max)
+        return 0;
     plat_mutex_init(&g_mtx);
     g_started = 1;
     return 1;
@@ -188,7 +192,7 @@ int sess_start(const config *c, unsigned int zone)
 *
 *       None
 *
-* Side effects: Changes g_slot and g_started.
+* Side effects: Changes g_slots and g_started.
 *               Through free_session: changes w_nul; creates, moves or deletes
 *               files and directories.
 *
@@ -196,6 +200,7 @@ int sess_start(const config *c, unsigned int zone)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -206,14 +211,14 @@ void sess_stop(void)
     if (!g_started) return;
     plat_lock(&g_mtx);
     for (i = 0; i < g_max; i++) {
-        if (g_slot[i]) {
-            free_session(g_slot[i]);
-            g_slot[i] = NULL;
+        session *s = (session *) arr_ptr(&g_slots, i);
+        if (s) {
+            free_session(s);
+            arr_set_ptr(&g_slots, i, NULL);
         }
     }
     plat_unlock(&g_mtx);
-    zfree(g_zone, g_slot);
-    g_slot = NULL;
+    arr_free1(&g_slots, g_zone);
     g_started = 0;
 }
 
@@ -262,7 +267,7 @@ static int expired(const session *s, uint64_t wall, uint64_t mono)
 *
 *       None
 *
-* Side effects: Changes g_slot.
+* Side effects: Changes g_slots.
 *               Through free_session: changes w_nul; creates, moves or deletes
 *               files and directories.
 *
@@ -270,27 +275,31 @@ static int expired(const session *s, uint64_t wall, uint64_t mono)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 void sess_sweep(void)
 {
-    session *gone[64];
-    int ngone = 0, i;
+    session *gone_[64];
+    struct dsc$descriptor_a gone;      /* the sessions to free, by number */
+    size_t ngone = 0, i;
     unsigned k;
     uint64_t wall = plat_now_ms(), mono = plat_mono_ms();
+    ARR_OF(gone, gone_);
     plat_lock(&g_mtx);
-    for (k = 0; k < g_max && ngone < 64; k++) {
-        session *s = g_slot[k];
-        if (!s || !expired(s, wall, mono)) continue;
-        g_slot[k] = NULL;
-        s->dead = 1;
-        if (s->refs == 0) gone[ngone++] = s;
+    for (k = 0; k < g_max && ngone < arr_count(&gone); k++) {
+        session *s = (session *) arr_ptr(&g_slots, k);
+        if (s && expired(s, wall, mono)) {
+            arr_set_ptr(&g_slots, k, NULL);
+            s->dead = 1;
+            if (s->refs == 0) arr_set_ptr(&gone, ngone++, s);
+        }
     }
     plat_unlock(&g_mtx);
     /* outside the lock: removing a job directory can take a while */
-    for (i = 0; i < ngone; i++) free_session(gone[i]);
+    for (i = 0; i < ngone; i++) free_session((session *) arr_ptr(&gone, i));
 }
 
 /*
@@ -313,6 +322,7 @@ void sess_sweep(void)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -322,7 +332,7 @@ static session *anon_victim(unsigned *slot)
     session *never = NULL, *lru = NULL;
     unsigned k, kn = 0, kl = 0;
     for (k = 0; k < g_max; k++) {
-        session *s = g_slot[k];
+        session *s = (session *) arr_ptr(&g_slots, k);
         if (!s || !s->anon || s->refs) continue;
         if (!s->used && (!never || s->created < never->created)) { never = s; kn = k; }
         if (!lru || s->last < lru->last) { lru = s; kl = k; }
@@ -343,7 +353,7 @@ static session *anon_victim(unsigned *slot)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       anon       int       -               IN
 *
-* Side effects: Changes g_evicted and g_slot.
+* Side effects: Changes g_evicted and g_slots.
 *               Through free_session, sess_sweep: changes w_nul; creates, moves
 *               or deletes files and directories.
 *
@@ -352,6 +362,7 @@ static session *anon_victim(unsigned *slot)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       A session is a control block (dsc.h): its head made with it
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -400,8 +411,9 @@ session *sess_new(int anon)
     plat_lock(&g_mtx);
     free_slot = g_max;
     for (k = 0; k < g_max; k++) {
-        if (!g_slot[k]) { if (free_slot == g_max) free_slot = k; }
-        else if (g_slot[k]->anon) nanon++;
+        session *o = (session *) arr_ptr(&g_slots, k);
+        if (!o) { if (free_slot == g_max) free_slot = k; }
+        else if (o->anon) nanon++;
     }
     /* An Online Viewer session beyond its share, or any session that finds
      * the table full, takes the place of an Online Viewer session nobody
@@ -411,7 +423,7 @@ session *sess_new(int anon)
         gone = anon_victim(&v);
         if (gone) {
             gone->dead = 1;
-            g_slot[v] = NULL;
+            arr_set_ptr(&g_slots, v, NULL);
             g_evicted++;
             free_slot = v;
         } else {
@@ -425,7 +437,7 @@ session *sess_new(int anon)
         free_session(s);
         return NULL;
     }
-    g_slot[free_slot] = s;
+    arr_set_ptr(&g_slots, free_slot, s);
     plat_unlock(&g_mtx);
     /* outside the lock: removing a job directory can take a while */
     if (gone) free_session(gone);
@@ -452,6 +464,7 @@ session *sess_new(int anon)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -462,7 +475,7 @@ static int sid_chars(const struct dsc$descriptor *id)
     size_t i;
     if (id->dsc$w_length != SID_LEN) return 0;
     for (i = 0; i < SID_LEN; i++) {
-        char c = id->dsc$a_pointer[i];
+        unsigned c = ch_at(id, i);
         if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
               c == '-' || c == '_'))
             return 0;
@@ -488,6 +501,7 @@ static int sid_chars(const struct dsc$descriptor *id)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -503,7 +517,7 @@ session *sess_get(const struct dsc$descriptor *id)
     /* every slot is compared in full, in constant time per slot, so the
      * time taken tells nothing about how close a guess came */
     for (k = 0; k < g_max; k++) {
-        session *s = g_slot[k];
+        session *s = (session *) arr_ptr(&g_slots, k);
         struct dsc$descriptor have;
         if (!s) continue;
         dsc_view(&have, s->id, SID_LEN);
@@ -671,6 +685,7 @@ unsigned sess_take_evicted(void)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -681,7 +696,7 @@ int sess_count(void)
     int n = 0;
     plat_lock(&g_mtx);
     for (k = 0; k < g_max; k++)
-        if (g_slot[k]) n++;
+        if (arr_ptr(&g_slots, k)) n++;
     plat_unlock(&g_mtx);
     return n;
 }

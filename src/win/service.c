@@ -289,14 +289,14 @@ static void stop_tick(void)
 *              fonts a worker ends up with), then the test's two. A line that
 *              is empty is left out. Written under another name and then
 *              renamed, so the command never reads half a file. Best effort:
-*              the log has all of it as well.
+*              the log has all of it as well. lines: an array descriptor of
+*              descriptor addresses, one a line.
 *
 * Parameters:
 *
-*       Parameter  Datatype                 const/volatile  Input/Output/Both
-*       lines      dsc$descriptor *const *  const           IN
-*       n          unsigned                 -               IN
-*       passed     int                      -               IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       lines      dsc$descriptor_a *  const           IN
+*       passed     int                 -               IN
 *
 * Side effects: Creates, moves or deletes files and directories (DeleteFileW,
 *               MoveFileExW).
@@ -307,11 +307,12 @@ static void stop_tick(void)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void selftest_file(const struct dsc$descriptor *const *lines, unsigned n, int passed)
+static void selftest_file(const struct dsc$descriptor_a *lines, int passed)
 {
     static const $DESCRIPTOR(k_head, WOPI_PRODUCT_NAME " " WOPI_VERSION_FULL "\r\n");
     static const $DESCRIPTOR(k_crlf, "\r\n");
@@ -324,7 +325,8 @@ static void selftest_file(const struct dsc$descriptor *const *lines, unsigned n,
     $DESCRIPTOR_D(final);
     $DESCRIPTOR_D(wtmp);
     $DESCRIPTOR_D(wfinal);
-    unsigned i;
+    const struct dsc$descriptor *line;
+    size_t i, n = arr_count(lines);
     int ok = $VMS_STATUS_SUCCESS(str$copy_dx(&text, &k_head));
     /* as in the log: what the worker and LibreOffice said is in these
      * lines, and the names of font files, and each stays one line of
@@ -332,8 +334,9 @@ static void selftest_file(const struct dsc$descriptor *const *lines, unsigned n,
      * console) */
     for (i = 0; ok && i < n; i++) {
         $DESCRIPTOR_D(one);
-        if (lines[i]->dsc$w_length)
-            ok = $VMS_STATUS_SUCCESS(log_clean(&one, lines[i], LOG_LINE_MAX)) &&
+        line = (const struct dsc$descriptor *) arr_ptr(lines, i);
+        if (line->dsc$w_length)
+            ok = $VMS_STATUS_SUCCESS(log_clean(&one, line, LOG_LINE_MAX)) &&
                  $VMS_STATUS_SUCCESS(str$concat(&text, &text, &one, &k_crlf, DSC_END));
         str$free1_dx(&one);
     }
@@ -380,6 +383,7 @@ static void selftest_file(const struct dsc$descriptor *const *lines, unsigned n,
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -392,7 +396,8 @@ static void selftest_once(void)
     $DESCRIPTOR_D(own);         /* which font files are the server's own     */
     $DESCRIPTOR_D(alias);       /* which names are drawn with other fonts    */
     $DESCRIPTOR_D(has);         /* which fonts a worker ends up with         */
-    const struct dsc$descriptor *lines[SELFTEST_LINES];
+    const struct dsc$descriptor *lines_[SELFTEST_LINES];
+    struct dsc$descriptor_a lines;     /* the lines of the file, in order */
     int fw, ok;
     /* Before the test, so that it and the documents after it find them:
      * the fonts that were installed for all users since Windows started -
@@ -430,13 +435,14 @@ static void selftest_once(void)
         fw = setup_fw_check(&g_cfg.worker_path, &net);
     if (plat_stopping()) goto done;
     plat_log(fw > 0 ? LOG_INFO : fw == 0 ? LOG_ERROR : LOG_WARN, &net);
-    lines[0] = &fonts;
-    lines[1] = &own;
-    lines[2] = &alias;
-    lines[3] = &has;
-    lines[4] = &conv;
-    lines[5] = &net;
-    selftest_file(lines, SELFTEST_LINES, ok && fw != 0);
+    ARR_OF(lines, lines_);
+    arr_set_ptr(&lines, 0, &fonts);
+    arr_set_ptr(&lines, 1, &own);
+    arr_set_ptr(&lines, 2, &alias);
+    arr_set_ptr(&lines, 3, &has);
+    arr_set_ptr(&lines, 4, &conv);
+    arr_set_ptr(&lines, 5, &net);
+    selftest_file(&lines, ok && fw != 0);
 done:
     str$free1_dx(&fonts);
     str$free1_dx(&own);
@@ -471,18 +477,21 @@ done:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static DWORD WINAPI selftest_main(LPVOID arg)
 {
-    HANDLE ev[2];
+    HANDLE ev_[2];
+    struct dsc$descriptor_a ev;        /* what is waited for, by place */
     (void) arg;
     /* the stop event first: when both are set, stopping wins */
-    ev[0] = g_stop;
-    ev[1] = g_selftest_ev;
-    while (WaitForMultipleObjects(2, ev, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) selftest_once();
+    ARR_OF(ev, ev_);
+    arr_set_ptr(&ev, 0, g_stop);
+    arr_set_ptr(&ev, 1, g_selftest_ev);
+    while (WaitForMultipleObjects(2, ev_, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) selftest_once();
     return 0;
 }
 
@@ -502,8 +511,8 @@ static DWORD WINAPI selftest_main(LPVOID arg)
 *               Signals events or other threads (SetEvent).
 *               Through app_start, app_stop, app_tick, clean_jobs,
 *               config_finish, event_msg and 17 more: changes dsc_nul,
-*               g_anon_max, g_data, g_disc, g_disc_mtx, g_docs_mtx,
-*               g_docs_ready, g_edit_busy and 51 more; writes files, pipes or
+*               g_anon_max, g_data_, g_disc, g_disc_mtx, g_docs_mtx,
+*               g_docs_ready, g_edit_busy and 52 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               changes services or the service status; changes the HTTP.sys
@@ -642,8 +651,8 @@ out:
 *
 * Side effects: Signals events or other threads (SetEvent).
 *               Through app_reload_keys, event_msg, proofkeys_load, report:
-*               changes g_disc, g_disc_mtx, g_evsrc, g_key, g_logdate,
-*               g_logfile, g_prov, g_sha and 1 more; writes files, pipes or
+*               changes g_disc, g_disc_mtx, g_evsrc, g_key_cur, g_key_old,
+*               g_logdate, g_logfile, g_prov and 2 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; changes services or the service status;
 *               writes the Event Log.
@@ -711,7 +720,7 @@ static DWORD WINAPI ctrl(DWORD code, DWORD type, LPVOID data, LPVOID ctx)
 *               Changes services or the service status
 *               (RegisterServiceCtrlHandlerExW).
 *               Through report, run_server: changes dsc_nul, g_anon_max, g_cfg,
-*               g_data, g_disc, g_disc_mtx, g_docs_mtx, g_docs_ready and 54
+*               g_data_, g_disc, g_disc_mtx, g_docs_mtx, g_docs_ready and 55
 *               more; writes files, pipes or devices; creates, moves or deletes
 *               files and directories; opens or creates files; starts, ends or
 *               controls processes and jobs; starts threads; changes the
@@ -857,8 +866,8 @@ static void usage(void)
 *               (SetConsoleCtrlHandler).
 *               Through run_server, setup_farm, setup_install, setup_rotate,
 *               setup_selftest, setup_start and 3 more: changes buf, dsc_nul,
-*               g_anon_max, g_cfg, g_data, g_disc, g_disc_mtx, g_docs_mtx and
-*               56 more; writes files, pipes or devices; creates, moves or
+*               g_anon_max, g_cfg, g_data_, g_disc, g_disc_mtx, g_docs_mtx and
+*               57 more; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; changes
 *               the registry; starts, ends or controls processes and jobs;
 *               starts threads; changes the HTTP.sys configuration; changes
@@ -871,6 +880,7 @@ static void usage(void)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -888,30 +898,40 @@ int wmain(int argc, wchar_t **argv)
     static const $DESCRIPTOR(c_farm, "farm");
     /* a segmentation fault anywhere in the program is reported with its
      * stack (in the log once it is open), then ends the process as ever */
+    struct dsc$descriptor_a args, rest;    /* the words of the command line; those after the command */
+    const wchar_t *cmd;
     dsc_fault_init();
+    /* the words as the system hands them over, as a table: argc of them */
+    arr_view(&args, argv, sizeof(wchar_t *), argc > 0 ? (size_t) argc : 0u);
     if (argc < 2) {
-        SERVICE_TABLE_ENTRYW t[2];
-        t[0].lpServiceName = WBUF(&w_svc_name);
-        t[0].lpServiceProc = svc_main;
-        t[1].lpServiceName = NULL;
-        t[1].lpServiceProc = NULL;
-        if (StartServiceCtrlDispatcherW(t)) return 0;
+        SERVICE_TABLE_ENTRYW t_[2];
+        struct dsc$descriptor_a t;     /* the table of services: this one, then the end */
+        SERVICE_TABLE_ENTRYW *svc;
+        mem_fill(t_, 0, sizeof t_);    /* the second entry, all NULL, ends it */
+        ARR_OF(t, t_);
+        svc = (SERVICE_TABLE_ENTRYW *) arr_ref(&t, 0, sizeof(SERVICE_TABLE_ENTRYW));
+        svc->lpServiceName = WBUF(&w_svc_name);
+        svc->lpServiceProc = svc_main;
+        if (StartServiceCtrlDispatcherW(t_)) return 0;
         /* not started by the SCM: someone ran the program by hand */
         usage();
         return 1;
     }
-    if (arg_is(argv[1], &c_console)) {
+    cmd = (const wchar_t *) arr_ptr(&args, 1);
+    arr_tail(&rest, &args, 2);
+    if (arg_is(cmd, &c_console)) {
         g_stop = CreateEventW(NULL, TRUE, FALSE, NULL);
         SetConsoleCtrlHandler(on_ctrl_c, TRUE);
         return (int) run_server(0);
     }
-    if (arg_is(argv[1], &c_install)) return setup_install(argc - 2, argv + 2);
-    if (arg_is(argv[1], &c_uninstall)) return setup_uninstall(argc > 2 && arg_is(argv[2], &c_purge));
-    if (arg_is(argv[1], &c_start)) return setup_start();
-    if (arg_is(argv[1], &c_rotate)) return setup_rotate();
-    if (arg_is(argv[1], &c_status)) return setup_status();
-    if (arg_is(argv[1], &c_selftest)) return setup_selftest();
-    if (arg_is(argv[1], &c_farm)) return setup_farm(argc - 2, argv + 2);
+    if (arg_is(cmd, &c_install)) return setup_install(&rest);
+    if (arg_is(cmd, &c_uninstall))
+        return setup_uninstall(argc > 2 && arg_is((const wchar_t *) arr_ptr(&args, 2), &c_purge));
+    if (arg_is(cmd, &c_start)) return setup_start();
+    if (arg_is(cmd, &c_rotate)) return setup_rotate();
+    if (arg_is(cmd, &c_status)) return setup_status();
+    if (arg_is(cmd, &c_selftest)) return setup_selftest();
+    if (arg_is(cmd, &c_farm)) return setup_farm(&rest);
     usage();
     return 1;
 }

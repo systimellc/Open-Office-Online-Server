@@ -23,6 +23,7 @@
  */
 #include "font.h"
 #include "text.h"
+#include "dscacc.h"   /* every character through its descriptor (rule 21) */
 
 /*
 * Function: font_sfnt_kind
@@ -43,6 +44,7 @@
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -50,17 +52,22 @@
 int font_sfnt_kind(const struct dsc$descriptor *first)
 {
     DSC_IN(first);
-    /* unsigned bytes: the TrueType signature is compared with 0x00 0x01,
-     * and a plain char may be signed */
-    const unsigned char *head = (const unsigned char *) first->dsc$a_pointer;
-    if (first->dsc$w_length < 4) return FONT_NONE;
-    /* the sfnt version / collection tag in the first four bytes */
-    if (head[0] == 0x00 && head[1] == 0x01 && head[2] == 0x00 && head[3] == 0x00) return FONT_TTF;   /* TrueType  */
-    if (head[0] == 'O' && head[1] == 'T' && head[2] == 'T' && head[3] == 'O') return FONT_OTF;        /* CFF/OTF   */
-    if (head[0] == 't' && head[1] == 't' && head[2] == 'c' && head[3] == 'f') return FONT_TTC;        /* collection */
-    if (head[0] == 't' && head[1] == 'r' && head[2] == 'u' && head[3] == 'e') return FONT_LEGACY;     /* old Mac TT */
-    if (head[0] == 't' && head[1] == 'y' && head[2] == 'p' && head[3] == '1') return FONT_LEGACY;     /* sfnt Type1 */
-    return FONT_NONE;
+    uint32_t tag;
+    int kind = FONT_NONE;
+    if (first->dsc$w_length >= 4) {
+        /* the sfnt version / collection tag in the first four bytes, as
+         * the big-endian number they are; ch_at gives each byte unsigned,
+         * so the TrueType signature 00 01 00 00 is compared as it is,
+         * also where a plain char is signed */
+        tag = (uint32_t) ch_at(first, 0) << 24 | (uint32_t) ch_at(first, 1) << 16 |
+              (uint32_t) ch_at(first, 2) << 8 | (uint32_t) ch_at(first, 3);
+        if (tag == 0x00010000u) kind = FONT_TTF;            /* TrueType          */
+        else if (tag == 0x4F54544Fu) kind = FONT_OTF;       /* 'OTTO': CFF/OTF   */
+        else if (tag == 0x74746366u) kind = FONT_TTC;       /* 'ttcf': collection */
+        else if (tag == 0x74727565u) kind = FONT_LEGACY;    /* 'true': old Mac TT */
+        else if (tag == 0x74797031u) kind = FONT_LEGACY;    /* 'typ1': sfnt Type1 */
+    }
+    return kind;
 }
 
 /*
@@ -122,6 +129,7 @@ int font_file_name(const struct dsc$descriptor *name)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -129,9 +137,8 @@ int font_file_name(const struct dsc$descriptor *name)
 static void trim(const struct dsc$descriptor *s, size_t from, size_t to, struct dsc$descriptor *out)
 {
     DSC_IN(s);
-    const char *p = s->dsc$a_pointer;
-    while (from < to && (p[from] == ' ' || p[from] == '\t')) from++;
-    while (to > from && (p[to - 1] == ' ' || p[to - 1] == '\t')) to--;
+    while (from < to && (ch_at(s, from) == ' ' || ch_at(s, from) == '\t')) from++;
+    while (to > from && (ch_at(s, to - 1) == ' ' || ch_at(s, to - 1) == '\t')) to--;
     dsc_part(out, s, from, to - from);
 }
 
@@ -159,6 +166,7 @@ static void trim(const struct dsc$descriptor *s, size_t from, size_t to, struct 
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -167,13 +175,12 @@ int font_alias_next(const struct dsc$descriptor *list, int *pos, struct dsc$desc
                     struct dsc$descriptor *to)
 {
     DSC_IN(list);
-    const char *p = list->dsc$a_pointer;
     size_t n = list->dsc$w_length;
     while ((size_t) *pos < n) {
         size_t start = (size_t) *pos, e = start, eq = n;
         /* the entry runs to the next ';'; the first '=' splits name=subst */
-        while (e < n && p[e] != ';') {
-            if (p[e] == '=' && eq == n) eq = e;
+        while (e < n && ch_at(list, e) != ';') {
+            if (ch_at(list, e) == '=' && eq == n) eq = e;
             e++;
         }
         *pos = (int) (e < n ? e + 1 : n);
@@ -185,6 +192,50 @@ int font_alias_next(const struct dsc$descriptor *list, int *pos, struct dsc$desc
         /* no '=' or an empty side: skip and go on to the next entry */
     }
     return 0;
+}
+
+/*
+* Function: pair_name_ok
+*
+* Description: Whether one side of a FontAliases pair may be passed on: no
+*              longer than FONT_PAIR_NAME_MAX bytes, valid UTF-8, and without
+*              control characters - a name that goes into the worker's
+*              configuration, where a line break would begin a line of its own.
+*
+*              Calling sequence: ok = pair_name_ok(name)
+*
+*              Arguments:
+*              name   dsc$descriptor *  -  IN
+*
+*              Return Value: 1 if the name may be passed on, else 0
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       Taken out of font_pair_next; every access through its descriptor (rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int pair_name_ok(const struct dsc$descriptor *name)
+{
+    DSC_IN(name);
+    size_t len = name->dsc$w_length, k;
+    unsigned c;
+    int ok = len <= FONT_PAIR_NAME_MAX && utf8_valid_dx(name);
+    for (k = 0; k < len && ok; k++) {
+        c = ch_at(name, k);
+        ok = c >= 0x20 && c != 0x7F;
+    }
+    return ok;
 }
 
 /*
@@ -212,6 +263,7 @@ int font_alias_next(const struct dsc$descriptor *list, int *pos, struct dsc$desc
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -220,21 +272,11 @@ int font_pair_next(const struct dsc$descriptor *list, int *pos, unsigned *n, str
                    struct dsc$descriptor *to)
 {
     DSC_IN(list);
-    while (*n < FONT_PAIRS_MAX && font_alias_next(list, pos, from, to)) {
-        const struct dsc$descriptor *side[2];
-        int i, ok = 1;
-        side[0] = from;
-        side[1] = to;
-        for (i = 0; i < 2 && ok; i++) {
-            const unsigned char *p = (const unsigned char *) side[i]->dsc$a_pointer;
-            size_t len = side[i]->dsc$w_length, k;
-            ok = len <= FONT_PAIR_NAME_MAX && utf8_valid_dx(side[i]);
-            for (k = 0; k < len && ok; k++) ok = p[k] >= 0x20 && p[k] != 0x7F;
-        }
-        if (ok) {
-            (*n)++;
-            return 1;
-        }
-    }
-    return 0;
+    int found = 0;
+    /* pairs with a name that is no font name are passed over: the next
+     * one is read instead of the list ending there */
+    while (!found && *n < FONT_PAIRS_MAX && font_alias_next(list, pos, from, to))
+        found = pair_name_ok(from) && pair_name_ok(to);
+    if (found) (*n)++;
+    return found;
 }

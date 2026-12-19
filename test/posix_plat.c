@@ -430,10 +430,15 @@ void plat_remove_tree(const struct dsc$descriptor *path)
 /* ---- HTTP client: plain HTTP/1.1, Connection: close ------------------ */
 static int addr_ok(const config *c, const struct sockaddr *sa)
 {
-    if (sa->sa_family == AF_INET)
-        return policy_ip_allowed(c, 4, (const unsigned char *) &((const struct sockaddr_in *) sa)->sin_addr);
-    if (sa->sa_family == AF_INET6)
-        return policy_ip_allowed(c, 6, (const unsigned char *) &((const struct sockaddr_in6 *) sa)->sin6_addr);
+    struct dsc64$descriptor ip;        /* the address's bytes, as a string */
+    if (sa->sa_family == AF_INET) {
+        dsc64_view(&ip, &((const struct sockaddr_in *) sa)->sin_addr, sizeof(struct in_addr));
+        return policy_ip_allowed(c, 4, &ip);
+    }
+    if (sa->sa_family == AF_INET6) {
+        dsc64_view(&ip, &((const struct sockaddr_in6 *) sa)->sin6_addr, sizeof(struct in6_addr));
+        return policy_ip_allowed(c, 6, &ip);
+    }
     return 0;
 }
 
@@ -482,7 +487,7 @@ int plat_http_get(const config *c, http_get *g)
             if (!bodybuf || breq != g->req_len) { tset(&g->err, "cannot read upload body"); goto done; }
         }
         cap = 4096 + (g->url->path).dsc$w_length + (g->url->query).dsc$w_length;
-        for (i = 0; i < g->nh; i++) cap += g->hname[i]->dsc$w_length + g->hval[i]->dsc$w_length + 4;
+        for (i = 0; i < g->nh; i++) cap += http_hname(g, (unsigned) i)->dsc$w_length + http_hval(g, (unsigned) i)->dsc$w_length + 4;
         req = malloc(cap);
         n += sprintf(req + n, "%.*s %.*s%s%.*s HTTP/1.1\r\nHost: %s:%s\r\nConnection: close\r\n"
                               "User-Agent: WopiServer-test\r\nContent-Length: %zu\r\n",
@@ -490,8 +495,8 @@ int plat_http_get(const config *c, http_get *g)
                      (int) (g->url->path).dsc$w_length, (g->url->path).dsc$a_pointer, (g->url->query).dsc$w_length ? "?" : "",
                      (int) (g->url->query).dsc$w_length, (g->url->query).dsc$a_pointer, host, port, breq);
         for (i = 0; i < g->nh; i++)
-            n += sprintf(req + n, "%.*s: %.*s\r\n", (int) g->hname[i]->dsc$w_length, g->hname[i]->dsc$a_pointer,
-                         (int) g->hval[i]->dsc$w_length, g->hval[i]->dsc$a_pointer);
+            n += sprintf(req + n, "%.*s: %.*s\r\n", (int) http_hname(g, (unsigned) i)->dsc$w_length, http_hname(g, (unsigned) i)->dsc$a_pointer,
+                         (int) http_hval(g, (unsigned) i)->dsc$w_length, http_hval(g, (unsigned) i)->dsc$a_pointer);
         n += sprintf(req + n, "\r\n");
         if (write(fd, req, n) != (ssize_t) n) { tset(&g->err, "write failed"); goto done; }
         if (breq && write(fd, bodybuf, breq) != (ssize_t) breq) { tset(&g->err, "write failed"); goto done; }
@@ -519,9 +524,9 @@ int plat_http_get(const config *c, http_get *g)
          * X-WOPI-ServerError ...); hend + 2 so that the last header line,
          * whose CRLF starts the blank line, is found as well */
         for (i = 0; i < g->nwant; i++) {
-            char *nm = z(g->want_hdr[i]), *p = resp;
-            size_t nlen = g->want_hdr[i]->dsc$w_length;
-            str$free1_dx(g->got_hdr[i]);
+            char *nm = z(http_want(g, (unsigned) i)), *p = resp;
+            size_t nlen = http_want(g, (unsigned) i)->dsc$w_length;
+            str$free1_dx(http_got(g, (unsigned) i));
             while (p < hend + 2) {
                 char *eol = memmem(p, (size_t) (hend + 2 - p), "\r\n", 2), *colon;
                 if (!eol) break;
@@ -531,7 +536,7 @@ int plat_http_get(const config *c, http_get *g)
                     struct dsc$descriptor hv;
                     while (v < eol && *v == ' ') v++;
                     dsc_view(&hv, v, (size_t) (eol - v));
-                    str$copy_dx(g->got_hdr[i], &hv);
+                    str$copy_dx(http_got(g, (unsigned) i), &hv);
                     break;
                 }
                 p = eol + 2;

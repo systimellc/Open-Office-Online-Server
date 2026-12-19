@@ -111,6 +111,7 @@
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -123,7 +124,7 @@ static int add_arg(struct dsc$descriptor *cmd, const struct dsc$descriptor *a)
     static const $DESCRIPTOR(k_blank_quote, " \"");
     size_t n = a->dsc$w_length;
     if (str$find_first_in_set(a, &k_quote)) return 0;
-    if (n && a->dsc$a_pointer[n - 1] == '\\') return 0;
+    if (n && ch_at(a, n - 1) == '\\') return 0;
     return $VMS_STATUS_SUCCESS(
         str$concat(cmd, cmd, cmd->dsc$w_length ? &k_blank_quote : &k_quote, a, &k_quote, DSC_END));
 }
@@ -287,6 +288,7 @@ static int known_sid(WELL_KNOWN_SID_TYPE type, DWORD *sid)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -294,14 +296,18 @@ static int known_sid(WELL_KNOWN_SID_TYPE type, DWORD *sid)
 static int new_job_sid(DWORD *sid)
 {
     SID_IDENTIFIER_AUTHORITY auth;
-    DWORD r[4];
-    struct dsc$descriptor r_d;      /* the four numbers, as the block to fill */
+    unsigned char r[16];
+    struct dsc$descriptor r_d;      /* the sixteen bytes, as the block to fill */
+    struct dsc64$descriptor r64;    /* ... and as four numbers, read through it */
     DWORD i;
     mem_fill(&auth, 0, sizeof auth);               /* SECURITY_NULL_SID_AUTHORITY */
     mem_fill(r, 0, sizeof r);
     dsc_view(&r_d, r, sizeof r);
+    dsc64_view(&r64, r, sizeof r);
     if (!plat_random(&r_d) || !InitializeSid((PSID) sid, &auth, 4)) return 0;
-    for (i = 0; i < 4; i++) *GetSidSubAuthority((PSID) sid, i) = r[i];
+    /* the four sub-authorities: random numbers, each put together from its
+     * bytes; the system hands out the place of each (GetSidSubAuthority) */
+    for (i = 0; i < 4; i++) *GetSidSubAuthority((PSID) sid, i) = rd_le32(&r64, 4u * i);
     return 1;
 }
 
@@ -375,6 +381,7 @@ static int desk_sid(DWORD *sid)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -382,16 +389,28 @@ static int desk_sid(DWORD *sid)
 static int logon_sid(HANDLE tok, DWORD *sid)
 {
     TOKEN_GROUPS *g;
-    DWORD need = 0, i;
+    struct dsc$descriptor_a groups;    /* the groups the system wrote, by place */
+    const SID_AND_ATTRIBUTES *one;
+    DWORD need = 0, i, n;
     int found = 0;
     if (GetTokenInformation(tok, TokenGroups, NULL, 0, &need) || GetLastError() != ERROR_INSUFFICIENT_BUFFER)
         return 0;
     g = (TOKEN_GROUPS *) zalloc(0, need);
     if (!g) return 0;
     if (GetTokenInformation(tok, TokenGroups, g, need, &need)) {
-        for (i = 0; i < g->GroupCount && !found; i++) {
-            if ((g->Groups[i].Attributes & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID)
-                found = CopySid(SANDBOX_SID_WORDS * sizeof(DWORD), (PSID) sid, g->Groups[i].Sid) != 0;
+        /* The count is the system's word, and the system is not trusted
+         * (README, rule 18): the groups it names must lie inside the block
+         * it filled - the count in front, the groups behind it - or none is
+         * read. */
+        n = g->GroupCount;
+        if (need < offsetof(TOKEN_GROUPS, Groups) ||
+            n > (need - offsetof(TOKEN_GROUPS, Groups)) / sizeof(SID_AND_ATTRIBUTES))
+            n = 0;
+        arr_view(&groups, g->Groups, sizeof(SID_AND_ATTRIBUTES), n);
+        for (i = 0; i < n && !found; i++) {
+            one = (const SID_AND_ATTRIBUTES *) arr_ref(&groups, i, sizeof(SID_AND_ATTRIBUTES));
+            if ((one->Attributes & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID)
+                found = CopySid(SANDBOX_SID_WORDS * sizeof(DWORD), (PSID) sid, one->Sid) != 0;
         }
     }
     zfree(0, g);
@@ -544,6 +563,37 @@ static DWORD grant_jobdir(const struct dsc$descriptor *jobdir_w, const DWORD *jo
 }
 
 /*
+* Function: rs_add
+*
+* Description: Puts sid at place *n of the restricting SIDs rs and counts it.
+*              More SIDs than rs has places is a program error.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       rs         dsc$descriptor_a *  const           IN
+*       n          DWORD *             -               IN/OUT
+*       sid        PSID                -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New: every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void rs_add(const struct dsc$descriptor_a *rs, DWORD *n, PSID sid)
+{
+    ARR_IN(rs);
+    SID_AND_ATTRIBUTES *one = (SID_AND_ATTRIBUTES *) arr_ref(rs, *n, sizeof(SID_AND_ATTRIBUTES));
+    one->Sid = sid;
+    (*n)++;
+}
+
+/*
 * Function: sandbox_open
 *
 * Description: sandbox_open() - the token a worker runs under, and what goes
@@ -623,6 +673,7 @@ static DWORD grant_jobdir(const struct dsc$descriptor *jobdir_w, const DWORD *jo
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -642,7 +693,8 @@ int sandbox_open(const config *c, const struct dsc$descriptor *jobdir_w, sandbox
     HANDLE self = NULL;
     DWORD world[SANDBOX_SID_WORDS], users[SANDBOX_SID_WORDS], restricted[SANDBOX_SID_WORDS];
     DWORD logon[SANDBOX_SID_WORDS], desk[SANDBOX_SID_WORDS];
-    SID_AND_ATTRIBUTES rs[6];
+    SID_AND_ATTRIBUTES rs_[6];
+    struct dsc$descriptor_a rs;        /* the restricting SIDs, by place */
     DWORD nrs = 0, rc;
 
     mem_fill(sb, 0, sizeof *sb);
@@ -653,23 +705,24 @@ int sandbox_open(const config *c, const struct dsc$descriptor *jobdir_w, sandbox
     }
     if (c->sandbox_sids) {
         /* Attributes must be 0 for restricting SIDs: the mem_fill */
-        mem_fill(rs, 0, sizeof rs);
+        mem_fill(rs_, 0, sizeof rs_);
+        ARR_OF(rs, rs_);
         if (!new_job_sid(sb->job_sid) || !desk_sid(desk) || !user_sid(self, sb->account) ||
             !known_sid(WinWorldSid, world) || !known_sid(WinBuiltinUsersSid, users) ||
             !known_sid(WinRestrictedCodeSid, restricted)) {
             win_error(err, &m_sids, GetLastError());
             goto fail;
         }
-        rs[nrs++].Sid = (PSID) sb->job_sid;
-        rs[nrs++].Sid = (PSID) desk;
-        rs[nrs++].Sid = (PSID) world;
-        rs[nrs++].Sid = (PSID) users;
-        rs[nrs++].Sid = (PSID) restricted;
-        if (logon_sid(self, logon)) rs[nrs++].Sid = (PSID) logon;
+        rs_add(&rs, &nrs, (PSID) sb->job_sid);
+        rs_add(&rs, &nrs, (PSID) desk);
+        rs_add(&rs, &nrs, (PSID) world);
+        rs_add(&rs, &nrs, (PSID) users);
+        rs_add(&rs, &nrs, (PSID) restricted);
+        if (logon_sid(self, logon)) rs_add(&rs, &nrs, (PSID) logon);
         sb->own_sid = 1;
     }
     /* the new handle has the access rights of the one it was made from */
-    if (!CreateRestrictedToken(self, DISABLE_MAX_PRIVILEGE, 0, NULL, 0, NULL, nrs, nrs ? rs : NULL, &sb->tok)) {
+    if (!CreateRestrictedToken(self, DISABLE_MAX_PRIVILEGE, 0, NULL, 0, NULL, nrs, nrs ? rs_ : NULL, &sb->tok)) {
         win_error(err, &m_restrict, GetLastError());
         sb->tok = NULL;
         goto fail;
@@ -1357,6 +1410,7 @@ void sandbox_prepare_desktop(const config *c)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1517,11 +1571,13 @@ int plat_run_worker(const config *c, const struct dsc$descriptor *profile, const
         /* the worker ends, the time is up, or the service stops - then the
          * conversion is given up at once: nobody is left to show it to,
          * and the request thread is needed back (httpsys_stop) */
-        HANDLE hs[2];
+        HANDLE hs_[2];
+        struct dsc$descriptor_a hs;    /* what is waited for, by place */
         DWORD nh = 1;
-        hs[0] = pi.hProcess;
-        if (win_stop_event()) hs[nh++] = win_stop_event();
-        w = WaitForMultipleObjects(nh, hs, FALSE, c->conv_timeout_s * 1000u);
+        ARR_OF(hs, hs_);
+        arr_set_ptr(&hs, 0, pi.hProcess);
+        if (win_stop_event()) arr_set_ptr(&hs, nh++, win_stop_event());
+        w = WaitForMultipleObjects(nh, hs_, FALSE, c->conv_timeout_s * 1000u);
     }
     if (w == WAIT_OBJECT_0 + 1) {
         TerminateJobObject(job, 1);

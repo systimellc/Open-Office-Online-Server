@@ -110,6 +110,9 @@ clang $CF -c -O2 -fno-builtin -o "$T/wizard/wopisetup.o" "$ROOT/installer/wrappe
 # vectored handler. Type-checked here, as the wizard is.
 if ! clang $CF -fsyntax-only -Wall -Wextra -Wno-unused-parameter "$ROOT/base/vmsrt/test/vrt_core_test.c"; then fail=1; fi
 [ $fail = 0 ] && echo "wincheck: type check clean ($(ls "$T"/obj/O2 | wc -l) sources, the wizard and vmsrt's core test)"
+# no raw access to memory in the Windows code brought to the rule (README,
+# coding standard 21): check_buffers.py with the flags of the type check
+python3 -I "$HERE/check_buffers.py" --windows "$CF" | sed 's/^check_buffers: /wincheck: /' || fail=1
 NM=$(command -v llvm-nm || echo nm)
 # The C runtime's functions: every function the headers of mingw-w64's C
 # runtime declare (crt/*.h - stdio.h, stdlib.h, string.h, wchar.h ...),

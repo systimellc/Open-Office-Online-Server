@@ -53,124 +53,6 @@
 #include "dsc.h"   /* mem_move, mem_fill, zalloc, zfree */
 #include "wopiblk.h"   /* the server's control block ids */
 
-/* ---- little-endian loads and stores ------------------------------------- */
-
-/*
-* Function: ld_u32
-*
-* Description: The little-endian 32-bit number at p, read a byte at a time.
-*
-* Parameters:
-*
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       p          uint8_t *  const           IN
-*
-* Side effects: None.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static uint32_t ld_u32(const uint8_t *p)
-{
-    return (uint32_t) p[0] | ((uint32_t) p[1] << 8) | ((uint32_t) p[2] << 16) | ((uint32_t) p[3] << 24);
-}
-/*
-* Function: ld_u64
-*
-* Description: The little-endian 64-bit number at p, read a byte at a time.
-*
-* Parameters:
-*
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       p          uint8_t *  const           IN
-*
-* Side effects: None.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static uint64_t ld_u64(const uint8_t *p) { return (uint64_t) ld_u32(p) | ((uint64_t) ld_u32(p + 4) << 32); }
-
-/*
-* Function: st_u16
-*
-* Description: Stores v at p as two bytes, little-endian.
-*
-* Parameters:
-*
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       p          uint8_t *  -               OUT
-*       v          uint32_t   -               IN
-*
-* Side effects: None.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static void st_u16(uint8_t *p, uint32_t v) { p[0] = (uint8_t) v; p[1] = (uint8_t) (v >> 8); }
-/*
-* Function: st_u32
-*
-* Description: Stores v at p as four bytes, little-endian.
-*
-* Parameters:
-*
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       p          uint8_t *  -               OUT
-*       v          uint32_t   -               IN
-*
-* Side effects: None.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static void st_u32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t) v; p[1] = (uint8_t) (v >> 8); p[2] = (uint8_t) (v >> 16); p[3] = (uint8_t) (v >> 24);
-}
-/*
-* Function: st_u64
-*
-* Description: Stores v at p as eight bytes, little-endian.
-*
-* Parameters:
-*
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       p          uint8_t *  -               OUT
-*       v          uint64_t   -               IN
-*
-* Side effects: None.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static void st_u64(uint8_t *p, uint64_t v) { st_u32(p, (uint32_t) v); st_u32(p + 4, (uint32_t) (v >> 32)); }
-
 /*
 * Function: one_crc32_run
 *
@@ -207,14 +89,13 @@ static void st_u64(uint8_t *p, uint64_t v) { st_u32(p, (uint32_t) v); st_u32(p +
 uint32_t one_crc32_run(uint32_t reg, const struct dsc64$descriptor *data)
 {
     DSC64_IN(data);
-    /* the data's bytes, read in this loop only, i against its length;
-     * unsigned, because each is folded into the register */
-    const uint8_t *p = (const uint8_t *) data->dsc64$pq_pointer;
-    size_t n = p ? (size_t) data->dsc64$q_length : 0;
+    /* the data's bytes, each read through its descriptor (README, coding
+     * standard 21) and folded into the register */
+    size_t n = data->dsc64$pq_pointer ? (size_t) data->dsc64$q_length : 0;
     size_t i;
     int b;
     for (i = 0; i < n; i++) {
-        reg ^= p[i];
+        reg ^= rd_u8(data, i);
         for (b = 0; b < 8; b++)
             reg = (reg & 1u) ? (reg >> 1) ^ 0xEDB88320u : (reg >> 1);
     }
@@ -255,36 +136,6 @@ uint32_t one_crc32(const struct dsc64$descriptor *data)
 {
     DSC64_IN(data);
     return ONE_CRC32_FINAL(one_crc32_run(ONE_CRC32_INIT, data));
-}
-
-/*
-* Function: crc_bytes
-*
-* Description: the CRC run over a few bytes built in a local array (a log
-*              entry, a reference count): the array gets its descriptor here
-*
-* Parameters:
-*
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       reg        uint32_t   -               IN
-*       p          uint8_t *  const           IN
-*       n          size_t     -               IN
-*
-* Side effects: None.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static uint32_t crc_bytes(uint32_t reg, const uint8_t *p, size_t n)
-{
-    struct dsc64$descriptor v;
-    dsc64_view(&v, p, n);
-    return one_crc32_run(reg, &v);
 }
 
 /* ---- the transaction log, read ------------------------------------------ */
@@ -333,6 +184,7 @@ typedef void (*tx_visit)(uint32_t src, uint32_t sw, void *user);
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -340,19 +192,18 @@ typedef void (*tx_visit)(uint32_t src, uint32_t sw, void *user);
 static int tx_walk(const onestore *s, one_txinfo *out, tx_visit visit, void *user)
 {
     BLK_IN(s, onestore);
-    const uint8_t *d = one_bytes(s);
     uint64_t stp;
     uint32_t cb, ctx, seen = 0, bad = 0, maxid = 0, nfrag = 0;
     uint32_t reg = ONE_CRC32_INIT;
 
     out->ok = 0;
     if (one_len(s) < 1024) return 0;
-    ctx = ld_u32(d + ONE_HDR_CTRANSACTIONS);
+    ctx = rd_le32(&s->file, ONE_HDR_CTRANSACTIONS);
     /* "MUST NOT be zero" ([MS-ONESTORE] 2.3.1): a file is created by a
      * transaction, so a log with none is not a state a writer may continue */
     if (ctx == 0) return 0;
-    stp = ld_u64(d + ONE_HDR_FCR_TRANSACT);
-    cb  = ld_u32(d + ONE_HDR_FCR_TRANSACT + 8);
+    stp = rd_le64(&s->file, ONE_HDR_FCR_TRANSACT);
+    cb  = rd_le32(&s->file, ONE_HDR_FCR_TRANSACT + 8);
 
     for (;;) {
         size_t p, slots_end;
@@ -364,7 +215,7 @@ static int tx_walk(const onestore *s, one_txinfo *out, tx_visit visit, void *use
             stp > one_len(s) || cb > one_len(s) - stp) return 0;
         slots_end = (size_t) stp + TX_SLOTS(cb);
         for (p = (size_t) stp; p < slots_end && seen < ctx; p += ONE_TX_ENTRY_SZ) {
-            uint32_t src = ld_u32(d + p), sw = ld_u32(d + p + 4);
+            uint32_t src = rd_le32(&s->file, p), sw = rd_le32(&s->file, p + 4);
             /* list ids start at 0x10 and the sentinel is 1, so a zero srcID is
              * the log's free space - reached before the header's count of
              * transactions was found: the header and the log disagree */
@@ -403,8 +254,8 @@ static int tx_walk(const onestore *s, one_txinfo *out, tx_visit visit, void *use
         /* every slot used and transactions still to come: the entries go on
          * in the next fragment (the 12 reference bytes are not entries and
          * are not part of the CRC) */
-        stp = ld_u64(d + slots_end);
-        cb  = ld_u32(d + slots_end + 8);
+        stp = rd_le64(&s->file, slots_end);
+        cb  = rd_le32(&s->file, slots_end + 8);
     }
 }
 
@@ -646,42 +497,6 @@ static void put_dx(img *m, size_t *at, const struct dsc64$descriptor *src)
 }
 
 /*
-* Function: put
-*
-* Description: The same for a field built in a local array (a number's bytes, a
-*              GUID, a log entry): the one place in this file where an address
-*              and a length are put together, into a descriptor, before
-*              anything is stored.
-*
-* Parameters:
-*
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       m          img *      -               IN/OUT
-*       at         size_t *   -               IN/OUT
-*       p          uint8_t *  const           IN
-*       n          size_t     -               IN
-*
-* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
-*               valid img.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static void put(img *m, size_t *at, const uint8_t *p, size_t n)
-{
-    BLK_IN(m, img);
-    struct dsc64$descriptor v;
-    dsc64_view(&v, p, n);
-    put_dx(m, at, &v);
-}
-
-/*
 * Function: put_src
 *
 * Description: The same for n bytes of the SOURCE image from offset off: a part
@@ -764,6 +579,43 @@ static void put_zero(img *m, size_t *at, size_t n)
 }
 
 /*
+* Function: put_le
+*
+* Description: The n low bytes (1 to 8) of v, little-endian, appended at *at:
+*              built in eight bytes of the stack through their descriptor (wr_
+*              of dscacc.h) and handed to put_dx as the part n long.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       m          img *         -               IN/OUT
+*       at         size_t *      -               IN/OUT
+*       v          uint64_t      -               IN
+*       n          unsigned int  -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+*               valid img.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void put_le(img *m, size_t *at, uint64_t v, unsigned int n)
+{
+    BLK_IN(m, img);
+    uint8_t b_[8];
+    struct dsc64$descriptor b, part;
+    dsc64_view(&b, b_, sizeof b_);
+    wr_bytes(&b, 0, v, n);
+    dsc64_part(&part, &b, 0, n);
+    put_dx(m, at, &part);
+}
+
+/*
 * Function: put_u8
 *
 * Description: Stores v as one byte at *at and moves *at past it (put).
@@ -787,9 +639,11 @@ static void put_zero(img *m, size_t *at, size_t n)
 * Copyright: (C) Bruli, 2026
 *
 */
-static void put_u8(img *m, size_t *at, uint32_t v)  {
+static void put_u8(img *m, size_t *at, uint32_t v)
+{
     BLK_IN(m, img);
-     uint8_t b[1]; b[0] = (uint8_t) v; put(m, at, b, 1); }
+    put_le(m, at, v, 1u);
+}
 /*
 * Function: put_u16
 *
@@ -815,9 +669,11 @@ static void put_u8(img *m, size_t *at, uint32_t v)  {
 * Copyright: (C) Bruli, 2026
 *
 */
-static void put_u16(img *m, size_t *at, uint32_t v) {
+static void put_u16(img *m, size_t *at, uint32_t v)
+{
     BLK_IN(m, img);
-     uint8_t b[2]; st_u16(b, v); put(m, at, b, 2); }
+    put_le(m, at, v, 2u);
+}
 /*
 * Function: put_u32
 *
@@ -843,9 +699,11 @@ static void put_u16(img *m, size_t *at, uint32_t v) {
 * Copyright: (C) Bruli, 2026
 *
 */
-static void put_u32(img *m, size_t *at, uint32_t v) {
+static void put_u32(img *m, size_t *at, uint32_t v)
+{
     BLK_IN(m, img);
-     uint8_t b[4]; st_u32(b, v); put(m, at, b, 4); }
+    put_le(m, at, v, 4u);
+}
 /*
 * Function: put_u64
 *
@@ -871,9 +729,11 @@ static void put_u32(img *m, size_t *at, uint32_t v) {
 * Copyright: (C) Bruli, 2026
 *
 */
-static void put_u64(img *m, size_t *at, uint64_t v) {
+static void put_u64(img *m, size_t *at, uint64_t v)
+{
     BLK_IN(m, img);
-     uint8_t b[8]; st_u64(b, v); put(m, at, b, 8); }
+    put_le(m, at, v, 8u);
+}
 
 /*
 * Function: fresh_guid
@@ -891,11 +751,13 @@ static void put_u64(img *m, size_t *at, uint64_t v) {
 *
 * Parameters:
 *
-*       Parameter  Datatype     const/volatile  Input/Output/Both
-*       m          img *        -               IN/OUT
-*       g          uint8_t[16]  -               OUT
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       m          img *               -               IN/OUT
+*       g          dsc64$descriptor *  -               IN/OUT
 *
-* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+* Side effects: Stops the process with a stack dump (dsc_fatal) if g is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if m is not a
 *               valid img.
 *               Calls m->rnd, which the caller passed: what that does is the
 *               caller's.
@@ -905,20 +767,28 @@ static void put_u64(img *m, size_t *at, uint64_t v) {
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void fresh_guid(img *m, uint8_t g[16])
+static void fresh_guid(img *m, struct dsc64$descriptor *g)
 {
     BLK_IN(m, img);
+    DSC64_IN(g);
     struct dsc$descriptor room;     /* the 16 bytes, as the generator takes them */
-    mem_fill(g, 0, 16);
-    if (!m->writing || m->st != ONE_S_OK) return;
-    dsc_view(&room, g, 16);
-    if (!m->rnd || !m->rnd(&room)) { FAIL(m, ONE_E_BADARG, "no random bytes for a new GUID"); return; }
-    g[7] = (uint8_t) ((g[7] & 0x0F) | 0x40);
-    g[8] = (uint8_t) ((g[8] & 0x3F) | 0x80);
+    PROGRAM_ERROR_IF(g->dsc64$q_length != 16u, "a GUID that is not 16 bytes");
+    dsc64_fill(g, 0);
+    if (m->writing && m->st == ONE_S_OK) {
+        (void) dsc64_text(&room, g, 0, 16);
+        if (!m->rnd || !m->rnd(&room)) {
+            FAIL(m, ONE_E_BADARG, "no random bytes for a new GUID");
+        } else {
+            /* version 4, variant 1 ([RFC 4122] 4.4) */
+            wr_u8(g, 7, (rd_u8(g, 7) & 0x0Fu) | 0x40u);
+            wr_u8(g, 8, (rd_u8(g, 8) & 0x3Fu) | 0x80u);
+        }
+    }
 }
 
 /*
@@ -929,11 +799,13 @@ static void fresh_guid(img *m, uint8_t g[16])
 *
 * Parameters:
 *
-*       Parameter  Datatype     const/volatile  Input/Output/Both
-*       m          img *        -               IN/OUT
-*       eg         uint8_t[20]  -               OUT
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       m          img *               -               IN/OUT
+*       eg         dsc64$descriptor *  -               IN/OUT
 *
-* Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
+* Side effects: Stops the process with a stack dump (dsc_fatal) if eg is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if m is not a
 *               valid img.
 *
 * Change history:
@@ -941,15 +813,20 @@ static void fresh_guid(img *m, uint8_t g[16])
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void fresh_eguid(img *m, uint8_t eg[20])
+static void fresh_eguid(img *m, struct dsc64$descriptor *eg)
 {
     BLK_IN(m, img);
-    fresh_guid(m, eg);
-    st_u32(eg + 16, 1);
+    DSC64_IN(eg);
+    struct dsc64$descriptor g;
+    PROGRAM_ERROR_IF(eg->dsc64$q_length != 20u, "an Extended GUID that is not 20 bytes");
+    dsc64_part(&g, eg, 0, 16);
+    fresh_guid(m, &g);
+    wr_le32(eg, 16, 1);
 }
 
 /*
@@ -1103,6 +980,7 @@ static void put_ref(img *m, size_t *at, uint64_t stp, uint64_t cb, uint32_t stpf
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1110,7 +988,8 @@ static void put_ref(img *m, size_t *at, uint64_t stp, uint64_t cb, uint32_t stpf
 static void tx_put(img *m, uint32_t src, uint32_t sw)
 {
     BLK_IN(m, img);
-    uint8_t e[ONE_TX_ENTRY_SZ];
+    uint8_t e_[ONE_TX_ENTRY_SZ];
+    struct dsc64$descriptor e;
     if (m->tx_at == m->tx_slots_end) {
         size_t frag = m->end, at = m->tx_slots_end, z = frag;
         put_u64(m, &at, (uint64_t) frag);
@@ -1119,10 +998,12 @@ static void tx_put(img *m, uint32_t src, uint32_t sw)
         m->tx_at = frag;
         m->tx_slots_end = frag + TX_SLOTS(TXFRAG_CB);
     }
-    st_u32(e, src);
-    st_u32(e + 4, sw);
-    put(m, &m->tx_at, e, ONE_TX_ENTRY_SZ);
-    m->tx_reg = crc_bytes(m->tx_reg, e, ONE_TX_ENTRY_SZ);
+    /* the entry built through its descriptor (dscacc.h) */
+    dsc64_view(&e, e_, sizeof e_);
+    wr_le32(&e, 0, src);
+    wr_le32(&e, 4, sw);
+    put_dx(m, &m->tx_at, &e);
+    m->tx_reg = one_crc32_run(m->tx_reg, &e);
 }
 
 /* ---- where a list ends --------------------------------------------------- */
@@ -1180,7 +1061,6 @@ typedef struct {
 static unsigned int list_tail(const onestore *s, one_fcr first, listtail *t, const struct dsc$descriptor **why)
 {
     BLK_IN(s, onestore);
-    const uint8_t *d = one_bytes(s);
     one_fcr frag = first;
     uint32_t n = 0, guard = 0;
 
@@ -1188,7 +1068,7 @@ static unsigned int list_tail(const onestore *s, one_fcr first, listtail *t, con
         ONE_WHY(why, "revision manifest list reference is invalid");
         return ONE_E_CORRUPT;
     }
-    t->list_id = ld_u32(d + (size_t) first.stp + 8);
+    t->list_id = rd_le32(&s->file, (size_t) first.stp + 8);
     if (!one_txlog_count(s, t->list_id, &t->count)) {
         ONE_WHY(why, "revision manifest list is not in the transaction log");
         return ONE_E_CORRUPT;
@@ -1204,9 +1084,9 @@ static unsigned int list_tail(const onestore *s, one_fcr first, listtail *t, con
         /* every fragment of one list carries the list's id ([MS-ONESTORE]
          * 2.4.1); a fragment with another id means the chain was followed
          * into something else, and appending there would damage that list */
-        if (ld_u64(d + start) != ONE_FRAG_MAGIC ||
-            ld_u64(d + start + total - ONE_FRAG_FOOT) != ONE_FRAG_FOOTER ||
-            ld_u32(d + start + 8) != t->list_id) {
+        if (rd_le64(&s->file, start) != ONE_FRAG_MAGIC ||
+            rd_le64(&s->file, start + total - ONE_FRAG_FOOT) != ONE_FRAG_FOOTER ||
+            rd_le32(&s->file, start + 8) != t->list_id) {
             ONE_WHY(why, "revision manifest list has a bad fragment");
             return ONE_E_CORRUPT;
         }
@@ -1216,7 +1096,7 @@ static unsigned int list_tail(const onestore *s, one_fcr first, listtail *t, con
             one_filenode node;
             /* padding (FileNodeID 0) or an undecodable node where the log
              * says a committed node is: the log and the list disagree */
-            if ((ld_u32(d + off) & 0x3FF) == 0 || !one_node_decode(s, off, area_end, &node)) {
+            if ((rd_le32(&s->file, off) & 0x3FF) == 0 || !one_node_decode(s, off, area_end, &node)) {
                 ONE_WHY(why, "revision manifest list is shorter than the transaction log says");
                 return ONE_E_CORRUPT;
             }
@@ -1227,13 +1107,13 @@ static unsigned int list_tail(const onestore *s, one_fcr first, listtail *t, con
         if (n == t->count) {
             t->frag_stp = start;
             t->frag_cb  = total;
-            t->seq      = ld_u32(d + start + 12);
+            t->seq      = rd_le32(&s->file, start + 12);
             t->append   = off;
             t->area_end = area_end;
             return ONE_S_OK;
         }
-        frag.stp = ld_u64(d + area_end);
-        frag.cb  = ld_u32(d + area_end + 8);
+        frag.stp = rd_le64(&s->file, area_end);
+        frag.cb  = rd_le32(&s->file, area_end + 8);
     }
 }
 
@@ -1265,6 +1145,7 @@ static unsigned int list_tail(const onestore *s, one_fcr first, listtail *t, con
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1272,15 +1153,14 @@ static unsigned int list_tail(const onestore *s, one_fcr first, listtail *t, con
 static uint32_t max_list_id(const onestore *s, uint32_t from_log)
 {
     BLK_IN(s, onestore);
-    const uint8_t *d = one_bytes(s);
     uint32_t max = from_log;
     size_t i;
     if (one_len(s) < ONE_FRAG_HDR) return max;
     for (i = 0; i + ONE_FRAG_HDR <= one_len(s); i++) {
         /* the magic's first byte on disk is 0xC4; testing it alone first
          * keeps the scan to one byte compare for nearly every position */
-        if (d[i] == 0xC4 && ld_u64(d + i) == ONE_FRAG_MAGIC) {
-            uint32_t id = ld_u32(d + i + 8);
+        if (rd_u8(&s->file, i) == 0xC4 && rd_le64(&s->file, i) == ONE_FRAG_MAGIC) {
+            uint32_t id = rd_le32(&s->file, i + 8);
             if (id > max) max = id;
         }
     }
@@ -1300,11 +1180,12 @@ typedef struct {
 } grp_out;
 
 typedef struct {
+    blk_head blk;                  /* block id, length (dsc.h, "control blocks") */
     img               *m;
     size_t            *at;
-    const one_rev_obj *objs;
-    size_t             nobjs;
-    const uint64_t    *pset_stp;   /* where each object's new property set went */
+    const struct dsc$descriptor_a *objs;      /* one_rev_obj elements          */
+    const struct dsc$descriptor_a *pset_stp;  /* uint64_t elements: where each
+                                               * object's new property set went */
     uint64_t           group_stp;  /* the source group being copied             */
     uint32_t           nodes;      /* FileNodes emitted so far                  */
     uint32_t           matched;    /* declarations rewritten                    */
@@ -1313,6 +1194,7 @@ typedef struct {
     int                table_done; /* the global id table has been copied       */
     int                ended;      /* ObjectGroupEnd reached: the walk is done  */
 } grpctx;
+#define grpctx_BID BLK$K_GRPCTX
 
 /* The most FileNodes a new group may hold. A real group's id table has a few
  * entries (one per GUID the page's objects use) and a save redeclares a
@@ -1345,6 +1227,7 @@ typedef struct {
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1353,8 +1236,8 @@ static int grp_cb(const onestore *s, const one_filenode *node, void *user)
 {
     BLK_IN(s, onestore);
     grpctx *c = (grpctx *) user;
+    BLK_IN(c, grpctx);
     img *m = c->m;
-    const uint8_t *d = one_bytes(s);
     size_t node_off = node->fnd_off - 4;
 
     if (c->nodes > GROUP_NODES_MAX) { FAIL(m, ONE_E_UNSUPPORTED, "object group too large to copy"); return 0; }
@@ -1389,10 +1272,12 @@ static int grp_cb(const onestore *s, const one_filenode *node, void *user)
              * whole purpose is that the data differs, so it must not reuse
              * the source group's signature. OneNote gives every group a fresh
              * one right after the table, and so does this. */
-            uint8_t sig[20];
-            fresh_eguid(m, sig);
+            uint8_t sig_[20];
+            struct dsc64$descriptor sig;
+            dsc64_view(&sig, sig_, sizeof sig_);
+            fresh_eguid(m, &sig);
             put_u32(m, c->at, fn_hdr(ONE_FND_DATA_SIGNATURE_GROUP_DEF, 24, 1, 0, 0));
-            put(m, c->at, sig, 20);
+            put_dx(m, c->at, &sig);
             c->nodes++;
             c->table_done = 1;
         }
@@ -1400,12 +1285,18 @@ static int grp_cb(const onestore *s, const one_filenode *node, void *user)
 
     case ONE_FND_OBJECT_DECL_2_REFCOUNT:
     case ONE_FND_OBJECT_DECL_2_LARGE_REFCOUNT: {
-        size_t k, used = 0, body, blen, want, rlen;
+        size_t k, used = 0, body, blen, want, rlen, nobjs = arr_count(c->objs);
         uint32_t stpf, cbf;
-        uint8_t cref[4];
-        for (k = 0; k < c->nobjs; k++)
-            if (c->objs[k].decl_off == node_off && c->objs[k].group.stp == c->group_stp) break;
-        if (k == c->nobjs) break;              /* not one of the changed objects */
+        uint8_t cref_[4];
+        struct dsc64$descriptor cref;
+        one_rev_obj o;
+        int found = 0;
+        for (k = 0; !found && k < nobjs; k++) {
+            arr_get(&o, sizeof o, c->objs, k);
+            found = o.decl_off == node_off && o.group.stp == c->group_stp;
+        }
+        if (!found) break;                     /* not one of the changed objects */
+        k--;                                   /* o is objs[k] */
         if (!c->table_done) { FAIL(m, ONE_E_CORRUPT, "object declared before its group's id table"); return 0; }
 
         /* after the reference: ObjectDeclaration2Body (oid 4, jcid 4, flags 1
@@ -1425,22 +1316,23 @@ static int grp_cb(const onestore *s, const one_filenode *node, void *user)
          * the object's, not the data's, and are copied: the new property set
          * keeps the reference streams of the old one, so the flags stay true,
          * and no object gained or lost a referrer, so the count does too. */
-        rlen = ref_form(c->pset_stp[k], c->objs[k].pset.dsc64$q_length, 0, &stpf, &cbf);
+        rlen = ref_form(arr_u64(c->pset_stp, k), o.pset.dsc64$q_length, 0, &stpf, &cbf);
         put_u32(m, c->at, fn_hdr(node->id, (uint32_t) (4 + rlen + blen), stpf, cbf, 1));
-        put_ref(m, c->at, c->pset_stp[k], c->objs[k].pset.dsc64$q_length, stpf, cbf);
+        put_ref(m, c->at, arr_u64(c->pset_stp, k), o.pset.dsc64$q_length, stpf, cbf);
         put_src(m, c->at, body, blen);
 
         /* the reference count, widened to four little-endian bytes, into the
          * CRC the ObjectInfoDependencyOverridesFND after this group carries
          * ([MS-ONESTORE] 2.6.10) */
+        dsc64_view(&cref, cref_, sizeof cref_);
         if (node->id == ONE_FND_OBJECT_DECL_2_REFCOUNT) {
-            st_u32(cref, d[body + 9]);
-        } else if (!dsc64_get(cref, 4, &s->file, body + 9)) {
+            wr_le32(&cref, 0, rd_u8(&s->file, body + 9));
+        } else if (!dsc64_get(cref_, sizeof cref_, &s->file, body + 9)) {
             /* (the node was decoded inside the image; a read past it is the
              * image contradicting itself) */
             FAIL(m, ONE_E_CORRUPT, "object declaration runs past the image"); return 0;
         }
-        c->reg = crc_bytes(c->reg, cref, 4);
+        c->reg = one_crc32_run(c->reg, &cref);
         c->nodes++;
         c->matched++;
         break;
@@ -1453,12 +1345,17 @@ static int grp_cb(const onestore *s, const one_filenode *node, void *user)
          * one this writer should be changing. Only an error if the caller
          * actually asked for this node. */
         {
-            size_t k;
-            for (k = 0; k < c->nobjs; k++)
-                if (c->objs[k].decl_off == node_off && c->objs[k].group.stp == c->group_stp) {
-                    FAIL(m, ONE_E_UNSUPPORTED, "object is declared read-only");
-                    return 0;
-                }
+            size_t k, nobjs = arr_count(c->objs);
+            one_rev_obj o;
+            int found = 0;
+            for (k = 0; !found && k < nobjs; k++) {
+                arr_get(&o, sizeof o, c->objs, k);
+                found = o.decl_off == node_off && o.group.stp == c->group_stp;
+            }
+            if (found) {
+                FAIL(m, ONE_E_UNSUPPORTED, "object is declared read-only");
+                return 0;
+            }
         }
         break;
 
@@ -1484,12 +1381,12 @@ static int grp_cb(const onestore *s, const one_filenode *node, void *user)
 *
 * Parameters:
 *
-*       Parameter  Datatype         const/volatile  Input/Output/Both
-*       m          img *            -               IN/OUT
-*       sp         one_rev_space *  const           IN
-*       group      one_fcr          -               IN
-*       pset_stp   uint64_t *       -               IN/OUT
-*       g          grp_out *        -               OUT
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       m          img *               -               IN/OUT
+*       sp         one_rev_space *     const           IN
+*       group      one_fcr             -               IN
+*       pset_stp   dsc$descriptor_a *  const           IN
+*       g          grp_out *           -               OUT
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
 *               valid img.
@@ -1499,27 +1396,34 @@ static int grp_cb(const onestore *s, const one_filenode *node, void *user)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void emit_group(img *m, const one_rev_space *sp, one_fcr group, uint64_t *pset_stp, grp_out *g)
+static void emit_group(img *m, const one_rev_space *sp, one_fcr group, const struct dsc$descriptor_a *pset_stp,
+                       grp_out *g)
 {
     BLK_IN(m, img);
+    ARR_IN(pset_stp);
     grpctx c;
-    size_t k, at, start, want = 0, pad;
+    size_t k, at, start, want = 0, pad, nobjs = arr_count(&sp->objs);
+    struct dsc64$descriptor gid;
+    one_rev_obj o;
     const struct dsc$descriptor *e = (const struct dsc$descriptor *) 0;
 
     /* 1. the property sets. Appended with no gap: every byte this writer adds
      * is referenced by a node, so nothing unaccounted for is left between
      * chunks. No alignment is needed either - the references to them are
      * byte-exact, and real files hold property sets at odd offsets. */
-    for (k = 0; k < sp->nobjs; k++) {
-        if (sp->objs[k].group.stp != group.stp) continue;
-        pset_stp[k] = (uint64_t) m->end;
-        at = m->end;
-        put_dx(m, &at, &sp->objs[k].pset);
-        want++;
+    for (k = 0; k < nobjs; k++) {
+        arr_get(&o, sizeof o, &sp->objs, k);
+        if (o.group.stp == group.stp) {
+            arr_set_u64(pset_stp, k, (uint64_t) m->end);
+            at = m->end;
+            put_dx(m, &at, &o.pset);
+            want++;
+        }
     }
 
     /* 2. the list: FileNodeListHeader, then the group */
@@ -1530,12 +1434,14 @@ static void emit_group(img *m, const one_rev_space *sp, one_fcr group, uint64_t 
     put_u32(m, &at, g->list_id);
     put_u32(m, &at, 0);                               /* nFragmentSequence: first is 0 */
 
-    fresh_eguid(m, g->gid);
+    dsc64_view(&gid, g->gid, sizeof g->gid);
+    fresh_eguid(m, &gid);
     put_u32(m, &at, fn_hdr(ONE_FND_OBJECT_GROUP_START, 24, 1, 0, 0));
-    put(m, &at, g->gid, 20);
-
+    put_dx(m, &at, &gid);
+    mem_fill(&c, 0, sizeof c);
+    blk_init(&c.blk, grpctx_BID, sizeof c);
     c.m = m; c.at = &at;
-    c.objs = sp->objs; c.nobjs = sp->nobjs;
+    c.objs = &sp->objs;
     c.pset_stp = pset_stp;
     c.group_stp = group.stp;
     c.nodes = 1;                                      /* the ObjectGroupStart above */
@@ -1622,10 +1528,10 @@ static size_t groupref_size(const grp_out *g)
 *
 * Parameters:
 *
-*       Parameter  Datatype         const/volatile  Input/Output/Both
-*       sp         one_rev_space *  const           IN
-*       g          grp_out *        const           IN
-*       ng         size_t           -               IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       sp         one_rev_space *     const           IN
+*       g          dsc$descriptor_a *  const           IN
+*       ng         size_t              -               IN
 *
 * Side effects: None.
 *
@@ -1633,14 +1539,20 @@ static size_t groupref_size(const grp_out *g)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static size_t manifest_size(const one_rev_space *sp, const grp_out *g, size_t ng)
+static size_t manifest_size(const one_rev_space *sp, const struct dsc$descriptor_a *g, size_t ng)
 {
+    ARR_IN(g);
     size_t i, n = MAN_START6_SZ + ng * MAN_DEPOVER_SZ + sp->nroots * MAN_ROOT_SZ + MAN_END_SZ;
-    for (i = 0; i < ng; i++) n += groupref_size(&g[i]);
+    grp_out x;
+    for (i = 0; i < ng; i++) {
+        arr_get(&x, sizeof x, g, i);
+        n += groupref_size(&x);
+    }
     return n;
 }
 
@@ -1679,12 +1591,12 @@ static uint32_t manifest_nodes(const one_rev_space *sp, size_t ng)
 *
 * Parameters:
 *
-*       Parameter  Datatype         const/volatile  Input/Output/Both
-*       m          img *            -               IN/OUT
-*       at         size_t *         -               IN/OUT
-*       sp         one_rev_space *  const           IN
-*       g          grp_out *        const           IN
-*       ng         size_t           -               IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       m          img *               -               IN/OUT
+*       at         size_t *            -               IN/OUT
+*       sp         one_rev_space *     const           IN
+*       g          dsc$descriptor_a *  const           IN
+*       ng         size_t              -               IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
 *               valid img.
@@ -1694,14 +1606,18 @@ static uint32_t manifest_nodes(const one_rev_space *sp, size_t ng)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void emit_manifest(img *m, size_t *at, const one_rev_space *sp, const grp_out *g, size_t ng)
+static void emit_manifest(img *m, size_t *at, const one_rev_space *sp, const struct dsc$descriptor_a *g, size_t ng)
 {
     BLK_IN(m, img);
-    uint8_t rid[20];
+    ARR_IN(g);
+    uint8_t rid_[20];
+    struct dsc64$descriptor rid, cur, gid, roots, root;
+    grp_out x;
     size_t i;
 
     /* RevisionManifestStart6FND (2.5.7). rid is new and therefore unique in
@@ -1711,10 +1627,12 @@ static void emit_manifest(img *m, size_t *at, const one_rev_space *sp, const grp
      * what makes this the revision readers show: of the manifests that claim
      * a (context, role) pair, the last one in the list holds it (2.1.12).
      * odcsDefault 0: not encrypted. */
-    fresh_eguid(m, rid);
+    dsc64_view(&rid, rid_, sizeof rid_);
+    fresh_eguid(m, &rid);
+    dsc64_view(&cur, sp->rid_cur, sizeof sp->rid_cur);
     put_u32(m, at, fn_hdr(ONE_FND_REVISION_MANIFEST_START_6, MAN_START6_SZ, 1, 0, 0));
-    put(m, at, rid, 20);
-    put(m, at, sp->rid_cur, 20);
+    put_dx(m, at, &rid);
+    put_dx(m, at, &cur);
     put_u32(m, at, 1);
     put_u16(m, at, 0);
 
@@ -1723,10 +1641,12 @@ static void emit_manifest(img *m, size_t *at, const one_rev_space *sp, const grp
          * the group's first fragment, then the group id, which must equal
          * the ObjectGroupStartFND.oid written there */
         uint32_t stpf, cbf;
-        (void) ref_form(g[i].frag.stp, g[i].frag.cb, 1, &stpf, &cbf);
-        put_u32(m, at, fn_hdr(ONE_FND_OBJECT_GROUP_LIST_REF, (uint32_t) groupref_size(&g[i]), stpf, cbf, 2));
-        put_ref(m, at, g[i].frag.stp, g[i].frag.cb, stpf, cbf);
-        put(m, at, g[i].gid, 20);
+        arr_get(&x, sizeof x, g, i);
+        (void) ref_form(x.frag.stp, x.frag.cb, 1, &stpf, &cbf);
+        put_u32(m, at, fn_hdr(ONE_FND_OBJECT_GROUP_LIST_REF, (uint32_t) groupref_size(&x), stpf, cbf, 2));
+        put_ref(m, at, x.frag.stp, x.frag.cb, stpf, cbf);
+        dsc64_view(&gid, x.gid, sizeof x.gid);
+        put_dx(m, at, &gid);
 
         /* ObjectInfoDependencyOverridesFND (2.5.20), which MUST follow each
          * group reference. No reference count changes - the edit rewrote
@@ -1742,7 +1662,7 @@ static void emit_manifest(img *m, size_t *at, const one_rev_space *sp, const grp
         put_u8(m, at, 0);
         put_u32(m, at, 0);                 /* c8BitOverrides  */
         put_u32(m, at, 0);                 /* c32BitOverrides */
-        put_u32(m, at, g[i].crc);
+        put_u32(m, at, x.crc);
     }
 
     /* RootObjectReference3FND (2.5.16), one per root of the current revision.
@@ -1751,9 +1671,13 @@ static void emit_manifest(img *m, size_t *at, const one_rev_space *sp, const grp
      * manifest OneNote wrote in the files examined names its roots, and a
      * reader that takes the roots from the newest manifest alone - without
      * walking the dependency chain for them - then still finds the page. */
+    /* the roots as bytes: nroots entries of 24 (checked against
+     * ONE_REV_ROOTS_MAX by one_rev_append), each a part of the field */
+    dsc64_view(&roots, sp->roots, sizeof sp->roots);
     for (i = 0; i < sp->nroots; i++) {
         put_u32(m, at, fn_hdr(ONE_FND_ROOT_OBJECT_REFERENCE_3, MAN_ROOT_SZ, 1, 0, 0));
-        put(m, at, sp->roots[i], 24);
+        dsc64_part(&root, &roots, 24u * i, 24u);
+        put_dx(m, at, &root);
     }
 
     put_u32(m, at, fn_hdr(ONE_FND_REVISION_MANIFEST_END, MAN_END_SZ, 1, 0, 0));
@@ -1768,12 +1692,12 @@ static void emit_manifest(img *m, size_t *at, const one_rev_space *sp, const grp
 *
 * Parameters:
 *
-*       Parameter  Datatype         const/volatile  Input/Output/Both
-*       m          img *            -               IN/OUT
-*       sp         one_rev_space *  const           IN
-*       t          listtail *       const           IN
-*       pset_stp   uint64_t *       -               IN/OUT
-*       g          grp_out *        -               IN/OUT
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       m          img *               -               IN/OUT
+*       sp         one_rev_space *     const           IN
+*       t          listtail *          const           IN
+*       pset_stp   dsc$descriptor_a *  const           IN
+*       g          dsc$descriptor_a *  const           IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
 *               valid img.
@@ -1783,26 +1707,38 @@ static void emit_manifest(img *m, size_t *at, const one_rev_space *sp, const grp
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void emit_space(img *m, const one_rev_space *sp, const listtail *t, uint64_t *pset_stp, grp_out *g)
+static void emit_space(img *m, const one_rev_space *sp, const listtail *t, const struct dsc$descriptor_a *pset_stp,
+                       const struct dsc$descriptor_a *g)
 {
     BLK_IN(m, img);
-    size_t k, j, ng = 0, msize, room, at;
+    ARR_IN(g);
+    size_t k, j, ng = 0, msize, room, at, nobjs = arr_count(&sp->objs);
+    one_rev_obj o, earlier;
+    grp_out x;
+    int written;
 
     /* one new group per distinct source group, in the order the objects name
      * them: an object's CompactIDs are only valid under its own group's id
      * table, so objects from two source groups cannot share a new one */
-    for (k = 0; k < sp->nobjs; k++) {
-        for (j = 0; j < k; j++)
-            if (sp->objs[j].group.stp == sp->objs[k].group.stp) break;
-        if (j < k) continue;                           /* group already written */
-        emit_group(m, sp, sp->objs[k].group, pset_stp, &g[ng]);
-        ng++;
-        if (m->st != ONE_S_OK) return;
+    for (k = 0; k < nobjs && m->st == ONE_S_OK; k++) {
+        arr_get(&o, sizeof o, &sp->objs, k);
+        written = 0;
+        for (j = 0; !written && j < k; j++) {
+            arr_get(&earlier, sizeof earlier, &sp->objs, j);
+            written = earlier.group.stp == o.group.stp;
+        }
+        if (!written) {
+            mem_fill(&x, 0, sizeof x);
+            emit_group(m, sp, o.group, pset_stp, &x);
+            arr_put(g, ng++, &x, sizeof x);
+        }
     }
+    if (m->st != ONE_S_OK) return;
 
     msize = manifest_size(sp, g, ng);
     room  = t->area_end - t->append;
@@ -1851,7 +1787,10 @@ static void emit_space(img *m, const one_rev_space *sp, const listtail *t, uint6
      * manifest list grows by the manifest's nodes whether or not a fragment
      * was added. */
     tx_put(m, t->list_id, t->count + manifest_nodes(sp, ng));
-    for (k = 0; k < ng; k++) tx_put(m, g[k].list_id, g[k].nodes);
+    for (k = 0; k < ng; k++) {
+        arr_get(&x, sizeof x, g, k);
+        tx_put(m, x.list_id, x.nodes);
+    }
 }
 
 /*
@@ -1863,15 +1802,14 @@ static void emit_space(img *m, const one_rev_space *sp, const listtail *t, uint6
 *
 * Parameters:
 *
-*       Parameter  Datatype         const/volatile  Input/Output/Both
-*       m          img *            -               IN/OUT
-*       sp         one_rev_space *  const           IN
-*       nsp        size_t           -               IN
-*       tails      listtail *       const           IN
-*       pset_stp   uint64_t *       -               IN/OUT
-*       g          grp_out *        -               IN/OUT
-*       tx         one_txinfo *     const           IN
-*       first_id   uint32_t         -               IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       m          img *               -               IN/OUT
+*       spaces     dsc$descriptor_a *  const           IN
+*       tails      dsc$descriptor_a *  const           IN
+*       pset_stp   dsc$descriptor_a *  const           IN
+*       g          dsc$descriptor_a *  const           IN
+*       tx         one_txinfo *        const           IN
+*       first_id   uint32_t            -               IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if m is not a
 *               valid img.
@@ -1881,17 +1819,23 @@ static void emit_space(img *m, const one_rev_space *sp, const listtail *t, uint6
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void emit_all(img *m, const one_rev_space *sp, size_t nsp, const listtail *tails,
-                     uint64_t *pset_stp, grp_out *g, const one_txinfo *tx, uint32_t first_id)
+static void emit_all(img *m, const struct dsc$descriptor_a *spaces, const struct dsc$descriptor_a *tails,
+                     const struct dsc$descriptor_a *pset_stp, const struct dsc$descriptor_a *g, const one_txinfo *tx,
+                     uint32_t first_id)
 {
     BLK_IN(m, img);
-    const uint8_t *d = one_bytes(m->s);
-    uint8_t ver[16];
-    size_t i, at;
+    ARR_IN(spaces);
+    ARR_IN(tails);
+    uint8_t ver_[16];
+    struct dsc64$descriptor ver;
+    one_rev_space sp;
+    listtail t;
+    size_t i, at, nsp = arr_count(spaces);
 
     m->end = one_len(m->s);
     m->tx_at = tx->entries_end;
@@ -1899,8 +1843,11 @@ static void emit_all(img *m, const one_rev_space *sp, size_t nsp, const listtail
     m->tx_reg = tx->crc_reg;
     m->next_list_id = first_id;
 
-    for (i = 0; i < nsp && m->st == ONE_S_OK; i++)
-        emit_space(m, &sp[i], &tails[i], pset_stp, g);
+    for (i = 0; i < nsp && m->st == ONE_S_OK; i++) {
+        arr_get(&sp, sizeof sp, spaces, i);
+        arr_get(&t, sizeof t, tails, i);
+        emit_space(m, &sp, &t, pset_stp, g);
+    }
 
     /* The sentinel ends the transaction; its switch is the CRC of every log
      * entry before it ([MS-ONESTORE] 2.3.3.2 and tx_walk above). */
@@ -1920,9 +1867,10 @@ static void emit_all(img *m, const one_rev_space *sp, size_t nsp, const listtail
      * Nothing else in the header describes content this writer touched. */
     at = ONE_HDR_CTRANSACTIONS;  put_u32(m, &at, tx->ctransactions + 1);
     at = ONE_HDR_CB_EXPECTED;    put_u64(m, &at, m->writing ? m->out.dsc64$q_length : 0);
-    fresh_guid(m, ver);
-    at = ONE_HDR_GUID_FILEVER;   put(m, &at, ver, 16);
-    at = ONE_HDR_N_FILEVER_GEN;  put_u64(m, &at, ld_u64(d + ONE_HDR_N_FILEVER_GEN) + 1);
+    dsc64_view(&ver, ver_, sizeof ver_);
+    fresh_guid(m, &ver);
+    at = ONE_HDR_GUID_FILEVER;   put_dx(m, &at, &ver);
+    at = ONE_HDR_N_FILEVER_GEN;  put_u64(m, &at, rd_le64(&m->s->file, ONE_HDR_N_FILEVER_GEN) + 1);
 }
 
 /*
@@ -1954,8 +1902,7 @@ static void emit_all(img *m, const one_rev_space *sp, size_t nsp, const listtail
 *       Parameter  Datatype            const/volatile  Input/Output/Both
 *       zone       unsigned int        -               IN
 *       s          onestore *          const           IN
-*       sp         one_rev_space *     const           IN
-*       nsp        size_t              -               IN
+*       spaces     dsc$descriptor_a *  const           IN
 *       rnd        one_rand_fn         -               IN
 *       out        dsc64$descriptor *  -               OUT
 *       why        dsc$descriptor **   const           IN/OUT
@@ -1972,45 +1919,54 @@ static void emit_all(img *m, const one_rev_space *sp, size_t nsp, const listtail
 * Copyright: (C) Bruli, 2026
 *
 */
-unsigned int one_rev_append(unsigned int zone, const onestore *s,
-                            const one_rev_space *sp, size_t nsp, one_rand_fn rnd,
-                            struct dsc64$descriptor *out, const struct dsc$descriptor **why)
+unsigned int one_rev_append(unsigned int zone, const onestore *s, const struct dsc$descriptor_a *spaces,
+                            one_rand_fn rnd, struct dsc64$descriptor *out, const struct dsc$descriptor **why)
 {
     BLK_IN_OPT(s, onestore);
+    ARR_IN(spaces);
     one_txinfo tx;
-    listtail *tails;
-    uint64_t *pset_stp;
-    grp_out *g;
+    struct dsc$descriptor_a tails, pset_stp, g;
+    one_rev_space sp;
+    one_rev_obj o, earlier;
+    listtail t, other;
     img m;
-    size_t i, k, j, maxobjs = 0, total;
+    size_t i, k, j, maxobjs = 0, total, nsp = arr_count(spaces), nobjs;
     uint32_t first_id;
     unsigned int st;
 
-    if (!s || !sp || !nsp || !rnd || !out) { ONE_WHY(why, "bad argument"); return ONE_E_BADARG; }
+    /* the scratch tables empty, so that every way out can give them back */
+    arr_view(&tails, (void *) 0, sizeof(listtail), 0);
+    arr_view(&pset_stp, (void *) 0, sizeof(uint64_t), 0);
+    arr_view(&g, (void *) 0, sizeof(grp_out), 0);
+    if (!s || !nsp || !rnd || !out) { ONE_WHY(why, "bad argument"); return ONE_E_BADARG; }
     dsc64_init(out);
     /* a .onetoc2 uses another CRC algorithm and another manifest form
      * ([MS-ONESTORE] 2.1.2, 2.1.9); this writer knows the .one ones only */
     if (s->is_toc) { ONE_WHY(why, "not a section (.one) file"); return ONE_E_UNSUPPORTED; }
 
     for (i = 0; i < nsp; i++) {
-        if (!sp[i].objs || !sp[i].nobjs || sp[i].nroots > ONE_REV_ROOTS_MAX) {
+        arr_get(&sp, sizeof sp, spaces, i);
+        nobjs = arr_count(&sp.objs);
+        if (!nobjs || sp.nroots > ONE_REV_ROOTS_MAX) {
             ONE_WHY(why, "bad argument"); return ONE_E_BADARG;
         }
-        for (k = 0; k < sp[i].nobjs; k++) {
-            const one_rev_obj *o = &sp[i].objs[k];
+        for (k = 0; k < nobjs; k++) {
+            arr_get(&o, sizeof o, &sp.objs, k);
             /* a property set is a multiple of 8 bytes ([MS-ONESTORE] 2.6.1);
              * the declaration must be a whole node header inside the image */
-            if (!o->pset.dsc64$pq_pointer || !o->pset.dsc64$q_length || (o->pset.dsc64$q_length & 7u) ||
-                !one_fcr_is_real(s, o->group) ||
-                o->decl_off < 1024 || o->decl_off > one_len(s) - 4) {
+            if (!o.pset.dsc64$pq_pointer || !o.pset.dsc64$q_length || (o.pset.dsc64$q_length & 7u) ||
+                !one_fcr_is_real(s, o.group) ||
+                o.decl_off < 1024 || o.decl_off > one_len(s) - 4) {
                 ONE_WHY(why, "bad argument"); return ONE_E_BADARG;
             }
             /* the same declaration twice would be written twice, and a group
              * that declares one object twice is not a valid group */
-            for (j = 0; j < k; j++)
-                if (sp[i].objs[j].decl_off == o->decl_off) { ONE_WHY(why, "object listed twice"); return ONE_E_BADARG; }
+            for (j = 0; j < k; j++) {
+                arr_get(&earlier, sizeof earlier, &sp.objs, j);
+                if (earlier.decl_off == o.decl_off) { ONE_WHY(why, "object listed twice"); return ONE_E_BADARG; }
+            }
         }
-        if (sp[i].nobjs > maxobjs) maxobjs = sp[i].nobjs;
+        if (nobjs > maxobjs) maxobjs = nobjs;
     }
 
     if (!one_txlog_info(s, &tx)) { ONE_WHY(why, "transaction log is missing or malformed"); return ONE_E_CORRUPT; }
@@ -2025,20 +1981,26 @@ unsigned int one_rev_append(unsigned int zone, const onestore *s,
     if (first_id > 0xFFFFFFFFu - 0x10000u) { ONE_WHY(why, "no free file node list id"); return ONE_E_UNSUPPORTED; }
     first_id++;
 
-    tails    = (listtail *) zalloc(zone, nsp * sizeof(listtail));
-    pset_stp = (uint64_t *) zalloc(zone, maxobjs * sizeof(uint64_t));
-    g        = (grp_out *)  zalloc(zone, maxobjs * sizeof(grp_out));
-    if (!tails || !pset_stp || !g) { st = ONE_E_NOMEM; ONE_WHY(why, "out of memory"); goto done; }
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&tails, sizeof(listtail), nsp, zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&pset_stp, sizeof(uint64_t), maxobjs, zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&g, sizeof(grp_out), maxobjs, zone))) {
+        st = ONE_E_NOMEM; ONE_WHY(why, "out of memory"); goto done;
+    }
 
     for (i = 0; i < nsp; i++) {
-        st = list_tail(s, sp[i].revlist, &tails[i], why);
+        arr_get(&sp, sizeof sp, spaces, i);
+        mem_fill(&t, 0, sizeof t);
+        st = list_tail(s, sp.revlist, &t, why);
         if (st != ONE_S_OK) goto done;
+        arr_put(&tails, i, &t, sizeof t);
         /* two entries for one list would give it two revisions in one
          * transaction, both appended at the same place */
-        for (j = 0; j < i; j++)
-            if (tails[j].list_id == tails[i].list_id) {
+        for (j = 0; j < i; j++) {
+            arr_get(&other, sizeof other, &tails, j);
+            if (other.list_id == t.list_id) {
                 st = ONE_E_BADARG; ONE_WHY(why, "object space listed twice"); goto done;
             }
+        }
     }
 
     /* pass one: measure */
@@ -2046,7 +2008,7 @@ unsigned int one_rev_append(unsigned int zone, const onestore *s,
     blk_init(&m.blk, img_BID, sizeof m);
     dsc64_init(&m.out);         /* a valid, empty descriptor until pass two */
     m.s = s; m.st = ONE_S_OK; m.why = why; m.rnd = rnd;
-    emit_all(&m, sp, nsp, tails, pset_stp, g, &tx, first_id);
+    emit_all(&m, spaces, &tails, &pset_stp, &g, &tx, first_id);
     if (m.st != ONE_S_OK) { st = m.st; goto done; }
     total = m.end;
 
@@ -2065,7 +2027,7 @@ unsigned int one_rev_append(unsigned int zone, const onestore *s,
         dsc64_fill(&tail, 0);
     }
     m.writing = 1;
-    emit_all(&m, sp, nsp, tails, pset_stp, g, &tx, first_id);
+    emit_all(&m, spaces, &tails, &pset_stp, &g, &tx, first_id);
     if (m.st == ONE_S_OK && m.end != total) FAIL(&m, ONE_E_CORRUPT, "internal: sizing and writing passes differ");
     if (m.st != ONE_S_OK) { st = m.st; dsc64_free1(&m.out, zone); goto done; }
 
@@ -2074,8 +2036,8 @@ unsigned int one_rev_append(unsigned int zone, const onestore *s,
     *out = m.out;
     st = ONE_S_OK;
 done:
-    if (tails) zfree(zone, tails);
-    if (pset_stp) zfree(zone, pset_stp);
-    if (g) zfree(zone, g);
+    arr_free1(&tails, zone);
+    arr_free1(&pset_stp, zone);
+    arr_free1(&g, zone);
     return st;
 }

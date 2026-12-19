@@ -56,6 +56,7 @@
     <ClInclude Include="..\src\common\brand_assets.h" />
     <ClInclude Include="..\src\common\config.h" />
     <ClInclude Include="..\src\common\discovery.h" />
+    <ClInclude Include="..\src\common\dscacc.h" />
     <ClInclude Include="..\src\common\font.h" />
     <ClInclude Include="..\src\common\lo_profile.h" />
     <ClInclude Include="..\src\common\plat.h" />

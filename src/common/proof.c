@@ -23,6 +23,7 @@
  */
 #include "proof.h"
 #include "text.h"
+#include "dscacc.h"   /* every byte through its descriptor (rule 21) */
 #include "plat.h"
 
 /*
@@ -46,6 +47,7 @@
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -53,14 +55,11 @@
 static int be32(buf *b, uint32_t v)
 {
     BLK_IN(b, buf);
-    unsigned char t[4];
-    struct dsc$descriptor four;
-    t[0] = (unsigned char) (v >> 24);
-    t[1] = (unsigned char) (v >> 16);
-    t[2] = (unsigned char) (v >> 8);
-    t[3] = (unsigned char) v;
-    dsc_view(&four, t, sizeof t);
-    return buf_append(b, &four);
+    unsigned char t_[4];
+    struct dsc64$descriptor four;      /* the four bytes, written through it */
+    dsc64_view(&four, t_, sizeof t_);
+    wr_be32(&four, 0, v);
+    return buf_append64(b, &four);
 }
 
 /*
@@ -91,6 +90,7 @@ static int be32(buf *b, uint32_t v)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -101,8 +101,8 @@ int proof_data(buf *out, const struct dsc$descriptor *token, const struct dsc$de
     DSC_IN(token);
     DSC_IN(url);
     $DESCRIPTOR_D(up);
-    unsigned char t[8];
-    struct dsc$descriptor eight;
+    unsigned char t_[8];
+    struct dsc64$descriptor eight;     /* the ticks' eight bytes, through it */
     size_t i;
     int ok;
     /* The host computes the same bytes from the URL it received, upper-
@@ -112,13 +112,13 @@ int proof_data(buf *out, const struct dsc$descriptor *token, const struct dsc$de
      * set (0xE0-0xFD), which would corrupt UTF-8: a URL with such bytes is
      * refused instead of signed wrongly. */
     for (i = 0; i < url->dsc$w_length; i++)
-        if ((unsigned char) url->dsc$a_pointer[i] >= 0x80) return 0;
+        if (ch_at(url, i) >= 0x80) return 0;
     if (!$VMS_STATUS_SUCCESS(str$upcase(&up, url))) return 0;
-    for (i = 0; i < 8; i++) t[i] = (unsigned char) (ticks >> (56 - 8 * i));
-    dsc_view(&eight, t, sizeof t);
+    dsc64_view(&eight, t_, sizeof t_);
+    wr_be64(&eight, 0, ticks);
     ok = be32(out, (uint32_t) token->dsc$w_length) && buf_append(out, token) &&
          be32(out, (uint32_t) up.dsc$w_length) && buf_append(out, &up) &&
-         be32(out, 8) && buf_append(out, &eight);
+         be32(out, 8) && buf_append64(out, &eight);
     str$free1_dx(&up);
     return ok;
 }
@@ -210,6 +210,7 @@ done:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -220,29 +221,34 @@ int proof_csp_blob(struct dsc$descriptor *out, const struct dsc$descriptor *modu
     DSC_IN(out);
     DSC_IN(modulus);
     DSC_IN(exponent);
-    /* the two numbers' bytes, each read in the loops below inside its own
-     * length; unsigned, because they are shifted into numbers */
-    const unsigned char *mod = (const unsigned char *) modulus->dsc$a_pointer;
-    const unsigned char *exp = (const unsigned char *) exponent->dsc$a_pointer;
-    size_t modlen = modulus->dsc$w_length, explen = exponent->dsc$w_length;
-    unsigned char blob[20 + 512];
-    struct dsc$descriptor whole;
+    /* the two numbers' bytes are read through their descriptors (ch_at:
+     * unsigned, because they are shifted into numbers); skip and len say
+     * where each begins and how long it is without its leading zeros */
+    size_t modskip = 0, modlen = modulus->dsc$w_length, expskip = 0, explen = exponent->dsc$w_length;
+    unsigned char blob_[20 + 512];
+    struct dsc64$descriptor blob;      /* the blob's bytes, written through it */
+    struct dsc$descriptor whole;       /* what of it is filled, for base64 */
     uint32_t e = 0, bits;
     size_t i;
-    /* leading zero bytes of the big-endian modulus are not part of it */
-    while (modlen > 0 && mod[0] == 0) { mod++; modlen--; }
-    while (explen > 0 && exp[0] == 0) { exp++; explen--; }
+    /* leading zero bytes of the big-endian numbers are not part of them */
+    while (modlen > 0 && ch_at(modulus, modskip) == 0) { modskip++; modlen--; }
+    while (explen > 0 && ch_at(exponent, expskip) == 0) { expskip++; explen--; }
     if (modlen == 0 || modlen > 512 || explen == 0 || explen > 4) return 0;
-    for (i = 0; i < explen; i++) e = (e << 8) | exp[i];
+    for (i = 0; i < explen; i++) e = (e << 8) | ch_at(exponent, expskip + i);
     bits = (uint32_t) modlen * 8u;
-    blob[0] = 0x06; blob[1] = 0x02; blob[2] = 0; blob[3] = 0;
-    blob[4] = 0x00; blob[5] = 0xA4; blob[6] = 0; blob[7] = 0;
-    blob[8] = 'R'; blob[9] = 'S'; blob[10] = 'A'; blob[11] = '1';
-    for (i = 0; i < 4; i++) blob[12 + i] = (unsigned char) (bits >> (8 * i));
-    for (i = 0; i < 4; i++) blob[16 + i] = (unsigned char) (e >> (8 * i));
-    for (i = 0; i < modlen; i++) blob[20 + i] = mod[modlen - 1 - i];
+    dsc64_view(&blob, blob_, sizeof blob_);
+    /* BLOBHEADER: PUBLICKEYBLOB (6), version 2, reserved 0, CALG_RSA_KEYX
+     * (0x0000A400, little-endian); RSAPUBKEY: magic "RSA1", bit length
+     * and public exponent, both little-endian */
+    wr_le32(&blob, 0, 0x00000206u);
+    wr_le32(&blob, 4, 0x0000A400u);
+    wr_le32(&blob, 8, 0x31415352u);
+    wr_le32(&blob, 12, bits);
+    wr_le32(&blob, 16, e);
+    /* the modulus, little-endian: its bytes in the other order */
+    for (i = 0; i < modlen; i++) wr_u8(&blob, 20 + i, ch_at(modulus, modskip + modlen - 1 - i));
     str$free1_dx(out);
-    dsc_view(&whole, blob, 20 + modlen);
+    dsc_view(&whole, blob_, 20 + modlen);
     return $VMS_STATUS_SUCCESS(b64_append(out, &whole, 0));
 }
 

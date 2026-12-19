@@ -35,7 +35,8 @@
  *
  *   the PE structures and integer types of <windows.h> (the test brings
  *   its own, with the layout the format prescribes);
- *   dsc.h;
+ *   dsc.h and dscacc.h (every byte of a local table through its
+ *   descriptor: README, coding standard 21);
  *   static int peek(DWORD64 at, void *to, size_t n) - n bytes of the
  *   mapped image at an address, 0 where there are none. Every read goes
  *   through it: a module may be unloaded while it is read, and what is
@@ -124,6 +125,7 @@ static void pe_open(pe_mod *m, DWORD64 base)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -131,16 +133,23 @@ static void pe_open(pe_mod *m, DWORD64 base)
 static void pe_text(struct dsc$descriptor *out, DWORD64 at, size_t max)
 {
     DSC_IN(out);
-    char t[PE_NAME_MAX];
-    struct dsc$descriptor v;
+    char t_[PE_NAME_MAX];
+    struct dsc$descriptor t, v;
     size_t n = 0;
-    if (max > sizeof t) max = sizeof t;
-    while (n < max) {
-        char c = 0;
-        if (!peek(at + n, &c, 1) || c <= 0x20 || c >= 0x7F) break;
-        t[n++] = c;
+    char c = 0;
+    int more = 1;
+    dsc_view(&t, t_, sizeof t_);
+    if (max > sizeof t_) max = sizeof t_;
+    /* printable ASCII, a byte at a time, into t through its descriptor */
+    while (more && n < max) {
+        c = 0;
+        more = peek(at + n, &c, 1) && c > 0x20 && c < 0x7F;
+        if (more) ch_put(&t, n++, (unsigned char) c);
     }
-    if (n && $VMS_STATUS_SUCCESS(dsc_view(&v, t, n))) str$append(out, &v);
+    if (n) {
+        dsc_part(&v, &t, 0, (unsigned short) n);
+        str$append(out, &v);
+    }
 }
 
 /*
@@ -161,6 +170,7 @@ static void pe_text(struct dsc$descriptor *out, DWORD64 at, size_t max)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -169,14 +179,17 @@ static void add_hex(struct dsc$descriptor *out, DWORD64 v)
 {
     DSC_IN(out);
     static const $DESCRIPTOR(hx, "0123456789abcdef");
-    char t[16];
-    struct dsc$descriptor d;
-    size_t k = sizeof t;
+    char t_[16];
+    struct dsc$descriptor t, d;
+    size_t k = sizeof t_;
+    /* the digits from the last place back, through t's descriptor */
+    dsc_view(&t, t_, sizeof t_);
     do {
-        t[--k] = hx.dsc$a_pointer[v & 15];
+        ch_put(&t, --k, ch_at(&hx, (size_t) (v & 15u)));
         v >>= 4;
     } while (v && k);
-    if ($VMS_STATUS_SUCCESS(dsc_view(&d, t + k, sizeof t - k))) str$append(out, &d);
+    dsc_part(&d, &t, k, sizeof t_ - k);
+    str$append(out, &d);
 }
 
 /*
@@ -286,6 +299,7 @@ static void pe_modname(struct dsc$descriptor *out, const pe_mod *m, DWORD64 exe_
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -294,21 +308,26 @@ static int pe_nearest(struct dsc$descriptor *out, const pe_mod *m, DWORD rva, DW
 {
     DSC_IN(out);
     static const $DESCRIPTOR(k_plus, "+0x");
-    DWORD funcs[PE_CHUNK];
-    WORD ords[PE_CHUNK];
-    DWORD nf, nn, i, k, n, best = 0, best_i = 0xFFFFFFFFu, name_rva = 0;
+    DWORD funcs_[PE_CHUNK];
+    WORD ords_[PE_CHUNK];
+    struct dsc$descriptor_a funcs, ords;   /* each entry read by index */
+    DWORD nf, nn, i, k, n, f, best = 0, best_i = 0xFFFFFFFFu, name_rva = 0;
+    int found;
     if (!m->has) return 0;
+    ARR_OF(funcs, funcs_);
+    ARR_OF(ords, ords_);
     nf = m->ed.NumberOfFunctions > 0x10000u ? 0x10000u : m->ed.NumberOfFunctions;
     nn = m->ed.NumberOfNames > 0x10000u ? 0x10000u : m->ed.NumberOfNames;
     for (i = 0; i < nf; i += n) {
         n = nf - i > PE_CHUNK ? PE_CHUNK : nf - i;
-        if (!peek(m->base + m->ed.AddressOfFunctions + (DWORD64) i * sizeof(DWORD), funcs, n * sizeof(DWORD)))
+        if (!peek(m->base + m->ed.AddressOfFunctions + (DWORD64) i * sizeof(DWORD), funcs_, n * sizeof(DWORD)))
             return 0;
+        /* the nearest function at or below rva that is no forwarder (whose
+         * address lies in the export directory) */
         for (k = 0; k < n; k++) {
-            DWORD f = funcs[k];
-            if (!f || f > rva) continue;
-            if (f >= m->dir_rva && f - m->dir_rva < m->dir_size) continue;
-            if (best_i == 0xFFFFFFFFu || f > best) {
+            f = (DWORD) arr_u32(&funcs, k);
+            if (f && f <= rva && !(f >= m->dir_rva && f - m->dir_rva < m->dir_size) &&
+                (best_i == 0xFFFFFFFFu || f > best)) {
                 best = f;
                 best_i = i + k;
             }
@@ -318,14 +337,15 @@ static int pe_nearest(struct dsc$descriptor *out, const pe_mod *m, DWORD rva, DW
     if (begin ? best < begin : rva - best >= PE_LEAF_MAX) return 0;
     for (i = 0; i < nn && !name_rva; i += n) {
         n = nn - i > PE_CHUNK ? PE_CHUNK : nn - i;
-        if (!peek(m->base + m->ed.AddressOfNameOrdinals + (DWORD64) i * sizeof(WORD), ords, n * sizeof(WORD)))
+        if (!peek(m->base + m->ed.AddressOfNameOrdinals + (DWORD64) i * sizeof(WORD), ords_, n * sizeof(WORD)))
             return 0;
-        for (k = 0; k < n; k++) {
-            if (ords[k] != best_i) continue;
-            if (!peek(m->base + m->ed.AddressOfNames + (DWORD64) (i + k) * sizeof(DWORD), &name_rva,
-                      sizeof name_rva))
+        /* the name whose ordinal is that function's */
+        found = 0;
+        for (k = 0; !found && k < n; k++) {
+            found = arr_u16(&ords, k) == best_i;
+            if (found && !peek(m->base + m->ed.AddressOfNames + (DWORD64) (i + k) * sizeof(DWORD), &name_rva,
+                               sizeof name_rva))
                 return 0;
-            break;
         }
     }
     if (!name_rva) return 0;                      /* exported by number only */

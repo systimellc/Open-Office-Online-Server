@@ -46,6 +46,13 @@ server a certificate from the authority the hosts trust already:
 
 ## SharePoint Server (2016, 2019, Subscription Edition)
 
+Tested with **Subscription Edition** and **2019**: every update of this
+server is tested with each of them on Windows Server 2025 before it is
+published to the GitHub repository, in a single-server and in a
+multi-server deployment (README, *On Windows, with SharePoint*). SharePoint Server 2016
+takes the same commands, but the tests of each update are not made with
+it.
+
 On a SharePoint server, in the SharePoint Management Shell:
 
 ```powershell

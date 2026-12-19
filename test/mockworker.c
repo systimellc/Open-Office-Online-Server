@@ -239,6 +239,21 @@ int main(void)
             if (type == 'U' && paylen >= 8 && be32(pl + 4) <= paylen - 8) {
                 input_log("U %.*s\n", (int) be32(pl + 4), (const char *) pl + 8);
                 if (be32(pl + 4) == 9 && !memcmp(pl + 8, ".uno:Bold", 9)) m_bold = !m_bold;
+                /* Strikeout is answered as a LibreOffice answers a command
+                 * it did not carry out (wframe.h: WF_ACK, the byte 2 and its
+                 * words) - what the Windows server's did with every command
+                 * of the ribbon */
+                if (be32(pl + 4) == 14 && !memcmp(pl + 8, ".uno:Strikeout", 14)) {
+                    static const char said[] = "Failed to dispatch .uno:Strikeout";
+                    unsigned char ack[1 + 4 + sizeof said - 1];
+                    ack[0] = 2;
+                    ack[1] = 0; ack[2] = 0; ack[3] = 0; ack[4] = (unsigned char) (sizeof said - 1);
+                    memcpy(ack + 5, said, sizeof said - 1);
+                    m_seq++;
+                    dirty = 1;
+                    frame('a', ack, sizeof ack);
+                    break;
+                }
                 m_modified = 1;
             }
             m_seq++;

@@ -168,8 +168,8 @@ typedef struct {
                                       * 20 bytes, RootRole 4), repeated in the
                                       * new manifest - see onerev.c for why   */
     uint32_t           nroots;
-    const one_rev_obj *objs;         /* the objects this revision redeclares  */
-    size_t             nobjs;        /*   (at least one)                      */
+    struct dsc$descriptor_a objs;    /* one_rev_obj elements: the objects this
+                                      * revision redeclares (at least one)    */
 } one_rev_space;
 
 /* Append one new revision per listed object space to the section image s.
@@ -190,8 +190,7 @@ typedef struct {
  *                      log says, a declaration that is not where the caller
  *                      said);
  *   ONE_E_NOMEM        the zone cannot hold the new image. */
-unsigned int one_rev_append(unsigned int zone, const onestore *s,
-                            const one_rev_space *sp, size_t nsp, one_rand_fn rnd,
-                            struct dsc64$descriptor *out, const struct dsc$descriptor **why);
+unsigned int one_rev_append(unsigned int zone, const onestore *s, const struct dsc$descriptor_a *spaces,
+                            one_rand_fn rnd, struct dsc64$descriptor *out, const struct dsc$descriptor **why);
 
 #endif /* WOPI_ONEREV_H */

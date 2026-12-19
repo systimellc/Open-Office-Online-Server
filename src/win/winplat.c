@@ -38,33 +38,6 @@ const DESCRIPTOR_W(w_nul, L"");
 /* UTF-16 descriptors                                                       */
 
 /*
-* Function: w_len
-*
-* Description: length of a NUL-terminated UTF-16 string an API handed over
-*
-* Parameters:
-*
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       w          wchar_t *  const           IN
-*
-* Side effects: None.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-size_t w_len(const wchar_t *w)
-{
-    size_t n = 0;
-    while (w[n]) n++;
-    return n;
-}
-
-/*
 * Function: dsc_get_w
 *
 * Description: a class D buffer of n wide characters, all 0, for API output;
@@ -162,6 +135,7 @@ unsigned int dsc_to_w(struct dsc$descriptor *w, const struct dsc$descriptor *s)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-11  Bruli       Claude       Own conversion (text.c); WideCharToMultiByte is not called any more
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -171,7 +145,7 @@ unsigned int dsc_from_w(struct dsc$descriptor *out, const wchar_t *w, int len)
     DSC_IN(out);
     struct dsc64$descriptor units;
     unsigned int st;
-    if (len < 0) len = (int) w_len(w);
+    if (len < 0) len = (int) wz_len(w, WZ_MAX);
     if (len == 0) return str$free1_dx(out);
     /* The program's own conversion (text.c, "UTF-8 <-> UTF-16"), not
      * WideCharToMultiByte: what Windows hands over is taken as bytes and
@@ -211,6 +185,7 @@ unsigned int dsc_from_w(struct dsc$descriptor *out, const wchar_t *w, int len)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-13  Bruli       Claude       Its check of w strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -223,7 +198,7 @@ unsigned int dsc_from_wd(struct dsc$descriptor *out, const struct dsc$descriptor
     size_t have = WCHARS(w), n;
     if (nchars < 0) {
         /* up to the first NUL, but never past the descriptor's end */
-        for (n = 0; n < have && p[n]; n++) { }
+        for (n = 0; n < have && w_at(w, n); n++) { }
     } else {
         n = (size_t) nchars < have ? (size_t) nchars : have;
     }
@@ -908,6 +883,7 @@ void win_log_close(void)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -917,17 +893,18 @@ void win_event(int level, const struct dsc$descriptor *msg)
     DSC_IN(msg);
     /* message ids 1/2/3 carry the text "%1" (wopimsg.mc), so Event
      * Viewer shows our message as it is */
-    static const WORD type[] = { EVENTLOG_INFORMATION_TYPE, EVENTLOG_WARNING_TYPE, EVENTLOG_ERROR_TYPE };
+    static const WORD type_[] = { EVENTLOG_INFORMATION_TYPE, EVENTLOG_WARNING_TYPE, EVENTLOG_ERROR_TYPE };
+    static const $ARRAY(type, type_);   /* by level: INFO, WARN, ERROR */
     $DESCRIPTOR_D(w);
-    LPCWSTR s[1];
+    LPCWSTR s;                         /* the one string of the event */
     /* only INFO/WARN/ERROR have an Event Log type; DEBUG/TRACE are the
      * developer file-only levels and never reach the Event Log */
     if (level < 0 || level > LOG_ERROR) return;
     if (!g_evsrc) g_evsrc = RegisterEventSourceW(NULL, W(&w_svc_name));
     if (!g_evsrc) return;
     if (!$VMS_STATUS_SUCCESS(dsc_to_w(&w, msg))) return;
-    s[0] = W(&w);
-    ReportEventW(g_evsrc, type[level], 0, (DWORD) (level + 1), NULL, 1, 0, s, NULL);
+    s = W(&w);
+    ReportEventW(g_evsrc, (WORD) arr_u16(&type, (size_t) level), 0, (DWORD) (level + 1), NULL, 1, 0, &s, NULL);
     str$free1_dx(&w);
 }
 
@@ -956,6 +933,7 @@ void win_event(int level, const struct dsc$descriptor *msg)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New: the day an archive is of, by its name; a name that is no date is none
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -963,18 +941,22 @@ void win_event(int level, const struct dsc$descriptor *msg)
 static int archive_day(const WIN32_FIND_DATAW *fd, long *day)
 {
     log_time t;
-    unsigned v[8], i;
+    struct dsc$descriptor name;        /* the name's field, read unit by unit */
+    unsigned c, v = 0, i;
     int ok = 1;
     *day = 0;
+    dsc_view(&name, fd->cFileName, sizeof fd->cFileName);
+    /* the eight digits as the one number YYYYMMDD */
     for (i = 0; ok && i < 8u; i++) {
-        ok = fd->cFileName[i] >= L'0' && fd->cFileName[i] <= L'9';
-        if (ok) v[i] = (unsigned) (fd->cFileName[i] - L'0');
+        c = w_at(&name, i);
+        ok = c >= L'0' && c <= L'9';
+        if (ok) v = v * 10u + (c - L'0');
     }
-    ok = ok && fd->cFileName[8] == L'-';
+    ok = ok && w_at(&name, 8) == L'-';
     if (ok) {
-        t.year = v[0] * 1000u + v[1] * 100u + v[2] * 10u + v[3];
-        t.month = v[4] * 10u + v[5];
-        t.day = v[6] * 10u + v[7];
+        t.year = v / 10000u;
+        t.month = v / 100u % 100u;
+        t.day = v % 100u;
         t.hour = 0;
         t.minute = 0;
         t.second = 0;
@@ -1095,6 +1077,7 @@ void win_log_cleanup(void)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1104,19 +1087,19 @@ static void rotate_daily_locked(int today)
     static const $DESCRIPTOR(k_sep, "\\");
     static const $DESCRIPTOR(k_suffix, "-wopiserver.log");
     char ymd[8];
-    struct dsc$descriptor dstamp;
+    struct dsc$descriptor dstamp;      /* the eight digits, written through it */
     $DESCRIPTOR_D(name);      /* UTF-8 <logdir>\YYYYMMDD-wopiserver.log */
     $DESCRIPTOR_D(dated_w);   /* its UTF-16 form for MoveFileExW         */
     int y = g_logdate / 10000, m = g_logdate / 100 % 100, d = g_logdate % 100;
-    ymd[0] = (char) ('0' + y / 1000 % 10);
-    ymd[1] = (char) ('0' + y / 100 % 10);
-    ymd[2] = (char) ('0' + y / 10 % 10);
-    ymd[3] = (char) ('0' + y % 10);
-    ymd[4] = (char) ('0' + m / 10);
-    ymd[5] = (char) ('0' + m % 10);
-    ymd[6] = (char) ('0' + d / 10);
-    ymd[7] = (char) ('0' + d % 10);
     dsc_view(&dstamp, ymd, sizeof ymd);
+    ch_put(&dstamp, 0, (unsigned) ('0' + y / 1000 % 10));
+    ch_put(&dstamp, 1, (unsigned) ('0' + y / 100 % 10));
+    ch_put(&dstamp, 2, (unsigned) ('0' + y / 10 % 10));
+    ch_put(&dstamp, 3, (unsigned) ('0' + y % 10));
+    ch_put(&dstamp, 4, (unsigned) ('0' + m / 10));
+    ch_put(&dstamp, 5, (unsigned) ('0' + m % 10));
+    ch_put(&dstamp, 6, (unsigned) ('0' + d / 10));
+    ch_put(&dstamp, 7, (unsigned) ('0' + d % 10));
     if (g_logdir.dsc$w_length &&
         $VMS_STATUS_SUCCESS(str$concat(&name, &g_logdir, &k_sep, &dstamp, &k_suffix, DSC_END)) &&
         $VMS_STATUS_SUCCESS(dsc_to_w(&dated_w, &name))) {
@@ -1200,6 +1183,7 @@ void plat_log(int level, const struct dsc$descriptor *raw)
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-13  Bruli       Claude       Stamp in local time with its offset, from one clock reading; rotated on its day
 *   2026-12-13  Bruli       Claude       The clock read by log_now; a day not known at the open set by the first line
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1212,11 +1196,13 @@ static void log_put(int level, const struct dsc$descriptor *raw, int event, int 
     static const $DESCRIPTOR(lv_debug, " DEBUG ");
     static const $DESCRIPTOR(lv_trace, " TRACE ");
     static const $DESCRIPTOR(k_crlf, "\r\n");
-    static const struct dsc$descriptor *const lv[] = { &lv_info, &lv_warn, &lv_error, &lv_debug, &lv_trace };
+    static const struct dsc$descriptor *const lv_[] = { &lv_info, &lv_warn, &lv_error, &lv_debug, &lv_trace };
+    static const $ARRAY(lv, lv_);
     /* lowest LoggingLevel at which each level is written, indexed by the enum
      * value (INFO=0..TRACE=4): ERROR from 1, WARN from 2, INFO from 3, DEBUG
      * from 4, TRACE from 5 - so raising LoggingLevel only ever adds lines */
-    static const int need[] = { 3, 2, 1, 4, 5 };
+    static const int need_[] = { 3, 2, 1, 4, 5 };
+    static const $ARRAY(need, need_);
     static const $DESCRIPTOR(m_lost, "(a log message was lost: out of memory)");
     log_time ut, lt;
     int local_ok;
@@ -1225,7 +1211,7 @@ static void log_put(int level, const struct dsc$descriptor *raw, int event, int 
     $DESCRIPTOR_D(clean);
     const struct dsc$descriptor *msg = &clean;
     DWORD w;
-    if (level < 0 || level > 4 || need[level] > g_log_level) return;   /* filtered out */
+    if (level < 0 || level > 4 || arr_int(&need, (size_t) level) > g_log_level) return;   /* filtered out */
     /* never the text as it came: if it cannot be cleaned, a constant says
      * that something is missing */
     if (!$VMS_STATUS_SUCCESS(log_clean(&clean, raw, LOG_LINE_MAX))) msg = &m_lost;
@@ -1236,7 +1222,7 @@ static void log_put(int level, const struct dsc$descriptor *raw, int event, int 
     local_ok = log_now(&ut, &lt);
     /* a log line: the statuses of the stamp and the line not checked (see dsc.h) */
     log_stamp(&stamp, local_ok ? &lt : (const log_time *) 0, &ut);
-    str$concat(&line, &stamp, lv[level], msg, &k_crlf, DSC_END);
+    str$concat(&line, &stamp, (const struct dsc$descriptor *) arr_ptr(&lv, (size_t) level), msg, &k_crlf, DSC_END);
     if (try_lock ? TryAcquireSRWLockExclusive(&g_logmtx) : (AcquireSRWLockExclusive(&g_logmtx), TRUE)) {
         if (g_logfile != INVALID_HANDLE_VALUE) {
             /* rotate on a day change so each day lands in its own dated file.
@@ -1616,6 +1602,7 @@ int plat_read_head(const struct dsc$descriptor *path, struct dsc$descriptor *hea
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1647,12 +1634,12 @@ static void remove_w(const struct dsc$descriptor *p)
     str$free1_dx(&pat);
     if (f != INVALID_HANDLE_VALUE) {
         do {
-            size_t k = w_len(fd.cFileName);
-            struct dsc$descriptor name;
+            size_t k = wz_len(fd.cFileName, sizeof fd.cFileName / sizeof(wchar_t));
+            struct dsc$descriptor name;    /* the name, without its NUL */
             $DESCRIPTOR_D(child);
-            if ((k == 1 && fd.cFileName[0] == L'.') || (k == 2 && fd.cFileName[0] == L'.' && fd.cFileName[1] == L'.'))
-                continue;
             dsc_view(&name, fd.cFileName, k * sizeof(wchar_t));
+            if ((k == 1 && w_at(&name, 0) == L'.') || (k == 2 && w_at(&name, 0) == L'.' && w_at(&name, 1) == L'.'))
+                continue;
             if ($VMS_STATUS_SUCCESS(str$concat(&child, &text, &sep, &name, &w_nul, DSC_END))) remove_w(&child);
             str$free1_dx(&child);
         } while (FindNextFileW(f, &fd));
@@ -1743,6 +1730,7 @@ int plat_read_file(const struct dsc$descriptor *path, buf *into, uint64_t max)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1766,7 +1754,7 @@ int plat_ui_load(const struct dsc$descriptor *tag, unsigned int count, buf *into
      * fills the buffer was cut off. */
     if ($VMS_STATUS_SUCCESS(dsc_get_w(&w, 32767))) n = GetModuleFileNameW(NULL, WBUF(&w), WCHARS(&w));
     if (n == 0 || n >= WCHARS(&w)) goto done;
-    while (n > 0 && WBUF(&w)[n - 1] != L'\\') n--;
+    while (n > 0 && w_at(&w, n - 1) != L'\\') n--;
     if (!$VMS_STATUS_SUCCESS(dsc_from_wd(&dir, &w, (int) n)) ||
         !$VMS_STATUS_SUCCESS(str$concat(&path, &dir, &k_lang, tag, &k_dll, DSC_END)))
         goto done;
@@ -1782,7 +1770,7 @@ int plat_ui_load(const struct dsc$descriptor *tag, unsigned int count, buf *into
     for (id = 0; id < count && id <= 0xffffu; id++) {
         const wchar_t *p = NULL;
         unsigned char head[4];
-        struct dsc64$descriptor v;
+        struct dsc64$descriptor v;     /* the record's head, written through it */
         /* with a size of 0, LoadStringW gives the address of the string
          * in the mapped module and its length - no copy, no limit of a
          * buffer of ours; the string has no NUL there, its length is all
@@ -1791,12 +1779,11 @@ int plat_ui_load(const struct dsc$descriptor *tag, unsigned int count, buf *into
         if (len <= 0 || !p) continue;
         str$free1_dx(&text);
         if (!$VMS_STATUS_SUCCESS(dsc_from_w(&text, p, len))) continue;
-        /* the record: number and length byte by byte, little-endian */
-        head[0] = (unsigned char) (id & 0xffu);
-        head[1] = (unsigned char) (id >> 8);
-        head[2] = (unsigned char) (text.dsc$w_length & 0xffu);
-        head[3] = (unsigned char) (text.dsc$w_length >> 8);
-        if (!$VMS_STATUS_SUCCESS(dsc64_view(&v, head, sizeof head)) || !buf_append64(into, &v) ||
+        /* the record: number and length, each two bytes, little-endian */
+        if (!$VMS_STATUS_SUCCESS(dsc64_view(&v, head, sizeof head))) goto done;
+        wr_le16(&v, 0, id);
+        wr_le16(&v, 2, text.dsc$w_length);
+        if (!buf_append64(into, &v) ||
             !buf_append(into, &text))
             goto done;
     }

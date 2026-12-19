@@ -53,6 +53,7 @@ typedef struct {
 #define one_register_BID BLK$K_ONE_REGISTER
 
 typedef struct one_toc one_toc;
+#define one_toc_BID BLK$K_ONE_TOC
 
 /* Parse a .onetoc2 image into the register list, allocating from the vmsrt
  * zone. The image is passed as a 64-bit descriptor (dsc.h); its memory is
@@ -68,7 +69,10 @@ typedef struct one_toc one_toc;
  * reason in *why. */
 one_toc *one_toc_open(unsigned int zone, const struct dsc64$descriptor *file, const struct dsc$descriptor **why);
 
-size_t              one_toc_count(const one_toc *);
-const one_register *one_toc_reg(const one_toc *, size_t i);
+/* The number of entries, and a copy of entry i into *out (1), or 0 where
+ * there is none: the entries are read by index through the table's
+ * descriptor, never by an address into it (README, coding standard 21). */
+size_t one_toc_count(const one_toc *toc);
+int    one_toc_reg(const one_toc *toc, size_t i, one_register *out);
 
 #endif /* WOPI_ONETOC_H */

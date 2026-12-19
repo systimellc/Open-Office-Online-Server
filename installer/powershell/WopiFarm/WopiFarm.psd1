@@ -8,7 +8,7 @@
 # PowerShell 5.1 finds a module by its name.
 @{
     RootModule           = 'WopiFarm.psm1'
-    ModuleVersion        = '0.53.0'
+    ModuleVersion        = '0.54.0'
     GUID                 = '6f0b7c52-9a3e-4d1c-b8e2-4f6a1d2c9e37'
     Author               = 'Bruli'
     CompanyName          = 'Systime GmbH'

@@ -235,6 +235,7 @@ static void reg_flag(HKEY k, const struct dsc$descriptor *name, int *out)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-11  Bruli       Claude       The first n by STR$LEN_EXTR: the manual says what a length of 0 gives
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -244,7 +245,7 @@ void strip_slash(struct dsc$descriptor *d)
     DSC_IN(d);
     static const int k_first = 1;              /* STR$ positions count from 1 */
     int n = d->dsc$w_length;
-    while (n > 0 && (d->dsc$a_pointer[n - 1] == '\\' || d->dsc$a_pointer[n - 1] == '/')) n--;
+    while (n > 0 && (ch_at(d, (size_t) n - 1u) == '\\' || ch_at(d, (size_t) n - 1u) == '/')) n--;
     /* The first n characters. STR$LEN_EXTR copies before it stores, so
      * source and destination may be the same string. STR$LEN_EXTR and not
      * STR$LEFT, because n may be 0 (a path of slashes only): for a length
@@ -276,6 +277,7 @@ void strip_slash(struct dsc$descriptor *d)
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       ClusterLockDir not read any more
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -359,9 +361,9 @@ int win_load_config(config *c, struct dsc$descriptor *err)
         DWORD n = 0;
         if ($VMS_STATUS_SUCCESS(dsc_get_w(&path, 32767))) n = GetModuleFileNameW(NULL, WBUF(&path), WCHARS(&path));
         if (n > 0 && n < WCHARS(&path)) {
-            /* by index, so through WBUF: n is below WCHARS(&path) (tested
-             * above), which bounds every read */
-            while (n > 0 && WBUF(&path)[n - 1] != L'\\') n--;
+            /* unit by unit through w_at: n is below WCHARS(&path) (tested
+             * above), and w_at tests every index against the buffer */
+            while (n > 0 && w_at(&path, n - 1) != L'\\') n--;
             if ($VMS_STATUS_SUCCESS(dsc_from_wd(&c->worker_path, &path, (int) n)))
                 str$append(&c->worker_path, &k_worker);
         }

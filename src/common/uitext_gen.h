@@ -12,7 +12,7 @@
 #define WOPI_UITEXT_GEN_H
 
 /* the fingerprint of the catalog: string 0 of every language DLL */
-#define UI_CATALOG "dbb4b3ce"
+#define UI_CATALOG "cec33f2c"
 
 /* the texts, by their place in lang/en-US.lang */
 enum ui_id {
@@ -217,124 +217,190 @@ enum ui_id {
     UI_JS_ONE_PAGEUNSUPPORTED = 198,
     UI_JS_ONE_PAGECONFLICT = 199,
     UI_JS_ONE_PAGEFAILED = 200,
-    UI_ED_COMMANDS = 201,
-    UI_ED_SAVE_CTRL_S = 202,
-    UI_ED_UNDO = 203,
-    UI_ED_UNDO_CTRL_Z = 204,
-    UI_ED_REDO_CTRL_Y = 205,
-    UI_ED_REDO = 206,
-    UI_ED_CLIPBOARD = 207,
-    UI_ED_PASTE_CTRL_V = 208,
-    UI_ED_PASTE = 209,
-    UI_ED_CUT_CTRL_X = 210,
-    UI_ED_CUT = 211,
-    UI_ED_COPY_CTRL_C = 212,
-    UI_ED_COPY = 213,
-    UI_ED_FONT = 214,
-    UI_ED_FONT_SIZE = 215,
-    UI_ED_BOLD_CTRL_B = 216,
-    UI_ED_BOLD = 217,
-    UI_ED_ITALIC_CTRL_I = 218,
-    UI_ED_ITALIC = 219,
-    UI_ED_UNDERLINE_CTRL_U = 220,
-    UI_ED_UNDERLINE = 221,
-    UI_ED_STRIKETHROUGH = 222,
-    UI_ED_SUBSCRIPT = 223,
-    UI_ED_SUPERSCRIPT = 224,
-    UI_ED_FONT_COLOR = 225,
-    UI_ED_MORE_FONT_COLORS = 226,
-    UI_ED_HIGHLIGHT = 227,
-    UI_ED_MORE_HIGHLIGHT_COLORS = 228,
-    UI_ED_CLEAR_FORMATTING = 229,
-    UI_ED_PARAGRAPH = 230,
-    UI_ED_BULLETS = 231,
-    UI_ED_NUMBERING = 232,
-    UI_ED_DECREASE_INDENT = 233,
-    UI_ED_INCREASE_INDENT = 234,
-    UI_ED_ALIGN_LEFT = 235,
-    UI_ED_CENTER = 236,
-    UI_ED_ALIGN_RIGHT = 237,
-    UI_ED_JUSTIFY = 238,
-    UI_ED_STYLES = 239,
-    UI_ED_PARAGRAPH_STYLE = 240,
-    UI_ED_SHOW_ALL_COMMANDS = 241,
-    UI_ED_ZOOM = 242,
-    UI_ED_ZOOM_OUT = 243,
-    UI_ED_ZOOM_IN = 244,
-    UI_ED_ZOOM_100_DOC = 245,
-    UI_ED_PAGE_WIDTH_TIP = 246,
-    UI_ED_DOCUMENT_TEXT = 247,
-    UI_ED_ZOOM_TOGGLE_TIP = 248,
-    UI_ED_FILE = 249,
-    UI_ED_HOME = 250,
-    UI_ED_VIEW = 251,
-    UI_ED_SAVE = 252,
-    UI_ED_PAGE_WIDTH = 253,
-    UI_ED_OPENING_THE_DOCUMENT = 254,
-    UI_ED_FILL_COLOR = 255,
-    UI_ED_MORE_FILL_COLORS = 256,
-    UI_ED_ALIGNMENT = 257,
-    UI_ED_TOP_ALIGN = 258,
-    UI_ED_MIDDLE_ALIGN = 259,
-    UI_ED_BOTTOM_ALIGN = 260,
-    UI_ED_WRAP_TEXT = 261,
-    UI_ED_MERGE_AND_CENTER = 262,
-    UI_ED_NUMBER = 263,
-    UI_ED_GENERAL_NUMBER_FORMAT = 264,
-    UI_ED_CURRENCY = 265,
-    UI_ED_PERCENTAGE = 266,
-    UI_ED_DATE = 267,
-    UI_ED_INCREASE_DECIMALS = 268,
-    UI_ED_DECREASE_DECIMALS = 269,
-    UI_ED_CELLS = 270,
-    UI_ED_INSERT_ROWS_ABOVE = 271,
-    UI_ED_INSERT_COLUMNS_TO_THE_LEFT = 272,
-    UI_ED_DELETE_ROWS = 273,
-    UI_ED_DELETE_COLUMNS = 274,
-    UI_ED_EDITING = 275,
-    UI_ED_AUTOSUM = 276,
-    UI_ED_SORT_A_TO_Z = 277,
-    UI_ED_SORT_Z_TO_A = 278,
-    UI_ED_ZOOM_100_SHEET = 279,
-    UI_ED_NAME_BOX = 280,
-    UI_ED_NAME_BOX_TIP = 281,
-    UI_ED_FORMULA_BAR = 282,
-    UI_ED_FORMULA_BAR_TIP = 283,
-    UI_ED_SELECT_ALL_CELLS = 284,
-    UI_ED_CELL_CONTENT = 285,
-    UI_ED_SHEETS = 286,
-    UI_ED_NEW_SHEET = 287,
-    UI_ED_OPENING_THE_WORKBOOK = 288,
-    UI_ED_PRINT_DOC_TIP = 289,
-    UI_ED_COPY_TEXT_TIP = 290,
-    UI_ED_SELECT_ALL_TEXT_TIP = 291,
-    UI_ED_PRINT = 292,
-    UI_ED_DOCUMENT = 293,
-    UI_ED_SELECT_ALL = 294,
-    UI_ED_PRINT_BOOK_TIP = 295,
-    UI_ED_COPY_CELLS_TIP = 296,
-    UI_ED_SELECT_ALL_CELLS_TIP = 297,
-    UI_ED_CELL_CONTENT_READ = 298,
-    UI_ED_SHEET = 299,
-    UI_ED_SLIDES = 300,
-    UI_ED_SLIDE = 301,
-    UI_ED_PREVIOUS_SLIDE_TIP = 302,
-    UI_ED_PREVIOUS_SLIDE = 303,
-    UI_ED_NEXT_SLIDE_TIP = 304,
-    UI_ED_NEXT_SLIDE = 305,
-    UI_ED_SLIDE_SHOW_TIP = 306,
-    UI_ED_OPENING_THE_PRESENTATION = 307,
-    UI_ED_SLIDE_SHOW = 308,
-    UI_ED_NEW_SLIDE = 309,
-    UI_ED_DUPLICATE_SLIDE = 310,
-    UI_ED_DELETE_SLIDE = 311,
-    UI_ED_GROW_FONT = 312,
-    UI_ED_SHRINK_FONT = 313,
-    UI_ED_FIT_SLIDE = 314,
-    UI_ED_FIT_SLIDE_TIP = 315,
-    UI_ED_ZOOM_100_SLIDE = 316,
-    UI_ED_ZOOM_TOGGLE_SLIDE_TIP = 317,
-    UI_COUNT = 318
+    UI_JS_ONE_CHGCONFLICT = 201,
+    UI_JS_ONE_CHGUNSUPPORTED = 202,
+    UI_JS_ONE_CHGBIG = 203,
+    UI_JS_ONE_PASTEBLOCKED = 204,
+    UI_JS_ONE_PICADDING = 205,
+    UI_JS_ONE_PICBIG = 206,
+    UI_JS_ONE_PICKIND = 207,
+    UI_JS_ONE_RIB_FILE = 208,
+    UI_JS_ONE_RIB_HOME = 209,
+    UI_JS_ONE_RIB_INSERT = 210,
+    UI_JS_ONE_RIB_DRAW = 211,
+    UI_JS_ONE_RIB_VIEW = 212,
+    UI_JS_ONE_RIB_PRINT = 213,
+    UI_JS_ONE_RIB_TELLME = 214,
+    UI_JS_ONE_RIB_LATER = 215,
+    UI_JS_ONE_RIB_COLLAPSE = 216,
+    UI_JS_ONE_RIB_GUNDO = 217,
+    UI_JS_ONE_RIB_UNDO = 218,
+    UI_JS_ONE_RIB_REDO = 219,
+    UI_JS_ONE_RIB_GCLIP = 220,
+    UI_JS_ONE_RIB_PASTE = 221,
+    UI_JS_ONE_RIB_CUT = 222,
+    UI_JS_ONE_RIB_COPY = 223,
+    UI_JS_ONE_RIB_PAINTER = 224,
+    UI_JS_ONE_RIB_GTEXT = 225,
+    UI_JS_ONE_RIB_FONT = 226,
+    UI_JS_ONE_RIB_SIZE = 227,
+    UI_JS_ONE_RIB_BULLETS = 228,
+    UI_JS_ONE_RIB_NUMBERING = 229,
+    UI_JS_ONE_RIB_CLEAR = 230,
+    UI_JS_ONE_RIB_BOLD = 231,
+    UI_JS_ONE_RIB_ITALIC = 232,
+    UI_JS_ONE_RIB_UNDERLINE = 233,
+    UI_JS_ONE_RIB_STRIKE = 234,
+    UI_JS_ONE_RIB_SUB = 235,
+    UI_JS_ONE_RIB_SUPER = 236,
+    UI_JS_ONE_RIB_HIGHLIGHT = 237,
+    UI_JS_ONE_RIB_COLOUR = 238,
+    UI_JS_ONE_RIB_OUTDENT = 239,
+    UI_JS_ONE_RIB_INDENT = 240,
+    UI_JS_ONE_RIB_ALIGN = 241,
+    UI_JS_ONE_RIB_GSTYLES = 242,
+    UI_JS_ONE_RIB_MORESTYLES = 243,
+    UI_JS_ONE_RIB_GTAGS = 244,
+    UI_JS_ONE_RIB_TAG = 245,
+    UI_JS_ONE_RIB_GSPELL = 246,
+    UI_JS_ONE_RIB_SPELLING = 247,
+    UI_JS_ONE_RIB_GINS = 248,
+    UI_JS_ONE_RIB_TABLE = 249,
+    UI_JS_ONE_RIB_PICTURE = 250,
+    UI_JS_ONE_RIB_LINK = 251,
+    UI_JS_ONE_RIB_GDRAW = 252,
+    UI_JS_ONE_RIB_PEN = 253,
+    UI_JS_ONE_RIB_GVIEW = 254,
+    UI_JS_ONE_RIB_READER = 255,
+    UI_JS_ONE_ST_P = 256,
+    UI_JS_ONE_ST_H1 = 257,
+    UI_JS_ONE_ST_H2 = 258,
+    UI_JS_ONE_ST_H3 = 259,
+    UI_JS_ONE_ST_H4 = 260,
+    UI_JS_ONE_ST_H5 = 261,
+    UI_JS_ONE_ST_H6 = 262,
+    UI_JS_ONE_ST_TITLE = 263,
+    UI_JS_ONE_ST_CITE = 264,
+    UI_JS_ONE_ST_QUOTE = 265,
+    UI_JS_ONE_ST_CODE = 266,
+    UI_ED_COMMANDS = 267,
+    UI_ED_SAVE_CTRL_S = 268,
+    UI_ED_UNDO = 269,
+    UI_ED_UNDO_CTRL_Z = 270,
+    UI_ED_REDO_CTRL_Y = 271,
+    UI_ED_REDO = 272,
+    UI_ED_CLIPBOARD = 273,
+    UI_ED_PASTE_CTRL_V = 274,
+    UI_ED_PASTE = 275,
+    UI_ED_CUT_CTRL_X = 276,
+    UI_ED_CUT = 277,
+    UI_ED_COPY_CTRL_C = 278,
+    UI_ED_COPY = 279,
+    UI_ED_FONT = 280,
+    UI_ED_FONT_SIZE = 281,
+    UI_ED_BOLD_CTRL_B = 282,
+    UI_ED_BOLD = 283,
+    UI_ED_ITALIC_CTRL_I = 284,
+    UI_ED_ITALIC = 285,
+    UI_ED_UNDERLINE_CTRL_U = 286,
+    UI_ED_UNDERLINE = 287,
+    UI_ED_STRIKETHROUGH = 288,
+    UI_ED_SUBSCRIPT = 289,
+    UI_ED_SUPERSCRIPT = 290,
+    UI_ED_FONT_COLOR = 291,
+    UI_ED_MORE_FONT_COLORS = 292,
+    UI_ED_HIGHLIGHT = 293,
+    UI_ED_MORE_HIGHLIGHT_COLORS = 294,
+    UI_ED_CLEAR_FORMATTING = 295,
+    UI_ED_PARAGRAPH = 296,
+    UI_ED_BULLETS = 297,
+    UI_ED_NUMBERING = 298,
+    UI_ED_DECREASE_INDENT = 299,
+    UI_ED_INCREASE_INDENT = 300,
+    UI_ED_ALIGN_LEFT = 301,
+    UI_ED_CENTER = 302,
+    UI_ED_ALIGN_RIGHT = 303,
+    UI_ED_JUSTIFY = 304,
+    UI_ED_STYLES = 305,
+    UI_ED_PARAGRAPH_STYLE = 306,
+    UI_ED_SHOW_ALL_COMMANDS = 307,
+    UI_ED_ZOOM = 308,
+    UI_ED_ZOOM_OUT = 309,
+    UI_ED_ZOOM_IN = 310,
+    UI_ED_ZOOM_100_DOC = 311,
+    UI_ED_PAGE_WIDTH_TIP = 312,
+    UI_ED_DOCUMENT_TEXT = 313,
+    UI_ED_ZOOM_TOGGLE_TIP = 314,
+    UI_ED_FILE = 315,
+    UI_ED_HOME = 316,
+    UI_ED_VIEW = 317,
+    UI_ED_SAVE = 318,
+    UI_ED_PAGE_WIDTH = 319,
+    UI_ED_OPENING_THE_DOCUMENT = 320,
+    UI_ED_FILL_COLOR = 321,
+    UI_ED_MORE_FILL_COLORS = 322,
+    UI_ED_ALIGNMENT = 323,
+    UI_ED_TOP_ALIGN = 324,
+    UI_ED_MIDDLE_ALIGN = 325,
+    UI_ED_BOTTOM_ALIGN = 326,
+    UI_ED_WRAP_TEXT = 327,
+    UI_ED_MERGE_AND_CENTER = 328,
+    UI_ED_NUMBER = 329,
+    UI_ED_GENERAL_NUMBER_FORMAT = 330,
+    UI_ED_CURRENCY = 331,
+    UI_ED_PERCENTAGE = 332,
+    UI_ED_DATE = 333,
+    UI_ED_INCREASE_DECIMALS = 334,
+    UI_ED_DECREASE_DECIMALS = 335,
+    UI_ED_CELLS = 336,
+    UI_ED_INSERT_ROWS_ABOVE = 337,
+    UI_ED_INSERT_COLUMNS_TO_THE_LEFT = 338,
+    UI_ED_DELETE_ROWS = 339,
+    UI_ED_DELETE_COLUMNS = 340,
+    UI_ED_EDITING = 341,
+    UI_ED_AUTOSUM = 342,
+    UI_ED_SORT_A_TO_Z = 343,
+    UI_ED_SORT_Z_TO_A = 344,
+    UI_ED_ZOOM_100_SHEET = 345,
+    UI_ED_NAME_BOX = 346,
+    UI_ED_NAME_BOX_TIP = 347,
+    UI_ED_FORMULA_BAR = 348,
+    UI_ED_FORMULA_BAR_TIP = 349,
+    UI_ED_SELECT_ALL_CELLS = 350,
+    UI_ED_CELL_CONTENT = 351,
+    UI_ED_SHEETS = 352,
+    UI_ED_NEW_SHEET = 353,
+    UI_ED_OPENING_THE_WORKBOOK = 354,
+    UI_ED_PRINT_DOC_TIP = 355,
+    UI_ED_COPY_TEXT_TIP = 356,
+    UI_ED_SELECT_ALL_TEXT_TIP = 357,
+    UI_ED_PRINT = 358,
+    UI_ED_DOCUMENT = 359,
+    UI_ED_SELECT_ALL = 360,
+    UI_ED_PRINT_BOOK_TIP = 361,
+    UI_ED_COPY_CELLS_TIP = 362,
+    UI_ED_SELECT_ALL_CELLS_TIP = 363,
+    UI_ED_CELL_CONTENT_READ = 364,
+    UI_ED_SHEET = 365,
+    UI_ED_SLIDES = 366,
+    UI_ED_SLIDE = 367,
+    UI_ED_PREVIOUS_SLIDE_TIP = 368,
+    UI_ED_PREVIOUS_SLIDE = 369,
+    UI_ED_NEXT_SLIDE_TIP = 370,
+    UI_ED_NEXT_SLIDE = 371,
+    UI_ED_SLIDE_SHOW_TIP = 372,
+    UI_ED_OPENING_THE_PRESENTATION = 373,
+    UI_ED_SLIDE_SHOW = 374,
+    UI_ED_NEW_SLIDE = 375,
+    UI_ED_DUPLICATE_SLIDE = 376,
+    UI_ED_DELETE_SLIDE = 377,
+    UI_ED_GROW_FONT = 378,
+    UI_ED_SHRINK_FONT = 379,
+    UI_ED_FIT_SLIDE = 380,
+    UI_ED_FIT_SLIDE_TIP = 381,
+    UI_ED_ZOOM_100_SLIDE = 382,
+    UI_ED_ZOOM_TOGGLE_SLIDE_TIP = 383,
+    UI_COUNT = 384
 };
 
 /* the languages there are catalogs of, English first: X(index, tag,
@@ -589,6 +655,72 @@ enum ui_id {
     X(UI_JS_ONE_PAGEUNSUPPORTED, "js.one.pageunsupported") \
     X(UI_JS_ONE_PAGECONFLICT, "js.one.pageconflict") \
     X(UI_JS_ONE_PAGEFAILED, "js.one.pagefailed") \
+    X(UI_JS_ONE_CHGCONFLICT, "js.one.chgconflict") \
+    X(UI_JS_ONE_CHGUNSUPPORTED, "js.one.chgunsupported") \
+    X(UI_JS_ONE_CHGBIG, "js.one.chgbig") \
+    X(UI_JS_ONE_PASTEBLOCKED, "js.one.pasteblocked") \
+    X(UI_JS_ONE_PICADDING, "js.one.picadding") \
+    X(UI_JS_ONE_PICBIG, "js.one.picbig") \
+    X(UI_JS_ONE_PICKIND, "js.one.pickind") \
+    X(UI_JS_ONE_RIB_FILE, "js.one.rib.file") \
+    X(UI_JS_ONE_RIB_HOME, "js.one.rib.home") \
+    X(UI_JS_ONE_RIB_INSERT, "js.one.rib.insert") \
+    X(UI_JS_ONE_RIB_DRAW, "js.one.rib.draw") \
+    X(UI_JS_ONE_RIB_VIEW, "js.one.rib.view") \
+    X(UI_JS_ONE_RIB_PRINT, "js.one.rib.print") \
+    X(UI_JS_ONE_RIB_TELLME, "js.one.rib.tellme") \
+    X(UI_JS_ONE_RIB_LATER, "js.one.rib.later") \
+    X(UI_JS_ONE_RIB_COLLAPSE, "js.one.rib.collapse") \
+    X(UI_JS_ONE_RIB_GUNDO, "js.one.rib.gundo") \
+    X(UI_JS_ONE_RIB_UNDO, "js.one.rib.undo") \
+    X(UI_JS_ONE_RIB_REDO, "js.one.rib.redo") \
+    X(UI_JS_ONE_RIB_GCLIP, "js.one.rib.gclip") \
+    X(UI_JS_ONE_RIB_PASTE, "js.one.rib.paste") \
+    X(UI_JS_ONE_RIB_CUT, "js.one.rib.cut") \
+    X(UI_JS_ONE_RIB_COPY, "js.one.rib.copy") \
+    X(UI_JS_ONE_RIB_PAINTER, "js.one.rib.painter") \
+    X(UI_JS_ONE_RIB_GTEXT, "js.one.rib.gtext") \
+    X(UI_JS_ONE_RIB_FONT, "js.one.rib.font") \
+    X(UI_JS_ONE_RIB_SIZE, "js.one.rib.size") \
+    X(UI_JS_ONE_RIB_BULLETS, "js.one.rib.bullets") \
+    X(UI_JS_ONE_RIB_NUMBERING, "js.one.rib.numbering") \
+    X(UI_JS_ONE_RIB_CLEAR, "js.one.rib.clear") \
+    X(UI_JS_ONE_RIB_BOLD, "js.one.rib.bold") \
+    X(UI_JS_ONE_RIB_ITALIC, "js.one.rib.italic") \
+    X(UI_JS_ONE_RIB_UNDERLINE, "js.one.rib.underline") \
+    X(UI_JS_ONE_RIB_STRIKE, "js.one.rib.strike") \
+    X(UI_JS_ONE_RIB_SUB, "js.one.rib.sub") \
+    X(UI_JS_ONE_RIB_SUPER, "js.one.rib.super") \
+    X(UI_JS_ONE_RIB_HIGHLIGHT, "js.one.rib.highlight") \
+    X(UI_JS_ONE_RIB_COLOUR, "js.one.rib.colour") \
+    X(UI_JS_ONE_RIB_OUTDENT, "js.one.rib.outdent") \
+    X(UI_JS_ONE_RIB_INDENT, "js.one.rib.indent") \
+    X(UI_JS_ONE_RIB_ALIGN, "js.one.rib.align") \
+    X(UI_JS_ONE_RIB_GSTYLES, "js.one.rib.gstyles") \
+    X(UI_JS_ONE_RIB_MORESTYLES, "js.one.rib.morestyles") \
+    X(UI_JS_ONE_RIB_GTAGS, "js.one.rib.gtags") \
+    X(UI_JS_ONE_RIB_TAG, "js.one.rib.tag") \
+    X(UI_JS_ONE_RIB_GSPELL, "js.one.rib.gspell") \
+    X(UI_JS_ONE_RIB_SPELLING, "js.one.rib.spelling") \
+    X(UI_JS_ONE_RIB_GINS, "js.one.rib.gins") \
+    X(UI_JS_ONE_RIB_TABLE, "js.one.rib.table") \
+    X(UI_JS_ONE_RIB_PICTURE, "js.one.rib.picture") \
+    X(UI_JS_ONE_RIB_LINK, "js.one.rib.link") \
+    X(UI_JS_ONE_RIB_GDRAW, "js.one.rib.gdraw") \
+    X(UI_JS_ONE_RIB_PEN, "js.one.rib.pen") \
+    X(UI_JS_ONE_RIB_GVIEW, "js.one.rib.gview") \
+    X(UI_JS_ONE_RIB_READER, "js.one.rib.reader") \
+    X(UI_JS_ONE_ST_P, "js.one.st.p") \
+    X(UI_JS_ONE_ST_H1, "js.one.st.h1") \
+    X(UI_JS_ONE_ST_H2, "js.one.st.h2") \
+    X(UI_JS_ONE_ST_H3, "js.one.st.h3") \
+    X(UI_JS_ONE_ST_H4, "js.one.st.h4") \
+    X(UI_JS_ONE_ST_H5, "js.one.st.h5") \
+    X(UI_JS_ONE_ST_H6, "js.one.st.h6") \
+    X(UI_JS_ONE_ST_TITLE, "js.one.st.title") \
+    X(UI_JS_ONE_ST_CITE, "js.one.st.cite") \
+    X(UI_JS_ONE_ST_QUOTE, "js.one.st.quote") \
+    X(UI_JS_ONE_ST_CODE, "js.one.st.code") \
     X(UI_ED_COMMANDS, "ed.commands") \
     X(UI_ED_SAVE_CTRL_S, "ed.save_ctrl_s") \
     X(UI_ED_UNDO, "ed.undo") \
@@ -910,6 +1042,72 @@ enum ui_id {
     X(UI_JS_ONE_PAGEUNSUPPORTED, "Not added: this document library cannot add pages through this server.") \
     X(UI_JS_ONE_PAGECONFLICT, "Not added: the section kept changing meanwhile. Try again.") \
     X(UI_JS_ONE_PAGEFAILED, "Not added: the server could not add the page.") \
+    X(UI_JS_ONE_CHGCONFLICT, "Not saved: someone changed this page meanwhile. Reload the page and make the change again.") \
+    X(UI_JS_ONE_CHGUNSUPPORTED, "Not saved: this document library cannot change pages through this server.") \
+    X(UI_JS_ONE_CHGBIG, "Not saved: too much text changed at once. Save smaller changes one after another.") \
+    X(UI_JS_ONE_PASTEBLOCKED, "The browser does not let the page read the clipboard: paste with Ctrl+V.") \
+    X(UI_JS_ONE_PICADDING, "Adding the picture\342\200\246") \
+    X(UI_JS_ONE_PICBIG, "The picture is too large: at most 60 MB.") \
+    X(UI_JS_ONE_PICKIND, "Only PNG and JPEG pictures can be added.") \
+    X(UI_JS_ONE_RIB_FILE, "File") \
+    X(UI_JS_ONE_RIB_HOME, "Home") \
+    X(UI_JS_ONE_RIB_INSERT, "Insert") \
+    X(UI_JS_ONE_RIB_DRAW, "Draw") \
+    X(UI_JS_ONE_RIB_VIEW, "View") \
+    X(UI_JS_ONE_RIB_PRINT, "Print") \
+    X(UI_JS_ONE_RIB_TELLME, "Tell me what you want to do") \
+    X(UI_JS_ONE_RIB_LATER, "not available in this version yet") \
+    X(UI_JS_ONE_RIB_COLLAPSE, "Collapse or expand the ribbon") \
+    X(UI_JS_ONE_RIB_GUNDO, "Undo") \
+    X(UI_JS_ONE_RIB_UNDO, "Undo") \
+    X(UI_JS_ONE_RIB_REDO, "Redo") \
+    X(UI_JS_ONE_RIB_GCLIP, "Clipboard") \
+    X(UI_JS_ONE_RIB_PASTE, "Paste") \
+    X(UI_JS_ONE_RIB_CUT, "Cut") \
+    X(UI_JS_ONE_RIB_COPY, "Copy") \
+    X(UI_JS_ONE_RIB_PAINTER, "Format Painter") \
+    X(UI_JS_ONE_RIB_GTEXT, "Basic Text") \
+    X(UI_JS_ONE_RIB_FONT, "Font") \
+    X(UI_JS_ONE_RIB_SIZE, "Font Size") \
+    X(UI_JS_ONE_RIB_BULLETS, "Bullets") \
+    X(UI_JS_ONE_RIB_NUMBERING, "Numbering") \
+    X(UI_JS_ONE_RIB_CLEAR, "Clear All Formatting") \
+    X(UI_JS_ONE_RIB_BOLD, "Bold") \
+    X(UI_JS_ONE_RIB_ITALIC, "Italic") \
+    X(UI_JS_ONE_RIB_UNDERLINE, "Underline") \
+    X(UI_JS_ONE_RIB_STRIKE, "Strikethrough") \
+    X(UI_JS_ONE_RIB_SUB, "Subscript") \
+    X(UI_JS_ONE_RIB_SUPER, "Superscript") \
+    X(UI_JS_ONE_RIB_HIGHLIGHT, "Text Highlight Color") \
+    X(UI_JS_ONE_RIB_COLOUR, "Font Color") \
+    X(UI_JS_ONE_RIB_OUTDENT, "Decrease Indent") \
+    X(UI_JS_ONE_RIB_INDENT, "Increase Indent") \
+    X(UI_JS_ONE_RIB_ALIGN, "Paragraph Alignment") \
+    X(UI_JS_ONE_RIB_GSTYLES, "Styles") \
+    X(UI_JS_ONE_RIB_MORESTYLES, "More Styles") \
+    X(UI_JS_ONE_RIB_GTAGS, "Tags") \
+    X(UI_JS_ONE_RIB_TAG, "Tag") \
+    X(UI_JS_ONE_RIB_GSPELL, "Spelling") \
+    X(UI_JS_ONE_RIB_SPELLING, "Spelling") \
+    X(UI_JS_ONE_RIB_GINS, "Insert") \
+    X(UI_JS_ONE_RIB_TABLE, "Table") \
+    X(UI_JS_ONE_RIB_PICTURE, "Pictures") \
+    X(UI_JS_ONE_RIB_LINK, "Link") \
+    X(UI_JS_ONE_RIB_GDRAW, "Tools") \
+    X(UI_JS_ONE_RIB_PEN, "Pen") \
+    X(UI_JS_ONE_RIB_GVIEW, "Views") \
+    X(UI_JS_ONE_RIB_READER, "Immersive Reader") \
+    X(UI_JS_ONE_ST_P, "Normal") \
+    X(UI_JS_ONE_ST_H1, "Heading 1") \
+    X(UI_JS_ONE_ST_H2, "Heading 2") \
+    X(UI_JS_ONE_ST_H3, "Heading 3") \
+    X(UI_JS_ONE_ST_H4, "Heading 4") \
+    X(UI_JS_ONE_ST_H5, "Heading 5") \
+    X(UI_JS_ONE_ST_H6, "Heading 6") \
+    X(UI_JS_ONE_ST_TITLE, "Page Title") \
+    X(UI_JS_ONE_ST_CITE, "Citation") \
+    X(UI_JS_ONE_ST_QUOTE, "Quote") \
+    X(UI_JS_ONE_ST_CODE, "Code") \
     X(UI_ED_COMMANDS, "Commands") \
     X(UI_ED_SAVE_CTRL_S, "Save (Ctrl+S)") \
     X(UI_ED_UNDO, "Undo") \

@@ -52,7 +52,8 @@
 static HTTP_SERVER_SESSION_ID g_sess;
 static HTTP_URL_GROUP_ID      g_group;
 static HANDLE                 g_queue;
-static HANDLE                *g_threads;
+/* the request threads, g_nthreads of them, by place (arr_ptr) */
+static $ARRAY_EMPTY(g_threads, HANDLE);
 static unsigned               g_nthreads;
 static int                    g_init;
 
@@ -76,10 +77,107 @@ static int                    g_init;
  * V1 structure, which is all we read. */
 typedef struct pctx {
     HTTP_REQUEST_V1 *req;
+    ULONG len;                  /* the bytes HTTP.sys wrote there         */
 } pctx;
 
-/* the $DESCRIPTOR initializer, for the elements of a table */
-#define HDR_ENTRY(lit, id) { { sizeof(lit) - 1, DSC$K_DTYPE_T, DSC$K_CLASS_S, (char *) (lit) }, (id) }
+/* A header's name and its number in HTTP.sys's table of the headers it
+ * knows. The name is a constant of its own (the compound literal of
+ * HDR_ENTRY, static at file scope); the table holds its address. */
+typedef struct hdr_name {
+    const struct dsc$descriptor *n;
+    int id;
+} hdr_name;
+#define HDR_ENTRY(lit, id) { &(const struct dsc$descriptor){ sizeof(lit) - 1, DSC$K_DTYPE_T, DSC$K_CLASS_S, \
+                                                           (char *) (lit) }, (id) }
+
+/* HTTP_HEADER_ID of http.h, the request's numbers: all of them,
+ * HttpHeaderRequestMaximum in number */
+static const hdr_name req_hdrs_[] = {
+    HDR_ENTRY("Cache-Control", HttpHeaderCacheControl),
+    HDR_ENTRY("Connection", HttpHeaderConnection),
+    HDR_ENTRY("Date", HttpHeaderDate),
+    HDR_ENTRY("Keep-Alive", HttpHeaderKeepAlive),
+    HDR_ENTRY("Pragma", HttpHeaderPragma),
+    HDR_ENTRY("Trailer", HttpHeaderTrailer),
+    HDR_ENTRY("Transfer-Encoding", HttpHeaderTransferEncoding),
+    HDR_ENTRY("Upgrade", HttpHeaderUpgrade),
+    HDR_ENTRY("Via", HttpHeaderVia),
+    HDR_ENTRY("Warning", HttpHeaderWarning),
+    HDR_ENTRY("Allow", HttpHeaderAllow),
+    HDR_ENTRY("Content-Length", HttpHeaderContentLength),
+    HDR_ENTRY("Content-Type", HttpHeaderContentType),
+    HDR_ENTRY("Content-Encoding", HttpHeaderContentEncoding),
+    HDR_ENTRY("Content-Language", HttpHeaderContentLanguage),
+    HDR_ENTRY("Content-Location", HttpHeaderContentLocation),
+    HDR_ENTRY("Content-MD5", HttpHeaderContentMd5),
+    HDR_ENTRY("Content-Range", HttpHeaderContentRange),
+    HDR_ENTRY("Expires", HttpHeaderExpires),
+    HDR_ENTRY("Last-Modified", HttpHeaderLastModified),
+    HDR_ENTRY("Accept", HttpHeaderAccept),
+    HDR_ENTRY("Accept-Charset", HttpHeaderAcceptCharset),
+    HDR_ENTRY("Accept-Encoding", HttpHeaderAcceptEncoding),
+    HDR_ENTRY("Accept-Language", HttpHeaderAcceptLanguage),
+    HDR_ENTRY("Authorization", HttpHeaderAuthorization),
+    HDR_ENTRY("Cookie", HttpHeaderCookie),
+    HDR_ENTRY("Expect", HttpHeaderExpect),
+    HDR_ENTRY("From", HttpHeaderFrom),
+    HDR_ENTRY("Host", HttpHeaderHost),
+    HDR_ENTRY("If-Match", HttpHeaderIfMatch),
+    HDR_ENTRY("If-Modified-Since", HttpHeaderIfModifiedSince),
+    HDR_ENTRY("If-None-Match", HttpHeaderIfNoneMatch),
+    HDR_ENTRY("If-Range", HttpHeaderIfRange),
+    HDR_ENTRY("If-Unmodified-Since", HttpHeaderIfUnmodifiedSince),
+    HDR_ENTRY("Max-Forwards", HttpHeaderMaxForwards),
+    HDR_ENTRY("Proxy-Authorization", HttpHeaderProxyAuthorization),
+    HDR_ENTRY("Referer", HttpHeaderReferer),
+    HDR_ENTRY("Range", HttpHeaderRange),
+    HDR_ENTRY("TE", HttpHeaderTe),
+    HDR_ENTRY("Translate", HttpHeaderTranslate),
+    HDR_ENTRY("User-Agent", HttpHeaderUserAgent),
+};
+/* the build fails if a header of http.h has no line here */
+_Static_assert(sizeof req_hdrs_ / sizeof req_hdrs_[0] == HttpHeaderRequestMaximum, "every request header of http.h");
+static const $ARRAY(req_hdrs, req_hdrs_);
+
+/* HTTP_HEADER_ID of http.h, the response's numbers: the first 20
+ * are those of a request, 20 and on its own - HttpHeaderResponseMaximum
+ * in number. Content-Type and Content-Length are set from the
+ * response's own fields (send_response). */
+static const hdr_name resp_hdrs_[] = {
+    HDR_ENTRY("Cache-Control", HttpHeaderCacheControl),
+    HDR_ENTRY("Connection", HttpHeaderConnection),
+    HDR_ENTRY("Date", HttpHeaderDate),
+    HDR_ENTRY("Keep-Alive", HttpHeaderKeepAlive),
+    HDR_ENTRY("Pragma", HttpHeaderPragma),
+    HDR_ENTRY("Trailer", HttpHeaderTrailer),
+    HDR_ENTRY("Transfer-Encoding", HttpHeaderTransferEncoding),
+    HDR_ENTRY("Upgrade", HttpHeaderUpgrade),
+    HDR_ENTRY("Via", HttpHeaderVia),
+    HDR_ENTRY("Warning", HttpHeaderWarning),
+    HDR_ENTRY("Allow", HttpHeaderAllow),
+    HDR_ENTRY("Content-Encoding", HttpHeaderContentEncoding),
+    HDR_ENTRY("Content-Language", HttpHeaderContentLanguage),
+    HDR_ENTRY("Content-Location", HttpHeaderContentLocation),
+    HDR_ENTRY("Content-MD5", HttpHeaderContentMd5),
+    HDR_ENTRY("Content-Range", HttpHeaderContentRange),
+    HDR_ENTRY("Expires", HttpHeaderExpires),
+    HDR_ENTRY("Last-Modified", HttpHeaderLastModified),
+    HDR_ENTRY("Accept-Ranges", HttpHeaderAcceptRanges),
+    HDR_ENTRY("Age", HttpHeaderAge),
+    HDR_ENTRY("ETag", HttpHeaderEtag),
+    HDR_ENTRY("Location", HttpHeaderLocation),
+    HDR_ENTRY("Proxy-Authenticate", HttpHeaderProxyAuthenticate),
+    HDR_ENTRY("Retry-After", HttpHeaderRetryAfter),
+    HDR_ENTRY("Server", HttpHeaderServer),
+    HDR_ENTRY("Set-Cookie", HttpHeaderSetCookie),
+    HDR_ENTRY("Vary", HttpHeaderVary),
+    HDR_ENTRY("WWW-Authenticate", HttpHeaderWwwAuthenticate),
+};
+/* the build fails if a header of http.h has no line here - but the two the
+ * response fields carry */
+_Static_assert(sizeof resp_hdrs_ / sizeof resp_hdrs_[0] == HttpHeaderResponseMaximum - 2,
+               "every response header of http.h but the two the response fields carry");
+static const $ARRAY(resp_hdrs, resp_hdrs_);
 
 /*
 * Function: same_name
@@ -112,6 +210,145 @@ static int same_name(const struct dsc$descriptor *a, const struct dsc$descriptor
 }
 
 /*
+* Function: hdr_find
+*
+* Description: The number HTTP.sys knows the header name by, from the table
+*              (req_hdrs or resp_hdrs); -1 for a name that is not in it.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       table      dsc$descriptor_a *  const           IN
+*       name       dsc$descriptor *    const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New: every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int hdr_find(const struct dsc$descriptor_a *table, const struct dsc$descriptor *name)
+{
+    DSC_IN(name);
+    ARR_IN(table);
+    DSC_IN(name);
+    const hdr_name *h;
+    size_t i;
+    int id = -1;
+    for (i = 0; id < 0 && i < arr_count(table); i++) {
+        h = (const hdr_name *) arr_ref(table, i, sizeof(hdr_name));
+        if (same_name(name, h->n)) id = h->id;
+    }
+    return id;
+}
+
+/*
+* Function: req_buf
+*
+* Description: The receive buffer of the request pc as the bytes HTTP.sys wrote
+*              into it: every address in the request is checked against it
+*              (dsc64_holds) before what it points to is read.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       pc         pctx *              const           IN
+*       b          dsc64$descriptor *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New: every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void req_buf(const pctx *pc, struct dsc64$descriptor *b)
+{
+    dsc64_view(b, pc->req, pc->len);
+}
+
+/*
+* Function: req_text
+*
+* Description: A view of the n bytes at p, which HTTP.sys says are part of the
+*              request rb: a header's name or value, the URL. Only if they lie
+*              inside the bytes it wrote and fit a descriptor - else an empty
+*              view and 0, as if the text were not there.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       rb         dsc64$descriptor *  const           IN
+*       p          void *              const           IN
+*       n          size_t              -               IN
+*       v          dsc$descriptor *    -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if rb is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New: every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int req_text(const struct dsc64$descriptor *rb, const void *p, size_t n, struct dsc$descriptor *v)
+{
+    DSC64_IN(rb);
+    int ok = n <= DSC_MAX && (n == 0 || dsc64_holds(rb, p, n));
+    dsc_view(v, ok && n ? p : (const void *) 0, ok ? n : 0u);
+    return ok;
+}
+
+/*
+* Function: req_table
+*
+* Description: A table HTTP.sys wrote into the request rb - count elements of
+*              elen bytes at p - as an array descriptor: only if all of it lies
+*              inside the bytes it wrote, else an empty table and 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       rb         dsc64$descriptor *  const           IN
+*       p          void *              const           IN
+*       elen       size_t              -               IN
+*       count      size_t              -               IN
+*       a          dsc$descriptor_a *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if rb is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New: every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int req_table(const struct dsc64$descriptor *rb, const void *p, size_t elen, size_t count,
+                     struct dsc$descriptor_a *a)
+{
+    DSC64_IN(rb);
+    /* count is a USHORT of the request and elen a structure's size: the
+     * product fits a 64-bit number */
+    int ok = count == 0 || dsc64_holds(rb, p, (uint64_t) elen * count);
+    arr_view(a, ok && count ? p : (const void *) 0, elen, ok ? count : 0u);
+    return ok;
+}
+
+/*
 * Function: known_header
 *
 * Description: The number HTTP.sys gives the request header name in
@@ -135,6 +372,7 @@ static int same_name(const struct dsc$descriptor *a, const struct dsc$descriptor
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -142,57 +380,7 @@ static int same_name(const struct dsc$descriptor *a, const struct dsc$descriptor
 static int known_header(const struct dsc$descriptor *name)
 {
     DSC_IN(name);
-    /* HTTP_HEADER_ID of http.h, the request's numbers: all of them,
-     * HttpHeaderRequestMaximum in number */
-    static const struct { struct dsc$descriptor n; int id; } k[] = {
-        HDR_ENTRY("Cache-Control", HttpHeaderCacheControl),
-        HDR_ENTRY("Connection", HttpHeaderConnection),
-        HDR_ENTRY("Date", HttpHeaderDate),
-        HDR_ENTRY("Keep-Alive", HttpHeaderKeepAlive),
-        HDR_ENTRY("Pragma", HttpHeaderPragma),
-        HDR_ENTRY("Trailer", HttpHeaderTrailer),
-        HDR_ENTRY("Transfer-Encoding", HttpHeaderTransferEncoding),
-        HDR_ENTRY("Upgrade", HttpHeaderUpgrade),
-        HDR_ENTRY("Via", HttpHeaderVia),
-        HDR_ENTRY("Warning", HttpHeaderWarning),
-        HDR_ENTRY("Allow", HttpHeaderAllow),
-        HDR_ENTRY("Content-Length", HttpHeaderContentLength),
-        HDR_ENTRY("Content-Type", HttpHeaderContentType),
-        HDR_ENTRY("Content-Encoding", HttpHeaderContentEncoding),
-        HDR_ENTRY("Content-Language", HttpHeaderContentLanguage),
-        HDR_ENTRY("Content-Location", HttpHeaderContentLocation),
-        HDR_ENTRY("Content-MD5", HttpHeaderContentMd5),
-        HDR_ENTRY("Content-Range", HttpHeaderContentRange),
-        HDR_ENTRY("Expires", HttpHeaderExpires),
-        HDR_ENTRY("Last-Modified", HttpHeaderLastModified),
-        HDR_ENTRY("Accept", HttpHeaderAccept),
-        HDR_ENTRY("Accept-Charset", HttpHeaderAcceptCharset),
-        HDR_ENTRY("Accept-Encoding", HttpHeaderAcceptEncoding),
-        HDR_ENTRY("Accept-Language", HttpHeaderAcceptLanguage),
-        HDR_ENTRY("Authorization", HttpHeaderAuthorization),
-        HDR_ENTRY("Cookie", HttpHeaderCookie),
-        HDR_ENTRY("Expect", HttpHeaderExpect),
-        HDR_ENTRY("From", HttpHeaderFrom),
-        HDR_ENTRY("Host", HttpHeaderHost),
-        HDR_ENTRY("If-Match", HttpHeaderIfMatch),
-        HDR_ENTRY("If-Modified-Since", HttpHeaderIfModifiedSince),
-        HDR_ENTRY("If-None-Match", HttpHeaderIfNoneMatch),
-        HDR_ENTRY("If-Range", HttpHeaderIfRange),
-        HDR_ENTRY("If-Unmodified-Since", HttpHeaderIfUnmodifiedSince),
-        HDR_ENTRY("Max-Forwards", HttpHeaderMaxForwards),
-        HDR_ENTRY("Proxy-Authorization", HttpHeaderProxyAuthorization),
-        HDR_ENTRY("Referer", HttpHeaderReferer),
-        HDR_ENTRY("Range", HttpHeaderRange),
-        HDR_ENTRY("TE", HttpHeaderTe),
-        HDR_ENTRY("Translate", HttpHeaderTranslate),
-        HDR_ENTRY("User-Agent", HttpHeaderUserAgent),
-    };
-    /* the build fails if a header of http.h has no line here */
-    _Static_assert(sizeof k / sizeof k[0] == HttpHeaderRequestMaximum, "every request header of http.h");
-    unsigned i;
-    for (i = 0; i < sizeof k / sizeof k[0]; i++)
-        if (same_name(name, &k[i].n)) return k[i].id;
-    return -1;
+    return hdr_find(&req_hdrs, name);
 }
 
 /*
@@ -218,6 +406,7 @@ static int known_header(const struct dsc$descriptor *name)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -225,21 +414,33 @@ static int known_header(const struct dsc$descriptor *name)
 static int get_header(rq *r, const struct dsc$descriptor *name, struct dsc$descriptor *view)
 {
     DSC_IN(name);
-    HTTP_REQUEST_V1 *q = ((pctx *) r->plat)->req;
-    int id = known_header(name);
-    USHORT i;
+    const pctx *pc = (const pctx *) r->plat;
+    HTTP_REQUEST_V1 *q = pc->req;
+    int id = known_header(name), found = 0, done = 0;
+    size_t i;
     struct dsc$descriptor nm;
+    struct dsc64$descriptor rb;        /* what HTTP.sys wrote */
+    struct dsc$descriptor_a known, unknown;
+    const HTTP_KNOWN_HEADER *h;
+    const HTTP_UNKNOWN_HEADER *u;
+    req_buf(pc, &rb);
+    dsc_view(view, (const void *) 0, 0);
     if (id >= 0) {
-        HTTP_KNOWN_HEADER *h = &q->Headers.KnownHeaders[id];
-        if (!h->pRawValue) return 0;
-        return $VMS_STATUS_SUCCESS(dsc_view(view, h->pRawValue, h->RawValueLength));
+        /* the table of the headers HTTP.sys knows: a part of the request */
+        ARR_OF(known, q->Headers.KnownHeaders);
+        h = (const HTTP_KNOWN_HEADER *) arr_ref(&known, (size_t) id, sizeof(HTTP_KNOWN_HEADER));
+        found = h->pRawValue && req_text(&rb, h->pRawValue, h->RawValueLength, view);
+    } else if (req_table(&rb, q->Headers.pUnknownHeaders, sizeof(HTTP_UNKNOWN_HEADER),
+                         q->Headers.UnknownHeaderCount, &unknown)) {
+        /* the first line of the name answers, whether its value can be
+         * had or not */
+        for (i = 0; !done && i < arr_count(&unknown); i++) {
+            u = (const HTTP_UNKNOWN_HEADER *) arr_ref(&unknown, i, sizeof(HTTP_UNKNOWN_HEADER));
+            done = req_text(&rb, u->pName, u->NameLength, &nm) && same_name(&nm, name);
+            if (done) found = req_text(&rb, u->pRawValue, u->RawValueLength, view);
+        }
     }
-    for (i = 0; i < q->Headers.UnknownHeaderCount; i++) {
-        HTTP_UNKNOWN_HEADER *u = &q->Headers.pUnknownHeaders[i];
-        dsc_view(&nm, u->pName, u->NameLength);
-        if (same_name(&nm, name)) return $VMS_STATUS_SUCCESS(dsc_view(view, u->pRawValue, u->RawValueLength));
-    }
-    return 0;
+    return found;
 }
 
 /*
@@ -265,6 +466,7 @@ static int get_header(rq *r, const struct dsc$descriptor *name, struct dsc$descr
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -272,18 +474,30 @@ static int get_header(rq *r, const struct dsc$descriptor *name, struct dsc$descr
 static int get_header_at(rq *r, const struct dsc$descriptor *name, unsigned nth, struct dsc$descriptor *view)
 {
     DSC_IN(name);
-    HTTP_REQUEST_V1 *q = ((pctx *) r->plat)->req;
-    USHORT i;
+    const pctx *pc = (const pctx *) r->plat;
+    HTTP_REQUEST_V1 *q = pc->req;
+    size_t i;
+    int found = 0, done = 0;
     struct dsc$descriptor nm;
+    struct dsc64$descriptor rb;        /* what HTTP.sys wrote */
+    struct dsc$descriptor_a unknown;
+    const HTTP_UNKNOWN_HEADER *u;
     if (known_header(name) >= 0) return nth == 0 && get_header(r, name, view);
-    for (i = 0; i < q->Headers.UnknownHeaderCount; i++) {
-        HTTP_UNKNOWN_HEADER *u = &q->Headers.pUnknownHeaders[i];
-        dsc_view(&nm, u->pName, u->NameLength);
-        if (!same_name(&nm, name)) continue;
-        if (nth == 0) return $VMS_STATUS_SUCCESS(dsc_view(view, u->pRawValue, u->RawValueLength));
-        nth--;
+    req_buf(pc, &rb);
+    dsc_view(view, (const void *) 0, 0);
+    if (req_table(&rb, q->Headers.pUnknownHeaders, sizeof(HTTP_UNKNOWN_HEADER), q->Headers.UnknownHeaderCount,
+                  &unknown)) {
+        /* the lines of the name, counted down to the nth */
+        for (i = 0; !done && i < arr_count(&unknown); i++) {
+            u = (const HTTP_UNKNOWN_HEADER *) arr_ref(&unknown, i, sizeof(HTTP_UNKNOWN_HEADER));
+            if (req_text(&rb, u->pName, u->NameLength, &nm) && same_name(&nm, name)) {
+                done = nth == 0;
+                if (done) found = req_text(&rb, u->pRawValue, u->RawValueLength, view);
+                else nth--;
+            }
+        }
     }
-    return 0;
+    return found;
 }
 
 /*
@@ -309,6 +523,7 @@ static int get_header_at(rq *r, const struct dsc$descriptor *name, unsigned nth,
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -316,48 +531,7 @@ static int get_header_at(rq *r, const struct dsc$descriptor *name, unsigned nth,
 static int resp_known(const struct dsc$descriptor *name)
 {
     DSC_IN(name);
-    /* HTTP_HEADER_ID of http.h, the response's numbers: the first 20
-     * are those of a request, 20 and on its own - HttpHeaderResponseMaximum
-     * in number. Content-Type and Content-Length are set from the
-     * response's own fields (send_response). */
-    static const struct { struct dsc$descriptor n; int id; } k[] = {
-        HDR_ENTRY("Cache-Control", HttpHeaderCacheControl),
-        HDR_ENTRY("Connection", HttpHeaderConnection),
-        HDR_ENTRY("Date", HttpHeaderDate),
-        HDR_ENTRY("Keep-Alive", HttpHeaderKeepAlive),
-        HDR_ENTRY("Pragma", HttpHeaderPragma),
-        HDR_ENTRY("Trailer", HttpHeaderTrailer),
-        HDR_ENTRY("Transfer-Encoding", HttpHeaderTransferEncoding),
-        HDR_ENTRY("Upgrade", HttpHeaderUpgrade),
-        HDR_ENTRY("Via", HttpHeaderVia),
-        HDR_ENTRY("Warning", HttpHeaderWarning),
-        HDR_ENTRY("Allow", HttpHeaderAllow),
-        HDR_ENTRY("Content-Encoding", HttpHeaderContentEncoding),
-        HDR_ENTRY("Content-Language", HttpHeaderContentLanguage),
-        HDR_ENTRY("Content-Location", HttpHeaderContentLocation),
-        HDR_ENTRY("Content-MD5", HttpHeaderContentMd5),
-        HDR_ENTRY("Content-Range", HttpHeaderContentRange),
-        HDR_ENTRY("Expires", HttpHeaderExpires),
-        HDR_ENTRY("Last-Modified", HttpHeaderLastModified),
-        HDR_ENTRY("Accept-Ranges", HttpHeaderAcceptRanges),
-        HDR_ENTRY("Age", HttpHeaderAge),
-        HDR_ENTRY("ETag", HttpHeaderEtag),
-        HDR_ENTRY("Location", HttpHeaderLocation),
-        HDR_ENTRY("Proxy-Authenticate", HttpHeaderProxyAuthenticate),
-        HDR_ENTRY("Retry-After", HttpHeaderRetryAfter),
-        HDR_ENTRY("Server", HttpHeaderServer),
-        HDR_ENTRY("Set-Cookie", HttpHeaderSetCookie),
-        HDR_ENTRY("Vary", HttpHeaderVary),
-        HDR_ENTRY("WWW-Authenticate", HttpHeaderWwwAuthenticate),
-    };
-    /* the build fails if a header of http.h has no line here - but the
-     * two the response fields carry */
-    _Static_assert(sizeof k / sizeof k[0] == HttpHeaderResponseMaximum - 2,
-                   "every response header of http.h but the two the response fields carry");
-    unsigned i;
-    for (i = 0; i < sizeof k / sizeof k[0]; i++)
-        if (same_name(name, &k[i].n)) return k[i].id;
-    return -1;
+    return hdr_find(&resp_hdrs, name);
 }
 
 /*
@@ -422,52 +596,90 @@ static const struct dsc$descriptor *reason(int st)
 *
 * Parameters:
 *
-*       Parameter  Datatype          const/volatile  Input/Output/Both
-*       out        dsc$descriptor *  -               IN/OUT
-*       sa         SOCKADDR *        const           IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       out        dsc$descriptor *    -               IN/OUT
+*       sa         dsc64$descriptor *  const           IN
 *
-* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
-*               valid descriptor.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out or sa
+*               are not a valid descriptor.
 *               Can give the memory of out back (it is empty then).
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void addr_text(struct dsc$descriptor *out, const SOCKADDR *sa)
+static void addr_text(struct dsc$descriptor *out, const struct dsc64$descriptor *sa)
 {
     DSC_IN(out);
+    DSC64_IN(sa);
     static const $DESCRIPTOR(k_unknown, "?");
     static const $DESCRIPTOR(k_dot, ".");
     static const $DESCRIPTOR(k_colon, ":");
-    static const $DESCRIPTOR(hxd, "0123456789abcdef");
-    const char *hx = hxd.dsc$a_pointer;
+    uint64_t family = 0, v;
+    struct dsc$descriptor group;       /* a group of an IPv6 address */
+    int i;
     str$free1_dx(out);
-    if (sa && sa->sa_family == AF_INET) {
-        const unsigned char *a = (const unsigned char *) &((const SOCKADDR_IN *) sa)->sin_addr;
-        int i;
+    /* the family first, then the address - each read only where the bytes
+     * are there (rd_try): a structure cut short is an address unknown */
+    rd_try(sa, offsetof(SOCKADDR, sa_family), sizeof(ADDRESS_FAMILY), &family);
+    if (family == AF_INET && sa->dsc64$q_length >= sizeof(SOCKADDR_IN)) {
         for (i = 0; i < 4; i++) {
             if (i) str$append(out, &k_dot);
-            dsc_append_u64(out, a[i]);
+            rd_try(sa, offsetof(SOCKADDR_IN, sin_addr) + (uint64_t) i, 1, &v);
+            dsc_append_u64(out, v);
         }
-    } else if (sa && sa->sa_family == AF_INET6) {
-        const unsigned char *a = (const unsigned char *) &((const SOCKADDR_IN6 *) sa)->sin6_addr;
-        int i;
+    } else if (family == AF_INET6 && sa->dsc64$q_length >= sizeof(SOCKADDR_IN6)) {
+        /* eight groups of two bytes, each as four hex digits */
         for (i = 0; i < 16; i += 2) {
-            char t[4];
-            struct dsc$descriptor group;
-            t[0] = hx[a[i] >> 4]; t[1] = hx[a[i] & 15]; t[2] = hx[a[i + 1] >> 4]; t[3] = hx[a[i + 1] & 15];
-            dsc_view(&group, t, 4);
+            dsc64_text(&group, sa, offsetof(SOCKADDR_IN6, sin6_addr) + (uint64_t) i, 2);
             if (i) str$append(out, &k_colon);
-            str$append(out, &group);
+            dsc_append_hex(out, &group);
         }
     } else {
         str$copy_dx(out, &k_unknown);
     }
+}
+
+/*
+* Function: known_put
+*
+* Description: Header id of the response's table of the headers HTTP.sys knows
+*              by number: the text v, as its address and its length - both the
+*              descriptor's. An id outside the table is a program error.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       known      dsc$descriptor_a *  const           IN
+*       id         int                 -               IN
+*       v          dsc$descriptor *    const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if v is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New: every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void known_put(const struct dsc$descriptor_a *known, int id, const struct dsc$descriptor *v)
+{
+    DSC_IN(v);
+    ARR_IN(known);
+    DSC_IN(v);
+    HTTP_KNOWN_HEADER *h;
+    PROGRAM_ERROR_IF(id < 0, "no header HTTP.sys knows");
+    h = (HTTP_KNOWN_HEADER *) arr_ref(known, (size_t) id, sizeof(HTTP_KNOWN_HEADER));
+    h->pRawValue = v->dsc$a_pointer;
+    h->RawValueLength = v->dsc$w_length;
 }
 
 /*
@@ -493,6 +705,7 @@ static void addr_text(struct dsc$descriptor *out, const SOCKADDR *sa)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -502,6 +715,8 @@ static void send_response(HTTP_REQUEST_V1 *q, rq *r)
     HTTP_RESPONSE_V2 full;
     HTTP_RESPONSE_V1 *resp1 = (HTTP_RESPONSE_V1 *) &full;
     HTTP_UNKNOWN_HEADER uh[RQ_NHDR];
+    struct dsc$descriptor_a known, unknown;    /* the two header tables, by place */
+    HTTP_UNKNOWN_HEADER *u;
     HTTP_DATA_CHUNK chunk;
     $DESCRIPTOR_D(cl);
     HANDLE fh = INVALID_HANDLE_VALUE;
@@ -529,22 +744,24 @@ static void send_response(HTTP_REQUEST_V1 *q, rq *r)
     }
     resp1->pReason = rs->dsc$a_pointer;
     resp1->ReasonLength = rs->dsc$w_length;
-    resp1->Headers.KnownHeaders[HttpHeaderContentType].pRawValue = r->ctype.dsc$a_pointer;
-    resp1->Headers.KnownHeaders[HttpHeaderContentType].RawValueLength = r->ctype.dsc$w_length;
+    ARR_OF(known, resp1->Headers.KnownHeaders);
+    ARR_OF(unknown, uh);
+    known_put(&known, HttpHeaderContentType, &r->ctype);
     /* the Content-Length text lives in cl until the response is sent */
     if (!$VMS_STATUS_SUCCESS(dsc_append_u64(&cl, len))) return;
-    resp1->Headers.KnownHeaders[HttpHeaderContentLength].pRawValue = cl.dsc$a_pointer;
-    resp1->Headers.KnownHeaders[HttpHeaderContentLength].RawValueLength = cl.dsc$w_length;
+    known_put(&known, HttpHeaderContentLength, &cl);
     for (i = 0; i < r->nh; i++) {
-        int k = resp_known(&r->hname[i]);
+        int k = resp_known(rq_hname(r, i));
         if (k >= 0) {
-            resp1->Headers.KnownHeaders[k].pRawValue = r->hval[i].dsc$a_pointer;
-            resp1->Headers.KnownHeaders[k].RawValueLength = r->hval[i].dsc$w_length;
+            known_put(&known, k, rq_hval(r, i));
         } else {
-            uh[nu].pName = r->hname[i].dsc$a_pointer;
-            uh[nu].NameLength = r->hname[i].dsc$w_length;
-            uh[nu].pRawValue = r->hval[i].dsc$a_pointer;
-            uh[nu].RawValueLength = r->hval[i].dsc$w_length;
+            /* HTTP.sys takes each text as its address and its length: both
+             * the descriptor's */
+            u = (HTTP_UNKNOWN_HEADER *) arr_ref(&unknown, (size_t) nu, sizeof(HTTP_UNKNOWN_HEADER));
+            u->pName = rq_hname(r, i)->dsc$a_pointer;
+            u->NameLength = rq_hname(r, i)->dsc$w_length;
+            u->pRawValue = rq_hval(r, i)->dsc$a_pointer;
+            u->RawValueLength = rq_hval(r, i)->dsc$w_length;
             nu++;
         }
     }
@@ -684,7 +901,7 @@ static void receive_failed(unsigned thread, ULONG rc, ULONG *last, unsigned *rep
 *       arg        LPVOID    -               IN
 *
 * Side effects: Through app_handle, receive_failed, send_response,
-*               simple_error: changes dsc_nul, g_disc_mtx, g_docs_lo,
+*               simple_error: changes dsc_nul, g_disc_mtx, g_docs_lo_,
 *               g_docs_mtx, g_edit_busy, g_evicted, g_evsrc, g_gate_mtx and 14
 *               more; writes files, pipes or devices; creates, moves or deletes
 *               files and directories; opens or creates files; starts, ends or
@@ -696,6 +913,7 @@ static void receive_failed(unsigned thread, ULONG rc, ULONG *last, unsigned *rep
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -704,10 +922,12 @@ static DWORD WINAPI worker(LPVOID arg)
 {
     static const $DESCRIPTOR(k_zone, "RQ_");
     static const $DESCRIPTOR(k_root, "/");
+    static const $DESCRIPTOR(k_qm, "?");
     unsigned n = (unsigned) (uintptr_t) arg, zone;
     ULONG cap = REQ_BUF;
     HTTP_REQUEST_V1 *q = (HTTP_REQUEST_V1 *) zalloc(0, cap);
     unsigned char *body = (unsigned char *) zalloc(0, RQ_MAX_FORM + 1);
+    struct dsc64$descriptor bodyd;     /* the body's room, every byte through it */
     rq *r = (rq *) zalloc(0, sizeof(rq));
     pctx pc;
     ULONG last_err = NO_ERROR;
@@ -720,15 +940,17 @@ static DWORD WINAPI worker(LPVOID arg)
     zone = app_new_zone(&name);
     str$free1_dx(&name);
     if (!q || !body || !r || !zone) return 1;
+    dsc64_view(&bodyd, body, RQ_MAX_FORM + 1);
 
     for (;;) {
         HTTP_REQUEST_ID id = HTTP_NULL_ID;
         ULONG got = 0, rc;
-        size_t blen = 0;
-        int too_big = 0;
-        USHORT i;
-        const char *raw, *qm;
-        size_t rawlen;
+        size_t blen = 0, i, k;
+        int too_big = 0, qpos;
+        struct dsc64$descriptor rb, from, rest;    /* what HTTP.sys wrote; a piece of the body; its room */
+        struct dsc$descriptor_a chunks;
+        struct dsc$descriptor url;
+        const HTTP_DATA_CHUNK *c;
 
         mem_fill(q, 0, cap);
         rc = HttpReceiveHttpRequest(g_queue, id, HTTP_RECEIVE_REQUEST_FLAG_COPY_BODY, (PHTTP_REQUEST) q, cap, &got, NULL);
@@ -766,55 +988,86 @@ static DWORD WINAPI worker(LPVOID arg)
             continue;
         }
 
-        /* body: what HTTP.sys copied with the head, then the rest */
-        for (i = 0; i < q->EntityChunkCount; i++) {
-            HTTP_DATA_CHUNK *c = &q->pEntityChunks[i];
-            if (c->DataChunkType != HttpDataChunkFromMemory) continue;
-            if (blen + c->FromMemory.BufferLength > RQ_MAX_FORM) { too_big = 1; break; }
-            mem_move(body + blen, c->FromMemory.pBuffer, c->FromMemory.BufferLength);
-            blen += c->FromMemory.BufferLength;
+        /* every address HTTP.sys wrote into the request is checked
+         * against the bytes it wrote (rb) before what it points to is read */
+        pc.req = q;
+        pc.len = got;
+        req_buf(&pc, &rb);
+
+        /* body: what HTTP.sys copied with the head, then the rest. A table
+         * of pieces, or a piece, that is not inside what HTTP.sys wrote is
+         * a body that cannot be had: too_big, and the request is answered
+         * without it. */
+        if (!req_table(&rb, q->pEntityChunks, sizeof(HTTP_DATA_CHUNK), q->EntityChunkCount, &chunks)) too_big = 1;
+        for (i = 0; !too_big && i < arr_count(&chunks); i++) {
+            c = (const HTTP_DATA_CHUNK *) arr_ref(&chunks, i, sizeof(HTTP_DATA_CHUNK));
+            if (c->DataChunkType == HttpDataChunkFromMemory) {
+                too_big = blen + c->FromMemory.BufferLength > RQ_MAX_FORM ||
+                          !dsc64_holds(&rb, c->FromMemory.pBuffer, c->FromMemory.BufferLength);
+                if (!too_big) {
+                    dsc64_view(&from, c->FromMemory.pBuffer, c->FromMemory.BufferLength);
+                    wr_set(&bodyd, blen, &from);
+                    blen += c->FromMemory.BufferLength;
+                }
+            }
         }
         while (!too_big && (q->Flags & HTTP_REQUEST_FLAG_MORE_ENTITY_BODY_EXISTS)) {
-            ULONG k = 0;
-            rc = HttpReceiveRequestEntityBody(g_queue, q->RequestId, 0, body + blen,
-                                              (ULONG) (RQ_MAX_FORM + 1 - blen), &k, NULL);
+            ULONG got_body = 0;
+            /* into the room that is left: one byte more than a form may
+             * have, so that a longer body is seen to be too big */
+            dsc64_part(&rest, &bodyd, blen, RQ_MAX_FORM + 1 - blen);
+            rc = HttpReceiveRequestEntityBody(g_queue, q->RequestId, 0, rest.dsc64$pq_pointer,
+                                              (ULONG) rest.dsc64$q_length, &got_body, NULL);
             if (rc == ERROR_HANDLE_EOF) break;
             if (rc != NO_ERROR) break;
-            blen += k;
+            blen += got_body;
             if (blen > RQ_MAX_FORM) too_big = 1;
         }
 
         rq_begin(r, zone);
         r->method = q->Verb == HttpVerbGET ? M_GET : q->Verb == HttpVerbPOST ? M_POST :
                     q->Verb == HttpVerbHEAD ? M_HEAD : M_OTHER;
-        /* pRawUrl: the request target as sent ("/oo/view?..."); an
-         * absolute form ("https://host/oo/...") is reduced to its path */
-        raw = q->pRawUrl ? q->pRawUrl : k_root.dsc$a_pointer;
-        rawlen = q->pRawUrl ? q->RawUrlLength : 1;
-        if (rawlen > 7 && raw[0] != '/') {
-            size_t k = 0, slashes = 0;
-            while (k < rawlen && slashes < 3) {
-                if (raw[k] == '/') slashes++;
+        /* pRawUrl: the request target as sent ("/oo/view?..."), a view
+         * into the receive buffer; one that is not inside what HTTP.sys
+         * wrote is cut to nothing and finds no handler. An absolute form
+         * ("https://host/oo/...") is reduced to its path. */
+        if (q->pRawUrl) req_text(&rb, q->pRawUrl, q->RawUrlLength, &url);
+        else dsc_part(&url, &k_root, 0, 1);
+        if (url.dsc$w_length > 7 && ch_at(&url, 0) != '/') {
+            size_t slashes = 0;
+            k = 0;
+            while (k < url.dsc$w_length && slashes < 3) {
+                if (ch_at(&url, k) == '/') slashes++;
                 if (slashes < 3) k++;
             }
-            raw += k;
-            rawlen -= k;
-            if (rawlen == 0) { raw = k_root.dsc$a_pointer; rawlen = 1; }
+            dsc_part(&url, &url, k, DSC_MAX);
+            if (url.dsc$w_length == 0) dsc_part(&url, &k_root, 0, 1);
         }
-        for (qm = raw; qm < raw + rawlen && *qm != '?'; qm++)
-            ;
-        /* views into the receive buffer; a request target longer than a
-         * descriptor can hold is cut to nothing and finds no handler */
-        dsc_view(&r->path, raw, (size_t) (qm - raw));
-        if (qm < raw + rawlen) dsc_view(&r->query, qm + 1, (size_t) (raw + rawlen - qm - 1));
-        else dsc_view(&r->query, NULL, 0);
+        /* the path up to the first '?', the query behind it (STR$POSITION:
+         * its place counted from 1, 0 if there is none) */
+        qpos = str$position(&url, &k_qm, NULL);
+        if (qpos) {
+            dsc_part(&r->path, &url, 0, (size_t) qpos - 1u);
+            dsc_part(&r->query, &url, (size_t) qpos, DSC_MAX);
+        } else {
+            dsc_part(&r->path, &url, 0, DSC_MAX);
+            dsc_view(&r->query, (const void *) 0, 0);
+        }
         /* the body as a view of the receive buffer; none of it when it was
          * too big (body_too_big says so) */
-        dsc64_view(&r->body, body, too_big ? 0 : blen);
+        dsc64_part(&r->body, &bodyd, 0, too_big ? 0 : blen);
         r->body_too_big = too_big;
-        addr_text(&remote, q->Address.pRemoteAddress);
+        {
+            /* the remote address, as far as it lies inside what HTTP.sys
+             * wrote: an IPv6 one's structure is the longer */
+            struct dsc64$descriptor sa;
+            const void *at = q->Address.pRemoteAddress;
+            if (dsc64_holds(&rb, at, sizeof(SOCKADDR_IN6))) dsc64_view(&sa, at, sizeof(SOCKADDR_IN6));
+            else if (dsc64_holds(&rb, at, sizeof(SOCKADDR_IN))) dsc64_view(&sa, at, sizeof(SOCKADDR_IN));
+            else dsc64_view(&sa, (const void *) 0, 0);
+            addr_text(&remote, &sa);
+        }
         dsc_part(&r->remote, &remote, 0, remote.dsc$w_length);
-        pc.req = q;
         r->plat = &pc;
         r->header = get_header;
         r->header_at = get_header_at;
@@ -919,8 +1172,7 @@ static int add_prefix(const config *c, const url_t *host, const struct dsc$descr
 *               valid descriptor.
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config.
-*               Changes g_group, g_init, g_nthreads, g_queue, g_sess and
-*               g_threads.
+*               Changes g_group, g_init, g_nthreads, g_queue and g_sess.
 *               Starts threads (CreateThread).
 *               Changes the HTTP.sys configuration (HttpCreateRequestQueue,
 *               HttpCreateServerSession, HttpCreateUrlGroup, HttpInitialize,
@@ -935,6 +1187,7 @@ static int add_prefix(const config *c, const url_t *host, const struct dsc$descr
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1009,11 +1262,10 @@ int httpsys_start(const config *c, struct dsc$descriptor *err)
     }
 
     g_nthreads = c->threads;
-    g_threads = (HANDLE *) zalloc(0, sizeof(HANDLE) * g_nthreads);
-    if (!g_threads) return 0;
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&g_threads, sizeof(HANDLE), g_nthreads, 0))) return 0;
     for (i = 0; i < g_nthreads; i++) {
-        g_threads[i] = CreateThread(NULL, 0, worker, (LPVOID) (uintptr_t) i, 0, NULL);
-        if (!g_threads[i]) { win_error(err, &m_thread, GetLastError()); return 0; }
+        arr_set_ptr(&g_threads, i, CreateThread(NULL, 0, worker, (LPVOID) (uintptr_t) i, 0, NULL));
+        if (!arr_ptr(&g_threads, i)) { win_error(err, &m_thread, GetLastError()); return 0; }
     }
     return 1;
 }
@@ -1047,7 +1299,7 @@ int httpsys_start(const config *c, struct dsc$descriptor *err)
 *       tick       void (*)(void)  -               IN
 *       limit_ms   unsigned        -               IN
 *
-* Side effects: Changes g_group, g_init, g_queue, g_sess and g_threads.
+* Side effects: Changes g_group, g_init, g_queue and g_sess.
 *               Changes the HTTP.sys configuration (HttpCloseRequestQueue,
 *               HttpCloseServerSession, HttpCloseUrlGroup,
 *               HttpShutdownRequestQueue, HttpTerminate).
@@ -1058,6 +1310,7 @@ int httpsys_start(const config *c, struct dsc$descriptor *err)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1069,23 +1322,23 @@ int httpsys_stop(void (*tick)(void), unsigned limit_ms)
     int all = 1;
     /* every HttpReceiveHttpRequest returns ERROR_OPERATION_ABORTED */
     if (g_queue) HttpShutdownRequestQueue(g_queue);
-    if (g_threads) {
-        for (i = 0; i < g_nthreads; i++) {
-            if (!g_threads[i]) continue;
+    if (arr_count(&g_threads)) {
+        for (i = 0; i < arr_count(&g_threads); i++) {
+            HANDLE th = (HANDLE) arr_ptr(&g_threads, i);
+            if (!th) continue;
             for (;;) {
                 /* again each round: a send may have begun after the last */
                 if (g_queue) CancelIoEx(g_queue, NULL);
-                if (WaitForSingleObject(g_threads[i], 2000) != WAIT_TIMEOUT) break;
+                if (WaitForSingleObject(th, 2000) != WAIT_TIMEOUT) break;
                 if (tick) tick();
                 if (plat_mono_ms() - t0 >= limit_ms) { all = 0; break; }
             }
             if (!all) break;
-            CloseHandle(g_threads[i]);
-            g_threads[i] = NULL;
+            CloseHandle(th);
+            arr_set_ptr(&g_threads, i, NULL);
         }
         if (!all) return 0;
-        zfree(0, g_threads);
-        g_threads = NULL;
+        arr_free1(&g_threads, 0);
     }
     if (g_group) HttpCloseUrlGroup(g_group);
     if (g_queue) HttpCloseRequestQueue(g_queue);

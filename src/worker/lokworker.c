@@ -53,6 +53,7 @@
  * every spreadsheet and every presentation.
  */
 #include "dsc.h"
+#include "dscacc.h"   /* every byte and element through its descriptor (rule 21) */
 #include "wopiblk.h"   /* the server's control block ids */
 #include "buf.h"
 #include "wframe.h"
@@ -689,6 +690,7 @@ static void quit(int code)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-13  Bruli       Claude       Its check of path strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -700,33 +702,35 @@ static int file_url(struct dsc$descriptor *out, const struct dsc$descriptor *pat
     static const $DESCRIPTOR(k_scheme, "file://");
     static const $DESCRIPTOR(k_slash, "/");
     static const $DESCRIPTOR(hx, "0123456789ABCDEF");
-    char t[96];
+    char t_[96];
+    struct dsc$descriptor t, piece;
     size_t i, k = 0;
-    struct dsc$descriptor piece;
-    const char *p = path->dsc$a_pointer;
+    unsigned int c;
     /* a Windows path ("C:\...") gets the third slash of file:///C:/ */
-    int lead = path->dsc$w_length && p[0] != '/' && p[0] != '\\';
+    int lead = path->dsc$w_length && ch_at(path, 0) != '/' && ch_at(path, 0) != '\\';
     if (!$VMS_STATUS_SUCCESS(lead ? str$concat(out, &k_scheme, &k_slash, DSC_END) : str$copy_dx(out, &k_scheme)))
         return 0;
-    /* collected in t and appended in pieces, not one STR$APPEND per byte */
+    /* collected in t and appended in pieces, not one STR$APPEND per byte;
+     * every character read and written through its descriptor */
+    dsc_view(&t, t_, sizeof t_);
     for (i = 0; i < path->dsc$w_length; i++) {
-        unsigned char c = (unsigned char) p[i];
-        if (k + 3 > sizeof t) {
-            dsc_view(&piece, t, k);
+        c = ch_at(path, i);
+        if (k + 3 > sizeof t_) {
+            dsc_part(&piece, &t, 0, (unsigned short) k);
             if (!$VMS_STATUS_SUCCESS(str$append(out, &piece))) return 0;
             k = 0;
         }
         if (c == '\\') c = '/';
         if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' ||
             c == '_' || c == '~' || c == '/' || c == ':') {
-            t[k++] = (char) c;
+            ch_put(&t, k++, c);
         } else {
-            t[k++] = '%';
-            t[k++] = hx.dsc$a_pointer[c >> 4];
-            t[k++] = hx.dsc$a_pointer[c & 15];
+            ch_put(&t, k++, '%');
+            ch_put(&t, k++, ch_at(&hx, c >> 4));
+            ch_put(&t, k++, ch_at(&hx, c & 15u));
         }
     }
-    dsc_view(&piece, t, k);
+    dsc_part(&piece, &t, 0, (unsigned short) k);
     return $VMS_STATUS_SUCCESS(str$append(out, &piece));
 }
 
@@ -799,7 +803,8 @@ static int to_utf16(struct dsc$descriptor *w, const struct dsc$descriptor *s)
  * libraries tried (0: not tried), and of setting up the search order. Kept
  * at the moment of the failure - by the time the worker reports, later
  * calls have replaced what GetLastError() says. */
-static DWORD g_load_err[2];
+static DWORD g_load_err_[2];
+static const $ARRAY(g_load_err, g_load_err_);   /* each code by index */
 static DWORD g_load_dirs_err;
 
 /*
@@ -820,13 +825,14 @@ static DWORD g_load_dirs_err;
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if lodir is not
 *               a valid descriptor.
-*               Changes g_load_dirs_err and g_load_err.
+*               Changes g_load_dirs_err and g_load_err_.
 *               Loads libraries into the process (LoadLibraryExW).
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -836,8 +842,10 @@ static void *load_lo(const struct dsc$descriptor *lodir)
     DSC_IN(lodir);
     static const $DESCRIPTOR(k_merged, "\\mergedlo.dll");
     static const $DESCRIPTOR(k_app, "\\sofficeapp.dll");
-    static const struct dsc$descriptor *const names[] = { &k_merged, &k_app };
+    static const struct dsc$descriptor *const names_[] = { &k_merged, &k_app };
+    static const $ARRAY(names, names_);
     $DESCRIPTOR_D(wdir);
+    HMODULE h = NULL;
     unsigned i;
     if (!to_utf16(&wdir, lodir)) {
         g_load_dirs_err = ERROR_NOT_ENOUGH_MEMORY;
@@ -852,22 +860,23 @@ static void *load_lo(const struct dsc$descriptor *lodir)
         return NULL;
     }
     str$free1_dx(&wdir);
-    for (i = 0; i < 2; i++) {
+    /* the libraries in order, the first that loads; why each did not is
+     * kept by its place (diag_load) */
+    for (i = 0; !h && i < 2u; i++) {
         $DESCRIPTOR_D(p);
         $DESCRIPTOR_D(wp);
-        HMODULE h = NULL;
-        if ($VMS_STATUS_SUCCESS(str$concat(&p, lodir, names[i], DSC_END)) && to_utf16(&wp, &p)) {
+        if ($VMS_STATUS_SUCCESS(str$concat(&p, lodir, (const struct dsc$descriptor *) arr_ptr(&names, i), DSC_END)) &&
+            to_utf16(&wp, &p)) {
             h = LoadLibraryExW(WZ(&wp), NULL,
                                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-            if (!h) g_load_err[i] = GetLastError();
+            if (!h) arr_set_u32(&g_load_err, i, (uint32_t) GetLastError());
         } else {
-            g_load_err[i] = ERROR_NOT_ENOUGH_MEMORY;
+            arr_set_u32(&g_load_err, i, ERROR_NOT_ENOUGH_MEMORY);
         }
         str$free1_dx(&p);
         str$free1_dx(&wp);
-        if (h) return (void *) h;
     }
-    return NULL;
+    return (void *) h;
 }
 
 /*
@@ -919,6 +928,7 @@ static void *sym(void *lib, const struct dsc$descriptor *name)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -937,7 +947,8 @@ static void diag_code(DWORD e)
     static const $DESCRIPTOR(h_init, "a DLL failed to initialise - often the process may not use the window "
                                      "station or desktop");
     static const $DESCRIPTOR(h_policy, "blocked by a software restriction or application control policy");
-    static const struct { DWORD code; const struct dsc$descriptor *text; } known[] = {
+    typedef struct { DWORD code; const struct dsc$descriptor *text; } known_t;
+    static const known_t known_[] = {
         { ERROR_ACCESS_DENIED, &h_denied },       /* 5 */
         { ERROR_NOT_ENOUGH_MEMORY, &h_mem },      /* 8 */
         { ERROR_OUTOFMEMORY, &h_mem },            /* 14 */
@@ -949,14 +960,17 @@ static void diag_code(DWORD e)
         { ERROR_COMMITMENT_LIMIT, &h_mem },       /* 1455 */
         { 4551, &h_policy }                       /* ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION */
     };
+    static const $ARRAY(known, known_);
+    known_t k;
     unsigned i;
+    int found = 0;
     str$append(&g_diag, &k_blank);
     dsc_append_u64(&g_diag, e);
-    for (i = 0; i < sizeof known / sizeof known[0]; i++) {
-        if (known[i].code == e) {
-            str$concat(&g_diag, &g_diag, &k_open, known[i].text, &k_close, DSC_END);
-            break;
-        }
+    /* the code's words, where it is one of the known */
+    for (i = 0; !found && i < arr_count(&known); i++) {
+        arr_get(&k, sizeof k, &known, i);
+        found = k.code == e;
+        if (found) str$concat(&g_diag, &g_diag, &k_open, k.text, &k_close, DSC_END);
     }
 }
 
@@ -1007,7 +1021,8 @@ static void diag_load(const struct dsc$descriptor *what)
     static const $DESCRIPTOR(n_user32, "user32.dll");
     static const $DESCRIPTOR(k_alone, ", user32.dll alone:");
     static const $DESCRIPTOR(k_loads, " loads");
-    static const struct dsc$descriptor *const names[] = { &n_merged, &n_app };
+    static const struct dsc$descriptor *const names_[] = { &n_merged, &n_app };
+    static const $ARRAY(names, names_);
     unsigned i, shown = 0;
     if (g_diag.dsc$w_length) str$append(&g_diag, &k_join);
     str$concat(&g_diag, &g_diag, what, &k_sep, DSC_END);
@@ -1016,13 +1031,14 @@ static void diag_load(const struct dsc$descriptor *what)
         diag_code(g_load_dirs_err);
         return;
     }
-    for (i = 0; i < 2; i++) {
-        if (!g_load_err[i]) continue;
-        if (shown++) str$append(&g_diag, &k_comma);
-        str$append(&g_diag, names[i]);
-        diag_code(g_load_err[i]);
+    for (i = 0; i < 2u; i++) {
+        if (arr_u32(&g_load_err, i)) {
+            if (shown++) str$append(&g_diag, &k_comma);
+            str$append(&g_diag, (const struct dsc$descriptor *) arr_ptr(&names, i));
+            diag_code(arr_u32(&g_load_err, i));
+        }
     }
-    if (g_load_err[0] == ERROR_DLL_INIT_FAILED || g_load_err[1] == ERROR_DLL_INIT_FAILED) {
+    if (arr_u32(&g_load_err, 0) == ERROR_DLL_INIT_FAILED || arr_u32(&g_load_err, 1) == ERROR_DLL_INIT_FAILED) {
         $DESCRIPTOR_D(w);
         /* from System32 and nowhere else */
         if (to_utf16(&w, &n_user32)) {
@@ -1059,6 +1075,7 @@ static void diag_load(const struct dsc$descriptor *what)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1068,17 +1085,19 @@ static void *load_lo(const struct dsc$descriptor *lodir)
     DSC_IN(lodir);
     static const $DESCRIPTOR(k_merged, "/libmergedlo.so");
     static const $DESCRIPTOR(k_app, "/libsofficeapp.so");
-    static const struct dsc$descriptor *const names[] = { &k_merged, &k_app };
+    static const struct dsc$descriptor *const names_[] = { &k_merged, &k_app };
+    static const $ARRAY(names, names_);
     unsigned i;
-    for (i = 0; i < 2; i++) {
+    void *h = NULL;
+    /* the libraries in order, the first that loads */
+    for (i = 0; !h && i < 2u; i++) {
         $DESCRIPTOR_D(p);
-        void *h = NULL;
-        if ($VMS_STATUS_SUCCESS(str$concat(&p, lodir, names[i], &dsc_nul, DSC_END)))
+        if ($VMS_STATUS_SUCCESS(str$concat(&p, lodir, (const struct dsc$descriptor *) arr_ptr(&names, i), &dsc_nul,
+                                           DSC_END)))
             h = dlopen(dsc_z(&p), RTLD_NOW | RTLD_LOCAL);
         str$free1_dx(&p);
-        if (h) return h;
     }
-    return NULL;
+    return h;
 }
 
 /*
@@ -1376,9 +1395,9 @@ typedef enum lo_op {
     LO_FONTS,                       /* doc: tells fonts_cb what it did not find    */
     LO_FONTLIST,                    /* doc, text: the command -> said: all fonts   */
     LO_UNO,                         /* doc, view, text: command, more: arguments
-                                       or NULL, n[0]: tell when it is done         */
+                                       or NULL, n0: tell when it is done           */
     LO_SELTEXT,                     /* doc, view -> said: the selected text        */
-    LO_PASTE,                       /* doc, view, text: data, n[0]: bytes, more: its
+    LO_PASTE,                       /* doc, view, text: data, n0: bytes, more: its
                                        type (NULL: plain text)                     */
     LO_PARTS,                       /* office, doc, view: the workbook's sheets ->
                                        g_sheets (sheets_take)                      */
@@ -1400,7 +1419,10 @@ typedef struct lo_call {
     lok_doc *doc;
     const char *text, *more;
     int view;
-    int n[6];
+    int n0, n1, n2, n3, n4, n5;     /* the call's numbers, in the order its
+                                       LibreOffice function takes them (lo_do):
+                                       six fields of their own, not an array a
+                                       place could be computed into           */
     int part;                       /* LO_TILE: the slide to paint, -1: none;
                                        LO_SETPART: the slide to go to        */
     int alt;                        /* LO_TILE: an editor's view of a
@@ -1409,6 +1431,9 @@ typedef struct lo_call {
                                        (g_thumb); -1: none (a reading view's,
                                        which paints every slide as the part
                                        it is)                                */
+    int other;                      /* LO_UNO: another view of the document,
+                                       to switch from (lo, uno_other); -1:
+                                       there is none                         */
     /* A block of ours that LibreOffice reads or writes, as its descriptor:
      * LO_TILE paints into it (and lo_do checks first that it is as large
      * as the tile's width and height say), LO_PASTE reads it. The address
@@ -1444,14 +1469,19 @@ static void fonts_cb(int type, const char *payload, void *data);
  * two threads at once. A name is cut between two characters at
  * WF_SHEET_NAME_MAX bytes; beyond WF_PARTS_MAX sheets none is taken (the
  * service does not edit such a workbook). */
+typedef struct {
+    unsigned char hidden;            /* hidden, as LibreOffice says           */
+    unsigned char len;               /* bytes of its name                     */
+    char name[WF_SHEET_NAME_MAX];
+} wsheet;
 static struct {
     int cur;
     unsigned n;
-    unsigned char hidden[WF_PARTS_MAX];
-    unsigned char len[WF_PARTS_MAX];
-    char name[WF_PARTS_MAX][WF_SHEET_NAME_MAX];
+    wsheet sheet_[WF_PARTS_MAX];     /* each by index: g_sheet              */
 } g_sheets;
+static const $ARRAY(g_sheet, g_sheets.sheet_);
 static void sheets_fill(lo_call *c);
+static int uno_other(int view);
 
 /*
 * Function: lo_do
@@ -1482,6 +1512,8 @@ static void sheets_fill(lo_call *c);
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-10  Bruli       Claude       Presentations: slides painted by the right view; LO_THUMB, LO_SETPART
+*   2026-12-17  Bruli       Claude       Commands: the view switched to from another; LibreOffice's error text
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1559,8 +1591,8 @@ static int lo_do(void *p)
          * against the descriptor of the block: a tile whose numbers ask for
          * more than the block holds is not painted. (Both are positive and
          * at most a tile's limits, wf_tile_ok; the product fits 64 bits.) */
-        if (!c->data || !c->data->dsc64$pq_pointer || c->n[0] <= 0 || c->n[1] <= 0 ||
-            (uint64_t) c->n[0] * (uint64_t) c->n[1] * 4u > c->data->dsc64$q_length)
+        if (!c->data || !c->data->dsc64$pq_pointer || c->n0 <= 0 || c->n1 <= 0 ||
+            (uint64_t) c->n0 * (uint64_t) c->n1 * 4u > c->data->dsc64$q_length)
             return 0;
         /* An editor's slide - one of those there are now: another editor
          * may have deleted the one the page asked for a moment ago, and
@@ -1572,26 +1604,26 @@ static int lo_do(void *p)
         if (c->part >= 0 && c->alt >= 0) {
             if (c->part >= c->doc->pClass->getParts(c->doc)) return 0;
             if (c->doc->pClass->getPart(c->doc) == c->part) {
-                c->doc->pClass->paintTile(c->doc, (unsigned char *) c->data->dsc64$pq_pointer, c->n[0], c->n[1],
-                                          c->n[2], c->n[3], c->n[4], c->n[5]);
+                c->doc->pClass->paintTile(c->doc, (unsigned char *) c->data->dsc64$pq_pointer, c->n0, c->n1,
+                                          c->n2, c->n3, c->n4, c->n5);
                 return 1;
             }
             c->doc->pClass->setView(c->doc, c->alt);
         }
         if (c->part >= 0)
-            c->doc->pClass->paintPartTile(c->doc, (unsigned char *) c->data->dsc64$pq_pointer, c->part, 0, c->n[0],
-                                          c->n[1], c->n[2], c->n[3], c->n[4], c->n[5]);
+            c->doc->pClass->paintPartTile(c->doc, (unsigned char *) c->data->dsc64$pq_pointer, c->part, 0, c->n0,
+                                          c->n1, c->n2, c->n3, c->n4, c->n5);
         else
-            c->doc->pClass->paintTile(c->doc, (unsigned char *) c->data->dsc64$pq_pointer, c->n[0], c->n[1], c->n[2],
-                                      c->n[3], c->n[4], c->n[5]);
+            c->doc->pClass->paintTile(c->doc, (unsigned char *) c->data->dsc64$pq_pointer, c->n0, c->n1, c->n2,
+                                      c->n3, c->n4, c->n5);
         return 1;
     case LO_KEY:
         c->doc->pClass->setView(c->doc, c->view);
-        c->doc->pClass->postKeyEvent(c->doc, c->n[0], c->n[1], c->n[2]);
+        c->doc->pClass->postKeyEvent(c->doc, c->n0, c->n1, c->n2);
         return 1;
     case LO_MOUSE:
         c->doc->pClass->setView(c->doc, c->view);
-        c->doc->pClass->postMouseEvent(c->doc, c->n[0], c->n[1], c->n[2], c->n[3], c->n[4], c->n[5]);
+        c->doc->pClass->postMouseEvent(c->doc, c->n0, c->n1, c->n2, c->n3, c->n4, c->n5);
         return 1;
     case LO_FONTS:
         c->doc->pClass->registerCallback(c->doc, fonts_cb, NULL);
@@ -1600,8 +1632,32 @@ static int lo_do(void *p)
         c->said = c->doc->pClass->getCommandValues(c->doc, c->text);
         return c->said != NULL;
     case LO_UNO:
+        /* postUnoCommand does not send the command to the current view: it
+         * dispatches it to the desktop's active frame, and to the desktop
+         * itself - which takes none of the editors' commands - where there
+         * is no active frame (comphelper::dispatchCommand, LibreOffice
+         * 25.8). setView makes the view's frame the active one, but only
+         * when it switches: for the view that is current already it returns
+         * before that step (SfxLokHelper::setView). And an editor's view is
+         * current from its creation on (LO_VIEW_NEW), which does not take
+         * the step either - createView does not set the active frame. So
+         * the view is switched to from another one (c->other: the load-time
+         * view, which no editor has, or another editor's), and setView
+         * makes its frame the active one. On Linux the commands arrived
+         * without it (LibreOffice 24.2, every test); on the Windows server
+         * no command did anything - Bold, Italic, the font - while typing
+         * worked, and the dispatcher's save was never answered (README,
+         * "Where LibreOffice does not say that a save is done"): a command
+         * that went to the desktop is what that looks like. */
+        if (c->other >= 0 && c->doc->pClass->getView(c->doc) == c->view)
+            c->doc->pClass->setView(c->doc, c->other);
         c->doc->pClass->setView(c->doc, c->view);
-        c->doc->pClass->postUnoCommand(c->doc, c->text, c->more, c->n[0] != 0);
+        c->doc->pClass->postUnoCommand(c->doc, c->text, c->more, c->n0 != 0);
+        /* LibreOffice's word on the dispatch: an empty text, or "Failed to
+         * dispatch <command>" - doc_postUnoCommand empties the text first
+         * (LibreOffice 25.8). A string of LibreOffice's: the caller gives it
+         * back (uno_refused). Only where the caller named the office. */
+        if (c->office && LOK_HAS(c->office, lok_office_class, getError)) c->said = c->office->pClass->getError(c->office);
         return 1;
     case LO_SELTEXT:
         c->doc->pClass->setView(c->doc, c->view);
@@ -1622,8 +1678,8 @@ static int lo_do(void *p)
         /* the zoom only when it changed (the frame loop keeps track): it
          * has LibreOffice lay the sheet out again for this view */
         c->doc->pClass->setView(c->doc, c->view);
-        if (c->n[0]) c->doc->pClass->setClientZoom(c->doc, c->n[0], c->n[0], c->n[1], c->n[1]);
-        c->doc->pClass->setClientVisibleArea(c->doc, c->n[2], c->n[3], c->n[4], c->n[5]);
+        if (c->n0) c->doc->pClass->setClientZoom(c->doc, c->n0, c->n0, c->n1, c->n1);
+        c->doc->pClass->setClientVisibleArea(c->doc, c->n2, c->n3, c->n4, c->n5);
         c->said = c->doc->pClass->getCommandValues(c->doc, c->text);
         return c->said != NULL;
     case LO_PAGES:
@@ -1633,7 +1689,7 @@ static int lo_do(void *p)
         return c->said != NULL;
     case LO_TEXTSEL:
         c->doc->pClass->setView(c->doc, c->view);
-        c->doc->pClass->setTextSelection(c->doc, c->n[0], c->n[1], c->n[2]);
+        c->doc->pClass->setTextSelection(c->doc, c->n0, c->n1, c->n2);
         return 1;
     case LO_DOCSIZE:
         c->doc->pClass->getDocumentSize(c->doc, &c->wide, &c->high);
@@ -1694,6 +1750,7 @@ static int lo_do(void *p)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-10  Bruli       Claude       No alternate view to begin with
+*   2026-12-17  Bruli       Claude       other = -1
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1703,6 +1760,7 @@ static void lo_init(lo_call *c, lo_op op, lok_office *office, lok_doc *doc)
     mem_fill(c, 0, sizeof *c);
     c->part = -1;
     c->alt = -1;
+    c->other = -1;
     c->op = op;
     c->office = office;
     c->doc = doc;
@@ -1726,12 +1784,16 @@ static void lo_init(lo_call *c, lo_op op, lok_office *office, lok_doc *doc)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-17  Bruli       Claude       LO_UNO: the view to switch from (uno_other)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int lo(lo_call *c)
 {
+    /* the view a command's view is switched from (lo_do, LO_UNO): chosen
+     * here, in the frame loop's thread, which keeps the list of views */
+    if (c->op == LO_UNO) c->other = uno_other(c->view);
     return on_loop(lo_do, c);
 }
 
@@ -1802,6 +1864,7 @@ static int g_fonts_state;
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1810,16 +1873,20 @@ static void fonts_cb(int type, const char *payload, void *data)
 {
     int none = 0;
     struct dsc64$descriptor pay;    /* the payload, measured once (dsc64_from_z) */
+    struct dsc64$descriptor fonts, part, more64;
     size_t n, a, b;
     (void) data;
     if (type != LOKCB_FONTS_MISSING || !payload) return;
     if (!__atomic_compare_exchange_n(&g_fonts_state, &none, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
+    /* every byte of the payload read through its descriptor, the result
+     * written through g_fonts' */
     dsc64_from_z(&pay, payload);
+    dsc64_view(&fonts, g_fonts, sizeof g_fonts);
     n = (size_t) pay.dsc64$q_length;
     /* the names are what stands between the brackets; a text without
      * them is taken as it is */
-    for (a = 0; a < n && payload[a] != '['; a++) {}
-    for (b = n; b > a && payload[b - 1] != ']'; b--) {}
+    for (a = 0; a < n && rd_u8(&pay, a) != '['; a++) {}
+    for (b = n; b > a && rd_u8(&pay, b - 1u) != ']'; b--) {}
     if (a < n && b > a + 1) {
         a++;
         b--;
@@ -1827,8 +1894,8 @@ static void fonts_cb(int type, const char *payload, void *data)
         a = 0;
         b = n;
     }
-    while (a < b && payload[a] == ' ') a++;
-    while (b > a && payload[b - 1] == ' ') b--;
+    while (a < b && rd_u8(&pay, a) == ' ') a++;
+    while (b > a && rd_u8(&pay, b - 1u) == ' ') b--;
     n = b - a;
     if (n > FONTS_MAX) {
         /* too long for a log line: whole names only, as far as they fit -
@@ -1837,18 +1904,21 @@ static void fonts_cb(int type, const char *payload, void *data)
         static const $DESCRIPTOR(more, ", ...");
         size_t k;
         n = FONTS_MAX;
-        for (k = n; k > 1 && !(payload[a + k - 1] == '"' && payload[a + k] == ','); k--) {}
+        for (k = n; k > 1 && !(rd_u8(&pay, a + k - 1u) == '"' && rd_u8(&pay, a + k) == ','); k--) {}
         if (k > 1) n = k;
         else
-            while (n && ((unsigned char) payload[a + n] & 0xC0) == 0x80) n--;
-        /* n bytes of the payload from offset a: dsc64_get checks both
-         * against the payload's length */
-        dsc64_get(g_fonts, n, &pay, a);
-        /* g_fonts has room for the mark behind FONTS_MAX bytes (its
-         * declaration); dsc_copy_out is given what is left of it all the same */
-        n += dsc_copy_out(g_fonts + n, sizeof g_fonts - n, &more);
+            while (n && (rd_u8(&pay, a + n) & 0xC0u) == 0x80u) n--;
+        /* n bytes of the payload from offset a, then the mark: g_fonts has
+         * room for it behind FONTS_MAX bytes (its declaration), and wr_set
+         * checks both stores against it */
+        dsc64_part(&part, &pay, a, n);
+        wr_set(&fonts, 0, &part);
+        dsc64_of(&more64, &more);
+        wr_set(&fonts, n, &more64);
+        n += more.dsc$w_length;
     } else {
-        dsc64_get(g_fonts, n, &pay, a);
+        dsc64_part(&part, &pay, a, n);
+        wr_set(&fonts, 0, &part);
     }
     g_fonts_n = n;
     __atomic_store_n(&g_fonts_state, 2, __ATOMIC_RELEASE);
@@ -1942,6 +2012,7 @@ static int file_there(const struct dsc$descriptor *path)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1951,40 +2022,49 @@ static void fontlist_names(const struct dsc64$descriptor *answer, struct dsc$des
     DSC64_IN(answer);
     DSC_IN(out);
     static const $DESCRIPTOR(k_eol, "\n");
-    /* the answer's bytes, read in this function only, every index against n */
-    const char *json = answer->dsc64$pq_pointer;
-    size_t n = json ? (size_t) answer->dsc64$q_length : 0, i = 0;
-    int objects = 0, arrays = 0;
-    while (i < n) {
-        char ch = json[i++];
+    /* the answer's bytes, each read through its descriptor (rd_u8), every
+     * index against n; a name gathered in t through t's */
+    size_t n = answer->dsc64$pq_pointer ? (size_t) answer->dsc64$q_length : 0, i = 0, k, j;
+    char t_[256];
+    struct dsc$descriptor t, name;
+    unsigned int ch, e;
+    int objects = 0, arrays = 0, full = 0;
+    dsc_view(&t, t_, sizeof t_);
+    while (!full && i < n) {
+        ch = rd_u8(answer, i++);
         if (ch == '{') objects++;
         else if (ch == '}') objects--;
         else if (ch == '[') arrays++;
         else if (ch == ']') arrays--;
         else if (ch == '"') {
-            char t[256];
-            size_t k = 0, j;
-            struct dsc$descriptor name;
-            while (i < n && json[i] != '"') {
-                if (json[i] == '\\' && i + 1 < n) {
-                    char e = json[i + 1];
+            k = 0;
+            while (i < n && rd_u8(answer, i) != '"') {
+                if (rd_u8(answer, i) == '\\' && i + 1 < n) {
+                    e = rd_u8(answer, i + 1u);
                     if (e == '"' || e == '\\' || e == '/') {
-                        if (k < sizeof t) t[k++] = e;
-                    } else if (k + 1 < sizeof t) {
-                        t[k++] = '\\';
-                        t[k++] = e;
+                        if (k < sizeof t_) ch_put(&t, k++, e);
+                    } else if (k + 1 < sizeof t_) {
+                        ch_put(&t, k++, '\\');
+                        ch_put(&t, k++, e);
                     }
                     i += 2;
                 } else {
-                    if (k < sizeof t) t[k++] = json[i];
+                    if (k < sizeof t_) ch_put(&t, k++, rd_u8(answer, i));
                     i++;
                 }
             }
             if (i < n) i++;                                   /* the closing mark */
-            for (j = i; j < n && (json[j] == ' ' || json[j] == '\t' || json[j] == '\r' || json[j] == '\n'); j++) {}
-            if (objects != 2 || arrays != 0 || j >= n || json[j] != ':' || !k) continue;
-            if ((size_t) out->dsc$w_length + k + 1 > FONTLIST_MAX) return;
-            if ($VMS_STATUS_SUCCESS(dsc_view(&name, t, k))) str$concat(out, out, &name, &k_eol, DSC_END);
+            for (j = i; j < n && (rd_u8(answer, j) == ' ' || rd_u8(answer, j) == '\t' || rd_u8(answer, j) == '\r' ||
+                                  rd_u8(answer, j) == '\n'); j++) {}
+            /* a key of the font list's object (two objects deep, in no
+             * array) is a name: appended while the list has room */
+            if (objects == 2 && arrays == 0 && j < n && rd_u8(answer, j) == ':' && k) {
+                full = (size_t) out->dsc$w_length + k + 1 > FONTLIST_MAX;
+                if (!full) {
+                    dsc_part(&name, &t, 0, (unsigned short) k);
+                    str$concat(out, out, &name, &k_eol, DSC_END);
+                }
+            }
         }
     }
 }
@@ -2138,6 +2218,7 @@ static char font_lower(char ch)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2146,18 +2227,24 @@ static int font_same(const struct dsc$descriptor *x, const struct dsc$descriptor
 {
     DSC_IN(x);
     DSC_IN(y);
-    const char *a = x->dsc$a_pointer, *b = y->dsc$a_pointer;
     size_t an = x->dsc$w_length, bn = y->dsc$w_length, i = 0, j = 0, same = 0;
-    for (;;) {
-        while (i < an && (a[i] == ' ' || a[i] == '-')) i++;
-        while (j < bn && (b[j] == ' ' || b[j] == '-')) j++;
-        /* a name of blanks and hyphens alone is nobody's name */
-        if (i == an || j == bn) return i == an && j == bn && same > 0;
-        if (font_lower(a[i]) != font_lower(b[j])) return 0;
-        i++;
-        j++;
-        same++;
+    int differ = 0;
+    /* both names read through their descriptors, character by character,
+     * blanks and hyphens left out, until one ends or two differ */
+    while (!differ && (i < an || j < bn)) {
+        while (i < an && (ch_at(x, i) == ' ' || ch_at(x, i) == '-')) i++;
+        while (j < bn && (ch_at(y, j) == ' ' || ch_at(y, j) == '-')) j++;
+        if (i < an && j < bn) {
+            differ = font_lower((char) ch_at(x, i)) != font_lower((char) ch_at(y, j));
+            i++;
+            j++;
+            same++;
+        } else {
+            differ = i < an || j < bn;
+        }
     }
+    /* a name of blanks and hyphens alone is nobody's name */
+    return !differ && same > 0;
 }
 
 /*
@@ -2178,6 +2265,7 @@ static int font_same(const struct dsc$descriptor *x, const struct dsc$descriptor
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2186,17 +2274,19 @@ static int font_listed(const struct dsc$descriptor *list, const struct dsc$descr
 {
     DSC_IN(list);
     DSC_IN(name);
-    const char *p = list->dsc$a_pointer;
+    struct dsc$descriptor line;
     size_t len = list->dsc$w_length, from = 0, i;
-    for (i = 0; i <= len; i++) {
-        struct dsc$descriptor line;
-        if (i < len && p[i] != '\n') continue;
-        /* one line of the list as a string of its own */
-        dsc_part(&line, list, from, i - from);
-        if (i > from && font_same(&line, name)) return 1;
-        from = i + 1;
+    int found = 0;
+    /* each line of the list as a string of its own, up to its line feed
+     * (read through the list's descriptor) or the end */
+    for (i = 0; !found && i <= len; i++) {
+        if (i == len || ch_at(list, i) == '\n') {
+            dsc_part(&line, list, from, i - from);
+            found = i > from && font_same(&line, name);
+            from = i + 1;
+        }
     }
-    return 0;
+    return found;
 }
 
 /*
@@ -2269,6 +2359,7 @@ static char g_alias_text[ALIAS_NOTE_MAX];
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2331,7 +2422,7 @@ static void fonts_ask(lok_office *office, lok_doc *doc)
         cut = 1;
         n -= k_more.dsc$w_length;
     }
-    if (n >= 2 && g_fonts[0] == '"' && g_fonts[n - 1] == '"') {
+    if (n >= 2 && ch_at(&said, 0) == '"' && ch_at(&said, n - 1u) == '"') {
         size_t a = 1, end = n - 1;
         list = 1;
         while (a <= end) {
@@ -2345,7 +2436,7 @@ static void fonts_ask(lok_office *office, lok_doc *doc)
                 dsc_part(&sep, &said, b, k_next.dsc$w_length);
                 if (str$compare_eql(&sep, &k_next) == 0) break;
             }
-            for (first = a; first < b && g_fonts[first] != ';'; first++) {}
+            for (first = a; first < b && ch_at(&said, first) != ';'; first++) {}
             dsc_part(&name, &said, a, first - a);
             /* taken off: a font LibreOffice has under that name, in its
              * own way of comparing, or has another for by FontAliases */
@@ -2422,41 +2513,44 @@ static char g_gdi_names[FONTLIST_MAX];
 static int CALLBACK gdi_family(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM lp)
 {
     gdi_list *l = (gdi_list *) lp;
-    const wchar_t *name = lf->lfFaceName;
-    unsigned k;
-    int same = 1;
+    static const $DESCRIPTOR(k_lf, "\n");
+    struct dsc64$descriptor name, last, units;
+    unsigned k, c;
+    int same = 1, end = 0;
     (void) tm;
     (void) type;
-    if (name[0] == L'@') return 1;
-    for (k = 0; k < LF_FACESIZE; k++) {
-        if (name[k] != l->last[k]) {
-            same = 0;
-            break;
-        }
-        if (!name[k]) break;
+    /* the face name and the one before it, each code unit read and written
+     * through its field's descriptor (both are LF_FACESIZE units long) */
+    dsc64_view(&name, lf->lfFaceName, sizeof lf->lfFaceName);
+    dsc64_view(&last, l->last, sizeof l->last);
+    /* the family again (it comes once per script): the same units up to
+     * the end of the name or of the field */
+    for (k = 0; same && !end && k < LF_FACESIZE; k++) {
+        c = rd_le16(&name, 2u * k);
+        same = c == rd_le16(&last, 2u * k);
+        end = c == 0;
     }
-    if (same) return 1;
-    for (k = 0; k < LF_FACESIZE - 1 && name[k]; k++) l->last[k] = name[k];
-    l->last[k] = 0;
-    if (!k) return 1;
-    {
-        /* The name as UTF-8, by the program's own conversion (text.c,
-         * "UTF-8 <-> UTF-16") - strictly: a family whose name is not UTF-16
-         * (a surrogate without its other half) is left out, where
-         * WideCharToMultiByte put U+FFFD for it.
-         *
-         * The name and its line feed are stored with dsc_put - which checks
-         * each against the room's length, whatever the test before it
-         * says. */
-        static const $DESCRIPTOR(k_lf, "\n");
-        $DESCRIPTOR_D(u8);
-        struct dsc64$descriptor units;
-        if ($VMS_STATUS_SUCCESS(dsc64_view(&units, name, (size_t) k * sizeof(wchar_t))) &&
-            $VMS_STATUS_SUCCESS(utf16_to_utf8_dx(&u8, &units, 0)) && u8.dsc$w_length &&
-            l->n + (size_t) u8.dsc$w_length + 1 <= FONTLIST_MAX && dsc_put(&l->room, l->n, &u8) &&
-            dsc_put(&l->room, l->n + u8.dsc$w_length, &k_lf))
-            l->n += (size_t) u8.dsc$w_length + 1;
-        str$free1_dx(&u8);
+    /* a vertical variant ("@") or the family again tells nothing new */
+    if (rd_le16(&name, 0) != L'@' && !same) {
+        for (k = 0; k < LF_FACESIZE - 1 && rd_le16(&name, 2u * k); k++) wr_le16(&last, 2u * k, rd_le16(&name, 2u * k));
+        wr_le16(&last, 2u * k, 0);
+        if (k) {
+            /* The name as UTF-8, by the program's own conversion (text.c,
+             * "UTF-8 <-> UTF-16") - strictly: a family whose name is not
+             * UTF-16 (a surrogate without its other half) is left out,
+             * where WideCharToMultiByte put U+FFFD for it.
+             *
+             * The name and its line feed are stored with dsc_put - which
+             * checks each against the room's length, whatever the test
+             * before it says. */
+            $DESCRIPTOR_D(u8);
+            dsc64_part(&units, &name, 0, (uint64_t) k * sizeof(wchar_t));
+            if ($VMS_STATUS_SUCCESS(utf16_to_utf8_dx(&u8, &units, 0)) && u8.dsc$w_length &&
+                l->n + (size_t) u8.dsc$w_length + 1 <= FONTLIST_MAX && dsc_put(&l->room, l->n, &u8) &&
+                dsc_put(&l->room, l->n + u8.dsc$w_length, &k_lf))
+                l->n += (size_t) u8.dsc$w_length + 1;
+            str$free1_dx(&u8);
+        }
     }
     return 1;
 }
@@ -2657,19 +2751,24 @@ static void fonts_take(const struct dsc$descriptor *profile)
         if (g) add = (g_addfont_fn) sym((void *) g, &k_add);
         do {
             struct dsc$descriptor head, name;
+            struct dsc64$descriptor file;
             $DESCRIPTOR_D(wpath);
             size_t k = 0;
-            if (!add || (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) continue;
-            while (k < MAX_PATH && fd.cFileName[k]) k++;
-            /* <directory>\ and the name, both as Windows has them: the
-             * directory without its terminator, the name with one */
-            if (k < MAX_PATH &&
-                wdir.dsc$w_length >= sizeof(wchar_t) &&
-                (dsc_part(&head, &wdir, 0, (size_t) wdir.dsc$w_length - sizeof(wchar_t)), 1) &&
-                $VMS_STATUS_SUCCESS(dsc_view(&name, (const char *) fd.cFileName, (k + 1) * sizeof(wchar_t))) &&
-                $VMS_STATUS_SUCCESS(str$concat(&wpath, &head, &name, DSC_END)))
-                add(WZ(&wpath), FR_PRIVATE, NULL);
-            str$free1_dx(&wpath);
+            /* a file, not a folder nor a link: its name's length, read a
+             * code unit at a time through the field's descriptor */
+            if (add && !(fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
+                dsc64_view(&file, fd.cFileName, sizeof fd.cFileName);
+                while (k < MAX_PATH && rd_le16(&file, 2u * k)) k++;
+                /* <directory>\ and the name, both as Windows has them: the
+                 * directory without its terminator, the name with one */
+                if (k < MAX_PATH &&
+                    wdir.dsc$w_length >= sizeof(wchar_t) &&
+                    (dsc_part(&head, &wdir, 0, (size_t) wdir.dsc$w_length - sizeof(wchar_t)), 1) &&
+                    $VMS_STATUS_SUCCESS(dsc64_text(&name, &file, 0, (k + 1) * sizeof(wchar_t))) &&
+                    $VMS_STATUS_SUCCESS(str$concat(&wpath, &head, &name, DSC_END)))
+                    add(WZ(&wpath), FR_PRIVATE, NULL);
+                str$free1_dx(&wpath);
+            }
         } while (FindNextFileW(f, &fd));
         FindClose(f);
     }
@@ -2765,7 +2864,7 @@ static void diag_lo(lok_office *office, const struct dsc$descriptor *what)
 *               profile, in or out are not a valid descriptor.
 *               Through diag, diag_lo, diag_load, fontlist_ask, fonts_ask,
 *               fonts_take and 4 more: changes dsc_nul, g_before, g_diag,
-*               g_load_dirs_err, g_load_err, g_loop, g_loop_done, g_loop_orig
+*               g_load_dirs_err, g_load_err_, g_loop, g_loop_done, g_loop_orig
 *               and 9 more; writes files, pipes or devices; opens or creates
 *               files; loads libraries into the process.
 *
@@ -2869,23 +2968,69 @@ static int run(const struct dsc$descriptor *lodir, const struct dsc$descriptor *
  * that touch that state, never across a LibreOfficeKit call or pipe I/O,
  * so neither thread can deadlock the other.                                */
 
+/* a rectangle LibreOffice reports, in twips: where it begins and how large
+ * it is - four numbers by name, not an array a place could be computed into
+ * (README, coding standard 21) */
+typedef struct {
+    int x, y, w, h;
+} vrect;
+
+/*
+* Function: wf_rect4
+*
+* Description: The rectangle r into the frame b: its four numbers, x, y, w and
+*              h, each as WF_SYNCED has them (wframe.h).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       b          buf *     -               IN/OUT
+*       r          vrect *   const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*   2026-12-18  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void wf_rect4(buf *b, const vrect *r)
+{
+    BLK_IN(b, buf);
+    wf_i32(b, r->x);
+    wf_i32(b, r->y);
+    wf_i32(b, r->w);
+    wf_i32(b, r->h);
+}
+
+/* an invalidated area: where (twips), the slot of the view it was reported
+ * to - NULL for the load-time view (a spreadsheet's are the view's own:
+ * WF_SYNC) - and a presentation's slide (below) */
+typedef struct {
+    vrect r;
+    const void *who;
+    int part;
+} varea;
+
 #define MAX_RECT 256
-static int g_rect[MAX_RECT][4];     /* invalidated areas, twips            */
-static const void *g_rect_who[MAX_RECT];    /* the slot of the view each was
-                                       reported to, NULL for the load-time
-                                       view (a spreadsheet's are the view's
-                                       own: WF_SYNC)                       */
+static varea g_rect_[MAX_RECT];
+static const $ARRAY(g_rect, g_rect_);    /* each area read and written by index */
 static int g_nrect;
 static int g_all;                   /* the whole document was invalidated  */
-/* A presentation's (from 0.53.0): the slide of each area, as LibreOffice
- * names it (LOK_FEATURE_PART_IN_INVALIDATION_CALLBACK, LO_EDIT_BEGIN); -1
- * where it named none. And for every slide a count of the areas reported
+/* A presentation's (from 0.53.0): the slide of each area (varea.part), as
+ * LibreOffice names it (LOK_FEATURE_PART_IN_INVALIDATION_CALLBACK,
+ * LO_EDIT_BEGIN); -1 where it named none. And for every slide a count of the areas reported
  * for it - the page paints the picture of a slide beside the slide again
  * when its count has moved (wframe.h, WF_SYNCED). Counted by place: a
  * slide that is added or deleted moves the places of the ones after it,
  * and the page then paints all of them again anyway (editor.js). */
-static int g_rect_part[MAX_RECT];
-static uint32_t g_slide_chg[WF_PARTS_MAX];
+static uint32_t g_slide_chg_[WF_PARTS_MAX];
+static const $ARRAY(g_slide_chg, g_slide_chg_);
 /* What the document is (WF_KIND_*, from LibreOffice), how many parts it
  * has - a workbook's sheets - and the first one's name: WF_LOADED. Set
  * once, before the frame loop reads its first frame; read only by it. */
@@ -2928,7 +3073,8 @@ static int g_thumb = -1;
  * touches the list. 64 editors on one document is far beyond what one
  * LibreOffice process serves well; a 65th open is refused. */
 #define MAX_VIEWS 64
-static int g_views[MAX_VIEWS];
+static int g_views_[MAX_VIEWS];
+static const $ARRAY(g_views, g_views_);   /* each id read and written by index */
 static int g_nviews;
 
 /*
@@ -2947,16 +3093,51 @@ static int g_nviews;
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int view_known(uint32_t v)
 {
-    int i;
-    for (i = 0; i < g_nviews; i++)
-        if ((uint32_t) g_views[i] == v) return 1;
-    return 0;
+    int i, known = 0;
+    for (i = 0; !known && i < g_nviews; i++) known = (uint32_t) arr_int(&g_views, (size_t) i) == v;
+    return known;
+}
+
+/*
+* Function: uno_other
+*
+* Description: A view of the document other than view, for a command's view to
+*              be switched to from (lo_do, LO_UNO): the load-time view, which
+*              no editor has; for the load-time view itself the first editor's
+*              view, or a presentation's view for its pictures; -1 if the
+*              document has no other view.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       view       int       -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-17  Bruli       Claude       New: the view a command's view is switched from
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int uno_other(int view)
+{
+    int i, other = -1;
+    if (view != g_view0) other = g_view0;
+    for (i = 0; other < 0 && i < g_nviews; i++)
+        if (arr_int(&g_views, (size_t) i) != view) other = arr_int(&g_views, (size_t) i);
+    if (other < 0 && g_thumb >= 0 && g_thumb != view) other = g_thumb;
+    return other;
 }
 
 /*
@@ -2970,27 +3151,40 @@ static int view_known(uint32_t v)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       v          uint32_t  -               IN
 *
-* Side effects: Changes g_nviews and g_views.
+* Side effects: Changes g_nviews and g_views_.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void view_forget(uint32_t v)
 {
-    int i;
-    for (i = 0; i < g_nviews; i++)
-        if ((uint32_t) g_views[i] == v) { g_views[i] = g_views[--g_nviews]; return; }
+    int i, found = -1;
+    for (i = 0; found < 0 && i < g_nviews; i++)
+        if ((uint32_t) arr_int(&g_views, (size_t) i) == v) found = i;
+    /* the last one takes its place */
+    if (found >= 0) {
+        g_nviews--;
+        arr_set_int(&g_views, (size_t) found, arr_int(&g_views, (size_t) g_nviews));
+    }
 }
 
 /* set when input (key, mouse, UNO command) was posted since the last save,
  * so the next save has to make sure LibreOffice has applied it (WF_SAVE).
  * Only the frame loop thread touches it, so it needs no lock. */
 static int g_input_pending;
+
+/* the state of one command as a view was last told it: its bytes, and how
+ * many (NO_STATE: none yet) */
+typedef struct {
+    unsigned short len;
+    char val[WF_STATE_VALUE_MAX];
+} vstate;
 
 /* What LibreOffice tells a view about itself, kept until the page asks
  * (WF_SYNC): where the cursor is, what is selected, and the state of the
@@ -3006,18 +3200,18 @@ typedef struct view_state {
     uint32_t seq;
     int cur_set, cur_hidden;             /* the cursor: a place was reported;
                                             LibreOffice said it is not shown   */
-    int cur[4];                          /* x, y, w, h in twips                */
+    vrect cur;                           /* in twips                           */
     unsigned nsel;
-    int sel[WF_SEL_MAX][4];              /* the selection, rectangle by rectangle */
-    unsigned short slen[WF_STATES];      /* bytes of a state; 0xFFFF: none yet  */
-    char sval[WF_STATES][WF_STATE_VALUE_MAX];
+    vrect sel_[WF_SEL_MAX];              /* the selection, rectangle by rectangle
+                                            (each by index: ARR_OF)            */
+    vstate st_[WF_STATES];               /* the commands' states (ARR_OF)      */
     /* a spreadsheet's (wframe.h, WF_SYNCED): the cell cursor - "hidden"
      * while the cell is being edited, when LibreOffice reports it as
      * EMPTY and the text cursor is the one to show -, the address and
      * the content of the cell, as the name box and the formula bar of a
      * spreadsheet show them */
     int cell_set, cell_hidden;
-    int cell[4];                         /* x, y, w, h in the view's twips     */
+    vrect cell;                          /* in the view's twips                */
     unsigned short addr_len, fx_len;
     int fx_cut;                          /* the content is longer than fx      */
     char addr[WF_ADDR_MAX];
@@ -3042,9 +3236,12 @@ typedef struct view_state {
     /* a presentation's selected shape: its frame, as LibreOffice reports
      * it (LOKCB_GRAPHIC_SELECTION) - "EMPTY" when none is */
     int gsel_set;
-    int gsel[4];                         /* x, y, w, h in twips of the slide   */
+    vrect gsel;                          /* in twips of the slide              */
 } view_state;
-static view_state g_vs[MAX_VIEWS];
+static view_state g_vs_[MAX_VIEWS];
+static const $ARRAY(g_vs, g_vs_);        /* a slot by index: arr_ref (a slot is
+                                            some 15 KB, and its address is the
+                                            one LibreOffice's reports name)   */
 #define NO_STATE 0xFFFFu
 
 static long g_doc_w, g_doc_h;            /* the document's size, twips: it grows
@@ -3291,6 +3488,7 @@ static void sleep_ms(unsigned ms)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3301,13 +3499,12 @@ static int uno_failed(const struct dsc64$descriptor *result)
     static const $DESCRIPTOR(key, "\"success\"");
     static const $DESCRIPTOR(k_false, "false");
     struct dsc$descriptor val;
-    const char *p = result->dsc64$pq_pointer;
-    size_t n = p ? (size_t) result->dsc64$q_length : 0, i;
+    size_t n = result->dsc64$pq_pointer ? (size_t) result->dsc64$q_length : 0, i;
     /* the key, searched for in the 64-bit text (dsc64_find) */
     uint64_t at = dsc64_find(result, 0, &key);
     if (at == DSC64_NONE) return 0;
     i = (size_t) at + key.dsc$w_length;
-    while (i < n && (p[i] == ' ' || p[i] == ':')) i++;
+    while (i < n && (rd_u8(result, i) == ' ' || rd_u8(result, i) == ':')) i++;
     /* the bytes after the colon as a string of the constant's length:
      * dsc64_text clamps to the text, so a shorter rest compares unequal */
     dsc64_text(&val, result, i, k_false.dsc$w_length);
@@ -3334,6 +3531,7 @@ static int uno_failed(const struct dsc64$descriptor *result)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3342,12 +3540,17 @@ static int info_hidden(const struct dsc64$descriptor *info)
 {
     DSC64_IN(info);
     static const $DESCRIPTOR(key, "\"visible\"");
-    const char *s = info->dsc64$pq_pointer;
-    size_t n = s ? (size_t) info->dsc64$q_length : 0, i;
+    size_t n = info->dsc64$pq_pointer ? (size_t) info->dsc64$q_length : 0, i;
     uint64_t at = dsc64_find(info, 0, &key);
-    if (at == DSC64_NONE) return 0;
-    for (i = (size_t) at + key.dsc$w_length; i < n && (s[i] == ' ' || s[i] == ':' || s[i] == '"'); i++) {}
-    return i < n && (s[i] == '0' || s[i] == 'f');
+    int hidden = 0;
+    /* past the key, the blanks, the colon and a quotation mark: "0" or
+     * "false" - each character read through the descriptor */
+    if (at != DSC64_NONE) {
+        for (i = (size_t) at + key.dsc$w_length;
+             i < n && (rd_u8(info, i) == ' ' || rd_u8(info, i) == ':' || rd_u8(info, i) == '"'); i++) {}
+        hidden = i < n && (rd_u8(info, i) == '0' || rd_u8(info, i) == 'f');
+    }
+    return hidden;
 }
 
 /*
@@ -3375,6 +3578,7 @@ static int info_hidden(const struct dsc64$descriptor *info)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3384,29 +3588,37 @@ static void sheets_fill(lo_call *c)
     lok_doc *d = c->doc;
     int n, i, info_ok = LOK_HAS(d, lok_doc_class, getPartInfo);
     int give = LOK_HAS(c->office, lok_office_class, freeError);
+    struct dsc64$descriptor name_d, info_d, room, part;
+    wsheet sh;
+    size_t k;
+    char *name, *info;
     d->pClass->setView(d, c->view);
     g_sheets.cur = d->pClass->getPart(d);
     n = d->pClass->getParts(d);
     if (n < 0 || (unsigned) n > WF_PARTS_MAX) n = 0;
     g_sheets.n = (unsigned) n;
     for (i = 0; i < n; i++) {
-        char *name = d->pClass->getPartName(d, i);
-        char *info = info_ok ? d->pClass->getPartInfo(d, i) : NULL;
+        name = d->pClass->getPartName(d, i);
+        info = info_ok ? d->pClass->getPartInfo(d, i) : NULL;
         /* LibreOffice's two strings get their descriptors here, where they
-         * arrive; they go back to it at the end of this pass of the loop */
-        struct dsc64$descriptor name_d, info_d;
-        size_t k;
+         * arrive, and are read through them; they go back to it at the end
+         * of this pass of the loop. The sheet is made in sh and stored into
+         * its place in the table */
         dsc64_from_z(&name_d, name);
         dsc64_from_z(&info_d, info);
         k = (size_t) name_d.dsc64$q_length;
         if (k > WF_SHEET_NAME_MAX) {
             k = WF_SHEET_NAME_MAX;
-            while (k && ((unsigned char) name[k] & 0xC0) == 0x80) k--;
+            while (k && (rd_u8(&name_d, k) & 0xC0u) == 0x80u) k--;
         }
-        /* k is at most the name's length and at most the slot's size */
-        if (k) dsc64_get(g_sheets.name[i], k, &name_d, 0);
-        g_sheets.len[i] = (unsigned char) k;
-        g_sheets.hidden[i] = (unsigned char) (info && info_hidden(&info_d));
+        /* k is at most the name's length and at most the field's size */
+        mem_fill(&sh, 0, sizeof sh);
+        dsc64_view(&room, sh.name, sizeof sh.name);
+        dsc64_part(&part, &name_d, 0, k);
+        wr_set(&room, 0, &part);
+        sh.len = (unsigned char) k;
+        sh.hidden = (unsigned char) (info && info_hidden(&info_d));
+        arr_put(&g_sheet, (size_t) i, &sh, sizeof sh);
         if (give && name) c->office->pClass->freeError(name);
         if (give && info) c->office->pClass->freeError(info);
     }
@@ -3432,6 +3644,7 @@ static void sheets_fill(lo_call *c)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3440,6 +3653,8 @@ static uint64_t sheets_take(lok_office *office, lok_doc *doc, uint32_t view)
 {
     lo_call c;
     uint64_t h = 1469598103934665603ull;
+    struct dsc64$descriptor name;
+    wsheet sh;
     unsigned i, k;
     lo_init(&c, LO_PARTS, office, doc);
     c.view = (int) view;
@@ -3447,9 +3662,12 @@ static uint64_t sheets_take(lok_office *office, lok_doc *doc, uint32_t view)
 #define FNV(b) (h = (h ^ (unsigned char) (b)) * 1099511628211ull)
     FNV(g_sheets.cur); FNV(g_sheets.cur >> 8); FNV(g_sheets.n); FNV(g_sheets.n >> 8);
     for (i = 0; i < g_sheets.n; i++) {
-        FNV(g_sheets.hidden[i]);
-        FNV(g_sheets.len[i]);
-        for (k = 0; k < g_sheets.len[i]; k++) FNV(g_sheets.name[i][k]);
+        /* each sheet copied out of the table, its name read through a view */
+        arr_get(&sh, sizeof sh, &g_sheet, i);
+        dsc64_view(&name, sh.name, sh.len);
+        FNV(sh.hidden);
+        FNV(sh.len);
+        for (k = 0; k < sh.len; k++) FNV(rd_u8(&name, k));
     }
 #undef FNV
     return h;
@@ -3475,6 +3693,7 @@ static uint64_t sheets_take(lok_office *office, lok_doc *doc, uint32_t view)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-10  Bruli       Claude       Written for the editing of presentations
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3482,9 +3701,12 @@ static uint64_t sheets_take(lok_office *office, lok_doc *doc, uint32_t view)
 static uint64_t chg_hash(uint64_t h, unsigned n)
 {
     unsigned i, k;
+    uint32_t chg;
     if (n > WF_PARTS_MAX) n = WF_PARTS_MAX;
-    for (i = 0; i < n; i++)
-        for (k = 0; k < 4; k++) h = (h ^ (unsigned char) (g_slide_chg[i] >> (8 * k))) * 1099511628211ull;
+    for (i = 0; i < n; i++) {
+        chg = arr_u32(&g_slide_chg, i);
+        for (k = 0; k < 4; k++) h = (h ^ (unsigned char) (chg >> (8 * k))) * 1099511628211ull;
+    }
     return h;
 }
 
@@ -3513,15 +3735,16 @@ static uint64_t chg_hash(uint64_t h, unsigned n)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-10  Bruli       Claude       Written for the editing of presentations
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int rect_mine(unsigned i, int sheet, int deck, const view_state *v)
 {
-    if (sheet) return g_rect_who[i] == (const void *) v;
-    if (deck) return g_rect_part[i] < 0 || g_rect_part[i] == g_sheets.cur;
-    return 1;
+    varea a;
+    arr_get(&a, sizeof a, &g_rect, i);
+    return sheet ? a.who == (const void *) v : deck ? a.part < 0 || a.part == g_sheets.cur : 1;
 }
 
 /*
@@ -3615,6 +3838,7 @@ static int sheets_grew(lok_office *office, lok_doc *doc, uint32_t view, unsigned
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3630,7 +3854,9 @@ static int sheet_new_name(unsigned had, struct dsc$descriptor *out)
             return 0;
         for (i = 0; i < g_sheets.n && !taken; i++) {
             struct dsc$descriptor have;
-            dsc_view(&have, g_sheets.name[i], g_sheets.len[i]);
+            wsheet sh;
+            arr_get(&sh, sizeof sh, &g_sheet, i);
+            dsc_view(&have, sh.name, sh.len);
             /* STR$CASE_BLIND_COMPARE with the length test beside it, as
              * dsc.h asks: the candidate is ASCII, so the folding of bytes
              * above 0x7F in a sheet's name cannot produce a match */
@@ -3683,6 +3909,7 @@ static int sheet_new_name(unsigned had, struct dsc$descriptor *out)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3695,25 +3922,29 @@ static int sheet_drawn(lok_office *office, lok_doc *doc, int view)
     struct dsc64$descriptor px_d;      /* the block above, as LO_TILE takes it */
     lo_call c;
     size_t i;
+    int blank;
     mem_fill(px, 0, sizeof px);
     dsc64_view(&px_d, px, sizeof px);
     lo_init(&c, LO_TILE, office, doc);
     c.view = view;
     c.data = &px_d;
-    c.n[0] = PROBE_PX; c.n[1] = PROBE_PX;
-    c.n[2] = 0; c.n[3] = 0;
-    c.n[4] = PROBE_PX * 15; c.n[5] = PROBE_PX * 15;
+    c.n0 = PROBE_PX; c.n1 = PROBE_PX;
+    c.n2 = 0; c.n3 = 0;
+    c.n4 = PROBE_PX * 15; c.n5 = PROBE_PX * 15;
     if (g_kind == WF_KIND_SLIDES) c.part = 0;
     if (!lo(&c)) return 1;                 /* nothing to tell from */
 #ifdef WOPI_TEST_BLANK
     /* Only in a build for the tests (test/Makefile, lokworker-blank): the
      * tile as LibreOffice 25.8 and later paint it on Windows */
-    for (i = 0; i < sizeof px; i += 4) { px[i] = px[i + 1] = px[i + 2] = 0; px[i + 3] = 255; }
-    px[0] = px[1] = px[2] = 255;
+    for (i = 0; i < sizeof px; i += 4) wr_le32(&px_d, i, 0xFF000000u);
+    wr_le32(&px_d, 0, 0xFFFFFFFFu);
 #endif
-    for (i = 4; i < sizeof px; i += 4)
-        if (px[i] || px[i + 1] || px[i + 2] || px[i + 3] != 255) return 1;
-    return !(px[0] || px[1] || px[2]);
+    /* every pixel but the first opaque black, the first one not black: the
+     * blank tile - each pixel read through the block's descriptor as the
+     * 32-bit number of its four bytes B, G, R, A */
+    blank = (rd_le32(&px_d, 0) & 0x00FFFFFFu) != 0u;
+    for (i = 4; blank && i < sizeof px; i += 4) blank = rd_le32(&px_d, i) == 0xFF000000u;
+    return !blank;
 }
 
 /*
@@ -3738,7 +3969,8 @@ static int sheet_drawn(lok_office *office, lok_doc *doc, int view)
  * first; a list that is not in that order is not used, and nothing is made
  * transparent.
  */
-static int32_t g_prect[WF_PAGES_MAX][4];    /* x, y, w, h of each page    */
+static wf_rect g_prect_[WF_PAGES_MAX];      /* x, y, w, h of each page    */
+static const $ARRAY(g_prect, g_prect_);     /* each read and written by index */
 static unsigned g_nprect;
 static long g_prect_w = -1, g_prect_h = -1; /* the size they belong to    */
 
@@ -3759,12 +3991,13 @@ static long g_prect_w = -1, g_prect_h = -1; /* the size they belong to    */
 *       dw         long          -               IN
 *       dh         long          -               IN
 *
-* Side effects: Changes g_nprect, g_prect, g_prect_h and g_prect_w.
+* Side effects: Changes g_prect_, g_prect_h and g_prect_w.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3775,7 +4008,8 @@ static void pages_take(lok_office *office, lok_doc *doc, long dw, long dh)
     const char *said;
     struct dsc64$descriptor list;      /* LibreOffice's string, measured once */
     size_t at = 0;
-    uint32_t rc[4];
+    wf_rect rc, prev;
+    int down = 1;
     if (dw == g_prect_w && dh == g_prect_h) return;
     g_prect_w = dw;
     g_prect_h = dh;
@@ -3784,14 +4018,13 @@ static void pages_take(lok_office *office, lok_doc *doc, long dw, long dh)
     if (!lo(&c)) return;
     said = c.said;
     dsc64_from_z(&list, said);
-    while (g_nprect < WF_PAGES_MAX && wf_page_next(&list, &at, rc)) {
-        /* (each value is at most WF_COORD_MAX: an int32 holds it) */
-        if (g_nprect && (int32_t) rc[1] < g_prect[g_nprect - 1][1]) { g_nprect = 0; break; }
-        g_prect[g_nprect][0] = (int32_t) rc[0];
-        g_prect[g_nprect][1] = (int32_t) rc[1];
-        g_prect[g_nprect][2] = (int32_t) rc[2];
-        g_prect[g_nprect][3] = (int32_t) rc[3];
-        g_nprect++;
+    while (down && g_nprect < WF_PAGES_MAX && wf_page_next(&list, &at, &rc)) {
+        /* the pages go down the document; one above the one before is a
+         * list this code does not understand, and none is taken */
+        if (g_nprect) arr_get(&prev, sizeof prev, &g_prect, g_nprect - 1u);
+        down = !g_nprect || rc.y >= prev.y;
+        if (down) arr_put(&g_prect, g_nprect++, &rc, sizeof rc);
+        else g_nprect = 0;
     }
     lo_init(&c, LO_FREE, office, doc);
     c.text = said;
@@ -3808,16 +4041,15 @@ static void pages_take(lok_office *office, lok_doc *doc, long dw, long dh)
 *
 * Parameters:
 *
-*       Parameter                 Datatype                  const/volatile  Input/Output/Both
-*       const int32_t (*rect)[4]  const int32_t (*rect)[4]  -               IN
-*       n                         unsigned                  -               IN
-*       pixels                    dsc64$descriptor *        -               IN/OUT
-*       cw                        int                       -               IN
-*       ch                        int                       -               IN
-*       tx                        int                       -               IN
-*       ty                        int                       -               IN
-*       tw                        int                       -               IN
-*       th                        int                       -               IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       rects      dsc$descriptor_a *  const           IN
+*       pixels     dsc64$descriptor *  -               IN/OUT
+*       cw         int                 -               IN
+*       ch         int                 -               IN
+*       tx         int                 -               IN
+*       ty         int                 -               IN
+*       tw         int                 -               IN
+*       th         int                 -               IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if pixels is
 *               not a valid descriptor.
@@ -3826,40 +4058,55 @@ static void pages_take(lok_office *office, lok_doc *doc, long dw, long dh)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void outside_clear(const int32_t (*rect)[4], unsigned n, struct dsc64$descriptor *pixels, int cw, int ch, int tx,
+static void outside_clear(const struct dsc$descriptor_a *rects, struct dsc64$descriptor *pixels, int cw, int ch, int tx,
                           int ty, int tw, int th)
 {
     DSC64_IN(pixels);
-    unsigned char *px = (unsigned char *) pixels->dsc64$pq_pointer;
-    unsigned p = 0;
-    int row, from, to;
-    if (!n || cw <= 0 || ch <= 0) return;
+    ARR_IN(rects);
+    DSC64_IN(pixels);
+    struct dsc64$descriptor line, part;
+    wf_rect pg;
+    unsigned p = 0, n = (unsigned) arr_count(rects);
+    int row, from, to, have;
     /* the rows and columns below are computed from cw and ch: they must lie
-     * inside the block, whose size the descriptor says */
-    if (!px || (uint64_t) cw * (uint64_t) ch * 4u > pixels->dsc64$q_length) return;
-    for (row = 0; row < ch; row++) {
-        /* the twips the row covers: [y0, y1) */
-        int64_t y0 = ty + (int64_t) row * th / ch, y1 = ty + (int64_t) (row + 1) * th / ch;
-        const int32_t *pg = NULL;
-        unsigned char *line = px + (size_t) row * (size_t) cw * 4u;
-        /* the rows go down, and so do the pages: the ones that end above
-         * this row are passed for good */
-        while (p < n && (int64_t) rect[p][1] + rect[p][3] <= y0) p++;
-        if (p < n && rect[p][1] < y1) pg = rect[p];
-        if (!pg) {
-            mem_fill(line, 0, (size_t) cw * 4u);
-            continue;
+     * inside the block, whose size the descriptor says; each row is a part
+     * of it, and what is cleared a part of the row (dsc64_part, dsc64_fill) */
+    if (n && cw > 0 && ch > 0 && pixels->dsc64$pq_pointer &&
+        (uint64_t) cw * (uint64_t) ch * 4u <= pixels->dsc64$q_length) {
+        for (row = 0; row < ch; row++) {
+            /* the twips the row covers: [y0, y1) */
+            int64_t y0 = ty + (int64_t) row * th / ch, y1 = ty + (int64_t) (row + 1) * th / ch;
+            dsc64_part(&line, pixels, (uint64_t) row * (uint64_t) cw * 4u, (uint64_t) cw * 4u);
+            /* the rows go down, and so do the pages: the ones that end above
+             * this row are passed for good */
+            have = 0;
+            while (!have && p < n) {
+                arr_get(&pg, sizeof pg, rects, p);
+                have = (int64_t) pg.y + pg.h > y0;
+                if (!have) p++;
+            }
+            if (!have || (int64_t) pg.y >= y1) {
+                dsc64_fill(&line, 0);
+            } else {
+                /* within the row: the columns before the page's left edge
+                 * and from its right edge on */
+                for (from = 0; from < cw && tx + (int64_t) (from + 1) * tw / cw <= (int64_t) pg.x; from++) {}
+                for (to = from; to < cw && tx + (int64_t) to * tw / cw < (int64_t) pg.x + pg.w; to++) {}
+                if (from > 0) {
+                    dsc64_part(&part, &line, 0, (uint64_t) from * 4u);
+                    dsc64_fill(&part, 0);
+                }
+                if (to < cw) {
+                    dsc64_part(&part, &line, (uint64_t) to * 4u, (uint64_t) (cw - to) * 4u);
+                    dsc64_fill(&part, 0);
+                }
+            }
         }
-        /* within the row: the columns before the page's left edge and from
-         * its right edge on */
-        for (from = 0; from < cw && tx + (int64_t) (from + 1) * tw / cw <= pg[0]; from++) {}
-        for (to = from; to < cw && tx + (int64_t) to * tw / cw < (int64_t) pg[0] + pg[2]; to++) {}
-        if (from > 0) mem_fill(line, 0, (size_t) from * 4u);
-        if (to < cw) mem_fill(line + (size_t) to * 4u, 0, (size_t) (cw - to) * 4u);
     }
 }
 
@@ -3888,6 +4135,7 @@ static void outside_clear(const int32_t (*rect)[4], unsigned n, struct dsc64$des
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-10  Bruli       Claude       Saturates instead of overflowing
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3895,15 +4143,15 @@ static void outside_clear(const int32_t (*rect)[4], unsigned n, struct dsc64$des
 static int cb_int(const struct dsc64$descriptor *pay, size_t *at)
 {
     DSC64_IN(pay);
-    const char *s = pay->dsc64$pq_pointer;
-    size_t n = s ? (size_t) pay->dsc64$q_length : 0, i = *at;
+    size_t n = pay->dsc64$pq_pointer ? (size_t) pay->dsc64$q_length : 0, i = *at;
     int v = 0, neg = 0;
-    while (i < n && (s[i] == ' ' || s[i] == ',')) i++;
-    if (i < n && s[i] == '-') { neg = 1; i++; }
-    while (i < n && s[i] >= '0' && s[i] <= '9') {
+    /* each character read through the payload's descriptor */
+    while (i < n && (rd_u8(pay, i) == ' ' || rd_u8(pay, i) == ',')) i++;
+    if (i < n && rd_u8(pay, i) == '-') { neg = 1; i++; }
+    while (i < n && rd_u8(pay, i) >= '0' && rd_u8(pay, i) <= '9') {
         /* signed overflow is undefined in C: the value stops growing
          * before it could happen (the digits are still read past) */
-        v = v < 100000000 ? v * 10 + (s[i] - '0') : 999999999;
+        v = v < 100000000 ? v * 10 + (int) (rd_u8(pay, i) - '0') : 999999999;
         i++;
     }
     *at = i;
@@ -3927,16 +4175,22 @@ static int cb_int(const struct dsc64$descriptor *pay, size_t *at)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static view_state *view_slot(uint32_t id)
 {
-    int i;
-    for (i = 0; i < MAX_VIEWS; i++)
-        if (g_vs[i].id >= 0 && (uint32_t) g_vs[i].id == id) return &g_vs[i];
-    return NULL;
+    view_state *v = (view_state *) 0, *s;
+    size_t i;
+    /* each slot in its place in the table (arr_ref: its address is the one
+     * LibreOffice's reports name) */
+    for (i = 0; !v && i < MAX_VIEWS; i++) {
+        s = (view_state *) arr_ref(&g_vs, i, sizeof(view_state));
+        if (s->id >= 0 && (uint32_t) s->id == id) v = s;
+    }
+    return v;
 }
 
 /*
@@ -3962,6 +4216,7 @@ static view_state *view_slot(uint32_t id)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-10  Bruli       Claude       Presentations: no reading view, no shape selected to begin with
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3969,12 +4224,18 @@ static view_state *view_slot(uint32_t id)
 static void view_open(void *slot, int id)
 {
     view_state *v = (view_state *) slot;
+    struct dsc$descriptor_a st;
+    vstate none;
     int i;
+    /* every command's state: none yet */
+    mem_fill(&none, 0, sizeof none);
+    none.len = NO_STATE;
+    ARR_OF(st, v->st_);
     RECT_LOCK();
     v->seq = 1;
     v->cur_set = v->cur_hidden = 0;
     v->nsel = 0;
-    for (i = 0; i < WF_STATES; i++) v->slen[i] = NO_STATE;
+    for (i = 0; i < WF_STATES; i++) arr_put(&st, (size_t) i, &none, sizeof none);
     v->cell_set = v->cell_hidden = 0;
     v->addr_len = v->fx_len = 0;
     v->fx_cut = 0;
@@ -4090,15 +4351,15 @@ static int thumb_view(lok_office *office, lok_doc *doc)
 *       payload    char *    const           IN
 *       data       void *    -               IN/OUT
 *
-* Side effects: Changes g_all, g_cb_seen, g_doc_h, g_doc_w, g_nrect, g_rect,
-*               g_rect_part, g_rect_who, g_save_done, g_save_ok and
-*               g_slide_chg.
+* Side effects: Changes g_all, g_cb_seen, g_doc_h, g_doc_w, g_nrect, g_rect_,
+*               g_save_done, g_save_ok and g_slide_chg_.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-10  Bruli       Claude       Presentations: each area's slide and count, the selected shape
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4108,17 +4369,19 @@ static void edit_cb(int type, const char *payload, void *data)
     view_state *v = (view_state *) data;
     /* The payload is LibreOffice's C string. It gets its descriptor here,
      * at the door (measured once), and is read below through it: numbers by
-     * cb_int at the offset "at", pieces as views (dsc64_text), single
-     * characters by index against its length. */
-    struct dsc64$descriptor pay;
-    const char *p;                  /* its bytes, for the loops of this function */
+     * cb_int at the offset "at", pieces as views (dsc64_text, dsc64_part),
+     * single characters by rd_u8 against its length. */
+    struct dsc64$descriptor pay, field, part;
+    struct dsc$descriptor_a sel, st;
     size_t len, at = 0;
-    char first;                     /* its first character; 0 if it is empty */
+    unsigned int first;             /* its first character; 0 if it is empty */
     int x = 0, y = 0, w = 0, h = 0, whole;
+    varea area;
+    vrect rect;
+    vstate state;
     dsc64_from_z(&pay, payload);
-    p = pay.dsc64$pq_pointer;
     len = (size_t) pay.dsc64$q_length;
-    first = len ? p[0] : 0;
+    first = len ? rd_u8(&pay, 0) : 0u;
 #ifdef WOPI_TEST_DEAF
     /* Only in a build for the tests (test/Makefile, lokworker-deaf): the
      * load-time view is told nothing, and no view is told which areas
@@ -4160,27 +4423,30 @@ static void edit_cb(int type, const char *payload, void *data)
         if (whole) at = len >= 5 ? 5u : len;      /* past "EMPTY" */
         else { x = cb_int(&pay, &at); y = cb_int(&pay, &at); w = cb_int(&pay, &at); h = cb_int(&pay, &at); }
         if (slides) {
-            while (at < len && (p[at] == ' ' || p[at] == ',')) at++;
-            if (at < len && p[at] >= '0' && p[at] <= '9') part = cb_int(&pay, &at);
+            while (at < len && (rd_u8(&pay, at) == ' ' || rd_u8(&pay, at) == ',')) at++;
+            if (at < len && rd_u8(&pay, at) >= '0' && rd_u8(&pay, at) <= '9') part = cb_int(&pay, &at);
         }
+        area.who = v;
+        area.part = part;
         RECT_LOCK();
-        if (part >= 0 && part < (int) WF_PARTS_MAX) g_slide_chg[part]++;
+        if (part >= 0 && part < (int) WF_PARTS_MAX)
+            arr_set_u32(&g_slide_chg, (size_t) part, arr_u32(&g_slide_chg, (size_t) part) + 1u);
         if (slides && part >= 0 && whole && g_nrect < MAX_RECT) {
             /* all of one slide: an area as large as it - not the whole
              * document, which is every slide (WF_SYNC) */
-            g_rect[g_nrect][0] = 0; g_rect[g_nrect][1] = 0;
-            g_rect[g_nrect][2] = (int) g_doc_w; g_rect[g_nrect][3] = (int) g_doc_h;
-            g_rect_who[g_nrect] = v;
-            g_rect_part[g_nrect] = part;
-            g_nrect++;
+            area.r.x = 0;
+            area.r.y = 0;
+            area.r.w = (int) g_doc_w;
+            area.r.h = (int) g_doc_h;
+            arr_put(&g_rect, (size_t) g_nrect++, &area, sizeof area);
         } else if (whole || g_all || g_nrect >= MAX_RECT) {
             g_all = 1;                            /* whole document, or too many: repaint all */
         } else {
-            g_rect[g_nrect][0] = x; g_rect[g_nrect][1] = y;
-            g_rect[g_nrect][2] = w; g_rect[g_nrect][3] = h;
-            g_rect_who[g_nrect] = v;
-            g_rect_part[g_nrect] = part;
-            g_nrect++;
+            area.r.x = x;
+            area.r.y = y;
+            area.r.w = w;
+            area.r.h = h;
+            arr_put(&g_rect, (size_t) g_nrect++, &area, sizeof area);
         }
         RECT_UNLOCK();
         break;
@@ -4203,7 +4469,12 @@ static void edit_cb(int type, const char *payload, void *data)
         if (!hidden) { x = cb_int(&pay, &at); y = cb_int(&pay, &at); w = cb_int(&pay, &at); h = cb_int(&pay, &at); }
         RECT_LOCK();
         v->cell_hidden = hidden;
-        if (!hidden) { v->cell[0] = x; v->cell[1] = y; v->cell[2] = w; v->cell[3] = h; }
+        if (!hidden) {
+            v->cell.x = x;
+            v->cell.y = y;
+            v->cell.w = w;
+            v->cell.h = h;
+        }
         v->cell_set = 1;
         v->seq++;
         RECT_UNLOCK();
@@ -4220,16 +4491,21 @@ static void edit_cb(int type, const char *payload, void *data)
         if (!v) return;
         if (cut) {
             n = room;
-            while (n && ((unsigned char) p[n] & 0xC0) == 0x80) n--;
+            while (n && (rd_u8(&pay, n) & 0xC0u) == 0x80u) n--;
         }
+        /* n bytes of the payload into the slot's field: both through their
+         * descriptors (n is at most the payload's length and at most the
+         * room; wr_set checks the second) */
+        dsc64_part(&part, &pay, 0, n);
         RECT_LOCK();
         if (type == LOKCB_CELL_FORMULA) {
-            /* n is at most the payload's length and at most the room */
-            dsc64_get(v->fx, n, &pay, 0);
+            dsc64_view(&field, v->fx, sizeof v->fx);
+            wr_set(&field, 0, &part);
             v->fx_len = (unsigned short) n;
             v->fx_cut = cut;
         } else {
-            dsc64_get(v->addr, n, &pay, 0);
+            dsc64_view(&field, v->addr, sizeof v->addr);
+            wr_set(&field, 0, &part);
             v->addr_len = (unsigned short) n;
         }
         v->seq++;
@@ -4240,7 +4516,10 @@ static void edit_cb(int type, const char *payload, void *data)
         if (!v) return;
         x = cb_int(&pay, &at); y = cb_int(&pay, &at); w = cb_int(&pay, &at); h = cb_int(&pay, &at);
         RECT_LOCK();
-        v->cur[0] = x; v->cur[1] = y; v->cur[2] = w; v->cur[3] = h;
+        v->cur.x = x;
+        v->cur.y = y;
+        v->cur.w = w;
+        v->cur.h = h;
         v->cur_set = 1;
         v->seq++;
         RECT_UNLOCK();
@@ -4254,7 +4533,12 @@ static void edit_cb(int type, const char *payload, void *data)
         if (first != 'E') { x = cb_int(&pay, &at); y = cb_int(&pay, &at); w = cb_int(&pay, &at); h = cb_int(&pay, &at); }
         RECT_LOCK();
         v->gsel_set = first != 'E' && len > 0;
-        if (v->gsel_set) { v->gsel[0] = x; v->gsel[1] = y; v->gsel[2] = w; v->gsel[3] = h; }
+        if (v->gsel_set) {
+            v->gsel.x = x;
+            v->gsel.y = y;
+            v->gsel.w = w;
+            v->gsel.h = h;
+        }
         v->seq++;
         RECT_UNLOCK();
         break;
@@ -4271,16 +4555,22 @@ static void edit_cb(int type, const char *payload, void *data)
         break;
     case LOKCB_SELECTION: {
         unsigned n = 0;
+        int more = 1;
         if (!v) return;
+        ARR_OF(sel, v->sel_);
         RECT_LOCK();
         /* rectangle after rectangle, a semicolon between two; one without
          * a digit in it ends the list, and so does the room for them */
-        while (n < WF_SEL_MAX) {
-            while (at < len && (p[at] == ' ' || p[at] == ';')) at++;
-            if (at >= len || ((p[at] < '0' || p[at] > '9') && p[at] != '-')) break;
-            v->sel[n][0] = cb_int(&pay, &at); v->sel[n][1] = cb_int(&pay, &at);
-            v->sel[n][2] = cb_int(&pay, &at); v->sel[n][3] = cb_int(&pay, &at);
-            n++;
+        while (more && n < WF_SEL_MAX) {
+            while (at < len && (rd_u8(&pay, at) == ' ' || rd_u8(&pay, at) == ';')) at++;
+            more = at < len && ((rd_u8(&pay, at) >= '0' && rd_u8(&pay, at) <= '9') || rd_u8(&pay, at) == '-');
+            if (more) {
+                rect.x = cb_int(&pay, &at);
+                rect.y = cb_int(&pay, &at);
+                rect.w = cb_int(&pay, &at);
+                rect.h = cb_int(&pay, &at);
+                arr_put(&sel, n++, &rect, sizeof rect);
+            }
         }
         v->nsel = n;
         v->seq++;
@@ -4299,18 +4589,22 @@ static void edit_cb(int type, const char *payload, void *data)
          * gives a shorter view, which is not equal) */
         dsc64_text(&head, &pay, 0, k);
         if (str$compare_eql(&head, &uno) != 0) return;     /* the JSON form: none of ours */
-        for (eq = k; eq < n && p[eq] != '='; eq++) {}
+        for (eq = k; eq < n && rd_u8(&pay, eq) != '='; eq++) {}
         if (eq == n || !$VMS_STATUS_SUCCESS(dsc64_text(&name, &pay, k, eq - k))) return;
         idx = wf_state_index(&name);
         if (idx < 0) return;
         vn = n - eq - 1;
         if (vn > WF_STATE_VALUE_MAX) vn = WF_STATE_VALUE_MAX;
-        /* the value as a part of the payload, copied into the slot with the
-         * slot's size as the bound (dsc64_get) */
+        /* the value as a part of the payload, copied into the state's field
+         * (wr_set: the field's size as the bound), and the state into its
+         * place in the slot's table */
         dsc64_part(&value, &pay, eq + 1, vn);
+        dsc64_view(&field, state.val, sizeof state.val);
+        wr_set(&field, 0, &value);
+        state.len = (unsigned short) vn;
+        ARR_OF(st, v->st_);
         RECT_LOCK();
-        dsc64_get(v->sval[idx], vn, &value, 0);
-        v->slen[idx] = (unsigned short) vn;
+        arr_put(&st, (size_t) idx, &state, sizeof state);
         v->seq++;
         RECT_UNLOCK();
         break;
@@ -4416,6 +4710,7 @@ static void settle(unsigned wait_ms)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4427,26 +4722,31 @@ static void style_names(const struct dsc64$descriptor *answer, struct dsc$descri
     static const $DESCRIPTOR(key, "\"ParagraphStyles\"");
     static const $DESCRIPTOR(k_eol, "\n");
     /* the bytes of LibreOffice's answer (getCommandValues), read in this
-     * function only, with every index checked against n */
-    const char *json = answer->dsc64$pq_pointer;
-    size_t n = json ? (size_t) answer->dsc64$q_length : 0, i;
+     * function through its descriptor (rd_u8), every index checked against
+     * n; a name gathered through t's */
+    size_t n = answer->dsc64$pq_pointer ? (size_t) answer->dsc64$q_length : 0, i, k;
     uint64_t at = dsc64_find(answer, 0, &key);
-    if (at == DSC64_NONE) return;
-    for (i = (size_t) at + key.dsc$w_length; i < n && json[i] != '['; i++)
-        if (json[i] == '{' || json[i] == '}') return;
-    for (i++; i < n && json[i] != ']'; i++) {
-        char t[100];
-        struct dsc$descriptor name;
-        size_t k = 0;
-        int longer = 0;
-        if (json[i] != '"') continue;
-        for (i++; i < n && json[i] != '"'; i++) {
-            if (json[i] == '\\' && i + 1 < n) i++;
-            if (k < sizeof t) t[k++] = json[i];
-            else longer = 1;
+    char t_[100];
+    struct dsc$descriptor t, name;
+    int longer, list = at != DSC64_NONE;
+    dsc_view(&t, t_, sizeof t_);
+    /* the array after the key - not past the object the key is in */
+    for (i = list ? (size_t) at + key.dsc$w_length : n; list && i < n && rd_u8(answer, i) != '['; i++)
+        list = rd_u8(answer, i) != '{' && rd_u8(answer, i) != '}';
+    for (i++; list && i < n && rd_u8(answer, i) != ']'; i++) {
+        if (rd_u8(answer, i) == '"') {
+            k = 0;
+            longer = 0;
+            for (i++; i < n && rd_u8(answer, i) != '"'; i++) {
+                if (rd_u8(answer, i) == '\\' && i + 1 < n) i++;
+                if (k < sizeof t_) ch_put(&t, k++, rd_u8(answer, i));
+                else longer = 1;
+            }
+            if (k && !longer && (size_t) out->dsc$w_length + k + 1 <= STYLES_MAX) {
+                dsc_part(&name, &t, 0, (unsigned short) k);
+                str$concat(out, out, &name, &k_eol, DSC_END);
+            }
         }
-        if (!k || longer || (size_t) out->dsc$w_length + k + 1 > STYLES_MAX) continue;
-        if ($VMS_STATUS_SUCCESS(dsc_view(&name, t, k))) str$concat(out, out, &name, &k_eol, DSC_END);
     }
 }
 
@@ -4492,6 +4792,7 @@ static void style_names(const struct dsc64$descriptor *answer, struct dsc$descri
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4499,9 +4800,10 @@ static void style_names(const struct dsc64$descriptor *answer, struct dsc$descri
 static size_t hdr_skip(const struct dsc64$descriptor *text, size_t i)
 {
     DSC64_IN(text);
-    const char *s = text->dsc64$pq_pointer;
-    size_t n = s ? (size_t) text->dsc64$q_length : 0;
-    while (i < n && (s[i] == ' ' || s[i] == '\n' || s[i] == '\r' || s[i] == '\t' || s[i] == ',')) i++;
+    size_t n = text->dsc64$pq_pointer ? (size_t) text->dsc64$q_length : 0;
+    /* each character read through the text's descriptor */
+    while (i < n && (rd_u8(text, i) == ' ' || rd_u8(text, i) == '\n' || rd_u8(text, i) == '\r' ||
+                     rd_u8(text, i) == '\t' || rd_u8(text, i) == ',')) i++;
     return i;
 }
 
@@ -4531,6 +4833,7 @@ static size_t hdr_skip(const struct dsc64$descriptor *text, size_t i)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4540,59 +4843,61 @@ static int header_list(buf *b, const struct dsc64$descriptor *text, const struct
     BLK_IN(b, buf);
     DSC64_IN(text);
     DSC_IN(key);
-    /* the answer's bytes, read in this function with every index against n */
-    const char *s = text->dsc64$pq_pointer;
-    size_t n = s ? (size_t) text->dsc64$q_length : 0, i, at_n = 0;
+    /* the answer's bytes, read in this function through its descriptor
+     * (rd_u8), every index against n; a label gathered through lab's */
+    size_t n = text->dsc64$pq_pointer ? (size_t) text->dsc64$q_length : 0, i, at_n = 0;
     uint64_t found = dsc64_find(text, 0, key);
     uint32_t count = 0;
     int first = 1;
     if (found == DSC64_NONE) return 0;
     i = hdr_skip(text, (size_t) found + key->dsc$w_length);
-    if (i >= n || s[i] != ':') return 0;
+    if (i >= n || rd_u8(text, i) != ':') return 0;
     i = hdr_skip(text, i + 1);
-    if (i >= n || s[i] != '[') return 0;
+    if (i >= n || rd_u8(text, i) != '[') return 0;
     for (i++;;) {
         char label[WF_HDR_LABEL_MAX];
+        struct dsc$descriptor lab;
         size_t llen = 0;
         int have_text = 0, have_size = 0, text_num = 0;
         int64_t num = 0, size = 0;
+        dsc_view(&lab, label, sizeof label);
         i = hdr_skip(text, i);
         if (i >= n) return 0;
-        if (s[i] == ']') break;
-        if (s[i] != '{') return 0;
+        if (rd_u8(text, i) == ']') break;
+        if (rd_u8(text, i) != '{') return 0;
         for (i++;;) {
             /* a member: "name": value */
             size_t k0, k1;
             int is_text, is_size;
             i = hdr_skip(text, i);
             if (i >= n) return 0;
-            if (s[i] == '}') { i++; break; }
-            if (s[i] != '"') return 0;
-            for (k0 = ++i; i < n && s[i] != '"'; i++)
-                if (s[i] == '\\') i++;
+            if (rd_u8(text, i) == '}') { i++; break; }
+            if (rd_u8(text, i) != '"') return 0;
+            for (k0 = ++i; i < n && rd_u8(text, i) != '"'; i++)
+                if (rd_u8(text, i) == '\\') i++;
             if (i >= n) return 0;
             k1 = i++;
-            is_text = k1 - k0 == 4 && s[k0] == 't' && s[k0 + 1] == 'e' && s[k0 + 2] == 'x' && s[k0 + 3] == 't';
-            is_size = k1 - k0 == 4 && s[k0] == 's' && s[k0 + 1] == 'i' && s[k0 + 2] == 'z' && s[k0 + 3] == 'e';
+            is_text = k1 - k0 == 4 && rd_u8(text, k0) == 't' && rd_u8(text, k0 + 1) == 'e' && rd_u8(text, k0 + 2) == 'x' && rd_u8(text, k0 + 3) == 't';
+            is_size = k1 - k0 == 4 && rd_u8(text, k0) == 's' && rd_u8(text, k0 + 1) == 'i' && rd_u8(text, k0 + 2) == 'z' && rd_u8(text, k0 + 3) == 'e';
             i = hdr_skip(text, i);
-            if (i >= n || s[i] != ':') return 0;
+            if (i >= n || rd_u8(text, i) != ':') return 0;
             i = hdr_skip(text, i + 1);
             if (i >= n) return 0;
-            if (s[i] == '"') {
+            if (rd_u8(text, i) == '"') {
                 /* a string: a label is kept, backslash and all that it
                  * stands before taken as the character itself */
-                for (i++; i < n && s[i] != '"'; i++) {
-                    if (s[i] == '\\' && i + 1 < n) i++;
-                    if (is_text && llen < sizeof label) label[llen++] = s[i];
+                for (i++; i < n && rd_u8(text, i) != '"'; i++) {
+                    if (rd_u8(text, i) == '\\' && i + 1 < n) i++;
+                    if (is_text && llen < sizeof label) ch_put(&lab, llen++, rd_u8(text, i));
                 }
                 if (i >= n) return 0;
                 i++;
                 if (is_text) { have_text = 1; text_num = 0; }
-            } else if (s[i] == '-' || (s[i] >= '0' && s[i] <= '9')) {
-                int neg = s[i] == '-';
+            } else if (rd_u8(text, i) == '-' || (rd_u8(text, i) >= '0' && rd_u8(text, i) <= '9')) {
+                int neg = rd_u8(text, i) == '-';
                 int64_t v = 0;
-                for (i += neg; i < n && s[i] >= '0' && s[i] <= '9'; i++)
-                    if (v < 0x7FFFFFFF) v = v * 10 + (s[i] - '0');
+                for (i += neg; i < n && rd_u8(text, i) >= '0' && rd_u8(text, i) <= '9'; i++)
+                    if (v < 0x7FFFFFFF) v = v * 10 + (rd_u8(text, i) - '0');
                 if (neg) v = -v;
                 if (is_text) { have_text = 1; text_num = 1; num = v; }
                 if (is_size) { have_size = 1; size = v; }
@@ -4603,13 +4908,13 @@ static int header_list(buf *b, const struct dsc64$descriptor *text, const struct
                  * to where the member ends, the brackets counted and the
                  * strings in them skipped as strings */
                 int depth = 0;
-                while (i < n && (depth > 0 || (s[i] != ',' && s[i] != '}'))) {
-                    if (s[i] == '"') {
-                        for (i++; i < n && s[i] != '"'; i++)
-                            if (s[i] == '\\') i++;
-                    } else if (s[i] == '[' || s[i] == '{') {
+                while (i < n && (depth > 0 || (rd_u8(text, i) != ',' && rd_u8(text, i) != '}'))) {
+                    if (rd_u8(text, i) == '"') {
+                        for (i++; i < n && rd_u8(text, i) != '"'; i++)
+                            if (rd_u8(text, i) == '\\') i++;
+                    } else if (rd_u8(text, i) == '[' || rd_u8(text, i) == '{') {
                         if (++depth > 32) return 0;
-                    } else if (s[i] == ']' || s[i] == '}') {
+                    } else if (rd_u8(text, i) == ']' || rd_u8(text, i) == '}') {
                         depth--;
                     }
                     i++;
@@ -4629,15 +4934,16 @@ static int header_list(buf *b, const struct dsc64$descriptor *text, const struct
         } else if (count < WF_HDR_MAX) {
             struct dsc$descriptor l;
             if (text_num) {
-                /* a number where a label was expected: its digits */
-                char d[12];
-                size_t k = sizeof d;
-                uint64_t u = num < 0 ? 0u : (uint64_t) num;
-                do { d[--k] = (char) ('0' + u % 10u); u /= 10u; } while (u && k);
-                llen = sizeof d - k < sizeof label ? sizeof d - k : sizeof label;
-                mem_move(label, d + k, llen);
+                /* a number where a label was expected: its digits (the
+                 * label is far longer than the ten digits of 2^31) */
+                $DESCRIPTOR_D(digits);
+                dsc_append_u64(&digits, num < 0 ? 0u : (uint64_t) num);
+                llen = digits.dsc$w_length < sizeof label ? digits.dsc$w_length : sizeof label;
+                dsc_part(&l, &digits, 0, llen);
+                (void) dsc_put(&lab, 0, &l);
+                str$free1_dx(&digits);
             }
-            dsc_view(&l, label, llen);
+            dsc_part(&l, &lab, 0, (unsigned short) llen);
             wf_str(b, &l);
             wf_i32(b, (int32_t) size);
             count++;
@@ -4645,16 +4951,10 @@ static int header_list(buf *b, const struct dsc64$descriptor *text, const struct
     }
     if (first || b->failed) return 0;
     /* the number of entries, now that it is known, where it was left
-     * room for (big-endian, as every number of a frame) */
-    {
-        unsigned char c4[4];
-        struct dsc64$descriptor c4_d;
-        c4[0] = (unsigned char) (count >> 24); c4[1] = (unsigned char) (count >> 16);
-        c4[2] = (unsigned char) (count >> 8);  c4[3] = (unsigned char) count;
-        dsc64_view(&c4_d, c4, sizeof c4);
-        /* dsc64_put checks that the four bytes lie inside the buffer */
-        return dsc64_put(&b->d, at_n, &c4_d);
-    }
+     * room for (big-endian, as every number of a frame): written through
+     * the buffer's descriptor, which checks that the four bytes lie in it */
+    wr_be32(&b->d, at_n, count);
+    return 1;
 }
 
 /* Exactly the bytes a descriptor covers from the service, and exactly those
@@ -4688,6 +4988,7 @@ static int header_list(buf *b, const struct dsc64$descriptor *text, const struct
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4696,13 +4997,17 @@ static int read_dx(struct dsc64$descriptor *into)
 {
     DSC64_IN(into);
     HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
+    struct dsc64$descriptor rest;
     uint64_t n = into->dsc64$q_length, got = 0;
     while (got < n) {
         DWORD k = 0;
         /* a pipe read is asked for at most 1 GiB at a time: the count is a
          * DWORD */
         DWORD ask = n - got > 0x40000000u ? 0x40000000u : (DWORD) (n - got);
-        if (!ReadFile(h, into->dsc64$pq_pointer + got, ask, &k, NULL) || k == 0) return 0;
+        /* the part still to come, as a view: its address goes to the
+         * system (no arithmetic on the address here) */
+        dsc64_part(&rest, into, got, ask);
+        if (!ReadFile(h, rest.dsc64$pq_pointer, ask, &k, NULL) || k == 0) return 0;
         got += k;
     }
     return 1;
@@ -4727,6 +5032,7 @@ static int read_dx(struct dsc64$descriptor *into)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4735,11 +5041,14 @@ static int write_dx(const struct dsc64$descriptor *data)
 {
     DSC64_IN(data);
     HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+    struct dsc64$descriptor rest;
     uint64_t n = data->dsc64$q_length, put = 0;
     while (put < n) {
         DWORD k = 0;
         DWORD ask = n - put > 0x40000000u ? 0x40000000u : (DWORD) (n - put);
-        if (!WriteFile(h, data->dsc64$pq_pointer + put, ask, &k, NULL) || k == 0) return 0;
+        /* the part still to go, as a view: its address goes to the system */
+        dsc64_part(&rest, data, put, ask);
+        if (!WriteFile(h, rest.dsc64$pq_pointer, ask, &k, NULL) || k == 0) return 0;
         put += k;
     }
     return 1;
@@ -4764,6 +5073,7 @@ static int write_dx(const struct dsc64$descriptor *data)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4771,9 +5081,14 @@ static int write_dx(const struct dsc64$descriptor *data)
 static int read_dx(struct dsc64$descriptor *into)
 {
     DSC64_IN(into);
+    struct dsc64$descriptor rest;
     uint64_t n = into->dsc64$q_length, got = 0;
     while (got < n) {
-        ssize_t k = read(0, into->dsc64$pq_pointer + got, (size_t) (n - got));
+        ssize_t k;
+        /* the part still to come, as a view: its address goes to the
+         * system (no arithmetic on the address here) */
+        dsc64_part(&rest, into, got, n - got);
+        k = read(0, rest.dsc64$pq_pointer, (size_t) rest.dsc64$q_length);
         if (k <= 0) return 0;
         got += (uint64_t) k;
     }
@@ -4799,6 +5114,7 @@ static int read_dx(struct dsc64$descriptor *into)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4806,9 +5122,13 @@ static int read_dx(struct dsc64$descriptor *into)
 static int write_dx(const struct dsc64$descriptor *data)
 {
     DSC64_IN(data);
+    struct dsc64$descriptor rest;
     uint64_t n = data->dsc64$q_length, put = 0;
     while (put < n) {
-        ssize_t k = write(1, data->dsc64$pq_pointer + put, (size_t) (n - put));
+        ssize_t k;
+        /* the part still to go, as a view: its address goes to the system */
+        dsc64_part(&rest, data, put, n - put);
+        k = write(1, rest.dsc64$pq_pointer, (size_t) rest.dsc64$q_length);
         if (k <= 0) return 0;
         put += (uint64_t) k;
     }
@@ -4840,6 +5160,7 @@ static int write_dx(const struct dsc64$descriptor *data)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4852,7 +5173,7 @@ static int frame_read_bulk(unsigned int zone, unsigned char *type, struct dsc64$
     dsc64_init(payload);
     dsc64_view(&part, len4, sizeof len4);
     if (!read_dx(&part)) return 0;
-    len = ((uint32_t) len4[0] << 24) | ((uint32_t) len4[1] << 16) | ((uint32_t) len4[2] << 8) | len4[3];
+    len = rd_be32(&part, 0);
     if (len < 1 || len - 1 > max) return 0;
     dsc64_view(&part, type, 1);
     if (!read_dx(&part)) return 0;
@@ -4883,6 +5204,7 @@ static int frame_read_bulk(unsigned int zone, unsigned char *type, struct dsc64$
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4893,9 +5215,9 @@ static int frame_write(const buf *payload)
     unsigned char len4[4];
     struct dsc64$descriptor head;
     uint32_t len = (uint32_t) payload->d.dsc64$q_length;
-    len4[0] = (unsigned char) (len >> 24); len4[1] = (unsigned char) (len >> 16);
-    len4[2] = (unsigned char) (len >> 8);  len4[3] = (unsigned char) len;
+    /* the frame's length, big-endian, through the field's descriptor */
     dsc64_view(&head, len4, sizeof len4);
+    wr_be32(&head, 0, len);
     return write_dx(&head) && write_dx(&payload->d);
 }
 
@@ -4991,6 +5313,97 @@ static int reply_err(unsigned int zone, const struct dsc$descriptor *msg)
     return ok;
 }
 
+/*
+* Function: reply_refused
+*
+* Description: The answer to a command LibreOffice said it did not carry out:
+*              WF_ACK, the byte 2 and what LibreOffice said (wframe.h). The
+*              command was taken - nothing about it is wrong -, and the service
+*              writes LibreOffice's words into its log. 1 if written.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       zone       unsigned int      -               IN
+*       said       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if said is not
+*               a valid descriptor.
+*               Through frame_write: writes files, pipes or devices.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-17  Bruli       Claude       New: a command LibreOffice did not carry out, said
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int reply_refused(unsigned int zone, const struct dsc$descriptor *said)
+{
+    DSC_IN(said);
+    buf b;
+    int ok;
+    buf_init(&b, zone, (size_t) said->dsc$w_length + 16);
+    wf_u8(&b, WF_ACK);
+    wf_u8(&b, 2);
+    wf_str(&b, said);
+    ok = !b.failed && frame_write(&b);
+    buf_free(&b);
+    return ok;
+}
+
+/*
+* Function: uno_refused
+*
+* Description: Whether LibreOffice said it did not carry out the command that c
+*              posted (lo_do, LO_UNO, with the office named): its error text
+*              after the command is not empty - "Failed to dispatch .uno:Bold".
+*              The text into said where it is not empty and said is given, at
+*              most DIAG_PART_MAX bytes of it. LibreOffice's string is given
+*              back either way (LO_FREE), and c->said is NULL after.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          lo_call *         -               IN/OUT
+*       said       dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if said is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-17  Bruli       Claude       New: LibreOffice's word on a command it was given
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int uno_refused(lo_call *c, struct dsc$descriptor *said)
+{
+    DSC_IN_OPT(said);
+    lo_call f;
+    int refused = 0;
+    if (c->said) {
+        struct dsc64$descriptor text;
+        dsc64_from_z(&text, c->said);
+        refused = text.dsc64$q_length != 0;
+        if (refused && said) {
+            struct dsc$descriptor part;
+            /* the first DIAG_PART_MAX bytes: dsc64_text clamps to the text;
+             * a failed copy only leaves the log line without the words */
+            dsc64_text(&part, &text, 0, DIAG_PART_MAX);
+            str$copy_dx(said, &part);
+        }
+        lo_init(&f, LO_FREE, c->office, c->doc);
+        f.text = c->said;
+        lo(&f);
+        c->said = NULL;
+    }
+    return refused;
+}
+
 /* The export filter for an extension comes from the table the service
  * decides by as well (wf_save_filter, wframe.h). WF_SAVE dispatches
  * .uno:SaveAs, whose FilterName argument is the filter NAME ("MS Word
@@ -5073,16 +5486,22 @@ enum { SAVE_DONE = 0, SAVE_REFUSED = 1, SAVE_SILENT = 2, SAVE_UNASKED = 3 };
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int save_view(void)
 {
-    int k;
-    for (k = 0; k < MAX_VIEWS; k++)
-        if (g_vs[k].id >= 0) return g_vs[k].id;
-    return g_view0;
+    const view_state *s;
+    size_t k;
+    int view = -1;
+    /* the first slot in use, each in its place in the table */
+    for (k = 0; view < 0 && k < MAX_VIEWS; k++) {
+        s = (const view_state *) arr_ref(&g_vs, k, sizeof(view_state));
+        view = s->id;
+    }
+    return view >= 0 ? view : g_view0;
 }
 
 /*
@@ -5108,6 +5527,7 @@ static int save_view(void)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5127,7 +5547,7 @@ static int uno_save(lok_doc *doc, const struct dsc$descriptor *args)
     c.view = save_view();
     c.text = dsc_zk(&k_saveas);
     c.more = dsc_z(args);                         /* save_args ends it in dsc_nul */
-    c.n[0] = 1;                                   /* tell when it is done */
+    c.n0 = 1;                                   /* tell when it is done */
     lo(&c);
     /* until the callback says it is done, or SAVE_NOTIFY_MS on the clock
      * (not counted in sleeps: sleep_ms) */
@@ -5223,12 +5643,12 @@ static int direct_save(lok_office *office, lok_doc *doc, const struct dsc$descri
 *
 * Side effects: Changes dsc_nul, g_all, g_doc_h, g_doc_w, g_drawn,
 *               g_input_pending, g_kind, g_nrect, g_nviews, g_part_name_len,
-*               g_parts, g_save_direct, g_test_nosheet, g_thumb, g_view0,
-*               g_views and g_vs.
+*               g_parts, g_save_direct, g_test_nosheet, g_thumb, g_view0 and
+*               g_views_.
 *               Through direct_save, frame_write, input_mark, pages_take,
-*               reply_err, reply_simple and 5 more: changes g_cb_mark,
-*               g_cb_marked, g_nprect, g_prect, g_prect_h, g_prect_w,
-*               g_save_done and g_save_ok; writes files, pipes or devices.
+*               reply_err, reply_refused and 6 more: changes g_cb_mark,
+*               g_cb_marked, g_prect_, g_prect_h, g_prect_w, g_save_done and
+*               g_save_ok; writes files, pipes or devices.
 *
 * Change history:
 *
@@ -5236,6 +5656,8 @@ static int direct_save(lok_office *office, lok_doc *doc, const struct dsc$descri
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-10  Bruli       Claude       Presentations: pictures' view, slides, slide to go to, last slide kept
 *   2026-12-12  Bruli       Claude       A pixel channel no longer hides the frame buffer b (check_dsc, control blocks)
+*   2026-12-17  Bruli       Claude       A command LibreOffice did not carry out answered WF_ACK 2
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5251,7 +5673,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
     lo_call c;
     long dw, dh;
     int k;
-    for (k = 0; k < MAX_VIEWS; k++) g_vs[k].id = -1;
+    for (k = 0; k < MAX_VIEWS; k++) ((view_state *) arr_ref(&g_vs, (size_t) k, sizeof(view_state)))->id = -1;
     lo_init(&c, LO_EDIT_BEGIN, office, doc);
     c.text = dsc_zk(&k_render_args);
     lo(&c);
@@ -5272,16 +5694,19 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
         /* the name, as far as it goes and cut between two characters; the
          * string is LibreOffice's and goes back to it */
         const char *said = c.said;
-        struct dsc64$descriptor name;
+        struct dsc64$descriptor name, field, part;
         size_t n;
         dsc64_from_z(&name, said);
         n = (size_t) name.dsc64$q_length;
         if (n > sizeof g_part_name) {
             n = sizeof g_part_name;
-            while (n && ((unsigned char) said[n] & 0xC0) == 0x80) n--;
+            while (n && (rd_u8(&name, n) & 0xC0u) == 0x80u) n--;
         }
-        /* n is at most the name's length and at most the array's size */
-        dsc64_get(g_part_name, n, &name, 0);
+        /* n is at most the name's length and at most the array's size:
+         * the part of the name into the field, through both descriptors */
+        dsc64_view(&field, g_part_name, sizeof g_part_name);
+        dsc64_part(&part, &name, 0, n);
+        wr_set(&field, 0, &part);
         g_part_name_len = n;
         lo_init(&c, LO_FREE, office, doc);
         c.text = said;
@@ -5329,9 +5754,11 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             /* a new editing view for another user (co-authoring) */
             int id;
             buf b;
-            view_state *slot = NULL;
-            for (k = 0; k < MAX_VIEWS && !slot; k++)
-                if (g_vs[k].id < 0) slot = &g_vs[k];
+            view_state *slot = NULL, *s;
+            for (k = 0; k < MAX_VIEWS && !slot; k++) {
+                s = (view_state *) arr_ref(&g_vs, (size_t) k, sizeof(view_state));
+                if (s->id < 0) slot = s;
+            }
             if (g_nviews == MAX_VIEWS || !slot) { if (!reply_err(zone, &e_too_many_views)) return 0; break; }
             /* The view of a presentation's pictures has to be the last one
              * made (g_thumb): it is closed before the new view is made, and
@@ -5353,7 +5780,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             RECT_LOCK();
             slot->read = pl.dsc64$q_length >= 1 && (pl.dsc64$pq_pointer[0] & WF_VIEW_READ);
             RECT_UNLOCK();
-            g_views[g_nviews++] = id;
+            arr_set_int(&g_views, (size_t) g_nviews++, id);
             buf_init(&b, zone, 16);
             wf_u8(&b, WF_VIEWID);
             wf_u32(&b, (uint32_t) id);
@@ -5390,10 +5817,9 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             size_t px = (size_t) cw * ch * 4;
             /* the tile's pixels: a 64-bit string of px bytes from
              * LIB$GET_VM_64 in the frame's zone (given back by the zone's
-             * reset), passed on as its descriptor; buf0 is its address for
-             * the pixel loops of this case, which run to px */
+             * reset), passed on as its descriptor; every pixel is read and
+             * written through it, four bytes at a time (rd_le32, wr_le32) */
             struct dsc64$descriptor pixels;
-            unsigned char *buf0;
             buf b;
             int alt = -1;
             /* the service has checked the request; checked again here,
@@ -5410,7 +5836,6 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             if (g_kind == WF_KIND_SLIDES && part >= g_parts) { reply_err(zone, &e_no_such_slide); break; }
             dsc64_init(&pixels);
             if (!px || !$VMS_STATUS_SUCCESS(dsc64_get1(&pixels, px, zone))) { reply_err(zone, &e_tile_memory); break; }
-            buf0 = (unsigned char *) pixels.dsc64$pq_pointer;
             /* an editor's slide, or the picture of one: the view for the
              * pictures (thumb_view) is made first, outside the call that
              * paints; a reading view's view paints every slide itself */
@@ -5418,29 +5843,35 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             lo_init(&c, LO_TILE, office, doc);
             c.view = (int) view;
             c.data = &pixels;
-            c.n[0] = (int) cw; c.n[1] = (int) ch;
-            c.n[2] = tx; c.n[3] = ty; c.n[4] = tw; c.n[5] = th;
+            c.n0 = (int) cw; c.n1 = (int) ch;
+            c.n2 = tx; c.n3 = ty; c.n4 = tw; c.n5 = th;
             if (g_kind == WF_KIND_SLIDES) c.part = (int) part;
             c.alt = alt;
             lo(&c);
             if (g_kind == WF_KIND_TEXT || g_kind == WF_KIND_SLIDES) {
+                struct dsc$descriptor_a pages;
+                wf_rect slide;
 #ifdef WOPI_TEST_DEAF
                 /* (the test build: what lies between the pages arrives
                  * opaque black, as on Windows - outside_clear) */
                 size_t q;
                 for (q = 0; q < px; q += 4)
-                    if (buf0[q + 3] == 0) { buf0[q] = buf0[q + 1] = buf0[q + 2] = 0; buf0[q + 3] = 255; }
+                    if (rd_u8(&pixels, q + 3u) == 0) wr_le32(&pixels, q, 0xFF000000u);
 #endif
                 if (g_kind == WF_KIND_TEXT) {
+                    /* the pages taken, as a part of their table */
                     pages_take(office, doc, dw, dh);
-                    outside_clear((const int32_t (*)[4]) g_prect, g_nprect, &pixels, (int) cw, (int) ch, tx, ty, tw, th);
+                    arr_head(&pages, &g_prect, g_nprect);
                 } else {
-                    /* a slide is a page of its own size, at 0,0 */
-                    static int32_t slide[1][4];
-                    slide[0][0] = 0; slide[0][1] = 0;
-                    slide[0][2] = (int32_t) dw; slide[0][3] = (int32_t) dh;
-                    outside_clear((const int32_t (*)[4]) slide, 1, &pixels, (int) cw, (int) ch, tx, ty, tw, th);
+                    /* a slide is a page of its own size, at 0,0: a table of
+                     * one */
+                    slide.x = 0;
+                    slide.y = 0;
+                    slide.w = (uint32_t) dw;
+                    slide.h = (uint32_t) dh;
+                    arr_view(&pages, &slide, sizeof slide, 1);
                 }
+                outside_clear(&pages, &pixels, (int) cw, (int) ch, tx, ty, tw, th);
             }
             /* LibreOffice renders premultiplied BGRA: the page is opaque, the
              * area outside it is transparent (0,0,0,0), and anti-aliased page
@@ -5451,16 +5882,24 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
              * transparent pixels need no division. */
             {
                 size_t i;
+                uint32_t v;
+                unsigned bl, g, rr, a;
                 for (i = 0; i < px; i += 4) {
                     /* the channels by their own names: "b" is the frame's
-                     * buffer of this case, which a channel named so hid */
-                    unsigned bl = buf0[i], g = buf0[i + 1], rr = buf0[i + 2], a = buf0[i + 3];
+                     * buffer of this case, which a channel named so hid; a
+                     * pixel is four bytes B, G, R, A - one little-endian
+                     * number of 32 bits */
+                    v = rd_le32(&pixels, i);
+                    bl = v & 0xFFu;
+                    g = (v >> 8) & 0xFFu;
+                    rr = (v >> 16) & 0xFFu;
+                    a = v >> 24;
                     if (a != 0 && a != 255) {
                         rr = (rr * 255 + a / 2) / a; if (rr > 255) rr = 255;
                         g = (g * 255 + a / 2) / a;   if (g > 255) g = 255;
                         bl = (bl * 255 + a / 2) / a; if (bl > 255) bl = 255;
                     }
-                    buf0[i] = (unsigned char) rr; buf0[i + 1] = (unsigned char) g; buf0[i + 2] = (unsigned char) bl;
+                    wr_le32(&pixels, i, rr | (g << 8) | (bl << 16) | (a << 24));
                 }
             }
             buf_init(&b, zone, px + 16);
@@ -5486,7 +5925,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             input_mark();
             lo_init(&c, LO_TEXTSEL, office, doc);
             c.view = (int) view;
-            c.n[0] = (int) what; c.n[1] = x; c.n[2] = y;
+            c.n0 = (int) what; c.n1 = x; c.n2 = y;
             lo(&c);
             if (!reply_simple(zone, WF_ACK)) return 0;
             break;
@@ -5503,7 +5942,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             input_mark();
             lo_init(&c, LO_KEY, office, doc);
             c.view = (int) view;
-            c.n[0] = (int) kt; c.n[1] = cc; c.n[2] = kc;
+            c.n0 = (int) kt; c.n1 = cc; c.n2 = kc;
             lo(&c);
             g_input_pending = 1;
             if (!reply_simple(zone, WF_ACK)) return 0;
@@ -5522,7 +5961,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             input_mark();
             lo_init(&c, LO_MOUSE, office, doc);
             c.view = (int) view;
-            c.n[0] = (int) mt; c.n[1] = x; c.n[2] = y; c.n[3] = cnt; c.n[4] = btn; c.n[5] = mod;
+            c.n0 = (int) mt; c.n1 = x; c.n2 = y; c.n3 = cnt; c.n4 = btn; c.n5 = mod;
             lo(&c);
             g_input_pending = 1;
             if (!reply_simple(zone, WF_ACK)) return 0;
@@ -5531,6 +5970,8 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
         case WF_UNO: {
             uint32_t view = wf_get_u32(&r);
             struct dsc$descriptor cmd;
+            int refused = 0, sent;
+            $DESCRIPTOR_D(said);
             /* the service only forwards allowed commands; checked again
              * here so that no other path to this pipe can dispatch more */
             if (!wf_get_str(&r, &cmd) || !view_known(view) || !wf_uno_allowed(g_kind, &cmd)) {
@@ -5571,10 +6012,15 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                     c.text = dsc_z(&z);
                     lo(&c);
                     g_input_pending = 1;
+                    refused = uno_refused(&c, &said);
                 }
                 str$free1_dx(&z);
             }
-            if (!reply_simple(zone, WF_ACK)) return 0;
+            /* taken either way; one LibreOffice did not carry out is said,
+             * with its words, for the service's log */
+            sent = refused ? reply_refused(zone, &said) : reply_simple(zone, WF_ACK);
+            str$free1_dx(&said);
+            if (!sent) return 0;
             break;
         }
         case WF_SAVE: {
@@ -5721,9 +6167,11 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                 wf_i32(&b, 0); wf_i32(&b, 0); wf_i32(&b, (int32_t) g_doc_w); wf_i32(&b, (int32_t) g_doc_h);
             } else {
                 for (i = 0; i < (unsigned) g_nrect; i++) {
-                    if (!rect_mine(i, sheet, deck, v)) continue;
-                    wf_i32(&b, g_rect[i][0]); wf_i32(&b, g_rect[i][1]);
-                    wf_i32(&b, g_rect[i][2]); wf_i32(&b, g_rect[i][3]);
+                    if (rect_mine(i, sheet, deck, v)) {
+                        varea a;
+                        arr_get(&a, sizeof a, &g_rect, i);
+                        wf_rect4(&b, &a.r);
+                    }
                 }
             }
             g_all = 0; g_nrect = 0;
@@ -5732,21 +6180,33 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             wf_u32(&b, v->seq);
             wf_u8(&b, v->seq != have);
             if (v->seq != have) {
+                /* the view's rectangles and states, each read out of its
+                 * table by index */
+                struct dsc$descriptor_a sel, st;
+                struct dsc$descriptor val;
+                vrect rect;
+                vstate state;
+                ARR_OF(sel, v->sel_);
+                ARR_OF(st, v->st_);
                 wf_u8(&b, v->cur_set && !v->cur_hidden);
-                wf_i32(&b, v->cur[0]); wf_i32(&b, v->cur[1]); wf_i32(&b, v->cur[2]); wf_i32(&b, v->cur[3]);
+                wf_rect4(&b, &v->cur);
                 wf_u32(&b, v->nsel);
                 for (i = 0; i < v->nsel; i++) {
-                    wf_i32(&b, v->sel[i][0]); wf_i32(&b, v->sel[i][1]);
-                    wf_i32(&b, v->sel[i][2]); wf_i32(&b, v->sel[i][3]);
+                    arr_get(&rect, sizeof rect, &sel, i);
+                    wf_rect4(&b, &rect);
                 }
-                for (n = 0, i = 0; i < WF_STATES; i++) n += v->slen[i] != NO_STATE;
+                for (n = 0, i = 0; i < WF_STATES; i++) {
+                    arr_get(&state, sizeof state, &st, i);
+                    n += state.len != NO_STATE;
+                }
                 wf_u32(&b, n);
                 for (i = 0; i < WF_STATES; i++) {
-                    struct dsc$descriptor val;
-                    if (v->slen[i] == NO_STATE) continue;
-                    wf_u8(&b, i);
-                    dsc_view(&val, v->sval[i], v->slen[i]);
-                    wf_str(&b, &val);
+                    arr_get(&state, sizeof state, &st, i);
+                    if (state.len != NO_STATE) {
+                        wf_u8(&b, i);
+                        dsc_view(&val, state.val, state.len);
+                        wf_str(&b, &val);
+                    }
                 }
                 /* a spreadsheet's cell, a presentation's slides (wframe.h) -
                  * as far as there are some to tell: of more than
@@ -5757,21 +6217,24 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                 wf_u8(&b, sheet ? 1u : deck ? 2u : 0u);
                 if (deck) {
                     struct dsc$descriptor t;
+                    wsheet sh;
                     wf_u8(&b, (unsigned) v->gsel_set);
-                    wf_i32(&b, v->gsel[0]); wf_i32(&b, v->gsel[1]); wf_i32(&b, v->gsel[2]); wf_i32(&b, v->gsel[3]);
+                    wf_rect4(&b, &v->gsel);
                     wf_u32(&b, g_sheets.cur >= 0 ? (uint32_t) g_sheets.cur : 0u);
                     wf_u32(&b, g_sheets.n);
                     for (i = 0; i < g_sheets.n; i++) {
-                        dsc_view(&t, g_sheets.name[i], g_sheets.len[i]);
+                        arr_get(&sh, sizeof sh, &g_sheet, i);
+                        dsc_view(&t, sh.name, sh.len);
                         wf_str(&b, &t);
-                        wf_u8(&b, g_sheets.hidden[i]);
-                        wf_u32(&b, g_slide_chg[i]);
+                        wf_u8(&b, sh.hidden);
+                        wf_u32(&b, arr_u32(&g_slide_chg, i));
                     }
                 }
                 if (sheet) {
                     struct dsc$descriptor t;
+                    wsheet sh;
                     wf_u8(&b, v->cell_set && !v->cell_hidden);
-                    wf_i32(&b, v->cell[0]); wf_i32(&b, v->cell[1]); wf_i32(&b, v->cell[2]); wf_i32(&b, v->cell[3]);
+                    wf_rect4(&b, &v->cell);
                     dsc_view(&t, v->addr, v->addr_len);
                     wf_str(&b, &t);
                     dsc_view(&t, v->fx, v->fx_len);
@@ -5782,9 +6245,10 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                     wf_u32(&b, g_sheets.cur >= 0 ? (uint32_t) g_sheets.cur : 0u);
                     wf_u32(&b, g_sheets.n);
                     for (i = 0; i < g_sheets.n; i++) {
-                        dsc_view(&t, g_sheets.name[i], g_sheets.len[i]);
+                        arr_get(&sh, sizeof sh, &g_sheet, i);
+                        dsc_view(&t, sh.name, sh.len);
                         wf_str(&b, &t);
-                        wf_u8(&b, g_sheets.hidden[i]);
+                        wf_u8(&b, sh.hidden);
                     }
                 }
             }
@@ -5803,6 +6267,8 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             struct dsc$descriptor value;
             $DESCRIPTOR_D(cmd);
             $DESCRIPTOR_D(args);
+            $DESCRIPTOR_D(said);                     /* LibreOffice's words where it refused */
+            int refused = 0, sent;
             if (!wf_get_str(&r, &value) || !wf_ok(&r) || !view_known(view) ||
                 (what == WF_ARG_SLIDE ? !wf_arg_ok(g_kind, what, &value)
                                       : !wf_arg_command(g_kind, what, &value, &cmd, &args))) {
@@ -5825,7 +6291,9 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                 (void) sheets_take(office, doc, view);
                 go = place < g_sheets.n;
                 if (go) {
-                    dsc_view(&have, g_sheets.name[place], g_sheets.len[place]);
+                    wsheet sh;
+                    arr_get(&sh, sizeof sh, &g_sheet, place);
+                    dsc_view(&have, sh.name, sh.len);
                     go = str$compare_eql(&have, &name) == 0;
                 }
                 if (go) {
@@ -5853,11 +6321,16 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                 (void) sheets_take(office, doc, view);
                 had = g_sheets.n;
                 at = place;
-                for (i = 0; i < g_sheets.n; i++) shown += !g_sheets.hidden[i];
-                go = place < g_sheets.n && !g_sheets.hidden[place];
+                wsheet sh;
+                for (i = 0; i < g_sheets.n; i++) {
+                    arr_get(&sh, sizeof sh, &g_sheet, i);
+                    shown += !sh.hidden;
+                }
+                go = place < g_sheets.n;
                 if (go) {
-                    dsc_view(&have, g_sheets.name[place], g_sheets.len[place]);
-                    go = str$compare_eql(&have, &name) == 0;
+                    arr_get(&sh, sizeof sh, &g_sheet, place);
+                    dsc_view(&have, sh.name, sh.len);
+                    go = !sh.hidden && str$compare_eql(&have, &name) == 0;
                 }
                 if (go && what == WF_ARG_SHEET_DEL) go = shown > 1;
                 if (!go) {
@@ -5888,6 +6361,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
 #endif
             lo(&c);
             g_input_pending = 1;
+            refused = uno_refused(&c, &said);
             str$free1_dx(&cmd);
             str$free1_dx(&args);
             if (what == WF_ARG_SHEET_NEW && !sheets_grew(office, doc, view, had)) {
@@ -5918,6 +6392,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                     !$VMS_STATUS_SUCCESS(str$concat(&json, &json, &k_end_num, &dsc_nul, DSC_END))) {
                     str$free1_dx(&nm);
                     str$free1_dx(&json);
+                    str$free1_dx(&said);
                     if (!reply_err(zone, &e_sheet_name)) return 0;
                     break;
                 }
@@ -5929,6 +6404,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                 if (!g_test_nosheet)
 #endif
                 lo(&c);
+                (void) uno_refused(&c, NULL);       /* gives LibreOffice's text back */
                 grew = sheets_grew(office, doc, view, had);
                 if (!grew &&
                     /* .uno:Add takes the name alone and appends the sheet */
@@ -5941,6 +6417,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                     if (!g_test_nosheet)
 #endif
                     lo(&c);
+                    (void) uno_refused(&c, NULL);
                     grew = sheets_grew(office, doc, view, had);
                 }
                 /* freed once lo() has returned, exactly as cmd and args of
@@ -5950,6 +6427,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                 str$free1_dx(&json);
                 if (!grew) {
                     /* WF_ACK and a byte: 1, nothing was added (wframe.h) */
+                    str$free1_dx(&said);
                     buf_init(&b, zone, 8);
                     wf_u8(&b, WF_ACK);
                     wf_u8(&b, 1);
@@ -5958,7 +6436,10 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
                     break;
                 }
             }
-            if (!reply_simple(zone, WF_ACK)) return 0;
+            /* as WF_UNO: a command LibreOffice did not carry out is said */
+            sent = refused ? reply_refused(zone, &said) : reply_simple(zone, WF_ACK);
+            str$free1_dx(&said);
+            if (!sent) return 0;
             break;
         }
         case WF_LISTS: {
@@ -6009,23 +6490,24 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             const char *said = NULL;
             struct dsc64$descriptor list;   /* it, measured once; empty if none */
             size_t at;
-            uint32_t rect[4], pages = 0, i;
+            wf_rect rect;
+            uint32_t pages = 0, i;
             int sent;
             buf b;
             lo_init(&c, LO_PAGES, office, doc);
             if (lo(&c)) said = c.said;
             dsc64_from_z(&list, said);
             at = 0;
-            while (pages < WF_PAGES_MAX && wf_page_next(&list, &at, rect)) pages++;
+            while (pages < WF_PAGES_MAX && wf_page_next(&list, &at, &rect)) pages++;
             buf_init(&b, zone, 16u + (size_t) pages * 16u);
             wf_u8(&b, WF_PAGERECTS);
             wf_u32(&b, pages);
             at = 0;
-            for (i = 0; i < pages && wf_page_next(&list, &at, rect); i++) {
-                wf_u32(&b, rect[0]);
-                wf_u32(&b, rect[1]);
-                wf_u32(&b, rect[2]);
-                wf_u32(&b, rect[3]);
+            for (i = 0; i < pages && wf_page_next(&list, &at, &rect); i++) {
+                wf_u32(&b, rect.x);
+                wf_u32(&b, rect.y);
+                wf_u32(&b, rect.w);
+                wf_u32(&b, rect.h);
             }
             if (said) {
                 lo_init(&c, LO_FREE, office, doc);
@@ -6063,7 +6545,7 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             if (n > WF_TEXT_MAX) {
                 /* not in the middle of a character */
                 n = WF_TEXT_MAX;
-                while (n && ((unsigned char) said[n] & 0xC0) == 0x80) n--;
+                while (n && (rd_u8(&sel, n) & 0xC0u) == 0x80u) n--;
             }
             /* the first n bytes of the selection, as a part of it */
             dsc64_part(&head, &sel, 0, n);
@@ -6177,8 +6659,8 @@ static int edit_loop(lok_office *office, lok_doc *doc, unsigned int zone)
             }
             lo_init(&c, LO_CLIENT, office, doc);
             c.view = (int) view;
-            if (v->zoom_px != tpx || v->zoom_tw != ttw) { c.n[0] = (int) tpx; c.n[1] = (int) ttw; }
-            c.n[2] = x; c.n[3] = y; c.n[4] = w; c.n[5] = h;
+            if (v->zoom_px != tpx || v->zoom_tw != ttw) { c.n0 = (int) tpx; c.n1 = (int) ttw; }
+            c.n2 = x; c.n3 = y; c.n4 = w; c.n5 = h;
             c.text = dsc_z(&cmd);
             ok = lo(&c);
             str$free1_dx(&cmd);
@@ -6302,7 +6784,7 @@ static int warm_open(unsigned int zone, const struct dsc$descriptor *profile, st
 *               profile or in are not a valid descriptor.
 *               Through diag, diag_lo, diag_load, edit_loop, fonts_take,
 *               load_lo and 3 more: changes dsc_nul, g_all, g_before,
-*               g_cb_mark, g_cb_marked, g_diag, g_doc_h, g_doc_w and 33 more;
+*               g_cb_mark, g_cb_marked, g_diag, g_doc_h, g_doc_w and 31 more;
 *               writes files, pipes or devices; opens or creates files; loads
 *               libraries into the process.
 *
@@ -6567,10 +7049,9 @@ static int in_image(DWORD64 at)
 *
 * Parameters:
 *
-*       Parameter  Datatype    const/volatile  Input/Output/Both
-*       th         HANDLE      -               IN
-*       at         watch_pc *  -               OUT
-*       max        unsigned    -               IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       th         HANDLE              -               IN
+*       at         dsc$descriptor_a *  const           IN
 *
 * Side effects: Starts, ends or controls processes and jobs (ResumeThread).
 *
@@ -6578,14 +7059,17 @@ static int in_image(DWORD64 at)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static unsigned stack_of(HANDLE th, watch_pc *at, unsigned max)
+static unsigned stack_of(HANDLE th, const struct dsc$descriptor_a *at)
 {
+    ARR_IN(at);
     CONTEXT ctx;
-    unsigned n = 0;
+    watch_pc place;
+    unsigned n = 0, max = (unsigned) arr_count(at);
     if (SuspendThread(th) == (DWORD) -1) return 0;
     __try {
         mem_fill(&ctx, 0, sizeof ctx);
@@ -6595,9 +7079,11 @@ static unsigned stack_of(HANDLE th, watch_pc *at, unsigned max)
                 DWORD64 base = 0, sp = ctx.Rsp;
                 RUNTIME_FUNCTION head;
                 PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx.Rip, &base, NULL);
-                at[n].pc = ctx.Rip;
-                at[n].begin = fn && peek((DWORD64) (uintptr_t) fn, &head, sizeof head) ? base + head.BeginAddress : 0;
-                n++;
+                /* each place into the table by index (n is below its count:
+                 * the loop's condition) */
+                place.pc = ctx.Rip;
+                place.begin = fn && peek((DWORD64) (uintptr_t) fn, &head, sizeof head) ? base + head.BeginAddress : 0;
+                arr_put(at, n++, &place, sizeof place);
                 if (fn) {
                     PVOID handler_data = NULL;
                     DWORD64 frame = 0;
@@ -6672,11 +7158,11 @@ static void mod_of(pe_mod *m, DWORD64 pc)
 *
 * Parameters:
 *
-*       Parameter  Datatype          const/volatile  Input/Output/Both
-*       out        dsc$descriptor *  -               IN/OUT
-*       at         watch_pc *        const           IN
-*       n          unsigned          -               IN
-*       named      int               -               IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       out        dsc$descriptor *    -               IN/OUT
+*       at         dsc$descriptor_a *  const           IN
+*       n          unsigned            -               IN
+*       named      int                 -               IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
 *               valid descriptor.
@@ -6685,13 +7171,15 @@ static void mod_of(pe_mod *m, DWORD64 pc)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void stack_text(struct dsc$descriptor *out, const watch_pc *at, unsigned n, int named)
+static void stack_text(struct dsc$descriptor *out, const struct dsc$descriptor_a *at, unsigned n, int named)
 {
     DSC_IN(out);
+    ARR_IN(at);
     static const $DESCRIPTOR(k_from, " < ");
     static const $DESCRIPTOR(k_bang, "!");
     static const $DESCRIPTOR(k_plus, "+0x");
@@ -6699,37 +7187,36 @@ static void stack_text(struct dsc$descriptor *out, const watch_pc *at, unsigned 
     static const $DESCRIPTOR(k_nothing, "(not readable)");
     DWORD64 last = ~(DWORD64) 0;
     unsigned i, modules = 0;
-    if (!n) {
-        str$append(out, &k_nothing);
-        return;
-    }
-    for (i = 0; i < n; i++) {
+    int full = 0;
+    watch_pc place;
+    if (!n) str$append(out, &k_nothing);
+    /* each place copied out of the table by index; past WATCH_NAMED a
+     * module is named once for the places in a row that are in it, and
+     * after WATCH_MODULES of them the rest is "..." */
+    for (i = 0; !full && i < n; i++) {
         pe_mod m;
-        mod_of(&m, at[i].pc);
+        arr_get(&place, sizeof place, at, i);
+        mod_of(&m, place.pc);
         if (named && i == WATCH_NAMED) named = 0;
-        if (!named) {
-            if (m.base == last) continue;
-            if (modules++ == WATCH_MODULES) {
-                str$append(out, &k_more);
-                break;
+        if (!named && m.base != last && modules++ == WATCH_MODULES) {
+            str$append(out, &k_more);
+            full = 1;
+        } else if (named || m.base != last) {
+            if (i) str$append(out, &k_from);
+            pe_modname(out, &m, g_exe_base);
+            if (named && m.base) {
+                $DESCRIPTOR_D(fn);
+                DWORD64 begin = place.begin > m.base && place.begin <= place.pc ? place.begin - m.base : 0;
+                if (pe_nearest(&fn, &m, (DWORD) (place.pc - m.base), (DWORD) begin)) {
+                    str$concat(out, out, &k_bang, &fn, DSC_END);
+                } else {
+                    str$append(out, &k_plus);
+                    add_hex(out, place.pc - m.base);
+                }
+                str$free1_dx(&fn);
             }
+            last = m.base;
         }
-        if (i) str$append(out, &k_from);
-        pe_modname(out, &m, g_exe_base);
-        if (named && m.base) {
-            $DESCRIPTOR_D(fn);
-            /* a begin outside this module is no begin (it cannot be: the
-             * unwind data that names it is the module's own) */
-            DWORD64 begin = at[i].begin > m.base && at[i].begin <= at[i].pc ? at[i].begin - m.base : 0;
-            if (pe_nearest(&fn, &m, (DWORD) (at[i].pc - m.base), (DWORD) begin)) {
-                str$concat(out, out, &k_bang, &fn, DSC_END);
-            } else {
-                str$append(out, &k_plus);
-                add_hex(out, at[i].pc - m.base);
-            }
-            str$free1_dx(&fn);
-        }
-        last = m.base;
     }
 }
 
@@ -6743,10 +7230,9 @@ static void stack_text(struct dsc$descriptor *out, const watch_pc *at, unsigned 
 *
 * Parameters:
 *
-*       Parameter  Datatype  const/volatile  Input/Output/Both
-*       tid        DWORD *   -               OUT
-*       max        unsigned  -               IN
-*       listed     int *     -               OUT
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       tid        dsc$descriptor_a *  const           IN
+*       listed     int *               -               OUT
 *
 * Side effects: None.
 *
@@ -6754,25 +7240,28 @@ static void stack_text(struct dsc$descriptor *out, const watch_pc *at, unsigned 
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static unsigned other_threads(DWORD *tid, unsigned max, int *listed)
+static unsigned other_threads(const struct dsc$descriptor_a *tid, int *listed)
 {
+    ARR_IN(tid);
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     THREADENTRY32 te;
     DWORD pid = GetCurrentProcessId(), self = GetCurrentThreadId();
-    unsigned n = 0;
+    unsigned n = 0, max = (unsigned) arr_count(tid);
     *listed = snap != INVALID_HANDLE_VALUE;
     if (!*listed) return 0;
     mem_fill(&te, 0, sizeof te);
     te.dwSize = sizeof te;
     if (Thread32First(snap, &te)) {
         do {
+            /* each number into the table by index, as far as it goes */
             if (te.th32OwnerProcessID == pid && te.th32ThreadID != self && te.th32ThreadID != g_main_tid &&
                 n < max)
-                tid[n++] = te.th32ThreadID;
+                arr_set_u32(tid, n++, (uint32_t) te.th32ThreadID);
             te.dwSize = sizeof te;
         } while (Thread32Next(snap, &te));
     }
@@ -6810,6 +7299,7 @@ static unsigned other_threads(DWORD *tid, unsigned max, int *listed)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6829,69 +7319,97 @@ static void watch_threads(struct dsc$descriptor *named, struct dsc$descriptor *o
     static const $DESCRIPTOR(k_rest, " more in other places");
     static const $DESCRIPTOR(k_closed, " other threads could not be opened");
     static const $DESCRIPTOR(k_unlisted, "the other threads could not be listed");
-    watch_pc pcs[WATCH_THREADS][WATCH_FRAMES], mainpc[WATCH_FRAMES];
-    DWORD tid[WATCH_THREADS];
-    unsigned npc[WATCH_THREADS], count[WATCH_KINDS];
-    struct dsc$descriptor kind[WATCH_KINDS];
+    /* every table of this function as an array descriptor of its storage:
+     * the places of each thread's stack (WATCH_FRAMES a thread, one after
+     * the other), the threads' numbers and how many places each has, the
+     * different stacks of the others and how many threads have each */
+    watch_pc pcs_[WATCH_THREADS * WATCH_FRAMES], mainpc_[WATCH_FRAMES];
+    DWORD tid_[WATCH_THREADS];
+    unsigned npc_[WATCH_THREADS], count_[WATCH_KINDS];
+    struct dsc$descriptor kind_[WATCH_KINDS];
+    struct dsc$descriptor_a pcs, mainpc, tid, npc, count, kind, stack, rest_of;
+    struct dsc$descriptor *kd;
     DWORD pid = GetCurrentProcessId(), loop = 0;
     const struct dsc$descriptor *direct = loop_seen(&loop);
     unsigned nmain = 0, nt, i, k, nkinds = 0, rest = 0, closed = 0;
-    int listed = 0;
+    int listed = 0, found;
+    ARR_OF(pcs, pcs_);
+    ARR_OF(mainpc, mainpc_);
+    ARR_OF(tid, tid_);
+    ARR_OF(npc, npc_);
+    ARR_OF(count, count_);
+    ARR_OF(kind, kind_);
 
     /* 1. the addresses: no text, no allocation while a thread is held */
-    nt = other_threads(tid, WATCH_THREADS, &listed);
-    if (g_main_thread) nmain = stack_of(g_main_thread, mainpc, WATCH_FRAMES);
+    nt = other_threads(&tid, &listed);
+    if (g_main_thread) nmain = stack_of(g_main_thread, &mainpc);
     for (i = 0; i < nt; i++) {
-        HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, tid[i]);
-        npc[i] = 0;
+        HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE,
+                               (DWORD) arr_u32(&tid, i));
+        arr_set_u32(&npc, i, 0);
         if (!th) {
             closed++;
-            continue;
+        } else {
+            /* The list is a moment old. A thread of it may have ended since,
+             * and its number may belong to a thread of another process now:
+             * that one is not looked at. Its places: its part of pcs. */
+            arr_tail(&rest_of, &pcs, (size_t) i * WATCH_FRAMES);
+            arr_head(&stack, &rest_of, WATCH_FRAMES);
+            if (GetProcessIdOfThread(th) == pid) arr_set_u32(&npc, i, stack_of(th, &stack));
+            CloseHandle(th);
         }
-        /* The list is a moment old. A thread of it may have ended since,
-         * and its number may belong to a thread of another process now:
-         * that one is not looked at. */
-        if (GetProcessIdOfThread(th) == pid) npc[i] = stack_of(th, pcs[i], WATCH_FRAMES);
-        CloseHandle(th);
     }
 
     /* 2. the text */
     str$append(named, &k_main);
-    stack_text(named, mainpc, nmain, 1);
-    for (i = 0; i < nt && !(loop && tid[i] == loop); i++) {}
+    stack_text(named, &mainpc, nmain, 1);
+    for (i = 0; i < nt && !(loop && (DWORD) arr_u32(&tid, i) == loop); i++) {}
     if (i < nt) {
         str$append(named, &k_loop);
-        stack_text(named, pcs[i], npc[i], 1);
-        npc[i] = 0;                               /* not one of the others */
+        arr_tail(&rest_of, &pcs, (size_t) i * WATCH_FRAMES);
+        arr_head(&stack, &rest_of, WATCH_FRAMES);
+        stack_text(named, &stack, arr_u32(&npc, i), 1);
+        arr_set_u32(&npc, i, 0);                  /* not one of the others */
     } else {
         str$append(named, &k_noloop);
     }
     if (direct) str$concat(named, named, &k_direct, direct, DSC_END);
     for (k = 0; k < WATCH_KINDS; k++) {
-        dsc_init(&kind[k]);
-        count[k] = 0;
+        dsc_init((struct dsc$descriptor *) arr_ref(&kind, k, sizeof(struct dsc$descriptor)));
+        arr_set_u32(&count, k, 0);
     }
     for (i = 0; i < nt; i++) {
         $DESCRIPTOR_D(seq);
-        if (!npc[i]) continue;                    /* ended meanwhile, closed, or shown above */
-        stack_text(&seq, pcs[i], npc[i], 0);
-        for (k = 0; k < nkinds; k++)
-            if (str$compare_eql(&seq, &kind[k]) == 0) break;
-        if (k < nkinds) {
-            count[k]++;
-        } else if (nkinds < WATCH_KINDS && $VMS_STATUS_SUCCESS(str$copy_dx(&kind[nkinds], &seq))) {
-            count[nkinds++] = 1;
-        } else {
-            rest++;
+        /* none: ended meanwhile, closed, or shown above */
+        if (arr_u32(&npc, i)) {
+            arr_tail(&rest_of, &pcs, (size_t) i * WATCH_FRAMES);
+            arr_head(&stack, &rest_of, WATCH_FRAMES);
+            stack_text(&seq, &stack, arr_u32(&npc, i), 0);
+            found = 0;
+            for (k = 0; !found && k < nkinds; k++) {
+                kd = (struct dsc$descriptor *) arr_ref(&kind, k, sizeof(struct dsc$descriptor));
+                found = str$compare_eql(&seq, kd) == 0;
+            }
+            if (found) {
+                arr_set_u32(&count, k - 1u, arr_u32(&count, k - 1u) + 1u);
+            } else if (nkinds < WATCH_KINDS &&
+                       $VMS_STATUS_SUCCESS(str$copy_dx((struct dsc$descriptor *) arr_ref(&kind, nkinds,
+                                                                                         sizeof(struct dsc$descriptor)),
+                                                       &seq))) {
+                arr_set_u32(&count, nkinds++, 1);
+            } else {
+                rest++;
+            }
         }
         str$free1_dx(&seq);
     }
     for (k = 0; k < nkinds; k++) {
+        kd = (struct dsc$descriptor *) arr_ref(&kind, k, sizeof(struct dsc$descriptor));
         if (others->dsc$w_length) str$append(others, &k_next);
-        dsc_append_u64(others, count[k]);
-        str$append(others, k ? &k_in : count[k] == 1 ? &k_other : &k_others);
-        str$append(others, &kind[k]);
-        str$free1_dx(&kind[k]);
+        dsc_append_u64(others, arr_u32(&count, k));
+        str$append(others, k ? &k_in : arr_u32(&count, k) == 1 ? &k_other : &k_others);
+        str$append(others, kd);
+        str$free1_dx(kd);
     }
     if (rest) {
         if (others->dsc$w_length) str$append(others, &k_next);
@@ -6920,7 +7438,7 @@ typedef struct win_list {
     u_visible_fn visible;
     u_text_fn text;
     DWORD pid;
-    HWND h[WATCH_WINDOWS];
+    HWND h_[WATCH_WINDOWS];             /* the windows, each by index (ARR_OF) */
     unsigned n, more;
 } win_list;
 
@@ -6956,8 +7474,13 @@ static BOOL CALLBACK win_top(HWND h, LPARAM p)
     l->owner(h, &pid);
     if (pid != l->pid) return TRUE;
     if (!l->visible(h) && l->text(h, t, 2) <= 0) return TRUE;
-    if (l->n < WATCH_WINDOWS) l->h[l->n++] = h;
-    else l->more++;
+    if (l->n < WATCH_WINDOWS) {
+        struct dsc$descriptor_a hs;
+        ARR_OF(hs, l->h_);
+        arr_set_ptr(&hs, l->n++, h);
+    } else {
+        l->more++;
+    }
     return TRUE;
 }
 
@@ -6987,7 +7510,9 @@ static BOOL CALLBACK win_top(HWND h, LPARAM p)
 static BOOL CALLBACK win_child(HWND h, LPARAM p)
 {
     win_list *l = (win_list *) p;
-    if (l->n < WATCH_WINDOWS) l->h[l->n++] = h;
+    struct dsc$descriptor_a hs;
+    ARR_OF(hs, l->h_);
+    if (l->n < WATCH_WINDOWS) arr_set_ptr(&hs, l->n++, h);
     return l->n < WATCH_WINDOWS;
 }
 
@@ -6999,36 +7524,40 @@ static BOOL CALLBACK win_child(HWND h, LPARAM p)
 *
 * Parameters:
 *
-*       Parameter  Datatype          const/volatile  Input/Output/Both
-*       out        dsc$descriptor *  -               IN/OUT
-*       w          wchar_t *         const           IN
-*       n          int               -               IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       out        dsc$descriptor *    -               IN/OUT
+*       field      dsc64$descriptor *  const           IN
+*       n          int                 -               IN
 *
-* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
-*               valid descriptor.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out or field
+*               are not a valid descriptor.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-11  Bruli       Claude       Own conversion (text.c), lenient; WideCharToMultiByte is not called any more
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void add_w(struct dsc$descriptor *out, const wchar_t *w, int n)
+static void add_w(struct dsc$descriptor *out, const struct dsc64$descriptor *field, int n)
 {
     DSC_IN(out);
+    DSC64_IN(field);
     $DESCRIPTOR_D(u8);
     struct dsc64$descriptor units;
-    if (n <= 0) return;
     /* The program's own conversion (text.c, "UTF-8 <-> UTF-16"), lenient:
      * this is text for a report, and a title that was cut in the middle of
      * a surrogate pair still shows what is left of it (U+FFFD for the
-     * half), as it did with WideCharToMultiByte. */
-    if ($VMS_STATUS_SUCCESS(dsc64_view(&units, w, (size_t) n * sizeof(wchar_t))) &&
-        $VMS_STATUS_SUCCESS(utf16_to_utf8_dx(&u8, &units, 1)))
-        str$append(out, &u8);
+     * half), as it did with WideCharToMultiByte. The n units the system
+     * wrote are a part of the field it wrote them into (dsc64_part: no
+     * further than the field, whatever n says). */
+    if (n > 0) {
+        dsc64_part(&units, field, 0, (uint64_t) n * sizeof(wchar_t));
+        if ($VMS_STATUS_SUCCESS(utf16_to_utf8_dx(&u8, &units, 1))) str$append(out, &u8);
+    }
     str$free1_dx(&u8);
 }
 
@@ -7060,6 +7589,7 @@ static void add_w(struct dsc$descriptor *out, const wchar_t *w, int n)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7090,8 +7620,11 @@ static void watch_windows(struct dsc$descriptor *out)
     u_text_fn class_of = u ? (u_text_fn) sym((void *) u, &k_class) : NULL;
     win_list top, in;
     wchar_t w[WATCH_TEXT_MAX];
+    struct dsc64$descriptor wv;         /* w, as the field the system writes into */
+    struct dsc$descriptor_a tops, ins;
+    HWND h;
     unsigned i, k, pass, listed;
-    int n;
+    int n, shown;
     top.owner = u ? (u_owner_fn) sym((void *) u, &k_owner) : NULL;
     top.visible = u ? (u_visible_fn) sym((void *) u, &k_visible) : NULL;
     top.text = u ? (u_text_fn) sym((void *) u, &k_text) : NULL;
@@ -7102,35 +7635,44 @@ static void watch_windows(struct dsc$descriptor *out)
         return;
     }
     enum_top(win_top, (LPARAM) &top);
+    dsc64_view(&wv, w, sizeof w);
+    ARR_OF(tops, top.h_);
+    ARR_OF(ins, in.h_);
     /* first the windows that are shown, then the ones that are not */
     for (pass = 0; pass < 2; pass++) {
         for (i = 0, listed = 0; i < top.n; i++) {
             unsigned texts = 0;
-            if ((top.visible(top.h[i]) != 0) != (pass == 0)) continue;
-            str$append(out, listed++ ? &k_next : pass ? &m_hidden : &m_shown);
-            n = class_of(top.h[i], w, WATCH_TEXT_MAX);
-            add_w(out, w, n);
-            n = top.text(top.h[i], w, WATCH_TEXT_MAX);
-            if (n > 0) {
-                str$append(out, &k_quote);
-                add_w(out, w, n);
-                str$append(out, &k_unquote);
+            h = (HWND) arr_ptr(&tops, i);
+            shown = top.visible(h) != 0;
+            if (shown == (pass == 0)) {
+                str$append(out, listed++ ? &k_next : pass ? &m_hidden : &m_shown);
+                n = class_of(h, w, WATCH_TEXT_MAX);
+                add_w(out, &wv, n);
+                n = top.text(h, w, WATCH_TEXT_MAX);
+                if (n > 0) {
+                    str$append(out, &k_quote);
+                    add_w(out, &wv, n);
+                    str$append(out, &k_unquote);
+                }
             }
-            if (pass) continue;
-            /* what stands in it: of a message box, the message and its buttons */
-            in.owner = NULL;
-            in.visible = NULL;
-            in.text = NULL;
-            in.pid = 0;
-            in.n = in.more = 0;
-            enum_child(top.h[i], win_child, (LPARAM) &in);
-            for (k = 0; k < in.n; k++) {
-                n = top.text(in.h[k], w, WATCH_TEXT_MAX);
-                if (n <= 0) continue;
-                str$append(out, texts++ ? &k_mid : &k_open);
-                add_w(out, w, n);
+            if (shown && pass == 0) {
+                /* what stands in it: of a message box, the message and its
+                 * buttons */
+                in.owner = NULL;
+                in.visible = NULL;
+                in.text = NULL;
+                in.pid = 0;
+                in.n = in.more = 0;
+                enum_child(h, win_child, (LPARAM) &in);
+                for (k = 0; k < in.n; k++) {
+                    n = top.text((HWND) arr_ptr(&ins, k), w, WATCH_TEXT_MAX);
+                    if (n > 0) {
+                        str$append(out, texts++ ? &k_mid : &k_open);
+                        add_w(out, &wv, n);
+                    }
+                }
+                if (texts) str$append(out, &k_close);
             }
-            if (texts) str$append(out, &k_close);
         }
         if (!pass && !listed) str$append(out, &m_none);
     }
@@ -7421,6 +7963,7 @@ static int file_get64(const struct dsc$descriptor *path, buf *into)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7429,8 +7972,8 @@ static int file_put64(const struct dsc$descriptor *path, const struct dsc64$desc
 {
     DSC_IN(path);
     DSC64_IN(data);
-    const char *p = data->dsc64$pq_pointer;
-    uint64_t n = p ? data->dsc64$q_length : 0, off = 0;
+    struct dsc64$descriptor rest;
+    uint64_t n = data->dsc64$pq_pointer ? data->dsc64$q_length : 0, off = 0;
 #ifdef _WIN32
     $DESCRIPTOR_D(w);
     HANDLE h;
@@ -7440,7 +7983,9 @@ static int file_put64(const struct dsc$descriptor *path, const struct dsc64$desc
     if (h == INVALID_HANDLE_VALUE) return 0;
     while (off < n) {
         DWORD k = 0, ask = (DWORD) (n - off > 1048576u ? 1048576u : n - off);
-        if (!WriteFile(h, p + off, ask, &k, NULL) || k == 0) break;
+        /* the next piece as a view: its address goes to the system */
+        dsc64_part(&rest, data, off, ask);
+        if (!WriteFile(h, rest.dsc64$pq_pointer, ask, &k, NULL) || k == 0) break;
         off += k;
     }
     CloseHandle(h);
@@ -7452,7 +7997,10 @@ static int file_put64(const struct dsc$descriptor *path, const struct dsc64$desc
     str$free1_dx(&z);
     if (fd < 0) return 0;
     while (off < n) {
-        ssize_t k = write(fd, p + off, (size_t) (n - off > 1048576u ? 1048576u : n - off));
+        ssize_t k;
+        /* the next piece as a view: its address goes to the system */
+        dsc64_part(&rest, data, off, n - off > 1048576u ? 1048576u : n - off);
+        k = write(fd, rest.dsc64$pq_pointer, (size_t) rest.dsc64$q_length);
         if (k <= 0) break;
         off += (uint64_t) k;
     }
@@ -7603,6 +8151,7 @@ static void one_note(const one_doc_info *info)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups and their order)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7640,24 +8189,28 @@ static int run_onetoc(const struct dsc$descriptor *in, const struct dsc$descript
     }
     n = one_toc_count(toc);
     for (i = 0; i < n; i++) {
-        const one_register *e = one_toc_reg(toc, i);
-        const struct dsc$descriptor *name = &e->filename;
-        char col[8];
+        one_register e;
+        char col_[8];
         struct dsc$descriptor v;
-        int ok = name->dsc$w_length > 0 && name->dsc$w_length <= 255;
-        for (k = 0; ok && k < name->dsc$w_length; k++) {
-            unsigned char c = (unsigned char) name->dsc$a_pointer[k];
-            if (c < 0x20 || c == 0x7F || c == '/' || c == '\\') ok = 0;
+        /* the entry copied out of the index by its number, its name read
+         * through its descriptor (README, coding standard 21) */
+        int ok = one_toc_reg(toc, i, &e) && e.filename.dsc$w_length > 0 && e.filename.dsc$w_length <= 255;
+        for (k = 0; ok && k < e.filename.dsc$w_length; k++) {
+            unsigned int c = ch_at(&e.filename, k);
+            ok = !(c < 0x20 || c == 0x7F || c == '/' || c == '\\');
         }
-        if (!ok) continue;
-        for (k = 0; k < 8; k++) col[k] = k_hexd.dsc$a_pointer[(e->colour >> (28u - 4u * k)) & 0xFu];
-        if (!$VMS_STATUS_SUCCESS(dsc_view(&v, col, sizeof col)) ||
-            !(buf_append(&list, e->group ? &k_g : &k_s) && buf_append_u64(&list, e->order) &&
-              buf_append(&list, &k_sp) && buf_append(&list, &v) && buf_append(&list, &k_sp) &&
-              buf_append(&list, name) && buf_append(&list, &k_nl))) {
-            diag(&d_write, NULL);
-            rc = WX_ONE_WRITE;
-            goto done;
+        /* an entry whose name could not be a file name is left out */
+        if (ok) {
+            /* the colour as eight hex digits, written through v */
+            dsc_view(&v, col_, sizeof col_);
+            for (k = 0; k < 8; k++) ch_put(&v, k, ch_at(&k_hexd, (e.colour >> (28u - 4u * k)) & 0xFu));
+            if (!(buf_append(&list, e.group ? &k_g : &k_s) && buf_append_u64(&list, e.order) &&
+                  buf_append(&list, &k_sp) && buf_append(&list, &v) && buf_append(&list, &k_sp) &&
+                  buf_append(&list, &e.filename) && buf_append(&list, &k_nl))) {
+                diag(&d_write, NULL);
+                rc = WX_ONE_WRITE;
+                goto done;
+            }
         }
     }
     if (!file_put64(out, &list.d)) {
@@ -7801,6 +8354,7 @@ static void diag_host(const struct dsc$descriptor *what, const struct dsc$descri
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (an answer of SharePoint the reader did not know)
 *   2026-12-13  Bruli       Claude       A byte is shown only where it was read (dsc64_get asked)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7817,9 +8371,9 @@ static void diag_begin(const struct dsc$descriptor *what, const struct dsc$descr
     static const $DESCRIPTOR(k_close, "\")");
     $DESCRIPTOR_D(text);
     struct dsc64$descriptor detail, head;
-    struct dsc$descriptor shown;
+    struct dsc$descriptor shown, asc_d;
     char asc[BEGIN_SHOWN];
-    uint8_t c;
+    unsigned int c;
     uint64_t i;
     if (why) str$copy_dx(&text, why);
     str$append(&text, &k_has);
@@ -7827,15 +8381,18 @@ static void diag_begin(const struct dsc$descriptor *what, const struct dsc$descr
     if (file->dsc64$q_length) {
         /* the first bytes as a view (clamped to the file), then the same
          * bytes as a 32-bit string for the hex digits; asc is filled from
-         * that view byte by byte, so nothing is read past what the file has */
+         * that view byte by byte (rd_u8, ch_put), so nothing is read past
+         * what the file has nor written past asc */
         dsc64_part(&head, file, 0, BEGIN_SHOWN);
         (void) dsc64_text(&shown, &head, 0, head.dsc64$q_length);
         str$append(&text, &k_begins);
         dsc_append_hex(&text, &shown);
+        dsc_view(&asc_d, asc, sizeof asc);
         for (i = 0; i < head.dsc64$q_length; i++) {
-            asc[i] = dsc64_get(&c, 1u, &head, i) && c >= 0x20u && c < 0x7Fu ? (char) c : '.';
+            c = rd_u8(&head, i);
+            ch_put(&asc_d, i, c >= 0x20u && c < 0x7Fu ? c : '.');
         }
-        dsc_view(&shown, asc, (size_t) head.dsc64$q_length);
+        dsc_part(&shown, &asc_d, 0, (unsigned short) head.dsc64$q_length);
         str$append(&text, &k_open);
         str$append(&text, &shown);
         str$append(&text, &k_close);
@@ -7970,6 +8527,7 @@ done:
 #define ONESAVE_RND_MAX   4096u                   /* random bytes, at most      */
 
 static uint8_t  g_rnd_bytes[ONESAVE_RND_MAX];     /* the service's random bytes */
+static const $BYTES64(g_rnd, g_rnd_bytes);         /* ... read and written through it */
 static size_t   g_rnd_n, g_rnd_at;
 
 /*
@@ -7994,6 +8552,7 @@ static size_t   g_rnd_n, g_rnd_at;
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8001,12 +8560,17 @@ static size_t   g_rnd_n, g_rnd_at;
 static int onesave_rnd(struct dsc$descriptor *out)
 {
     DSC_IN(out);
-    struct dsc$descriptor piece;
+    struct dsc64$descriptor piece;
+    struct dsc$descriptor part;
     size_t n = out->dsc$w_length;
-    if (g_rnd_n - g_rnd_at < n) return 0;
-    if (!$VMS_STATUS_SUCCESS(dsc_view(&piece, g_rnd_bytes + g_rnd_at, n)) || !dsc_put(out, 0, &piece)) return 0;
-    g_rnd_at += n;
-    return 1;
+    int ok = g_rnd_n - g_rnd_at >= n;
+    /* the next n of the service's bytes, as a part of their descriptor */
+    if (ok) {
+        dsc64_part(&piece, &g_rnd, g_rnd_at, n);
+        ok = $VMS_STATUS_SUCCESS(dsc64_text(&part, &piece, 0, n)) && dsc_put(out, 0, &part);
+    }
+    if (ok) g_rnd_at += n;
+    return ok;
 }
 
 /*
@@ -8057,10 +8621,10 @@ static int onesave_line(const struct dsc64$descriptor *d, uint64_t *at, struct d
 *
 * Parameters:
 *
-*       Parameter  Datatype          const/volatile  Input/Output/Both
-*       s          dsc$descriptor *  const           IN
-*       guid       uint8_t[16]       -               IN/OUT
-*       num        uint32_t *        -               OUT
+*       Parameter            Datatype             const/volatile  Input/Output/Both
+*       s                    dsc$descriptor *     const           IN
+*       uint8_t (*guid)[16]  uint8_t (*guid)[16]  -               IN
+*       num                  uint32_t *           -               OUT
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
 *               valid descriptor.
@@ -8069,28 +8633,35 @@ static int onesave_line(const struct dsc64$descriptor *d, uint64_t *at, struct d
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int onesave_key(const struct dsc$descriptor *s, uint8_t guid[16], uint32_t *num)
+static int onesave_key(const struct dsc$descriptor *s, uint8_t (*guid)[16], uint32_t *num)
 {
     DSC_IN(s);
     struct dsc$descriptor digits;
+    struct dsc64$descriptor g;
     uint64_t v;
-    unsigned i;
-    if (s->dsc$w_length < 34u || s->dsc$a_pointer[32] != '.') return 0;
-    for (i = 0; i < 32u; i++) {
-        char c = s->dsc$a_pointer[i];
-        unsigned h = c >= '0' && c <= '9' ? (unsigned) (c - '0') : c >= 'a' && c <= 'f' ? (unsigned) (c - 'a' + 10) : 16u;
-        if (h == 16u) return 0;
-        if (i & 1u) guid[i / 2u] = (uint8_t) (guid[i / 2u] | h);
-        else guid[i / 2u] = (uint8_t) (h << 4);
+    unsigned i, c, h;
+    int ok = s->dsc$w_length >= 34u && ch_at(s, 32) == '.';
+    /* 32 hex digits, two to a byte of the GUID: each read through the
+     * key's descriptor and written through the GUID's */
+    dsc64_view(&g, *guid, sizeof *guid);
+    for (i = 0; ok && i < 32u; i++) {
+        c = ch_at(s, i);
+        h = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10u : 16u;
+        ok = h != 16u;
+        if (ok && (i & 1u)) wr_u8(&g, i / 2u, rd_u8(&g, i / 2u) | h);
+        else if (ok) wr_u8(&g, i / 2u, h << 4);
     }
-    dsc_part(&digits, s, 33, s->dsc$w_length - 33u);
-    if (!dsc_to_u64(&digits, &v) || v > 0xFFFFFFFFu) return 0;
-    *num = (uint32_t) v;
-    return 1;
+    if (ok) {
+        dsc_part(&digits, s, 33, s->dsc$w_length - 33u);
+        ok = dsc_to_u64(&digits, &v) && v <= 0xFFFFFFFFu;
+    }
+    if (ok) *num = (uint32_t) v;
+    return ok;
 }
 
 /*
@@ -8102,11 +8673,11 @@ static int onesave_key(const struct dsc$descriptor *s, uint8_t guid[16], uint32_
 *
 * Parameters:
 *
-*       Parameter  Datatype     const/volatile  Input/Output/Both
-*       n          one_node *   -               IN/OUT
-*       guid       uint8_t[16]  const           IN
-*       num        uint32_t     -               IN
-*       depth      int          -               IN
+*       Parameter                  Datatype                   const/volatile  Input/Output/Both
+*       n                          one_node *                 -               IN/OUT
+*       const uint8_t (*guid)[16]  const uint8_t (*guid)[16]  -               IN
+*       num                        uint32_t                   -               IN
+*       depth                      int                        -               IN
 *
 * Side effects: None.
 *
@@ -8114,18 +8685,19 @@ static int onesave_key(const struct dsc$descriptor *s, uint8_t guid[16], uint32_
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static one_node *onesave_find(one_node *n, const uint8_t guid[16], uint32_t num, int depth)
+static one_node *onesave_find(one_node *n, const uint8_t (*guid)[16], uint32_t num, int depth)
 {
-    one_node *c, *r;
-    if (!n || depth > 64) return (one_node *) 0;
-    if (n->kind == ONE_RICH_TEXT && n->oid_n == num && mem_eq(n->oid_guid, guid, 16)) return n;
-    for (c = n->first_child; c; c = c->next)
-        if ((r = onesave_find(c, guid, num, depth + 1)) != (one_node *) 0) return r;
-    return (one_node *) 0;
+    one_node *c, *r = (one_node *) 0;
+    if (n && depth <= 64) {
+        if (n->kind == ONE_RICH_TEXT && n->oid_n == num && mem_eq(n->oid_guid, *guid, sizeof *guid)) r = n;
+        for (c = n->first_child; !r && c; c = c->next) r = onesave_find(c, guid, num, depth + 1);
+    }
+    return r;
 }
 
 /*
@@ -8149,6 +8721,7 @@ static one_node *onesave_find(one_node *n, const uint8_t guid[16], uint32_t num,
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (the OneNote view edits)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8156,13 +8729,18 @@ static one_node *onesave_find(one_node *n, const uint8_t guid[16], uint32_t num,
 static int onesave_shown(const one_node *n, const struct dsc$descriptor *s)
 {
     DSC_IN(s);
-    const uint8_t *p = (const uint8_t *) n->text.dsc64$pq_pointer;
-    uint64_t len = p ? n->text.dsc64$q_length : 0, k = 0;
+    uint64_t len = n->text.dsc64$pq_pointer ? n->text.dsc64$q_length : 0, k = 0;
     struct dsc64$descriptor shown, want;
-    while (k < len && p[k] != 0) k++;
-    while (k > 0 && (p[k - 1] == ' ' || p[k - 1] == '\t' || p[k - 1] == '\r' || p[k - 1] == '\n' ||
-                     p[k - 1] == 0x0B))
-        k--;
+    unsigned c;
+    int blank = 1;
+    /* the text up to its first zero, without the blanks at its end - each
+     * byte read through its descriptor */
+    while (k < len && rd_u8(&n->text, k) != 0) k++;
+    while (blank && k > 0) {
+        c = rd_u8(&n->text, k - 1u);
+        blank = c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0x0B;
+        if (blank) k--;
+    }
     dsc64_part(&shown, &n->text, 0, k);
     dsc64_of(&want, s);
     return dsc64_eq(&shown, &want);
@@ -8223,12 +8801,13 @@ static int onesave_result(const struct dsc$descriptor *prof, const struct dsc$de
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if line is not
 *               a valid descriptor.
-*               Changes g_rnd_at and g_rnd_n.
+*               Changes g_rnd_at, g_rnd_bytes and g_rnd_n.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New: out of run_onesave, for a new section too
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8237,15 +8816,18 @@ static int rnd_from_hex(const struct dsc$descriptor *line)
 {
     DSC_IN(line);
     unsigned short i, n = line->dsc$w_length;
+    unsigned c, h;
     int ok = !(n & 1u) && n / 2u <= ONESAVE_RND_MAX;
     g_rnd_n = 0;
     g_rnd_at = 0;
+    /* two hex digits to a byte: each read through the line's descriptor
+     * and written through g_rnd */
     for (i = 0; ok && i < n; i++) {
-        char c = line->dsc$a_pointer[i];
-        unsigned h = c >= '0' && c <= '9' ? (unsigned) (c - '0') : c >= 'a' && c <= 'f' ? (unsigned) (c - 'a' + 10) : 16u;
-        if (h == 16u) ok = 0;
-        else if (i & 1u) g_rnd_bytes[i / 2u] = (uint8_t) (g_rnd_bytes[i / 2u] | h);
-        else g_rnd_bytes[i / 2u] = (uint8_t) (h << 4);
+        c = ch_at(line, i);
+        h = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10u : 16u;
+        ok = h != 16u;
+        if (ok && (i & 1u)) wr_u8(&g_rnd, i / 2u, rd_u8(&g_rnd, i / 2u) | h);
+        else if (ok) wr_u8(&g_rnd, i / 2u, h << 4);
     }
     if (ok) g_rnd_n = n / 2u;
     else mem_fill(g_rnd_bytes, 0, sizeof g_rnd_bytes);
@@ -8278,9 +8860,9 @@ static int rnd_from_hex(const struct dsc$descriptor *line)
 * Side effects: Stops the process with a stack dump (dsc_fatal) if in, prof or
 *               out are not a valid descriptor.
 *               Through diag, diag_begin, diag_host, file_get64, file_put64,
-*               onesave_result and 1 more: changes dsc_nul, g_diag, g_rnd_at
-*               and g_rnd_n; writes files, pipes or devices; opens or creates
-*               files.
+*               onesave_result and 1 more: changes dsc_nul, g_diag, g_rnd_at,
+*               g_rnd_bytes and g_rnd_n; writes files, pipes or devices; opens
+*               or creates files.
 *
 * Change history:
 *
@@ -8288,6 +8870,7 @@ static int rnd_from_hex(const struct dsc$descriptor *line)
 *   2026-12-08  Bruli       Claude       New (the OneNote view edits)
 *   2026-12-12  Bruli       Claude       A section fetched through cobalt taken out of MS-FSSHTTP's XML
 *   2026-12-13  Bruli       Claude       An unreadable answer logged with its size and first bytes (diag_begin)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8367,14 +8950,14 @@ static int run_onesave(const struct dsc$descriptor *in, const struct dsc$descrip
             while (at < edits.d.dsc64$q_length) {
                 one_node *run;
                 if (!onesave_line(&edits.d, &at, &line) || !dsc_to_u64(&line, &page) ||
-                    !onesave_line(&edits.d, &at, &key) || !onesave_key(&key, guid, &num) ||
+                    !onesave_line(&edits.d, &at, &key) || !onesave_key(&key, &guid, &num) ||
                     !onesave_line(&edits.d, &at, &old) || !onesave_line(&edits.d, &at, &text)) {
                     diag(&d_edits, NULL);
                     rc = WX_ONE_READ;
                     goto done;
                 }
                 run = page >= 1u && page <= one_doc_page_count(doc)
-                      ? onesave_find(one_doc_page(doc, (size_t) (page - 1u)), guid, num, 0) : (one_node *) 0;
+                      ? onesave_find(one_doc_page(doc, (size_t) (page - 1u)), &guid, num, 0) : (one_node *) 0;
                 if (pass == 0) {
                     if (!run || !onesave_shown(run, &old)) {
                         if (!onesave_result(prof, &w_conflict)) rc = WX_ONE_WRITE;
@@ -8552,14 +9135,15 @@ static int run_oneput(const struct dsc$descriptor *in, const struct dsc$descript
 * Side effects: Stops the process with a stack dump (dsc_fatal) if in or out
 *               are not a valid descriptor.
 *               Through diag, file_get64, file_put64, rnd_from_hex: changes
-*               dsc_nul, g_diag, g_rnd_at and g_rnd_n; writes files, pipes or
-*               devices; opens or creates files.
+*               dsc_nul, g_diag, g_rnd_at, g_rnd_bytes and g_rnd_n; writes
+*               files, pipes or devices; opens or creates files.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
 *   2026-12-13  Bruli       Claude       The name without its end unit is a piece of the text (dsc64_part)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8590,7 +9174,7 @@ static int run_onenew(const struct dsc$descriptor *in, const struct dsc$descript
          dsc_to_u64(&line, &created) && onesave_line(&params.d, &at, &line) && line.dsc$w_length == 6u;
     /* the colour: six hexadecimal digits */
     for (i = 0; ok && i < 6u; i++) {
-        char c = line.dsc$a_pointer[i];
+        unsigned c = ch_at(&line, i);
         unsigned h = c >= '0' && c <= '9' ? (unsigned) (c - '0') : c >= 'a' && c <= 'f' ? (unsigned) (c - 'a' + 10) : 16u;
         if (h == 16u) ok = 0;
         else colour = (colour << 4) | h;
@@ -8666,8 +9250,8 @@ static int run_onenew(const struct dsc$descriptor *in, const struct dsc$descript
 * Side effects: Stops the process with a stack dump (dsc_fatal) if in, prof or
 *               out are not a valid descriptor.
 *               Through diag, diag_host, file_get64, file_put64, rnd_from_hex:
-*               changes dsc_nul, g_diag, g_rnd_at and g_rnd_n; writes files,
-*               pipes or devices; opens or creates files.
+*               changes dsc_nul, g_diag, g_rnd_at, g_rnd_bytes and g_rnd_n;
+*               writes files, pipes or devices; opens or creates files.
 *
 * Change history:
 *
@@ -8747,6 +9331,649 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
     return rc;
 }
 
+/* ---- a change to a OneNote page (run_onechange) ---------------------------
+ *
+ * The editing page changes a page (web/onenote.js; app.c, h_onenote_change):
+ * a new outline, an outline with new paragraphs, a new picture, an outline
+ * or a picture taken away. The service asks for the request that makes the
+ * change (onepkg.h, "changes to a page through cobalt") with the section as
+ * the host's Query Changes answer gave it (in, a ".one"; cobalt_binary takes
+ * its wrapping off) and the output's name ending in ".onechange". The
+ * parameters are in a file beside the profile, "<profile>.change": its first
+ * line "onechange 1", then the random bytes in hexadecimal and the time as
+ * a FILETIME (the worker has neither of its own), then what the editing page
+ * sent, as the service took it - one change, its first line saying which:
+ *
+ *   outline <page> <outline|new> <x> <y> <width>
+ *     then the outline's formats, paragraphs and runs, a line each:
+ *     fmt <flags> <size> <colour> <highlight> <font>
+ *                   flags ONE_FMT_* in decimal, size in half-points (0 the
+ *                   style's), colour and highlight as rrggbb or "-" (the
+ *                   style's; none), the font's name to the line's end, "-"
+ *                   for the style's
+ *     para <level> <style> <list> [<content>]
+ *                   level from 1, style ONE_STYLE_*, list ONE_LIST_*; a
+ *                   content's identity: the paragraph kept as it is
+ *     run <fmt> <text>
+ *                   a run of the paragraph above, in format fmt (the
+ *                   formats' order from 0), its text UTF-8 to the line's end
+ *                   (a vertical tab a line break within the paragraph)
+ *   picture <page> <x> <y> <w> <h> <nat_w> <nat_h> <ext> <bytes>
+ *     the picture's file beside the profile, "<profile>.pic", and its web
+ *     version, "<profile>.web" (empty: none) - the service put them there
+ *     from what the page uploaded (bytes is its count of the first)
+ *   remove <page> <child>
+ *
+ * Identities are written as the view writes them (onehtml.c, id_attr): 32
+ * hexadecimal digits of the GUID, a full stop, the number; places and sizes
+ * in half-inches, a decimal number with up to six digits after its point.
+ * The page is found by its identity in the section as it is now, and so is
+ * an outline to be rewritten - with every content to be kept, which must be
+ * one of that outline's own: where any of them is gone (someone changed
+ * the page meanwhile), the worker makes no request and says so, "gone" in
+ * "<profile>.result"; a request made says "made". Anything else that is
+ * not what the service writes is refused (WX_ONE_READ). */
+#define ONECHANGE_MAX   (65536u + 1024u)   /* the parameters file, at most  */
+#define CHG_PARAS_MAX   200u               /* onepkg.h: one_pkg_put_outline */
+#define CHG_RUNS_MAX    2048u
+#define CHG_FMTS_MAX    48u
+#define CHG_PIC_MAX     (64u * 1024u * 1024u)   /* a picture's file, at most */
+
+/* the outline the page sent: the tables' storage, and each table as an
+ * array descriptor of it, through which every element is read and written
+ * (chg_outline_spec); the spec views the part of each that was filled */
+static one_para g_chg_paras_[CHG_PARAS_MAX];
+static one_run  g_chg_runs_[CHG_RUNS_MAX];
+static one_fmt  g_chg_fmts_[CHG_FMTS_MAX];
+static const $ARRAY(g_chg_paras, g_chg_paras_);
+static const $ARRAY(g_chg_runs, g_chg_runs_);
+static const $ARRAY(g_chg_fmts, g_chg_fmts_);
+
+/*
+* Function: chg_word
+*
+* Description: The next word of line from *at on - up to the next blank or the
+*              line's end - in word, and *at past it and the one blank after
+*              it. 1, or 0 where nothing is left.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       line       dsc$descriptor *  const           IN
+*       at         size_t *          -               IN/OUT
+*       word       dsc$descriptor *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if line is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
+*   2026-12-18  Bruli       Claude       One course: no early return (rule 17)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int chg_word(const struct dsc$descriptor *line, size_t *at, struct dsc$descriptor *word)
+{
+    DSC_IN(line);
+    size_t from = *at, end = *at, n = line->dsc$w_length;
+    int found = 0;
+    if (from < n) {
+        while (end < n && ch_at(line, end) != ' ') end++;
+        dsc_part(word, line, from, end - from);
+        *at = end < n ? end + 1u : end;
+        found = end > from;
+    }
+    return found;
+}
+
+/*
+* Function: chg_num
+*
+* Description: The decimal number s - digits, then at most a point and up to
+*              six digits - as a float in *v; its whole part at most 1000000.
+*              1, or 0 for anything else (no sign, no exponent: the page writes
+*              neither).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       s          dsc$descriptor *  const           IN
+*       v          float *           -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
+*   2026-12-18  Bruli       Claude       One return (rule 17); the description says the bound is the whole part
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int chg_num(const struct dsc$descriptor *s, float *v)
+{
+    DSC_IN(s);
+    uint64_t whole = 0, frac = 0, scale = 1;
+    size_t i, n = s->dsc$w_length;
+    int point = 0, digits = 0, ok = n > 0;
+    for (i = 0; ok && i < n; i++) {
+        unsigned c = ch_at(s, i);
+        if (c == '.' && !point) {
+            point = 1;
+        } else if (c >= '0' && c <= '9') {
+            digits++;
+            if (!point) {
+                whole = whole * 10u + (uint64_t) (c - '0');
+                ok = whole <= 1000000u;
+            } else {
+                frac = frac * 10u + (uint64_t) (c - '0');
+                scale *= 10u;
+                ok = scale <= 1000000u;
+            }
+        } else {
+            ok = 0;
+        }
+    }
+    ok = ok && digits > 0;
+    if (ok) *v = (float) ((double) whole + (double) frac / (double) scale);
+    return ok;
+}
+
+/*
+* Function: chg_colour
+*
+* Description: The colour s - six hexadecimal digits, red, green and blue, as
+*              CSS writes them - as a COLORREF (0x00BBGGRR) in *c, or "-" as
+*              ONE_FMT_COLOUR_NONE. 1, or 0 for anything else.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       s          dsc$descriptor *  const           IN
+*       c          uint32_t *        -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
+*   2026-12-18  Bruli       Claude       One course: no early returns (rule 17)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int chg_colour(const struct dsc$descriptor *s, uint32_t *c)
+{
+    DSC_IN(s);
+    uint32_t rgb = 0;
+    size_t i;
+    int ok;
+    if (s->dsc$w_length == 1u && ch_at(s, 0) == '-') {
+        *c = ONE_FMT_COLOUR_NONE;
+        ok = 1;
+    } else {
+        /* six digits, each 0-9 or a-f (16 marks any other character) */
+        ok = s->dsc$w_length == 6u;
+        for (i = 0; ok && i < 6u; i++) {
+            unsigned d = ch_at(s, i);
+            unsigned h = d >= '0' && d <= '9' ? (unsigned) (d - '0') : d >= 'a' && d <= 'f' ? (unsigned) (d - 'a' + 10) : 16u;
+            ok = h != 16u;
+            rgb = (rgb << 4) | (h & 0xFu);
+        }
+        /* rrggbb to 0x00BBGGRR */
+        if (ok) *c = ((rgb >> 16) & 0xFFu) | (rgb & 0xFF00u) | ((rgb & 0xFFu) << 16);
+    }
+    return ok;
+}
+
+/*
+* Function: chg_key
+*
+* Description: The identity s (onesave_key: 32 hexadecimal digits, a full stop,
+*              the number) as an Extended GUID in *x. 1, or 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       s          dsc$descriptor *  const           IN
+*       x          one_xguid *       -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int chg_key(const struct dsc$descriptor *s, one_xguid *x)
+{
+    DSC_IN(s);
+    return onesave_key(s, &x->guid, &x->n);
+}
+
+/*
+* Function: chg_find
+*
+* Description: The node under n (n itself included) whose identity is x, of any
+*              kind; NULL where there is none. At most 64 deep, as the model
+*              builds.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       n          one_node *   -               IN/OUT
+*       x          one_xguid *  const           IN
+*       depth      int          -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
+*   2026-12-18  Bruli       Claude       One course: the search ends by its condition (rule 17)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static one_node *chg_find(one_node *n, const one_xguid *x, int depth)
+{
+    one_node *c, *found = (one_node *) 0;
+    if (n && depth <= 64) {
+        if (n->oid_n == x->n && mem_eq(n->oid_guid, x->guid, 16)) found = n;
+        /* the children in order, until one of them holds it */
+        for (c = n->first_child; !found && c; c = c->next) found = chg_find(c, x, depth + 1);
+    }
+    return found;
+}
+
+/*
+* Function: chg_outline_spec
+*
+* Description: The outline's formats, paragraphs and runs (see above, "a change
+*              to a OneNote page") read from the parameters d from *at to their
+*              end into the worker's tables (g_chg_*) and spec; the runs' text
+*              turned to UTF-16LE into text, which the spec's text then views.
+*              The lines' order is the page's: the formats first, then each
+*              paragraph with its runs. What the writer checks itself - levels,
+*              styles, lists, the runs' ends against their text - it checks
+*              (one_pkg_put_outline); here the form and the tables' bounds. 1,
+*              or 0 for anything that is not what the service writes.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       d          dsc64$descriptor *  const           IN
+*       at         uint64_t *          -               IN/OUT
+*       text       buf *               -               IN/OUT
+*       spec       one_outline_spec *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if d is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if text is not
+*               a valid buf.
+*               Changes g_chg_fmts_, g_chg_paras_ and g_chg_runs_.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
+*   2026-12-18  Bruli       Claude       One return (rule 17)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf *text, one_outline_spec *spec)
+{
+    DSC64_IN(d);
+    BLK_IN(text, buf);
+    static const $DESCRIPTOR(k_fmt, "fmt");
+    static const $DESCRIPTOR(k_para, "para");
+    static const $DESCRIPTOR(k_run, "run");
+    static const $DESCRIPTOR(k_none, "-");
+    struct dsc$descriptor line, word, rest, room, units;
+    $DESCRIPTOR_D(w16);
+    one_fmt f;
+    one_para p;
+    one_run r;
+    size_t np = 0, nr = 0, nf = 0, pos;
+    uint64_t v;
+    int ok = 1;
+
+    /* each element is built in a local copy and stored into its table by
+     * index (arr_put); a run adds to the paragraph before it, which is
+     * copied out, changed and stored back */
+    while (ok && *at < d->dsc64$q_length) {
+        ok = onesave_line(d, at, &line);
+        pos = 0;
+        ok = ok && chg_word(&line, &pos, &word);
+        if (ok && str$compare_eql(&word, &k_fmt) == 0) {
+            ok = np == 0 && nf < CHG_FMTS_MAX;
+            if (ok) {
+                mem_fill(&f, 0, sizeof f);
+                ok = chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v <= 0xFFu;
+                f.flags = (uint32_t) v;
+                ok = ok && chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v <= 0xFFFFu;
+                f.size2 = (uint32_t) v;
+                ok = ok && chg_word(&line, &pos, &word) && chg_colour(&word, &f.colour);
+                ok = ok && chg_word(&line, &pos, &word) && chg_colour(&word, &f.highlight);
+                /* the font: the rest of the line, "-" for the style's */
+                ok = ok && pos < line.dsc$w_length;
+                if (ok) {
+                    dsc_part(&rest, &line, pos, line.dsc$w_length - pos);
+                    ok = rest.dsc$w_length < ONE_FMT_FONT_MAX;
+                    if (ok && str$compare_eql(&rest, &k_none) != 0) {
+                        /* into the format's field, through a descriptor of
+                         * it: dsc_put checks the name against its room */
+                        dsc_view(&room, f.font, sizeof f.font);
+                        ok = dsc_put(&room, 0, &rest);
+                    }
+                }
+                arr_put(&g_chg_fmts, nf++, &f, sizeof f);
+            }
+        } else if (ok && str$compare_eql(&word, &k_para) == 0) {
+            ok = np < CHG_PARAS_MAX;
+            if (ok) {
+                mem_fill(&p, 0, sizeof p);
+                ok = chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v <= ONE_LEVEL_MAX;
+                p.level = (uint32_t) v;
+                ok = ok && chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v < ONE_STYLE_COUNT;
+                p.style = (uint32_t) v;
+                ok = ok && chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v <= ONE_LIST_NUMBER;
+                p.list = (uint32_t) v;
+                if (ok && chg_word(&line, &pos, &word)) {
+                    ok = chg_key(&word, &p.content);
+                    p.keep = 1;
+                }
+                p.text_at = text->d.dsc64$q_length;
+                p.run_at = (uint32_t) nr;
+                arr_put(&g_chg_paras, np++, &p, sizeof p);
+            }
+        } else if (ok && str$compare_eql(&word, &k_run) == 0) {
+            ok = np > 0;
+            if (ok) arr_get(&p, sizeof p, &g_chg_paras, np - 1u);
+            ok = ok && !p.keep && nr < CHG_RUNS_MAX && chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) &&
+                 v < nf && pos < line.dsc$w_length;
+            if (ok) {
+                /* the text, UTF-8 to UTF-16LE: utf8_to_utf16_dx ends it with
+                 * a code unit of 0, which is not the paragraph's */
+                dsc_part(&rest, &line, pos, line.dsc$w_length - pos);
+                ok = $VMS_STATUS_SUCCESS(utf8_to_utf16_dx(&w16, &rest)) && w16.dsc$w_length >= 4u;
+                if (ok) {
+                    dsc_part(&units, &w16, 0, w16.dsc$w_length - 2u);
+                    ok = buf_append(text, &units);
+                    p.text_len += units.dsc$w_length;
+                    r.end = (uint32_t) (p.text_len / 2u);
+                    r.fmt = (uint32_t) v;
+                    arr_put(&g_chg_runs, nr++, &r, sizeof r);
+                    p.nruns++;
+                    arr_put(&g_chg_paras, np - 1u, &p, sizeof p);
+                }
+            }
+        } else {
+            ok = 0;
+        }
+    }
+    str$free1_dx(&w16);
+    /* an outline of no paragraph is no outline */
+    ok = ok && np > 0;
+    if (ok) {
+        /* the spec views the filled part of each table */
+        mem_fill(spec, 0, sizeof *spec);
+        blk_init(&spec->blk, one_outline_spec_BID, sizeof *spec);
+        dsc64_part(&spec->text, &text->d, 0, text->d.dsc64$q_length);
+        arr_head(&spec->paras, &g_chg_paras, np);
+        arr_head(&spec->runs, &g_chg_runs, nr);
+        arr_head(&spec->fmts, &g_chg_fmts, nf);
+    }
+    return ok;
+}
+
+/*
+* Function: chg_page
+*
+* Description: The page of doc whose page node is key: its object space and
+*              page node in *space and *node (one_doc_page_ids) and the page
+*              itself; NULL where the section has no such page now.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       doc        one_doc *    const           IN
+*       key        one_xguid *  const           IN
+*       space      one_xguid *  -               OUT
+*       node       one_xguid *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
+*   2026-12-18  Bruli       Claude       One course: the search ends by its condition (rule 17)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static one_node *chg_page(const one_doc *doc, const one_xguid *key, one_xguid *space, one_xguid *node)
+{
+    one_node *found = (one_node *) 0;
+    size_t i;
+    for (i = 0; !found && i < one_doc_page_count(doc); i++) {
+        one_node *pg = one_doc_page(doc, i);
+        if (pg && pg->oid_n == key->n && mem_eq(pg->oid_guid, key->guid, 16) &&
+            one_doc_page_ids(doc, i, space, node))
+            found = pg;
+    }
+    return found;
+}
+
+/*
+* Function: run_onechange
+*
+* Description: The request making the change described beside the profile prof
+*              (see above, "a change to a OneNote page") to the section in: the
+*              parameters read, the section unwrapped (cobalt_binary) and read
+*              (one_doc_open), the page found by its identity (chg_page) - and
+*              for a rewritten outline the outline and every content to be kept
+*              (chg_find) -, the request made (one_pkg_put_outline,
+*              one_pkg_new_picture, one_pkg_remove) and written to out, and
+*              "made" written to "<profile>.result"; "gone" there, and no
+*              request, where the page, the outline, a content or the child is
+*              not there any more. Exit codes as for a section: WX_ONE_READ
+*              (parameters that are not what the service writes, a section or a
+*              picture that cannot be read), WX_ONE_WRITE (no request made or
+*              written), with the reason in the note.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       in         dsc$descriptor *  const           IN
+*       prof       dsc$descriptor *  const           IN
+*       out        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if in, prof or
+*               out are not a valid descriptor.
+*               Through chg_outline_spec, diag, diag_begin, diag_host,
+*               file_get64, file_put64 and 2 more: changes dsc_nul,
+*               g_chg_fmts_, g_chg_paras_, g_chg_runs_, g_diag, g_rnd_at,
+*               g_rnd_bytes and g_rnd_n; writes files, pipes or devices; opens
+*               or creates files.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descriptor *prof,
+                         const struct dsc$descriptor *out)
+{
+    DSC_IN(in);
+    DSC_IN(prof);
+    DSC_IN(out);
+    static const $DESCRIPTOR(k_head, "onechange 1");
+    static const $DESCRIPTOR(k_change, ".change");
+    static const $DESCRIPTOR(k_pic, ".pic");
+    static const $DESCRIPTOR(k_web, ".web");
+    static const $DESCRIPTOR(k_outline, "outline");
+    static const $DESCRIPTOR(k_picture, "picture");
+    static const $DESCRIPTOR(k_remove, "remove");
+    static const $DESCRIPTOR(k_new, "new");
+    static const $DESCRIPTOR(w_made, "made");
+    static const $DESCRIPTOR(w_gone, "gone");
+    static const $DESCRIPTOR(d_params, "OneNote: the parameters of a change are not what the service writes");
+    static const $DESCRIPTOR(d_read, "OneNote: the section file could not be read");
+    static const $DESCRIPTOR(d_open, "OneNote: the section could not be opened");
+    static const $DESCRIPTOR(d_pic, "OneNote: the picture could not be read");
+    static const $DESCRIPTOR(d_make, "OneNote: the request for a change could not be made");
+    static const $DESCRIPTOR(d_write, "OneNote: the request for a change could not be written");
+    buf params, file, text, pic, web;
+    struct dsc$descriptor line, op, word, ext;
+    struct dsc64$descriptor image, req, detail;
+    $DESCRIPTOR_D(path);
+    $DESCRIPTOR_D(code);
+    const struct dsc$descriptor *why = NULL;
+    one_xguid pkey, space, pnode, okey, child;
+    one_outline_spec spec;
+    one_node *pg = (one_node *) 0, *ol = (one_node *) 0;
+    one_doc *doc = (one_doc *) 0;
+    uint64_t at = 0, created = 0;
+    size_t pos = 0, i;
+    float x = 0, y = 0, w = 0, h = 0, nw = 0, nh = 0;
+    unsigned int st = ONE_S_OK;
+    int rc = WX_OK, ok, owned = 0, fresh = 0, gone = 0;
+
+    buf_init(&params, 0, ONECHANGE_MAX);
+    buf_init(&file, 0, ONE_FILE_MAX);
+    buf_init(&text, 0, (size_t) CHG_PARAS_MAX * 16000u);
+    buf_init(&pic, 0, CHG_PIC_MAX);
+    buf_init(&web, 0, CHG_PIC_MAX);
+    dsc64_init(&image);
+    dsc64_init(&req);
+    ok = $VMS_STATUS_SUCCESS(str$concat(&path, prof, &k_change, DSC_END)) && file_get64(&path, &params) &&
+         onesave_line(&params.d, &at, &line) && str$compare_eql(&line, &k_head) == 0 &&
+         onesave_line(&params.d, &at, &line) && rnd_from_hex(&line) && onesave_line(&params.d, &at, &line) &&
+         dsc_to_u64(&line, &created) && onesave_line(&params.d, &at, &line) && chg_word(&line, &pos, &op) &&
+         chg_word(&line, &pos, &word) && chg_key(&word, &pkey);
+    if (ok && str$compare_eql(&op, &k_outline) == 0) {
+        ok = chg_word(&line, &pos, &word);
+        fresh = ok && str$compare_eql(&word, &k_new) == 0;
+        ok = ok && (fresh || chg_key(&word, &okey)) && chg_word(&line, &pos, &word) && chg_num(&word, &x) &&
+             chg_word(&line, &pos, &word) && chg_num(&word, &y) && chg_word(&line, &pos, &word) &&
+             chg_num(&word, &w) && pos >= line.dsc$w_length && chg_outline_spec(&params.d, &at, &text, &spec);
+    } else if (ok && str$compare_eql(&op, &k_picture) == 0) {
+        /* the place, the sizes, the extension; the count of bytes is the
+         * service's (it split the upload into the two files) */
+        ok = chg_word(&line, &pos, &word) && chg_num(&word, &x) && chg_word(&line, &pos, &word) && chg_num(&word, &y) &&
+             chg_word(&line, &pos, &word) && chg_num(&word, &w) && chg_word(&line, &pos, &word) && chg_num(&word, &h) &&
+             chg_word(&line, &pos, &word) && chg_num(&word, &nw) && chg_word(&line, &pos, &word) &&
+             chg_num(&word, &nh) && chg_word(&line, &pos, &ext) && at >= params.d.dsc64$q_length;
+        if (ok) {
+            str$free1_dx(&path);
+            ok = $VMS_STATUS_SUCCESS(str$concat(&path, prof, &k_pic, DSC_END)) && file_get64(&path, &pic);
+            str$free1_dx(&path);
+            ok = ok && $VMS_STATUS_SUCCESS(str$concat(&path, prof, &k_web, DSC_END)) && file_get64(&path, &web);
+            if (!ok) {
+                diag(&d_pic, NULL);
+                rc = WX_ONE_READ;
+            }
+        }
+    } else if (ok && str$compare_eql(&op, &k_remove) == 0) {
+        ok = chg_word(&line, &pos, &word) && chg_key(&word, &child) && pos >= line.dsc$w_length &&
+             at >= params.d.dsc64$q_length;
+    } else {
+        ok = 0;
+    }
+    if (rc != WX_OK) {
+        /* said above */
+    } else if (!ok) {
+        diag(&d_params, NULL);
+        rc = WX_ONE_READ;
+    } else if (!file_get64(in, &file)) {
+        diag(&d_read, NULL);
+        rc = WX_ONE_READ;
+    } else if (cobalt_binary(&file.d, &image, &owned, &code, &why) != ONE_S_OK) {
+        diag_host(&d_open, why, &code);
+        rc = WX_ONE_READ;
+    } else if ((doc = one_doc_open(0, &image, &why)) == (one_doc *) 0) {
+        diag_begin(&d_open, why, &image);
+        rc = WX_ONE_READ;
+    } else {
+        /* the page, by its identity, and for a rewrite the outline on it
+         * and every content to be kept, which must be the outline's own */
+        pg = chg_page(doc, &pkey, &space, &pnode);
+        gone = !pg;
+        if (!gone && str$compare_eql(&op, &k_outline) == 0 && !fresh) {
+            ol = chg_find(pg, &okey, 0);
+            gone = !ol || ol->kind != ONE_OUTLINE;
+            for (i = 0; !gone && i < arr_count(&spec.paras); i++) {
+                one_para p;
+                arr_get(&p, sizeof p, &spec.paras, i);
+                if (p.keep) {
+                    one_node *c = chg_find(ol, &p.content, 0);
+                    gone = !c || (c->kind != ONE_RICH_TEXT && c->kind != ONE_IMAGE);
+                }
+            }
+        }
+        if (!gone) {
+            if (str$compare_eql(&op, &k_outline) == 0) {
+                st = one_pkg_put_outline(0, &image, onesave_rnd, &space, &pnode, fresh ? (const one_xguid *) 0 : &okey,
+                                         x, y, w, &spec, created, &req, &why);
+            } else if (str$compare_eql(&op, &k_picture) == 0) {
+                struct dsc64$descriptor p64, w64;
+                dsc64_part(&p64, &pic.d, 0, pic.d.dsc64$q_length);
+                dsc64_part(&w64, &web.d, 0, web.d.dsc64$q_length);
+                st = one_pkg_new_picture(0, &image, onesave_rnd, &space, &pnode, x, y, w, h, nw, nh, &p64, &ext, &w64,
+                                         created, &req, &why);
+            } else {
+                st = one_pkg_remove(0, &image, onesave_rnd, &space, &pnode, &child, &req, &why);
+            }
+            gone = st == ONE_E_GONE;
+        }
+        if (gone) {
+            if (!onesave_result(prof, &w_gone)) rc = WX_ONE_WRITE;
+        } else if (st != ONE_S_OK) {
+            if (why) dsc64_of(&detail, why);
+            diag(&d_make, why ? &detail : NULL);
+            rc = WX_ONE_WRITE;
+        } else if (!file_put64(out, &req) || !onesave_result(prof, &w_made)) {
+            diag(&d_write, NULL);
+            rc = WX_ONE_WRITE;
+        }
+    }
+    if (req.dsc64$pq_pointer) dsc64_free1(&req, 0);
+    if (owned) dsc64_free1(&image, 0);
+    mem_fill(g_rnd_bytes, 0, sizeof g_rnd_bytes);
+    str$free1_dx(&path);
+    str$free1_dx(&code);
+    buf_free(&web);
+    buf_free(&pic);
+    buf_free(&text);
+    buf_free(&file);
+    buf_free(&params);
+    return rc;
+}
+
 /*
 * Function: ends_in
 *
@@ -8799,6 +10026,8 @@ static int ends_in(const struct dsc$descriptor *s, const struct dsc$descriptor *
 *              A name ending in ".one" and another: the section saved with the
 *              edits beside the profile (run_onesave); ".one" and ".onepage":
 *              the request that adds a page to the section (run_onepage);
+*              ".one" and ".onechange": the request that changes one of its
+*              pages as described beside the profile (run_onechange);
 *              ".cobalt": the host's answer to a Put Changes read (run_oneput);
 *              ".onenew": the request that makes a new section (run_onenew);
 *              ".one" alone: the HTML of the section's pages (run_onenote,
@@ -8810,17 +10039,18 @@ static int ends_in(const struct dsc$descriptor *s, const struct dsc$descriptor *
 *
 * Parameters:
 *
-*       Parameter  Datatype          const/volatile  Input/Output/Both
-*       argc       int               -               IN
-*       argv       dsc$descriptor *  -               IN/OUT
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       argc       int                 -               IN
+*       args       dsc$descriptor_a *  const           IN
 *
 * Side effects: Changes g_alias_path, g_before, g_diag, g_diag_path,
 *               g_fonts_path, g_list_path, g_seen, g_t0 and g_want_path.
-*               Through dsc_set_fatal_output, run, run_edit, run_onenew,
-*               run_onenote, run_onepage and 4 more: changes dsc_nul, g_all,
-*               g_cb_mark, g_cb_marked, g_doc_h, g_doc_w, g_drawn, g_exe_base
-*               and 38 more; writes files, pipes or devices; opens or creates
-*               files; starts threads; loads libraries into the process.
+*               Through dsc_set_fatal_output, run, run_edit, run_onechange,
+*               run_onenew, run_onenote and 5 more: changes dsc_nul, g_all,
+*               g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_, g_chg_runs_,
+*               g_doc_h and 40 more; writes files, pipes or devices; opens or
+*               creates files; starts threads; loads libraries into the
+*               process.
 *
 * Change history:
 *
@@ -8833,12 +10063,15 @@ static int ends_in(const struct dsc$descriptor *s, const struct dsc$descriptor *
 *   2026-12-12  Bruli       Claude       The answer to a Put Changes read (run_oneput)
 *   2026-12-13  Bruli       Claude       A section to a ".onepage": a new page's request (run_onepage)
 *   2026-12-13  Bruli       Claude       The work chosen in one chain to one return; name endings by ends_in
+*   2026-12-18  Bruli       Claude       A section to a ".onechange": a change to a page (run_onechange)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int main_utf8(int argc, struct dsc$descriptor *argv)
+static int main_utf8(int argc, const struct dsc$descriptor_a *args)
 {
+    ARR_IN(args);
     static const $DESCRIPTOR(k_edit, "edit");
     static const $DESCRIPTOR(k_warm, "warm");
     static const $DESCRIPTOR(k_err, ".err");
@@ -8849,11 +10082,19 @@ static int main_utf8(int argc, struct dsc$descriptor *argv)
     static const $DESCRIPTOR(x_one, ".one");
     static const $DESCRIPTOR(x_toc, ".onetoc2");
     static const $DESCRIPTOR(x_page, ".onepage");
+    static const $DESCRIPTOR(x_change, ".onechange");
     static const $DESCRIPTOR(x_cobalt, ".cobalt");
     static const $DESCRIPTOR(x_new, ".onenew");
+    struct dsc$descriptor a1, a2, a3, a4;
     int rc;
-    if (argc != 5) return WX_ARGS;
-    /* diagnostics go beside the profile directory (argv[2]), which is in
+    if (argc != 5 || arr_count(args) != 5u) return WX_ARGS;
+    /* the four arguments after the program's name, copied out of their
+     * table (views of the strings the caller keeps) */
+    arr_get(&a1, sizeof a1, args, 1);
+    arr_get(&a2, sizeof a2, args, 2);
+    arr_get(&a3, sizeof a3, args, 3);
+    arr_get(&a4, sizeof a4, args, 4);
+    /* diagnostics go beside the profile directory (a2), which is in
      * the job directory - the one place the worker may write to */
     dsc_init(&g_diag);
     dsc_init(&g_diag_path);
@@ -8864,11 +10105,11 @@ static int main_utf8(int argc, struct dsc$descriptor *argv)
     dsc_init(&g_before);
     dsc_init(&g_seen);
     g_t0 = mono_ms();
-    str$concat(&g_diag_path, &argv[2], &k_err, DSC_END);
-    str$concat(&g_fonts_path, &argv[2], &k_fonts, DSC_END);
-    str$concat(&g_want_path, &argv[2], &k_want, DSC_END);
-    str$concat(&g_list_path, &argv[2], &k_list, DSC_END);
-    str$concat(&g_alias_path, &argv[2], &k_alias, DSC_END);
+    str$concat(&g_diag_path, &a2, &k_err, DSC_END);
+    str$concat(&g_fonts_path, &a2, &k_fonts, DSC_END);
+    str$concat(&g_want_path, &a2, &k_want, DSC_END);
+    str$concat(&g_list_path, &a2, &k_list, DSC_END);
+    str$concat(&g_alias_path, &a2, &k_alias, DSC_END);
     /* a fault report goes to the note, where the service looks */
     dsc_set_fatal_output(fatal_to_note);
 #ifdef _WIN32
@@ -8877,40 +10118,44 @@ static int main_utf8(int argc, struct dsc$descriptor *argv)
     /* What the work is, by the third argument or by what the names of the
      * input and the output end in (ends_in) - one of them, the first that
      * applies: */
-    if (str$compare_eql(&argv[3], &k_edit) == 0) {
-        rc = run_edit(&argv[1], &argv[2], &argv[4]);
-    } else if (str$compare_eql(&argv[3], &k_warm) == 0) {
+    if (str$compare_eql(&a3, &k_edit) == 0) {
+        rc = run_edit(&a1, &a2, &a4);
+    } else if (str$compare_eql(&a3, &k_warm) == 0) {
         /* a warm worker: LibreOffice first, its document later (wframe.h,
          * WF_OPEN); the fifth argument is a placeholder */
-        rc = run_edit(&argv[1], &argv[2], NULL);
-    } else if (ends_in(&argv[3], &x_one) && ends_in(&argv[4], &x_one)) {
+        rc = run_edit(&a1, &a2, NULL);
+    } else if (ends_in(&a3, &x_one) && ends_in(&a4, &x_one)) {
         /* a OneNote section is read by this program, not by LibreOffice,
          * which cannot read one; a section to a section is a save of the
          * edits beside the profile */
-        rc = run_onesave(&argv[3], &argv[2], &argv[4]);
-    } else if (ends_in(&argv[3], &x_one) && ends_in(&argv[4], &x_page)) {
+        rc = run_onesave(&a3, &a2, &a4);
+    } else if (ends_in(&a3, &x_one) && ends_in(&a4, &x_page)) {
         /* a section to a new page's request: the page added to it, its
          * parameters beside the profile */
-        rc = run_onepage(&argv[3], &argv[2], &argv[4]);
-    } else if (ends_in(&argv[3], &x_cobalt)) {
+        rc = run_onepage(&a3, &a2, &a4);
+    } else if (ends_in(&a3, &x_one) && ends_in(&a4, &x_change)) {
+        /* a section to a change's request: an outline, a picture, a removal
+         * on one of its pages, described beside the profile */
+        rc = run_onechange(&a3, &a2, &a4);
+    } else if (ends_in(&a3, &x_cobalt)) {
         /* the host's answer to a cobalt Put Changes the service sent (it
          * names the file so): its outcome beside the profile; the output
          * name is unused */
-        rc = run_oneput(&argv[3], &argv[2]);
-    } else if (ends_in(&argv[3], &x_new)) {
+        rc = run_oneput(&a3, &a2);
+    } else if (ends_in(&a3, &x_new)) {
         /* the parameters of a new section: the request that makes it, to
          * the output */
-        rc = run_onenew(&argv[3], &argv[4]);
-    } else if (ends_in(&argv[3], &x_one)) {
+        rc = run_onenew(&a3, &a4);
+    } else if (ends_in(&a3, &x_one)) {
         /* a section: its pages as HTML */
-        rc = run_onenote(&argv[3], &argv[4]);
-    } else if (ends_in(&argv[3], &x_toc)) {
+        rc = run_onenote(&a3, &a4);
+    } else if (ends_in(&a3, &x_toc)) {
         /* a notebook's table of contents: the order and colours of its
          * sections */
-        rc = run_onetoc(&argv[3], &argv[4]);
+        rc = run_onetoc(&a3, &a4);
     } else {
         /* any other document: LibreOffice converts it */
-        rc = run(&argv[1], &argv[2], &argv[3], &argv[4]);
+        rc = run(&a1, &a2, &a3, &a4);
     }
     return rc;
 }
@@ -8936,28 +10181,36 @@ static int main_utf8(int argc, struct dsc$descriptor *argv)
 *       argv       wchar_t **  -               IN/OUT
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
-*               g_before, g_cb_mark, g_cb_marked, g_diag, g_diag_path and 47
-*               more; writes files, pipes or devices; opens or creates files;
-*               starts, ends or controls processes and jobs; starts threads;
-*               loads libraries into the process; may end the process.
+*               g_before, g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_ and
+*               49 more; writes files, pipes or devices; opens or creates
+*               files; starts, ends or controls processes and jobs; starts
+*               threads; loads libraries into the process; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-11  Bruli       Claude       Arguments by the program's own conversion (text.c); their length is bounded
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int wmain(int argc, wchar_t **argv)
 {
-    struct dsc$descriptor a[5];
+    struct dsc$descriptor a_[5], arg;
+    struct dsc$descriptor_a a, av;
+    struct dsc64$descriptor probe, units;
+    size_t n;
     int i;
     /* a segmentation fault is reported with its stack (in the note for the
      * service, once main_utf8 has set it), then ends the worker as ever */
     dsc_fault_init();
     if (argc != 5) quit(WX_ARGS);
+    /* the arguments as Windows hands them (an array of five addresses),
+     * and the strings made of them, each as an array descriptor */
+    arr_view(&av, argv, sizeof(wchar_t *), 5);
+    ARR_OF(a, a_);
     for (i = 0; i < 5; i++) {
         /* Arguments arrive as UTF-16; LibreOffice wants UTF-8 URLs. The
          * conversion is the program's own (text.c, "UTF-8 <-> UTF-16"),
@@ -8966,18 +10219,20 @@ int wmain(int argc, wchar_t **argv)
          *
          * Where an argument ends is Windows' word - the 0 it put there. It
          * is looked for no further than a command line can be long (32767
-         * characters, CreateProcess); an argument without an end by then is
-         * none. */
-        struct dsc64$descriptor units;
-        size_t n = 0;
-        while (n < WX_ARG_MAX && argv[i][n]) n++;
-        dsc_init(&a[i]);
-        if (n == 0 || n == WX_ARG_MAX ||
-            !$VMS_STATUS_SUCCESS(dsc64_view(&units, argv[i], n * sizeof(wchar_t))) ||
-            !$VMS_STATUS_SUCCESS(utf16_to_utf8_dx(&a[i], &units, 0)))
-            quit(WX_ARGS);
+         * characters, CreateProcess): the view probe is that bound, read a
+         * code unit at a time up to the 0; an argument without an end by
+         * then is none. */
+        dsc64_view(&probe, arr_ptr(&av, (size_t) i), WX_ARG_MAX * sizeof(wchar_t));
+        n = 0;
+        while (n < WX_ARG_MAX && rd_le16(&probe, 2u * n) != 0) n++;
+        dsc_init(&arg);
+        if (n == 0 || n == WX_ARG_MAX) quit(WX_ARGS);
+        dsc64_part(&units, &probe, 0, n * sizeof(wchar_t));
+        if (!$VMS_STATUS_SUCCESS(utf16_to_utf8_dx(&arg, &units, 0))) quit(WX_ARGS);
+        /* the string is the table's now (its descriptor, moved) */
+        arr_put(&a, (size_t) i, &arg, sizeof arg);
     }
-    quit(main_utf8(argc, a));
+    quit(main_utf8(argc, &a));
     return 0;
 }
 #else
@@ -8995,34 +10250,40 @@ int wmain(int argc, wchar_t **argv)
 *       argv       char **   -               IN/OUT
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
-*               g_before, g_cb_mark, g_cb_marked, g_diag, g_diag_path and 47
-*               more; writes files, pipes or devices; opens or creates files;
-*               starts, ends or controls processes and jobs; starts threads;
-*               loads libraries into the process; may end the process.
+*               g_before, g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_ and
+*               49 more; writes files, pipes or devices; opens or creates
+*               files; starts, ends or controls processes and jobs; starts
+*               threads; loads libraries into the process; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int main(int argc, char **argv)
 {
-    struct dsc$descriptor a[5];
+    struct dsc$descriptor a_[5], arg, v;
+    struct dsc$descriptor_a a, av;
+    const char *z;
     int i;
-    /* as on Windows (wmain) */
+    /* as on Windows (wmain): the system's five addresses, and the strings
+     * made of them, each as an array descriptor */
     dsc_fault_init();
     if (argc != 5) quit(WX_ARGS);
+    arr_view(&av, argv, sizeof(char *), 5);
+    ARR_OF(a, a_);
     for (i = 0; i < 5; i++) {
-        struct dsc$descriptor v;
-        dsc_init(&a[i]);
-        if (!$VMS_STATUS_SUCCESS(dsc_view(&v, argv[i], z_len(argv[i]))) ||
-            !$VMS_STATUS_SUCCESS(str$copy_dx(&a[i], &v)))
+        z = (const char *) arr_ptr(&av, (size_t) i);
+        dsc_init(&arg);
+        if (!$VMS_STATUS_SUCCESS(dsc_view(&v, z, z_len(z))) || !$VMS_STATUS_SUCCESS(str$copy_dx(&arg, &v)))
             quit(WX_ARGS);
+        arr_put(&a, (size_t) i, &arg, sizeof arg);
     }
-    quit(main_utf8(argc, a));
+    quit(main_utf8(argc, &a));
     return 0;
 }
 #endif

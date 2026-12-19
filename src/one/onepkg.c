@@ -64,32 +64,40 @@
  * ([MS-DTYP] 2.3.4.2), so the bytes are not the text read left to right. */
 
 /* guidFileType ([MS-ONESTORE] 2.8.1): a section, a table of contents */
-static const uint8_t K_TYPE_ONE[16] = {
+static const uint8_t K_TYPE_ONE_[16] = {
     0xE4,0x52,0x5C,0x7B, 0x8C,0xD8, 0xA7,0x4D, 0xAE,0xB1, 0x53,0x78,0xD0,0x29,0x96,0xD3 };
-static const uint8_t K_TYPE_TOC[16] = {
+static const $BYTES64(K_TYPE_ONE, K_TYPE_ONE_);
+static const uint8_t K_TYPE_TOC_[16] = {
     0xA1,0x2F,0xFF,0x43, 0xD9,0xEF, 0x76,0x4C, 0x9E,0xE2, 0x10,0xEA,0x57,0x22,0x76,0x5F };
+static const $BYTES64(K_TYPE_TOC, K_TYPE_TOC_);
 /* guidFileFormat of the packaging, {638DE92F-A6D4-4bc1-9A36-B3FC2511A5B7} */
-static const uint8_t K_FORMAT[16] = {
+static const uint8_t K_FORMAT_[16] = {
     0x2F,0xE9,0x8D,0x63, 0xD4,0xA6, 0xC1,0x4B, 0x9A,0x36, 0xB3,0xFC,0x25,0x11,0xA5,0xB7 };
+static const $BYTES64(K_FORMAT, K_FORMAT_);
 /* guidCellSchemaId and the storage manifest's schema GUID (2.7.1, 2.8.1):
  * {1F937CB4-B26F-445F-B9F8-17E20160E461} for .one,
  * {E4DBFD38-E5C7-408B-A8A1-0E7B421E1F5F} for .onetoc2 */
-static const uint8_t K_SCHEMA_ONE[16] = {
+static const uint8_t K_SCHEMA_ONE_[16] = {
     0xB4,0x7C,0x93,0x1F, 0x6F,0xB2, 0x5F,0x44, 0xB9,0xF8, 0x17,0xE2,0x01,0x60,0xE4,0x61 };
-static const uint8_t K_SCHEMA_TOC[16] = {
+static const $BYTES64(K_SCHEMA_ONE, K_SCHEMA_ONE_);
+static const uint8_t K_SCHEMA_TOC_[16] = {
     0x38,0xFD,0xDB,0xE4, 0xC7,0xE5, 0x8B,0x40, 0xA8,0xA1, 0x0E,0x7B,0x42,0x1E,0x1F,0x5F };
+static const $BYTES64(K_SCHEMA_TOC, K_SCHEMA_TOC_);
 /* the storage manifest's root declares (2.7.1): {..1A5A319C.., 1} names the
  * header cell, {..84DEFAB9.., 2} the root object space; the same GUID with 1
  * is the default context, as the first half of a cell's identity (2.7.3) */
-static const uint8_t K_ROOT_HEADER[16] = {
+static const uint8_t K_ROOT_HEADER_[16] = {
     0x9C,0x31,0x5A,0x1A, 0x6B,0xC2, 0xAA,0x41, 0xB9,0xC5, 0x9B,0xD8,0xC4,0x4E,0x07,0xD4 };
-static const uint8_t K_ROOT_DATA[16] = {
+static const $BYTES64(K_ROOT_HEADER, K_ROOT_HEADER_);
+static const uint8_t K_ROOT_DATA_[16] = {
     0xB9,0xFA,0xDE,0x84, 0xA3,0xAA, 0x0D,0x4A, 0xA3,0xA8, 0x52,0x0C,0x77,0xAC,0x70,0x73 };
+static const $BYTES64(K_ROOT_DATA, K_ROOT_DATA_);
 /* a revision manifest's root declares (2.7.4): {..4A3717F8.., role}; role 1
  * is the content root, role 3 the encryption key root - present only in an
  * encrypted (password-protected) section */
-static const uint8_t K_REV_ROOT[16] = {
+static const uint8_t K_REV_ROOT_[16] = {
     0xF8,0x17,0x37,0x4A, 0x14,0x1C, 0xE7,0x49, 0x95,0x26, 0x81,0xD9,0x42,0xDE,0x17,0x41 };
+static const $BYTES64(K_REV_ROOT, K_REV_ROOT_);
 #define ROLE_CONTENT    1u
 #define ROLE_ENCRYPTION 3u
 
@@ -139,15 +147,18 @@ enum {
 #define REQ_PUT_CHANGES   5u /* ... and of a Put Changes                       */
 
 /* the signature of a response, as its eight bytes are stored (little-endian) */
-static const uint8_t K_RESPONSE_SIG[8] = { 0x9D, 0xCF, 0x29, 0xF3, 0x39, 0x94, 0x06, 0x9B };
+static const uint8_t K_RESPONSE_SIG_[8] = { 0x9D, 0xCF, 0x29, 0xF3, 0x39, 0x94, 0x06, 0x9B };
+static const $BYTES64(K_RESPONSE_SIG, K_RESPONSE_SIG_);
 /* ... and of a request */
-static const uint8_t K_REQUEST_SIG[8] = { 0x9C, 0xCF, 0x29, 0xF3, 0x39, 0x94, 0x06, 0x9B };
+static const uint8_t K_REQUEST_SIG_[8] = { 0x9C, 0xCF, 0x29, 0xF3, 0x39, 0x94, 0x06, 0x9B };
+static const $BYTES64(K_REQUEST_SIG, K_REQUEST_SIG_);
 /* this client's User Agent GUID, {F6C7E7B4-5B26-4E1B-9C64-3A0D8F2E91A5}, as
  * stored, and its version, 1: the same as in the request the service sends
  * to read a section (src/common/wopi.c, k_cobalt_query) - one client to the
  * host's log. The test host checks that the two agree. */
-static const uint8_t K_USER_AGENT[16] = {
+static const uint8_t K_USER_AGENT_[16] = {
     0xB4,0xE7,0xC7,0xF6, 0x26,0x5B, 0x1B,0x4E, 0x9C,0x64, 0x3A,0x0D,0x8F,0x2E,0x91,0xA5 };
+static const $BYTES64(K_USER_AGENT, K_USER_AGENT_);
 #define USER_AGENT_VERSION 1u
 /* The flags of a Put Changes ([MS-FSSHTTPB] 2.2.2.1.4, bit 0 first): those of
  * the specification's own example request (4.3) - D, Favor Coherency Failure
@@ -159,14 +170,18 @@ static const uint8_t K_USER_AGENT[16] = {
  * Next Change): a change made after this one is checked as this one is. */
 #define PUT_FLAGS 0x48u
 /* Error Type GUIDs of a Response Error (2.2.3.2), as stored */
-static const uint8_t K_ERR_CELL[16] = {
+static const uint8_t K_ERR_CELL_[16] = {
     0x56,0xA7,0x66,0x5A, 0xCE,0x87, 0x90,0x42, 0xA3,0x8B, 0xC6,0x1C,0x5B,0xA0,0x5A,0x67 };
-static const uint8_t K_ERR_PROTOCOL[16] = {
+static const $BYTES64(K_ERR_CELL, K_ERR_CELL_);
+static const uint8_t K_ERR_PROTOCOL_[16] = {
     0xBF,0xAE,0xFE,0x7A, 0x3D,0x03, 0x28,0x48, 0x9C,0x31, 0x39,0x77,0xAF,0xE5,0x82,0x49 };
-static const uint8_t K_ERR_WIN32[16] = {
+static const $BYTES64(K_ERR_PROTOCOL, K_ERR_PROTOCOL_);
+static const uint8_t K_ERR_WIN32_[16] = {
     0x11,0x90,0xC3,0x32, 0x39,0x6E, 0xC6,0x46, 0xAB,0x78, 0xDB,0x41,0x92,0x9D,0x67,0x9E };
-static const uint8_t K_ERR_HRESULT[16] = {
+static const $BYTES64(K_ERR_WIN32, K_ERR_WIN32_);
+static const uint8_t K_ERR_HRESULT_[16] = {
     0xF2,0xC8,0x54,0x84, 0x01,0xE4, 0x5A,0x40, 0xA1,0x98, 0xA1,0x0B,0x69,0x91,0xB5,0x6E };
+static const $BYTES64(K_ERR_HRESULT, K_ERR_HRESULT_);
 
 /* ---- the reader's state ---------------------------------------------------- *
  * Structures are copied with mem_move, never by assignment: an assignment of
@@ -210,32 +225,40 @@ typedef struct { one_xguid key; size_t refs; size_t cells; } pobj;
 
 typedef struct {
     blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
-    struct dsc64$descriptor file; /* the image: a view of the caller's      */
-    const uint8_t *d;            /* its bytes and its length, as onestore's
-                                  * one_bytes / one_len give them: every read
-                                  * is at an offset checked against n        */
-    size_t         n;
+    struct dsc64$descriptor file; /* the image: a view of the caller's; every
+                                  * byte read through it (dscacc.h), at an
+                                  * offset checked against n first           */
+    size_t         n;            /* its length                               */
     unsigned int   zone;
     const one_pkg_sink *sink;
     void          *user;
     one_xguid si;                /* the storage index Packaging Start names:
                                   * the only one whose mappings count        */
-    delem  *el;  size_t nel, capel;
-    cmap   *cm;  size_t ncm, capcm;
-    rmap   *rm;  size_t nrm, caprm;
+    /* the tables: each an array descriptor of the zone, as long as its
+     * room, with the count in use beside it - an entry read and written by
+     * its index through the descriptor (README, coding standard 21) */
+    struct dsc$descriptor_a el;  size_t nel;   /* delem                      */
+    struct dsc$descriptor_a cm;  size_t ncm;   /* cmap                       */
+    struct dsc$descriptor_a rm;  size_t nrm;   /* rmap                       */
     cellid  header_cell, data_cell;
     int     has_header, has_data;
-    gdecl  *gd;  size_t ngd, capgd;     /* the object group being read       */
-    gdata  *gv;  size_t ngv, capgv;
-    one_xguid *xs; size_t capxs;        /* decoded references, scratch       */
-    one_xguid *cs; size_t capcs;        /* decoded object spaces referenced,
-                                         * scratch: beside xs, as an object
-                                         * hands both on at once             */
-    pobj   *po;  size_t npo, cappo;     /* the object space being read       */
+    struct dsc$descriptor_a gd;  size_t ngd;   /* gdecl: the object group being
+                                                * read                       */
+    struct dsc$descriptor_a gv;  size_t ngv;   /* gdata                      */
+    struct dsc$descriptor_a xs;                /* one_xguid: decoded
+                                                * references, scratch        */
+    struct dsc$descriptor_a cs;                /* one_xguid: decoded object
+                                                * spaces referenced, scratch:
+                                                * beside xs, as an object
+                                                * hands both on at once      */
+    struct dsc$descriptor_a po;  size_t npo;   /* pobj: the object space being
+                                                * read                       */
     one_xguid root;                     /* ... and its content root object   */
     int     has_root;
-    cellid *q;   size_t nq, capq;       /* object spaces in reading order    */
-    size_t *stk; size_t capstk;         /* the walk that orders them         */
+    struct dsc$descriptor_a q;   size_t nq;    /* cellid: object spaces in
+                                                * reading order              */
+    struct dsc$descriptor_a stk;               /* size_t: the walk that orders
+                                                * them                       */
     one_pkg_stats st;                   /* what the read met (onepkg.h)      */
     const struct dsc$descriptor *why;   /* the first reason a step failed    */
 } pk;
@@ -309,6 +332,7 @@ static void cur_init(const pk *p, cur *c, size_t at, size_t end)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -317,10 +341,12 @@ static uint64_t c_le(const pk *p, cur *c, unsigned k)
 {
     BLK_IN(p, pk);
     uint64_t v = 0;
-    unsigned i;
-    if (c->bad || c->end - c->at < k) { c->bad = 1; return 0; }
-    for (i = 0; i < k; i++) v |= (uint64_t) p->d[c->at + i] << (8u * i);
-    c->at += k;
+    if (c->bad || c->end - c->at < k) {
+        c->bad = 1;
+    } else {
+        v = rd_bytes(&p->file, c->at, k);
+        c->at += k;
+    }
     return v;
 }
 
@@ -332,13 +358,14 @@ static uint64_t c_le(const pk *p, cur *c, unsigned k)
 *
 * Parameters:
 *
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       p          pk *       const           IN
-*       c          cur *      -               IN/OUT
-*       out        uint8_t *  -               OUT
-*       k          size_t     -               IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       p          pk *                const           IN
+*       c          cur *               -               IN/OUT
+*       out        dsc64$descriptor *  -               IN/OUT
 *
-* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if p is not a
 *               valid pk.
 *
 * Change history:
@@ -346,16 +373,58 @@ static uint64_t c_le(const pk *p, cur *c, unsigned k)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void c_bytes(const pk *p, cur *c, uint8_t *out, size_t k)
+static void c_bytes(const pk *p, cur *c, struct dsc64$descriptor *out)
 {
     BLK_IN(p, pk);
-    if (c->bad || c->end - c->at < k) { c->bad = 1; mem_fill(out, 0, k); return; }
-    mem_move(out, p->d + c->at, k);
-    c->at += k;
+    DSC64_IN(out);
+    struct dsc64$descriptor part;
+    size_t k = (size_t) out->dsc64$q_length;
+    if (c->bad || c->end - c->at < k) {
+        c->bad = 1;
+        dsc64_fill(out, 0);
+    } else {
+        dsc64_part(&part, &p->file, c->at, k);
+        wr_set(out, 0, &part);
+        c->at += k;
+    }
+}
+
+/*
+* Function: c_guid
+*
+* Description: The 16 bytes of a GUID from the cursor into g->guid, through a
+*              view of the field (c_bytes): zero, and the cursor bad, where
+*              they are not there.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       p          pk *         const           IN
+*       c          cur *        -               IN/OUT
+*       g          one_xguid *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void c_guid(const pk *p, cur *c, one_xguid *g)
+{
+    BLK_IN(p, pk);
+    struct dsc64$descriptor v;
+    dsc64_view(&v, g->guid, sizeof g->guid);
+    c_bytes(p, c, &v);
 }
 
 /*
@@ -382,6 +451,7 @@ static void c_bytes(const pk *p, cur *c, uint8_t *out, size_t k)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -391,7 +461,7 @@ static uint64_t c_cu64(const pk *p, cur *c)
     BLK_IN(p, pk);
     unsigned b, k;
     if (c->bad || c->at >= c->end) { c->bad = 1; return 0; }
-    b = p->d[c->at];
+    b = rd_u8(&p->file, c->at);
     if (b == 0) { c->at++; return 0; }
     if (b == 0x80u) { c->at++; return c_le(p, c, 8); }
     /* the marker is the lowest set bit; k = its position + 1 bytes, the value
@@ -426,6 +496,7 @@ static uint64_t c_cu64(const pk *p, cur *c)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -436,14 +507,14 @@ static void c_xguid(const pk *p, cur *c, one_xguid *g)
     unsigned b;
     mem_fill(g, 0, sizeof *g);
     if (c->bad || c->at >= c->end) { c->bad = 1; return; }
-    b = p->d[c->at];
+    b = rd_u8(&p->file, c->at);
     if (b == 0) { c->at++; return; }
     if ((b & 0x07u) == 0x04u)      g->n = (uint32_t) (c_le(p, c, 1) >> 3);
     else if ((b & 0x3Fu) == 0x20u) g->n = (uint32_t) (c_le(p, c, 2) >> 6);
     else if ((b & 0x7Fu) == 0x40u) g->n = (uint32_t) (c_le(p, c, 3) >> 7);
     else if (b == 0x80u)           { c->at++; g->n = (uint32_t) c_le(p, c, 4); }
     else { c->bad = 1; return; }
-    c_bytes(p, c, g->guid, 16);
+    c_guid(p, c, g);
 }
 
 /*
@@ -467,6 +538,7 @@ static void c_xguid(const pk *p, cur *c, one_xguid *g)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -476,7 +548,7 @@ static void c_serial(const pk *p, cur *c)
     BLK_IN(p, pk);
     unsigned b;
     if (c->bad || c->at >= c->end) { c->bad = 1; return; }
-    b = p->d[c->at];
+    b = rd_u8(&p->file, c->at);
     if (b == 0) { c->at++; return; }
     if (b != 0x80u || c->end - c->at < 25) { c->bad = 1; return; }
     c->at += 25;
@@ -567,13 +639,14 @@ static size_t c_count(const pk *p, cur *c)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int xeq(const one_xguid *a, const one_xguid *b)
 {
-    return a->n == b->n && mem_eq(a->guid, b->guid, 16);
+    return a->n == b->n && mem_eq(a->guid, b->guid, sizeof a->guid);
 }
 
 /*
@@ -585,24 +658,29 @@ static int xeq(const one_xguid *a, const one_xguid *b)
 *
 * Parameters:
 *
-*       Parameter  Datatype     const/volatile  Input/Output/Both
-*       g          one_xguid *  const           IN
-*       n          uint32_t     -               IN
-*       guid       uint8_t *    const           IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       g          one_xguid *         const           IN
+*       n          uint32_t            -               IN
+*       guid       dsc64$descriptor *  const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if guid is not
+*               a valid descriptor.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int xis(const one_xguid *g, uint32_t n, const uint8_t *guid)
+static int xis(const one_xguid *g, uint32_t n, const struct dsc64$descriptor *guid)
 {
-    return g->n == n && mem_eq(g->guid, guid, 16);
+    DSC64_IN(guid);
+    struct dsc64$descriptor v;
+    dsc64_view(&v, g->guid, sizeof g->guid);
+    return g->n == n && dsc64_eq(&v, guid);
 }
 
 /*
@@ -621,62 +699,51 @@ static int xis(const one_xguid *g, uint32_t n, const uint8_t *guid)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int xnull(const one_xguid *g)
 {
-    static const uint8_t zero[16] = { 0 };
-    return g->n == 0 && mem_eq(g->guid, zero, 16);
+    static const uint8_t zero_[16] = { 0 };
+    static const $BYTES64(zero, zero_);
+    return xis(g, 0, &zero);
 }
 
 /*
 * Function: grow
 *
-* Description: Room for one more element in a table of the zone: the table
-*              itself if it has room, else a copy twice as large (the old one
-*              given back). NULL if the zone has no more - the table is then
-*              unchanged, and the caller fails the read.
+* Description: 1 where the table a (an array descriptor of the zone) has room
+*              for element n - itself, or after arr_grow made it twice as large
+*              (the old one given back); 0 if the zone has no more: the table
+*              is then unchanged, and the caller fails the read.
 *
 * Parameters:
 *
-*       Parameter  Datatype  const/volatile  Input/Output/Both
-*       p          pk *      const           IN
-*       arr        void *    -               IN/OUT
-*       cap        size_t *  -               IN/OUT
-*       n          size_t    -               IN
-*       size       size_t    -               IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       p          pk *                const           IN
+*       a          dsc$descriptor_a *  -               IN/OUT
+*       n          size_t              -               IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
 *               valid pk.
-*               Can give the memory of arr back (it is empty then).
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void *grow(const pk *p, void *arr, size_t *cap, size_t n, size_t size)
+static int grow(const pk *p, struct dsc$descriptor_a *a, size_t n)
 {
     BLK_IN(p, pk);
-    void *na;
-    size_t nc;
-    if (n < *cap) return arr;
-    nc = *cap ? *cap * 2 : 64;
-    if (nc > ((size_t) -1) / size) return (void *) 0;
-    na = zalloc(p->zone, nc * size);
-    if (!na) return (void *) 0;
-    if (arr) {
-        mem_move(na, arr, n * size);
-        zfree(p->zone, arr);
-    }
-    *cap = nc;
-    return na;
+    size_t room = arr_count(a);
+    return n < room || $VMS_STATUS_SUCCESS(arr_grow(a, room ? room * 2u : 64u, p->zone));
 }
 
 /* ---- stream objects -------------------------------------------------------- */
@@ -720,6 +787,7 @@ typedef struct {
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-08  Bruli       Claude       The header's own offset kept (for the writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -733,7 +801,7 @@ static int soh_read(const pk *p, size_t off, soh *h)
     h->hdr = off;
     cur_init(p, &c, off, p->n);
     if (c.bad || c.at >= c.end) return 0;
-    switch (p->d[off] & 3u) {
+    switch (rd_u8(&p->file, off) & 3u) {
     case 0:
         v = c_le(p, &c, 2);
         h->compound = (unsigned char) ((v >> 2) & 1u);
@@ -896,6 +964,7 @@ static int so_each(pk *p, size_t pos, uint32_t end_type, so_fn fn, void *ctx, si
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -908,25 +977,19 @@ static int index_map(pk *p, const soh *h, void *ctx)
     cur_init(p, &c, h->at, h->at + h->len);
     if (h->type == SO_SI_CELL) {
         cmap m;
-        void *t;
         mem_fill(&m, 0, sizeof m);
         c_cell(p, &c, &m.cell);
         c_xguid(p, &c, &m.map);
         if (c.bad) { PK_WHY(p, "packaging: a cell mapping of the storage index is malformed"); return 0; }
-        t = grow(p, p->cm, &p->capcm, p->ncm, sizeof(cmap));
-        if (!t) { PK_WHY(p, "out of memory"); return 0; }
-        p->cm = (cmap *) t;
-        mem_move(&p->cm[p->ncm++], &m, sizeof m);
+        if (!grow(p, &p->cm, p->ncm)) { PK_WHY(p, "out of memory"); return 0; }
+        arr_put(&p->cm, p->ncm++, &m, sizeof m);
     } else if (h->type == SO_SI_REVISION) {
         rmap m;
-        void *t;
         c_xguid(p, &c, &m.rev);
         c_xguid(p, &c, &m.map);
         if (c.bad) { PK_WHY(p, "packaging: a revision mapping of the storage index is malformed"); return 0; }
-        t = grow(p, p->rm, &p->caprm, p->nrm, sizeof(rmap));
-        if (!t) { PK_WHY(p, "out of memory"); return 0; }
-        p->rm = (rmap *) t;
-        mem_move(&p->rm[p->nrm++], &m, sizeof m);
+        if (!grow(p, &p->rm, p->nrm)) { PK_WHY(p, "out of memory"); return 0; }
+        arr_put(&p->rm, p->nrm++, &m, sizeof m);
     }
     return 1;
 }
@@ -954,6 +1017,7 @@ static int index_map(pk *p, const soh *h, void *ctx)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -965,9 +1029,11 @@ static int manifest_part(pk *p, const soh *h, void *ctx)
     (void) ctx;
     cur_init(p, &c, h->at, h->at + h->len);
     if (h->type == SO_SM_SCHEMA) {
-        uint8_t g[16];
-        c_bytes(p, &c, g, 16);
-        if (c.bad || (!mem_eq(g, K_SCHEMA_ONE, 16) && !mem_eq(g, K_SCHEMA_TOC, 16))) {
+        uint8_t g_[16];
+        struct dsc64$descriptor g;
+        dsc64_view(&g, g_, sizeof g_);
+        c_bytes(p, &c, &g);
+        if (c.bad || (!dsc64_eq(&g, &K_SCHEMA_ONE) && !dsc64_eq(&g, &K_SCHEMA_TOC))) {
             PK_WHY(p, "packaging: the storage manifest is not a OneNote one (schema GUID)");
             return 0;
         }
@@ -977,8 +1043,8 @@ static int manifest_part(pk *p, const soh *h, void *ctx)
         c_xguid(p, &c, &root);
         c_cell(p, &c, &cell);
         if (c.bad) { PK_WHY(p, "packaging: a root of the storage manifest is malformed"); return 0; }
-        if (xis(&root, 1, K_ROOT_HEADER)) { mem_move(&p->header_cell, &cell, sizeof cell); p->has_header = 1; }
-        else if (xis(&root, 2, K_ROOT_DATA)) { mem_move(&p->data_cell, &cell, sizeof cell); p->has_data = 1; }
+        if (xis(&root, 1, &K_ROOT_HEADER)) { mem_move(&p->header_cell, &cell, sizeof cell); p->has_header = 1; }
+        else if (xis(&root, 2, &K_ROOT_DATA)) { mem_move(&p->data_cell, &cell, sizeof cell); p->has_data = 1; }
     }
     return 1;
 }
@@ -1009,6 +1075,7 @@ static int manifest_part(pk *p, const soh *h, void *ctx)
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-08  Bruli       Claude       Only the storage index Packaging Start names is read
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1019,7 +1086,6 @@ static int index_elem(pk *p, const soh *h, void *ctx)
     cur c;
     delem e;
     uint64_t t;
-    void *a;
     (void) ctx;
     if (h->type != SO_DATA_ELEMENT || !h->compound) return 1;
     cur_init(p, &c, h->at, h->at + h->len);
@@ -1043,10 +1109,8 @@ static int index_elem(pk *p, const soh *h, void *ctx)
     }
     if (e.type == DE_STORAGE_MANIFEST)
         return so_each(p, e.body, SO_DATA_ELEMENT, manifest_part, (void *) 0, (size_t *) 0);
-    a = grow(p, p->el, &p->capel, p->nel, sizeof(delem));
-    if (!a) { PK_WHY(p, "out of memory"); return 0; }
-    p->el = (delem *) a;
-    mem_move(&p->el[p->nel++], &e, sizeof e);
+    if (!grow(p, &p->el, p->nel)) { PK_WHY(p, "out of memory"); return 0; }
+    arr_put(&p->el, p->nel++, &e, sizeof e);
     return 1;
 }
 
@@ -1073,17 +1137,21 @@ static int index_elem(pk *p, const soh *h, void *ctx)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static const delem *find_elem(const pk *p, const one_xguid *id, uint32_t type)
+static size_t find_elem(const pk *p, const one_xguid *id, uint32_t type)
 {
     BLK_IN(p, pk);
-    size_t i;
-    for (i = 0; i < p->nel; i++)
-        if (p->el[i].type == type && xeq(&p->el[i].id, id)) return &p->el[i];
-    return (const delem *) 0;
+    size_t i, found = (size_t) -1;
+    delem e;
+    for (i = 0; found == (size_t) -1 && i < p->nel; i++) {
+        arr_get(&e, sizeof e, &p->el, i);
+        if (e.type == type && xeq(&e.id, id)) found = i;
+    }
+    return found;
 }
 
 /* ---- revisions ------------------------------------------------------------- */
@@ -1186,29 +1254,31 @@ static int rev_head(pk *p, const delem *e, rhead *r)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static const delem *find_rev(pk *p, const one_xguid *rev)
+static size_t find_rev(pk *p, const one_xguid *rev)
 {
     BLK_IN(p, pk);
-    size_t i;
-    for (i = 0; i < p->nrm; i++)
-        if (xeq(&p->rm[i].rev, rev)) {
-            const delem *e = find_elem(p, &p->rm[i].map, DE_REVISION_MANIFEST);
-            if (e) return e;
-        }
-    for (i = 0; i < p->nel; i++) {
-        rhead r;
+    size_t i, found = (size_t) -1;
+    rmap m;
+    delem e;
+    rhead r;
+    for (i = 0; found == (size_t) -1 && i < p->nrm; i++) {
+        arr_get(&m, sizeof m, &p->rm, i);
+        if (xeq(&m.rev, rev)) found = find_elem(p, &m.map, DE_REVISION_MANIFEST);
+    }
+    for (i = 0; found == (size_t) -1 && i < p->nel; i++) {
         /* a manifest that cannot be read is not the one sought, and its
          * reason is not the read's: the reason is put back */
         const struct dsc$descriptor *keep = p->why;
-        if (p->el[i].type != DE_REVISION_MANIFEST) continue;
-        if (rev_head(p, &p->el[i], &r) && xeq(&r.id, rev)) { p->why = keep; return &p->el[i]; }
+        arr_get(&e, sizeof e, &p->el, i);
+        if (e.type == DE_REVISION_MANIFEST && rev_head(p, &e, &r) && xeq(&r.id, rev)) found = i;
         p->why = keep;
     }
-    return (const delem *) 0;
+    return found;
 }
 
 /* ---- objects ---------------------------------------------------------------- */
@@ -1237,6 +1307,7 @@ static const delem *find_rev(pk *p, const one_xguid *rev)
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-08  Bruli       Claude       Its stream object's range kept (for the writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1246,7 +1317,6 @@ static int group_decl(pk *p, const soh *h, void *ctx)
     BLK_IN(p, pk);
     cur c;
     gdecl g;
-    void *t;
     (void) ctx;
     if (h->type != SO_OBJ_DECL && h->type != SO_BLOB_DECL) return 1;
     mem_fill(&g, 0, sizeof g);
@@ -1264,10 +1334,8 @@ static int group_decl(pk *p, const soh *h, void *ctx)
     /* the size and the two reference counts that follow are not needed: the
      * data says its own size, and its arrays their own counts */
     if (c.bad) { PK_WHY(p, "packaging: an object declaration is malformed"); return 0; }
-    t = grow(p, p->gd, &p->capgd, p->ngd, sizeof(gdecl));
-    if (!t) { PK_WHY(p, "out of memory"); return 0; }
-    p->gd = (gdecl *) t;
-    mem_move(&p->gd[p->ngd++], &g, sizeof g);
+    if (!grow(p, &p->gd, p->ngd)) { PK_WHY(p, "out of memory"); return 0; }
+    arr_put(&p->gd, p->ngd++, &g, sizeof g);
     return 1;
 }
 
@@ -1362,6 +1430,7 @@ static void skip_cells(const pk *p, cur *c)
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-08  Bruli       Claude       Its stream object's range and the arrays' end kept (for the writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1371,7 +1440,6 @@ static int group_datum(pk *p, const soh *h, void *ctx)
     BLK_IN(p, pk);
     cur c;
     gdata g;
-    void *t;
     (void) ctx;
     if (h->type != SO_OBJ_DATA && h->type != SO_EXCLUDED && h->type != SO_BLOB_REF) return 1;
     mem_fill(&g, 0, sizeof g);
@@ -1398,10 +1466,8 @@ static int group_datum(pk *p, const soh *h, void *ctx)
     }
     if (c.bad) { PK_WHY(p, "packaging: an object's data is malformed"); return 0; }
     if (h->type == SO_EXCLUDED) p->st.excluded++;
-    t = grow(p, p->gv, &p->capgv, p->ngv, sizeof(gdata));
-    if (!t) { PK_WHY(p, "out of memory"); return 0; }
-    p->gv = (gdata *) t;
-    mem_move(&p->gv[p->ngv++], &g, sizeof g);
+    if (!grow(p, &p->gv, p->ngv)) { PK_WHY(p, "out of memory"); return 0; }
+    arr_put(&p->gv, p->ngv++, &g, sizeof g);
     return 1;
 }
 
@@ -1578,6 +1644,7 @@ static int frag_part(pk *p, const soh *h, void *ctx)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1585,44 +1652,50 @@ static int frag_part(pk *p, const soh *h, void *ctx)
 static int piece_blob(pk *p, const one_xguid *id, struct dsc64$descriptor *out, int *found)
 {
     BLK_IN(p, pk);
-    uint8_t *buf = (uint8_t *) 0;
+    struct dsc64$descriptor buf, piece;
     uint64_t total = 0, covered = 0;
     size_t i;
     pk q;
     soh h;
     one_fcr f;
+    delem e;
     *found = 0;
     dsc64_init(out);
+    /* the element is put together in a 64-bit string of the zone, each
+     * piece copied into it through the descriptors (wr_set) */
+    dsc64_init(&buf);
     for (i = 0; i < p->nel; i++) {
         frag fr;
-        if (p->el[i].type != DE_FRAGMENT) continue;
+        arr_get(&e, sizeof e, &p->el, i);
+        if (e.type != DE_FRAGMENT) continue;
         mem_fill(&fr, 0, sizeof fr);
-        if (!so_each(p, p->el[i].body, SO_DATA_ELEMENT, frag_part, &fr, (size_t *) 0)) goto bad;
+        if (!so_each(p, e.body, SO_DATA_ELEMENT, frag_part, &fr, (size_t *) 0)) goto bad;
         /* a piece of id: the fragment names it, or - read the other way -
          * the fragment element carries its identity */
-        if (!fr.seen || (!xeq(&fr.of, id) && !xeq(&p->el[i].id, id))) continue;
+        if (!fr.seen || (!xeq(&fr.of, id) && !xeq(&e.id, id))) continue;
         *found = 1;
-        if (!buf) {
+        if (!buf.dsc64$pq_pointer) {
             if (fr.total == 0 || fr.total > (uint64_t) p->n) { PK_WHY(p, "packaging: a fragmented data element has an impossible size"); goto bad; }
             total = fr.total;
-            buf = (uint8_t *) zalloc(p->zone, (size_t) total);
-            if (!buf) { PK_WHY(p, "out of memory"); return 0; }
-            mem_fill(buf, 0, (size_t) total);
+            if (!$VMS_STATUS_SUCCESS(dsc64_get1(&buf, total, p->zone))) { PK_WHY(p, "out of memory"); return 0; }
+            dsc64_fill(&buf, 0);
         }
         if (fr.total != total || fr.start > total || fr.len > total - fr.start) {
             PK_WHY(p, "packaging: a data element fragment does not fit its element");
             goto bad;
         }
-        mem_move(buf + fr.start, p->d + fr.data, (size_t) fr.len);
+        /* frag_part checked that the piece lies inside its stream object */
+        dsc64_part(&piece, &p->file, fr.data, fr.len);
+        wr_set(&buf, fr.start, &piece);
         covered += fr.len;
     }
-    if (!buf) return 1;
-    if (covered < total) { zfree(p->zone, buf); return 1; }       /* incomplete: no picture */
+    if (!buf.dsc64$pq_pointer) return 1;
+    if (covered < total) { dsc64_free1(&buf, p->zone); return 1; }       /* incomplete: no picture */
 
-    /* the whole, read with a reader of its own over the block */
+    /* the whole, read with a reader of its own over the string */
     mem_fill(&q, 0, sizeof q);
     blk_init(&q.blk, pk_BID, sizeof q);
-    q.d = buf;
+    dsc64_part(&q.file, &buf, 0, total);
     q.n = (size_t) total;
     q.zone = p->zone;
     f.stp = 0;
@@ -1643,12 +1716,12 @@ static int piece_blob(pk *p, const one_xguid *id, struct dsc64$descriptor *out, 
             f.cb = (uint64_t) h.len;
         }
     }
-    if (!f.cb) { zfree(p->zone, buf); return 1; }
-    /* buf is the zone's from here on: the picture is a view of it */
-    dsc64_view(out, buf + f.stp, f.cb);
+    if (!f.cb) { dsc64_free1(&buf, p->zone); return 1; }
+    /* the string is the zone's from here on: the picture is a part of it */
+    dsc64_part(out, &buf, f.stp, f.cb);
     return 1;
 bad:
-    if (buf) zfree(p->zone, buf);
+    dsc64_free1(&buf, p->zone);
     return 0;
 }
 
@@ -1677,6 +1750,7 @@ bad:
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1684,17 +1758,19 @@ bad:
 static int find_blob(pk *p, const one_xguid *id, struct dsc64$descriptor *out, int *pieced)
 {
     BLK_IN(p, pk);
-    const delem *b;
+    size_t at;
+    delem b;
     one_fcr f;
     int found = 0;
     dsc64_init(out);
     *pieced = 0;
     if (xnull(id)) return 1;
-    b = find_elem(p, id, DE_BLOB);
-    if (b) {
+    at = find_elem(p, id, DE_BLOB);
+    if (at != (size_t) -1) {
+        arr_get(&b, sizeof b, &p->el, at);
         f.stp = 0;
         f.cb = 0;
-        if (!so_each(p, b->body, SO_DATA_ELEMENT, blob_part, &f, (size_t *) 0)) return 0;
+        if (!so_each(p, b.body, SO_DATA_ELEMENT, blob_part, &f, (size_t *) 0)) return 0;
         if (f.cb) {
             dsc64_part(out, &p->file, f.stp, f.cb);
             return 1;
@@ -1729,6 +1805,7 @@ static int find_blob(pk *p, const one_xguid *id, struct dsc64$descriptor *out, i
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1736,12 +1813,15 @@ static int find_blob(pk *p, const one_xguid *id, struct dsc64$descriptor *out, i
 static size_t find_part(const pk *p, const one_xguid *key, uint64_t part, int blob, uint32_t kind)
 {
     BLK_IN(p, pk);
-    size_t i;
-    for (i = 0; i < p->ngd; i++)
-        if (p->gd[i].part == part && (int) p->gd[i].blob == blob && p->gv[i].kind == kind &&
-            xeq(&p->gd[i].key, key))
-            return i;
-    return (size_t) -1;
+    size_t i, found = (size_t) -1;
+    gdecl d;
+    gdata v;
+    for (i = 0; found == (size_t) -1 && i < p->ngd; i++) {
+        arr_get(&d, sizeof d, &p->gd, i);
+        arr_get(&v, sizeof v, &p->gv, i);
+        if (d.part == part && (int) d.blob == blob && v.kind == kind && xeq(&d.key, key)) found = i;
+    }
+    return found;
 }
 
 /*
@@ -1768,6 +1848,7 @@ static size_t find_part(const pk *p, const one_xguid *key, uint64_t part, int bl
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1777,22 +1858,24 @@ static int decode_refs(pk *p, size_t at, size_t end, size_t *count)
     BLK_IN(p, pk);
     cur c;
     size_t k, i, m = 0;
+    one_xguid x;
     *count = 0;
     cur_init(p, &c, at, end);
     k = c_count(p, &c);
     if (c.bad) return 0;
-    if (k > p->capxs) {
-        /* sized to the count, which c_count has bounded by the bytes left */
-        one_xguid *t = (one_xguid *) zalloc(p->zone, k * sizeof(one_xguid));
-        if (!t) { PK_WHY(p, "out of memory"); return 0; }
-        if (p->xs) zfree(p->zone, p->xs);
-        p->xs = t;
-        p->capxs = k;
+    /* sized to the count, which c_count has bounded by the bytes left */
+    if (k > arr_count(&p->xs)) {
+        arr_free1(&p->xs, p->zone);
+        if (!$VMS_STATUS_SUCCESS(arr_get1(&p->xs, sizeof(one_xguid), k, p->zone))) {
+            PK_WHY(p, "out of memory");
+            return 0;
+        }
     }
     for (i = 0; i < k; i++) {
-        c_xguid(p, &c, &p->xs[m]);
+        c_xguid(p, &c, &x);
         if (c.bad) return 0;
-        if (!xnull(&p->xs[m])) m++;
+        /* a null reference is left out */
+        if (!xnull(&x)) arr_put(&p->xs, m++, &x, sizeof x);
     }
     *count = m;
     return 1;
@@ -1824,6 +1907,7 @@ static int decode_refs(pk *p, size_t at, size_t end, size_t *count)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the pages a page series names)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1833,24 +1917,24 @@ static int decode_cells(pk *p, size_t at, size_t end, size_t *count)
     BLK_IN(p, pk);
     cur c;
     size_t k, i, m = 0;
+    cellid x;
     *count = 0;
     cur_init(p, &c, at, end);
     k = c_count(p, &c);
     if (c.bad) return 0;
-    if (k > p->capcs) {
-        /* sized to the count, which c_count has bounded by the bytes left */
-        one_xguid *t = (one_xguid *) zalloc(p->zone, k * sizeof(one_xguid));
-        if (!t) { PK_WHY(p, "out of memory"); return 0; }
-        if (p->cs) zfree(p->zone, p->cs);
-        p->cs = t;
-        p->capcs = k;
+    /* sized to the count, which c_count has bounded by the bytes left */
+    if (k > arr_count(&p->cs)) {
+        arr_free1(&p->cs, p->zone);
+        if (!$VMS_STATUS_SUCCESS(arr_get1(&p->cs, sizeof(one_xguid), k, p->zone))) {
+            PK_WHY(p, "out of memory");
+            return 0;
+        }
     }
     for (i = 0; i < k; i++) {
-        cellid x;
         c_cell(p, &c, &x);
         if (c.bad) return 0;
-        if (xnull(&x.b)) continue;
-        mem_move(&p->cs[m++], &x.b, sizeof x.b);
+        /* an entry that names no space is left out */
+        if (!xnull(&x.b)) arr_put(&p->cs, m++, &x.b, sizeof x.b);
     }
     *count = m;
     return 1;
@@ -1876,6 +1960,7 @@ static int decode_cells(pk *p, size_t at, size_t end, size_t *count)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1884,14 +1969,17 @@ static int enqueue_cell(pk *p, const cellid *x)
 {
     BLK_IN(p, pk);
     size_t i;
-    void *t;
-    if (xnull(&x->b)) return 1;
-    for (i = 0; i < p->nq; i++)
-        if (xeq(&p->q[i].a, &x->a) && xeq(&p->q[i].b, &x->b)) return 1;
-    t = grow(p, p->q, &p->capq, p->nq, sizeof(cellid));
-    if (!t) { PK_WHY(p, "out of memory"); return 0; }
-    p->q = (cellid *) t;
-    mem_move(&p->q[p->nq++], x, sizeof *x);
+    cellid y;
+    int there = xnull(&x->b);
+    /* a cell that names no space, or one queued already, is not queued */
+    for (i = 0; !there && i < p->nq; i++) {
+        arr_get(&y, sizeof y, &p->q, i);
+        there = xeq(&y.a, &x->a) && xeq(&y.b, &x->b);
+    }
+    if (!there) {
+        if (!grow(p, &p->q, p->nq)) { PK_WHY(p, "out of memory"); return 0; }
+        arr_put(&p->q, p->nq++, x, sizeof *x);
+    }
     return 1;
 }
 
@@ -1924,6 +2012,7 @@ static int enqueue_cell(pk *p, const cellid *x)
 *   2026-12-06  Bruli       Claude       BLOB by either identity, or from fragments
 *   2026-12-06  Bruli       Claude       The object spaces it references handed on
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1931,39 +2020,44 @@ static int enqueue_cell(pk *p, const cellid *x)
 static int emit_object(pk *p, size_t i)
 {
     BLK_IN(p, pk);
-    const gdecl *dcl = &p->gd[i];
-    const gdata *dat = &p->gv[i];
+    gdecl dcl, kd;
+    gdata dat, jd, kv;
+    pobj po;
     one_pkg_object o;
     size_t j, nrefs, nspaces, k;
-    void *t;
+    int there = 0;
+    arr_get(&dcl, sizeof dcl, &p->gd, i);
+    arr_get(&dat, sizeof dat, &p->gv, i);
 
-    j = find_part(p, &dcl->key, PART_JCID, 0, SO_OBJ_DATA);
-    if (j == (size_t) -1 || p->gv[j].len < 4) return 1;
+    j = find_part(p, &dcl.key, PART_JCID, 0, SO_OBJ_DATA);
+    if (j == (size_t) -1) return 1;
+    arr_get(&jd, sizeof jd, &p->gv, j);
+    if (jd.len < 4) return 1;
     mem_fill(&o, 0, sizeof o);
     blk_init(&o.blk, one_pkg_object_BID, sizeof o);
-    mem_move(&o.key, &dcl->key, sizeof o.key);
-    o.jcid = (uint32_t) p->d[p->gv[j].data] | ((uint32_t) p->d[p->gv[j].data + 1] << 8) |
-             ((uint32_t) p->d[p->gv[j].data + 2] << 16) | ((uint32_t) p->d[p->gv[j].data + 3] << 24);
-    o.pset.stp = (uint64_t) dat->data;
-    o.pset.cb = (uint64_t) dat->len;
-    if (!decode_refs(p, dat->refs, dat->cells, &nrefs)) {
+    mem_move(&o.key, &dcl.key, sizeof o.key);
+    /* the JCID partition's first four bytes, inside its Binary Item */
+    o.jcid = rd_le32(&p->file, jd.data);
+    o.pset.stp = (uint64_t) dat.data;
+    o.pset.cb = (uint64_t) dat.len;
+    if (!decode_refs(p, dat.refs, dat.cells, &nrefs)) {
         PK_WHY(p, "packaging: an object's references are malformed");
         return 0;
     }
-    o.refs = p->xs;
-    o.nrefs = nrefs;
+    /* the scratch table as long as what it holds now: a view for the
+     * callback, which copies what it keeps */
+    arr_head(&o.refs, &p->xs, nrefs);
     /* the object spaces it references: a page series names its pages so
      * (onemodel.c, which takes a section's pages from them) */
-    if (!decode_cells(p, dat->cells, p->n, &nspaces)) {
+    if (!decode_cells(p, dat.cells, p->n, &nspaces)) {
         PK_WHY(p, "packaging: an object's references are malformed");
         return 0;
     }
-    o.spaces = p->cs;
-    o.nspaces = nspaces;
+    arr_head(&o.spaces, &p->cs, nspaces);
     dsc64_init(&o.blob);
     if (o.jcid & JCID_IS_FILE_DATA) {
         p->st.files++;
-        k = find_part(p, &dcl->key, PART_FILE, 1, SO_BLOB_REF);
+        k = find_part(p, &dcl.key, PART_FILE, 1, SO_BLOB_REF);
         if (k != (size_t) -1) {
             /* the BLOB the reference names; failing that, the one its
              * declaration names - the two "MUST" be the same, and one that is
@@ -1973,9 +2067,11 @@ static int emit_object(pk *p, size_t i)
              * not the read's */
             const struct dsc$descriptor *keep = p->why;
             int pieced = 0;
-            if (!find_blob(p, &p->gv[k].blob, &o.blob, &pieced) || !o.blob.dsc64$q_length) {
+            arr_get(&kd, sizeof kd, &p->gd, k);
+            arr_get(&kv, sizeof kv, &p->gv, k);
+            if (!find_blob(p, &kv.blob, &o.blob, &pieced) || !o.blob.dsc64$q_length) {
                 p->why = keep;
-                if (!find_blob(p, &p->gd[k].blobid, &o.blob, &pieced)) dsc64_init(&o.blob);
+                if (!find_blob(p, &kd.blobid, &o.blob, &pieced)) dsc64_init(&o.blob);
             }
             p->why = keep;
             if (o.blob.dsc64$q_length) {
@@ -1989,17 +2085,21 @@ static int emit_object(pk *p, size_t i)
 
     /* noted for the order of the spaces: a later revision's declaration of
      * the same object replaces the earlier note, as it replaces the object */
-    for (k = 0; k < p->npo; k++)
-        if (xeq(&p->po[k].key, &dcl->key)) break;
-    if (k == p->npo) {
-        t = grow(p, p->po, &p->cappo, p->npo, sizeof(pobj));
-        if (!t) { PK_WHY(p, "out of memory"); return 0; }
-        p->po = (pobj *) t;
-        p->npo++;
+    for (k = 0; !there && k < p->npo; k++) {
+        arr_get(&po, sizeof po, &p->po, k);
+        there = xeq(&po.key, &dcl.key);
     }
-    mem_move(&p->po[k].key, &dcl->key, sizeof dcl->key);
-    p->po[k].refs = dat->refs;
-    p->po[k].cells = dat->cells;
+    if (there) {
+        k--;
+    } else {
+        if (!grow(p, &p->po, p->npo)) { PK_WHY(p, "out of memory"); return 0; }
+        k = p->npo++;
+    }
+    mem_fill(&po, 0, sizeof po);
+    mem_move(&po.key, &dcl.key, sizeof dcl.key);
+    po.refs = dat.refs;
+    po.cells = dat.cells;
+    arr_put(&p->po, k, &po, sizeof po);
     return 1;
 }
 
@@ -2026,6 +2126,7 @@ static int emit_object(pk *p, size_t i)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2034,19 +2135,26 @@ static int read_group(pk *p, const delem *e)
 {
     BLK_IN(p, pk);
     size_t i;
+    gdecl d;
+    gdata v;
+    int ok;
     p->ngd = 0;
     p->ngv = 0;
     if (!so_each(p, e->body, SO_DATA_ELEMENT, group_part, (void *) 0, (size_t *) 0)) return 0;
-    if (p->ngd != p->ngv) { PK_WHY(p, "packaging: an object group's declarations and data do not pair up"); return 0; }
-    for (i = 0; i < p->ngd; i++)
-        if ((p->gd[i].blob != 0) != (p->gv[i].kind == SO_BLOB_REF)) {
-            PK_WHY(p, "packaging: an object group's declarations and data do not pair up");
-            return 0;
-        }
-    for (i = 0; i < p->ngd; i++)
-        if (!p->gd[i].blob && p->gd[i].part == PART_DATA && p->gv[i].kind == SO_OBJ_DATA)
-            if (!emit_object(p, i)) return 0;
-    return 1;
+    /* the declarations and the data pair up, in number and in kind */
+    ok = p->ngd == p->ngv;
+    for (i = 0; ok && i < p->ngd; i++) {
+        arr_get(&d, sizeof d, &p->gd, i);
+        arr_get(&v, sizeof v, &p->gv, i);
+        ok = (d.blob != 0) == (v.kind == SO_BLOB_REF);
+    }
+    if (!ok) { PK_WHY(p, "packaging: an object group's declarations and data do not pair up"); return 0; }
+    for (i = 0; ok && i < p->ngd; i++) {
+        arr_get(&d, sizeof d, &p->gd, i);
+        arr_get(&v, sizeof v, &p->gv, i);
+        if (!d.blob && d.part == PART_DATA && v.kind == SO_OBJ_DATA) ok = emit_object(p, i);
+    }
+    return ok;
 }
 
 /*
@@ -2073,6 +2181,7 @@ static int read_group(pk *p, const delem *e)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2088,20 +2197,24 @@ static int rev_body_part(pk *p, const soh *h, void *ctx)
         c_xguid(p, &c, &root);
         c_xguid(p, &c, &obj);
         if (c.bad) { PK_WHY(p, "packaging: a root of a revision manifest is malformed"); return 0; }
-        if (xis(&root, ROLE_ENCRYPTION, K_REV_ROOT)) {
+        if (xis(&root, ROLE_ENCRYPTION, &K_REV_ROOT)) {
             PK_WHY(p, "the section is password-protected (encrypted), which this reader cannot show");
             return 0;
         }
-        if (xis(&root, ROLE_CONTENT, K_REV_ROOT)) { mem_move(&p->root, &obj, sizeof obj); p->has_root = 1; }
+        if (xis(&root, ROLE_CONTENT, &K_REV_ROOT)) { mem_move(&p->root, &obj, sizeof obj); p->has_root = 1; }
     } else if (h->type == SO_RM_GROUP) {
         one_xguid g;
-        const delem *e;
+        size_t at;
+        delem e;
         c_xguid(p, &c, &g);
         if (c.bad) { PK_WHY(p, "packaging: an object group reference is malformed"); return 0; }
         /* a group the package does not carry is not read: the objects of the
          * others still are */
-        e = find_elem(p, &g, DE_OBJECT_GROUP);
-        if (e && !read_group(p, e)) return 0;
+        at = find_elem(p, &g, DE_OBJECT_GROUP);
+        if (at != (size_t) -1) {
+            arr_get(&e, sizeof e, &p->el, at);
+            if (!read_group(p, &e)) return 0;
+        }
     }
     return 1;
 }
@@ -2156,10 +2269,10 @@ static int cur_part(pk *p, const soh *h, void *ctx)
 *
 * Parameters:
 *
-*       Parameter  Datatype         const/volatile  Input/Output/Both
-*       p          pk *             -               IN/OUT
-*       start      size_t           -               IN
-*       seen       unsigned char *  -               IN/OUT
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       p          pk *                -               IN/OUT
+*       start      size_t              -               IN
+*       seen       dsc$descriptor_a *  const           IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
 *               valid pk.
@@ -2169,43 +2282,51 @@ static int cur_part(pk *p, const soh *h, void *ctx)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int walk_from(pk *p, size_t start, unsigned char *seen)
+static int walk_from(pk *p, size_t start, const struct dsc$descriptor_a *seen)
 {
     BLK_IN(p, pk);
-    size_t nstk = 0;
-    void *t = grow(p, p->stk, &p->capstk, nstk, sizeof(size_t));
-    if (!t) { PK_WHY(p, "out of memory"); return 0; }
-    p->stk = (size_t *) t;
-    p->stk[nstk++] = start;
+    ARR_IN(seen);
+    size_t nstk = 0, j;
+    pobj po, other;
+    one_xguid x;
+    int found;
+    if (!grow(p, &p->stk, nstk)) { PK_WHY(p, "out of memory"); return 0; }
+    arr_set_sz(&p->stk, nstk++, start);
     while (nstk) {
-        size_t o = p->stk[--nstk], nrefs, r, k, m;
+        size_t o = arr_sz(&p->stk, --nstk), nrefs, r, k, m;
         cur c;
-        if (seen[o]) continue;
-        seen[o] = 1;
+        if (arr_u8(seen, o)) continue;
+        arr_set_u8(seen, o, 1);
+        arr_get(&po, sizeof po, &p->po, o);
         /* its cell references, in their order (the array was checked when
          * the group was read; a cursor checks it again) */
-        cur_init(p, &c, p->po[o].cells, p->n);
+        cur_init(p, &c, po.cells, p->n);
         k = c_count(p, &c);
         for (m = 0; m < k && !c.bad; m++) {
-            cellid x;
-            c_cell(p, &c, &x);
-            if (!c.bad && !enqueue_cell(p, &x)) return 0;
+            cellid x2;
+            c_cell(p, &c, &x2);
+            if (!c.bad && !enqueue_cell(p, &x2)) return 0;
         }
         /* its object references, pushed last first so that the first is
          * walked first */
-        if (!decode_refs(p, p->po[o].refs, p->n, &nrefs)) continue;
+        if (!decode_refs(p, po.refs, p->n, &nrefs)) continue;
         for (r = nrefs; r-- > 0; ) {
-            size_t j;
-            for (j = 0; j < p->npo; j++) if (xeq(&p->po[j].key, &p->xs[r])) break;
-            if (j == p->npo || seen[j]) continue;
-            t = grow(p, p->stk, &p->capstk, nstk, sizeof(size_t));
-            if (!t) { PK_WHY(p, "out of memory"); return 0; }
-            p->stk = (size_t *) t;
-            p->stk[nstk++] = j;
+            arr_get(&x, sizeof x, &p->xs, r);
+            found = 0;
+            for (j = 0; !found && j < p->npo; j++) {
+                arr_get(&other, sizeof other, &p->po, j);
+                found = xeq(&other.key, &x);
+            }
+            /* an object of this space not walked yet */
+            if (found && !arr_u8(seen, j - 1u)) {
+                if (!grow(p, &p->stk, nstk)) { PK_WHY(p, "out of memory"); return 0; }
+                arr_set_sz(&p->stk, nstk++, j - 1u);
+            }
         }
     }
     return 1;
@@ -2234,6 +2355,7 @@ static int walk_from(pk *p, size_t start, unsigned char *seen)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2241,19 +2363,24 @@ static int walk_from(pk *p, size_t start, unsigned char *seen)
 static int order_cells(pk *p)
 {
     BLK_IN(p, pk);
-    unsigned char *seen;
+    struct dsc$descriptor_a seen;
+    pobj po;
     size_t i;
-    int ok = 1;
+    int ok = 1, done = 0;
     if (!p->npo) return 1;
-    seen = (unsigned char *) zalloc(p->zone, p->npo);
-    if (!seen) { PK_WHY(p, "out of memory"); return 0; }
-    mem_fill(seen, 0, p->npo);
-    if (p->has_root)
-        for (i = 0; i < p->npo; i++)
-            if (xeq(&p->po[i].key, &p->root)) { ok = walk_from(p, i, seen); break; }
+    arr_view(&seen, (void *) 0, 1, 0);
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&seen, 1, p->npo, p->zone))) { PK_WHY(p, "out of memory"); return 0; }
+    /* the content root first, then whatever no walk has reached */
+    for (i = 0; p->has_root && !done && i < p->npo; i++) {
+        arr_get(&po, sizeof po, &p->po, i);
+        if (xeq(&po.key, &p->root)) {
+            ok = walk_from(p, i, &seen);
+            done = 1;
+        }
+    }
     for (i = 0; ok && i < p->npo; i++)
-        if (!seen[i]) ok = walk_from(p, i, seen);
-    zfree(p->zone, seen);
+        if (!arr_u8(&seen, i)) ok = walk_from(p, i, &seen);
+    arr_free1(&seen, p->zone);
     return ok;
 }
 
@@ -2285,6 +2412,7 @@ static int order_cells(pk *p)
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-06  Bruli       Claude       Default context first (SharePoint keeps versions)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2292,10 +2420,12 @@ static int order_cells(pk *p)
 static int read_cell(pk *p, const cellid *x)
 {
     BLK_IN(p, pk);
-    size_t i, k, nchain = 0;
-    const delem *cm, **chain;
+    size_t i, k, nchain = 0, at, mi = (size_t) -1, cmi;
+    struct dsc$descriptor_a chain;
+    delem e, cme;
     one_xguid rev;
-    cmap *m = (cmap *) 0;
+    cmap m, y;
+    int ok = 1;
 
     /* The cell of the space x names, in the default context. A space has a
      * cell for each context it has revisions in ([MS-ONESTORE] 2.7.3), and
@@ -2306,53 +2436,83 @@ static int read_cell(pk *p, const cellid *x)
      * default context's cell of that space is read, and only a space that
      * has none falls back to the cell named (or, failing that, any of its
      * cells). Once a space is read, all its cells count as read. */
-    for (i = 0; i < p->ncm; i++)
-        if (xis(&p->cm[i].cell.a, 1, K_ROOT_DATA) && xeq(&p->cm[i].cell.b, &x->b)) { m = &p->cm[i]; break; }
-    if (!m)
-        for (i = 0; i < p->ncm; i++)
-            if (xeq(&p->cm[i].cell.a, &x->a) && xeq(&p->cm[i].cell.b, &x->b)) { m = &p->cm[i]; break; }
-    if (!m)
-        for (i = 0; i < p->ncm; i++)
-            if (xeq(&p->cm[i].cell.b, &x->b)) { m = &p->cm[i]; break; }
-    if (!m || m->done) return 1;
-    for (i = 0; i < p->ncm; i++)
-        if (xeq(&p->cm[i].cell.b, &x->b)) p->cm[i].done = 1;
-    cm = find_elem(p, &m->map, DE_CELL_MANIFEST);
-    if (!cm) return 1;
+    for (i = 0; mi == (size_t) -1 && i < p->ncm; i++) {
+        arr_get(&y, sizeof y, &p->cm, i);
+        if (xis(&y.cell.a, 1, &K_ROOT_DATA) && xeq(&y.cell.b, &x->b)) mi = i;
+    }
+    for (i = 0; mi == (size_t) -1 && i < p->ncm; i++) {
+        arr_get(&y, sizeof y, &p->cm, i);
+        if (xeq(&y.cell.a, &x->a) && xeq(&y.cell.b, &x->b)) mi = i;
+    }
+    for (i = 0; mi == (size_t) -1 && i < p->ncm; i++) {
+        arr_get(&y, sizeof y, &p->cm, i);
+        if (xeq(&y.cell.b, &x->b)) mi = i;
+    }
+    if (mi == (size_t) -1) return 1;
+    arr_get(&m, sizeof m, &p->cm, mi);
+    if (m.done) return 1;
+    for (i = 0; i < p->ncm; i++) {
+        arr_get(&y, sizeof y, &p->cm, i);
+        if (xeq(&y.cell.b, &x->b)) {
+            y.done = 1;
+            arr_put(&p->cm, i, &y, sizeof y);
+        }
+    }
+    cmi = find_elem(p, &m.map, DE_CELL_MANIFEST);
+    if (cmi == (size_t) -1) return 1;
+    arr_get(&cme, sizeof cme, &p->el, cmi);
     mem_fill(&rev, 0, sizeof rev);
-    if (!so_each(p, cm->body, SO_DATA_ELEMENT, cur_part, &rev, (size_t *) 0)) return 0;
+    if (!so_each(p, cme.body, SO_DATA_ELEMENT, cur_part, &rev, (size_t *) 0)) return 0;
     if (xnull(&rev)) return 1;                      /* a space with no revision yet */
 
-    /* the chain, newest first; a revision met twice would make it a loop */
-    chain = (const delem **) zalloc(p->zone, CHAIN_MAX * sizeof(const delem *));
-    if (!chain) { PK_WHY(p, "out of memory"); return 0; }
-    while (!xnull(&rev)) {
-        rhead h;
-        const delem *e = find_rev(p, &rev);
-        if (!e) break;                               /* a base not carried: read what there is */
-        for (k = 0; k < nchain; k++)
-            if (chain[k] == e) { zfree(p->zone, (void *) chain); PK_WHY(p, "packaging: a revision builds on itself"); return 0; }
-        if (nchain == CHAIN_MAX) { zfree(p->zone, (void *) chain); PK_WHY(p, "packaging: a revision chain is too long"); return 0; }
-        if (!rev_head(p, e, &h)) { zfree(p->zone, (void *) chain); return 0; }
-        chain[nchain++] = e;
-        mem_move(&rev, &h.base, sizeof rev);
-    }
-
-    p->st.spaces++;
-    if (!p->sink->space(p->user, &m->cell.b)) {
-        zfree(p->zone, (void *) chain);
-        PK_WHY(p, "stopped by the reader's caller");
+    /* the chain, newest first, as indices of the data elements; a revision
+     * met twice would make it a loop */
+    arr_view(&chain, (void *) 0, sizeof(size_t), 0);
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&chain, sizeof(size_t), CHAIN_MAX, p->zone))) {
+        PK_WHY(p, "out of memory");
         return 0;
     }
-    p->npo = 0;
-    p->has_root = 0;
-    for (k = nchain; k-- > 0; )
-        if (!so_each(p, chain[k]->body, SO_DATA_ELEMENT, rev_body_part, (void *) 0, (size_t *) 0)) {
-            zfree(p->zone, (void *) chain);
-            return 0;
+    while (ok && !xnull(&rev)) {
+        rhead h;
+        at = find_rev(p, &rev);
+        /* a base not carried: read what there is */
+        if (at == (size_t) -1) break;
+        for (k = 0; ok && k < nchain; k++) {
+            if (arr_sz(&chain, k) == at) {
+                PK_WHY(p, "packaging: a revision builds on itself");
+                ok = 0;
+            }
         }
-    zfree(p->zone, (void *) chain);
-    return order_cells(p);
+        if (ok && nchain == CHAIN_MAX) {
+            PK_WHY(p, "packaging: a revision chain is too long");
+            ok = 0;
+        }
+        if (ok) {
+            arr_get(&e, sizeof e, &p->el, at);
+            ok = rev_head(p, &e, &h);
+        }
+        if (ok) {
+            arr_set_sz(&chain, nchain++, at);
+            mem_move(&rev, &h.base, sizeof rev);
+        }
+    }
+    if (ok) {
+        p->st.spaces++;
+        if (!p->sink->space(p->user, &m.cell.b)) {
+            PK_WHY(p, "stopped by the reader's caller");
+            ok = 0;
+        }
+    }
+    if (ok) {
+        p->npo = 0;
+        p->has_root = 0;
+        for (k = nchain; ok && k-- > 0; ) {
+            arr_get(&e, sizeof e, &p->el, arr_sz(&chain, k));
+            ok = so_each(p, e.body, SO_DATA_ELEMENT, rev_body_part, (void *) 0, (size_t *) 0);
+        }
+    }
+    arr_free1(&chain, p->zone);
+    return ok && order_cells(p);
 }
 
 /* the envelope of a cobalt answer: the writer reads the same answer as the
@@ -2473,12 +2633,14 @@ typedef struct {
 typedef struct {
     blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     pk       p;                  /* the source, parsed as the reader parses it */
-    const one_pkg_edit *ed;      /* the edits (the caller's)                   */
+    /* the tables, each an array descriptor (README, coding standard 21) */
+    struct dsc$descriptor_a ed;  /* one_pkg_edit: the edits (a view of the
+                                  * caller's array)                            */
     size_t   ned;
-    welem   *el;  size_t nel, capel;
-    wmap    *wm;  size_t nwm, capwm;
-    wspace  *sp;  size_t nsp;
-    wobj    *ob;                 /* one per edit, in the edits' order          */
+    struct dsc$descriptor_a el;  size_t nel;   /* welem                        */
+    struct dsc$descriptor_a wm;  size_t nwm;   /* wmap                         */
+    struct dsc$descriptor_a sp;  size_t nsp;   /* wspace                       */
+    struct dsc$descriptor_a ob;  /* wobj: one per edit, in the edits' order    */
     size_t   pkg_at, pkg_body;   /* the data element package: its start
                                   * header, and where its first element is     */
     uint8_t  schema[16];
@@ -2530,6 +2692,7 @@ typedef struct {
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2538,8 +2701,8 @@ static int w_elem(pk *p, const soh *h, void *ctx)
 {
     BLK_IN(p, pk);
     pkw *w = (pkw *) ctx;
+    BLK_IN(w, pkw);
     welem e;
-    void *a;
     mem_fill(&e, 0, sizeof e);
     e.at = h->hdr;
     if (!so_skip(p, h, 1, &e.end)) { PK_WHY(p, "packaging: a compound stream object has no proper end"); return 0; }
@@ -2550,7 +2713,7 @@ static int w_elem(pk *p, const soh *h, void *ctx)
         cur_init(p, &c, h->at, h->at + h->len);
         c_xguid(p, &c, &e.id);
         /* a serial number is one byte 0 (none) or 0x80 and 24 bytes */
-        e.serial = (unsigned char) (!c.bad && c.at < c.end && p->d[c.at] == 0x80u);
+        e.serial = (unsigned char) (!c.bad && c.at < c.end && rd_u8(&p->file, c.at) == 0x80u);
         c_serial(p, &c);
         t = c_cu64(p, &c);
         if (c.bad) { PK_WHY(p, "packaging: a data element's own fields are malformed"); return 0; }
@@ -2560,15 +2723,11 @@ static int w_elem(pk *p, const soh *h, void *ctx)
         mem_move(&d.id, &e.id, sizeof d.id);
         d.type = e.type;
         d.body = h->at + h->len;
-        a = grow(p, p->el, &p->capel, p->nel, sizeof(delem));
-        if (!a) { PK_WHY(p, "out of memory"); return 0; }
-        p->el = (delem *) a;
-        mem_move(&p->el[p->nel++], &d, sizeof d);
+        if (!grow(p, &p->el, p->nel)) { PK_WHY(p, "out of memory"); return 0; }
+        arr_put(&p->el, p->nel++, &d, sizeof d);
     }
-    a = grow(p, w->el, &w->capel, w->nel, sizeof(welem));
-    if (!a) { PK_WHY(p, "out of memory"); return 0; }
-    w->el = (welem *) a;
-    mem_move(&w->el[w->nel++], &e, sizeof e);
+    if (!grow(p, &w->el, w->nel)) { PK_WHY(p, "out of memory"); return 0; }
+    arr_put(&w->el, w->nel++, &e, sizeof e);
     return 1;
 }
 
@@ -2596,6 +2755,7 @@ static int w_elem(pk *p, const soh *h, void *ctx)
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2604,8 +2764,8 @@ static int w_map(pk *p, const soh *h, void *ctx)
 {
     BLK_IN(p, pk);
     pkw *w = (pkw *) ctx;
+    BLK_IN(w, pkw);
     wmap m;
-    void *a;
     mem_fill(&m, 0, sizeof m);
     m.type = h->type;
     m.at = h->hdr;
@@ -2620,10 +2780,8 @@ static int w_map(pk *p, const soh *h, void *ctx)
         if (c.bad) { PK_WHY(p, "packaging: a cell mapping of the storage index is malformed"); return 0; }
     }
     if (!index_map(p, h, (void *) 0)) return 0;
-    a = grow(p, w->wm, &w->capwm, w->nwm, sizeof(wmap));
-    if (!a) { PK_WHY(p, "out of memory"); return 0; }
-    w->wm = (wmap *) a;
-    mem_move(&w->wm[w->nwm++], &m, sizeof m);
+    if (!grow(p, &w->wm, w->nwm)) { PK_WHY(p, "out of memory"); return 0; }
+    arr_put(&w->wm, w->nwm++, &m, sizeof m);
     return 1;
 }
 
@@ -2654,6 +2812,7 @@ static int w_map(pk *p, const soh *h, void *ctx)
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2663,40 +2822,55 @@ static int w_group(pkw *w, size_t sp, const delem *e)
     BLK_IN(w, pkw);
     pk *p = &w->p;
     size_t i, j, k;
+    wobj o;
+    one_pkg_edit ed;
+    gdecl d, dj;
+    gdata v, vj;
+    wpart t;
+    struct dsc$descriptor_a parts;
+    int found;
     p->ngd = 0;
     p->ngv = 0;
     if (!so_each(p, e->body, SO_DATA_ELEMENT, group_part, (void *) 0, (size_t *) 0)) return 0;
     if (p->ngd != p->ngv) { PK_WHY(p, "packaging: an object group's declarations and data do not pair up"); return 0; }
     for (k = 0; k < w->ned; k++) {
-        wobj *o = &w->ob[k];
-        const one_xguid *key = &w->ed[k].key;
-        if (o->sp != sp) continue;
+        /* the object and its edit, copied out; the object put back at the end */
+        arr_get(&o, sizeof o, &w->ob, k);
+        arr_get(&ed, sizeof ed, &w->ed, k);
+        if (o.sp != sp) continue;
         /* the group's last declaration of the object's property set (the
          * reader hands on each in turn, so the last one is what it showed) */
-        for (i = p->ngd; i-- > 0; )
-            if (!p->gd[i].blob && p->gd[i].part == PART_DATA && p->gv[i].kind == SO_OBJ_DATA &&
-                xeq(&p->gd[i].key, key)) break;
-        if (i == (size_t) -1) continue;
+        found = 0;
+        for (i = p->ngd; !found && i-- > 0; ) {
+            arr_get(&d, sizeof d, &p->gd, i);
+            arr_get(&v, sizeof v, &p->gv, i);
+            found = !d.blob && d.part == PART_DATA && v.kind == SO_OBJ_DATA && xeq(&d.key, &ed.key);
+        }
+        if (!found) continue;
         /* without a JCID in the same group the reader passes the object over
          * (emit_object): then this group is not where it came from either */
-        j = find_part(p, key, PART_JCID, 0, SO_OBJ_DATA);
-        if (j == (size_t) -1 || p->gv[j].len < 4) continue;
-
-        o->nparts = 0;
-        o->found = 1;
+        j = find_part(p, &ed.key, PART_JCID, 0, SO_OBJ_DATA);
+        if (j == (size_t) -1) continue;
+        arr_get(&vj, sizeof vj, &p->gv, j);
+        if (vj.len < 4) continue;
+        o.nparts = 0;
+        o.found = 1;
+        /* the partitions, into the object's own table through a view of it */
+        ARR_OF(parts, o.parts);
         for (j = 0; j < p->ngd; j++) {
-            wpart *t;
-            if (!xeq(&p->gd[j].key, key)) continue;
-            if (o->nparts == WPART_MAX) {
+            arr_get(&dj, sizeof dj, &p->gd, j);
+            if (!xeq(&dj.key, &ed.key)) continue;
+            if (o.nparts == WPART_MAX) {
                 W_FAIL(w, ONE_E_UNSUPPORTED, "packaging: an edited object has more partitions than the writer carries over");
                 return 0;
             }
-            t = &o->parts[o->nparts];
-            t->part = p->gd[j].part;
-            t->decl_at = p->gd[j].at;
-            t->decl_end = p->gd[j].end;
-            t->data_at = p->gv[j].at;
-            t->data_end = p->gv[j].end;
+            arr_get(&vj, sizeof vj, &p->gv, j);
+            t.part = dj.part;
+            t.decl_at = dj.at;
+            t.decl_end = dj.end;
+            t.data_at = vj.at;
+            t.data_end = vj.end;
+            arr_put(&parts, o.nparts, &t, sizeof t);
             if (j == i) {
                 /* partition 1: the declaration's reference counts are kept,
                  * since the new property set references exactly what the old
@@ -2705,25 +2879,24 @@ static int w_group(pkw *w, size_t sp, const delem *e)
                  * partition and its size */
                 soh dh;
                 cur c;
-                if (!soh_read(p, p->gd[j].at, &dh)) { PK_WHY(p, "packaging: an object declaration is malformed"); return 0; }
+                one_xguid skip;
+                if (!soh_read(p, dj.at, &dh)) { PK_WHY(p, "packaging: an object declaration is malformed"); return 0; }
                 cur_init(p, &c, dh.at, dh.at + dh.len);
-                {
-                    one_xguid skip;
-                    c_xguid(p, &c, &skip);
-                }
+                c_xguid(p, &c, &skip);
                 (void) c_cu64(p, &c);
                 (void) c_cu64(p, &c);
-                o->nref = c_cu64(p, &c);
-                o->ncell = c_cu64(p, &c);
+                o.nref = c_cu64(p, &c);
+                o.ncell = c_cu64(p, &c);
                 if (c.bad) { PK_WHY(p, "packaging: an object declaration is malformed"); return 0; }
-                o->main = o->nparts;
-                o->arrays_at = p->gv[j].refs;
-                o->arrays_end = p->gv[j].lenat;
-                o->pset_at = p->gv[j].data;
-                o->pset_len = p->gv[j].len;
+                o.main = o.nparts;
+                o.arrays_at = vj.refs;
+                o.arrays_end = vj.lenat;
+                o.pset_at = vj.data;
+                o.pset_len = vj.len;
             }
-            o->nparts++;
+            o.nparts++;
         }
+        arr_put(&w->ob, k, &o, sizeof o);
     }
     return 1;
 }
@@ -2753,6 +2926,7 @@ typedef struct { pkw *w; size_t sp; } wctx;
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2762,15 +2936,17 @@ static int w_rev_part(pk *p, const soh *h, void *ctx)
     BLK_IN(p, pk);
     const wctx *x = (const wctx *) ctx;
     one_xguid g;
-    const delem *e;
+    size_t at;
+    delem e;
     cur c;
     if (h->type != SO_RM_GROUP) return 1;
     cur_init(p, &c, h->at, h->at + h->len);
     c_xguid(p, &c, &g);
     if (c.bad) { PK_WHY(p, "packaging: an object group reference is malformed"); return 0; }
     /* a group the package does not carry is passed over, as by the reader */
-    e = find_elem(p, &g, DE_OBJECT_GROUP);
-    return !e || w_group(x->w, x->sp, e);
+    at = find_elem(p, &g, DE_OBJECT_GROUP);
+    if (at != (size_t) -1) arr_get(&e, sizeof e, &p->el, at);
+    return at == (size_t) -1 || w_group(x->w, x->sp, &e);
 }
 
 /*
@@ -2802,6 +2978,7 @@ static int w_rev_part(pk *p, const soh *h, void *ctx)
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2810,47 +2987,69 @@ static int w_space(pkw *w, size_t k)
 {
     BLK_IN(w, pkw);
     pk *p = &w->p;
-    wspace *s = &w->sp[k];
-    const delem *cm, **chain;
+    wspace s;
+    wmap m;
+    delem cm, e;
+    struct dsc$descriptor_a chain;
     one_xguid rev;
-    size_t i, n, nchain = 0;
+    size_t i, n, nchain = 0, at, found = (size_t) -1;
     wctx x;
     int ok = 1;
-
-    for (i = 0; i < w->nwm; i++)
-        if (w->wm[i].type == SO_SI_CELL && xis(&w->wm[i].cell.a, 1, K_ROOT_DATA) && xeq(&w->wm[i].cell.b, &s->osid))
-            break;
-    if (i == w->nwm) { W_FAIL(w, ONE_E_UNSUPPORTED, "packaging: an edited page has no cell in the default context"); return 0; }
-    s->map = i;
-    mem_move(&s->cm_old, &w->wm[i].map, sizeof s->cm_old);
-    cm = find_elem(p, &s->cm_old, DE_CELL_MANIFEST);
-    if (!cm) { W_FAIL(w, ONE_E_CORRUPT, "packaging: an edited page's cell manifest is missing"); return 0; }
+    arr_get(&s, sizeof s, &w->sp, k);
+    for (i = 0; found == (size_t) -1 && i < w->nwm; i++) {
+        arr_get(&m, sizeof m, &w->wm, i);
+        if (m.type == SO_SI_CELL && xis(&m.cell.a, 1, &K_ROOT_DATA) && xeq(&m.cell.b, &s.osid)) found = i;
+    }
+    if (found == (size_t) -1) {
+        W_FAIL(w, ONE_E_UNSUPPORTED, "packaging: an edited page has no cell in the default context");
+        return 0;
+    }
+    arr_get(&m, sizeof m, &w->wm, found);
+    s.map = found;
+    mem_move(&s.cm_old, &m.map, sizeof s.cm_old);
+    at = find_elem(p, &s.cm_old, DE_CELL_MANIFEST);
+    if (at == (size_t) -1) {
+        W_FAIL(w, ONE_E_CORRUPT, "packaging: an edited page's cell manifest is missing");
+        return 0;
+    }
+    arr_get(&cm, sizeof cm, &p->el, at);
     mem_fill(&rev, 0, sizeof rev);
-    if (!so_each(p, cm->body, SO_DATA_ELEMENT, cur_part, &rev, (size_t *) 0)) return 0;
+    if (!so_each(p, cm.body, SO_DATA_ELEMENT, cur_part, &rev, (size_t *) 0)) return 0;
     if (xnull(&rev)) { W_FAIL(w, ONE_E_CORRUPT, "packaging: an edited page has no revision"); return 0; }
-    mem_move(&s->rev, &rev, sizeof rev);
-
-    /* the chain, newest first, bounded and without repeats (read_cell) */
-    chain = (const delem **) zalloc(p->zone, CHAIN_MAX * sizeof(const delem *));
-    if (!chain) { W_FAIL(w, ONE_E_NOMEM, "out of memory"); return 0; }
-    while (!xnull(&rev)) {
+    mem_move(&s.rev, &rev, sizeof rev);
+    arr_put(&w->sp, k, &s, sizeof s);
+    /* the chain, newest first, as element indices, bounded and without
+     * repeats (read_cell) */
+    arr_view(&chain, (void *) 0, sizeof(size_t), 0);
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&chain, sizeof(size_t), CHAIN_MAX, p->zone))) {
+        W_FAIL(w, ONE_E_NOMEM, "out of memory");
+        return 0;
+    }
+    while (ok && !xnull(&rev)) {
         rhead h;
-        const delem *e = find_rev(p, &rev);
-        if (!e) break;
-        for (n = 0; n < nchain; n++)
-            if (chain[n] == e) { PK_WHY(p, "packaging: a revision builds on itself"); ok = 0; break; }
-        if (!ok) break;
-        if (nchain == CHAIN_MAX) { PK_WHY(p, "packaging: a revision chain is too long"); ok = 0; break; }
-        if (!rev_head(p, e, &h)) { ok = 0; break; }
-        chain[nchain++] = e;
-        mem_move(&rev, &h.base, sizeof rev);
+        at = find_rev(p, &rev);
+        if (at == (size_t) -1) break;
+        for (n = 0; ok && n < nchain; n++) {
+            if (arr_sz(&chain, n) == at) { PK_WHY(p, "packaging: a revision builds on itself"); ok = 0; }
+        }
+        if (ok && nchain == CHAIN_MAX) { PK_WHY(p, "packaging: a revision chain is too long"); ok = 0; }
+        if (ok) {
+            arr_get(&e, sizeof e, &p->el, at);
+            ok = rev_head(p, &e, &h);
+        }
+        if (ok) {
+            arr_set_sz(&chain, nchain++, at);
+            mem_move(&rev, &h.base, sizeof rev);
+        }
     }
     if (ok && !nchain) { W_FAIL(w, ONE_E_CORRUPT, "packaging: an edited page's current revision is missing"); ok = 0; }
     x.w = w;
     x.sp = k;
-    for (n = nchain; ok && n-- > 0; )
-        ok = so_each(p, chain[n]->body, SO_DATA_ELEMENT, w_rev_part, &x, (size_t *) 0);
-    zfree(p->zone, (void *) chain);
+    for (n = nchain; ok && n-- > 0; ) {
+        arr_get(&e, sizeof e, &p->el, arr_sz(&chain, n));
+        ok = so_each(p, e.body, SO_DATA_ELEMENT, w_rev_part, &x, (size_t *) 0);
+    }
+    arr_free1(&chain, p->zone);
     return ok;
 }
 
@@ -2896,26 +3095,28 @@ static void w_dx(pkw *w, const struct dsc64$descriptor *src)
     DSC64_IN(src);
     size_t n = src->dsc64$pq_pointer ? (size_t) src->dsc64$q_length : 0;
     if (w->st != ONE_S_OK) return;
-    if (w->writing && !dsc64_put(&w->out, (uint64_t) w->len, src)) {
-        W_FAIL(w, ONE_E_CORRUPT, "internal: write outside the sized image");
-        return;
+    if (w->writing) {
+        /* the image is as large as the sizing pass counted: a write that
+         * does not fit is this code's error (README, coding standard 20) */
+        int put = dsc64_put(&w->out, (uint64_t) w->len, src);
+        PROGRAM_ERROR_IF(!put, "the writer writes outside the image it sized");
     }
     w->len += n;
 }
 
 /*
-* Function: w_bytes
+* Function: w_le
 *
-* Description: Append n bytes built in a local array (a header, a number, a
-*              GUID): the one place in the writer where an address and a length
-*              are put together, into a descriptor.
+* Description: The n low bytes (1 to 8) of v, little-endian: built in eight
+*              bytes of the stack through their descriptor (wr_bytes) and
+*              stored as the part n long (w_dx).
 *
 * Parameters:
 *
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       w          pkw *      -               IN/OUT
-*       b          uint8_t *  const           IN
-*       n          size_t     -               IN
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       w          pkw *         -               IN/OUT
+*       v          uint64_t      -               IN
+*       n          unsigned int  -               IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
 *               valid pkw.
@@ -2923,20 +3124,50 @@ static void w_dx(pkw *w, const struct dsc64$descriptor *src)
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
-*   2026-12-08  Bruli       Claude       New (packaging writer)
-*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
-*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
-*   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
-*   2026-12-13  Bruli       Claude       Its check of w strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void w_bytes(pkw *w, const uint8_t *b, size_t n)
+static void w_le(pkw *w, uint64_t v, unsigned int n)
+{
+    BLK_IN(w, pkw);
+    uint8_t b_[8];
+    struct dsc64$descriptor b, part;
+    dsc64_view(&b, b_, sizeof b_);
+    wr_bytes(&b, 0, v, n);
+    dsc64_part(&part, &b, 0, n);
+    w_dx(w, &part);
+}
+
+/*
+* Function: w_guid16
+*
+* Description: The 16 bytes of the GUID of g, stored through a view of the
+*              field (w_dx).
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       w          pkw *        -               IN/OUT
+*       g          one_xguid *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_guid16(pkw *w, const one_xguid *g)
 {
     BLK_IN(w, pkw);
     struct dsc64$descriptor v;
-    dsc64_view(&v, b, n);
+    dsc64_view(&v, g->guid, sizeof g->guid);
     w_dx(w, &v);
 }
 
@@ -3029,6 +3260,7 @@ static size_t sz_cu64(uint64_t v)
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3036,17 +3268,15 @@ static size_t sz_cu64(uint64_t v)
 static void w_cu64(pkw *w, uint64_t v)
 {
     BLK_IN(w, pkw);
-    uint8_t b[9];
-    size_t k = sz_cu64(v), i;
+    size_t k = sz_cu64(v);
     if (k == 9) {
-        b[0] = 0x80u;
-        for (i = 0; i < 8; i++) b[1 + i] = (uint8_t) (v >> (8u * i));
-        w_bytes(w, b, 9);
-        return;
+        /* the marker byte, then the eight bytes of the number */
+        w_le(w, 0x80u, 1);
+        w_le(w, v, 8);
+    } else {
+        if (v) v = (v << k) | ((uint64_t) 1 << (k - 1));
+        w_le(w, v, (unsigned int) k);
     }
-    if (v) v = (v << k) | ((uint64_t) 1 << (k - 1));
-    for (i = 0; i < k; i++) b[i] = (uint8_t) (v >> (8u * i));
-    w_bytes(w, b, k);
 }
 
 /*
@@ -3104,6 +3334,7 @@ static size_t sz_xguid(const one_xguid *g)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its check of w strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3111,24 +3342,24 @@ static size_t sz_xguid(const one_xguid *g)
 static void w_xguid(pkw *w, const one_xguid *g)
 {
     BLK_IN(w, pkw);
-    uint8_t b[5];
     uint32_t v;
-    size_t k;
-    if (xnull(g)) { b[0] = 0; w_bytes(w, b, 1); return; }
-    if (g->n < 0x20u)          { v = (g->n << 3) | 0x04u; k = 1; }
-    else if (g->n < 0x400u)    { v = (g->n << 6) | 0x20u; k = 2; }
-    else if (g->n < 0x20000u)  { v = (g->n << 7) | 0x40u; k = 3; }
-    else {
-        b[0] = 0x80u;
-        b[1] = (uint8_t) g->n; b[2] = (uint8_t) (g->n >> 8);
-        b[3] = (uint8_t) (g->n >> 16); b[4] = (uint8_t) (g->n >> 24);
-        w_bytes(w, b, 5);
-        w_bytes(w, g->guid, 16);
-        return;
+    unsigned int k;
+    if (xnull(g)) {
+        w_le(w, 0, 1);
+    } else {
+        if (g->n < 0x20u)          { v = (g->n << 3) | 0x04u; k = 1; }
+        else if (g->n < 0x400u)    { v = (g->n << 6) | 0x20u; k = 2; }
+        else if (g->n < 0x20000u)  { v = (g->n << 7) | 0x40u; k = 3; }
+        else                       { v = 0; k = 0; }
+        if (k) {
+            w_le(w, v, k);
+        } else {
+            /* the marker byte, then the number in four bytes */
+            w_le(w, 0x80u, 1);
+            w_le(w, g->n, 4);
+        }
+        w_guid16(w, g);
     }
-    b[0] = (uint8_t) v; b[1] = (uint8_t) (v >> 8); b[2] = (uint8_t) (v >> 16);
-    w_bytes(w, b, k);
-    w_bytes(w, g->guid, 16);
 }
 
 /*
@@ -3151,6 +3382,7 @@ static void w_xguid(pkw *w, const one_xguid *g)
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3158,7 +3390,7 @@ static void w_xguid(pkw *w, const one_xguid *g)
 static void xg_of(const pkw *w, one_xguid *x, uint32_t n)
 {
     BLK_IN(w, pkw);
-    mem_move(x->guid, w->gid, 16);
+    mem_move(x->guid, w->gid, sizeof x->guid);
     x->n = n;
 }
 
@@ -3212,6 +3444,7 @@ static size_t sz_serial(const pkw *w)
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3219,15 +3452,16 @@ static size_t sz_serial(const pkw *w)
 static void w_serial(pkw *w)
 {
     BLK_IN(w, pkw);
-    uint8_t b[9];
-    size_t i;
-    if (!w->serials) { b[0] = 0; w_bytes(w, b, 1); return; }
-    w->ser++;
-    b[0] = 0x80u;
-    w_bytes(w, b, 1);
-    w_bytes(w, w->gser, 16);
-    for (i = 0; i < 8; i++) b[i] = (uint8_t) (w->ser >> (8u * i));
-    w_bytes(w, b, 8);
+    struct dsc64$descriptor g;
+    if (!w->serials) {
+        w_le(w, 0, 1);
+    } else {
+        w->ser++;
+        w_le(w, 0x80u, 1);
+        dsc64_view(&g, w->gser, sizeof w->gser);
+        w_dx(w, &g);
+        w_le(w, w->ser, 8);
+    }
 }
 
 /*
@@ -3255,6 +3489,7 @@ static void w_serial(pkw *w)
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3262,18 +3497,15 @@ static void w_serial(pkw *w)
 static void w_start(pkw *w, uint32_t type, int compound, size_t len)
 {
     BLK_IN(w, pkw);
-    uint8_t b[4];
     uint32_t v, c = compound ? 1u : 0u;
     if (type <= 0x3Fu && len <= 127u) {
         v = (c << 2) | (type << 3) | ((uint32_t) len << 9);
-        b[0] = (uint8_t) v; b[1] = (uint8_t) (v >> 8);
-        w_bytes(w, b, 2);
-        return;
+        w_le(w, v, 2);
+    } else {
+        v = 2u | (c << 2) | ((type & 0x3FFFu) << 3) | ((uint32_t) (len < 32767u ? len : 32767u) << 17);
+        w_le(w, v, 4);
+        if (len >= 32767u) w_cu64(w, (uint64_t) len);
     }
-    v = 2u | (c << 2) | ((type & 0x3FFFu) << 3) | ((uint32_t) (len < 32767u ? len : 32767u) << 17);
-    b[0] = (uint8_t) v; b[1] = (uint8_t) (v >> 8); b[2] = (uint8_t) (v >> 16); b[3] = (uint8_t) (v >> 24);
-    w_bytes(w, b, 4);
-    if (len >= 32767u) w_cu64(w, (uint64_t) len);
 }
 
 /*
@@ -3297,6 +3529,7 @@ static void w_start(pkw *w, uint32_t type, int compound, size_t len)
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3304,12 +3537,8 @@ static void w_start(pkw *w, uint32_t type, int compound, size_t len)
 static void w_end(pkw *w, uint32_t type)
 {
     BLK_IN(w, pkw);
-    uint8_t b[2];
-    uint32_t v;
-    if (type <= 0x3Fu) { b[0] = (uint8_t) ((type << 2) | 1u); w_bytes(w, b, 1); return; }
-    v = (type << 2) | 3u;
-    b[0] = (uint8_t) v; b[1] = (uint8_t) (v >> 8);
-    w_bytes(w, b, 2);
+    if (type <= 0x3Fu) w_le(w, (type << 2) | 1u, 1);
+    else w_le(w, (type << 2) | 3u, 2);
 }
 
 /*
@@ -3408,6 +3637,7 @@ static void w_elem_start(pkw *w, uint32_t n, uint32_t type)
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3416,38 +3646,53 @@ static void w_group_out(pkw *w, size_t k)
 {
     BLK_IN(w, pkw);
     size_t j, i, plen;
-    w_elem_start(w, w->sp[k].n_group, DE_OBJECT_GROUP);
+    wspace s;
+    wobj o;
+    one_pkg_edit ed;
+    wpart t;
+    struct dsc$descriptor_a parts;
+    arr_get(&s, sizeof s, &w->sp, k);
+    w_elem_start(w, s.n_group, DE_OBJECT_GROUP);
     w_start(w, SO_DECLS, 1, 0);
     for (j = 0; j < w->ned; j++) {
-        const wobj *o = &w->ob[j];
-        const one_xguid *key = &w->ed[j].key;
-        if (o->sp != k) continue;
-        plen = (size_t) w->ed[j].pset.dsc64$q_length;
-        for (i = 0; i < o->nparts; i++) {
-            const wpart *t = &o->parts[i];
-            if (i != o->main) { w_src(w, t->decl_at, t->decl_end - t->decl_at); continue; }
-            w_start(w, SO_OBJ_DECL, 0, sz_xguid(key) + sz_cu64(PART_DATA) + sz_cu64(plen) +
-                                       sz_cu64(o->nref) + sz_cu64(o->ncell));
-            w_xguid(w, key);
-            w_cu64(w, PART_DATA);
-            w_cu64(w, (uint64_t) plen);
-            w_cu64(w, o->nref);
-            w_cu64(w, o->ncell);
+        arr_get(&o, sizeof o, &w->ob, j);
+        arr_get(&ed, sizeof ed, &w->ed, j);
+        if (o.sp != k) continue;
+        plen = (size_t) ed.pset.dsc64$q_length;
+        ARR_OF(parts, o.parts);
+        for (i = 0; i < o.nparts; i++) {
+            arr_get(&t, sizeof t, &parts, i);
+            if (i != o.main) {
+                w_src(w, t.decl_at, t.decl_end - t.decl_at);
+            } else {
+                w_start(w, SO_OBJ_DECL, 0, sz_xguid(&ed.key) + sz_cu64(PART_DATA) + sz_cu64(plen) +
+                                           sz_cu64(o.nref) + sz_cu64(o.ncell));
+                w_xguid(w, &ed.key);
+                w_cu64(w, PART_DATA);
+                w_cu64(w, (uint64_t) plen);
+                w_cu64(w, o.nref);
+                w_cu64(w, o.ncell);
+            }
         }
     }
     w_end(w, SO_DECLS);
     w_start(w, SO_DATAS, 1, 0);
     for (j = 0; j < w->ned; j++) {
-        const wobj *o = &w->ob[j];
-        if (o->sp != k) continue;
-        plen = (size_t) w->ed[j].pset.dsc64$q_length;
-        for (i = 0; i < o->nparts; i++) {
-            const wpart *t = &o->parts[i];
-            if (i != o->main) { w_src(w, t->data_at, t->data_end - t->data_at); continue; }
-            w_start(w, SO_OBJ_DATA, 0, (o->arrays_end - o->arrays_at) + sz_cu64(plen) + plen);
-            w_src(w, o->arrays_at, o->arrays_end - o->arrays_at);
-            w_cu64(w, (uint64_t) plen);
-            w_dx(w, &w->ed[j].pset);
+        arr_get(&o, sizeof o, &w->ob, j);
+        arr_get(&ed, sizeof ed, &w->ed, j);
+        if (o.sp != k) continue;
+        plen = (size_t) ed.pset.dsc64$q_length;
+        ARR_OF(parts, o.parts);
+        for (i = 0; i < o.nparts; i++) {
+            arr_get(&t, sizeof t, &parts, i);
+            if (i != o.main) {
+                w_src(w, t.data_at, t.data_end - t.data_at);
+            } else {
+                w_start(w, SO_OBJ_DATA, 0, (o.arrays_end - o.arrays_at) + sz_cu64(plen) + plen);
+                w_src(w, o.arrays_at, o.arrays_end - o.arrays_at);
+                w_cu64(w, (uint64_t) plen);
+                w_dx(w, &ed.pset);
+            }
         }
     }
     w_end(w, SO_DATAS);
@@ -3478,6 +3723,7 @@ static void w_group_out(pkw *w, size_t k)
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3487,56 +3733,65 @@ static void w_emit(pkw *w)
     BLK_IN(w, pkw);
     one_xguid si, x, y;
     size_t i, k;
-
+    struct dsc64$descriptor schema;
+    welem e;
+    wspace s, ms;
+    wmap m;
     w->len = 0;
     w->ser = 0;
     w_src(w, 0, PKG_HDR);
     xg_of(w, &si, w->n_si);
     w_start(w, SO_PACKAGING, 1, sz_xguid(&si) + 16u);
     w_xguid(w, &si);
-    w_bytes(w, w->schema, 16);
+    dsc64_view(&schema, w->schema, sizeof w->schema);
+    w_dx(w, &schema);
     /* the package's start header and its reserved byte, as the source has them */
     w_src(w, w->pkg_at, w->pkg_body - w->pkg_at);
-    for (i = 0; i < w->nel; i++)
-        if (!w->el[i].drop) w_src(w, w->el[i].at, w->el[i].end - w->el[i].at);
-
+    for (i = 0; i < w->nel; i++) {
+        arr_get(&e, sizeof e, &w->el, i);
+        if (!e.drop) w_src(w, e.at, e.end - e.at);
+    }
     for (k = 0; k < w->nsp; k++) {
-        const wspace *s = &w->sp[k];
+        arr_get(&s, sizeof s, &w->sp, k);
         w_group_out(w, k);
         /* the revision: its identity and its base, then its one group; no
          * root declares - the base chain's first revision has them */
-        xg_of(w, &x, s->n_rid);
-        xg_of(w, &y, s->n_group);
-        w_elem_start(w, s->n_rman, DE_REVISION_MANIFEST);
-        w_start(w, SO_RM, 0, sz_xguid(&x) + sz_xguid(&s->rev));
+        xg_of(w, &x, s.n_rid);
+        xg_of(w, &y, s.n_group);
+        w_elem_start(w, s.n_rman, DE_REVISION_MANIFEST);
+        w_start(w, SO_RM, 0, sz_xguid(&x) + sz_xguid(&s.rev));
         w_xguid(w, &x);
-        w_xguid(w, &s->rev);
+        w_xguid(w, &s.rev);
         w_start(w, SO_RM_GROUP, 0, sz_xguid(&y));
         w_xguid(w, &y);
         w_end(w, SO_DATA_ELEMENT);
         /* the cell: the new revision is its current one */
-        w_elem_start(w, s->n_cman, DE_CELL_MANIFEST);
+        w_elem_start(w, s.n_cman, DE_CELL_MANIFEST);
         w_start(w, SO_CM_CURRENT, 0, sz_xguid(&x));
         w_xguid(w, &x);
         w_end(w, SO_DATA_ELEMENT);
     }
-
     /* the storage index: the old mappings in their order, an edited cell's
      * now naming its new cell manifest (its Cell ID copied as it was), then
      * the new revisions' mappings */
     w_elem_start(w, w->n_si, DE_STORAGE_INDEX);
     for (i = 0; i < w->nwm; i++) {
-        const wmap *m = &w->wm[i];
-        if (!m->by) { w_src(w, m->at, m->end - m->at); continue; }
-        xg_of(w, &x, w->sp[m->by - 1].n_cman);
-        w_start(w, SO_SI_CELL, 0, (m->cell_end - m->own) + sz_xguid(&x) + sz_serial(w));
-        w_src(w, m->own, m->cell_end - m->own);
-        w_xguid(w, &x);
-        w_serial(w);
+        arr_get(&m, sizeof m, &w->wm, i);
+        if (!m.by) {
+            w_src(w, m.at, m.end - m.at);
+        } else {
+            arr_get(&ms, sizeof ms, &w->sp, m.by - 1u);
+            xg_of(w, &x, ms.n_cman);
+            w_start(w, SO_SI_CELL, 0, (m.cell_end - m.own) + sz_xguid(&x) + sz_serial(w));
+            w_src(w, m.own, m.cell_end - m.own);
+            w_xguid(w, &x);
+            w_serial(w);
+        }
     }
     for (k = 0; k < w->nsp; k++) {
-        xg_of(w, &x, w->sp[k].n_rid);
-        xg_of(w, &y, w->sp[k].n_rman);
+        arr_get(&s, sizeof s, &w->sp, k);
+        xg_of(w, &x, s.n_rid);
+        xg_of(w, &y, s.n_rman);
         w_start(w, SO_SI_REVISION, 0, sz_xguid(&x) + sz_xguid(&y) + sz_serial(w));
         w_xguid(w, &x);
         w_xguid(w, &y);
@@ -3577,6 +3832,7 @@ static void w_emit(pkw *w)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New: out of w_emit_put, for a new section's request too
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3584,18 +3840,15 @@ static void w_emit(pkw *w)
 static void w_put_head(pkw *w, const one_xguid *si, const one_xguid *expected, uint8_t flags)
 {
     BLK_IN(w, pkw);
-    static const uint8_t versions[4] = { 12, 0, 11, 0 };   /* Protocol Version 12, Minimum 11 */
-    uint8_t ver[4], zero = 0;
-    ver[0] = (uint8_t) USER_AGENT_VERSION;
-    ver[1] = ver[2] = ver[3] = 0;
-    w_bytes(w, versions, 4);
-    w_bytes(w, K_REQUEST_SIG, 8);
+    w_le(w, 12u, 2);                       /* Protocol Version 12 ...          */
+    w_le(w, 11u, 2);                       /* ... Minimum Version 11           */
+    w_dx(w, &K_REQUEST_SIG);
     w_start(w, SO_REQUEST, 1, 0);
     w_start(w, SO_USER_AGENT, 1, 0);
     w_start(w, SO_UA_GUID, 0, 16);
-    w_bytes(w, K_USER_AGENT, 16);
+    w_dx(w, &K_USER_AGENT);
     w_start(w, SO_UA_VERSION, 0, 4);
-    w_bytes(w, ver, 4);
+    w_le(w, USER_AGENT_VERSION, 4);
     w_end(w, SO_USER_AGENT);
     w_start(w, SO_SUBREQUEST, 1, sz_cu64(1u) + sz_cu64(REQ_PUT_CHANGES) + sz_cu64(0u));
     w_cu64(w, 1u);
@@ -3604,10 +3857,10 @@ static void w_put_head(pkw *w, const one_xguid *si, const one_xguid *expected, u
     w_start(w, SO_PUT_CHANGES, 0, sz_xguid(si) + sz_xguid(expected) + 1u);
     w_xguid(w, si);
     w_xguid(w, expected);
-    w_bytes(w, &flags, 1);
+    w_le(w, flags, 1);
     w_end(w, SO_SUBREQUEST);
     w_start(w, SO_PACKAGE, 1, 1);
-    w_bytes(w, &zero, 1);
+    w_le(w, 0, 1);
 }
 
 /*
@@ -3656,6 +3909,7 @@ static void w_put_head(pkw *w, const one_xguid *si, const one_xguid *expected, u
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (saving through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3665,25 +3919,27 @@ static void w_emit_put(pkw *w)
     BLK_IN(w, pkw);
     one_xguid si, x, y;
     size_t i, k;
-    const welem *old = &w->el[w->si_el];
-
+    welem old;
+    wspace s, ms;
+    wmap m;
+    arr_get(&old, sizeof old, &w->el, w->si_el);
     w->len = 0;
     w->ser = 0;
     xg_of(w, &si, w->n_si);
     w_put_head(w, &si, &w->p.si, (uint8_t) PUT_FLAGS);
     for (k = 0; k < w->nsp; k++) {
-        const wspace *s = &w->sp[k];
+        arr_get(&s, sizeof s, &w->sp, k);
         w_group_out(w, k);
-        xg_of(w, &x, s->n_rid);
-        xg_of(w, &y, s->n_group);
-        w_elem_start(w, s->n_rman, DE_REVISION_MANIFEST);
-        w_start(w, SO_RM, 0, sz_xguid(&x) + sz_xguid(&s->rev));
+        xg_of(w, &x, s.n_rid);
+        xg_of(w, &y, s.n_group);
+        w_elem_start(w, s.n_rman, DE_REVISION_MANIFEST);
+        w_start(w, SO_RM, 0, sz_xguid(&x) + sz_xguid(&s.rev));
         w_xguid(w, &x);
-        w_xguid(w, &s->rev);
+        w_xguid(w, &s.rev);
         w_start(w, SO_RM_GROUP, 0, sz_xguid(&y));
         w_xguid(w, &y);
         w_end(w, SO_DATA_ELEMENT);
-        w_elem_start(w, s->n_cman, DE_CELL_MANIFEST);
+        w_elem_start(w, s.n_cman, DE_CELL_MANIFEST);
         w_start(w, SO_CM_CURRENT, 0, sz_xguid(&x));
         w_xguid(w, &x);
         w_end(w, SO_DATA_ELEMENT);
@@ -3691,18 +3947,20 @@ static void w_emit_put(pkw *w)
     /* the new storage index: only what changes */
     w_elem_start(w, w->n_si, DE_STORAGE_INDEX);
     for (i = 0; i < w->nwm; i++) {
-        const wmap *m = &w->wm[i];
-        if (m->by) {
-            xg_of(w, &x, w->sp[m->by - 1].n_cman);
-            w_start(w, SO_SI_CELL, 0, (m->cell_end - m->own) + sz_xguid(&x) + sz_serial(w));
-            w_src(w, m->own, m->cell_end - m->own);
+        arr_get(&m, sizeof m, &w->wm, i);
+        if (m.by) {
+            arr_get(&ms, sizeof ms, &w->sp, m.by - 1u);
+            xg_of(w, &x, ms.n_cman);
+            w_start(w, SO_SI_CELL, 0, (m.cell_end - m.own) + sz_xguid(&x) + sz_serial(w));
+            w_src(w, m.own, m.cell_end - m.own);
             w_xguid(w, &x);
             w_serial(w);
         }
     }
     for (k = 0; k < w->nsp; k++) {
-        xg_of(w, &x, w->sp[k].n_rid);
-        xg_of(w, &y, w->sp[k].n_rman);
+        arr_get(&s, sizeof s, &w->sp, k);
+        xg_of(w, &x, s.n_rid);
+        xg_of(w, &y, s.n_rman);
         w_start(w, SO_SI_REVISION, 0, sz_xguid(&x) + sz_xguid(&y) + sz_serial(w));
         w_xguid(w, &x);
         w_xguid(w, &y);
@@ -3710,7 +3968,7 @@ static void w_emit_put(pkw *w)
     }
     w_end(w, SO_DATA_ELEMENT);
     /* the expected storage index: the one read, as the host sent it */
-    w_src(w, old->at, old->end - old->at);
+    w_src(w, old.at, old.end - old.at);
     w_end(w, SO_PACKAGE);
     w_end(w, SO_REQUEST);
 }
@@ -3739,6 +3997,7 @@ static void w_emit_put(pkw *w)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (saving through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3747,11 +4006,14 @@ static int w_sm_schema(pk *p, const soh *h, void *ctx)
 {
     BLK_IN(p, pk);
     pkw *w = (pkw *) ctx;
+    BLK_IN(w, pkw);
+    struct dsc64$descriptor schema;
     cur c;
     if (h->type == SO_SM_SCHEMA) {
         cur_init(p, &c, h->at, h->at + h->len);
-        c_bytes(p, &c, w->schema, 16);
-        if (c.bad || !mem_eq(w->schema, K_SCHEMA_ONE, 16)) {
+        dsc64_view(&schema, w->schema, sizeof w->schema);
+        c_bytes(p, &c, &schema);
+        if (c.bad || !dsc64_eq(&schema, &K_SCHEMA_ONE)) {
             PK_WHY(p, "cobalt: the storage manifest is not a section's (schema GUID)");
             return 0;
         }
@@ -3770,9 +4032,9 @@ static int w_sm_schema(pk *p, const soh *h, void *ctx)
 *
 * Parameters:
 *
-*       Parameter  Datatype     const/volatile  Input/Output/Both
-*       rnd        one_rand_fn  -               IN
-*       g          uint8_t[16]  -               OUT
+*       Parameter         Datatype          const/volatile  Input/Output/Both
+*       rnd               one_rand_fn       -               IN
+*       uint8_t (*g)[16]  uint8_t (*g)[16]  -               IN
 *
 * Side effects: Calls rnd, which the caller passed: what that does is the
 *               caller's.
@@ -3781,19 +4043,28 @@ static int w_sm_schema(pk *p, const soh *h, void *ctx)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (packaging writer)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int w_guid(one_rand_fn rnd, uint8_t g[16])
+static int w_guid(one_rand_fn rnd, uint8_t (*g)[16])
 {
+    struct dsc64$descriptor v;
     struct dsc$descriptor room;     /* the 16 bytes, as the generator takes them */
-    mem_fill(g, 0, 16);
-    dsc_view(&room, g, 16);
-    if (!rnd(&room)) return 0;
-    g[7] = (uint8_t) ((g[7] & 0x0Fu) | 0x40u);
-    g[8] = (uint8_t) ((g[8] & 0x3Fu) | 0x80u);
-    return 1;
+    int ok;
+    /* g is one GUID, its 16 bytes the compiler's: a view of them, through
+     * which every byte is written */
+    dsc64_view(&v, *g, sizeof *g);
+    dsc64_fill(&v, 0);
+    (void) dsc64_text(&room, &v, 0, sizeof *g);
+    ok = rnd(&room);
+    if (ok) {
+        /* version 4, variant 1 ([RFC 4122] 4.4) */
+        wr_u8(&v, 7, (rd_u8(&v, 7) & 0x0Fu) | 0x40u);
+        wr_u8(&v, 8, (rd_u8(&v, 8) & 0x3Fu) | 0x80u);
+    }
+    return ok;
 }
 
 /* ---- the public calls ------------------------------------------------------ */
@@ -3817,6 +4088,7 @@ static int w_guid(one_rand_fn rnd, uint8_t g[16])
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3824,11 +4096,85 @@ static int w_guid(one_rand_fn rnd, uint8_t g[16])
 int one_pkg_is(const struct dsc64$descriptor *file)
 {
     DSC64_IN_OPT(file);
-    const uint8_t *d;
-    if (!file || !file->dsc64$pq_pointer || file->dsc64$q_length < PKG_HDR) return 0;
-    d = (const uint8_t *) file->dsc64$pq_pointer;
-    if (!mem_eq(d, K_TYPE_ONE, 16) && !mem_eq(d, K_TYPE_TOC, 16)) return 0;
-    return mem_eq(d + OFF_FORMAT, K_FORMAT, 16);
+    /* the two GUIDs compared through the descriptor (rd_eq: a file too
+     * short for one is not this kind) */
+    return file && file->dsc64$pq_pointer && file->dsc64$q_length >= PKG_HDR &&
+           (rd_eq(file, 0, &K_TYPE_ONE) || rd_eq(file, 0, &K_TYPE_TOC)) && rd_eq(file, OFF_FORMAT, &K_FORMAT);
+}
+
+/*
+* Function: pk_empty
+*
+* Description: Makes every table of p an empty array (an array descriptor has
+*              its class: zero bytes are not one), so that pk_free can give
+*              each back whatever happened before.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          pk *      -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void pk_empty(pk *p)
+{
+    BLK_IN(p, pk);
+    arr_view(&p->el, (void *) 0, sizeof(delem), 0);
+    arr_view(&p->cm, (void *) 0, sizeof(cmap), 0);
+    arr_view(&p->rm, (void *) 0, sizeof(rmap), 0);
+    arr_view(&p->gd, (void *) 0, sizeof(gdecl), 0);
+    arr_view(&p->gv, (void *) 0, sizeof(gdata), 0);
+    arr_view(&p->xs, (void *) 0, sizeof(one_xguid), 0);
+    arr_view(&p->cs, (void *) 0, sizeof(one_xguid), 0);
+    arr_view(&p->po, (void *) 0, sizeof(pobj), 0);
+    arr_view(&p->q, (void *) 0, sizeof(cellid), 0);
+    arr_view(&p->stk, (void *) 0, sizeof(size_t), 0);
+}
+
+/*
+* Function: pk_free
+*
+* Description: Gives every table of p back to its zone (arr_free1, which leaves
+*              each an empty array).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          pk *      -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void pk_free(pk *p)
+{
+    BLK_IN(p, pk);
+    arr_free1(&p->el, p->zone);
+    arr_free1(&p->cm, p->zone);
+    arr_free1(&p->rm, p->zone);
+    arr_free1(&p->gd, p->zone);
+    arr_free1(&p->gv, p->zone);
+    arr_free1(&p->xs, p->zone);
+    arr_free1(&p->cs, p->zone);
+    arr_free1(&p->po, p->zone);
+    arr_free1(&p->q, p->zone);
+    arr_free1(&p->stk, p->zone);
 }
 
 /*
@@ -3859,6 +4205,7 @@ int one_pkg_is(const struct dsc64$descriptor *file)
 *   2026-12-12  Bruli       Claude       New: taken out of one_pkg_read for the cobalt answer
 *   2026-12-12  Bruli       Claude       The sink may be null (the answer to a Put Changes)
 *   2026-12-13  Bruli       Claude       Its check of file strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3870,12 +4217,12 @@ static void pk_begin(pk *p, unsigned int zone, const struct dsc64$descriptor *fi
     mem_fill(p, 0, sizeof *p);
     blk_init(&p->blk, pk_BID, sizeof *p);
     dsc64_part(&p->file, file, 0, file->dsc64$q_length);
-    p->d = (const uint8_t *) p->file.dsc64$pq_pointer;
     /* a size_t holds any length that can be in memory */
     p->n = (size_t) p->file.dsc64$q_length;
     p->zone = zone;
     p->sink = sink;
     p->user = user;
+    pk_empty(p);
 }
 
 /*
@@ -3904,6 +4251,7 @@ static void pk_begin(pk *p, unsigned int zone, const struct dsc64$descriptor *fi
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New: taken out of one_pkg_read for the cobalt answer
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3912,28 +4260,31 @@ static int pk_body(pk *p, size_t pos)
 {
     BLK_IN(p, pk);
     size_t i;
+    cmap m;
+    cellid x;
+    int ok;
     if (!so_each(p, pos, SO_PACKAGE, index_elem, (void *) 0, (size_t *) 0)) return 0;
     if (!p->has_data) { PK_WHY(p, "packaging: the storage manifest names no root object space"); return 0; }
-
     /* the header cell holds no content: marked read, so neither the walk nor
      * the sweep below hands it on */
-    if (p->has_header)
-        for (i = 0; i < p->ncm; i++)
-            if (xeq(&p->cm[i].cell.a, &p->header_cell.a) && xeq(&p->cm[i].cell.b, &p->header_cell.b))
-                p->cm[i].done = 1;
-    if (!enqueue_cell(p, &p->data_cell)) return 0;
+    for (i = 0; p->has_header && i < p->ncm; i++) {
+        arr_get(&m, sizeof m, &p->cm, i);
+        if (xeq(&m.cell.a, &p->header_cell.a) && xeq(&m.cell.b, &p->header_cell.b)) {
+            m.done = 1;
+            arr_put(&p->cm, i, &m, sizeof m);
+        }
+    }
+    ok = enqueue_cell(p, &p->data_cell);
     /* p->nq grows while this runs: a space read adds the ones it references */
-    for (i = 0; i < p->nq; i++) {
-        cellid x;
-        mem_move(&x, &p->q[i], sizeof x);
-        if (!read_cell(p, &x)) return 0;
+    for (i = 0; ok && i < p->nq; i++) {
+        arr_get(&x, sizeof x, &p->q, i);
+        ok = read_cell(p, &x);
     }
-    for (i = 0; i < p->ncm; i++) {
-        cellid x;
-        mem_move(&x, &p->cm[i].cell, sizeof x);
-        if (!p->cm[i].done && !read_cell(p, &x)) return 0;
+    for (i = 0; ok && i < p->ncm; i++) {
+        arr_get(&m, sizeof m, &p->cm, i);
+        if (!m.done) ok = read_cell(p, &m.cell);
     }
-    return 1;
+    return ok;
 }
 
 /*
@@ -3962,6 +4313,7 @@ static int pk_body(pk *p, size_t pos)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New: taken out of one_pkg_read for the cobalt answer
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3971,16 +4323,7 @@ static int pk_end(pk *p, int ok, one_pkg_stats *stats, const struct dsc$descript
 {
     BLK_IN(p, pk);
     DSC_IN(dflt);
-    if (p->el) zfree(p->zone, p->el);
-    if (p->cm) zfree(p->zone, p->cm);
-    if (p->rm) zfree(p->zone, p->rm);
-    if (p->gd) zfree(p->zone, p->gd);
-    if (p->gv) zfree(p->zone, p->gv);
-    if (p->xs) zfree(p->zone, p->xs);
-    if (p->cs) zfree(p->zone, p->cs);
-    if (p->po) zfree(p->zone, p->po);
-    if (p->q) zfree(p->zone, p->q);
-    if (p->stk) zfree(p->zone, p->stk);
+    pk_free(p);
     if (stats) mem_move(stats, &p->st, sizeof p->st);
     if (!ok) {
         if (!p->why) p->why = dflt;
@@ -4018,6 +4361,7 @@ static int pk_end(pk *p, int ok, one_pkg_stats *stats, const struct dsc$descript
 *   2026-12-08  Bruli       Claude       The named storage index noted for index_elem
 *   2026-12-12  Bruli       Claude       Its body shared with the cobalt answer (pk_begin, pk_body, pk_end)
 *   2026-12-13  Bruli       Claude       Its check of file strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4031,10 +4375,11 @@ int one_pkg_read(unsigned int zone, const struct dsc64$descriptor *file, const o
     soh h;
     cur c;
     one_xguid si;
-    uint8_t schema[16];
+    uint8_t schema_[16];
+    struct dsc64$descriptor schema;
     size_t pos;
     int ok = 0;
-
+    dsc64_view(&schema, schema_, sizeof schema_);
     if (!one_pkg_is(file)) { ONE_WHY(why, "not a OneNote file in the server packaging"); return 0; }
     if (!sink || !sink->space || !sink->object) { ONE_WHY(why, "no reader to hand the objects to"); return 0; }
     pk_begin(&p, zone, file, sink, user);
@@ -4047,10 +4392,10 @@ int one_pkg_read(unsigned int zone, const struct dsc64$descriptor *file, const o
     }
     cur_init(&p, &c, h.at, h.at + h.len);
     c_xguid(&p, &c, &si);
-    c_bytes(&p, &c, schema, 16);
+    c_bytes(&p, &c, &schema);
     if (c.bad) { PK_WHY(&p, "packaging: Packaging Start is malformed"); goto done; }
     mem_move(&p.si, &si, sizeof si);
-    if (!mem_eq(schema, K_SCHEMA_ONE, 16) && !mem_eq(schema, K_SCHEMA_TOC, 16)) {
+    if (!dsc64_eq(&schema, &K_SCHEMA_ONE) && !dsc64_eq(&schema, &K_SCHEMA_TOC)) {
         PK_WHY(&p, "packaging: the cell schema is not a OneNote one");
         goto done;
     }
@@ -4065,7 +4410,7 @@ int one_pkg_read(unsigned int zone, const struct dsc64$descriptor *file, const o
      * begin no stream object a package holds (a data element's header
      * begins 0x0C) */
     pos = h.at + h.len;
-    if (h.len == 0 && pos < p.n && p.d[pos] == 0) pos++;
+    if (h.len == 0 && pos < p.n && rd_u8(&p.file, pos) == 0) pos++;
     ok = pk_body(&p, pos);
 done:
     return pk_end(&p, ok, stats, why, &d_failed);
@@ -4148,6 +4493,7 @@ enum { CE_NONE = 0, CE_CELL, CE_PROTOCOL, CE_WIN32, CE_HRESULT, CE_OTHER };
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (sections read through cobalt)
 *   2026-12-12  Bruli       Claude       The error's kind and code handed back (saving through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4157,8 +4503,10 @@ static int cobalt_error(pk *p, size_t pos, int *kind, uint32_t *code)
     BLK_IN(p, pk);
     soh h, k;
     cur c;
-    uint8_t g[16];
+    uint8_t g_[16];
+    struct dsc64$descriptor g;
     uint32_t want = 0;
+    dsc64_view(&g, g_, sizeof g_);
     *kind = CE_OTHER;
     *code = 0;
     if (!soh_read(p, pos, &h) || h.end || !h.compound || h.type != SO_ERROR) {
@@ -4166,24 +4514,24 @@ static int cobalt_error(pk *p, size_t pos, int *kind, uint32_t *code)
         return 0;
     }
     cur_init(p, &c, h.at, h.at + h.len);
-    c_bytes(p, &c, g, 16);
+    c_bytes(p, &c, &g);
     if (c.bad) {
         PK_WHY(p, "cobalt: the host reported an error, and the error is malformed");
         return 0;
     }
-    if (mem_eq(g, K_ERR_CELL, 16)) {
+    if (dsc64_eq(&g, &K_ERR_CELL)) {
         *kind = CE_CELL;
         want = SO_ERR_CELL;
         PK_WHY(p, "cobalt: the host answered with a cell error");
-    } else if (mem_eq(g, K_ERR_PROTOCOL, 16)) {
+    } else if (dsc64_eq(&g, &K_ERR_PROTOCOL)) {
         *kind = CE_PROTOCOL;
         want = SO_ERR_PROTOCOL;
         PK_WHY(p, "cobalt: the host answered with a protocol error");
-    } else if (mem_eq(g, K_ERR_WIN32, 16)) {
+    } else if (dsc64_eq(&g, &K_ERR_WIN32)) {
         *kind = CE_WIN32;
         want = SO_ERR_WIN32;
         PK_WHY(p, "cobalt: the host answered with a Windows error");
-    } else if (mem_eq(g, K_ERR_HRESULT, 16)) {
+    } else if (dsc64_eq(&g, &K_ERR_HRESULT)) {
         *kind = CE_HRESULT;
         want = SO_ERR_HRESULT;
         PK_WHY(p, "cobalt: the host answered with an HRESULT error");
@@ -4225,6 +4573,7 @@ static int cobalt_error(pk *p, size_t pos, int *kind, uint32_t *code)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New: taken out of one_pkg_read_cobalt for the writer
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4247,7 +4596,7 @@ static int cobalt_envelope(pk *p, size_t *pkg)
         PK_WHY(p, "cobalt: Response Start is missing");
         return 0;
     }
-    if (p->d[h.at] & 1u) return cobalt_error(p, h.at + h.len, &kind, &code);
+    if (rd_u8(&p->file, h.at) & 1u) return cobalt_error(p, h.at + h.len, &kind, &code);
     pos = h.at + h.len;
     /* what follows, to Response End: the data element package (its place
      * kept; read once the storage index is known), the sub-responses */
@@ -4266,7 +4615,7 @@ static int cobalt_envelope(pk *p, size_t *pkg)
             if (h.type == SO_PACKAGE && h.compound && !*pkg) {
                 /* its own reserved byte passed over, as in one_pkg_read */
                 *pkg = h.at + h.len;
-                if (h.len == 0 && *pkg < p->n && p->d[*pkg] == 0) (*pkg)++;
+                if (h.len == 0 && *pkg < p->n && rd_u8(&p->file, *pkg) == 0) (*pkg)++;
             } else if (h.type == SO_SUBRESPONSE && h.compound) {
                 soh q;
                 one_xguid si;
@@ -4344,6 +4693,7 @@ static int cobalt_envelope(pk *p, size_t *pkg)
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (sections read through cobalt)
 *   2026-12-13  Bruli       Claude       One return; its first bytes through dsc64_get, not through the pointer
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4351,18 +4701,11 @@ static int cobalt_envelope(pk *p, size_t *pkg)
 int one_cobalt_is(const struct dsc64$descriptor *file)
 {
     DSC64_IN_OPT(file);
-    uint8_t d[COBALT_HDR];
-    unsigned ver, min;
-    int is = 0;
-    /* its first bytes, taken out through dsc64_get - which has them or has
-     * not: no file, or one shorter than that, is no answer. Read byte by
-     * byte: the image need not be aligned (dsc.h) */
-    if (file && dsc64_get(d, sizeof d, file, 0)) {
-        ver = (unsigned) d[0] | ((unsigned) d[1] << 8);
-        min = (unsigned) d[2] | ((unsigned) d[3] << 8);
-        is = ver >= 12u && ver <= 14u && min == 11u && mem_eq(d + 4, K_RESPONSE_SIG, 8);
-    }
-    return is;
+    /* its first bytes, read through the descriptor where the file has them
+     * at all: no file, or one shorter than that, is no answer */
+    return file && file->dsc64$pq_pointer && file->dsc64$q_length >= COBALT_HDR &&
+           rd_le16(file, 0) >= 12u && rd_le16(file, 0) <= 14u && rd_le16(file, 2) == 11u &&
+           rd_eq(file, 4, &K_RESPONSE_SIG);
 }
 
 /*
@@ -4448,6 +4791,7 @@ int one_pkg_read_cobalt(unsigned int zone, const struct dsc64$descriptor *file, 
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New: out of w_save, for a new page's request too
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4458,23 +4802,31 @@ static int w_begin(pkw *w, unsigned int zone, const struct dsc64$descriptor *fil
     soh h;
     cur c;
     one_xguid si;
-    const delem *e;
-    size_t i, pos;
+    struct dsc64$descriptor schema;
+    delem d;
+    welem we;
+    size_t i, pos, at;
 
     mem_fill(w, 0, sizeof *w);
     blk_init(&w->blk, pkw_BID, sizeof *w);
     blk_init(&w->p.blk, pk_BID, sizeof w->p);
     dsc64_init(&w->out);
+    /* every table an empty array before anything can fail */
+    pk_empty(&w->p);
+    arr_view(&w->ed, (void *) 0, sizeof(one_pkg_edit), 0);
+    arr_view(&w->el, (void *) 0, sizeof(welem), 0);
+    arr_view(&w->wm, (void *) 0, sizeof(wmap), 0);
+    arr_view(&w->sp, (void *) 0, sizeof(wspace), 0);
+    arr_view(&w->ob, (void *) 0, sizeof(wobj), 0);
     w->st = ONE_S_OK;
     dsc64_part(&w->p.file, file, 0, file->dsc64$q_length);
-    w->p.d = (const uint8_t *) w->p.file.dsc64$pq_pointer;
     w->p.n = (size_t) w->p.file.dsc64$q_length;
     w->p.zone = zone;
     w->put = put;
     if (!put) {
         /* one_pkg_is has seen the first 64 bytes: a section's or a table of
          * contents' file type. The writer writes sections. */
-        if (!mem_eq(w->p.d, K_TYPE_ONE, 16)) {
+        if (!rd_eq(&w->p.file, 0, &K_TYPE_ONE)) {
             W_FAIL(w, ONE_E_UNSUPPORTED, "only a section is written, not a notebook's table of contents");
             return 0;
         }
@@ -4487,9 +4839,13 @@ static int w_begin(pkw *w, unsigned int zone, const struct dsc64$descriptor *fil
         }
         cur_init(&w->p, &c, h.at, h.at + h.len);
         c_xguid(&w->p, &c, &si);
-        c_bytes(&w->p, &c, w->schema, 16);
+        dsc64_view(&schema, w->schema, sizeof w->schema);
+        c_bytes(&w->p, &c, &schema);
         if (c.bad) { W_FAIL(w, ONE_E_CORRUPT, "packaging: Packaging Start is malformed"); return 0; }
-        if (!mem_eq(w->schema, K_SCHEMA_ONE, 16)) { W_FAIL(w, ONE_E_UNSUPPORTED, "packaging: the cell schema is not a section's"); return 0; }
+        if (!dsc64_eq(&schema, &K_SCHEMA_ONE)) {
+            W_FAIL(w, ONE_E_UNSUPPORTED, "packaging: the cell schema is not a section's");
+            return 0;
+        }
         mem_move(&w->p.si, &si, sizeof si);
         pos = h.at + h.len;
         w->pkg_at = pos;
@@ -4498,7 +4854,7 @@ static int w_begin(pkw *w, unsigned int zone, const struct dsc64$descriptor *fil
             return 0;
         }
         pos = h.at + h.len;
-        if (h.len == 0 && pos < w->p.n && w->p.d[pos] == 0) pos++;
+        if (h.len == 0 && pos < w->p.n && rd_u8(&w->p.file, pos) == 0) pos++;
     } else {
         /* a cobalt answer: its envelope as the reader takes it apart - the
          * storage index named in the Query Changes answer, the package */
@@ -4506,35 +4862,47 @@ static int w_begin(pkw *w, unsigned int zone, const struct dsc64$descriptor *fil
         mem_move(&si, &w->p.si, sizeof si);
     }
     w->pkg_body = pos;
-    if (!so_each(&w->p, pos, SO_PACKAGE, w_elem, w, (size_t *) 0)) { W_FAIL(w, ONE_E_CORRUPT, "packaging: the package cannot be read"); return 0; }
+    if (!so_each(&w->p, pos, SO_PACKAGE, w_elem, w, (size_t *) 0)) {
+        W_FAIL(w, ONE_E_CORRUPT, "packaging: the package cannot be read");
+        return 0;
+    }
     if (put) {
         /* no Packaging Start names the cell schema: every storage manifest
          * of the answer must be a section's, and there must be one */
-        for (i = 0; i < w->p.nel; i++)
-            if (w->p.el[i].type == DE_STORAGE_MANIFEST &&
-                !so_each(&w->p, w->p.el[i].body, SO_DATA_ELEMENT, w_sm_schema, w, (size_t *) 0)) {
+        for (i = 0; i < w->p.nel; i++) {
+            arr_get(&d, sizeof d, &w->p.el, i);
+            if (d.type == DE_STORAGE_MANIFEST &&
+                !so_each(&w->p, d.body, SO_DATA_ELEMENT, w_sm_schema, w, (size_t *) 0)) {
                 W_FAIL(w, ONE_E_UNSUPPORTED, "cobalt: the storage manifest is not a section's");
                 return 0;
             }
+        }
         if (!w->n_schema) { W_FAIL(w, ONE_E_CORRUPT, "cobalt: the answer holds no storage manifest"); return 0; }
     }
 
     /* the storage index Packaging Start names: its mappings are the new
      * index's, it is itself left out - with any copy under the same name */
-    e = find_elem(&w->p, &si, DE_STORAGE_INDEX);
-    if (!e) { W_FAIL(w, ONE_E_CORRUPT, "packaging: the storage index Packaging Start names is missing"); return 0; }
+    at = find_elem(&w->p, &si, DE_STORAGE_INDEX);
+    if (at == (size_t) -1) {
+        W_FAIL(w, ONE_E_CORRUPT, "packaging: the storage index Packaging Start names is missing");
+        return 0;
+    }
+    arr_get(&d, sizeof d, &w->p.el, at);
     w->si_el = w->nel;
-    for (i = 0; i < w->nel; i++)
-        if (w->el[i].type == DE_STORAGE_INDEX && xeq(&w->el[i].id, &si)) {
+    for (i = 0; i < w->nel; i++) {
+        arr_get(&we, sizeof we, &w->el, i);
+        if (we.type == DE_STORAGE_INDEX && xeq(&we.id, &si)) {
             /* the first: the one read - its serial numbers decide the new
              * parts', and a Put Changes sends it back as the expected index */
             if (w->si_el == w->nel) {
-                w->serials = w->el[i].serial;
+                w->serials = we.serial;
                 w->si_el = i;
             }
-            w->el[i].drop = 1;
+            we.drop = 1;
+            arr_put(&w->el, i, &we, sizeof we);
         }
-    if (!so_each(&w->p, e->body, SO_DATA_ELEMENT, w_map, w, (size_t *) 0)) {
+    }
+    if (!so_each(&w->p, d.body, SO_DATA_ELEMENT, w_map, w, (size_t *) 0)) {
         W_FAIL(w, ONE_E_CORRUPT, "packaging: the storage index cannot be read");
         return 0;
     }
@@ -4562,8 +4930,7 @@ static int w_begin(pkw *w, unsigned int zone, const struct dsc64$descriptor *fil
 *       Parameter  Datatype            const/volatile  Input/Output/Both
 *       zone       unsigned int        -               IN
 *       file       dsc64$descriptor *  const           IN
-*       edits      one_pkg_edit *      const           IN
-*       nedits     size_t              -               IN
+*       edits      dsc$descriptor_a *  const           IN
 *       rnd        one_rand_fn         -               IN
 *       out        dsc64$descriptor *  -               OUT
 *       why        dsc$descriptor **   const           OUT
@@ -4583,20 +4950,34 @@ static int w_begin(pkw *w, unsigned int zone, const struct dsc64$descriptor *fil
 * Copyright: (C) Bruli, 2026
 *
 */
-static unsigned int w_save(unsigned int zone, const struct dsc64$descriptor *file, const one_pkg_edit *edits,
-                           size_t nedits, one_rand_fn rnd, struct dsc64$descriptor *out,
-                           const struct dsc$descriptor **why, int put)
+static unsigned int w_save(unsigned int zone, const struct dsc64$descriptor *file, const struct dsc$descriptor_a *edits,
+                           one_rand_fn rnd, struct dsc64$descriptor *out, const struct dsc$descriptor **why, int put)
 {
     DSC64_IN_OPT(file);
+    ARR_IN(edits);
     pkw w;
     struct dsc64$descriptor src;
-    size_t i, j, k, sized;
+    size_t i, j, k, sized, nedits = arr_count(edits);
     uint32_t n;
+    one_pkg_edit ek, ej;
+    wspace s;
+    wobj o;
+    wmap m;
+    welem e;
+    int named, found;
 
     if (!out) { ONE_WHY(why, "no place for the new image"); return ONE_E_BADARG; }
     dsc64_init(out);
-    if (!file || !edits || !nedits || !rnd) { ONE_WHY(why, "nothing to write, or no random source for new GUIDs"); return ONE_E_BADARG; }
-    for (k = 0; k < nedits; k++) DSC64_IN(&edits[k].pset);
+    if (!file || !nedits || !rnd) {
+        ONE_WHY(why, "nothing to write, or no random source for new GUIDs");
+        return ONE_E_BADARG;
+    }
+    for (k = 0; k < nedits; k++) {
+        /* each edit checked where it lies, in the caller's table */
+        const one_pkg_edit *ep = (const one_pkg_edit *) arr_ref(edits, k, sizeof(one_pkg_edit));
+        BLK_IN(ep, one_pkg_edit);
+        DSC64_IN(&ep->pset);
+    }
     if (put && !one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
     if (!put && !one_pkg_is(file)) { ONE_WHY(why, "not a OneNote file in the server packaging"); return ONE_E_BADARG; }
 
@@ -4604,35 +4985,55 @@ static unsigned int w_save(unsigned int zone, const struct dsc64$descriptor *fil
      * null: w_begin takes a descriptor that must be there */
     dsc64_part(&src, file, 0, file->dsc64$q_length);
     if (!w_begin(&w, zone, &src, put)) goto done;
-    w.ed = edits;
+    mem_move(&w.ed, edits, sizeof w.ed);
     w.ned = nedits;
 
-    /* the edited spaces, in the order the edits first name them */
-    w.sp = (wspace *) zalloc(zone, nedits * sizeof(wspace));
-    w.ob = (wobj *) zalloc(zone, nedits * sizeof(wobj));
-    if (!w.sp || !w.ob) { W_FAIL(&w, ONE_E_NOMEM, "out of memory"); goto done; }
-    mem_fill(w.sp, 0, nedits * sizeof(wspace));
-    mem_fill(w.ob, 0, nedits * sizeof(wobj));
+    /* the edited spaces, in the order the edits first name them (the zone's
+     * tables are zero from arr_get1) */
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&w.sp, sizeof(wspace), nedits, zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&w.ob, sizeof(wobj), nedits, zone))) {
+        W_FAIL(&w, ONE_E_NOMEM, "out of memory");
+        goto done;
+    }
     for (k = 0; k < nedits; k++) {
-        for (j = 0; j < k; j++)
-            if (xeq(&edits[j].osid, &edits[k].osid) && xeq(&edits[j].key, &edits[k].key)) {
+        arr_get(&ek, sizeof ek, edits, k);
+        for (j = 0; j < k; j++) {
+            arr_get(&ej, sizeof ej, edits, j);
+            if (xeq(&ej.osid, &ek.osid) && xeq(&ej.key, &ek.key)) {
                 W_FAIL(&w, ONE_E_BADARG, "an object is edited twice in one save");
                 goto done;
             }
+        }
         /* the space of this edit among those named so far, or a new one */
-        i = 0;
-        while (i < w.nsp && !xeq(&w.sp[i].osid, &edits[k].osid)) i++;
-        if (i == w.nsp) mem_move(&w.sp[w.nsp++].osid, &edits[k].osid, sizeof(one_xguid));
-        w.ob[k].sp = i;
+        named = 0;
+        for (i = 0; !named && i < w.nsp; i++) {
+            arr_get(&s, sizeof s, &w.sp, i);
+            named = xeq(&s.osid, &ek.osid);
+        }
+        if (named) {
+            i--;
+        } else {
+            mem_fill(&s, 0, sizeof s);
+            mem_move(&s.osid, &ek.osid, sizeof s.osid);
+            i = w.nsp++;
+            arr_put(&w.sp, i, &s, sizeof s);
+        }
+        arr_get(&o, sizeof o, &w.ob, k);
+        o.sp = i;
+        arr_put(&w.ob, k, &o, sizeof o);
     }
     for (i = 0; i < w.nsp; i++)
         if (!w_space(&w, i)) { W_FAIL(&w, ONE_E_CORRUPT, "packaging: an edited page cannot be read"); goto done; }
     /* each object must be in its space's current state, and where the reader
      * found it: the property set the model rewrote is the one replaced */
     for (k = 0; k < nedits; k++) {
-        const wobj *o = &w.ob[k];
-        if (!o->found) { W_FAIL(&w, ONE_E_CORRUPT, "packaging: an edited object is not in its page's current revision"); goto done; }
-        if ((uint64_t) o->pset_at != edits[k].pset_old.stp || (uint64_t) o->pset_len != edits[k].pset_old.cb) {
+        arr_get(&o, sizeof o, &w.ob, k);
+        arr_get(&ek, sizeof ek, edits, k);
+        if (!o.found) {
+            W_FAIL(&w, ONE_E_CORRUPT, "packaging: an edited object is not in its page's current revision");
+            goto done;
+        }
+        if ((uint64_t) o.pset_at != ek.pset_old.stp || (uint64_t) o.pset_len != ek.pset_old.cb) {
             W_FAIL(&w, ONE_E_CORRUPT, "packaging: an edited object is not where the reader found it");
             goto done;
         }
@@ -4640,25 +5041,43 @@ static unsigned int w_save(unsigned int zone, const struct dsc64$descriptor *fil
 
     /* the cells that get new cell manifests, and the old manifests no
      * mapping names any more */
-    for (i = 0; i < w.nsp; i++) w.wm[w.sp[i].map].by = i + 1;
+    for (i = 0; i < w.nsp; i++) {
+        arr_get(&s, sizeof s, &w.sp, i);
+        arr_get(&m, sizeof m, &w.wm, s.map);
+        m.by = i + 1;
+        arr_put(&w.wm, s.map, &m, sizeof m);
+    }
     for (i = 0; i < w.nsp; i++) {
         /* a cell that keeps its mapping may still name the old manifest;
          * only where none does is it left out */
-        k = 0;
-        while (k < w.nwm && !(w.wm[k].type == SO_SI_CELL && !w.wm[k].by && xeq(&w.wm[k].map, &w.sp[i].cm_old))) k++;
-        if (k == w.nwm)
-            for (k = 0; k < w.nel; k++)
-                if (w.el[k].type == DE_CELL_MANIFEST && xeq(&w.el[k].id, &w.sp[i].cm_old)) w.el[k].drop = 1;
+        arr_get(&s, sizeof s, &w.sp, i);
+        found = 0;
+        for (k = 0; !found && k < w.nwm; k++) {
+            arr_get(&m, sizeof m, &w.wm, k);
+            found = m.type == SO_SI_CELL && !m.by && xeq(&m.map, &s.cm_old);
+        }
+        for (k = 0; !found && k < w.nel; k++) {
+            arr_get(&e, sizeof e, &w.el, k);
+            if (e.type == DE_CELL_MANIFEST && xeq(&e.id, &s.cm_old)) {
+                e.drop = 1;
+                arr_put(&w.el, k, &e, sizeof e);
+            }
+        }
     }
 
     /* the save's two GUIDs and the numbers of the new parts */
-    if (!w_guid(rnd, w.gid) || !w_guid(rnd, w.gser)) { W_FAIL(&w, ONE_E_BADARG, "no random bytes for a new GUID"); goto done; }
+    if (!w_guid(rnd, &w.gid) || !w_guid(rnd, &w.gser)) {
+        W_FAIL(&w, ONE_E_BADARG, "no random bytes for a new GUID");
+        goto done;
+    }
     n = 0;
     for (i = 0; i < w.nsp; i++) {
-        w.sp[i].n_group = ++n;
-        w.sp[i].n_rid = ++n;
-        w.sp[i].n_rman = ++n;
-        w.sp[i].n_cman = ++n;
+        arr_get(&s, sizeof s, &w.sp, i);
+        s.n_group = ++n;
+        s.n_rid = ++n;
+        s.n_rman = ++n;
+        s.n_cman = ++n;
+        arr_put(&w.sp, i, &s, sizeof s);
     }
     w.n_si = ++n;
 
@@ -4668,11 +5087,16 @@ static unsigned int w_save(unsigned int zone, const struct dsc64$descriptor *fil
     else w_emit(&w);
     if (w.st != ONE_S_OK) goto done;
     sized = w.len;
-    if (!$VMS_STATUS_SUCCESS(dsc64_get1(&w.out, (uint64_t) sized, zone))) { W_FAIL(&w, ONE_E_NOMEM, "out of memory"); goto done; }
+    if (!$VMS_STATUS_SUCCESS(dsc64_get1(&w.out, (uint64_t) sized, zone))) {
+        W_FAIL(&w, ONE_E_NOMEM, "out of memory");
+        goto done;
+    }
     w.writing = 1;
     if (put) w_emit_put(&w);
     else w_emit(&w);
-    if (w.st == ONE_S_OK && w.len != sized) W_FAIL(&w, ONE_E_CORRUPT, "internal: the two passes of the writer disagree");
+    /* the writing pass wrote what the sizing pass counted: anything else is
+     * this code's error, not the file's (README, coding standard 20) */
+    PROGRAM_ERROR_IF(w.st == ONE_S_OK && w.len != sized, "the two passes of the writer disagree");
     if (w.st == ONE_S_OK) {
         /* the string is the caller's now (a descriptor, 24 bytes: moved) */
         mem_move(out, &w.out, sizeof *out);
@@ -4680,15 +5104,11 @@ static unsigned int w_save(unsigned int zone, const struct dsc64$descriptor *fil
     }
 done:
     if (w.out.dsc64$pq_pointer) dsc64_free1(&w.out, zone);
-    if (w.p.el) zfree(zone, w.p.el);
-    if (w.p.cm) zfree(zone, w.p.cm);
-    if (w.p.rm) zfree(zone, w.p.rm);
-    if (w.p.gd) zfree(zone, w.p.gd);
-    if (w.p.gv) zfree(zone, w.p.gv);
-    if (w.el) zfree(zone, w.el);
-    if (w.wm) zfree(zone, w.wm);
-    if (w.sp) zfree(zone, w.sp);
-    if (w.ob) zfree(zone, w.ob);
+    pk_free(&w.p);
+    arr_free1(&w.el, zone);
+    arr_free1(&w.wm, zone);
+    arr_free1(&w.sp, zone);
+    arr_free1(&w.ob, zone);
     if (w.st != ONE_S_OK && why) *why = w.p.why;
     return w.st;
 }
@@ -4696,18 +5116,17 @@ done:
 /*
 * Function: one_pkg_append
 *
-* Description: Write the packaged section file with the nedits edits saved: one
-*              new revision per edited page, in one new image (w_save; the
-*              comment "the writer" says what and why). onepkg.h says what goes
-*              in and out.
+* Description: Write the packaged section file with the edits saved: one new
+*              revision per edited page, in one new image (w_save; the comment
+*              "the writer" says what and why). onepkg.h says what goes in and
+*              out.
 *
 * Parameters:
 *
 *       Parameter  Datatype            const/volatile  Input/Output/Both
 *       zone       unsigned int        -               IN
 *       file       dsc64$descriptor *  const           IN
-*       edits      one_pkg_edit *      const           IN
-*       nedits     size_t              -               IN
+*       edits      dsc$descriptor_a *  const           IN
 *       rnd        one_rand_fn         -               IN
 *       out        dsc64$descriptor *  -               OUT
 *       why        dsc$descriptor **   const           OUT
@@ -4725,18 +5144,19 @@ done:
 *
 */
 unsigned int one_pkg_append(unsigned int zone, const struct dsc64$descriptor *file,
-                            const one_pkg_edit *edits, size_t nedits, one_rand_fn rnd,
+                            const struct dsc$descriptor_a *edits, one_rand_fn rnd,
                             struct dsc64$descriptor *out, const struct dsc$descriptor **why)
 {
     DSC64_IN(file);
-    return w_save(zone, file, edits, nedits, rnd, out, why, 0);
+    ARR_IN(edits);
+    return w_save(zone, file, edits, rnd, out, why, 0);
 }
 
 /*
 * Function: one_pkg_put_changes
 *
-* Description: The cobalt Put Changes request that saves the nedits edits of a
-*              section read from the cobalt answer file: the same new parts as
+* Description: The cobalt Put Changes request that saves the edits of a section
+*              read from the cobalt answer file: the same new parts as
 *              one_pkg_append writes, sent with a storage index of only the
 *              mappings that change and the index read as the expected one
 *              (w_save, w_emit_put). onepkg.h says what goes in and out.
@@ -4746,8 +5166,7 @@ unsigned int one_pkg_append(unsigned int zone, const struct dsc64$descriptor *fi
 *       Parameter  Datatype            const/volatile  Input/Output/Both
 *       zone       unsigned int        -               IN
 *       file       dsc64$descriptor *  const           IN
-*       edits      one_pkg_edit *      const           IN
-*       nedits     size_t              -               IN
+*       edits      dsc$descriptor_a *  const           IN
 *       rnd        one_rand_fn         -               IN
 *       out        dsc64$descriptor *  -               OUT
 *       why        dsc$descriptor **   const           OUT
@@ -4764,11 +5183,12 @@ unsigned int one_pkg_append(unsigned int zone, const struct dsc64$descriptor *fi
 *
 */
 unsigned int one_pkg_put_changes(unsigned int zone, const struct dsc64$descriptor *file,
-                                 const one_pkg_edit *edits, size_t nedits, one_rand_fn rnd,
+                                 const struct dsc$descriptor_a *edits, one_rand_fn rnd,
                                  struct dsc64$descriptor *out, const struct dsc$descriptor **why)
 {
     DSC64_IN(file);
-    return w_save(zone, file, edits, nedits, rnd, out, why, 1);
+    ARR_IN(edits);
+    return w_save(zone, file, edits, rnd, out, why, 1);
 }
 
 /*
@@ -4829,7 +5249,7 @@ unsigned int one_cobalt_put_result(const struct dsc64$descriptor *file, uint32_t
     if (!soh_read(&p, COBALT_HDR, &h) || h.end || !h.compound || h.type != SO_RESPONSE || h.len < 1) {
         PK_WHY(&p, "cobalt: Response Start is missing");
         more = 0;
-    } else if (p.d[h.at] & 1u) {
+    } else if (rd_u8(&p.file, h.at) & 1u) {
         (void) cobalt_error(&p, h.at + h.len, &kind, code);
         more = 0;
     } else {
@@ -4974,14 +5394,18 @@ unsigned int one_cobalt_put_result(const struct dsc64$descriptor *file, uint32_t
 #define NEW_FLAGS            (PUT_FLAGS | 0x01u)   /* and A, Imply Null Expected */
 
 /* GUIDs of the header cell (2.7.1, 2.7.2), as stored */
-static const uint8_t K_HEADER_SPACE[16] = {     /* {111E4CF3-7FEF-4087-AF6A-B9544ACD334D} */
+static const uint8_t K_HEADER_SPACE_[16] = {     /* {111E4CF3-7FEF-4087-AF6A-B9544ACD334D} */
     0xF3,0x4C,0x1E,0x11, 0xEF,0x7F, 0x87,0x40, 0xAF,0x6A, 0xB9,0x54,0x4A,0xCD,0x33,0x4D };
-static const uint8_t K_HEADER_OBJECT[16] = {    /* {B4760B1A-FBDF-4AE3-9D08-53219D8A8D21} */
+static const $BYTES64(K_HEADER_SPACE, K_HEADER_SPACE_);
+static const uint8_t K_HEADER_OBJECT_[16] = {    /* {B4760B1A-FBDF-4AE3-9D08-53219D8A8D21} */
     0x1A,0x0B,0x76,0xB4, 0xDF,0xFB, 0xE3,0x4A, 0x9D,0x08, 0x53,0x21,0x9D,0x8A,0x8D,0x21 };
-static const uint8_t K_HEADER_REV_XOR[16] = {   /* {F5367D2F-F167-4830-A9C3-68F8336A2A09} */
+static const $BYTES64(K_HEADER_OBJECT, K_HEADER_OBJECT_);
+static const uint8_t K_HEADER_REV_XOR_[16] = {   /* {F5367D2F-F167-4830-A9C3-68F8336A2A09} */
     0x2F,0x7D,0x36,0xF5, 0x67,0xF1, 0x30,0x48, 0xA9,0xC3, 0x68,0xF8,0x33,0x6A,0x2A,0x09 };
-static const uint8_t K_HEADER_GROUP_XOR[16] = { /* {26402DF1-68C7-43C0-A37C-04B9100893CE} */
+static const $BYTES64(K_HEADER_REV_XOR, K_HEADER_REV_XOR_);
+static const uint8_t K_HEADER_GROUP_XOR_[16] = { /* {26402DF1-68C7-43C0-A37C-04B9100893CE} */
     0xF1,0x2D,0x40,0x26, 0xC7,0x68, 0xC0,0x43, 0xA3,0x7C, 0x04,0xB9,0x10,0x08,0x93,0xCE };
+static const $BYTES64(K_HEADER_GROUP_XOR, K_HEADER_GROUP_XOR_);
 #define HEADER_GROUP_XOR_N 0x80000000u
 
 /* the numbers of the new parts under the request's GUID */
@@ -4992,9 +5416,14 @@ enum {
 
 #define NSET_IDS   24u   /* properties of one object, at most: a page node
                           * has 19 where OneNote Online makes it           */
-#define NSET_DATA 640u   /* bytes of their values, at most: a page's title
-                          * of 255 UTF-16 code units with its null         */
-#define NSET_REFS  4u    /* objects, and object spaces, one references     */
+#define NSET_DATA 16512u /* bytes of their values, at most: a paragraph of
+                          * a new outline, 16000 bytes of UTF-16 text
+                          * (OL_TEXT_MAX) with its null, and the other
+                          * values of its object - a page's title of 255
+                          * code units is far less                         */
+#define NSET_REFS 256u   /* objects, and object spaces, one references: an
+                          * outline or a paragraph its children, at most
+                          * all of the outline's paragraphs (OL_PARAS_MAX) */
 
 /* the property set of a new object as it is built: the IDs and the values,
  * each in its own buffer, joined when it is done ([MS-ONESTORE] 2.6.7: the
@@ -5019,6 +5448,8 @@ typedef struct {
     int      full;               /* a value or a reference did not fit       */
     uint8_t  set[8u + 8u * NSET_REFS + 2u + 4u * NSET_IDS + NSET_DATA];
     size_t   nset;               /* the joined ObjectSpaceObjectPropSet      */
+    one_xguid blob;              /* a file data object: its BLOB's data      */
+    int      has_blob;           /*   element, where it has one              */
 } nobj;
 
 /* what a new section's request is made of */
@@ -5030,32 +5461,32 @@ typedef struct {
 } nsec;
 
 /*
-* Function: put_le
+* Function: nobj_at
 *
-* Description: v as n bytes, least significant first, at p - one byte at a
-*              time, so that p needs no alignment.
+* Description: Element i of objs, a table of new objects of fixed room (a
+*              page's, a change's): its address, for the setters that build it
+*              in place (arr_ref; an object is some 45 KB, too large to copy
+*              out and back).
 *
 * Parameters:
 *
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       p          uint8_t *  -               OUT
-*       v          uint64_t   -               IN
-*       n          size_t     -               IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       objs       dsc$descriptor_a *  const           IN
+*       i          size_t              -               IN
 *
 * Side effects: None.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
-*   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void put_le(uint8_t *p, uint64_t v, size_t n)
+static nobj *nobj_at(const struct dsc$descriptor_a *objs, size_t i)
 {
-    size_t i;
-    for (i = 0; i < n; i++) p[i] = (uint8_t) (v >> (8u * i));
+    return (nobj *) arr_ref(objs, i, sizeof(nobj));
 }
 
 /*
@@ -5083,6 +5514,7 @@ static void put_le(uint8_t *p, uint64_t v, size_t n)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New: a number into a field of a property set through dsc_put
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5090,13 +5522,17 @@ static void put_le(uint8_t *p, uint64_t v, size_t n)
 static int nset_le(struct dsc$descriptor *room, size_t *at, uint64_t v, size_t n)
 {
     DSC_IN(room);
-    uint8_t b[8];
+    uint8_t b_[8];
+    struct dsc64$descriptor b, part;
     struct dsc$descriptor d;
-    int ok = n <= sizeof b;
+    int ok = n >= 1u && n <= sizeof b_;
     if (ok) {
-        put_le(b, v, n);
-        dsc_view(&d, b, n);
-        ok = dsc_put(room, *at, &d);
+        /* the number built through its descriptor (wr_bytes), the part n
+         * long stored through room's (dsc_put checks the place) */
+        dsc64_view(&b, b_, sizeof b_);
+        wr_bytes(&b, 0, v, (unsigned int) n);
+        dsc64_part(&part, &b, 0, n);
+        ok = $VMS_STATUS_SUCCESS(dsc64_text(&d, &part, 0, n)) && dsc_put(room, *at, &d);
     }
     if (ok) *at += n;
     return ok;
@@ -5166,16 +5602,20 @@ static void nset_add(nobj *o, uint32_t prid, const struct dsc$descriptor *value)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void nset_u32(nobj *o, uint32_t prid, uint32_t v)
 {
-    uint8_t b[4];
+    uint8_t b_[4];
+    struct dsc64$descriptor b;
     struct dsc$descriptor d;
-    put_le(b, v, 4);
-    dsc_view(&d, b, sizeof b);
+    mem_fill(b_, 0, sizeof b_);
+    dsc64_view(&b, b_, sizeof b_);
+    wr_le32(&b, 0, v);
+    (void) dsc64_text(&d, &b, 0, sizeof b_);
     nset_add(o, prid, &d);
 }
 
@@ -5198,16 +5638,63 @@ static void nset_u32(nobj *o, uint32_t prid, uint32_t v)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void nset_u64(nobj *o, uint32_t prid, uint64_t v)
 {
-    uint8_t b[8];
+    uint8_t b_[8];
+    struct dsc64$descriptor b;
     struct dsc$descriptor d;
-    put_le(b, v, 8);
-    dsc_view(&d, b, sizeof b);
+    mem_fill(b_, 0, sizeof b_);
+    dsc64_view(&b, b_, sizeof b_);
+    wr_le64(&b, 0, v);
+    (void) dsc64_text(&d, &b, 0, sizeof b_);
+    nset_add(o, prid, &d);
+}
+
+/*
+* Function: nset_bytes
+*
+* Description: A property whose value is a run of bytes of its own
+*              (prtFourBytesOfLengthFollowedByData, [MS-ONESTORE] 2.6.8): its
+*              length, four bytes, then the bytes of v - a GUID, the fixed
+*              indents of an outline. The value is built in a field of 4 + 32
+*              bytes through its descriptor; a longer v is this code's error
+*              (README, coding standard 20): every caller's is one of this
+*              file's constants or a GUID.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       o          nobj *              -               IN/OUT
+*       prid       uint32_t            -               IN
+*       v          dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if v is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nset_bytes(nobj *o, uint32_t prid, const struct dsc64$descriptor *v)
+{
+    DSC64_IN(v);
+    uint8_t b_[4u + 32u];
+    struct dsc64$descriptor b;
+    struct dsc$descriptor d;
+    PROGRAM_ERROR_IF(v->dsc64$q_length > sizeof b_ - 4u, "a fixed property value longer than its field");
+    dsc64_view(&b, b_, sizeof b_);
+    wr_le32(&b, 0, (uint32_t) v->dsc64$q_length);
+    wr_set(&b, 4, v);
+    (void) dsc64_text(&d, &b, 0, 4u + (size_t) v->dsc64$q_length);
     nset_add(o, prid, &d);
 }
 
@@ -5219,10 +5706,10 @@ static void nset_u64(nobj *o, uint32_t prid, uint64_t v)
 *
 * Parameters:
 *
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       o          nobj *     -               IN/OUT
-*       prid       uint32_t   -               IN
-*       g          uint8_t *  const           IN
+*       Parameter               Datatype                const/volatile  Input/Output/Both
+*       o                       nobj *                  -               IN/OUT
+*       prid                    uint32_t                -               IN
+*       const uint8_t (*g)[16]  const uint8_t (*g)[16]  -               IN
 *
 * Side effects: None.
 *
@@ -5230,18 +5717,16 @@ static void nset_u64(nobj *o, uint32_t prid, uint64_t v)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void nset_guid(nobj *o, uint32_t prid, const uint8_t *g)
+static void nset_guid(nobj *o, uint32_t prid, const uint8_t (*g)[16])
 {
-    uint8_t b[20];
-    struct dsc$descriptor d;
-    put_le(b, 16u, 4);
-    mem_move(b + 4, g, 16);
-    dsc_view(&d, b, sizeof b);
-    nset_add(o, prid, &d);
+    struct dsc64$descriptor gv;
+    dsc64_view(&gv, *g, sizeof *g);
+    nset_bytes(o, prid, &gv);
 }
 
 /*
@@ -5271,19 +5756,27 @@ static void nset_guid(nobj *o, uint32_t prid, const uint8_t *g)
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
 *   2026-12-13  Bruli       Claude       The objects and object spaces it references (a new page)
 *   2026-12-13  Bruli       Claude       Every store checked against the set (nset_le, dsc_put); the counts first
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int nset_done(nobj *o)
 {
-    struct dsc$descriptor room, part;
+    struct dsc$descriptor room, part, ids, data;
+    struct dsc$descriptor_a refs, cells;
+    one_xguid r;
+    cellid c;
     size_t at = 0, i;
     /* what the set says it holds must be what its fields can hold, before
      * any of it is read */
     int ok = !o->full && o->nids <= NSET_IDS && o->ndata <= NSET_DATA && o->nrefs <= NSET_REFS &&
              o->ncells <= NSET_REFS;
     dsc_view(&room, o->set, sizeof o->set);
+    dsc_view(&ids, o->ids, sizeof o->ids);
+    dsc_view(&data, o->data, sizeof o->data);
+    ARR_OF(refs, o->refs);
+    ARR_OF(cells, o->cells);
     if (ok) {
         /* OIDs: the count; OsidStreamNotPresent where no space is referenced
          * ([MS-ONESTORE] 2.6.5); then a CompactID per object, in order. In
@@ -5293,23 +5786,143 @@ static int nset_done(nobj *o)
          * no global identification table to index; the numbers here are
          * small, every new part's being one of this request's own). Every
          * store is checked against the set's field (nset_le, dsc_put),
-         * which is sized for the most the counts above allow. */
+         * which is sized for the most the counts above allow; every
+         * reference is read from its table by index (arr_get). */
         ok = nset_le(&room, &at, (uint64_t) o->nrefs | (o->ncells ? 0u : 0x80000000u), 4);
-        for (i = 0; ok && i < o->nrefs; i++) ok = nset_le(&room, &at, (uint64_t) (o->refs[i].n & 0xFFu), 4);
+        for (i = 0; ok && i < o->nrefs; i++) {
+            arr_get(&r, sizeof r, &refs, i);
+            ok = nset_le(&room, &at, (uint64_t) (r.n & 0xFFu), 4);
+        }
         if (ok && o->ncells) {
             /* OSIDs: the count, no extended streams, a CompactID a space */
             ok = nset_le(&room, &at, (uint64_t) o->ncells, 4);
-            for (i = 0; ok && i < o->ncells; i++) ok = nset_le(&room, &at, (uint64_t) (o->cells[i].b.n & 0xFFu), 4);
+            for (i = 0; ok && i < o->ncells; i++) {
+                arr_get(&c, sizeof c, &cells, i);
+                ok = nset_le(&room, &at, (uint64_t) (c.b.n & 0xFFu), 4);
+            }
         }
         ok = ok && nset_le(&room, &at, (uint64_t) o->nids, 2);
-        dsc_view(&part, o->ids, 4u * o->nids);
+        dsc_part(&part, &ids, 0, 4u * o->nids);
         ok = ok && dsc_put(&room, at, &part);
         at += 4u * o->nids;
-        dsc_view(&part, o->data, o->ndata);
+        dsc_part(&part, &data, 0, o->ndata);
         ok = ok && dsc_put(&room, at, &part);
         if (ok) o->nset = at + o->ndata;
     }
     return ok;
+}
+
+/*
+* Function: xg_const
+*
+* Description: The extended GUID of one of the format's fixed GUIDs (a K_
+*              constant, 16 bytes through its descriptor) and the number n.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       x          one_xguid *         -               OUT
+*       k          dsc64$descriptor *  const           IN
+*       n          uint32_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if k is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void xg_const(one_xguid *x, const struct dsc64$descriptor *k, uint32_t n)
+{
+    DSC64_IN(k);
+    rd_get(x->guid, sizeof x->guid, k, 0);
+    x->n = n;
+}
+
+/*
+* Function: w_new_part
+*
+* Description: One partition of the new object o: its declaration (decl set) -
+*              the object's identity, the partition, the length of its bytes
+*              and the counts of the references its data's arrays hold
+*              ([MS-FSSHTTPB] 2.2.1.12.6.1) - or its data: the Extended GUID
+*              Array and the Cell ID Array of what it references (2.2.1.12.6.4,
+*              read by index from o's tables), then bytes, with their length. A
+*              partition that references nothing (the JCID's, [MS-ONESTORE]
+*              2.7.6) has refs set 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               IN/OUT
+*       o          nobj *              const           IN
+*       decl       int                 -               IN
+*       part       uint64_t            -               IN
+*       bytes      dsc64$descriptor *  const           IN
+*       refs       int                 -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if bytes is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_new_part(pkw *w, const nobj *o, int decl, uint64_t part, const struct dsc64$descriptor *bytes, int refs)
+{
+    BLK_IN(w, pkw);
+    DSC64_IN(bytes);
+    struct dsc$descriptor_a rv, cv;
+    one_xguid r;
+    cellid c;
+    uint64_t len = bytes->dsc64$q_length, nref = refs ? (uint64_t) o->nrefs : 0u;
+    uint64_t ncell = refs ? (uint64_t) o->ncells : 0u;
+    size_t k, arrays;
+    ARR_OF(rv, o->refs);
+    ARR_OF(cv, o->cells);
+    if (decl) {
+        w_start(w, SO_OBJ_DECL, 0, sz_xguid(&o->key) + sz_cu64(part) + sz_cu64(len) + sz_cu64(nref) +
+                                   sz_cu64(ncell));
+        w_xguid(w, &o->key);
+        w_cu64(w, part);
+        w_cu64(w, len);
+        w_cu64(w, nref);
+        w_cu64(w, ncell);
+    } else {
+        arrays = sz_cu64(nref) + sz_cu64(ncell);
+        for (k = 0; k < (size_t) nref; k++) {
+            arr_get(&r, sizeof r, &rv, k);
+            arrays += sz_xguid(&r);
+        }
+        for (k = 0; k < (size_t) ncell; k++) {
+            arr_get(&c, sizeof c, &cv, k);
+            arrays += sz_xguid(&c.a) + sz_xguid(&c.b);
+        }
+        w_start(w, SO_OBJ_DATA, 0, arrays + sz_cu64(len) + (size_t) len);
+        w_cu64(w, nref);
+        for (k = 0; k < (size_t) nref; k++) {
+            arr_get(&r, sizeof r, &rv, k);
+            w_xguid(w, &r);
+        }
+        w_cu64(w, ncell);
+        for (k = 0; k < (size_t) ncell; k++) {
+            arr_get(&c, sizeof c, &cv, k);
+            w_xguid(w, &c.a);
+            w_xguid(w, &c.b);
+        }
+        w_cu64(w, len);
+        w_dx(w, bytes);
+    }
 }
 
 /*
@@ -5340,6 +5953,7 @@ static int nset_done(nobj *o)
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
 *   2026-12-13  Bruli       Claude       The objects and object spaces it references (a new page)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5347,44 +5961,37 @@ static int nset_done(nobj *o)
 static void w_new_object(pkw *w, const nobj *o, int decl)
 {
     BLK_IN(w, pkw);
-    uint8_t jcid[4];
-    const uint8_t *bytes[2];
-    uint64_t part[2], len[2], nref[2], ncell[2];
-    size_t i, k, arrays, n = 0;
-    put_le(jcid, o->jcid, 4);
+    uint8_t jcid_[4];
+    struct dsc64$descriptor jcid, set, whole;
+    /* the JCID's partition first, where the object has one; then the
+     * property set's (nset, at most the field: nset_done measured it) */
     if (o->jcid) {
-        /* the JCID's partition references nothing ([MS-ONESTORE] 2.7.6) */
-        part[n] = PART_JCID; len[n] = 4u; bytes[n] = jcid; nref[n] = 0; ncell[n] = 0; n++;
+        dsc64_view(&jcid, jcid_, sizeof jcid_);
+        wr_le32(&jcid, 0, o->jcid);
+        w_new_part(w, o, decl, PART_JCID, &jcid, 0);
     }
-    part[n] = PART_DATA; len[n] = (uint64_t) o->nset; bytes[n] = o->set;
-    nref[n] = (uint64_t) o->nrefs; ncell[n] = (uint64_t) o->ncells; n++;
-    for (i = 0; i < n; i++) {
+    dsc64_view(&whole, o->set, sizeof o->set);
+    dsc64_part(&set, &whole, 0, o->nset);
+    w_new_part(w, o, decl, PART_DATA, &set, 1);
+    if (o->has_blob) {
+        /* a file data object's bytes, partition 2: a BLOB declaration that
+         * names its Object Data BLOB data element, and a BLOB reference
+         * that points at it, neither referencing anything else
+         * ([MS-FSSHTTPB] 2.2.1.12.6.2, 2.2.1.12.6.5; the host's answers
+         * have their pictures so) */
         if (decl) {
-            /* the declaration counts the references its data's arrays hold
-             * ([MS-FSSHTTPB] 2.2.1.12.6.1) */
-            w_start(w, SO_OBJ_DECL, 0, sz_xguid(&o->key) + sz_cu64(part[i]) + sz_cu64(len[i]) + sz_cu64(nref[i]) +
-                                       sz_cu64(ncell[i]));
+            w_start(w, SO_BLOB_DECL, 0, sz_xguid(&o->key) + sz_xguid(&o->blob) + sz_cu64(PART_FILE) + sz_cu64(0) +
+                                        sz_cu64(0));
             w_xguid(w, &o->key);
-            w_cu64(w, part[i]);
-            w_cu64(w, len[i]);
-            w_cu64(w, nref[i]);
-            w_cu64(w, ncell[i]);
+            w_xguid(w, &o->blob);
+            w_cu64(w, PART_FILE);
+            w_cu64(w, 0);
+            w_cu64(w, 0);
         } else {
-            /* the data: the Extended GUID Array and the Cell ID Array of what
-             * it references (2.2.1.12.6.4), then the bytes, with their length */
-            arrays = sz_cu64(nref[i]) + sz_cu64(ncell[i]);
-            for (k = 0; k < (size_t) nref[i]; k++) arrays += sz_xguid(&o->refs[k]);
-            for (k = 0; k < (size_t) ncell[i]; k++) arrays += sz_xguid(&o->cells[k].a) + sz_xguid(&o->cells[k].b);
-            w_start(w, SO_OBJ_DATA, 0, arrays + sz_cu64(len[i]) + (size_t) len[i]);
-            w_cu64(w, nref[i]);
-            for (k = 0; k < (size_t) nref[i]; k++) w_xguid(w, &o->refs[k]);
-            w_cu64(w, ncell[i]);
-            for (k = 0; k < (size_t) ncell[i]; k++) {
-                w_xguid(w, &o->cells[k].a);
-                w_xguid(w, &o->cells[k].b);
-            }
-            w_cu64(w, len[i]);
-            w_bytes(w, bytes[i], (size_t) len[i]);
+            w_start(w, SO_BLOB_REF, 0, sz_cu64(0) + sz_cu64(0) + sz_xguid(&o->blob));
+            w_cu64(w, 0);
+            w_cu64(w, 0);
+            w_xguid(w, &o->blob);
         }
     }
 }
@@ -5393,16 +6000,16 @@ static void w_new_object(pkw *w, const nobj *o, int decl)
 * Function: w_new_group
 *
 * Description: An object group data element ([MS-FSSHTTPB] 2.2.1.12.6) of
-*              identity id holding the n objects o: their declarations, then
-*              their data.
+*              identity id holding the objects of the array objs: their
+*              declarations, then their data (each object used in its place,
+*              nobj_at).
 *
 * Parameters:
 *
-*       Parameter  Datatype     const/volatile  Input/Output/Both
-*       w          pkw *        -               IN/OUT
-*       id         one_xguid *  const           IN
-*       o          nobj *       const           IN
-*       n          size_t       -               IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               IN/OUT
+*       id         one_xguid *         const           IN
+*       objs       dsc$descriptor_a *  const           IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
 *               valid pkw.
@@ -5411,20 +6018,22 @@ static void w_new_object(pkw *w, const nobj *o, int decl)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void w_new_group(pkw *w, const one_xguid *id, const nobj *o, size_t n)
+static void w_new_group(pkw *w, const one_xguid *id, const struct dsc$descriptor_a *objs)
 {
     BLK_IN(w, pkw);
-    size_t i;
+    ARR_IN(objs);
+    size_t i, n = arr_count(objs);
     w_elem_start_id(w, id, DE_OBJECT_GROUP);
     w_start(w, SO_DECLS, 1, 0);
-    for (i = 0; i < n; i++) w_new_object(w, &o[i], 1);
+    for (i = 0; i < n; i++) w_new_object(w, (const nobj *) arr_ref(objs, i, sizeof(nobj)), 1);
     w_end(w, SO_DECLS);
     w_start(w, SO_DATAS, 1, 0);
-    for (i = 0; i < n; i++) w_new_object(w, &o[i], 0);
+    for (i = 0; i < n; i++) w_new_object(w, (const nobj *) arr_ref(objs, i, sizeof(nobj)), 0);
     w_end(w, SO_DATAS);
     w_end(w, SO_DATA_ELEMENT);
 }
@@ -5434,22 +6043,22 @@ static void w_new_group(pkw *w, const one_xguid *id, const nobj *o, size_t n)
 *
 * Description: A cell's revision manifest and cell manifest ([MS-FSSHTTPB]
 *              2.2.1.12.5, 2.2.1.12.4): revision rev, built on none, whose root
-*              objects are the n objects o - o[i] as the root of role i + 1
-*              ([MS-ONESTORE] 2.7.4: root {4A3717F8..}, role) - and whose one
-*              object group is group; then the cell manifest naming rev as the
-*              cell's current revision. The manifests are numbered n_rman and
-*              n_cman under the request's GUID.
+*              objects are the objects of the array roots - element i as the
+*              root of role i + 1 ([MS-ONESTORE] 2.7.4: root {4A3717F8..},
+*              role) - and whose one object group is group; then the cell
+*              manifest naming rev as the cell's current revision. The
+*              manifests are numbered n_rman and n_cman under the request's
+*              GUID.
 *
 * Parameters:
 *
-*       Parameter  Datatype     const/volatile  Input/Output/Both
-*       w          pkw *        -               IN/OUT
-*       n_rman     uint32_t     -               IN
-*       n_cman     uint32_t     -               IN
-*       rev        one_xguid *  const           IN
-*       o          nobj *       const           IN
-*       n          size_t       -               IN
-*       group      one_xguid *  const           IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               IN/OUT
+*       n_rman     uint32_t            -               IN
+*       n_cman     uint32_t            -               IN
+*       rev        one_xguid *         const           IN
+*       roots      dsc$descriptor_a *  const           IN
+*       group      one_xguid *         const           IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
 *               valid pkw.
@@ -5458,27 +6067,32 @@ static void w_new_group(pkw *w, const one_xguid *id, const nobj *o, size_t n)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void w_new_cell(pkw *w, uint32_t n_rman, uint32_t n_cman, const one_xguid *rev, const nobj *o, size_t n,
-                       const one_xguid *group)
+static void w_new_cell(pkw *w, uint32_t n_rman, uint32_t n_cman, const one_xguid *rev,
+                       const struct dsc$descriptor_a *roots, const one_xguid *group)
 {
     BLK_IN(w, pkw);
+    ARR_IN(roots);
     one_xguid none, root;
-    size_t i;
+    const nobj *o;
+    size_t i, n = arr_count(roots);
     mem_fill(&none, 0, sizeof none);
-    mem_move(root.guid, K_REV_ROOT, 16);
+    xg_const(&root, &K_REV_ROOT, 0u);
     w_elem_start(w, n_rman, DE_REVISION_MANIFEST);
     w_start(w, SO_RM, 0, sz_xguid(rev) + sz_xguid(&none));
     w_xguid(w, rev);
     w_xguid(w, &none);
+    /* the objects in roots are the revision's roots, of roles 1, 2, ... */
     for (i = 0; i < n; i++) {
+        o = (const nobj *) arr_ref(roots, i, sizeof(nobj));
         root.n = (uint32_t) i + 1u;
-        w_start(w, SO_RM_ROOT, 0, sz_xguid(&root) + sz_xguid(&o[i].key));
+        w_start(w, SO_RM_ROOT, 0, sz_xguid(&root) + sz_xguid(&o->key));
         w_xguid(w, &root);
-        w_xguid(w, &o[i].key);
+        w_xguid(w, &o->key);
     }
     w_start(w, SO_RM_GROUP, 0, sz_xguid(group));
     w_xguid(w, group);
@@ -5512,6 +6126,7 @@ static void w_new_cell(pkw *w, uint32_t n_rman, uint32_t n_cman, const one_xguid
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its check of w strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5520,8 +6135,7 @@ static size_t w_new_cell_id(pkw *w, const one_xguid *space)
 {
     BLK_IN_OPT(w, pkw);
     one_xguid ctx;
-    mem_move(ctx.guid, K_ROOT_DATA, 16);
-    ctx.n = 1u;
+    xg_const(&ctx, &K_ROOT_DATA, 1u);
     if (w) {
         BLK_IN(w, pkw);
         w_xguid(w, &ctx);
@@ -5553,6 +6167,7 @@ static size_t w_new_cell_id(pkw *w, const one_xguid *space)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New (a new section through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5561,38 +6176,43 @@ static void w_emit_new(pkw *w, const nsec *s)
 {
     BLK_IN(w, pkw);
     one_xguid si, none, space, rev, group, root, header_space, x;
+    struct dsc$descriptor_a all, header, roots;
     mem_fill(&none, 0, sizeof none);
     xg_of(w, &si, NEW_SI);
     xg_of(w, &space, NEW_SPACE);
     xg_of(w, &rev, NEW_REV);
     xg_of(w, &group, NEW_GROUP);
-    mem_move(header_space.guid, K_HEADER_SPACE, 16);
-    header_space.n = 1u;
-
+    xg_const(&header_space, &K_HEADER_SPACE, 1u);
+    /* the three objects: the header cell's (the first), the root object
+     * space's (the other two) */
+    ARR_OF(all, s->obj);
+    arr_head(&header, &all, 1);
+    arr_tail(&roots, &all, 1);
     w->len = 0;
     w->ser = 0;
     w_put_head(w, &si, &none, (uint8_t) NEW_FLAGS);
+
     /* the header cell: its object, its revision, its cell manifest */
-    w_new_group(w, &s->header_group, &s->obj[0], 1);
-    w_new_cell(w, NEW_HEADER_RMAN, NEW_HEADER_CMAN, &s->header_rev, &s->obj[0], 1, &s->header_group);
+    w_new_group(w, &s->header_group, &header);
+    w_new_cell(w, NEW_HEADER_RMAN, NEW_HEADER_CMAN, &s->header_rev, &header, &s->header_group);
     /* the root object space: the section node (role 1), its metadata (2) */
-    w_new_group(w, &group, &s->obj[1], 2);
-    w_new_cell(w, NEW_RMAN, NEW_CMAN, &rev, &s->obj[1], 2, &group);
+    w_new_group(w, &group, &roots);
+    w_new_cell(w, NEW_RMAN, NEW_CMAN, &rev, &roots, &group);
+
     /* the storage manifest: a section's schema, the two roots */
     w_elem_start(w, NEW_SMAN, DE_STORAGE_MANIFEST);
     w_start(w, SO_SM_SCHEMA, 0, 16);
-    w_bytes(w, K_SCHEMA_ONE, 16);
-    mem_move(root.guid, K_ROOT_HEADER, 16);
-    root.n = 1u;
+    w_dx(w, &K_SCHEMA_ONE);
+    xg_const(&root, &K_ROOT_HEADER, 1u);
     w_start(w, SO_SM_ROOT, 0, sz_xguid(&root) + w_new_cell_id((pkw *) 0, &header_space));
     w_xguid(w, &root);
     (void) w_new_cell_id(w, &header_space);
-    mem_move(root.guid, K_ROOT_DATA, 16);
-    root.n = 2u;
+    xg_const(&root, &K_ROOT_DATA, 2u);
     w_start(w, SO_SM_ROOT, 0, sz_xguid(&root) + w_new_cell_id((pkw *) 0, &space));
     w_xguid(w, &root);
     (void) w_new_cell_id(w, &space);
     w_end(w, SO_DATA_ELEMENT);
+
     /* the storage index: the manifest, the two cells, the two revisions */
     w_elem_start(w, NEW_SI, DE_STORAGE_INDEX);
     xg_of(w, &x, NEW_SMAN);
@@ -5670,7 +6290,9 @@ unsigned int one_pkg_new_section(unsigned int zone, one_rand_fn rnd, const struc
     static const uint8_t nul[2] = { 0, 0 };
     pkw w;
     nsec *s;
-    struct dsc64$descriptor v;
+    nobj *header, *node, *meta;
+    struct dsc$descriptor_a objs;
+    struct dsc64$descriptor v, fv, av, rv, gv;
     uint8_t file[16], ancestor[16], entity[16];
     uint32_t crc, reg;
     size_t i, sized;
@@ -5687,11 +6309,14 @@ unsigned int one_pkg_new_section(unsigned int zone, one_rand_fn rnd, const struc
     dsc64_init(&w.out);
     dsc64_init(&w.p.file);
     w.p.zone = zone;
+    /* the reader's tables empty: nothing reads a file here, but pk_free
+     * gives back what pk_empty described */
+    pk_empty(&w.p);
     w.st = ONE_S_OK;
     w.put = 1;
     w.serials = 1;
     mem_fill(ancestor, 0, sizeof ancestor);
-    if (!w_guid(rnd, w.gid) || !w_guid(rnd, w.gser) || !w_guid(rnd, file) || !w_guid(rnd, entity)) {
+    if (!w_guid(rnd, &w.gid) || !w_guid(rnd, &w.gser) || !w_guid(rnd, &file) || !w_guid(rnd, &entity)) {
         ONE_WHY(why, "no random bytes for a new GUID");
         return ONE_E_BADARG;
     }
@@ -5706,32 +6331,44 @@ unsigned int one_pkg_new_section(unsigned int zone, one_rand_fn rnd, const struc
     dsc64_view(&v, nul, sizeof nul);
     crc = ONE_CRC32_FINAL(one_crc32_run(reg, &v));
 
+    /* the three objects, each by its place in the table */
+    ARR_OF(objs, s->obj);
+    header = nobj_at(&objs, 0);
+    node = nobj_at(&objs, 1);
+    meta = nobj_at(&objs, 2);
+
     /* the header cell's object, and its revision and group (2.7.2) */
-    mem_move(s->obj[0].key.guid, K_HEADER_OBJECT, 16);
-    s->obj[0].key.n = 1u;
-    nset_guid(&s->obj[0], PRID_FILE_IDENTITY, file);
-    nset_guid(&s->obj[0], PRID_FILE_ANCESTOR, ancestor);
-    nset_u32(&s->obj[0], PRID_FILE_CODE, FFV_ONE);
-    nset_u32(&s->obj[0], PRID_FILE_NAME_CRC, crc);
+    xg_const(&header->key, &K_HEADER_OBJECT, 1u);
+    nset_guid(header, PRID_FILE_IDENTITY, &file);
+    nset_guid(header, PRID_FILE_ANCESTOR, &ancestor);
+    nset_u32(header, PRID_FILE_CODE, FFV_ONE);
+    nset_u32(header, PRID_FILE_NAME_CRC, crc);
+    /* byte by byte through the views of the five GUIDs */
+    dsc64_view(&fv, file, sizeof file);
+    dsc64_view(&av, ancestor, sizeof ancestor);
+    dsc64_view(&rv, s->header_rev.guid, sizeof s->header_rev.guid);
+    dsc64_view(&gv, s->header_group.guid, sizeof s->header_group.guid);
     for (i = 0; i < 16; i++) {
-        s->header_rev.guid[i] = (uint8_t) (file[i] ^ ancestor[i] ^ K_HEADER_REV_XOR[i]);
-        s->header_group.guid[i] = (uint8_t) (s->header_rev.guid[i] ^ K_HEADER_GROUP_XOR[i]);
+        wr_u8(&rv, i, rd_u8(&fv, i) ^ rd_u8(&av, i) ^ rd_u8(&K_HEADER_REV_XOR, i));
+        wr_u8(&gv, i, rd_u8(&rv, i) ^ rd_u8(&K_HEADER_GROUP_XOR, i));
     }
     s->header_rev.n = crc ^ (uint32_t) FFV_ONE;
     s->header_group.n = s->header_rev.n ^ HEADER_GROUP_XOR_N;
     /* the section node and its metadata ([MS-ONE] 2.2.17, 2.2.31) */
-    s->obj[1].jcid = JCID_SECTION_NODE;
-    xg_of(&w, &s->obj[1].key, NEW_NODE);
-    nset_guid(&s->obj[1], PRID_ENTITY_GUID, entity);
-    nset_u64(&s->obj[1], PRID_TOPOLOGY_TIME, created);
-    s->obj[2].jcid = JCID_SECTION_META;
-    xg_of(&w, &s->obj[2].key, NEW_META);
-    nset_u32(&s->obj[2], PRID_NOTEBOOK_COLOUR, colour);
-    nset_u32(&s->obj[2], PRID_SCHEMA_READ, SCHEMA_REVISION);
-    nset_u32(&s->obj[2], PRID_SCHEMA_WRITE, SCHEMA_REVISION);
-    if (!nset_done(&s->obj[0]) || !nset_done(&s->obj[1]) || !nset_done(&s->obj[2])) {
-        W_FAIL(&w, ONE_E_CORRUPT, "internal: a new object's properties do not fit");
-        goto done;
+    node->jcid = JCID_SECTION_NODE;
+    xg_of(&w, &node->key, NEW_NODE);
+    nset_guid(node, PRID_ENTITY_GUID, &entity);
+    nset_u64(node, PRID_TOPOLOGY_TIME, created);
+    meta->jcid = JCID_SECTION_META;
+    xg_of(&w, &meta->key, NEW_META);
+    nset_u32(meta, PRID_NOTEBOOK_COLOUR, colour);
+    nset_u32(meta, PRID_SCHEMA_READ, SCHEMA_REVISION);
+    nset_u32(meta, PRID_SCHEMA_WRITE, SCHEMA_REVISION);
+    {
+        /* fixed sets, far below NSET_IDS and NSET_DATA: one that does not
+         * fit is this code's error (README, coding standard 20) */
+        int done0 = nset_done(header), done1 = nset_done(node), done2 = nset_done(meta);
+        PROGRAM_ERROR_IF(!done0 || !done1 || !done2, "a new section's object does not fit its property set");
     }
 
     /* size, allocate, write */
@@ -5739,16 +6376,22 @@ unsigned int one_pkg_new_section(unsigned int zone, one_rand_fn rnd, const struc
     w_emit_new(&w, s);
     if (w.st != ONE_S_OK) goto done;
     sized = w.len;
-    if (!$VMS_STATUS_SUCCESS(dsc64_get1(&w.out, (uint64_t) sized, zone))) { W_FAIL(&w, ONE_E_NOMEM, "out of memory"); goto done; }
+    if (!$VMS_STATUS_SUCCESS(dsc64_get1(&w.out, (uint64_t) sized, zone))) {
+        W_FAIL(&w, ONE_E_NOMEM, "out of memory");
+        goto done;
+    }
     w.writing = 1;
     w_emit_new(&w, s);
-    if (w.st == ONE_S_OK && w.len != sized) W_FAIL(&w, ONE_E_CORRUPT, "internal: the two passes of the writer disagree");
+    /* the writing pass wrote what the sizing pass counted: anything else is
+     * this code's error, not the file's (README, coding standard 20) */
+    PROGRAM_ERROR_IF(w.st == ONE_S_OK && w.len != sized, "the two passes of the writer disagree");
     if (w.st == ONE_S_OK) {
         mem_move(out, &w.out, sizeof *out);
         dsc64_init(&w.out);
     }
 done:
     if (w.out.dsc64$pq_pointer) dsc64_free1(&w.out, zone);
+    pk_free(&w.p);
     zfree(zone, s);
     mem_fill(file, 0, sizeof file);
     mem_fill(entity, 0, sizeof entity);
@@ -5769,11 +6412,10 @@ done:
 *
 * Parameters:
 *
-*       Parameter  Datatype     const/volatile  Input/Output/Both
-*       o          nobj *       -               IN/OUT
-*       prid       uint32_t     -               IN
-*       keys       one_xguid *  const           IN
-*       n          size_t       -               IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       o          nobj *              -               IN/OUT
+*       prid       uint32_t            -               IN
+*       keys       dsc$descriptor_a *  const           IN
 *
 * Side effects: None.
 *
@@ -5781,41 +6423,79 @@ done:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void nset_refs(nobj *o, uint32_t prid, const one_xguid *keys, size_t n)
+static void nset_refs(nobj *o, uint32_t prid, const struct dsc$descriptor_a *keys)
 {
+    ARR_IN(keys);
     static const $DESCRIPTOR(k_none, "");
+    struct dsc$descriptor_a refs;
+    one_xguid k;
     uint32_t type = (prid >> 26) & 0x1Fu;
-    size_t i;
+    size_t i, n = arr_count(keys);
+    ARR_OF(refs, o->refs);
     if ((type != 0x8u && type != 0x9u) || (type == 0x8u && n != 1u) || n > NSET_REFS - o->nrefs) {
         o->full = 1;
     } else {
-        for (i = 0; i < n; i++) mem_move(&o->refs[o->nrefs++], &keys[i], sizeof keys[i]);
+        /* each key copied out of the caller's table and into the object's,
+         * both by index through their array descriptors */
+        for (i = 0; i < n; i++) {
+            arr_get(&k, sizeof k, keys, i);
+            arr_put(&refs, o->nrefs++, &k, sizeof k);
+        }
         if (type == 0x9u) nset_u32(o, prid, (uint32_t) n);
         else nset_add(o, prid, &k_none);
     }
 }
 
 /*
-* Function: nset_spaces
+* Function: nset_ref
 *
-* Description: A property that references object spaces (an
-*              ArrayOfObjectSpaceIDs, type 0xB): the spaces cells (n Cell IDs:
-*              a space's default context and the space, as OneNote writes such
-*              a reference in the packaging) are noted in the set's references
-*              to spaces, and the value is their count, four bytes. As
-*              nset_refs for what marks the set full.
+* Description: nset_refs for one object: key as an array of one element.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       o          nobj *       -               IN/OUT
+*       prid       uint32_t     -               IN
+*       key        one_xguid *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nset_ref(nobj *o, uint32_t prid, const one_xguid *key)
+{
+    struct dsc$descriptor_a one;
+    arr_view(&one, key, sizeof *key, 1);
+    nset_refs(o, prid, &one);
+}
+
+/*
+* Function: nset_space
+*
+* Description: A property that references one object space (an
+*              ArrayOfObjectSpaceIDs, type 0xB, of one element): the space's
+*              cell (its Cell ID: a space's default context and the space, as
+*              OneNote writes such a reference in the packaging) is noted in
+*              the set's references to spaces, and the value is their count,
+*              four bytes. As nset_refs for what marks the set full.
 *
 * Parameters:
 *
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       o          nobj *    -               IN/OUT
 *       prid       uint32_t  -               IN
-*       cells      cellid *  const           IN
-*       n          size_t    -               IN
+*       cell       cellid *  const           IN
 *
 * Side effects: None.
 *
@@ -5827,14 +6507,15 @@ static void nset_refs(nobj *o, uint32_t prid, const one_xguid *keys, size_t n)
 * Copyright: (C) Bruli, 2026
 *
 */
-static void nset_spaces(nobj *o, uint32_t prid, const cellid *cells, size_t n)
+static void nset_space(nobj *o, uint32_t prid, const cellid *cell)
 {
-    size_t i;
-    if (((prid >> 26) & 0x1Fu) != 0xBu || n > NSET_REFS - o->ncells) {
+    struct dsc$descriptor_a cells;
+    ARR_OF(cells, o->cells);
+    if (((prid >> 26) & 0x1Fu) != 0xBu || o->ncells >= NSET_REFS) {
         o->full = 1;
     } else {
-        for (i = 0; i < n; i++) mem_move(&o->cells[o->ncells++], &cells[i], sizeof cells[i]);
-        nset_u32(o, prid, (uint32_t) n);
+        arr_put(&cells, o->ncells++, cell, sizeof *cell);
+        nset_u32(o, prid, 1u);
     }
 }
 
@@ -5887,17 +6568,21 @@ static void nset_bool(nobj *o, uint32_t prid, int v)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void nset_small(nobj *o, uint32_t prid, uint32_t v)
 {
-    uint8_t b[2];
+    uint8_t b_[2];
+    struct dsc64$descriptor b;
     struct dsc$descriptor d;
-    size_t n = ((prid >> 26) & 0x1Fu) == 0x3u ? 1u : 2u;
-    put_le(b, v, n);
-    dsc_view(&d, b, n);
+    unsigned int n = ((prid >> 26) & 0x1Fu) == 0x3u ? 1u : 2u;
+    mem_fill(b_, 0, sizeof b_);
+    dsc64_view(&b, b_, sizeof b_);
+    wr_bytes(&b, 0, v, n);
+    (void) dsc64_text(&d, &b, 0, n);
     nset_add(o, prid, &d);
 }
 
@@ -5976,6 +6661,7 @@ static void nset_text(nobj *o, uint32_t prid, const struct dsc64$descriptor *tex
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
 *   2026-12-13  Bruli       Claude       The status of the view asked: no view, no property
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5983,18 +6669,17 @@ static void nset_text(nobj *o, uint32_t prid, const struct dsc64$descriptor *tex
 static void nset_ascii(nobj *o, uint32_t prid, const struct dsc$descriptor *ascii)
 {
     DSC_IN(ascii);
-    uint8_t u[64];
-    struct dsc64$descriptor t;
+    uint8_t u_[64];
+    struct dsc64$descriptor u, t;
     size_t i, n = ascii->dsc$w_length;
-    if (n > sizeof u / 2u) {
+    dsc64_view(&u, u_, sizeof u_);
+    if (n > sizeof u_ / 2u) {
         o->full = 1;
     } else {
-        for (i = 0; i < n; i++) {
-            u[2u * i] = (uint8_t) ascii->dsc$a_pointer[i];
-            u[2u * i + 1u] = 0;
-        }
-        if ($VMS_STATUS_SUCCESS(dsc64_view(&t, u, 2u * n))) nset_text(o, prid, &t);
-        else o->full = 1;
+        /* each character a UTF-16 code unit, through the two views */
+        for (i = 0; i < n; i++) wr_le16(&u, 2u * i, ch_at(ascii, i));
+        dsc64_part(&t, &u, 0, 2u * n);
+        nset_text(o, prid, &t);
     }
 }
 
@@ -6135,8 +6820,9 @@ static void nset_ascii(nobj *o, uint32_t prid, const struct dsc$descriptor *asci
 #define FT_PER_SECOND     10000000ull
 
 /* RgOutlineIndentDistance of the model's title outline: its 20 bytes */
-static const uint8_t K_TITLE_INDENTS[20] = {
+static const uint8_t K_TITLE_INDENTS_[20] = {
     0x04,0x00,0x00,0x00, 0x00,0x00,0x00,0x00, 0x00,0x00,0x00,0x00, 0x00,0x00,0x40,0x3F, 0x00,0x00,0x40,0x3F };
+static const $BYTES64(K_TITLE_INDENTS, K_TITLE_INDENTS_);
 
 /* the numbers of the new parts under the request's GUID */
 enum {
@@ -6187,6 +6873,7 @@ typedef struct { uint32_t role; one_xguid key; int found; } wroot;
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6202,7 +6889,7 @@ static int w_root_part(pk *p, const soh *h, void *ctx)
         c_xguid(p, &c, &root);
         c_xguid(p, &c, &obj);
         if (c.bad) { PK_WHY(p, "packaging: a root of a revision manifest is malformed"); return 0; }
-        if (xis(&root, r->role, K_REV_ROOT)) {
+        if (xis(&root, r->role, &K_REV_ROOT)) {
             mem_move(&r->key, &obj, sizeof obj);
             r->found = 1;
         }
@@ -6236,6 +6923,7 @@ static int w_root_part(pk *p, const soh *h, void *ctx)
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
 *   2026-12-13  Bruli       Claude       The search for the cell ends by its condition, not by a break
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6244,90 +6932,131 @@ static int w_root_of(pkw *w, const one_xguid *osid, uint32_t role, one_xguid *ke
 {
     BLK_IN(w, pkw);
     pk *p = &w->p;
-    const delem *cm, *e, **chain;
+    struct dsc$descriptor_a chain;
+    delem cm, e;
+    wmap m;
     one_xguid rev;
     rhead h;
     wroot r;
-    size_t i, k, nchain = 0;
+    size_t i, k, at, nchain = 0, found = (size_t) -1;
     int ok = 1;
 
     /* the space's cell: the first mapping of the default context and osid */
-    i = 0;
-    while (i < w->nwm &&
-           !(w->wm[i].type == SO_SI_CELL && xis(&w->wm[i].cell.a, 1, K_ROOT_DATA) && xeq(&w->wm[i].cell.b, osid)))
-        i++;
-    if (i == w->nwm) { W_FAIL(w, ONE_E_CORRUPT, "cobalt: the section's root object space has no cell"); return 0; }
-    cm = find_elem(p, &w->wm[i].map, DE_CELL_MANIFEST);
-    if (!cm) { W_FAIL(w, ONE_E_CORRUPT, "cobalt: the root object space's cell manifest is missing"); return 0; }
+    for (i = 0; found == (size_t) -1 && i < w->nwm; i++) {
+        arr_get(&m, sizeof m, &w->wm, i);
+        if (m.type == SO_SI_CELL && xis(&m.cell.a, 1, &K_ROOT_DATA) && xeq(&m.cell.b, osid)) found = i;
+    }
+    if (found == (size_t) -1) {
+        W_FAIL(w, ONE_E_CORRUPT, "cobalt: the section's root object space has no cell");
+        return 0;
+    }
+    arr_get(&m, sizeof m, &w->wm, found);
+    at = find_elem(p, &m.map, DE_CELL_MANIFEST);
+    if (at == (size_t) -1) {
+        W_FAIL(w, ONE_E_CORRUPT, "cobalt: the root object space's cell manifest is missing");
+        return 0;
+    }
+    arr_get(&cm, sizeof cm, &p->el, at);
     mem_fill(&rev, 0, sizeof rev);
-    if (!so_each(p, cm->body, SO_DATA_ELEMENT, cur_part, &rev, (size_t *) 0)) {
+    if (!so_each(p, cm.body, SO_DATA_ELEMENT, cur_part, &rev, (size_t *) 0)) {
         W_FAIL(w, ONE_E_CORRUPT, "cobalt: the root object space's cell manifest cannot be read");
         return 0;
     }
-    /* the chain, newest first, bounded and without repeats (as w_space) */
-    chain = (const delem **) zalloc(p->zone, CHAIN_MAX * sizeof(const delem *));
-    if (!chain) { W_FAIL(w, ONE_E_NOMEM, "out of memory"); return 0; }
+
+    /* the chain, newest first, as element indices, bounded and without
+     * repeats (as w_space) */
+    arr_view(&chain, (void *) 0, sizeof(size_t), 0);
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&chain, sizeof(size_t), CHAIN_MAX, p->zone))) {
+        W_FAIL(w, ONE_E_NOMEM, "out of memory");
+        return 0;
+    }
     mem_fill(&r, 0, sizeof r);
     r.role = role;
     while (ok && !r.found && !xnull(&rev)) {
-        e = find_rev(p, &rev);
-        ok = e && nchain < CHAIN_MAX;
-        for (k = 0; ok && k < nchain; k++) ok = chain[k] != e;
+        at = find_rev(p, &rev);
+        ok = at != (size_t) -1 && nchain < CHAIN_MAX;
+        for (k = 0; ok && k < nchain; k++) ok = arr_sz(&chain, k) != at;
         if (ok) {
-            chain[nchain++] = e;
-            ok = so_each(p, e->body, SO_DATA_ELEMENT, w_root_part, &r, (size_t *) 0) && rev_head(p, e, &h);
+            arr_set_sz(&chain, nchain++, at);
+            arr_get(&e, sizeof e, &p->el, at);
+            ok = so_each(p, e.body, SO_DATA_ELEMENT, w_root_part, &r, (size_t *) 0) && rev_head(p, &e, &h);
         }
         if (ok) mem_move(&rev, &h.base, sizeof rev);
     }
-    zfree(p->zone, (void *) chain);
-    if (!r.found) { W_FAIL(w, ONE_E_CORRUPT, "cobalt: the section's root object space declares no section node"); return 0; }
+    arr_free1(&chain, p->zone);
+    if (!r.found) {
+        W_FAIL(w, ONE_E_CORRUPT, "cobalt: the section's root object space declares no section node");
+        return 0;
+    }
     mem_move(key, &r.key, sizeof r.key);
     return 1;
 }
 
-/* where the section node's arrays are split for the new page series: the
- * objects it references begin at after_count (behind their count), the new
- * one goes in at ins_at - after the last of its ElementChildNodesOfSection -
- * and both arrays, the objects' and the object spaces', end at arrays_end */
+/* how w_set_children changes a node's ElementChildNodes */
+#define KIDS_APPEND 0   /* the new ones after the last                     */
+#define KIDS_ALL    1   /* the new ones in place of all of them            */
+#define KIDS_ONE    2   /* the new ones in place of the one named (match)  */
+
+/* where a node's arrays are split for its new children: the objects it
+ * references begin at after_count (behind their count); the new ones
+ * (kids, an array of them) go in at ins_at, in the place of what lies from
+ * there to skip_end (nothing, where skip_end is ins_at: KIDS_APPEND); both
+ * arrays, the objects' and the object spaces', end at arrays_end. Made by
+ * w_set_children, written by w_redeclared_group. */
 typedef struct {
     uint64_t nref;               /* the objects it references, now            */
     size_t   after_count;        /* the first Extended GUID, after the count  */
-    size_t   ins_at;             /* where the new one goes                    */
+    size_t   ins_at;             /* where the new ones go                     */
+    size_t   skip_end;           /* the end of what they replace              */
     size_t   arrays_end;         /* the end of both arrays                    */
+    struct dsc$descriptor_a kids;    /* the new children (one_xguid): a view
+                                      * of the caller's table             */
 } wsplit;
 
 /*
-* Function: w_page_section
+* Function: w_set_children
 *
-* Description: The section node's property set with one more page series, the
-*              new one, ser, at the end of its ElementChildNodesOfSection - or
-*              that property added, with the one series, where the node has
-*              none (a section has no page series by default, [MS-ONE] 2.2.48;
-*              a new section's node has none). The set is read as [MS-ONESTORE]
-*              2.6 lays it out: the stream of object references (OIDs) and,
-*              where present, of object spaces and contexts; the count of
-*              properties, their IDs, their values. A property's objects are
-*              its CompactIDs in OIDs, in the order of the IDs (2.6.1), an
-*              ObjectID one, an ArrayOfObjectIDs as many as its value says; so
-*              the new reference goes in after those of ElementChildNodes, the
-*              array's count grows by one, and the OIDs count too. The same
-*              place in the object's Extended GUID array takes the new series'
-*              identity (sp says where; w_page_root writes the arrays). Every
-*              other byte is copied as it was. A set with a property that holds
-*              properties (types 0x10, 0x11), whose references this does not
-*              count, or whose references do not add up, is refused. 1 with the
-*              new set in pg->pset (zone memory), or 0 with the reason in w.
+* Description: The property set of the first edited object (w->ob, element 0)
+*              with its children changed: the identities of sp->kids at the end
+*              of its ElementChildNodes (0x24001C20, [MS-ONE] 2.1.12: of a
+*              section its page series, of a page its outlines and pictures, of
+*              an outline its paragraphs) with how KIDS_APPEND, in place of all
+*              of them with KIDS_ALL, in place of the one that is match with
+*              KIDS_ONE (none: it is taken away) - or that property added where
+*              the node has none (a section has no page series by default,
+*              [MS-ONE] 2.2.48, and a page with nothing but its title has no
+*              element children). The set is read as [MS-ONESTORE] 2.6 lays it
+*              out: the stream of object references (OIDs) and, where present,
+*              of object spaces and contexts; the count of properties, their
+*              IDs, their values. A property's objects are its CompactIDs in
+*              OIDs, in the order of the IDs (2.6.1), an ObjectID one, an
+*              ArrayOfObjectIDs as many as its value says; so the new
+*              references go in where those of ElementChildNodes are, the
+*              array's count and the OIDs count change by as many as were added
+*              and taken away. The same place in the object's Extended GUID
+*              array takes the new children's identities (sp says where;
+*              w_redeclared_group writes the arrays). Every other byte is
+*              copied as it was. A set with a property that holds properties
+*              (types 0x10, 0x11), whose references this does not count, or
+*              whose references do not add up, is refused; so is a match that
+*              is not a child of the node (the section changed). 1 with the new
+*              set in pset (zone memory) and the number of objects it
+*              references in *nref, or 0 with the reason in w.
 *
 * Parameters:
 *
-*       Parameter  Datatype     const/volatile  Input/Output/Both
-*       w          pkw *        -               IN/OUT
-*       pg         npage *      -               IN/OUT
-*       ser        one_xguid *  const           IN
-*       sp         wsplit *     -               OUT
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               IN/OUT
+*       pset       dsc64$descriptor *  -               IN/OUT
+*       nref       uint64_t *          -               OUT
+*       how        int                 -               IN
+*       match      one_xguid *         const           IN
+*       sp         wsplit *            -               IN/OUT
 *
-* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
-*               valid pkw or pg is not a valid npage.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if pset is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
 *
 * Change history:
 *
@@ -6335,45 +7064,54 @@ typedef struct {
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
 *   2026-12-13  Bruli       Claude       A count of references from the file compared with what is left, then added
 *   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Any node, any number of new children, in place of all or of one (outlines rewritten, things taken away)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int w_page_section(pkw *w, npage *pg, const one_xguid *ser, wsplit *sp)
+static int w_set_children(pkw *w, struct dsc64$descriptor *pset, uint64_t *nref, int how, const one_xguid *match,
+                          wsplit *sp)
 {
     BLK_IN(w, pkw);
-    BLK_IN(pg, npage);
-    const wobj *o = &w->ob[0];
+    DSC64_IN(pset);
+    ARR_IN(&sp->kids);
     const struct dsc64$descriptor *img = &w->p.file;
     struct dsc64$descriptor part;
-    uint8_t b[4];
-    size_t at = o->pset_at, end = o->pset_at + o->pset_len, oids_at, streams_end, prids_at, data_at, off;
-    size_t value_at = 0, newlen, put, k;
-    uint32_t h1, h, id, type, nprops = 0, cnt = 0, oid = 0, ins = 0, refs;
-    uint64_t vsize;
+    wobj o;
+    size_t at, end, oids_at, streams_end, prids_at, data_at, off;
+    size_t value_at = 0, newlen, put, k, n = arr_count(&sp->kids);
+    uint32_t h1, h, id, type, nprops = 0, cnt = 0, oid = 0, refs, first = 0, last = 0, from, to;
+    uint64_t vsize, v;
     int found = 0, ok;
     cur c;
     one_xguid g;
 
+    /* the object, and where its property set lies in the image (w_space
+     * found both; every read below is one the file's numbers place, so
+     * through rd_try: a place outside the image is the file's error) */
+    arr_get(&o, sizeof o, &w->ob, 0);
+    at = o.pset_at;
+    end = o.pset_at + o.pset_len;
     /* the streams: OIDs, then OSIDs unless OsidStreamNotPresent, then
      * ContextIDs if the OSIDs header says ExtendedStreamsPresent */
-    ok = dsc64_get(b, 4, img, at);
-    h1 = (uint32_t) b[0] | ((uint32_t) b[1] << 8) | ((uint32_t) b[2] << 16) | ((uint32_t) b[3] << 24);
+    ok = rd_try(img, at, 4, &v);
+    h1 = (uint32_t) v;
     oids_at = at + 4u;
     off = oids_at + 4u * (size_t) (h1 & 0xFFFFFFu);
     if (ok && !(h1 & 0x80000000u)) {
-        ok = dsc64_get(b, 4, img, off);
-        h = (uint32_t) b[0] | ((uint32_t) b[1] << 8) | ((uint32_t) b[2] << 16) | ((uint32_t) b[3] << 24);
+        ok = rd_try(img, off, 4, &v);
+        h = (uint32_t) v;
         off += 4u + 4u * (size_t) (h & 0xFFFFFFu);
         if (ok && (h & 0x40000000u)) {
-            ok = dsc64_get(b, 4, img, off);
-            h = (uint32_t) b[0] | ((uint32_t) b[1] << 8) | ((uint32_t) b[2] << 16) | ((uint32_t) b[3] << 24);
+            ok = rd_try(img, off, 4, &v);
+            h = (uint32_t) v;
             off += 4u + 4u * (size_t) (h & 0xFFFFFFu);
         }
     }
     streams_end = off;
-    ok = ok && streams_end <= end && dsc64_get(b, 2, img, off);
-    nprops = (uint32_t) b[0] | ((uint32_t) b[1] << 8);
+    ok = ok && streams_end <= end && rd_try(img, off, 2, &v);
+    nprops = (uint32_t) v;
     prids_at = off + 2u;
     data_at = prids_at + 4u * (size_t) nprops;
     off = data_at;
@@ -6381,8 +7119,8 @@ static int w_page_section(pkw *w, npage *pg, const one_xguid *ser, wsplit *sp)
     /* the properties in order: each value's size by its type (2.6.6), and
      * the objects each references */
     for (k = 0; ok && k < nprops; k++) {
-        ok = dsc64_get(b, 4, img, prids_at + 4u * k);
-        id = (uint32_t) b[0] | ((uint32_t) b[1] << 8) | ((uint32_t) b[2] << 16) | ((uint32_t) b[3] << 24);
+        ok = rd_try(img, prids_at + 4u * k, 4, &v);
+        id = (uint32_t) v;
         type = (id >> 26) & 0x1Fu;
         vsize = 0;
         refs = 0;
@@ -6393,8 +7131,8 @@ static int w_page_section(pkw *w, npage *pg, const one_xguid *ser, wsplit *sp)
         else if (type == 0x8u) refs = 1;
         else if (type == 0x7u || type == 0x9u || type == 0xBu || type == 0xDu) {
             /* a length, or a count of references, in four bytes */
-            ok = ok && dsc64_get(b, 4, img, off);
-            cnt = (uint32_t) b[0] | ((uint32_t) b[1] << 8) | ((uint32_t) b[2] << 16) | ((uint32_t) b[3] << 24);
+            ok = ok && rd_try(img, off, 4, &v);
+            cnt = (uint32_t) v;
             vsize = type == 0x7u ? 4u + (uint64_t) cnt : 4u;
             if (type == 0x9u) refs = cnt;
         } else if (type != 0x1u && type != 0x2u && type != 0xAu && type != 0xCu) {
@@ -6406,9 +7144,11 @@ static int w_page_section(pkw *w, npage *pg, const one_xguid *ser, wsplit *sp)
          * and a sum that wrapped could pass for the right one below */
         ok = ok && refs <= (h1 & 0xFFFFFFu) - oid;
         if (ok && (id & 0x7FFFFFFFu) == PRID_ELEMENT_CHILDREN) {
+            /* its references are the OIDs from first to last (excluded) */
             found = 1;
             value_at = off;
-            ins = oid + refs;
+            first = oid;
+            last = oid + refs;
         }
         ok = ok && vsize <= (uint64_t) (end - off);
         if (ok) {
@@ -6416,87 +7156,106 @@ static int w_page_section(pkw *w, npage *pg, const one_xguid *ser, wsplit *sp)
             off += (size_t) vsize;
         }
     }
-    if (!ok || oid != (h1 & 0xFFFFFFu) || (uint64_t) oid != o->nref || o->ncell != 0) {
-        W_FAIL(w, ONE_E_UNSUPPORTED, "cobalt: the section node's property set is not one this writer can extend");
+    if (!ok || oid != (h1 & 0xFFFFFFu) || (uint64_t) oid != o.nref || o.ncell != 0) {
+        W_FAIL(w, ONE_E_UNSUPPORTED, "cobalt: the node's property set is not one this writer can extend");
         return 0;
     }
-    if (!found) ins = oid;
+    if (!found) first = last = oid;
+    /* the Extended GUID array: its count, then each identity. Which of the
+     * children the new ones replace - from from to to (excluded), among the
+     * OIDs - and where they are in the array: ins_at before the from-th,
+     * skip_end before the to-th */
+    from = how == KIDS_APPEND ? last : first;
+    to = last;
+    cur_init(&w->p, &c, o.arrays_at, o.arrays_end);
+    sp->nref = c_cu64(&w->p, &c);
+    sp->after_count = c.at;
+    sp->ins_at = sp->skip_end = c.at;
+    if (how == KIDS_ONE) to = from;
+    for (k = 0; !c.bad && k < (size_t) sp->nref; k++) {
+        /* where this identity begins, as the file has it (its encoding
+         * need not be the shortest one, so it is not worked out back from
+         * its end) */
+        size_t begins = c.at;
+        if (k == (size_t) from) sp->ins_at = begins;
+        if (k == (size_t) to) sp->skip_end = begins;
+        c_xguid(&w->p, &c, &g);
+        if (how == KIDS_ONE && to == from && k >= first && k < last && xeq(&g, match)) {
+            /* the one to replace: from this one to the next */
+            from = (uint32_t) k;
+            to = (uint32_t) k + 1u;
+            sp->ins_at = begins;
+        }
+    }
+    /* what lies after the last identity, where from or to is the count */
+    if ((size_t) from == (size_t) sp->nref) sp->ins_at = c.at;
+    if ((size_t) to == (size_t) sp->nref) sp->skip_end = c.at;
+    sp->arrays_end = o.arrays_end;
+    if (c.bad || sp->nref != o.nref) {
+        W_FAIL(w, ONE_E_CORRUPT, "cobalt: the node's references do not match its property set");
+        return 0;
+    }
+    if (how == KIDS_ONE && to == from) {
+        W_FAIL(w, ONE_E_GONE, "cobalt: what is to be replaced or taken away is not on the page any more");
+        return 0;
+    }
 
-    /* the new set: OIDs with the new CompactID at ins, the other streams,
-     * the IDs (and the new one at the end where the property was missing),
-     * the values (the count of ElementChildNodes one more, or the new count
-     * of 1 after the last value), and whatever followed the values */
-    newlen = o->pset_len + 4u + (found ? 0u : 8u);
-    if (!$VMS_STATUS_SUCCESS(dsc64_get1(&pg->pset, (uint64_t) newlen, w->p.zone))) {
+    /* the new set: OIDs with the new CompactIDs in place of from..to, the
+     * other streams, the IDs (and the new one at the end where the property
+     * was missing), the values (ElementChildNodes' count as it is now, or a
+     * new count after the last value), and whatever followed the values.
+     * The numbers are written through pset's descriptor (wr_bytes: newlen
+     * counts them, so one outside is this code's error), the parts of the
+     * old set copied with dsc64_put */
+    newlen = o.pset_len + 4u * n - 4u * (size_t) (to - from) + (found ? 0u : 8u);
+    if (!$VMS_STATUS_SUCCESS(dsc64_get1(pset, (uint64_t) newlen, w->p.zone))) {
         W_FAIL(w, ONE_E_NOMEM, "out of memory");
         return 0;
     }
     put = 0;
-    put_le(b, (uint64_t) ((h1 & 0xFF000000u) | (oid + 1u)), 4);
-    ok = $VMS_STATUS_SUCCESS(dsc64_view(&part, b, 4)) && dsc64_put(&pg->pset, put, &part);
+    wr_le32(pset, put, (h1 & 0xFF000000u) | (oid - (to - from) + (uint32_t) n));
     put += 4;
-    dsc64_part(&part, img, oids_at, 4u * (uint64_t) ins);
-    ok = ok && dsc64_put(&pg->pset, put, &part);
-    put += 4u * (size_t) ins;
-    put_le(b, (uint64_t) (ser->n & 0xFFu), 4);
-    ok = ok && $VMS_STATUS_SUCCESS(dsc64_view(&part, b, 4)) && dsc64_put(&pg->pset, put, &part);
-    put += 4;
-    dsc64_part(&part, img, oids_at + 4u * (uint64_t) ins, streams_end - oids_at - 4u * (size_t) ins);
-    ok = ok && dsc64_put(&pg->pset, put, &part);
-    put += streams_end - oids_at - 4u * (size_t) ins;
-    put_le(b, (uint64_t) (nprops + (found ? 0u : 1u)), 2);
-    ok = ok && $VMS_STATUS_SUCCESS(dsc64_view(&part, b, 2)) && dsc64_put(&pg->pset, put, &part);
+    dsc64_part(&part, img, oids_at, 4u * (uint64_t) from);
+    ok = dsc64_put(pset, put, &part);
+    put += 4u * (size_t) from;
+    for (k = 0; k < n; k++) {
+        arr_get(&g, sizeof g, &sp->kids, k);
+        wr_le32(pset, put, g.n & 0xFFu);
+        put += 4;
+    }
+    dsc64_part(&part, img, oids_at + 4u * (uint64_t) to, streams_end - oids_at - 4u * (size_t) to);
+    ok = ok && dsc64_put(pset, put, &part);
+    put += streams_end - oids_at - 4u * (size_t) to;
+    wr_le16(pset, put, nprops + (found ? 0u : 1u));
     put += 2;
     dsc64_part(&part, img, prids_at, 4u * (uint64_t) nprops);
-    ok = ok && dsc64_put(&pg->pset, put, &part);
+    ok = ok && dsc64_put(pset, put, &part);
     put += 4u * (size_t) nprops;
     if (!found) {
-        put_le(b, PRID_ELEMENT_CHILDREN, 4);
-        ok = ok && $VMS_STATUS_SUCCESS(dsc64_view(&part, b, 4)) && dsc64_put(&pg->pset, put, &part);
+        wr_le32(pset, put, PRID_ELEMENT_CHILDREN);
         put += 4;
         dsc64_part(&part, img, data_at, off - data_at);
-        ok = ok && dsc64_put(&pg->pset, put, &part);
+        ok = ok && dsc64_put(pset, put, &part);
         put += off - data_at;
-        put_le(b, 1u, 4);
-        ok = ok && $VMS_STATUS_SUCCESS(dsc64_view(&part, b, 4)) && dsc64_put(&pg->pset, put, &part);
+        wr_le32(pset, put, (uint32_t) n);
         put += 4;
         value_at = off;
     } else {
         dsc64_part(&part, img, data_at, value_at - data_at);
-        ok = ok && dsc64_put(&pg->pset, put, &part);
+        ok = ok && dsc64_put(pset, put, &part);
         put += value_at - data_at;
-        ok = ok && dsc64_get(b, 4, img, value_at);
-        cnt = (uint32_t) b[0] | ((uint32_t) b[1] << 8) | ((uint32_t) b[2] << 16) | ((uint32_t) b[3] << 24);
-        put_le(b, (uint64_t) cnt + 1u, 4);
-        ok = ok && $VMS_STATUS_SUCCESS(dsc64_view(&part, b, 4)) && dsc64_put(&pg->pset, put, &part);
+        wr_le32(pset, put, (last - first) - (to - from) + (uint32_t) n);
         put += 4;
         value_at += 4u;
     }
     dsc64_part(&part, img, value_at, end - value_at);
-    ok = ok && dsc64_put(&pg->pset, put, &part);
+    ok = ok && dsc64_put(pset, put, &part);
     put += end - value_at;
-    if (!ok || put != newlen) {
-        W_FAIL(w, ONE_E_CORRUPT, "internal: the section node's new property set does not add up");
-        return 0;
-    }
-
-    /* the Extended GUID array: its count, then each identity; the new one
-     * goes before the ins-th (after the last, when ins is the count) */
-    cur_init(&w->p, &c, o->arrays_at, o->arrays_end);
-    sp->nref = c_cu64(&w->p, &c);
-    sp->after_count = c.at;
-    sp->ins_at = c.at;
-    for (k = 0; !c.bad && k < (size_t) sp->nref; k++) {
-        c_xguid(&w->p, &c, &g);
-        if (k + 1u == (size_t) ins) sp->ins_at = c.at;
-    }
-    sp->arrays_end = o->arrays_end;
-    if (c.bad || sp->nref != o->nref) {
-        W_FAIL(w, ONE_E_CORRUPT, "cobalt: the section node's references do not match its property set");
-        return 0;
-    }
-    sp->nref++;
-    pg->nref = sp->nref;
+    /* newlen counted every part above: a part that does not fit, or a
+     * different sum, is this code's error (README, coding standard 20) */
+    PROGRAM_ERROR_IF(!ok || put != newlen, "the node's new property set does not add up");
+    sp->nref = sp->nref - (uint64_t) (to - from) + (uint64_t) n;
+    *nref = sp->nref;
     return 1;
 }
 
@@ -6511,18 +7270,20 @@ static int w_page_section(pkw *w, npage *pg, const one_xguid *ser, wsplit *sp)
 *              without a terminator; created a FILETIME, from which the Time32
 *              of LastModifiedTime and CreationTimeStamp is taken (seconds
 *              since 1980, [MS-ONE] 2.3.1); page and series are the
-*              NotebookManagementEntityGuid of the page and of its series. 1,
-*              or 0 where a set did not fit (nset_done).
+*              NotebookManagementEntityGuid of the page and of its series. The
+*              caller refused a title of more than 255 code units, so every set
+*              fits (NSET_DATA): one that does not is a program error and stops
+*              the process with a report (README, coding standard 20).
 *
 * Parameters:
 *
-*       Parameter  Datatype            const/volatile  Input/Output/Both
-*       w          pkw *               const           IN
-*       pg         npage *             -               IN/OUT
-*       title      dsc64$descriptor *  const           IN
-*       created    uint64_t            -               IN
-*       page       uint8_t *           const           IN
-*       series     uint8_t *           const           IN
+*       Parameter                    Datatype                     const/volatile  Input/Output/Both
+*       w                            pkw *                        const           IN
+*       pg                           npage *                      -               IN/OUT
+*       title                        dsc64$descriptor *           const           IN
+*       created                      uint64_t                     -               IN
+*       const uint8_t (*page)[16]    const uint8_t (*page)[16]    -               IN
+*       const uint8_t (*series)[16]  const uint8_t (*series)[16]  -               IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if title is not
 *               a valid descriptor.
@@ -6534,39 +7295,43 @@ static int w_page_section(pkw *w, npage *pg, const one_xguid *ser, wsplit *sp)
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
 *   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       A set that does not fit is a program error (PROGRAM_ERROR_IF); returns nothing
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int w_page_objects(const pkw *w, npage *pg, const struct dsc64$descriptor *title, uint64_t created,
-                          const uint8_t *page, const uint8_t *series)
+static void w_page_objects(const pkw *w, npage *pg, const struct dsc64$descriptor *title, uint64_t created,
+                           const uint8_t (*page)[16], const uint8_t (*series)[16])
 {
     BLK_IN(w, pkw);
     BLK_IN(pg, npage);
     DSC64_IN(title);
     static const $DESCRIPTOR(k_style, "PageTitle");
     static const $DESCRIPTOR(k_font, "Calibri Light");
+    struct dsc$descriptor_a objs, roots;
     nobj *m;
     one_xguid key;
     cellid cell;
     uint64_t secs = created / FT_PER_SECOND;
     uint32_t t32 = secs > FT_TO_1980 && secs - FT_TO_1980 < 0xFFFFFFFFull ? (uint32_t) (secs - FT_TO_1980) : 0u;
     size_t i;
-    int ok = 1;
 
-    for (i = 0; i < PG_OBJECTS; i++) mem_fill(&pg->obj[i], 0, sizeof pg->obj[i]);
-    for (i = 0; i < 2u; i++) mem_fill(&pg->root[i], 0, sizeof pg->root[i]);
+    mem_fill(pg->obj, 0, sizeof pg->obj);
+    mem_fill(pg->root, 0, sizeof pg->root);
+    ARR_OF(objs, pg->obj);
+    ARR_OF(roots, pg->root);
 
     /* the page manifest: its one page node */
-    m = &pg->obj[0];
+    m = nobj_at(&objs, 0);
     m->jcid = JCID_PAGE_MANIFEST;
     xg_of(w, &m->key, PG_MANIFEST);
     xg_of(w, &key, PG_PAGE);
-    nset_refs(m, PRID_CONTENT_CHILDREN, &key, 1);
+    nset_ref(m, PRID_CONTENT_CHILDREN, &key);
 
     /* the page's metadata, and the same as the section lists it */
     for (i = 0; i < 2u; i++) {
-        m = i ? &pg->root[1] : &pg->obj[1];
+        m = i ? nobj_at(&roots, 1) : nobj_at(&objs, 1);
         m->jcid = JCID_PAGE_META;
         xg_of(w, &m->key, i ? PG_ROOT_META : PG_META);
         nset_text(m, PRID_CACHED_TITLE, title);
@@ -6578,12 +7343,12 @@ static int w_page_objects(const pkw *w, npage *pg, const struct dsc64$descriptor
     }
 
     /* the page node: its title node, its layout */
-    m = &pg->obj[2];
+    m = nobj_at(&objs, 2);
     m->jcid = JCID_PAGE_NODE;
     xg_of(w, &m->key, PG_PAGE);
     nset_u32(m, PRID_LAST_MODIFIED, t32);
     xg_of(w, &key, PG_TITLE);
-    nset_refs(m, PRID_STRUCTURE_CHILDREN, &key, 1);
+    nset_ref(m, PRID_STRUCTURE_CHILDREN, &key);
     nset_bool(m, PRID_RESOLVE_COLLISIONS, 1);
     nset_bool(m, PRID_PORTRAIT, 1);
     nset_u32(m, PRID_MARGIN_TOP, F32_1);
@@ -6597,7 +7362,7 @@ static int w_page_objects(const pkw *w, npage *pg, const struct dsc64$descriptor
     nset_u32(m, PRID_MARGIN_ORIGIN_Y, F32_0_4);
 
     /* the title node, at the page's origin, and its outline */
-    m = &pg->obj[3];
+    m = nobj_at(&objs, 3);
     m->jcid = JCID_TITLE_NODE;
     xg_of(w, &m->key, PG_TITLE);
     nset_u32(m, PRID_LAST_MODIFIED, t32);
@@ -6607,23 +7372,16 @@ static int w_page_objects(const pkw *w, npage *pg, const struct dsc64$descriptor
     nset_u32(m, PRID_ALIGN_SELF, 0u);
     nset_u32(m, PRID_COLLISION_PRIO, 0u);
     xg_of(w, &key, PG_OUTLINE);
-    nset_refs(m, PRID_ELEMENT_CHILDREN, &key, 1);
+    nset_ref(m, PRID_ELEMENT_CHILDREN, &key);
 
     /* the title's outline */
-    m = &pg->obj[4];
+    m = nobj_at(&objs, 4);
     m->jcid = JCID_OUTLINE;
     xg_of(w, &m->key, PG_OUTLINE);
     nset_u32(m, PRID_LAST_MODIFIED, t32);
     xg_of(w, &key, PG_ELEMENT);
-    nset_refs(m, PRID_ELEMENT_CHILDREN, &key, 1);
-    {
-        uint8_t v[4u + sizeof K_TITLE_INDENTS];
-        struct dsc$descriptor d;
-        put_le(v, sizeof K_TITLE_INDENTS, 4);
-        mem_move(v + 4, K_TITLE_INDENTS, sizeof K_TITLE_INDENTS);
-        dsc_view(&d, v, sizeof v);
-        nset_add(m, PRID_INDENTS, &d);
-    }
+    nset_ref(m, PRID_ELEMENT_CHILDREN, &key);
+    nset_bytes(m, PRID_INDENTS, &K_TITLE_INDENTS);
     nset_small(m, PRID_CHILD_LEVEL, 1u);
     nset_u32(m, PRID_MAX_HEIGHT, F32_0_6);
     nset_bool(m, PRID_NOT_MOVABLE, 1);
@@ -6636,28 +7394,28 @@ static int w_page_objects(const pkw *w, npage *pg, const struct dsc64$descriptor
     nset_u32(m, PRID_ALIGN_SELF, TITLE_ALIGN_SELF);
 
     /* the title's paragraph */
-    m = &pg->obj[5];
+    m = nobj_at(&objs, 5);
     m->jcid = JCID_OUTLINE_ELEMENT;
     xg_of(w, &m->key, PG_ELEMENT);
     nset_u32(m, PRID_LAST_MODIFIED, t32);
     nset_u32(m, PRID_CREATION_TIME, t32);
     nset_small(m, PRID_CHILD_LEVEL, 1u);
     xg_of(w, &key, PG_TEXT);
-    nset_refs(m, PRID_CONTENT_CHILDREN, &key, 1);
+    nset_ref(m, PRID_CONTENT_CHILDREN, &key);
     nset_bool(m, PRID_NOT_SELECTABLE, 1);
     nset_bool(m, PRID_TITLE_TEXT, 1);
 
     /* the title's text and its style */
-    m = &pg->obj[6];
+    m = nobj_at(&objs, 6);
     m->jcid = JCID_RICH_TEXT;
     xg_of(w, &m->key, PG_TEXT);
     nset_u32(m, PRID_LAST_MODIFIED, t32);
     xg_of(w, &key, PG_STYLE);
-    nset_refs(m, PRID_PARA_STYLE, &key, 1);
+    nset_ref(m, PRID_PARA_STYLE, &key);
     nset_bool(m, PRID_TITLE_TEXT, 1);
     nset_text(m, PRID_RICH_TEXT, title);
 
-    m = &pg->obj[7];
+    m = nobj_at(&objs, 7);
     m->jcid = JCID_PARA_STYLE;
     xg_of(w, &m->key, PG_STYLE);
     nset_ascii(m, PRID_STYLE_ID, &k_style);
@@ -6677,102 +7435,136 @@ static int w_page_objects(const pkw *w, npage *pg, const struct dsc64$descriptor
 
     /* the page series: the page's space, as a Cell ID of its default
      * context and itself, and the page's metadata as the section lists it */
-    m = &pg->root[0];
+    m = nobj_at(&roots, 0);
     m->jcid = JCID_PAGE_SERIES;
     xg_of(w, &m->key, PG_SERIES);
-    mem_move(cell.a.guid, K_ROOT_DATA, 16);
-    cell.a.n = 1u;
+    xg_const(&cell.a, &K_ROOT_DATA, 1u);
     xg_of(w, &cell.b, PG_SPACE);
-    nset_spaces(m, PRID_CHILD_SPACES, &cell, 1);
+    nset_space(m, PRID_CHILD_SPACES, &cell);
     nset_guid(m, PRID_ENTITY_GUID, series);
     nset_u64(m, PRID_TOPOLOGY_TIME, created);
     xg_of(w, &key, PG_ROOT_META);
-    nset_refs(m, PRID_META_ABOVE, &key, 1);
+    nset_ref(m, PRID_META_ABOVE, &key);
 
-    for (i = 0; i < PG_OBJECTS; i++) ok = nset_done(&pg->obj[i]) && ok;
-    for (i = 0; i < 2u; i++) ok = nset_done(&pg->root[i]) && ok;
-    return ok;
+    for (i = 0; i < PG_OBJECTS; i++) {
+        int done = nset_done(nobj_at(&objs, i));
+        PROGRAM_ERROR_IF(!done, "a new page's object does not fit its property set");
+    }
+    for (i = 0; i < 2u; i++) {
+        int done = nset_done(nobj_at(&roots, i));
+        PROGRAM_ERROR_IF(!done, "a new page's series or metadata does not fit its property set");
+    }
 }
 
 /*
-* Function: w_page_root
+* Function: w_redeclared_group
 *
-* Description: The root space's new object group: the section node declared
-*              again - its other partitions copied as the group that declared
-*              it last has them, its property set the new one (pg->pset), its
-*              arrays those of sp (the new series' identity at its place among
-*              the objects referenced, the spaces as they were) and its
-*              declaration counting them - then the page series and the page's
-*              metadata as new objects (w_new_object).
+* Description: An object group that declares the first edited object (w->ob,
+*              element 0) again and adds new objects ([MS-FSSHTTPB] 2.2.1.12.6;
+*              [MS-ONESTORE] 2.7.6): the object's other partitions copied as
+*              the group that declared it last has them, its property set the
+*              new one (pset), its arrays those of sp - its new children's
+*              identities at their place among the objects it references
+*              (w_set_children), the spaces as they were - and its declaration
+*              counting them (nref); then the new objects of the array objs
+*              (w_new_object), their declarations after its declaration and
+*              their data after its data, in the same order (as the packaging
+*              matches them). The group's identity is gid. The root space's
+*              group of a new page (the section node with its new page series),
+*              the page space's group of a new outline or picture (the page
+*              node with its new child) and of a rewritten outline (the outline
+*              with its new paragraphs) are all such a group.
 *
 * Parameters:
 *
-*       Parameter  Datatype     const/volatile  Input/Output/Both
-*       w          pkw *        -               IN/OUT
-*       pg         npage *      const           IN
-*       sp         wsplit *     const           IN
-*       ser        one_xguid *  const           IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               IN/OUT
+*       gid        one_xguid *         const           IN
+*       pset       dsc64$descriptor *  const           IN
+*       nref       uint64_t            -               IN
+*       sp         wsplit *            const           IN
+*       objs       dsc$descriptor_a *  const           IN
 *
-* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
-*               valid pkw or pg is not a valid npage.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if pset is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
-*   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*   2026-12-13  Bruli       Claude       New (a new page through cobalt), as w_page_root
 *   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Any redeclared node with any new objects (w_page_root's and a new outline's group in one)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void w_page_root(pkw *w, const npage *pg, const wsplit *sp, const one_xguid *ser)
+static void w_redeclared_group(pkw *w, const one_xguid *gid, const struct dsc64$descriptor *pset, uint64_t nref,
+                               const wsplit *sp, const struct dsc$descriptor_a *objs)
 {
     BLK_IN(w, pkw);
-    BLK_IN(pg, npage);
-    const wobj *o = &w->ob[0];
-    const one_xguid *key = &w->ed[0].key;
-    size_t i, plen = (size_t) pg->pset.dsc64$q_length;
-    size_t arrays = sz_cu64(sp->nref) + (sp->arrays_end - sp->after_count) + sz_xguid(ser);
+    DSC64_IN(pset);
+    ARR_IN(objs);
+    struct dsc$descriptor_a parts;
+    one_pkg_edit e;
+    wobj o;
+    wpart t;
     one_xguid g;
+    size_t i, k, n = arr_count(objs), nkids = arr_count(&sp->kids), plen = (size_t) pset->dsc64$q_length;
+    size_t arrays = sz_cu64(sp->nref) + (sp->arrays_end - sp->after_count) - (sp->skip_end - sp->ins_at);
 
-    xg_of(w, &g, PG_ROOT_GROUP);
-    w_elem_start_id(w, &g, DE_OBJECT_GROUP);
+    /* the object and its edit, copied out of their tables; its partitions
+     * read by index from the copy */
+    arr_get(&o, sizeof o, &w->ob, 0);
+    arr_get(&e, sizeof e, &w->ed, 0);
+    ARR_OF(parts, o.parts);
+    for (k = 0; k < nkids; k++) {
+        arr_get(&g, sizeof g, &sp->kids, k);
+        arrays += sz_xguid(&g);
+    }
+    w_elem_start_id(w, gid, DE_OBJECT_GROUP);
     w_start(w, SO_DECLS, 1, 0);
-    for (i = 0; i < o->nparts; i++) {
-        const wpart *t = &o->parts[i];
-        if (i != o->main) {
-            w_src(w, t->decl_at, t->decl_end - t->decl_at);
+    for (i = 0; i < o.nparts; i++) {
+        arr_get(&t, sizeof t, &parts, i);
+        if (i != o.main) {
+            w_src(w, t.decl_at, t.decl_end - t.decl_at);
         } else {
-            w_start(w, SO_OBJ_DECL, 0, sz_xguid(key) + sz_cu64(PART_DATA) + sz_cu64(plen) + sz_cu64(pg->nref) +
-                                       sz_cu64(o->ncell));
-            w_xguid(w, key);
+            w_start(w, SO_OBJ_DECL, 0, sz_xguid(&e.key) + sz_cu64(PART_DATA) + sz_cu64(plen) + sz_cu64(nref) +
+                                       sz_cu64(o.ncell));
+            w_xguid(w, &e.key);
             w_cu64(w, PART_DATA);
             w_cu64(w, (uint64_t) plen);
-            w_cu64(w, pg->nref);
-            w_cu64(w, o->ncell);
+            w_cu64(w, nref);
+            w_cu64(w, o.ncell);
         }
     }
-    for (i = 0; i < 2u; i++) w_new_object(w, &pg->root[i], 1);
+    for (i = 0; i < n; i++) w_new_object(w, nobj_at(objs, i), 1);
     w_end(w, SO_DECLS);
     w_start(w, SO_DATAS, 1, 0);
-    for (i = 0; i < o->nparts; i++) {
-        const wpart *t = &o->parts[i];
-        if (i != o->main) {
-            w_src(w, t->data_at, t->data_end - t->data_at);
+    for (i = 0; i < o.nparts; i++) {
+        arr_get(&t, sizeof t, &parts, i);
+        if (i != o.main) {
+            w_src(w, t.data_at, t.data_end - t.data_at);
         } else {
             w_start(w, SO_OBJ_DATA, 0, arrays + sz_cu64(plen) + plen);
             w_cu64(w, sp->nref);
             w_src(w, sp->after_count, sp->ins_at - sp->after_count);
-            w_xguid(w, ser);
-            w_src(w, sp->ins_at, sp->arrays_end - sp->ins_at);
+            for (k = 0; k < nkids; k++) {
+                arr_get(&g, sizeof g, &sp->kids, k);
+                w_xguid(w, &g);
+            }
+            w_src(w, sp->skip_end, sp->arrays_end - sp->skip_end);
             w_cu64(w, (uint64_t) plen);
-            w_dx(w, &pg->pset);
+            w_dx(w, pset);
         }
     }
-    for (i = 0; i < 2u; i++) w_new_object(w, &pg->root[i], 0);
+    for (i = 0; i < n; i++) w_new_object(w, nobj_at(objs, i), 0);
     w_end(w, SO_DATAS);
     w_end(w, SO_DATA_ELEMENT);
 }
+
 
 /*
 * Function: w_emit_page
@@ -6782,9 +7574,9 @@ static void w_page_root(pkw *w, const npage *pg, const wsplit *sp, const one_xgu
 *              for the shape). Sizes when w->writing is 0, writes when 1. The
 *              head (the new storage index, the expected one: the answer's, and
 *              the flags of a save); the root space's object group
-*              (w_page_root), revision manifest - on its current revision, no
-*              root declares - and cell manifest; the page space's object
-*              group, revision manifest - no base, the manifest and the
+*              (w_redeclared_group), revision manifest - on its current
+*              revision, no root declares - and cell manifest; the page space's
+*              object group, revision manifest - no base, the manifest and the
 *              metadata declared roots of role 1 and 2 (w_new_cell) - and cell
 *              manifest; the new storage index with only what changes: the root
 *              cell's mapping (its Cell ID copied, its new cell manifest), the
@@ -6806,6 +7598,7 @@ static void w_page_root(pkw *w, const npage *pg, const wsplit *sp, const one_xgu
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
 *   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6814,10 +7607,20 @@ static void w_emit_page(pkw *w, const npage *pg, const wsplit *sp)
 {
     BLK_IN(w, pkw);
     BLK_IN(pg, npage);
-    const welem *old = &w->el[w->si_el];
-    const wmap *m = &w->wm[w->sp[0].map];
-    one_xguid si, ser, x, y, space, rev, group;
+    struct dsc$descriptor_a objs, roots, page_roots;
+    welem old;
+    wspace s;
+    wmap m;
+    one_xguid si, ser, x, y, g, space, rev, group;
 
+    /* the storage index read, the root space and its cell's mapping,
+     * copied out of their tables; the page's objects as views */
+    arr_get(&old, sizeof old, &w->el, w->si_el);
+    arr_get(&s, sizeof s, &w->sp, 0);
+    arr_get(&m, sizeof m, &w->wm, s.map);
+    ARR_OF(objs, pg->obj);
+    ARR_OF(roots, pg->root);
+    arr_head(&page_roots, &objs, 2);
     w->len = 0;
     w->ser = 0;
     xg_of(w, &si, PG_SI);
@@ -6828,13 +7631,14 @@ static void w_emit_page(pkw *w, const npage *pg, const wsplit *sp)
     w_put_head(w, &si, &w->p.si, (uint8_t) PUT_FLAGS);
 
     /* the root space: its group, a revision on its current one, its cell */
-    w_page_root(w, pg, sp, &ser);
+    xg_of(w, &g, PG_ROOT_GROUP);
+    w_redeclared_group(w, &g, &pg->pset, pg->nref, sp, &roots);
     xg_of(w, &x, PG_ROOT_RID);
     xg_of(w, &y, PG_ROOT_GROUP);
     w_elem_start(w, PG_ROOT_RMAN, DE_REVISION_MANIFEST);
-    w_start(w, SO_RM, 0, sz_xguid(&x) + sz_xguid(&w->sp[0].rev));
+    w_start(w, SO_RM, 0, sz_xguid(&x) + sz_xguid(&s.rev));
     w_xguid(w, &x);
-    w_xguid(w, &w->sp[0].rev);
+    w_xguid(w, &s.rev);
     w_start(w, SO_RM_GROUP, 0, sz_xguid(&y));
     w_xguid(w, &y);
     w_end(w, SO_DATA_ELEMENT);
@@ -6845,14 +7649,14 @@ static void w_emit_page(pkw *w, const npage *pg, const wsplit *sp)
 
     /* the page space: its group, its first revision with the two roots,
      * its cell */
-    w_new_group(w, &group, pg->obj, PG_OBJECTS);
-    w_new_cell(w, PG_RMAN, PG_CMAN, &rev, pg->obj, 2, &group);
+    w_new_group(w, &group, &objs);
+    w_new_cell(w, PG_RMAN, PG_CMAN, &rev, &page_roots, &group);
 
     /* the new storage index: only what changes */
     w_elem_start(w, PG_SI, DE_STORAGE_INDEX);
     xg_of(w, &x, PG_ROOT_CMAN);
-    w_start(w, SO_SI_CELL, 0, (m->cell_end - m->own) + sz_xguid(&x) + sz_serial(w));
-    w_src(w, m->own, m->cell_end - m->own);
+    w_start(w, SO_SI_CELL, 0, (m.cell_end - m.own) + sz_xguid(&x) + sz_serial(w));
+    w_src(w, m.own, m.cell_end - m.own);
     w_xguid(w, &x);
     w_serial(w);
     xg_of(w, &x, PG_CMAN);
@@ -6873,7 +7677,7 @@ static void w_emit_page(pkw *w, const npage *pg, const wsplit *sp)
     w_serial(w);
     w_end(w, SO_DATA_ELEMENT);
     /* the expected storage index: the one read, as the host sent it */
-    w_src(w, old->at, old->end - old->at);
+    w_src(w, old.at, old.end - old.at);
     w_end(w, SO_PACKAGE);
     w_end(w, SO_REQUEST);
 }
@@ -6888,7 +7692,7 @@ static void w_emit_page(pkw *w, const npage *pg, const wsplit *sp)
 *              reads it (w_begin); the storage manifest's data root names the
 *              root object space, its content root the section node, which is
 *              found in the space's current revision as an edited object is
-*              (w_space); its new property set is made (w_page_section), the
+*              (w_space); its new property set is made (w_set_children), the
 *              page's objects (w_page_objects); the request sized, allocated in
 *              zone and written (w_emit_page).
 *
@@ -6911,6 +7715,7 @@ static void w_emit_page(pkw *w, const npage *pg, const wsplit *sp)
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
 *   2026-12-13  Bruli       Claude       npage is a control block (it holds a descriptor): its head made and given back
+*   2026-12-18  Bruli       Claude       The section node extended by w_set_children; its group by w_redeclared_group
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6926,7 +7731,10 @@ unsigned int one_pkg_new_page(unsigned int zone, const struct dsc64$descriptor *
     struct dsc64$descriptor src;
     npage *pg = (npage *) 0;
     wsplit sp;
-    one_xguid section;
+    wspace s;
+    wobj o;
+    delem d;
+    one_xguid section, ser;
     uint8_t page[16], series[16];
     size_t i, sized;
 
@@ -6938,17 +7746,18 @@ unsigned int one_pkg_new_page(unsigned int zone, const struct dsc64$descriptor *
         return ONE_E_BADARG;
     }
     if (!one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
-
     /* the answer as a view of its own (as w_save) */
     dsc64_part(&src, file, 0, file->dsc64$q_length);
     if (!w_begin(&w, zone, &src, 1)) goto done;
     /* the root object space: the storage manifest's data root (2.7.1) */
-    for (i = 0; i < w.p.nel; i++)
-        if (w.p.el[i].type == DE_STORAGE_MANIFEST &&
-            !so_each(&w.p, w.p.el[i].body, SO_DATA_ELEMENT, manifest_part, (void *) 0, (size_t *) 0)) {
+    for (i = 0; i < w.p.nel; i++) {
+        arr_get(&d, sizeof d, &w.p.el, i);
+        if (d.type == DE_STORAGE_MANIFEST &&
+            !so_each(&w.p, d.body, SO_DATA_ELEMENT, manifest_part, (void *) 0, (size_t *) 0)) {
             W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the storage manifest cannot be read");
             goto done;
         }
+    }
     if (!w.p.has_data) { W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the answer names no root object space"); goto done; }
     /* the section node: the root space's content root ([MS-ONE] 2.1.14),
      * found in the space's current revision as an edited object is */
@@ -6958,48 +7767,59 @@ unsigned int one_pkg_new_page(unsigned int zone, const struct dsc64$descriptor *
     mem_move(&pe.osid, &w.p.data_cell.b, sizeof pe.osid);
     mem_move(&pe.key, &section, sizeof pe.key);
     dsc64_init(&pe.pset);
-    w.ed = &pe;
+    /* the one edit as an array of one element (a view of pe, which lives
+     * until the request is written) */
+    arr_view(&w.ed, &pe, sizeof pe, 1);
     w.ned = 1;
-    w.sp = (wspace *) zalloc(zone, sizeof(wspace));
-    w.ob = (wobj *) zalloc(zone, sizeof(wobj));
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&w.sp, sizeof(wspace), 1, zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&w.ob, sizeof(wobj), 1, zone))) {
+        W_FAIL(&w, ONE_E_NOMEM, "out of memory");
+        goto done;
+    }
     pg = (npage *) zalloc(zone, sizeof(npage));
-    if (!w.sp || !w.ob || !pg) { W_FAIL(&w, ONE_E_NOMEM, "out of memory"); goto done; }
-    mem_fill(w.sp, 0, sizeof(wspace));
-    mem_fill(w.ob, 0, sizeof(wobj));
+    if (!pg) { W_FAIL(&w, ONE_E_NOMEM, "out of memory"); goto done; }
     mem_fill(pg, 0, sizeof(npage));
     blk_init(&pg->blk, npage_BID, sizeof *pg);
     dsc64_init(&pg->pset);
-    mem_move(&w.sp[0].osid, &w.p.data_cell.b, sizeof w.sp[0].osid);
+    mem_fill(&s, 0, sizeof s);
+    mem_move(&s.osid, &w.p.data_cell.b, sizeof s.osid);
+    arr_put(&w.sp, 0, &s, sizeof s);
     w.nsp = 1;
-    w.ob[0].sp = 0;
-    if (!w_space(&w, 0)) { W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the section's root object space cannot be read"); goto done; }
-    if (!w.ob[0].found) { W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the section node is not in its space's current revision"); goto done; }
-
+    if (!w_space(&w, 0)) {
+        W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the section's root object space cannot be read");
+        goto done;
+    }
+    arr_get(&o, sizeof o, &w.ob, 0);
+    if (!o.found) {
+        W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the section node is not in its space's current revision");
+        goto done;
+    }
     /* the request's GUIDs: its parts', its serial numbers', the page's and
      * its series' NotebookManagementEntityGuid */
-    if (!w_guid(rnd, w.gid) || !w_guid(rnd, w.gser) || !w_guid(rnd, page) || !w_guid(rnd, series)) {
+    if (!w_guid(rnd, &w.gid) || !w_guid(rnd, &w.gser) || !w_guid(rnd, &page) || !w_guid(rnd, &series)) {
         W_FAIL(&w, ONE_E_BADARG, "no random bytes for a new GUID");
         goto done;
     }
-    {
-        one_xguid ser;
-        xg_of(&w, &ser, PG_SERIES);
-        if (!w_page_section(&w, pg, &ser, &sp)) goto done;
-    }
-    if (!w_page_objects(&w, pg, title, created, page, series)) {
-        W_FAIL(&w, ONE_E_BADARG, "the new page's objects do not fit (a title too long)");
-        goto done;
-    }
-
+    /* the new series after the section's: its identity lives as long as
+     * the split that points at it (sp.kids), until the request is written */
+    xg_of(&w, &ser, PG_SERIES);
+    arr_view(&sp.kids, &ser, sizeof ser, 1);
+    if (!w_set_children(&w, &pg->pset, &pg->nref, KIDS_APPEND, (const one_xguid *) 0, &sp)) goto done;
+    w_page_objects(&w, pg, title, created, &page, &series);
     /* size, allocate, write */
     w.writing = 0;
     w_emit_page(&w, pg, &sp);
     if (w.st != ONE_S_OK) goto done;
     sized = w.len;
-    if (!$VMS_STATUS_SUCCESS(dsc64_get1(&w.out, (uint64_t) sized, zone))) { W_FAIL(&w, ONE_E_NOMEM, "out of memory"); goto done; }
+    if (!$VMS_STATUS_SUCCESS(dsc64_get1(&w.out, (uint64_t) sized, zone))) {
+        W_FAIL(&w, ONE_E_NOMEM, "out of memory");
+        goto done;
+    }
     w.writing = 1;
     w_emit_page(&w, pg, &sp);
-    if (w.st == ONE_S_OK && w.len != sized) W_FAIL(&w, ONE_E_CORRUPT, "internal: the two passes of the writer disagree");
+    /* the writing pass wrote what the sizing pass counted: anything else is
+     * this code's error, not the file's (README, coding standard 20) */
+    PROGRAM_ERROR_IF(w.st == ONE_S_OK && w.len != sized, "the two passes of the writer disagree");
     if (w.st == ONE_S_OK) {
         mem_move(out, &w.out, sizeof *out);
         dsc64_init(&w.out);
@@ -7015,15 +7835,1796 @@ done:
         mem_fill(&pg->blk, 0, sizeof pg->blk);
         zfree(zone, pg);
     }
-    if (w.p.el) zfree(zone, w.p.el);
-    if (w.p.cm) zfree(zone, w.p.cm);
-    if (w.p.rm) zfree(zone, w.p.rm);
-    if (w.p.gd) zfree(zone, w.p.gd);
-    if (w.p.gv) zfree(zone, w.p.gv);
-    if (w.el) zfree(zone, w.el);
-    if (w.wm) zfree(zone, w.wm);
-    if (w.sp) zfree(zone, w.sp);
-    if (w.ob) zfree(zone, w.ob);
+    pk_free(&w.p);
+    arr_free1(&w.el, zone);
+    arr_free1(&w.wm, zone);
+    arr_free1(&w.sp, zone);
+    arr_free1(&w.ob, zone);
     if (w.st != ONE_S_OK && why) *why = w.p.why;
     return w.st;
+}
+
+/* ---- changes to a page, through cobalt -------------------------------------------
+ *
+ * What the editing view changes on a page (onepkg.h, "changes to a page
+ * through cobalt"), each as a Put Changes on the section's file
+ * ([MS-FSSHTTPB] 2.2.2.1.4), built on the section as the host's Query
+ * Changes answer gives it, with that answer's storage index as the expected
+ * one - as a save and a new page (w_emit_put, w_emit_page): a section that
+ * changed meanwhile is refused with coherency failure and read again, never
+ * overwritten. Each request adds one revision of the page's object space on
+ * its current one ([MS-ONE] 2.1.10), with one node of that space declared
+ * again - its children changed, every other property and reference as it
+ * was (w_set_children) - and the new objects (w_redeclared_group):
+ *
+ *   a new outline        the page node, its ElementChildNodesOfPage with the
+ *                        new outline at the end - or that property added,
+ *                        where the page had nothing but its title;
+ *   a rewritten outline  the outline node, its ElementChildNodesOfOutline the
+ *                        new list of its paragraphs (the page is not touched:
+ *                        it references the outline, whose identity stays);
+ *   a new picture        the page node with the picture at the end;
+ *   something removed    the page node without it (no new objects).
+ *
+ * The objects of an outline ([MS-ONE] 2.2.20-2.2.25, 2.2.43, 2.2.44 give the
+ * rules; sections OneNote wrote, read by this reader, are the model):
+ *
+ *   jcidOutlineNode         (a new outline only) LastModifiedTime;
+ *                           ElementChildNodesOfOutline: its paragraphs of
+ *                           level 1; OffsetFromParentHoriz/Vert: where it
+ *                           stands, from the page's corner, in half-inch
+ *                           increments (2.3.18, 2.3.19); LayoutMaxWidth: how
+ *                           wide it may grow before its text wraps (2.3.21);
+ *                           RgOutlineIndentDistance, OutlineElementChildLevel,
+ *                           BodyTextAlignment and LayoutAlignmentSelf with the
+ *                           values of the model's body outlines (4 levels:
+ *                           0.5, 0, 0.75, 0.75; level 1; 0; 9 - left, from the
+ *                           margin);
+ *   jcidOutlineElementNode  per paragraph: LastModifiedTime, CreationTimeStamp,
+ *                           OutlineElementChildLevel 1 (the model's: a level
+ *                           relative to the parent), ContentChildNodes: its
+ *                           content - a new text, or the content kept;
+ *                           ElementChildNodes: the paragraphs one level
+ *                           deeper that follow it, where there are any;
+ *                           ListNodes: its list item, where it has one;
+ *   jcidRichTextOENode      per new text: LastModifiedTime, ParagraphStyle,
+ *                           RichEditTextUnicode - the text, with the
+ *                           terminating null OneNote writes - and, where its
+ *                           runs differ in look, TextRunIndex (where each run
+ *                           but the last ends, 2.2.76) and TextRunFormatting
+ *                           (each run's formatting, one more than the index
+ *                           has: 2.2.77);
+ *   jcidParagraphStyleObject  one per paragraph style used: the style as
+ *                           OneNote writes it in every section seen - its id,
+ *                           font, size, colour, italic where the style is, no
+ *                           bold, underline, strike, highlight, sub- or
+ *                           superscript, no spacing; and for the headings and
+ *                           the citation the next paragraph's style, "p"
+ *                           (NextStyle, 2.2.92) - the table K_STYLES;
+ *   jcidParagraphStyleObjectForText  one per format a run uses (2.2.43; the
+ *                           same JCID): what the run sets - bold, italic,
+ *                           underline, strike, super- or subscript, font,
+ *                           size, colour, highlight - and for a run of no
+ *                           look of its own, beside runs that have one, bold,
+ *                           italic and underline set to false;
+ *   jcidNumberListNode      one per kind of list used (2.2.25): a bullet -
+ *                           the format "•" (U+2022) in ListFont Calibri,
+ *                           ListMSAAIndex 1, 11 points, as OneNote writes its
+ *                           first bullet - or a number - the format U+FFFD
+ *                           (the number), 0 (decimal, MSONFC), "." in Font
+ *                           Calibri, 11 points, neither bold nor italic, as
+ *                           OneNote writes "1." (the format is a count, then
+ *                           the characters, each 16 bits).
+ *
+ * Shared objects. A style, a format and a list item are each written once
+ * and referenced by every paragraph or run that uses it - as OneNote's own
+ * sections do with a page's styles: an object may be referenced from more
+ * than one place ([MS-ONESTORE] 2.1.5, the object graph). What a paragraph
+ * the editor did not change holds - its text with its runs, a picture, a
+ * table, a tag, its authors - stays in its content object, which is kept by
+ * its identity; only its element is new, so that the tree of levels can be
+ * built anew.
+ *
+ * A picture ([MS-ONE] 2.2.24 jcidImageNode, 2.2.40 jcidPictureContainer14):
+ *
+ *   jcidImageNode           LastModifiedTime; OffsetFromParentHoriz/Vert;
+ *                           LayoutMaxWidth/Height: the size it is shown at;
+ *                           PictureWidth/Height: its own size (half-inch
+ *                           increments at 96 pixels an inch - the model's
+ *                           3264-pixel picture has 68); PictureContainer: the
+ *                           file; WebPictureContainer14: the web version, for
+ *                           a picture of more than 1024 pixels (2.2.24: "MUST
+ *                           be generated ... if the image is larger than 1024
+ *                           pixels");
+ *   jcidPictureContainer14  per file: a file data object (JCID.IsFileData) -
+ *                           FileDataObject_GUID, a new GUID, and the file's
+ *                           extension ([MS-ONESTORE] 2.7.6, the packaging's
+ *                           form of a file data object), its bytes in a BLOB
+ *                           partition: a declaration naming the BLOB, a datum
+ *                           referencing it, and the bytes in an Object Data
+ *                           BLOB data element of their own ([MS-FSSHTTPB]
+ *                           2.2.1.12.8), as the host's answers carry them.
+ *
+ * What the model's objects also have and new ones go without: the authors
+ * of a paragraph (AuthorOriginal, AuthorMostRecent: "if present"), a text's
+ * language (RichEditTextLangID: a reader takes the user's), its alignment
+ * (ParagraphAlignment: left by default), properties of the model's pictures
+ * [MS-ONE] does not describe.
+ *
+ * Every new part is numbered under the request's own GUID (as a save's,
+ * "the writer" above says why): the revision, the group, the manifests, the
+ * storage index and the BLOBs first (CH_*), then the objects from CH_OBJ on,
+ * each the next number. A new object's references are CompactIDs whose
+ * number is the identity's lowest eight bits (nset_done), so the numbers
+ * stay below 256: CH_CAP objects at most in one request. Not verified here:
+ * that SharePoint and OneNote take the result; it is read back by the
+ * reader above, and the tests apply it as a host does. */
+
+#define OL_PARAS_MAX 200u       /* paragraphs of one outline               */
+#define OL_TEXT_MAX  16000u     /* bytes of one paragraph's UTF-16 text     */
+#define OL_RUNS_MAX  64u        /* runs of one paragraph                    */
+#define OL_FMTS_MAX  48u        /* formats of one outline                   */
+#define OL_POS_MAX   1000.0f    /* half-inches: where on a page, at most     */
+#define OL_WIDTH_MIN 1.0f       /* ... and how wide an outline may grow      */
+#define OL_WIDTH_MAX 100.0f
+#define PIC_SIZE_MIN 0.1f       /* half-inches: a picture's sizes            */
+#define PIC_SIZE_MAX 1000.0f
+#define PRID_BODY_ALIGN   0x0C001C13u   /* BodyTextAlignment                  */
+#define PRID_WIDTH_MAX    0x14001C1Bu   /* LayoutMaxWidth                     */
+#define PRID_NEXT_STYLE   0x1C00348Au   /* NextStyle                          */
+#define PRID_RUN_INDEX    0x1C001E12u   /* TextRunIndex                       */
+#define PRID_RUN_FORMATS  0x24001E13u   /* TextRunFormatting                  */
+#define PRID_LIST_NODES   0x24001C26u   /* ListNodes                          */
+#define PRID_LIST_FORMAT  0x1C001C1Au   /* NumberListFormat                   */
+#define PRID_LIST_FONT    0x1C001C52u   /* ListFont                           */
+#define PRID_LIST_MSAA    0x10001D0Eu   /* ListMSAAIndex                      */
+#define PRID_PIC_WIDTH    0x140034CDu   /* PictureWidth                       */
+#define PRID_PIC_HEIGHT   0x140034CEu   /* PictureHeight                      */
+#define PRID_PIC_FILE     0x20001C3Fu   /* PictureContainer                   */
+#define PRID_PIC_WEB      0x200034C8u   /* WebPictureContainer14              */
+#define PRID_FDO_GUID     0x1C00343Eu   /* FileDataObject_GUID                */
+#define PRID_FDO_EXT      0x1C003424u   /* the file's extension               */
+#define JCID_IMAGE        0x00060011u   /* jcidImageNode                      */
+#define JCID_LIST         0x00060012u   /* jcidNumberListNode                 */
+#define JCID_PICTURE_FILE 0x00080039u   /* jcidPictureContainer14             */
+#define BODY_ALIGN_SELF   9u            /* the model's body outlines' LayoutAlignmentSelf */
+#define TEXT_POINTS2      22u           /* 11 points, in half-points          */
+#define LIST_MSAA_BULLET  1u            /* the model's first bullet           */
+
+/* RgOutlineIndentDistance of the model's body outlines: 4 levels, 0.5 0 0.75
+ * 0.75 (the model has three bytes of no meaning after the count; zeros here,
+ * as the title's) */
+static const uint8_t K_BODY_INDENTS_[20] = {
+    0x04,0x00,0x00,0x00, 0x00,0x00,0x00,0x3F, 0x00,0x00,0x00,0x00, 0x00,0x00,0x40,0x3F, 0x00,0x00,0x40,0x3F };
+static const $BYTES64(K_BODY_INDENTS, K_BODY_INDENTS_);
+
+/* NumberListFormat of a bullet and of a number: the count of characters,
+ * then the characters (16 bits each, little-endian) - as OneNote writes "•"
+ * and "1." */
+static const uint8_t K_LIST_BULLET_[4] = { 0x01,0x00, 0x22,0x20 };
+static const $BYTES64(K_LIST_BULLET, K_LIST_BULLET_);
+static const uint8_t K_LIST_NUMBER_[8] = { 0x03,0x00, 0xFD,0xFF, 0x00,0x00, 0x2E,0x00 };
+static const $BYTES64(K_LIST_NUMBER, K_LIST_NUMBER_);
+
+/* The paragraph styles, in the order of one_para.style (ONE_STYLE_*), as
+ * OneNote writes them in every section of the model notebooks: the id, the
+ * font, the size (half-points), the colour (a COLORREF, 0x00BBGGRR;
+ * COLOUR_AUTO: automatic), italic, and whether the next paragraph is "p".
+ * The names are descriptors of their own, as every string here. */
+static const $DESCRIPTOR(k_sid_p, "p");
+static const $DESCRIPTOR(k_sid_h1, "h1");
+static const $DESCRIPTOR(k_sid_h2, "h2");
+static const $DESCRIPTOR(k_sid_h3, "h3");
+static const $DESCRIPTOR(k_sid_h4, "h4");
+static const $DESCRIPTOR(k_sid_h5, "h5");
+static const $DESCRIPTOR(k_sid_h6, "h6");
+static const $DESCRIPTOR(k_sid_title, "PageTitle");
+static const $DESCRIPTOR(k_sid_cite, "cite");
+static const $DESCRIPTOR(k_sid_quote, "blockquote");
+static const $DESCRIPTOR(k_sid_code, "code");
+static const $DESCRIPTOR(k_font_calibri, "Calibri");
+static const $DESCRIPTOR(k_font_light, "Calibri Light");
+static const $DESCRIPTOR(k_font_consolas, "Consolas");
+typedef struct {
+    const struct dsc$descriptor *id;
+    const struct dsc$descriptor *font;
+    uint32_t    size2;
+    uint32_t    colour;
+    int         italic;
+    int         next_p;
+} wstyle;
+static const wstyle K_STYLES_[ONE_STYLE_COUNT] = {
+    { &k_sid_p,     &k_font_calibri,  22u, COLOUR_AUTO, 0, 0 },
+    { &k_sid_h1,    &k_font_calibri,  32u, 0x00794E1Eu, 0, 1 },
+    { &k_sid_h2,    &k_font_calibri,  28u, 0x00B5752Eu, 0, 1 },
+    { &k_sid_h3,    &k_font_calibri,  24u, 0x00D59B5Bu, 0, 1 },
+    { &k_sid_h4,    &k_font_calibri,  24u, 0x00D59B5Bu, 1, 1 },
+    { &k_sid_h5,    &k_font_calibri,  22u, 0x00B5752Eu, 0, 1 },
+    { &k_sid_h6,    &k_font_calibri,  22u, 0x00B5752Eu, 1, 1 },
+    { &k_sid_title, &k_font_light,    40u, COLOUR_AUTO, 0, 0 },
+    { &k_sid_cite,  &k_font_calibri,  18u, 0x00595959u, 0, 1 },
+    { &k_sid_quote, &k_font_calibri,  22u, 0x00595959u, 1, 0 },
+    { &k_sid_code,  &k_font_consolas, 22u, COLOUR_AUTO, 0, 0 },
+};
+static const $ARRAY(K_STYLES, K_STYLES_);
+
+/* the numbers of the new parts under the request's GUID (the comment
+ * above): the revision, the group, the manifests, the storage index, the
+ * BLOBs of a picture's two files; the objects from CH_OBJ on */
+enum { CH_REV = 1, CH_GROUP, CH_RMAN, CH_CMAN, CH_SI, CH_BLOB, CH_BLOB2, CH_OBJ };
+#define CH_CAP (256u - CH_OBJ)   /* objects of one request, at most          */
+
+/* what a change to a page's space is made of: the new objects (obj, nobj of
+ * cap made, in the order they are numbered), the redeclared node's new
+ * property set and how many objects it references, its new children (kids),
+ * the files of a picture (blob, nblob) and the number the next object
+ * takes. It holds descriptors, so it is a control block (dsc.h, "control
+ * blocks"): made in one place, ch_begin, and checked where it is handed on. */
+typedef struct {
+    blk_head  blk;               /* block id, length (dsc.h, "control blocks") */
+    struct dsc$descriptor_a obj; /* zone memory: nobj elements, as many as
+                                  * spec_need counted (its count)            */
+    size_t    nobj;              /* ... of which made so far                  */
+    struct dsc64$descriptor pset;    /* the node's new set ...               */
+    uint64_t  nref;              /* ... and how many objects it references    */
+    struct dsc$descriptor_a kids;    /* zone memory: its new children
+                                      * (one_xguid)                          */
+    size_t    nkids;
+    struct dsc64$descriptor pic, web; /* a picture's files: views of the
+                                       * caller's (nblob: 1, pic; 2, both) */
+    size_t    nblob;
+    uint32_t  next;              /* the number of the next new object         */
+} nchange;
+#define nchange_BID BLK$K_NCHANGE
+
+/*
+* Function: f32_bits
+*
+* Description: The bits of the IEEE 754 single-precision number f, as a
+*              property's four bytes hold them (little-endian, put_le): taken
+*              from its memory byte for byte (mem_move), not by a cast of
+*              pointers.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       f          float     -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (a new outline through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint32_t f32_bits(float f)
+{
+    uint32_t bits = 0;
+    mem_move(&bits, &f, sizeof bits);
+    return bits;
+}
+
+/*
+* Function: t32_of
+*
+* Description: The Time32 of the FILETIME ft - seconds since 1980-01-01 UTC, as
+*              LastModifiedTime and CreationTimeStamp hold it ([MS-ONE] 2.3.1)
+*              -; 0 for a time before 1980 or after 2116, which a Time32 cannot
+*              hold.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       ft         uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint32_t t32_of(uint64_t ft)
+{
+    uint64_t secs = ft / FT_PER_SECOND;
+    return secs > FT_TO_1980 && secs - FT_TO_1980 < 0xFFFFFFFFull ? (uint32_t) (secs - FT_TO_1980) : 0u;
+}
+
+/*
+* Function: ch_new
+*
+* Description: The next new object of the change ch, emptied, with the JCID
+*              jcid and the next number under the request's GUID as its
+*              identity. The caller counted what it needs (spec_need) and
+*              refused a change that needs more than one request numbers, so
+*              one more object than ch has room for is a program error: it
+*              stops the process with a report (PROGRAM_ERROR_IF), it is not
+*              handled (README, coding standard 20).
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       w          pkw *      const           IN
+*       ch         nchange *  -               IN/OUT
+*       jcid       uint32_t   -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw or ch is not a valid nchange.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
+*   2026-12-18  Bruli       Claude       More objects than counted is a program error (PROGRAM_ERROR_IF), not a refusal
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static nobj *ch_new(const pkw *w, nchange *ch, uint32_t jcid)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(ch, nchange);
+    nobj *m;
+    PROGRAM_ERROR_IF(ch->nobj >= arr_count(&ch->obj) || ch->next > 255u,
+                     "a change makes more objects than spec_need counted");
+    m = nobj_at(&ch->obj, ch->nobj++);
+    mem_fill(m, 0, sizeof *m);
+    m->jcid = jcid;
+    xg_of(w, &m->key, ch->next++);
+    return m;
+}
+
+/*
+* Function: nset_raw
+*
+* Description: A property of o of type 0x7 (a length, then the bytes) whose
+*              bytes are those of value, without a terminator: a list's format,
+*              a file's extension, a run index.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       o          nobj *            -               IN/OUT
+*       prid       uint32_t          -               IN
+*       value      dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nset_raw(nobj *o, uint32_t prid, const struct dsc$descriptor *value)
+{
+    DSC_IN(value);
+    static const $DESCRIPTOR(k_none, "");
+    struct dsc$descriptor data;
+    size_t at;
+    /* as nset_text: the ID with no bytes of its own, then the length and
+     * the bytes, each store checked against the values' field */
+    nset_add(o, prid, &k_none);
+    at = o->ndata;
+    dsc_view(&data, o->data, sizeof o->data);
+    if (o->full || !nset_le(&data, &at, (uint64_t) value->dsc$w_length, 4) || !dsc_put(&data, at, value)) o->full = 1;
+    else o->ndata = at + value->dsc$w_length;
+}
+
+/*
+* Function: w_style_object
+*
+* Description: The paragraph style object of style k (K_STYLES; the comment
+*              "changes to a page" says what it holds), as a new object of ch.
+*              Its identity in *key.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       w          pkw *        const           IN
+*       ch         nchange *    -               IN/OUT
+*       k          uint32_t     -               IN
+*       key        one_xguid *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw or ch is not a valid nchange.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (styles of paragraphs through cobalt)
+*   2026-12-18  Bruli       Claude       Cannot fail any more: a full change is a program error (ch_new)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_style_object(const pkw *w, nchange *ch, uint32_t k, one_xguid *key)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(ch, nchange);
+    wstyle st;
+    nobj *m = ch_new(w, ch, JCID_PARA_STYLE);
+    arr_get(&st, sizeof st, &K_STYLES, k);
+    if (st.next_p) nset_ascii(m, PRID_NEXT_STYLE, &k_sid_p);
+    nset_ascii(m, PRID_STYLE_ID, st.id);
+    nset_bool(m, PRID_BOLD, 0);
+    nset_bool(m, PRID_ITALIC, st.italic);
+    nset_bool(m, PRID_UNDERLINE, 0);
+    nset_u32(m, PRID_FONT_COLOUR, st.colour);
+    nset_u32(m, PRID_SPACE_BEFORE, 0u);
+    nset_u32(m, PRID_SPACE_AFTER, 0u);
+    nset_u32(m, PRID_LINE_SPACING, 0u);
+    nset_bool(m, PRID_STRIKE, 0);
+    nset_u32(m, PRID_HIGHLIGHT, COLOUR_AUTO);
+    nset_bool(m, PRID_SUBSCRIPT, 0);
+    nset_bool(m, PRID_SUPERSCRIPT, 0);
+    nset_ascii(m, PRID_FONT, st.font);
+    nset_small(m, PRID_FONT_SIZE, st.size2);
+    mem_move(key, &m->key, sizeof *key);
+}
+
+/*
+* Function: fmt_font
+*
+* Description: The font's name of f, as a view of its field: up to its first
+*              zero (the field is padded with zeros; spec_check makes sure the
+*              name before them is printable ASCII). Empty: the style's font.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name       dsc$descriptor *  -               OUT
+*       f          one_fmt *         const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void fmt_font(struct dsc$descriptor *name, const one_fmt *f)
+{
+    struct dsc64$descriptor field;
+    size_t n = 0;
+    dsc64_view(&field, f->font, sizeof f->font);
+    while (n < sizeof f->font && rd_u8(&field, n) != 0u) n++;
+    dsc_view(name, f->font, n);
+}
+
+/*
+* Function: fmt_plain
+*
+* Description: 1 if f gives a run no look of its own: no flag, no colour, no
+*              highlight, no size, no font.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       f          one_fmt *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (formatting of runs through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int fmt_plain(const one_fmt *f)
+{
+    struct dsc$descriptor font;
+    fmt_font(&font, f);
+    return f->flags == 0 && f->colour == ONE_FMT_COLOUR_NONE && f->highlight == ONE_FMT_COLOUR_NONE &&
+           f->size2 == 0 && font.dsc$w_length == 0;
+}
+
+/*
+* Function: w_fmt_object
+*
+* Description: The run format object of f (jcidParagraphStyleObjectForText; the
+*              comment "changes to a page" says what it holds), as a new object
+*              of ch: each flag f sets as true, its font, size, colour and
+*              highlight where it gives them; for a plain format bold, italic
+*              and underline false - a run of no look of its own beside runs
+*              that have one. Its identity in *key.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       w          pkw *        const           IN
+*       ch         nchange *    -               IN/OUT
+*       f          one_fmt *    const           IN
+*       key        one_xguid *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw or ch is not a valid nchange.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (formatting of runs through cobalt)
+*   2026-12-18  Bruli       Claude       Cannot fail any more: a full change is a program error (ch_new)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_fmt_object(const pkw *w, nchange *ch, const one_fmt *f, one_xguid *key)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(ch, nchange);
+    nobj *m = ch_new(w, ch, JCID_PARA_STYLE);
+    struct dsc$descriptor font;
+    if (fmt_plain(f)) {
+        nset_bool(m, PRID_BOLD, 0);
+        nset_bool(m, PRID_ITALIC, 0);
+        nset_bool(m, PRID_UNDERLINE, 0);
+    } else {
+        if (f->flags & ONE_FMT_BOLD) nset_bool(m, PRID_BOLD, 1);
+        if (f->flags & ONE_FMT_ITALIC) nset_bool(m, PRID_ITALIC, 1);
+        if (f->flags & ONE_FMT_UNDERLINE) nset_bool(m, PRID_UNDERLINE, 1);
+        if (f->flags & ONE_FMT_STRIKE) nset_bool(m, PRID_STRIKE, 1);
+        if (f->flags & ONE_FMT_SUPER) nset_bool(m, PRID_SUPERSCRIPT, 1);
+        if (f->flags & ONE_FMT_SUB) nset_bool(m, PRID_SUBSCRIPT, 1);
+        /* the name up to its first zero (spec_check made sure that it is
+         * printable ASCII) */
+        fmt_font(&font, f);
+        if (font.dsc$w_length) nset_ascii(m, PRID_FONT, &font);
+        if (f->size2) nset_small(m, PRID_FONT_SIZE, f->size2);
+        if (f->colour != ONE_FMT_COLOUR_NONE) nset_u32(m, PRID_FONT_COLOUR, f->colour);
+        if (f->highlight != ONE_FMT_COLOUR_NONE) nset_u32(m, PRID_HIGHLIGHT, f->highlight);
+    }
+    mem_move(key, &m->key, sizeof *key);
+}
+
+/*
+* Function: w_list_object
+*
+* Description: The list item of kind (ONE_LIST_BULLET or ONE_LIST_NUMBER; the
+*              comment "changes to a page" says what it holds), as a new object
+*              of ch. Its identity in *key.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       w          pkw *        const           IN
+*       ch         nchange *    -               IN/OUT
+*       kind       uint32_t     -               IN
+*       key        one_xguid *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw or ch is not a valid nchange.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (lists through cobalt)
+*   2026-12-18  Bruli       Claude       Cannot fail any more: a full change is a program error (ch_new)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_list_object(const pkw *w, nchange *ch, uint32_t kind, one_xguid *key)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(ch, nchange);
+    nobj *m = ch_new(w, ch, JCID_LIST);
+    if (kind == ONE_LIST_BULLET) {
+        /* a bullet: ListFont, never Font ([MS-ONE] 2.2.25: exactly one of
+         * the two, and ListFont for a bullet) */
+        nset_bytes(m, PRID_LIST_FORMAT, &K_LIST_BULLET);
+        nset_ascii(m, PRID_LIST_FONT, &k_font_calibri);
+        nset_small(m, PRID_LIST_MSAA, LIST_MSAA_BULLET);
+        nset_small(m, PRID_FONT_SIZE, TEXT_POINTS2);
+    } else {
+        nset_bytes(m, PRID_LIST_FORMAT, &K_LIST_NUMBER);
+        nset_ascii(m, PRID_FONT, &k_font_calibri);
+        nset_small(m, PRID_FONT_SIZE, TEXT_POINTS2);
+        nset_bool(m, PRID_BOLD, 0);
+        nset_bool(m, PRID_ITALIC, 0);
+    }
+    mem_move(key, &m->key, sizeof *key);
+}
+
+/*
+* Function: spec_check
+*
+* Description: 1 if the outline spec keeps the rules one_pkg_put_outline names
+*              (onepkg.h): at least one paragraph and at most OL_PARAS_MAX;
+*              each of a level from 1 to one deeper than the paragraph before
+*              it (the first 1), at most ONE_LEVEL_MAX, of a known style and
+*              list; a paragraph not kept with its text inside the spec's text,
+*              of an even number of bytes, at most OL_TEXT_MAX, and its runs
+*              inside the spec's runs - at most OL_RUNS_MAX, none for an empty
+*              paragraph, else ending in ascending order at the text's end,
+*              each naming one of the spec's formats; each format with its
+*              known flags only, a size from 2 to 400 half-points or none, a
+*              font's name of printable ASCII padded with zeros; at most
+*              OL_FMTS_MAX formats. 0 otherwise, with the reason in *why.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       spec       one_outline_spec *  const           IN
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if spec is not
+*               a valid one_outline_spec.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (outlines through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int spec_check(const one_outline_spec *spec, const struct dsc$descriptor **why)
+{
+    BLK_IN(spec, one_outline_spec);
+    ARR_IN(&spec->paras);
+    ARR_IN(&spec->runs);
+    ARR_IN(&spec->fmts);
+    struct dsc$descriptor font;
+    struct dsc64$descriptor field;
+    one_fmt f;
+    one_para p;
+    one_run r;
+    uint64_t tlen = spec->text.dsc64$pq_pointer ? spec->text.dsc64$q_length : 0;
+    uint32_t prev = 0;
+    size_t i, k, j, npara = arr_count(&spec->paras), nrun = arr_count(&spec->runs), nfmt = arr_count(&spec->fmts);
+    int ok = npara >= 1u && npara <= OL_PARAS_MAX && nfmt <= OL_FMTS_MAX;
+
+    if (!ok) { ONE_WHY(why, "no paragraphs, more than 200, or more than 48 formats"); return 0; }
+    for (k = 0; ok && k < nfmt; k++) {
+        arr_get(&f, sizeof f, &spec->fmts, k);
+        ok = (f.flags & ~ONE_FMT_ALL) == 0 && (f.size2 == 0 || (f.size2 >= 2u && f.size2 <= 400u));
+        /* the name: printable ASCII up to its first zero (fmt_font), then
+         * zeros to the end of the field */
+        fmt_font(&font, &f);
+        dsc64_view(&field, f.font, sizeof f.font);
+        for (j = 0; ok && j < font.dsc$w_length; j++) ok = ch_at(&font, j) >= 0x20u && ch_at(&font, j) < 0x7Fu;
+        for (j = font.dsc$w_length; ok && j < sizeof f.font; j++) ok = rd_u8(&field, j) == 0u;
+    }
+    if (!ok) {
+        ONE_WHY(why, "a format with an unknown flag, a size out of range, or a font name that is not ASCII");
+        return 0;
+    }
+    for (i = 0; ok && i < npara; i++) {
+        arr_get(&p, sizeof p, &spec->paras, i);
+        ok = p.level >= 1u && p.level <= ONE_LEVEL_MAX && p.level <= prev + 1u && p.style < ONE_STYLE_COUNT &&
+             p.list <= ONE_LIST_NUMBER && p.keep <= 1u;
+        if (ok && !p.keep) {
+            uint64_t units = p.text_len / 2u, last = 0;
+            ok = !(p.text_len & 1u) && p.text_len <= OL_TEXT_MAX && p.text_at <= tlen &&
+                 p.text_len <= tlen - p.text_at && p.nruns <= OL_RUNS_MAX && p.run_at <= nrun &&
+                 p.nruns <= nrun - p.run_at && (units == 0 ? p.nruns == 0 : p.nruns >= 1u);
+            for (k = 0; ok && k < p.nruns; k++) {
+                arr_get(&r, sizeof r, &spec->runs, p.run_at + k);
+                ok = r.fmt < nfmt && (uint64_t) r.end > last && (uint64_t) r.end <= units;
+                last = r.end;
+            }
+            ok = ok && last == units;
+        }
+        prev = p.level;
+    }
+    if (!ok) {
+        ONE_WHY(why, "a paragraph of a wrong level, style or list, or whose text or runs do not add up");
+        return 0;
+    }
+    return 1;
+}
+
+/*
+* Function: spec_formatted
+*
+* Description: 1 if paragraph p of spec needs its runs written - more than one
+*              run, or one with a look of its own (fmt_plain) - so that its
+*              text gets TextRunFormatting; 0 for a paragraph whose text has
+*              its style's look throughout, or that is kept.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       spec       one_outline_spec *  const           IN
+*       p          one_para *          const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if spec is not
+*               a valid one_outline_spec.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (formatting of runs through cobalt)
+*   2026-12-18  Bruli       Claude       One return (rule 17)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int spec_formatted(const one_outline_spec *spec, const one_para *p)
+{
+    BLK_IN(spec, one_outline_spec);
+    one_run r;
+    one_fmt f;
+    int formatted = !p->keep && p->nruns != 0;
+    /* a kept content is not written at all; an empty text has no run; one
+     * run in the plain format is the style's look */
+    if (formatted && p->nruns == 1u) {
+        arr_get(&r, sizeof r, &spec->runs, p->run_at);
+        arr_get(&f, sizeof f, &spec->fmts, r.fmt);
+        formatted = !fmt_plain(&f);
+    }
+    return formatted;
+}
+
+/*
+* Function: ch_outline
+*
+* Description: The objects of the outline spec in ch (the comment "changes to a
+*              page" lists them): first, for a new outline (fresh 1), the
+*              outline at x, y growing to width; then a style for each style a
+*              new text uses, a format for each format a formatted run uses, a
+*              list item for each kind of list; then for each paragraph its
+*              element and, unless its content is kept, its text. Levels make
+*              the tree: a paragraph's parent is the last paragraph before it
+*              one level up, or the outline. The outline's own children - the
+*              paragraphs of level 1 - go to ch->kids: the new outline
+*              references them, a rewritten one gets them by w_set_children.
+*              The texts are UTF-16LE; created a FILETIME (t32_of). 1, or 0
+*              with the reason in w (no memory). What spec_check let through
+*              fits by design (NSET_DATA, NSET_REFS, spec_need): a set that
+*              does not fit, as an object more than counted (ch_new), is a
+*              program error and stops the process with a report.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               IN/OUT
+*       ch         nchange *           -               IN/OUT
+*       spec       one_outline_spec *  const           IN
+*       fresh      int                 -               IN
+*       x          float               -               IN
+*       y          float               -               IN
+*       width      float               -               IN
+*       created    uint64_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw, ch is not a valid nchange or spec is not a valid
+*               one_outline_spec.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (outlines through cobalt: new and rewritten, with formats, styles, lists and levels)
+*   2026-12-18  Bruli       Claude       ch_begin's one-child table freed before the paragraphs' table replaces it
+*   2026-12-18  Bruli       Claude       A set that does not fit is a program error (PROGRAM_ERROR_IF)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int ch_outline(pkw *w, nchange *ch, const one_outline_spec *spec, int fresh, float x, float y, float width,
+                      uint64_t created)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(ch, nchange);
+    BLK_IN(spec, one_outline_spec);
+    unsigned int zone = w->p.zone;
+    one_xguid styles_[ONE_STYLE_COUNT], fmts_[OL_FMTS_MAX], lists_[3], key, ref;
+    unsigned char style_made_[ONE_STYLE_COUNT], fmt_made_[OL_FMTS_MAX], list_made_[3];
+    size_t stack_[ONE_LEVEL_MAX + 1u];
+    struct dsc$descriptor_a styles, fmts, lists, style_made, fmt_made, list_made, stack;
+    struct dsc$descriptor_a parent, elem, refs, head;
+    uint8_t ends_[4u * OL_RUNS_MAX];
+    struct dsc64$descriptor ends_v, text;
+    struct dsc$descriptor ends;
+    one_para p;
+    one_run r;
+    one_fmt f;
+    size_t i, k, n, outline_at = 0, nkids = 0, npara = arr_count(&spec->paras);
+    uint32_t t32 = t32_of(created);
+    nobj *m, *t;
+    int ok = 1;
+
+    /* the fixed tables of this call, each as an array descriptor of its
+     * storage: every element read and written by index through it */
+    mem_fill(style_made_, 0, sizeof style_made_);
+    mem_fill(fmt_made_, 0, sizeof fmt_made_);
+    mem_fill(list_made_, 0, sizeof list_made_);
+    ARR_OF(styles, styles_);
+    ARR_OF(fmts, fmts_);
+    ARR_OF(lists, lists_);
+    ARR_OF(style_made, style_made_);
+    ARR_OF(fmt_made, fmt_made_);
+    ARR_OF(list_made, list_made_);
+    ARR_OF(stack, stack_);
+    dsc64_view(&ends_v, ends_, sizeof ends_);
+    arr_view(&parent, (void *) 0, sizeof(size_t), 0);
+    arr_view(&elem, (void *) 0, sizeof(size_t), 0);
+    arr_view(&refs, (void *) 0, sizeof(one_xguid), 0);
+
+    /* each paragraph's parent (npara: the outline) and its element's place
+     * in ch->obj; the references a node is given, as many as there are
+     * paragraphs or runs at most. ch_begin gave ch->kids room for one
+     * child: it goes back to the zone before the room for every paragraph
+     * takes its place */
+    arr_free1(&ch->kids, zone);
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&parent, sizeof(size_t), npara, zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&elem, sizeof(size_t), npara, zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&refs, sizeof(one_xguid), npara + OL_RUNS_MAX, zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&ch->kids, sizeof(one_xguid), npara, zone))) {
+        W_FAIL(w, ONE_E_NOMEM, "out of memory");
+        ok = 0;
+    }
+
+    /* the tree of levels: stack[l] is the last paragraph of level l */
+    for (i = 0; ok && i < npara; i++) {
+        arr_get(&p, sizeof p, &spec->paras, i);
+        arr_set_sz(&parent, i, p.level == 1u ? npara : arr_sz(&stack, p.level - 1u));
+        arr_set_sz(&stack, p.level, i);
+    }
+    /* the outline first, where it is new: its children are set below */
+    if (ok && fresh) {
+        outline_at = ch->nobj;
+        (void) ch_new(w, ch, JCID_OUTLINE);
+    }
+
+    /* what the paragraphs share: their styles, the formats of their runs,
+     * their kinds of list - each once */
+    for (i = 0; ok && i < npara; i++) {
+        arr_get(&p, sizeof p, &spec->paras, i);
+        if (!p.keep && !arr_u8(&style_made, p.style)) {
+            w_style_object(w, ch, p.style, &key);
+            arr_put(&styles, p.style, &key, sizeof key);
+            arr_set_u8(&style_made, p.style, 1u);
+        }
+        if (p.list && !arr_u8(&list_made, p.list)) {
+            w_list_object(w, ch, p.list, &key);
+            arr_put(&lists, p.list, &key, sizeof key);
+            arr_set_u8(&list_made, p.list, 1u);
+        }
+        for (k = 0; spec_formatted(spec, &p) && k < p.nruns; k++) {
+            arr_get(&r, sizeof r, &spec->runs, p.run_at + k);
+            if (!arr_u8(&fmt_made, r.fmt)) {
+                arr_get(&f, sizeof f, &spec->fmts, r.fmt);
+                w_fmt_object(w, ch, &f, &key);
+                arr_put(&fmts, r.fmt, &key, sizeof key);
+                arr_set_u8(&fmt_made, r.fmt, 1u);
+            }
+        }
+    }
+
+    /* the paragraphs: each element, numbered first, then its text */
+    for (i = 0; ok && i < npara; i++) {
+        arr_get(&p, sizeof p, &spec->paras, i);
+        arr_set_sz(&elem, i, ch->nobj);
+        (void) ch_new(w, ch, JCID_OUTLINE_ELEMENT);
+        if (!p.keep) {
+            t = ch_new(w, ch, JCID_RICH_TEXT);
+            nset_u32(t, PRID_LAST_MODIFIED, t32);
+            arr_get(&key, sizeof key, &styles, p.style);
+            nset_ref(t, PRID_PARA_STYLE, &key);
+            dsc64_part(&text, &spec->text, p.text_at, p.text_len);
+            nset_text(t, PRID_RICH_TEXT, &text);
+            if (spec_formatted(spec, &p)) {
+                /* where each run but the last ends, 32 bits each; then each
+                 * run's format */
+                for (k = 0; k < p.nruns; k++) {
+                    arr_get(&r, sizeof r, &spec->runs, p.run_at + k);
+                    if (k + 1u < p.nruns) wr_le32(&ends_v, 4u * k, r.end);
+                    arr_get(&ref, sizeof ref, &fmts, r.fmt);
+                    arr_put(&refs, k, &ref, sizeof ref);
+                }
+                if (p.nruns > 1u) {
+                    (void) dsc64_text(&ends, &ends_v, 0, 4u * (p.nruns - 1u));
+                    nset_raw(t, PRID_RUN_INDEX, &ends);
+                }
+                arr_head(&head, &refs, p.nruns);
+                nset_refs(t, PRID_RUN_FORMATS, &head);
+            }
+        }
+    }
+
+    /* each element's properties, now that every element has its identity:
+     * its content, its children (the paragraphs whose parent it is), its
+     * list item */
+    for (i = 0; ok && i < npara; i++) {
+        arr_get(&p, sizeof p, &spec->paras, i);
+        n = 0;
+        m = nobj_at(&ch->obj, arr_sz(&elem, i));
+        nset_u32(m, PRID_LAST_MODIFIED, t32);
+        nset_u32(m, PRID_CREATION_TIME, t32);
+        nset_small(m, PRID_CHILD_LEVEL, 1u);
+        if (p.keep) mem_move(&key, &p.content, sizeof key);
+        else mem_move(&key, &nobj_at(&ch->obj, arr_sz(&elem, i) + 1u)->key, sizeof key);
+        nset_ref(m, PRID_CONTENT_CHILDREN, &key);
+        for (k = i + 1u; k < npara; k++)
+            if (arr_sz(&parent, k) == i) arr_put(&refs, n++, &nobj_at(&ch->obj, arr_sz(&elem, k))->key, sizeof ref);
+        if (n) {
+            arr_head(&head, &refs, n);
+            nset_refs(m, PRID_ELEMENT_CHILDREN, &head);
+        }
+        if (p.list) {
+            arr_get(&key, sizeof key, &lists, p.list);
+            nset_ref(m, PRID_LIST_NODES, &key);
+        }
+        if (arr_sz(&parent, i) == npara) arr_put(&ch->kids, nkids++, &m->key, sizeof m->key);
+    }
+    ch->nkids = nkids;
+
+    /* the new outline: where it stands, how wide it grows, its paragraphs */
+    if (ok && fresh) {
+        m = nobj_at(&ch->obj, outline_at);
+        nset_u32(m, PRID_LAST_MODIFIED, t32);
+        arr_head(&head, &ch->kids, nkids);
+        nset_refs(m, PRID_ELEMENT_CHILDREN, &head);
+        nset_small(m, PRID_CHILD_LEVEL, 1u);
+        nset_small(m, PRID_BODY_ALIGN, 0u);
+        nset_u32(m, PRID_OFFSET_HORIZ, f32_bits(x));
+        nset_u32(m, PRID_OFFSET_VERT, f32_bits(y));
+        nset_u32(m, PRID_WIDTH_MAX, f32_bits(width));
+        nset_u32(m, PRID_ALIGN_SELF, BODY_ALIGN_SELF);
+        nset_bytes(m, PRID_INDENTS, &K_BODY_INDENTS);
+        /* the page gets the outline itself as its new child */
+        arr_put(&ch->kids, 0, &m->key, sizeof m->key);
+        ch->nkids = 1;
+    }
+    /* each set finished: spec_check's limits make every one fit */
+    for (i = 0; ok && i < ch->nobj; i++) {
+        int done = nset_done(nobj_at(&ch->obj, i));
+        PROGRAM_ERROR_IF(!done, "a new outline's object does not fit its property set");
+    }
+    arr_free1(&parent, zone);
+    arr_free1(&elem, zone);
+    arr_free1(&refs, zone);
+    return ok;
+}
+
+/*
+* Function: ch_picture
+*
+* Description: The objects of a new picture in ch (the comment "changes to a
+*              page" lists them): the picture node at x, y, shown w by h, of
+*              the size nat_w by nat_h, and a file data object for each of ch's
+*              files - the picture's, and its web version where there is one -
+*              each with a new GUID from rnd, the extension ext, and its BLOB
+*              (the files' data elements are CH_BLOB and CH_BLOB2). The node
+*              goes to ch->kids, the page's new child. created a FILETIME
+*              (t32_of). 1, or 0 with the reason in w (no random bytes). Its
+*              sets are small and fixed (the extension at most eight
+*              characters): one that does not fit is a program error and stops
+*              the process with a report.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       w          pkw *             -               IN/OUT
+*       ch         nchange *         -               IN/OUT
+*       rnd        one_rand_fn       -               IN
+*       x          float             -               IN
+*       y          float             -               IN
+*       sw         float             -               IN
+*       sh         float             -               IN
+*       nat_w      float             -               IN
+*       nat_h      float             -               IN
+*       ext        dsc$descriptor *  const           IN
+*       created    uint64_t          -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if ext is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw or ch is not a valid nchange.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (pictures dropped on a page, through cobalt)
+*   2026-12-18  Bruli       Claude       A set that does not fit is a program error (PROGRAM_ERROR_IF)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int ch_picture(pkw *w, nchange *ch, one_rand_fn rnd, float x, float y, float sw, float sh, float nat_w,
+                      float nat_h, const struct dsc$descriptor *ext, uint64_t created)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(ch, nchange);
+    DSC_IN(ext);
+    uint8_t e16_[16], g[16];
+    struct dsc64$descriptor e16;
+    struct dsc$descriptor e;
+    size_t i, n = ext->dsc$w_length < sizeof e16_ / 2u ? ext->dsc$w_length : sizeof e16_ / 2u;
+    nobj *m = ch_new(w, ch, JCID_IMAGE), *f;
+    int ok = 1;
+
+    /* the extension in UTF-16, without a terminator (as the packaging's
+     * file data objects carry it: onemodel.c reads it so), each character
+     * a code unit through the two views */
+    dsc64_view(&e16, e16_, sizeof e16_);
+    for (i = 0; i < n; i++) wr_le16(&e16, 2u * i, ch_at(ext, i));
+    (void) dsc64_text(&e, &e16, 0, 2u * n);
+    nset_u32(m, PRID_LAST_MODIFIED, t32_of(created));
+    nset_u32(m, PRID_OFFSET_HORIZ, f32_bits(x));
+    nset_u32(m, PRID_OFFSET_VERT, f32_bits(y));
+    nset_u32(m, PRID_WIDTH_MAX, f32_bits(sw));
+    nset_u32(m, PRID_MAX_HEIGHT, f32_bits(sh));
+    nset_u32(m, PRID_PIC_WIDTH, f32_bits(nat_w));
+    nset_u32(m, PRID_PIC_HEIGHT, f32_bits(nat_h));
+    for (i = 0; ok && i < ch->nblob; i++) {
+        f = ch_new(w, ch, JCID_PICTURE_FILE);
+        ok = w_guid(rnd, &g);
+        if (ok) {
+            nset_guid(f, PRID_FDO_GUID, &g);
+            nset_raw(f, PRID_FDO_EXT, &e);
+            xg_of(w, &f->blob, CH_BLOB + (uint32_t) i);
+            f->has_blob = 1;
+            /* m is still the picture's node: ch->obj is not moved by ch_new */
+            nset_ref(m, i == 0 ? PRID_PIC_FILE : PRID_PIC_WEB, &f->key);
+        }
+    }
+    if (ok) {
+        arr_put(&ch->kids, 0, &m->key, sizeof m->key);
+        ch->nkids = 1;
+    } else if (w->st == ONE_S_OK) {
+        W_FAIL(w, ONE_E_BADARG, "no random bytes for a new GUID");
+    }
+    for (i = 0; ok && i < ch->nobj; i++) {
+        int done = nset_done(nobj_at(&ch->obj, i));
+        PROGRAM_ERROR_IF(!done, "a new picture's object does not fit its property set");
+    }
+    return ok;
+}
+
+/*
+* Function: w_emit_change
+*
+* Description: The change's Put Changes request (the comment "changes to a
+*              page" says what it adds; w_emit_put has the reasons for the
+*              shape). Sizes when w->writing is 0, writes when 1. The head (the
+*              new storage index, the expected one: the answer's, and the flags
+*              of a save); a picture's files, each an Object Data BLOB data
+*              element ([MS-FSSHTTPB] 2.2.1.12.8: its bytes in a stream object
+*              of their own, behind their length, as the host's answers carry
+*              them); the page space's object group (w_redeclared_group: the
+*              changed node again, with its new children, and the new objects),
+*              revision manifest - on its current revision, no root declared -
+*              and cell manifest; the new storage index with only what changes:
+*              the page cell's mapping (its Cell ID copied, its new cell
+*              manifest) and the revision's; then the expected storage index as
+*              the host sent it.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       w          pkw *      -               IN/OUT
+*       ch         nchange *  const           IN
+*       sp         wsplit *   const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw or ch is not a valid nchange.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (a new outline through cobalt)
+*   2026-12-18  Bruli       Claude       Any change to a page's space; a picture's files
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_emit_change(pkw *w, const nchange *ch, const wsplit *sp)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(ch, nchange);
+    struct dsc$descriptor_a made;
+    const struct dsc64$descriptor *b;
+    welem old;
+    wspace s;
+    wmap m;
+    one_xguid si, x, y;
+    size_t i;
+    uint64_t n;
+
+    /* the storage index read, the page's space and its cell's mapping,
+     * copied out of their tables; the objects made so far as a view */
+    arr_get(&old, sizeof old, &w->el, w->si_el);
+    arr_get(&s, sizeof s, &w->sp, 0);
+    arr_get(&m, sizeof m, &w->wm, s.map);
+    arr_head(&made, &ch->obj, ch->nobj);
+    w->len = 0;
+    w->ser = 0;
+    xg_of(w, &si, CH_SI);
+    w_put_head(w, &si, &w->p.si, (uint8_t) PUT_FLAGS);
+    /* a picture's files: the picture, then its web version where it has one */
+    for (i = 0; i < ch->nblob; i++) {
+        b = i == 0 ? &ch->pic : &ch->web;
+        n = b->dsc64$q_length;
+        w_elem_start(w, CH_BLOB + (uint32_t) i, DE_BLOB);
+        w_start(w, SO_BLOB, 0, sz_cu64(n) + (size_t) n);
+        w_cu64(w, n);
+        w_dx(w, b);
+        w_end(w, SO_DATA_ELEMENT);
+    }
+    /* the page space: its group, a revision on its current one, its cell */
+    xg_of(w, &y, CH_GROUP);
+    w_redeclared_group(w, &y, &ch->pset, ch->nref, sp, &made);
+    xg_of(w, &x, CH_REV);
+    w_elem_start(w, CH_RMAN, DE_REVISION_MANIFEST);
+    w_start(w, SO_RM, 0, sz_xguid(&x) + sz_xguid(&s.rev));
+    w_xguid(w, &x);
+    w_xguid(w, &s.rev);
+    w_start(w, SO_RM_GROUP, 0, sz_xguid(&y));
+    w_xguid(w, &y);
+    w_end(w, SO_DATA_ELEMENT);
+    w_elem_start(w, CH_CMAN, DE_CELL_MANIFEST);
+    w_start(w, SO_CM_CURRENT, 0, sz_xguid(&x));
+    w_xguid(w, &x);
+    w_end(w, SO_DATA_ELEMENT);
+    /* the new storage index: only what changes */
+    w_elem_start(w, CH_SI, DE_STORAGE_INDEX);
+    xg_of(w, &y, CH_CMAN);
+    w_start(w, SO_SI_CELL, 0, (m.cell_end - m.own) + sz_xguid(&y) + sz_serial(w));
+    w_src(w, m.own, m.cell_end - m.own);
+    w_xguid(w, &y);
+    w_serial(w);
+    xg_of(w, &y, CH_RMAN);
+    w_start(w, SO_SI_REVISION, 0, sz_xguid(&x) + sz_xguid(&y) + sz_serial(w));
+    w_xguid(w, &x);
+    w_xguid(w, &y);
+    w_serial(w);
+    w_end(w, SO_DATA_ELEMENT);
+    /* the expected storage index: the one read, as the host sent it */
+    w_src(w, old.at, old.end - old.at);
+    w_end(w, SO_PACKAGE);
+    w_end(w, SO_REQUEST);
+}
+
+/*
+* Function: ch_begin
+*
+* Description: The start of every change to a page's space: the cobalt answer
+*              file read as a save reads it (w_begin, as a view of its own);
+*              the node key - the page node, or an outline - found in the
+*              current revision of the space as an edited object is (w_space:
+*              element 0 of w->ob); the request's GUIDs drawn from rnd; ch
+*              made, with room for cap new objects. 1, or 0 with the reason in
+*              w (ONE_E_GONE where the node is not there: someone took it away
+*              meanwhile). Whatever is allocated is freed by ch_end, also after
+*              a failure.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               OUT
+*       pe         one_pkg_edit *      -               OUT
+*       ch         nchange **          -               OUT
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       rnd        one_rand_fn         -               IN
+*       space      one_xguid *         const           IN
+*       key        one_xguid *         const           IN
+*       cap        size_t              -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int ch_begin(pkw *w, one_pkg_edit *pe, nchange **ch, unsigned int zone, const struct dsc64$descriptor *file,
+                    one_rand_fn rnd, const one_xguid *space, const one_xguid *key, size_t cap)
+{
+    DSC64_IN(file);
+    struct dsc64$descriptor src;
+    nchange *c;
+    wspace s;
+    wobj o;
+
+    *ch = (nchange *) 0;
+    dsc64_part(&src, file, 0, file->dsc64$q_length);
+    if (!w_begin(w, zone, &src, 1)) return 0;
+    mem_fill(pe, 0, sizeof *pe);
+    blk_init(&pe->blk, one_pkg_edit_BID, sizeof *pe);
+    mem_move(&pe->osid, space, sizeof pe->osid);
+    mem_move(&pe->key, key, sizeof pe->key);
+    dsc64_init(&pe->pset);
+    /* the one edit as an array of one element (a view of the caller's pe,
+     * which lives until ch_end) */
+    arr_view(&w->ed, pe, sizeof *pe, 1);
+    w->ned = 1;
+    c = (nchange *) zalloc(zone, sizeof(nchange));
+    if (!c) { W_FAIL(w, ONE_E_NOMEM, "out of memory"); return 0; }
+    /* every table of the change empty before anything else can fail: ch_end
+     * gives back each */
+    mem_fill(c, 0, sizeof(nchange));
+    blk_init(&c->blk, nchange_BID, sizeof *c);
+    dsc64_init(&c->pset);
+    dsc64_init(&c->pic);
+    dsc64_init(&c->web);
+    arr_view(&c->obj, (void *) 0, sizeof(nobj), 0);
+    arr_view(&c->kids, (void *) 0, sizeof(one_xguid), 0);
+    c->next = CH_OBJ;
+    *ch = c;
+    /* the objects, as many as the caller counted; a change of one child
+     * needs room for that one in ch->kids at least (a picture's node, a new
+     * outline; ch_outline makes its own) */
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&w->sp, sizeof(wspace), 1, zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&w->ob, sizeof(wobj), 1, zone)) ||
+        (cap && !$VMS_STATUS_SUCCESS(arr_get1(&c->obj, sizeof(nobj), cap, zone))) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&c->kids, sizeof(one_xguid), 1, zone))) {
+        W_FAIL(w, ONE_E_NOMEM, "out of memory");
+        return 0;
+    }
+    mem_fill(&s, 0, sizeof s);
+    mem_move(&s.osid, space, sizeof s.osid);
+    arr_put(&w->sp, 0, &s, sizeof s);
+    w->nsp = 1;
+    if (!w_space(w, 0)) { W_FAIL(w, ONE_E_CORRUPT, "cobalt: the page's object space cannot be read"); return 0; }
+    arr_get(&o, sizeof o, &w->ob, 0);
+    if (!o.found) {
+        W_FAIL(w, ONE_E_GONE, "cobalt: the page or outline is not in its space's current revision");
+        return 0;
+    }
+    /* the request's GUIDs: its parts', its serial numbers' */
+    if (!w_guid(rnd, &w->gid) || !w_guid(rnd, &w->gser)) {
+        W_FAIL(w, ONE_E_BADARG, "no random bytes for a new GUID");
+        return 0;
+    }
+    return 1;
+}
+
+/*
+* Function: ch_finish
+*
+* Description: The change's request, once its objects and the node's new
+*              property set are made: sized (w_emit_change with w->writing 0),
+*              allocated in the zone, written; the two passes must agree. The
+*              request handed to out; 1, or 0 with the reason in w.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               IN/OUT
+*       ch         nchange *           const           IN
+*       sp         wsplit *            const           IN
+*       out        dsc64$descriptor *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw or ch is not a valid nchange.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int ch_finish(pkw *w, const nchange *ch, const wsplit *sp, struct dsc64$descriptor *out)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(ch, nchange);
+    size_t sized;
+    w->writing = 0;
+    w_emit_change(w, ch, sp);
+    if (w->st != ONE_S_OK) return 0;
+    sized = w->len;
+    if (!$VMS_STATUS_SUCCESS(dsc64_get1(&w->out, (uint64_t) sized, w->p.zone))) {
+        W_FAIL(w, ONE_E_NOMEM, "out of memory");
+        return 0;
+    }
+    w->writing = 1;
+    w_emit_change(w, ch, sp);
+    /* the writing pass wrote what the sizing pass counted: anything else is
+     * this code's error, not the file's (README, coding standard 20) */
+    PROGRAM_ERROR_IF(w->st == ONE_S_OK && w->len != sized, "the two passes of the writer disagree");
+    if (w->st != ONE_S_OK) return 0;
+    mem_move(out, &w->out, sizeof *out);
+    dsc64_init(&w->out);
+    return 1;
+}
+
+/*
+* Function: ch_end
+*
+* Description: What a change allocated, given back to the zone - its objects,
+*              children and new property set, ch itself (its block cleared
+*              first, dsc.h), and the reader's tables - after a success or a
+*              failure alike; the status, with the reason in *why where it is a
+*              failure. Success is a request (onepkg.h): a step that stopped
+*              without saying why is a failure all the same, never an empty
+*              success.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               IN/OUT
+*       ch         nchange *           -               IN/OUT
+*       out        dsc64$descriptor *  const           IN
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw or ch is not a valid nchange.
+*               Can give the memory of ch back (it is empty then).
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
+*   2026-12-18  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned int ch_end(pkw *w, nchange *ch, const struct dsc64$descriptor *out, const struct dsc$descriptor **why)
+{
+    BLK_IN(w, pkw);
+    BLK_IN_OPT(ch, nchange);
+    DSC64_IN(out);
+    unsigned int zone = w->p.zone;
+    if (w->st == ONE_S_OK && !out->dsc64$pq_pointer) W_FAIL(w, ONE_E_CORRUPT, "cobalt: the section cannot be read");
+    if (w->out.dsc64$pq_pointer) dsc64_free1(&w->out, zone);
+    if (ch) {
+        BLK_IN(ch, nchange);
+        if (ch->pset.dsc64$pq_pointer) dsc64_free1(&ch->pset, zone);
+        arr_free1(&ch->obj, zone);
+        arr_free1(&ch->kids, zone);
+        /* no block any more, before its memory goes back (dsc.h) */
+        mem_fill(&ch->blk, 0, sizeof ch->blk);
+        zfree(zone, ch);
+    }
+    pk_free(&w->p);
+    arr_free1(&w->el, zone);
+    arr_free1(&w->wm, zone);
+    arr_free1(&w->sp, zone);
+    arr_free1(&w->ob, zone);
+    if (w->st != ONE_S_OK && why) *why = w->p.why;
+    return w->st;
+}
+
+/*
+* Function: spec_need
+*
+* Description: How many new objects the outline spec makes (ch_outline): the
+*              outline where it is new (fresh), a style per style its new texts
+*              use, a format per format its formatted runs use, a list item per
+*              kind of list, an element per paragraph and a text per paragraph
+*              not kept.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       spec       one_outline_spec *  const           IN
+*       fresh      int                 -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if spec is not
+*               a valid one_outline_spec.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (outlines through cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t spec_need(const one_outline_spec *spec, int fresh)
+{
+    BLK_IN(spec, one_outline_spec);
+    unsigned char style_[ONE_STYLE_COUNT], fmt_[OL_FMTS_MAX], list_[3];
+    struct dsc$descriptor_a style, fmt, list;
+    one_para p;
+    one_run r;
+    size_t i, k, n = fresh ? 1u : 0u, npara = arr_count(&spec->paras);
+
+    mem_fill(style_, 0, sizeof style_);
+    mem_fill(fmt_, 0, sizeof fmt_);
+    mem_fill(list_, 0, sizeof list_);
+    ARR_OF(style, style_);
+    ARR_OF(fmt, fmt_);
+    ARR_OF(list, list_);
+    for (i = 0; i < npara; i++) {
+        arr_get(&p, sizeof p, &spec->paras, i);
+        n += p.keep ? 1u : 2u;
+        if (!p.keep && !arr_u8(&style, p.style)) {
+            arr_set_u8(&style, p.style, 1u);
+            n++;
+        }
+        if (p.list && !arr_u8(&list, p.list)) {
+            arr_set_u8(&list, p.list, 1u);
+            n++;
+        }
+        for (k = 0; spec_formatted(spec, &p) && k < p.nruns; k++) {
+            arr_get(&r, sizeof r, &spec->runs, p.run_at + k);
+            if (!arr_u8(&fmt, r.fmt)) {
+                arr_set_u8(&fmt, r.fmt, 1u);
+                n++;
+            }
+        }
+    }
+    return n;
+}
+
+/*
+* Function: one_pkg_put_outline
+*
+* Description: The Put Changes request putting an outline on a page of the
+*              section read from the cobalt answer file (onepkg.h says what
+*              goes in and out; the comment "changes to a page" what the
+*              request adds and why): a new one, or one of the page's with new
+*              paragraphs. The arguments and the spec are checked first
+*              (spec_check), and the new parts counted against what one request
+*              numbers (spec_need, CH_CAP); then the section read and the node
+*              found (ch_begin: the page node for a new outline, the outline
+*              for a rewritten one), the objects made (ch_outline), the node's
+*              new property set (w_set_children: the new outline after the
+*              page's children, or the outline's paragraphs in place of its
+*              own), the request written (ch_finish).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       rnd        one_rand_fn         -               IN
+*       space      one_xguid *         const           IN
+*       page       one_xguid *         const           IN
+*       outline    one_xguid *         const           IN
+*       x          float               -               IN
+*       y          float               -               IN
+*       width      float               -               IN
+*       spec       one_outline_spec *  const           IN
+*       created    uint64_t            -               IN
+*       out        dsc64$descriptor *  -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if spec is not
+*               a valid one_outline_spec.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (outlines through cobalt: text dropped or typed on a page, paragraphs rewritten with formats, styles, lists and levels)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_pkg_put_outline(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                                 const one_xguid *space, const one_xguid *page, const one_xguid *outline,
+                                 float x, float y, float width, const one_outline_spec *spec, uint64_t created,
+                                 struct dsc64$descriptor *out, const struct dsc$descriptor **why)
+{
+    DSC64_IN_OPT(file);
+    BLK_IN(spec, one_outline_spec);
+    pkw w;
+    one_pkg_edit pe;
+    nchange *ch = (nchange *) 0;
+    wsplit sp;
+    int fresh = outline == (const one_xguid *) 0;
+    size_t need;
+
+    if (!out) { ONE_WHY(why, "no place for the request"); return ONE_E_BADARG; }
+    dsc64_init(out);
+    if (!file || !rnd || !space || !page) {
+        ONE_WHY(why, "no section, no page, or no random source for new GUIDs");
+        return ONE_E_BADARG;
+    }
+    /* where and how wide: on the page, in bounds (a NaN fails every test) */
+    if (fresh && !(x >= 0.0f && x <= OL_POS_MAX && y >= 0.0f && y <= OL_POS_MAX && width >= OL_WIDTH_MIN &&
+                   width <= OL_WIDTH_MAX)) {
+        ONE_WHY(why, "a place or a width off the page");
+        return ONE_E_BADARG;
+    }
+    if (!spec_check(spec, why)) return ONE_E_BADARG;
+    need = spec_need(spec, fresh);
+    if (need > CH_CAP) { ONE_WHY(why, "the change has more new parts than one request numbers"); return ONE_E_BADARG; }
+    if (!one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
+
+    mem_fill(&sp, 0, sizeof sp);
+    if (ch_begin(&w, &pe, &ch, zone, file, rnd, space, fresh ? page : outline, need) &&
+        ch_outline(&w, ch, spec, fresh, x, y, width, created)) {
+        arr_head(&sp.kids, &ch->kids, ch->nkids);
+        if (w_set_children(&w, &ch->pset, &ch->nref, fresh ? KIDS_APPEND : KIDS_ALL, (const one_xguid *) 0, &sp))
+            ch_finish(&w, ch, &sp, out);
+    }
+    return ch_end(&w, ch, out, why);
+}
+
+/*
+* Function: one_pkg_new_outline
+*
+* Description: one_pkg_put_outline for a new outline of plain text (onepkg.h):
+*              the text cut into paragraphs at each line feed (a code unit
+*              0x000A at an even offset), each of level 1 in the style Normal,
+*              one run in the one plain format - the spec made in zone memory
+*              and given back after the request is written.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       rnd        one_rand_fn         -               IN
+*       space      one_xguid *         const           IN
+*       page       one_xguid *         const           IN
+*       x          float               -               IN
+*       y          float               -               IN
+*       width      float               -               IN
+*       text       dsc64$descriptor *  const           IN
+*       created    uint64_t            -               IN
+*       out        dsc64$descriptor *  -               OUT
+*       why        dsc$descriptor **   const           IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file or text
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (a new outline through cobalt: text dropped or typed on a page)
+*   2026-12-18  Bruli       Claude       Through one_pkg_put_outline
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_pkg_new_outline(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                                 const one_xguid *space, const one_xguid *page, float x, float y, float width,
+                                 const struct dsc64$descriptor *text, uint64_t created,
+                                 struct dsc64$descriptor *out, const struct dsc$descriptor **why)
+{
+    DSC64_IN(file);
+    DSC64_IN(text);
+    one_outline_spec spec;
+    struct dsc$descriptor_a paras, runs;
+    one_para p;
+    one_run r;
+    one_fmt plain;
+    uint64_t at, from = 0, len = text->dsc64$q_length;
+    size_t npara = 1, i = 0;
+    unsigned int st;
+
+    if (!out) { ONE_WHY(why, "no place for the request"); return ONE_E_BADARG; }
+    dsc64_init(out);
+    if (len & 1u) { ONE_WHY(why, "a text of an odd number of bytes is not UTF-16"); return ONE_E_BADARG; }
+    /* a paragraph more for each line feed (U+000A, a whole code unit) */
+    for (at = 0; at < len && npara <= OL_PARAS_MAX; at += 2u)
+        if (rd_le16(text, at) == 0x000Au) npara++;
+    if (npara > OL_PARAS_MAX) { ONE_WHY(why, "more than 200 paragraphs"); return ONE_E_BADARG; }
+    arr_view(&paras, (void *) 0, sizeof(one_para), 0);
+    arr_view(&runs, (void *) 0, sizeof(one_run), 0);
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&paras, sizeof(one_para), npara, zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&runs, sizeof(one_run), npara, zone))) {
+        arr_free1(&paras, zone);
+        arr_free1(&runs, zone);
+        ONE_WHY(why, "out of memory");
+        return ONE_E_NOMEM;
+    }
+    mem_fill(&plain, 0, sizeof plain);
+    plain.colour = ONE_FMT_COLOUR_NONE;
+    plain.highlight = ONE_FMT_COLOUR_NONE;
+    /* each paragraph: the text up to the next line feed, one run of it */
+    for (at = 0; at <= len && i < npara; at += 2u) {
+        if (at == len || rd_le16(text, at) == 0x000Au) {
+            mem_fill(&p, 0, sizeof p);
+            p.level = 1u;
+            p.style = ONE_STYLE_P;
+            p.text_at = from;
+            p.text_len = at - from;
+            p.run_at = (uint32_t) i;
+            p.nruns = p.text_len ? 1u : 0u;
+            arr_put(&paras, i, &p, sizeof p);
+            r.end = (uint32_t) (p.text_len / 2u);
+            r.fmt = 0;
+            arr_put(&runs, i, &r, sizeof r);
+            from = at + 2u;
+            i++;
+        }
+    }
+    mem_fill(&spec, 0, sizeof spec);
+    blk_init(&spec.blk, one_outline_spec_BID, sizeof spec);
+    dsc64_part(&spec.text, text, 0, len);
+    mem_move(&spec.paras, &paras, sizeof spec.paras);
+    mem_move(&spec.runs, &runs, sizeof spec.runs);
+    arr_view(&spec.fmts, &plain, sizeof plain, 1);
+    st = one_pkg_put_outline(zone, file, rnd, space, page, (const one_xguid *) 0, x, y, width, &spec, created, out,
+                             why);
+    mem_fill(&spec.blk, 0, sizeof spec.blk);
+    arr_free1(&paras, zone);
+    arr_free1(&runs, zone);
+    return st;
+}
+
+/*
+* Function: one_pkg_new_picture
+*
+* Description: The Put Changes request putting a picture on a page of the
+*              section read from the cobalt answer file (onepkg.h says what
+*              goes in and out; the comment "changes to a page" what the
+*              request adds and why). The arguments are checked first; then the
+*              section read and the page node found (ch_begin), the picture's
+*              objects made (ch_picture), the page node's new property set
+*              (w_set_children: the picture after its children), the request
+*              written (ch_finish; the files' bytes go into it as they are,
+*              views of pic and web).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       rnd        one_rand_fn         -               IN
+*       space      one_xguid *         const           IN
+*       page       one_xguid *         const           IN
+*       x          float               -               IN
+*       y          float               -               IN
+*       w          float               -               IN
+*       h          float               -               IN
+*       nat_w      float               -               IN
+*       nat_h      float               -               IN
+*       pic        dsc64$descriptor *  const           IN
+*       ext        dsc$descriptor *    const           IN
+*       web        dsc64$descriptor *  const           IN
+*       created    uint64_t            -               IN
+*       out        dsc64$descriptor *  -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file, pic,
+*               ext or web are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (pictures dropped on a page, through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_pkg_new_picture(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                                 const one_xguid *space, const one_xguid *page, float x, float y, float w,
+                                 float h, float nat_w, float nat_h, const struct dsc64$descriptor *pic,
+                                 const struct dsc$descriptor *ext, const struct dsc64$descriptor *web,
+                                 uint64_t created, struct dsc64$descriptor *out,
+                                 const struct dsc$descriptor **why)
+{
+    DSC64_IN_OPT(file);
+    DSC64_IN(pic);
+    DSC_IN(ext);
+    DSC64_IN(web);
+    static const $DESCRIPTOR(k_png, ".png");
+    static const $DESCRIPTOR(k_jpg, ".jpg");
+    pkw pw;
+    one_pkg_edit pe;
+    nchange *ch = (nchange *) 0;
+    wsplit sp;
+    int has_web = web->dsc64$pq_pointer && web->dsc64$q_length;
+
+    if (!out) { ONE_WHY(why, "no place for the request"); return ONE_E_BADARG; }
+    dsc64_init(out);
+    if (!file || !rnd || !space || !page) {
+        ONE_WHY(why, "no section, no page, or no random source for new GUIDs");
+        return ONE_E_BADARG;
+    }
+    if (!(x >= 0.0f && x <= OL_POS_MAX && y >= 0.0f && y <= OL_POS_MAX && w >= PIC_SIZE_MIN && w <= PIC_SIZE_MAX &&
+          h >= PIC_SIZE_MIN && h <= PIC_SIZE_MAX && nat_w >= PIC_SIZE_MIN && nat_w <= PIC_SIZE_MAX &&
+          nat_h >= PIC_SIZE_MIN && nat_h <= PIC_SIZE_MAX)) {
+        ONE_WHY(why, "a place or a size off the page");
+        return ONE_E_BADARG;
+    }
+    if (!pic->dsc64$pq_pointer || !pic->dsc64$q_length ||
+        (str$compare_eql(ext, &k_png) != 0 && str$compare_eql(ext, &k_jpg) != 0)) {
+        ONE_WHY(why, "no picture, or one that is neither PNG nor JPEG");
+        return ONE_E_BADARG;
+    }
+    if (!one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
+
+    mem_fill(&sp, 0, sizeof sp);
+    if (ch_begin(&pw, &pe, &ch, zone, file, rnd, space, page, 3u)) {
+        dsc64_part(&ch->pic, pic, 0, pic->dsc64$q_length);
+        ch->nblob = 1;
+        if (has_web) {
+            dsc64_part(&ch->web, web, 0, web->dsc64$q_length);
+            ch->nblob = 2;
+        }
+        if (ch_picture(&pw, ch, rnd, x, y, w, h, nat_w, nat_h, ext, created)) {
+            arr_head(&sp.kids, &ch->kids, ch->nkids);
+            if (w_set_children(&pw, &ch->pset, &ch->nref, KIDS_APPEND, (const one_xguid *) 0, &sp))
+                ch_finish(&pw, ch, &sp, out);
+        }
+    }
+    return ch_end(&pw, ch, out, why);
+}
+
+/*
+* Function: one_pkg_remove
+*
+* Description: The Put Changes request taking child off a page of the section
+*              read from the cobalt answer file (onepkg.h): the section read
+*              and the page node found (ch_begin), its new property set without
+*              the child (w_set_children, KIDS_ONE with no new child:
+*              ONE_E_GONE where it is not one of the page's), the request
+*              written (ch_finish) - the page node again, no new object. The
+*              child's own objects stay in the section's earlier revisions; the
+*              page no longer references them.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       rnd        one_rand_fn         -               IN
+*       space      one_xguid *         const           IN
+*       page       one_xguid *         const           IN
+*       child      one_xguid *         const           IN
+*       out        dsc64$descriptor *  -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (outlines and pictures taken off a page, through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_pkg_remove(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                            const one_xguid *space, const one_xguid *page, const one_xguid *child,
+                            struct dsc64$descriptor *out, const struct dsc$descriptor **why)
+{
+    DSC64_IN_OPT(file);
+    pkw w;
+    one_pkg_edit pe;
+    nchange *ch = (nchange *) 0;
+    wsplit sp;
+
+    if (!out) { ONE_WHY(why, "no place for the request"); return ONE_E_BADARG; }
+    dsc64_init(out);
+    if (!file || !rnd || !space || !page || !child) {
+        ONE_WHY(why, "no section, no page, nothing to take away, or no random source for new GUIDs");
+        return ONE_E_BADARG;
+    }
+    if (!one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
+    mem_fill(&sp, 0, sizeof sp);
+    if (ch_begin(&w, &pe, &ch, zone, file, rnd, space, page, 0u)) {
+        /* nothing in the place of what is taken away */
+        arr_head(&sp.kids, &ch->kids, 0);
+        if (w_set_children(&w, &ch->pset, &ch->nref, KIDS_ONE, child, &sp)) ch_finish(&w, ch, &sp, out);
+    }
+    return ch_end(&w, ch, out, why);
 }

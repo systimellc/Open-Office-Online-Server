@@ -78,7 +78,15 @@ enum {
     BLK$K_PK,            /* pk           onepkg.c     */
     BLK$K_PKW,           /* pkw          onepkg.c     */
     BLK$K_ONENEW_FIND,   /* onenew_find  app.c        */
-    BLK$K_NPAGE          /* npage        onepkg.c     */
+    BLK$K_NPAGE,         /* npage        onepkg.c     */
+    BLK$K_NCHANGE,       /* nchange      onepkg.c     */
+    BLK$K_ONE_OUTLINE_SPEC, /* one_outline_spec  onepkg.h  */
+    BLK$K_ONE_TOC,       /* one_toc      onetoc.c     */
+    BLK$K_TBUILDER,      /* tbuilder     onetoc.c     */
+    BLK$K_TOC_CAPCTX,    /* capctx       onetoc.c     */
+    BLK$K_GRPCTX,        /* grpctx       onerev.c     */
+    BLK$K_BUILDER,       /* builder      onemodel.c   */
+    BLK$K_MODEL_CAPCTX   /* capctx       onemodel.c   */
 };
 
 #endif

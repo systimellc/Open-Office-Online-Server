@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+# Copyright (C) Bruli, 2026
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""one_change_check.py - what a request that changes a page (onepkg.c,
+"changes to a page"; one_change_test writes it) makes of a section, checked
+as a host would see it: the request is applied to the section as a host
+applies it (one_pack.cobalt_apply), and the section the host then holds is
+read back - its structure here, its page as the server's own view shows it
+(lokworker, onehtml.c), next to the view of the section before.
+
+    one_change_check.py lokworker section.one request.bin OP PAGE after.one
+
+OP is the change one_change_test made (rich, rewrite, rewrite-first,
+picture, remove);
+PAGE the page's number from 1. Checked for every change:
+  1. the host applies it (the expected storage index is the section's own);
+  2. one cell changed - the page's: a new current revision built on the one
+     before (its base), declaring no roots of its own, with one object
+     group; every other cell is as it was, and no cell is new;
+  3. every other page reads as before.
+And for each change what the page shows:
+  rich     a new outline at 2, 20 half-inches (96, 960 px), 14 wide (672
+           px); a Heading 1; "Bold" bold, "italic red" italic and red; a
+           bullet at level 1 and one at level 2 with "marked" on yellow; a
+           paragraph at level 3; "One" and "Two" numbered 1. and 2.; Code
+           with "struck" struck through in Courier New at 12 points; an empty
+           paragraph; a Heading 2 with "2" in superscript; the outline marked
+           as one the editor may rewrite (data-o), and the page's other
+           outlines as they were;
+  rewrite  the last outline with its first paragraph as it was, by the same
+           identity (data-k), then "Rewritten" as a Heading 2 and a bullet at
+           level 2 with "new" bold; its old paragraphs after the first gone;
+           the outline in the same place with the same identity;
+  rewrite-first  the sample's own outline with its text replaced - a bold
+           word - and the old paragraph gone, its picture kept by its
+           identity after it;
+  picture  a picture at 3, 20 half-inches (144, 960 px), shown 192 by 96
+           px (its box as wide), the file's own bytes (not the web
+           version's), marked as one the editor may take away (data-p);
+  remove   the page's last box gone, every other box as it was.
+"""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import one_pack as P  # noqa: E402
+from one_page_check import cells_and_revisions  # noqa: E402
+
+fails = 0
+
+
+def check(cond, what):
+    global fails
+    print(("  ok   " if cond else "  FAIL ") + what)
+    if not cond:
+        fails += 1
+
+
+def view(lokworker, path):
+    """the server's view of the section (lokworker renders a .one): its
+    pages' articles, in order"""
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "view.html")
+        subprocess.run([lokworker, "-", os.path.join(d, "profile"), path, out], capture_output=True)
+        html = open(out, "rb").read().decode("utf-8", "replace") if os.path.exists(out) else ""
+    return re.findall(r'<article class="page".*?</article>', html, re.S)
+
+
+def boxes(page):
+    """the page's boxes: each <div class="el" ...> with what it holds"""
+    return re.findall(r'<div class="el"[^>]*>\n.*?</div>\n', page, re.S)
+
+
+def paras(box):
+    """(attributes, inner html) of each paragraph of a box"""
+    return re.findall(r'<p([^>]*)>(.*?)</p>', box, re.S)
+
+
+def main(argv):
+    lokworker, section, request, op, page, after = argv[:6]
+    page = int(page)
+    pkg = open(section, "rb").read()
+    req = open(request, "rb").read()
+    how, new = P.cobalt_apply(pkg, req)
+    check(how == "applied", "the host applies the request: its expected storage index is the section's own (%s)" % how)
+    if how != "applied":
+        return 1
+    open(after, "wb").write(new)
+
+    # 2. one cell changed: a new revision on the old, no roots, one group
+    before, now = cells_and_revisions(pkg), cells_and_revisions(new)
+    changed = [c for c in now if c in before and now[c] != before[c]]
+    check(set(now) == set(before), "no cell is new and none is gone (%d cells)" % len(now))
+    check(len(changed) == 1, "one cell changed: the page's (%d changed)" % len(changed))
+    if len(changed) == 1:
+        top, old = now[changed[0]][0], before[changed[0]][0]
+        check(top[1] == old[0] and not top[2] and top[3] == 1,
+              "its new current revision is built on the old one, declares no roots, has one object group")
+
+    v0, v1 = view(lokworker, section), view(lokworker, after)
+    check(len(v0) == len(v1) and len(v1) >= page, "the section shows as many pages as before (%d)" % len(v1))
+    if len(v1) < page:
+        return 1
+    check(all(v0[i] == v1[i] for i in range(len(v1)) if i != page - 1), "every other page reads as before")
+    b0, b1 = boxes(v0[page - 1]), boxes(v1[page - 1])
+
+    if op == "rich":
+        check(len(b1) == len(b0) + 1 and [x for x in b1 if x in b0] == b0,
+              "the page's other boxes are as they were, in their order")
+        new_box = [b for b in b1 if b not in b0]
+        check(len(new_box) == 1, "one box more")
+        if len(new_box) != 1:
+            return 1
+        nb = new_box[0]
+        check(re.match(r'<div class="el" data-o="[0-9a-f]{32}\.[0-9]+" style="margin:960px 0 0 96px;width:672px">',
+                       nb) is not None,
+              "the new outline at 96, 960 px, 672 wide, marked as one the editor may rewrite (data-o)")
+        ps = paras(nb)
+        attrs = [re.sub(r' data-k="[^"]*"', "", a) for a, _ in ps]
+        texts = [t for _, t in ps]
+        print("       " + "\n       ".join("%s | %s" % (a, t) for a, t in zip(attrs, texts)))
+        check(len(ps) == 10, "ten paragraphs (%d)" % len(ps))
+        if len(ps) != 10:
+            return 1
+        check(all(' data-k="' in a for a, _ in ps[:8]), "each text paragraph carries its run's identity (data-k)")
+        check('data-l="1" data-s="1"' in attrs[0] and "font-size:16pt" in attrs[0] and "color:#1e4e79" in attrs[0] and
+              texts[0] == "Heading", "a Heading 1 at level 1: Calibri 16 points in its blue")
+        check(texts[1] == '<span style="font-weight:bold;">Bold</span> and '
+                          '<span style="font-style:italic;color:#ff0000;">italic red</span>',
+              "runs: \"Bold\" bold, \"italic red\" italic and red, the rest of the paragraph's look")
+        check('data-l="1" data-s="0" data-li="b" data-n="\u2022"' in attrs[2] and texts[2] == "First bullet",
+              "a bullet at level 1")
+        check('data-l="2" data-s="0" data-li="b" data-n="\u2022"' in attrs[3] and "margin-left:36px" in attrs[3] and
+              texts[3] == 'Nested <span style="background-color:#ffff00;">marked</span>',
+              "a bullet at level 2, a step in, with \"marked\" on yellow")
+        check('data-l="3" data-s="0" style="margin-left:72px;' in attrs[4] and texts[4] == "Third level",
+              "a paragraph at level 3, two steps in")
+        check('data-li="n" data-n="1."' in attrs[5] and texts[5] == "One" and
+              'data-li="n" data-n="2."' in attrs[6] and texts[6] == "Two", "\"One\" and \"Two\" numbered 1. and 2.")
+        check('data-s="10"' in attrs[7] and "font-family:'Consolas'" in attrs[7] and
+              texts[7] == '<span style="text-decoration: line-through;font-size:12pt;'
+                          'font-family:\'Courier New\';">struck</span>',
+              "Code (Consolas) with \"struck\" struck through in Courier New at 12 points")
+        check(texts[8] == "<br>", "an empty paragraph as an empty line")
+        check('data-l="2" data-s="2"' in attrs[9] and
+              texts[9] == 'E=mc<span style="vertical-align:super;font-size:smaller;">2</span>',
+              "a Heading 2 at level 2 with \"2\" in superscript")
+    elif op == "rewrite":
+        check(len(b1) == len(b0) and b1[:-1] == b0[:-1], "the page's other boxes are as they were")
+        o0 = re.match(r'<div class="el"( data-o="[^"]*")? style="([^"]*)"', b0[-1])
+        o1 = re.match(r'<div class="el"( data-o="[^"]*")? style="([^"]*)"', b1[-1])
+        check(o0 and o1 and o0.group(1) and o0.group(1) == o1.group(1) and o0.group(2) == o1.group(2),
+              "the outline keeps its identity and its place")
+        p0, p1 = paras(b0[-1]), paras(b1[-1])
+        print("       " + "\n       ".join("%s | %s" % (a, t) for a, t in p1))
+        check(len(p1) == 3, "three paragraphs now (%d before)" % len(p0))
+        if len(p1) != 3:
+            return 1
+        check(p1[0] == p0[0], "the first paragraph as it was, by the same identity (data-k)")
+        check('data-l="1" data-s="2"' in p1[1][0] and p1[1][1] == "Rewritten", "\"Rewritten\" as a Heading 2")
+        check('data-l="2" data-s="0" data-li="b"' in p1[2][0] and
+              p1[2][1] == 'kept above, <span style="font-weight:bold;">new</span> below',
+              "a bullet at level 2 with \"new\" bold")
+        check(all(p not in p1 for p in p0[1:]), "the old paragraphs after the first are gone")
+    elif op == "rewrite-first":
+        check(len(b1) == len(b0) and b1[1:] == b0[1:], "the page's other boxes are as they were")
+        p0, p1 = paras(b0[0]), paras(b1[0])
+        img0 = re.findall(r'<img alt="" data-c="[^"]*"[^>]*>', b0[0])
+        img1 = re.findall(r'<img alt="" data-c="[^"]*"[^>]*>', b1[0])
+        print("       " + "\n       ".join("%s | %s" % (a, t) for a, t in p1))
+        check(len(p1) == 1 and p1[0][1] == '<span style="font-weight:bold;">Text</span> of the second revision, '
+                                          'which replaces the first.' and p1[0] != p0[0],
+              "its text replaced, with a bold word - the old paragraph gone, not left beside the new one")
+        check(len(img0) == 1 and img1 == img0 and b1[0].index("<p") < b1[0].index("<img"),
+              "its picture kept as it was, by the same identity, after the text")
+    elif op == "picture":
+        check(b1[:-1] == b0, "the page's other boxes are as they were")
+        pic = b1[-1] if len(b1) == len(b0) + 1 else ""
+        m = re.match(r'<div class="el" data-p="[0-9a-f]{32}\.[0-9]+" style="margin:960px 0 0 144px;width:192px">\n'
+                     r'<img alt="" src="data:image/png;base64,([A-Za-z0-9+/=]+)" style="width:192px;height:96px">',
+                     pic)
+        check(m is not None, "a picture at 144, 960 px, shown 192 by 96 px, marked as one the editor may take away")
+        if m:
+            import base64
+            data = base64.b64decode(m.group(1))
+            want = bytearray(120000)
+            want[:8] = b"\x89PNG\r\n\x1a\n"
+            for i in range(8, 120000):
+                want[i] = (i * 7 + (i >> 9)) & 0xFF
+            check(data == bytes(want), "its bytes are the picture's file, all 120000 of them, not the web version's")
+    elif op == "remove":
+        check(len(b1) == len(b0) - 1 and b1 == b0[:-1], "the page's last box is gone, every other one as it was")
+    else:
+        check(False, "a known change (%s)" % op)
+    print("ALL CHECKS PASSED" if not fails else "%d check(s) FAILED" % fails)
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

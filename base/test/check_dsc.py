@@ -98,6 +98,12 @@ import standards  # noqa: E402
 #   cstr_ok    3. functions that take a C string, and why
 #   ptrlen_ok  4. functions that take an address and a length, and why; a
 #              name allowed only in some files names them ("files")
+#   copy_ok    5. functions besides mem_move that copy a whole block into
+#              the place their first argument points to - a program's
+#              checked copy of an element out of its table (the WOPI
+#              server's arr_get) - and why; such a call, given the block
+#              and its whole size (sizeof x), makes the block as mem_move
+#              does
 #   readme     where the program's README says how many types are control
 #              blocks: its file and a pattern whose group is the number
 #              (absent: no README to compare with)
@@ -127,6 +133,7 @@ CSTR_OK = set(standards.reasons(CFG, 'cstr_ok', 'check_dsc'))
 PTRLEN_OK = set(standards.reasons(CFG, 'ptrlen_ok', 'check_dsc'))
 PTRLEN_FILES = {n: set(v['files']) for n, v in standards.reasons(CFG, 'ptrlen_ok', 'check_dsc').items()
                 if isinstance(v, dict) and v.get('files')}
+COPY_OK = set(standards.reasons(CFG, 'copy_ok', 'check_dsc'))
 
 pair = re.compile(r'((?:[\w\[\]]+(?:\.|->))+)dsc\$a_pointer\s*,\s*(?:\([^()]*\)\s*)?\1dsc\$w_length')
 pair64 = re.compile(r'((?:[\w\[\]]+(?:\.|->))+)dsc64\$pq_pointer\s*,\s*(?:\([^()]*\)\s*)?\1dsc64\$q_length')
@@ -419,6 +426,11 @@ while changed:
                 makers.add((fname, k))
                 changed = True
                 continue
+            if COPY_OK and re.search(r'\b(' + '|'.join(map(re.escape, sorted(COPY_OK))) + r')\s*\(\s*$', pre) and \
+                    re.match(re.escape(p) + r'\s*,\s*sizeof\s*\(?\s*\*\s*' + re.escape(p) + r'\b', body[at:]):
+                makers.add((fname, k))         # a whole block copied into it (copy_ok)
+                changed = True
+                continue
             call = enclosing_call(body[max(0, at - 400):at])
             if call and call in makers:
                 makers.add((fname, k))
@@ -452,6 +464,10 @@ for path, (fname, params, a, b) in fns:
                 ok = True
             elif re.search(r'\bmem_move\s*\(\s*&\s*$', pre):
                 ok = True                  # a copy of a whole block
+            elif COPY_OK and \
+                    re.search(r'\b(' + '|'.join(map(re.escape, sorted(COPY_OK))) + r')\s*\(\s*&\s*$', pre) and \
+                    re.match(re.escape(nm) + r'\s*,\s*sizeof\s*\(?\s*' + re.escape(nm) + r'\b', after):
+                ok = True                  # the program's checked copy of a whole block
             else:
                 call = enclosing_call(rest[max(0, at - 400):at])
                 ok = bool(call) and re.search(r'&\s*$', pre) is not None and call in makers

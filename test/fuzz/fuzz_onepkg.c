@@ -88,13 +88,16 @@ static int t_object(void *user, const one_pkg_object *o)
 {
     static const uint8_t zero[16];
     seen_t *s = (seen_t *) user;
-    size_t i;
+    size_t i, nrefs = arr_count(&o->refs);
+    one_xguid r;
     FZ_REQUIRE(s->spaces > 0, "an object space is begun before its first object");
     FZ_REQUIRE(o->pset.stp <= s->n && o->pset.cb <= s->n - o->pset.stp, "a property set lies inside the image");
     FZ_REQUIRE(fits(&o->blob, s->img, s->n), "a BLOB is a view of the image, or no larger than it");
-    FZ_REQUIRE(o->nrefs <= s->n, "no object has more references than the image has bytes");
-    for (i = 0; i < o->nrefs; i++)
-        FZ_REQUIRE(o->refs[i].n || memcmp(o->refs[i].guid, zero, 16), "null references are left out");
+    FZ_REQUIRE(nrefs <= s->n, "no object has more references than the image has bytes");
+    for (i = 0; i < nrefs; i++) {
+        arr_get(&r, sizeof r, &o->refs, i);
+        FZ_REQUIRE(r.n || memcmp(r.guid, zero, 16), "null references are left out");
+    }
     s->objects++;
     return 1;
 }
@@ -130,9 +133,9 @@ static size_t walk(const one_node *n, const uint8_t *img, size_t len, int depth,
         (*strokes)++;
         FZ_REQUIRE(fits(&n->ink, img, len), "a stroke's path is a view of the image");
         FZ_REQUIRE(st->n <= n->ink.dsc64$q_length, "a stroke has no more points than its path has bytes");
-        FZ_REQUIRE(!st->n || st->xy, "a stroke with points has them");
+        FZ_REQUIRE(!st->n || arr_count(&st->xy) >= 2u * st->n, "a stroke with points has them");
         for (i = 0; i < st->n; i++) {
-            int32_t x = st->xy[2 * i], y = st->xy[2 * i + 1];
+            int32_t x = arr_int(&st->xy, 2u * i), y = arr_int(&st->xy, 2u * i + 1u);
             FZ_REQUIRE(x >= st->min_x && x <= st->max_x && y >= st->min_y && y <= st->max_y,
                        "every point of a stroke is inside its box");
             FZ_REQUIRE(x >= -1000000000 && x <= 1000000000 && y >= -1000000000 && y <= 1000000000,

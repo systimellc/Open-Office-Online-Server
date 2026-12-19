@@ -224,8 +224,8 @@ static void serve(int fd, unsigned int zone)
         n += (size_t) snprintf(head + n, sizeof head - n, "HTTP/1.1 %d X\r\nContent-Type: %.*s\r\nContent-Length: %llu\r\nConnection: close\r\n",
                                r->status, (int) (r->ctype).dsc$w_length, (r->ctype).dsc$a_pointer, (unsigned long long) blen);
         for (i = 0; i < r->nh; i++)
-            n += (size_t) snprintf(head + n, sizeof head - n, "%.*s: %.*s\r\n", (int) (r->hname[i]).dsc$w_length,
-                                   (r->hname[i]).dsc$a_pointer, (int) (r->hval[i]).dsc$w_length, (r->hval[i]).dsc$a_pointer);
+            n += (size_t) snprintf(head + n, sizeof head - n, "%.*s: %.*s\r\n", (int) rq_hname(r, i)->dsc$w_length,
+                                   rq_hname(r, i)->dsc$a_pointer, (int) rq_hval(r, i)->dsc$w_length, rq_hval(r, i)->dsc$a_pointer);
         n += (size_t) snprintf(head + n, sizeof head - n, "\r\n");
         send_all(fd, head, n);
         if (r->method != M_HEAD) {

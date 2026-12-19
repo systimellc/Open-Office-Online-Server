@@ -97,6 +97,30 @@
 #define PRID_FDO_GUID     0x1C00343Eu   /* FileDataObject_GUID: a file data
                                          * object's identity in the server
                                          * packaging ([MS-ONESTORE] 2.7.6)  */
+/* How a paragraph looks ([MS-ONE] 2.2.25, 2.2.43, 2.2.44, 2.2.76, 2.2.77):
+ * its text references its style and its runs' formats, its element its list
+ * item; the objects referenced say what they set. Read by look_cb. */
+#define JCID_PARA_STYLE   0x0012004Du   /* jcidParagraphStyleObject(ForText)  */
+#define JCID_LIST         0x00060012u   /* jcidNumberListNode                 */
+#define PRID_PARA_STYLE   0x2000342Cu   /* ParagraphStyle (one reference)     */
+#define PRID_RUN_FORMATS  0x24001E13u   /* TextRunFormatting (references)     */
+#define PRID_LIST_NODES   0x24001C26u   /* ListNodes (references)             */
+#define PRID_STYLE_ID     0x1C00345Au   /* ParagraphStyleId (UTF-16)          */
+#define PRID_LIST_FORMAT  0x1C001C1Au   /* NumberListFormat: a count, then the
+                                         * characters, 16 bits each         */
+#define PRID_BOLD         0x08001C04u   /* booleans: the ID's top bit is the value */
+#define PRID_ITALIC       0x08001C05u
+#define PRID_UNDERLINE    0x08001C06u
+#define PRID_STRIKE       0x08001C07u
+#define PRID_SUPERSCRIPT  0x08001C08u
+#define PRID_SUBSCRIPT    0x08001C09u
+#define PRID_FONT         0x1C001C0Au   /* Font (UTF-16, with a null)          */
+#define PRID_FONT_SIZE    0x10001C0Bu   /* FontSize, half-points               */
+#define PRID_FONT_COLOUR  0x14001C0Cu   /* FontColor, a COLORREF               */
+#define PRID_HIGHLIGHT    0x14001C0Du   /* Highlight, a COLORREF               */
+#define COLOUR_SET_MASK   0xFF000000u   /* a COLORREF with a high byte is "automatic"
+                                         * (OneNote writes 0xFF000000 so)      */
+#define LIST_NUMBER_MARK  0xFFFDu       /* NumberListFormat: the number's place */
 
 /* an object identity: its GUID and n (an ExtendedGUID, [MS-ONESTORE] 2.5.1) */
 typedef struct { uint8_t guid[16]; uint32_t n; } eguid;
@@ -146,15 +170,29 @@ typedef struct {
     unsigned ink_has;
     one_rect margin;              /* a page's PageMarginOriginX/Y, in .x/.y      */
     one_rect pos;
-    eguid   *kids;
-    size_t   nkids;
+    struct dsc$descriptor_a kids;   /* eguid elements, from the zone ...     */
+    size_t   nkids;                 /*   ... of which in use                 */
     /* the object spaces it references (its OSIDs, or the package's Cell
      * IDs), in their order: a page series' pages */
-    eguid   *spaces;
-    size_t   nspaces;
+    struct dsc$descriptor_a spaces; /* eguid elements, from the zone ...     */
+    size_t   nspaces;               /*   ... of which in use                 */
     uint32_t level;               /* a page's metadata: PageLevel, 0 = not given */
     uint32_t colour;              /* a section's metadata: its colour ...       */
     int      has_colour;          /*   ... if it gives one                       */
+    /* how it looks (look_cb): the references it has, counted in the order
+     * of its properties - which tells which of kids a property means -;
+     * where its style, its runs' formats and its list item are among them
+     * (an index plus 1; 0: none); where its run index is in the image;
+     * and, for a style, a format or a list item, what it sets */
+    uint32_t nref_seen;
+    uint32_t style_ref;           /* ParagraphStyle                             */
+    uint32_t runs_ref, nruns_ref; /* TextRunFormatting: the first, how many     */
+    uint32_t list_ref;            /* ListNodes: the first                       */
+    size_t   ridx_off, ridx_len;  /* TextRunIndex                               */
+    one_fmt  fmt;                 /* a style or format object: what it sets     */
+    uint32_t style_id;            /* a style: ONE_STYLE_* plus 1; 0 none of these */
+    uint32_t list_kind;           /* a list item: ONE_LIST_BULLET or _NUMBER    */
+    uint32_t list_char;           /*   ... its bullet (a UTF-16 code unit)       */
     /* where the object comes from - carried to the node for the revision
      * writer (see one_node in onemodel.h for what each is for) */
     uint32_t space;               /* 1-based index of its object space, 0 = none */
@@ -167,7 +205,9 @@ typedef struct {
     uint32_t src_text_off, src_text_len;
     unsigned char src_text_ascii; /* that value is TextExtendedAscii (one byte
                                    * a character), not RichEditTextUnicode   */
-    uint32_t src_pos_off[4];      /* x, y, w, h floats */
+    /* the x, y, w, h floats: four fields, each named, not an array a
+     * constant indexes (README, coding standard 21) */
+    uint32_t src_pos_x, src_pos_y, src_pos_w, src_pos_h;
     uint32_t run_max;             /* largest TextRunIndex position, 0 = one run */
     /* page metadata only (jcidPageMetaData): the cached title's value bytes
      * and the GUID that names the page across object spaces */
@@ -230,24 +270,28 @@ typedef struct {
     int      has_osid;
 } bspace;
 
+/* Every table of the builder is an array descriptor of the zone, as long as
+ * its room, with the count in use beside it (README, coding standard 21):
+ * an entry is read and written by its index through the descriptor. */
 typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     unsigned int    zone;
     const onestore *s;
-    gident  *gid;  size_t ngid, capgid;
-    bobj    *objs; size_t nobj, capobj;
+    struct dsc$descriptor_a gid;  size_t ngid;     /* gident elements        */
+    struct dsc$descriptor_a objs; size_t nobj;     /* bobj elements          */
     /* an index of objs by identity (obj_index): open addressing, each entry
      * an index into objs plus 1 (0 = free), at most half full; the objects
-     * from nhashed on are not in it yet */
-    size_t  *hix;  size_t caphix, nhashed;
-    filedata *fd;  size_t nfd, capfd;
+     * from nhashed on are not in it yet. Its room is its count. */
+    struct dsc$descriptor_a hix;  size_t nhashed;  /* size_t elements        */
+    struct dsc$descriptor_a fd;   size_t nfd;      /* filedata elements      */
     /* the revision manifest list being read (scratch, reused per list) */
-    brev    *revs; size_t nrev, caprev;
+    struct dsc$descriptor_a revs; size_t nrev;     /* brev elements          */
     uint8_t  active[20];      /* rid last named for (default context, role 1) */
     int      has_active;
     size_t   revk;            /* manifests passed so far in the content walk  */
     int      skip;            /* inside a manifest that is not live           */
     /* every object space read, kept for the document */
-    bspace  *spaces; size_t nspace, capspace;
+    struct dsc$descriptor_a spaces; size_t nspace; /* bspace elements        */
     uint32_t space;           /* 1-based index of the space being read, 0 outside one */
     one_fcr  group;           /* the object group list being read (cb 0 outside one)  */
     size_t   last_revref;     /* fnd_off of the one revision-manifest-list reference
@@ -259,20 +303,23 @@ typedef struct {
     int oom;          /* sticky: a zalloc failed, the parse is abandoned */
     one_doc_info info;   /* what the reading met (one_doc_info_get)      */
 } builder;
+#define builder_BID BLK$K_BUILDER
 
 struct one_doc {
     blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     unsigned int zone;
-    one_node   **pages;
-    size_t       npage;
+    struct dsc$descriptor_a pages;  /* one_node * elements ...                */
+    size_t       npage;             /*   ... of which in use                  */
     struct dsc64$descriptor src;  /* the borrowed source image, a view (save
                                    * copies it and appends; node offsets are
                                    * offsets into it)                        */
-    bspace        *spaces;   /* the object spaces, indexed by node->src_space-1 */
-    size_t         nspace;
-    bmeta         *metas;    /* every page metadata object (cached titles)      */
-    size_t         nmeta;
-    unsigned char *levels;   /* each page's level, 1 a page, 2 and 3 subpages   */
+    struct dsc$descriptor_a spaces; /* bspace elements: the object spaces,
+                                     * indexed by node->src_space-1          */
+    struct dsc$descriptor_a metas;  /* bmeta elements: every page metadata
+                                     * object (cached titles)                */
+    struct dsc$descriptor_a levels; /* uint8_t elements: each page's level, 1
+                                     * a page, 2 and 3 subpages (as many as
+                                     * pages)                                */
     uint32_t       colour;   /* the section's colour, ONE_NO_COLOUR if none     */
     one_doc_info   info;     /* what the reading met                            */
 };
@@ -281,73 +328,38 @@ struct one_doc {
 /* ---- small readers (explicit byte loops, like the rest of the tree) ------ */
 
 /*
-* Function: rd32
+* Function: rd_float
 *
-* Description: The little-endian 32-bit number at p, read a byte at a time.
+* Description: The 32-bit float of s at offset off, as stored (IEEE 754 single,
+*              little-endian): its bits read through the descriptor (rd_le32)
+*              and moved into a float - no float is read from an address that
+*              may not be aligned for one. Outside s: a program error.
 *
 * Parameters:
 *
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       p          uint8_t *  const           IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       s          dsc64$descriptor *  const           IN
+*       off        uint64_t            -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static uint32_t rd32(const uint8_t *p)
+static float rd_float(const struct dsc64$descriptor *s, uint64_t off)
 {
-    return (uint32_t) p[0] | ((uint32_t) p[1] << 8) | ((uint32_t) p[2] << 16) | ((uint32_t) p[3] << 24);
+    DSC64_IN(s);
+    uint32_t bits = rd_le32(s, off);
+    float f;
+    mem_move(&f, &bits, sizeof f);
+    return f;
 }
-/*
-* Function: rd64
-*
-* Description: The little-endian 64-bit number at p, read a byte at a time.
-*
-* Parameters:
-*
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       p          uint8_t *  const           IN
-*
-* Side effects: None.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static uint64_t rd64(const uint8_t *p) { return (uint64_t) rd32(p) | ((uint64_t) rd32(p + 4) << 32); }
-/*
-* Function: rd_f32
-*
-* Description: The little-endian IEEE single at p, copied byte by byte into a
-*              float (the file's order is the machine's on every target this is
-*              built for).
-*
-* Parameters:
-*
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       p          uint8_t *  const           IN
-*
-* Side effects: None.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static float    rd_f32(const uint8_t *p) { float f; mem_move(&f, p, 4); return f; }
 
 /* ---- identity resolution and the object table --------------------------- */
 
@@ -364,7 +376,8 @@ static float    rd_f32(const uint8_t *p) { float f; mem_move(&f, p, 4); return f
 *       cid        uint32_t   -               IN
 *       out        eguid *    -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder.
 *
 * Change history:
 *
@@ -376,10 +389,20 @@ static float    rd_f32(const uint8_t *p) { float f; mem_move(&f, p, 4); return f
 */
 static int resolve_cid(const builder *b, uint32_t cid, eguid *out)
 {
-    uint32_t n = cid & 0xFF, idx = cid >> 8, i;
-    for (i = 0; i < b->ngid; i++)
-        if (b->gid[i].index == idx) { mem_move(out->guid, b->gid[i].guid, 16); out->n = n; return 1; }
-    return 0;
+    BLK_IN(b, builder);
+    uint32_t n = cid & 0xFF, idx = cid >> 8;
+    size_t i;
+    gident g;
+    int found = 0;
+    for (i = 0; !found && i < b->ngid; i++) {
+        arr_get(&g, sizeof g, &b->gid, i);
+        found = g.index == idx;
+    }
+    if (found) {
+        mem_move(out->guid, g.guid, sizeof out->guid);
+        out->n = n;
+    }
+    return found;
 }
 
 /*
@@ -399,6 +422,7 @@ static int resolve_cid(const builder *b, uint32_t cid, eguid *out)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (the object index is hashed)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -406,8 +430,11 @@ static int resolve_cid(const builder *b, uint32_t cid, eguid *out)
 static size_t key_hash(const eguid *k)
 {
     uint32_t h = 2166136261u;
+    struct dsc64$descriptor g;
     size_t i;
-    for (i = 0; i < 16; i++) { h ^= k->guid[i]; h *= 16777619u; }
+    /* FNV-1a over the GUID's bytes, read through a view of the field */
+    dsc64_view(&g, k->guid, sizeof k->guid);
+    for (i = 0; i < sizeof k->guid; i++) { h ^= rd_u8(&g, i); h *= 16777619u; }
     for (i = 0; i < 4; i++) { h ^= (uint8_t) (k->n >> (8u * i)); h *= 16777619u; }
     return (size_t) h;
 }
@@ -426,25 +453,32 @@ static size_t key_hash(const eguid *k)
 *       b          builder *  -               IN/OUT
 *       i          size_t     -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (the object index is hashed)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void hix_put(builder *b, size_t i)
 {
-    const eguid *k = &b->objs[i].key;
-    size_t m = b->caphix - 1, h;
-    for (h = key_hash(k) & m; b->hix[h]; h = (h + 1) & m) {
-        const bobj *o = &b->objs[b->hix[h] - 1];
-        if (o->key.n == k->n && mem_eq(o->key.guid, k->guid, 16)) return;
+    BLK_IN(b, builder);
+    bobj o, other;
+    size_t m = arr_count(&b->hix) - 1, h, at;
+    int there = 0;
+    arr_get(&o, sizeof o, &b->objs, i);
+    /* the first free entry from the key's hash on - unless the identity is
+     * in the index already */
+    for (h = key_hash(&o.key) & m; !there && (at = arr_sz(&b->hix, h)) != 0; h = (h + 1) & m) {
+        arr_get(&other, sizeof other, &b->objs, at - 1u);
+        there = other.key.n == o.key.n && mem_eq(other.key.guid, o.key.guid, sizeof o.key.guid);
     }
-    b->hix[h] = i + 1;
+    if (!there) arr_set_sz(&b->hix, h, i + 1);
 }
 
 /*
@@ -472,56 +506,97 @@ static void hix_put(builder *b, size_t i)
 *       b          builder *  -               IN/OUT
 *       k          eguid *    const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-08  Bruli       Claude       Hashed: no longer a search from the start
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static size_t obj_index(builder *b, const eguid *k)
 {
-    size_t m, h;
+    BLK_IN(b, builder);
+    size_t m, h, at, found = (size_t) -1, room = arr_count(&b->hix);
+    bobj o;
     if (b->nhashed < b->nobj) {
-        if ((b->nobj + 1u) * 2u > b->caphix) {
-            size_t nc = b->caphix ? b->caphix : 4096u, *nh;
+        if ((b->nobj + 1u) * 2u > room) {
+            size_t nc = room ? room : 4096u;
             while ((b->nobj + 1u) * 2u > nc) nc *= 2u;
-            nh = (size_t *) zalloc(b->zone, nc * sizeof(size_t));
-            if (!nh) { b->oom = 1; return (size_t) -1; }
-            mem_fill(nh, 0, nc * sizeof(size_t));
-            if (b->hix) zfree(b->zone, b->hix);
-            b->hix = nh;
-            b->caphix = nc;
-            b->nhashed = 0;          /* every object entered again, in order */
+            /* a new index, all free (arr_get1 zeroes it), every object
+             * entered again, in order */
+            arr_free1(&b->hix, b->zone);
+            if (!$VMS_STATUS_SUCCESS(arr_get1(&b->hix, sizeof(size_t), nc, b->zone))) {
+                b->oom = 1;
+                return (size_t) -1;
+            }
+            room = nc;
+            b->nhashed = 0;
         }
         for (; b->nhashed < b->nobj; b->nhashed++) hix_put(b, b->nhashed);
     }
-    if (!b->caphix) return (size_t) -1;
-    m = b->caphix - 1;
-    for (h = key_hash(k) & m; b->hix[h]; h = (h + 1) & m) {
-        size_t i = b->hix[h] - 1;
-        if (b->objs[i].key.n == k->n && mem_eq(b->objs[i].key.guid, k->guid, 16)) return i;
+    if (room) {
+        m = room - 1;
+        for (h = key_hash(k) & m; found == (size_t) -1 && (at = arr_sz(&b->hix, h)) != 0; h = (h + 1) & m) {
+            arr_get(&o, sizeof o, &b->objs, at - 1u);
+            if (o.key.n == k->n && mem_eq(o.key.guid, k->guid, sizeof o.key.guid)) found = at - 1u;
+        }
     }
-    return (size_t) -1;
+    return found;
+}
+
+/*
+* Function: obj_init
+*
+* Description: Makes *o an empty object: zeroed, its head made, and every
+*              descriptor in it a valid empty one (text, kids, spaces).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       o          bobj *    -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void obj_init(bobj *o)
+{
+    mem_fill(o, 0, sizeof *o);
+    blk_init(&o->blk, bobj_BID, sizeof *o);
+    /* zero bytes are not an empty descriptor (a 64-bit one has two marks,
+     * an array one its class): each is made a valid empty one before
+     * anything can read it */
+    dsc64_init(&o->text);
+    arr_view(&o->kids, (void *) 0, sizeof(eguid), 0);
+    arr_view(&o->spaces, (void *) 0, sizeof(eguid), 0);
 }
 
 /*
 * Function: obj_slot
 *
-* Description: A fresh object slot of the builder b, zeroed and with a valid
-*              empty text descriptor; the table grows by doubling. NULL on OOM
-*              (b->oom set).
+* Description: The index of a fresh object slot of the builder b, an empty
+*              object (obj_init); the table grows by doubling (arr_grow).
+*              (size_t) -1 on OOM (b->oom set).
 *
 * Parameters:
 *
 *       Parameter  Datatype   const/volatile  Input/Output/Both
 *       b          builder *  -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder.
 *
 * Change history:
 *
@@ -529,29 +604,24 @@ static size_t obj_index(builder *b, const eguid *k)
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Empty 64-bit text descriptor in a new slot
 *   2026-12-12  Bruli       Claude       Makes the head of the control block it fills (dsc.h, "control blocks")
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static bobj *obj_slot(builder *b)
+static size_t obj_slot(builder *b)
 {
-    if (b->nobj == b->capobj) {
-        size_t nc = b->capobj ? b->capobj * 2 : 1024;
-        bobj *na = (bobj *) zalloc(b->zone, nc * sizeof(bobj));
-        if (!na) { b->oom = 1; return (bobj *) 0; }
-        if (b->objs) { mem_move(na, b->objs, b->nobj * sizeof(bobj)); zfree(b->zone, b->objs); }
-        b->objs = na;
-        b->capobj = nc;
+    BLK_IN(b, builder);
+    size_t at = (size_t) -1, room = arr_count(&b->objs);
+    bobj o;
+    if (b->nobj < room || $VMS_STATUS_SUCCESS(arr_grow(&b->objs, room ? room * 2u : 1024u, b->zone))) {
+        obj_init(&o);
+        at = b->nobj++;
+        arr_put(&b->objs, at, &o, sizeof o);
+    } else {
+        b->oom = 1;
     }
-    {
-        bobj *o = &b->objs[b->nobj++];
-        mem_fill(o, 0, sizeof *o);
-        blk_init(&o->blk, bobj_BID, sizeof *o);
-        /* zero bytes are not an empty 64-bit descriptor (its two marks):
-         * the text is made a valid empty one before anything can read it */
-        dsc64_init(&o->text);
-        return o;
-    }
+    return at;
 }
 
 /* ---- embedded files ----------------------------------------------------- */
@@ -565,25 +635,35 @@ static bobj *obj_slot(builder *b)
 *
 * Parameters:
 *
-*       Parameter  Datatype     const/volatile  Input/Output/Both
-*       b          builder *    const           IN
-*       guid       uint8_t[16]  const           IN
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       b          builder *   const           IN
+*       o          bobj *      const           IN
+*       out        filedata *  -               OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder or o is not a valid bobj.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static const filedata *find_fd(const builder *b, const uint8_t guid[16])
+static int find_fd(const builder *b, const bobj *o, filedata *out)
 {
+    BLK_IN(b, builder);
+    BLK_IN(o, bobj);
     size_t i;
-    for (i = 0; i < b->nfd; i++) if (mem_eq(b->fd[i].guid, guid, 16)) return &b->fd[i];
-    return (const filedata *) 0;
+    int found = 0;
+    for (i = 0; !found && i < b->nfd; i++) {
+        arr_get(out, sizeof *out, &b->fd, i);
+        found = mem_eq(out->guid, o->img, sizeof o->img);
+    }
+    return found;
 }
 
 /*
@@ -616,6 +696,7 @@ static const filedata *find_fd(const builder *b, const uint8_t guid[16])
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -631,10 +712,10 @@ static int filedata_bytes(const onestore *s, const filedata *fd, struct dsc64$de
     static const $DESCRIPTOR(k_bytes, "application/octet-stream");
     /* FileDataStoreObject.guidHeader, {BDE316E7-2665-4511-A4C4-8D4D0B7A9EAC}
      * ([MS-ONESTORE] 2.6.13), as its bytes are stored */
-    static const uint8_t fdso[16] = { 0xE7,0x16,0xE3,0xBD, 0x65,0x26, 0x11,0x45, 0xA4,0xC4,
-                                      0x8D,0x4D,0x0B,0x7A,0x9E,0xAC };
+    static const uint8_t fdso_[16] = { 0xE7,0x16,0xE3,0xBD, 0x65,0x26, 0x11,0x45, 0xA4,0xC4,
+                                       0x8D,0x4D,0x0B,0x7A,0x9E,0xAC };
+    static const $BYTES64(fdso, fdso_);
     uint64_t cb;
-    const uint8_t *p;
     /* made here, whatever the way: the caller's descriptor is an output */
     dsc64_init(out);
     if (fd->raw) {
@@ -644,25 +725,25 @@ static int filedata_bytes(const onestore *s, const filedata *fd, struct dsc64$de
          * begins; its FileData is taken, as from a desktop file. Without
          * this a picture sent that way would be "bytes of no kind shown"
          * and left out of the page. */
-        const uint8_t *b = (const uint8_t *) fd->bytes.dsc64$pq_pointer;
-        uint64_t n = b ? fd->bytes.dsc64$q_length : 0;
-        if (n >= 36 && mem_eq(b, fdso, 16) && rd64(b + 16) <= n - 36) dsc64_part(out, &fd->bytes, 36, rd64(b + 16));
-        else dsc64_part(out, &fd->bytes, 0, n);
+        uint64_t n = fd->bytes.dsc64$pq_pointer ? fd->bytes.dsc64$q_length : 0;
+        if (n >= 36 && rd_eq(&fd->bytes, 0, &fdso) && rd_le64(&fd->bytes, 16) <= n - 36)
+            dsc64_part(out, &fd->bytes, 36, rd_le64(&fd->bytes, 16));
+        else
+            dsc64_part(out, &fd->bytes, 0, n);
     } else {
         size_t off = (size_t) fd->blob.stp;
         /* compared as "what is left", so neither sum can wrap: cbLength is
          * a 64-bit number from the file, and "off + 36 + cb" would let a
          * huge one come out small */
         if (off > one_len(s) || one_len(s) - off < 36) return 0;
-        cb = rd64(one_bytes(s) + off + 16);
+        cb = rd_le64(&s->file, off + 16);
         if (cb > one_len(s) - off - 36) return 0;
         /* the picture as a part of the image's descriptor: a view, no copy */
         dsc64_part(out, &s->file, off + 36, cb);
     }
-    p = (const uint8_t *) out->dsc64$pq_pointer;
-    cb = p ? out->dsc64$q_length : 0;
-    *mime = (cb >= 4 && p[0] == 0x89 && p[1] == 'P') ? &k_png
-          : (cb >= 3 && p[0] == 0xFF && p[1] == 0xD8) ? &k_jpeg : &k_bytes;
+    cb = out->dsc64$pq_pointer ? out->dsc64$q_length : 0;
+    *mime = (cb >= 4 && rd_u8(out, 0) == 0x89 && rd_u8(out, 1) == 'P') ? &k_png
+          : (cb >= 3 && rd_u8(out, 0) == 0xFF && rd_u8(out, 1) == 0xD8) ? &k_jpeg : &k_bytes;
     return 1;
 }
 
@@ -677,56 +758,65 @@ static int filedata_bytes(const onestore *s, const filedata *fd, struct dsc64$de
 *
 *       Parameter  Datatype            const/volatile  Input/Output/Both
 *       value      dsc64$descriptor *  const           IN
-*       out        uint8_t[16]         -               OUT
+*       out        dsc64$descriptor *  const           IN
 *
-* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
-*               a valid descriptor.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value or out
+*               are not a valid descriptor.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int parse_ifndf(const struct dsc64$descriptor *value, uint8_t out[16])
+static int parse_ifndf(const struct dsc64$descriptor *value, const struct dsc64$descriptor *out)
 {
     DSC64_IN(value);
+    DSC64_IN(out);
     static const $DESCRIPTOR(pfx, "<ifndf>{");
-    /* the value's bytes, read in this function only, every index against len */
-    const uint8_t *data = (const uint8_t *) value->dsc64$pq_pointer;
-    size_t len = data ? (size_t) value->dsc64$q_length : 0;
+    size_t len = value->dsc64$pq_pointer ? (size_t) value->dsc64$q_length : 0;
     size_t i;
-    uint8_t tmp[16];
+    uint8_t tmp_[16];
+    struct dsc64$descriptor tmp, last8;
     unsigned hi = 0, byte = 0, hexn = 0;
-    if (len < 18) return 0;
-    /* len >= 18 (above) covers the prefix's eight UTF-16 units */
-    for (i = 0; i < pfx.dsc$w_length; i++) {
-        unsigned c = (unsigned) data[i * 2] | ((unsigned) data[i * 2 + 1] << 8);
-        if (c != (unsigned char) pfx.dsc$a_pointer[i]) return 0;
+    int ok = len >= 18, end = 0;
+    PROGRAM_ERROR_IF(out->dsc64$q_length != 16u, "a GUID that is not 16 bytes");
+    /* the hex digits, as bytes in text order, written through tmp */
+    dsc64_view(&tmp, tmp_, sizeof tmp_);
+    /* len >= 18 covers the prefix's eight UTF-16 units */
+    for (i = 0; ok && i < pfx.dsc$w_length; i++) ok = rd_le16(value, i * 2) == ch_at(&pfx, i);
+    for (i = 8; ok && !end && i * 2 + 1 < len; i++) {
+        unsigned c = rd_le16(value, i * 2);
+        int v = c >= '0' && c <= '9' ? (int) (c - '0') : c >= 'A' && c <= 'F' ? (int) (c - 'A' + 10) :
+                c >= 'a' && c <= 'f' ? (int) (c - 'a' + 10) : -1;
+        if (c == '}') {
+            end = 1;
+        } else if (c != '-') {
+            /* a hyphen separates groups; anything else not a digit refuses */
+            ok = v >= 0;
+            byte = (byte << 4) | (unsigned) (v & 0xF);
+            if (ok && ++hi == 2) {
+                if (hexn < 16) wr_u8(&tmp, hexn++, byte);
+                hi = 0;
+                byte = 0;
+            }
+        }
     }
-    for (i = 8; i * 2 + 1 < len; i++) {
-        unsigned c = (unsigned) data[i * 2] | ((unsigned) data[i * 2 + 1] << 8);
-        int v;
-        if (c == '}') break;
-        if (c == '-') continue;
-        if (c >= '0' && c <= '9') v = (int) (c - '0');
-        else if (c >= 'A' && c <= 'F') v = (int) (c - 'A' + 10);
-        else if (c >= 'a' && c <= 'f') v = (int) (c - 'a' + 10);
-        else return 0;
-        byte = (byte << 4) | (unsigned) v;
-        if (++hi == 2) { if (hexn < 16) tmp[hexn++] = (uint8_t) byte; hi = 0; byte = 0; }
+    ok = ok && hexn == 16;
+    if (ok) {
+        /* text order to disk order: the first three groups of a GUID are
+         * stored little-endian (a 32-bit and two 16-bit numbers), so their
+         * bytes swap ends; the last eight bytes are stored as written */
+        wr_le32(out, 0, rd_be32(&tmp, 0));
+        wr_le16(out, 4, rd_be16(&tmp, 4));
+        wr_le16(out, 6, rd_be16(&tmp, 6));
+        dsc64_part(&last8, &tmp, 8, 8);
+        wr_set(out, 8, &last8);
     }
-    if (hexn != 16) return 0;
-    /* text order to disk order: the first three groups of a GUID are stored
-     * little-endian (a 32-bit and two 16-bit numbers), so their bytes swap
-     * ends; the last eight bytes are stored as written and are copied */
-    out[0] = tmp[3]; out[1] = tmp[2]; out[2] = tmp[1]; out[3] = tmp[0];
-    out[4] = tmp[5]; out[5] = tmp[4];
-    out[6] = tmp[7]; out[7] = tmp[6];
-    mem_move(out + 8, tmp + 8, 8);
-    return 1;
+    return ok;
 }
 
 /*
@@ -753,6 +843,7 @@ static int parse_ifndf(const struct dsc64$descriptor *value, uint8_t out[16])
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -762,12 +853,11 @@ static unsigned u16_next(const struct dsc64$descriptor *value, size_t *i)
     DSC64_IN(value);
     /* the caller's loop keeps *i + 1 inside the value; the second unit of a
      * pair is tested against the length here */
-    const uint8_t *data = (const uint8_t *) value->dsc64$pq_pointer;
     size_t len = (size_t) value->dsc64$q_length;
-    unsigned c = (unsigned) data[*i] | ((unsigned) data[*i + 1] << 8);
+    unsigned c = rd_le16(value, *i);
     *i += 2;
     if (c >= 0xD800 && c <= 0xDBFF && *i + 1 < len) {
-        unsigned lo = (unsigned) data[*i] | ((unsigned) data[*i + 1] << 8);
+        unsigned lo = rd_le16(value, *i);
         if (lo >= 0xDC00 && lo <= 0xDFFF) {
             *i += 2;
             return 0x10000u + ((c - 0xD800u) << 10) + (lo - 0xDC00u);
@@ -795,8 +885,8 @@ static unsigned u16_next(const struct dsc64$descriptor *value, size_t *i)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
 *               a valid descriptor.
-*               Stops the process with a stack dump (blk_fatal) if o is not a
-*               valid bobj.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder or o is not a valid bobj.
 *
 * Change history:
 *
@@ -804,25 +894,27 @@ static unsigned u16_next(const struct dsc64$descriptor *value, size_t *i)
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       Text as a 64-bit string (no 65535-byte limit)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void set_text(builder *b, bobj *o, const struct dsc64$descriptor *value)
 {
+    BLK_IN(b, builder);
     BLK_IN(o, bobj);
     DSC64_IN(value);
     uint64_t len = value->dsc64$pq_pointer ? value->dsc64$q_length : 0;
     uint64_t out = 0, p = 0;
     size_t i;
     struct dsc64$descriptor text;
-    uint8_t *buf;
     /* pass one: the length of the UTF-8, counted in 64 bits - a run has no
      * length limit of its own, and its UTF-8 is up to one and a half times
      * as long as its UTF-16 */
     for (i = 0; i + 1 < len; ) {
         unsigned c = u16_next(value, &i);
-        out += c < 0x80 ? 1u : c < 0x800 ? 2u : c < 0x10000 ? 3u : 4u;
+        out += utf8_size(c);
     }
     if (out == 0) return;
     /* a new string each time: an object whose text property is met again
@@ -831,24 +923,12 @@ static void set_text(builder *b, bobj *o, const struct dsc64$descriptor *value)
      * the document */
     dsc64_init(&text);
     if (!$VMS_STATUS_SUCCESS(dsc64_get1(&text, out, b->zone))) { b->oom = 1; return; }
-    /* pass two writes exactly what pass one counted: p stays below the
-     * length that was allocated, which every store tests once more */
-    buf = (uint8_t *) text.dsc64$pq_pointer;
+    /* pass two writes exactly what pass one counted, through the string's
+     * descriptor (wr_utf8): a byte past what was allocated would be a
+     * program error, and the same count of the same text cannot get there */
     for (i = 0; i + 1 < len; ) {
         unsigned c = u16_next(value, &i);
-        uint8_t u[4];
-        unsigned k, n;
-        if (c < 0x80) { u[0] = (uint8_t) c; n = 1; }
-        else if (c < 0x800) { u[0] = (uint8_t) (0xC0 | (c >> 6)); u[1] = (uint8_t) (0x80 | (c & 0x3F)); n = 2; }
-        else if (c < 0x10000) {
-            u[0] = (uint8_t) (0xE0 | (c >> 12)); u[1] = (uint8_t) (0x80 | ((c >> 6) & 0x3F));
-            u[2] = (uint8_t) (0x80 | (c & 0x3F)); n = 3;
-        } else {
-            u[0] = (uint8_t) (0xF0 | (c >> 18)); u[1] = (uint8_t) (0x80 | ((c >> 12) & 0x3F));
-            u[2] = (uint8_t) (0x80 | ((c >> 6) & 0x3F)); u[3] = (uint8_t) (0x80 | (c & 0x3F)); n = 4;
-        }
-        if (n > out - p) { dsc64_free1(&text, b->zone); b->oom = 1; return; }
-        for (k = 0; k < n; k++) buf[p++] = u[k];
+        p += wr_utf8(&text, p, c);
     }
     /* the object takes the string over: the descriptor is copied (24 bytes -
      * below the size at which a compiler calls memcpy for an assignment) */
@@ -859,11 +939,39 @@ static void set_text(builder *b, bobj *o, const struct dsc64$descriptor *value)
  * it leaves undefined are read as U+FFFD, and 0xA0-0xFF are Latin-1, the
  * code point equal to the byte. Read by set_text_ascii, written by
  * enc_w1252: one table, so that what is written is read back as it was. */
-static const uint16_t W1252[32] = {
+static const uint16_t W1252_[32] = {
     0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
     0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0xFFFD, 0x017D, 0xFFFD,
     0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
     0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0xFFFD, 0x017E, 0x0178 };
+static const $ARRAY(W1252, W1252_);
+
+/*
+* Function: w1252_char
+*
+* Description: The code point the Windows-1252 byte c stands for: below 0x80
+*              and from 0xA0 on the byte itself (ASCII, Latin-1); from 0x80 to
+*              0x9F the table W1252, read by index through its descriptor.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       c          unsigned int  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned int w1252_char(unsigned int c)
+{
+    return c < 0x80u ? c : c < 0xA0u ? arr_u16(&W1252, c - 0x80u) : c;
+}
 
 /*
 * Function: set_text_ascii
@@ -889,8 +997,8 @@ static const uint16_t W1252[32] = {
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
 *               a valid descriptor.
-*               Stops the process with a stack dump (blk_fatal) if o is not a
-*               valid bobj.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder or o is not a valid bobj.
 *
 * Change history:
 *
@@ -898,48 +1006,37 @@ static const uint16_t W1252[32] = {
 *   2026-12-06  Bruli       Claude       New (pages made in a browser)
 *   2026-12-08  Bruli       Claude       The code page table shared with enc_w1252
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void set_text_ascii(builder *b, bobj *o, const struct dsc64$descriptor *value)
 {
+    BLK_IN(b, builder);
     BLK_IN(o, bobj);
     DSC64_IN(value);
-    const uint16_t *w1252 = W1252;
-    const uint8_t *in = (const uint8_t *) value->dsc64$pq_pointer;
-    uint64_t len = in ? value->dsc64$q_length : 0, out = 0, p = 0, i;
+    uint64_t len = value->dsc64$pq_pointer ? value->dsc64$q_length : 0, out = 0, p = 0, i;
     struct dsc64$descriptor text;
-    uint8_t *buf;
     /* pass one: the length of the UTF-8 (at most three bytes a byte) */
-    for (i = 0; i < len; i++) {
-        unsigned c = in[i] < 0x80 ? in[i] : in[i] < 0xA0 ? w1252[in[i] - 0x80] : in[i];
-        out += c < 0x80 ? 1u : c < 0x800 ? 2u : 3u;
-    }
+    for (i = 0; i < len; i++) out += utf8_size(w1252_char(rd_u8(value, i)));
     if (out == 0) return;
     dsc64_init(&text);
     if (!$VMS_STATUS_SUCCESS(dsc64_get1(&text, out, b->zone))) { b->oom = 1; return; }
-    /* pass two writes exactly what pass one counted; every store is tested
-     * against the length that was allocated */
-    buf = (uint8_t *) text.dsc64$pq_pointer;
-    for (i = 0; i < len; i++) {
-        unsigned c = in[i] < 0x80 ? in[i] : in[i] < 0xA0 ? w1252[in[i] - 0x80] : in[i];
-        uint8_t u[3];
-        unsigned k, n;
-        if (c < 0x80) { u[0] = (uint8_t) c; n = 1; }
-        else if (c < 0x800) { u[0] = (uint8_t) (0xC0 | (c >> 6)); u[1] = (uint8_t) (0x80 | (c & 0x3F)); n = 2; }
-        else {
-            u[0] = (uint8_t) (0xE0 | (c >> 12)); u[1] = (uint8_t) (0x80 | ((c >> 6) & 0x3F));
-            u[2] = (uint8_t) (0x80 | (c & 0x3F)); n = 3;
-        }
-        if (n > out - p) { dsc64_free1(&text, b->zone); b->oom = 1; return; }
-        for (k = 0; k < n; k++) buf[p++] = u[k];
-    }
+    /* pass two writes exactly what pass one counted, through the string's
+     * descriptor (wr_utf8) */
+    for (i = 0; i < len; i++) p += wr_utf8(&text, p, w1252_char(rd_u8(value, i)));
     o->text = text;
 }
 
 /* ---- phase one: collect the tables -------------------------------------- */
-typedef struct { builder *b; bobj *o; } capctx;
+typedef struct {
+    blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
+    builder *b;
+    bobj *o;
+} capctx;
+#define capctx_BID BLK$K_MODEL_CAPCTX
 
 /*
 * Function: ink_dims
@@ -973,6 +1070,7 @@ typedef struct { builder *b; bobj *o; } capctx;
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -981,24 +1079,26 @@ static void ink_dims(bobj *o, const struct dsc64$descriptor *v)
 {
     BLK_IN(o, bobj);
     DSC64_IN(v);
-    const uint8_t *d = (const uint8_t *) v->dsc64$pq_pointer;
-    size_t len = d ? (size_t) v->dsc64$q_length : 0;
+    size_t len = v->dsc64$pq_pointer ? (size_t) v->dsc64$q_length : 0;
     /* GUID_X {598A6A8F-52C0-4BA0-93AF-AF357411A561} and GUID_Y
      * {B53F9F75-04E0-4498-A7EE-C30DBB5A9011} of Ink Serialized Format, in
      * the byte order a GUID is stored in */
-    static const uint8_t gx[16] = { 0x8F, 0x6A, 0x8A, 0x59, 0xC0, 0x52, 0xA0, 0x4B,
-                                    0x93, 0xAF, 0xAF, 0x35, 0x74, 0x11, 0xA5, 0x61 };
-    static const uint8_t gy[16] = { 0x75, 0x9F, 0x3F, 0xB5, 0xE0, 0x04, 0x98, 0x44,
-                                    0xA7, 0xEE, 0xC3, 0x0D, 0xBB, 0x5A, 0x90, 0x11 };
+    static const uint8_t gx_[16] = { 0x8F, 0x6A, 0x8A, 0x59, 0xC0, 0x52, 0xA0, 0x4B,
+                                     0x93, 0xAF, 0xAF, 0x35, 0x74, 0x11, 0xA5, 0x61 };
+    static const uint8_t gy_[16] = { 0x75, 0x9F, 0x3F, 0xB5, 0xE0, 0x04, 0x98, 0x44,
+                                     0xA7, 0xEE, 0xC3, 0x0D, 0xBB, 0x5A, 0x90, 0x11 };
+    static const $BYTES64(gx, gx_);
+    static const $BYTES64(gy, gy_);
     size_t n = len / 32u, i;
     int ix = -1, iy = -1;
     o->ink_has |= INK_HAS_DIMS;
     o->ink_ndim = 0;
-    if (!d || n == 0 || n > 255u || len % 32u != 0) return;
+    if (n == 0 || n > 255u || len % 32u != 0) return;
     for (i = 0; i < n; i++) {
-        const uint8_t *e = d + i * 32u;
-        uint32_t unit = rd32(e + 24);
-        float res = rd_f32(e + 28);
+        /* dimension i: its GUID, then its unit and resolution at 24 and 28 */
+        size_t e = i * 32u;
+        uint32_t unit = rd_le32(v, e + 24);
+        float res = rd_float(v, e + 28);
         /* HIMETRIC to one unit of the path: 2540 to the inch, 1000 to the
          * centimetre, over the resolution; any other unit (or a resolution
          * that is not a positive number - a NaN fails the test) is taken
@@ -1006,8 +1106,8 @@ static void ink_dims(bobj *o, const struct dsc64$descriptor *v)
         double per = 1.0;
         if (res > 0.0f && unit == 1u) per = 2540.0 / (double) res;
         else if (res > 0.0f && unit == 2u) per = 1000.0 / (double) res;
-        if (ix < 0 && mem_eq(e, gx, 16)) { ix = (int) i; o->ink_ux = per; }
-        else if (iy < 0 && mem_eq(e, gy, 16)) { iy = (int) i; o->ink_uy = per; }
+        if (ix < 0 && rd_eq(v, e, &gx)) { ix = (int) i; o->ink_ux = per; }
+        else if (iy < 0 && rd_eq(v, e, &gy)) { iy = (int) i; o->ink_uy = per; }
     }
     if (ix < 0 || iy < 0) return;
     o->ink_ndim = (uint8_t) n;
@@ -1046,6 +1146,7 @@ static void ink_dims(bobj *o, const struct dsc64$descriptor *v)
 *   2026-12-06  Bruli       Claude       Ink (path, pen, scale) and the page margin
 *   2026-12-06  Bruli       Claude       A page's level and a section's colour
 *   2026-12-08  Bruli       Claude       A TextExtendedAscii value recorded for the writer too
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1054,10 +1155,11 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
 {
     DSC64_IN(value);
     capctx *c = (capctx *) user;
-    /* the value's bytes for the few fixed-size reads below, each guarded by
-     * a test of len */
-    const uint8_t *data = (const uint8_t *) value->dsc64$pq_pointer;
-    size_t len = data ? (size_t) value->dsc64$q_length : 0;
+    BLK_IN(c, capctx);
+    /* the value's length, which each fixed-size read below is checked
+     * against before it reads through the descriptor */
+    size_t len = value->dsc64$pq_pointer ? (size_t) value->dsc64$q_length : 0;
+    struct dsc64$descriptor img;
     /* the value's byte offset in the source image, for the writer: where
      * this property's bytes live (and which span save replaces in its copy
      * of the property set). The parser says it (at); it is not worked out
@@ -1086,8 +1188,8 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
         c->o->meta_title_off = off;
         c->o->meta_title_len = (uint32_t) len;
     }
-    else if (prid == PRID_ENTITY_GUID && type == ONE_PT_LEN_DATA && len == 16) {
-        mem_move(c->o->entity, data, 16);
+    else if (prid == PRID_ENTITY_GUID && type == ONE_PT_LEN_DATA && len == sizeof c->o->entity) {
+        rd_get(c->o->entity, sizeof c->o->entity, value, 0);
         c->o->has_entity = 1;
     }
     else if (prid == PRID_TEXT_RUN_IDX && type == ONE_PT_LEN_DATA) {
@@ -1099,15 +1201,15 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
          * the limit too small. */
         size_t i;
         for (i = 0; i + 4 <= len; i += 4) {
-            uint32_t cp = rd32(data + i);
+            uint32_t cp = rd_le32(value, i);
             if (cp > c->o->run_max) c->o->run_max = cp;
         }
     }
-    else if (prid == PRID_FDO_GUID && type == ONE_PT_LEN_DATA && len == 16) {
+    else if (prid == PRID_FDO_GUID && type == ONE_PT_LEN_DATA && len == sizeof c->o->img) {
         /* the server packaging names a file data object's bytes by this GUID
          * (one_pkg_object.blob is registered under it); a desktop file names
          * them with an <ifndf>{GUID} string on its declaration instead */
-        mem_move(c->o->img, data, 16);
+        rd_get(c->o->img, sizeof c->o->img, value, 0);
         c->o->has_img = 1;
     }
     else if (prid == PRID_INK_PATH && type == ONE_PT_LEN_DATA) {
@@ -1116,31 +1218,257 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
         c->o->has_ink = 1;
     }
     else if (prid == PRID_INK_DIMS && type == ONE_PT_LEN_DATA) ink_dims(c->o, value);
-    else if (type == ONE_PT_LEN_DATA && !c->o->has_img && parse_ifndf(value, c->o->img)) c->o->has_img = 1;
+    else if (type == ONE_PT_LEN_DATA && !c->o->has_img &&
+             $VMS_STATUS_SUCCESS(dsc64_view(&img, c->o->img, sizeof c->o->img)) && parse_ifndf(value, &img))
+        c->o->has_img = 1;
     else if (type == ONE_PT_1BYTE && len == 1) {
-        if (prid == PRID_INK_TIP) { c->o->ink_tip = data[0]; c->o->ink_has |= INK_HAS_TIP; }
-        else if (prid == PRID_INK_TRANSP) { c->o->ink_transp = data[0]; c->o->ink_has |= INK_HAS_TRANSP; }
+        if (prid == PRID_INK_TIP) { c->o->ink_tip = (uint8_t) rd_u8(value, 0); c->o->ink_has |= INK_HAS_TIP; }
+        else if (prid == PRID_INK_TRANSP) {
+            c->o->ink_transp = (uint8_t) rd_u8(value, 0);
+            c->o->ink_has |= INK_HAS_TRANSP;
+        }
     }
-    else if (type == ONE_PT_4BYTES && len == 4 && prid == PRID_PAGE_LEVEL) c->o->level = rd32(data);
+    else if (type == ONE_PT_4BYTES && len == 4 && prid == PRID_PAGE_LEVEL) c->o->level = rd_le32(value, 0);
     else if (type == ONE_PT_4BYTES && len == 4 && prid == PRID_SECTION_COLOUR) {
-        c->o->colour = rd32(data);
+        c->o->colour = rd_le32(value, 0);
         c->o->has_colour = 1;
     }
     else if (type == ONE_PT_4BYTES && len == 4) {
-        float f = rd_f32(data);
-        if (prid == PRID_POS_X) { c->o->pos.x = f; c->o->pos.has_x = 1; c->o->src_pos_off[0] = off; }
-        else if (prid == PRID_POS_Y) { c->o->pos.y = f; c->o->pos.has_y = 1; c->o->src_pos_off[1] = off; }
-        else if (prid == PRID_WIDTH) { c->o->pos.w = f; c->o->pos.has_w = 1; c->o->src_pos_off[2] = off; }
-        else if (prid == PRID_HEIGHT) { c->o->pos.h = f; c->o->pos.has_h = 1; c->o->src_pos_off[3] = off; }
+        float f = rd_float(value, 0);
+        if (prid == PRID_POS_X) { c->o->pos.x = f; c->o->pos.has_x = 1; c->o->src_pos_x = off; }
+        else if (prid == PRID_POS_Y) { c->o->pos.y = f; c->o->pos.has_y = 1; c->o->src_pos_y = off; }
+        else if (prid == PRID_WIDTH) { c->o->pos.w = f; c->o->pos.has_w = 1; c->o->src_pos_w = off; }
+        else if (prid == PRID_HEIGHT) { c->o->pos.h = f; c->o->pos.has_h = 1; c->o->src_pos_h = off; }
         else if (prid == PRID_MARGIN_X) { c->o->margin.x = f; c->o->margin.has_x = 1; }
         else if (prid == PRID_MARGIN_Y) { c->o->margin.y = f; c->o->margin.has_y = 1; }
         else if (prid == PRID_INK_WIDTH) { c->o->ink_w = f; c->o->ink_has |= INK_HAS_W; }
         else if (prid == PRID_INK_HEIGHT) { c->o->ink_h = f; c->o->ink_has |= INK_HAS_H; }
-        else if (prid == PRID_INK_COLOUR) { c->o->ink_colour = rd32(data); c->o->ink_has |= INK_HAS_COLOUR; }
+        else if (prid == PRID_INK_COLOUR) { c->o->ink_colour = rd_le32(value, 0); c->o->ink_has |= INK_HAS_COLOUR; }
         else if (prid == PRID_INK_SCALE_X) { c->o->ink_sx = f; c->o->ink_has |= INK_HAS_SX; }
         else if (prid == PRID_INK_SCALE_Y) { c->o->ink_sy = f; c->o->ink_has |= INK_HAS_SY; }
     }
     return 1;
+}
+
+/* the ids of OneNote's paragraph styles, in the order of ONE_STYLE_*
+ * (onepkg.h): a style object's ParagraphStyleId says which it is. Each a
+ * descriptor of its own, as every string here (README, coding standard 4) */
+static const $DESCRIPTOR(k_sid_p, "p");
+static const $DESCRIPTOR(k_sid_h1, "h1");
+static const $DESCRIPTOR(k_sid_h2, "h2");
+static const $DESCRIPTOR(k_sid_h3, "h3");
+static const $DESCRIPTOR(k_sid_h4, "h4");
+static const $DESCRIPTOR(k_sid_h5, "h5");
+static const $DESCRIPTOR(k_sid_h6, "h6");
+static const $DESCRIPTOR(k_sid_title, "PageTitle");
+static const $DESCRIPTOR(k_sid_cite, "cite");
+static const $DESCRIPTOR(k_sid_quote, "blockquote");
+static const $DESCRIPTOR(k_sid_code, "code");
+static const struct dsc$descriptor *const K_STYLE_IDS_[ONE_STYLE_COUNT] = {
+    &k_sid_p, &k_sid_h1, &k_sid_h2, &k_sid_h3, &k_sid_h4, &k_sid_h5, &k_sid_h6, &k_sid_title, &k_sid_cite,
+    &k_sid_quote, &k_sid_code
+};
+static const $ARRAY(K_STYLE_IDS, K_STYLE_IDS_);
+
+/*
+* Function: look_style_id
+*
+* Description: Which of OneNote's styles (K_STYLE_IDS) the ParagraphStyleId v
+*              names - UTF-16, with or without a terminating null -, plus 1; 0
+*              for any other: a style of the user's own, or none.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       v          dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if v is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (the formatting of paragraphs read)
+*   2026-12-18  Bruli       Claude       The ids are descriptors (rule 4); the search ends by its condition (rule 17)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint32_t look_style_id(const struct dsc64$descriptor *v)
+{
+    DSC64_IN(v);
+    uint64_t n = v->dsc64$pq_pointer ? v->dsc64$q_length / 2u : 0;
+    uint32_t found = 0;
+    size_t k, i;
+    /* without the null, where the file has one */
+    if (n && rd_le16(v, 2u * (n - 1u)) == 0) n--;
+    /* the first id of the same length whose characters are the value's
+     * code units (a loop over the id, bounded by its own length; each code
+     * unit read through the value's descriptor) */
+    for (k = 0; !found && k < ONE_STYLE_COUNT; k++) {
+        const struct dsc$descriptor *id = (const struct dsc$descriptor *) arr_ptr(&K_STYLE_IDS, k);
+        int same = n == (uint64_t) id->dsc$w_length;
+        for (i = 0; same && i < id->dsc$w_length; i++) same = rd_le16(v, 2u * i) == ch_at(id, i);
+        if (same) found = (uint32_t) k + 1u;
+    }
+    return found;
+}
+
+/*
+* Function: look_cb
+*
+* Description: The property walker's callback (one_propset_walk) for the
+*              objects whose look the model reads - a text, an element, a style
+*              or run format, a list item: every reference is counted, in the
+*              order of the properties, so that the index of the references of
+*              ParagraphStyle, TextRunFormatting and ListNodes among the
+*              object's kids is known; TextRunIndex's place in the image is
+*              noted; what a style or format sets - the booleans true (the ID's
+*              top bit), the font (as ASCII: another character becomes "?"),
+*              size, colour and highlight (a COLORREF with a high byte is
+*              automatic: not set) - and a style's id, a list item's kind (a
+*              number where its format has U+FFFD, [MS-ONE] 2.2.25) and bullet.
+*              Properties inside other properties are counted, not read. Always
+*              1: the walk goes on.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       prid       uint32_t            -               IN
+*       type       uint8_t             -               IN
+*       value      dsc64$descriptor *  const           IN
+*       at         size_t              -               IN
+*       user       void *              -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (the formatting of paragraphs read)
+*   2026-12-18  Bruli       Claude       One course: no early return, no break (rule 17)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int look_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *value, size_t at, void *user)
+{
+    DSC64_IN(value);
+    capctx *c = (capctx *) user;
+    BLK_IN(c, capctx);
+    bobj *o = c->o;
+    uint32_t t = type & 0x1Fu, id = prid & 0x7FFFFFFFu, count = 0, idx = o->nref_seen;
+    uint64_t len = value->dsc64$pq_pointer ? value->dsc64$q_length : 0;
+    struct dsc64$descriptor font;
+    size_t i;
+
+    if (t == ONE_PT_OBJECTID) {
+        count = 1;
+    } else if (t == ONE_PT_ARRAY_OID && len == 4u) {
+        count = rd_le32(value, 0);
+    }
+    /* the count is the file's: added only where it cannot wrap */
+    o->nref_seen = count <= 0xFFFFFFFFu - o->nref_seen ? o->nref_seen + count : 0xFFFFFFFFu;
+
+    if (type & ONE_PT_NESTED) {
+        /* inside another property: counted above, not read */
+    } else if (id == PRID_PARA_STYLE && t == ONE_PT_OBJECTID) o->style_ref = idx + 1u;
+    else if (id == PRID_RUN_FORMATS && t == ONE_PT_ARRAY_OID && count) {
+        o->runs_ref = idx + 1u;
+        o->nruns_ref = count;
+    } else if (id == PRID_LIST_NODES && t == ONE_PT_ARRAY_OID && count) {
+        o->list_ref = idx + 1u;
+    } else if (id == PRID_TEXT_RUN_IDX && t == ONE_PT_LEN_DATA) {
+        o->ridx_off = at;
+        o->ridx_len = (size_t) len;
+    } else if (t == ONE_PT_BOOL && (prid & 0x80000000u)) {
+        if (id == PRID_BOLD) o->fmt.flags |= ONE_FMT_BOLD;
+        else if (id == PRID_ITALIC) o->fmt.flags |= ONE_FMT_ITALIC;
+        else if (id == PRID_UNDERLINE) o->fmt.flags |= ONE_FMT_UNDERLINE;
+        else if (id == PRID_STRIKE) o->fmt.flags |= ONE_FMT_STRIKE;
+        else if (id == PRID_SUPERSCRIPT) o->fmt.flags |= ONE_FMT_SUPER;
+        else if (id == PRID_SUBSCRIPT) o->fmt.flags |= ONE_FMT_SUB;
+    } else if (id == PRID_FONT && t == ONE_PT_LEN_DATA) {
+        /* UTF-16 up to the null or ONE_FMT_FONT_MAX - 1 characters, written
+         * through a view of the field */
+        int end = 0;
+        dsc64_view(&font, o->fmt.font, sizeof o->fmt.font);
+        dsc64_fill(&font, 0);
+        for (i = 0; !end && i + 1u < sizeof o->fmt.font && 2u * i + 1u < len; i++) {
+            unsigned ch = rd_le16(value, 2u * i);
+            if (ch == 0) end = 1;
+            else wr_u8(&font, i, ch >= 0x20u && ch < 0x7Fu ? ch : '?');
+        }
+    } else if (id == PRID_FONT_SIZE && t == ONE_PT_2BYTES && len == 2u) {
+        o->fmt.size2 = rd_le16(value, 0);
+    } else if ((id == PRID_FONT_COLOUR || id == PRID_HIGHLIGHT) && t == ONE_PT_4BYTES && len == 4u) {
+        uint32_t v = rd_le32(value, 0);
+        if (!(v & COLOUR_SET_MASK)) {
+            if (id == PRID_FONT_COLOUR) o->fmt.colour = v;
+            else o->fmt.highlight = v;
+        }
+    } else if (id == PRID_STYLE_ID && t == ONE_PT_LEN_DATA) {
+        o->style_id = look_style_id(value);
+    } else if (id == PRID_LIST_FORMAT && t == ONE_PT_LEN_DATA && len >= 4u) {
+        /* the count, then the characters: the first is a bullet's, and
+         * U+FFFD anywhere makes it a number */
+        uint32_t n = rd_le16(value, 0);
+        o->list_kind = ONE_LIST_BULLET;
+        o->list_char = rd_le16(value, 2);
+        for (i = 0; i < n && 2u + 2u * i + 1u < len; i++)
+            if (rd_le16(value, 2u + 2u * i) == LIST_NUMBER_MARK) o->list_kind = ONE_LIST_NUMBER;
+    }
+    return 1;
+}
+
+/*
+* Function: look_walk
+*
+* Description: The look of the object o read from its property set (look_cb),
+*              for the kinds whose look the model reads: a text, an element, a
+*              style or format, a list item; nothing for others. Its format
+*              starts as none: no colour, no highlight. pset is a view into the
+*              store s.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       b          builder *  -               IN/OUT
+*       o          bobj *     -               IN/OUT
+*       pset       one_fcr    -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder or o is not a valid bobj.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (the formatting of paragraphs read)
+*   2026-12-18  Bruli       Claude       One course: no early return (rule 17)
+*   2026-12-18  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void look_walk(builder *b, bobj *o, one_fcr pset)
+{
+    BLK_IN(b, builder);
+    BLK_IN(o, bobj);
+    capctx cx;
+    o->fmt.colour = ONE_FMT_COLOUR_NONE;
+    o->fmt.highlight = ONE_FMT_COLOUR_NONE;
+    if (o->jcid == JCID_RICH_TEXT || o->jcid == JCID_OUTLINE_ELEM || o->jcid == JCID_PARA_STYLE ||
+        o->jcid == JCID_LIST) {
+        mem_fill(&cx, 0, sizeof cx);
+        blk_init(&cx.blk, capctx_BID, sizeof cx);
+        cx.b = b;
+        cx.o = o;
+        one_propset_walk(b->s, pset, look_cb, &cx, (const struct dsc$descriptor **) 0);
+    }
 }
 
 /*
@@ -1172,7 +1500,8 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
 *       b          builder *  -               IN/OUT
 *       key        eguid *    const           IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder.
 *
 * Change history:
 *
@@ -1181,33 +1510,41 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
 *   2026-12-06  Bruli       Claude       Emptied slot's text is a valid empty string
 *   2026-12-08  Bruli       Claude       The slot gets its identity here (the object index)
 *   2026-12-12  Bruli       Claude       Makes the head of the control block it fills (dsc.h, "control blocks")
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static bobj *claim_slot(builder *b, const eguid *key)
+static size_t claim_slot(builder *b, const eguid *key)
 {
+    BLK_IN(b, builder);
     size_t i = obj_index(b, key);
-    bobj *o;
+    bobj o;
     if (i == (size_t) -1) {
         /* a new slot has its identity from the start: obj_index enters it
          * into the index at the next look-up */
-        o = obj_slot(b);
-        if (o) mem_move(&o->key, key, sizeof o->key);
-        return o;
+        i = obj_slot(b);
+    } else {
+        arr_get(&o, sizeof o, &b->objs, i);
+        if (!b->space || o.space != b->space) {
+            i = (size_t) -1;
+        } else {
+            /* redeclared: what the earlier declaration had goes, and the
+             * slot is an empty object again (obj_init: a redeclared object
+             * without a text property would otherwise carry the old one
+             * into its node) */
+            arr_free1(&o.kids, b->zone);
+            arr_free1(&o.spaces, b->zone);
+            obj_init(&o);
+            arr_put(&b->objs, i, &o, sizeof o);
+        }
     }
-    o = &b->objs[i];
-    if (!b->space || o->space != b->space) return (bobj *) 0;
-    if (o->kids) zfree(b->zone, o->kids);
-    if (o->spaces) zfree(b->zone, o->spaces);
-    mem_fill(o, 0, sizeof *o);
-    blk_init(&o->blk, bobj_BID, sizeof *o);
-    /* as in obj_slot: zero bytes are not an empty 64-bit descriptor, and a
-     * redeclared object without a text property would otherwise carry them
-     * into its node (new_node copies text) */
-    dsc64_init(&o->text);
-    mem_move(&o->key, key, sizeof o->key);
-    return o;
+    if (i != (size_t) -1) {
+        arr_get(&o, sizeof o, &b->objs, i);
+        mem_move(&o.key, key, sizeof o.key);
+        arr_put(&b->objs, i, &o, sizeof o);
+    }
+    return i;
 }
 
 /*
@@ -1227,55 +1564,63 @@ static bobj *claim_slot(builder *b, const eguid *key)
 *       jcid       uint32_t        -               IN
 *       pset       one_fcr         -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       The object spaces it references kept
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void take_object(builder *b, const one_filenode *node, uint32_t oidc, uint32_t jcid, one_fcr pset)
 {
-    eguid key;
-    bobj *o;
+    BLK_IN(b, builder);
+    eguid key, g;
+    bobj o;
     capctx cx;
-    uint32_t cids[2048];
-    size_t cc = 0, m, k;
+    uint32_t cids_[2048];
+    struct dsc$descriptor_a cids;
+    size_t cc = 0, m, k, at;
+    ARR_OF(cids, cids_);
     if (!resolve_cid(b, oidc, &key)) return;
-    o = claim_slot(b, &key);
-    if (!o) return;
-    o->key = key;
-    o->jcid = jcid;
-    o->space = b->space;
-    o->group = b->group;
-    o->decl_off = node->fnd_off - 4;      /* the node begins at its 4-byte header */
-    o->decl_id = node->id;
-    o->pset = pset;
-    cx.b = b; cx.o = o;
+    at = claim_slot(b, &key);
+    if (at == (size_t) -1) return;
+    /* the object filled in a copy of its slot, put back at the end: the
+     * callbacks below write into the copy, never into the table */
+    arr_get(&o, sizeof o, &b->objs, at);
+    o.key = key;
+    o.jcid = jcid;
+    o.space = b->space;
+    o.group = b->group;
+    o.decl_off = node->fnd_off - 4;      /* the node begins at its 4-byte header */
+    o.decl_id = node->id;
+    o.pset = pset;
+    mem_fill(&cx, 0, sizeof cx);
+    blk_init(&cx.blk, capctx_BID, sizeof cx);
+    cx.b = b;
+    cx.o = &o;
     one_propset_parse(b->s, pset, cap_cb, &cx, (const struct dsc$descriptor **) 0);
+    look_walk(b, &o, pset);
     /* the object spaces it references - a page series names its pages so
      * (section_pages); resolved through the same id table as its objects */
-    if (one_propset_osids(b->s, pset, cids, 2048, &cc, (const struct dsc$descriptor **) 0)) {
-        m = cc < 2048 ? cc : 2048;
-        if (m) {
-            o->spaces = (eguid *) zalloc(b->zone, m * sizeof(eguid));
-            if (!o->spaces) { b->oom = 1; return; }
-            for (k = 0; k < m; k++) {
-                eguid g;
-                if (resolve_cid(b, cids[k], &g)) mem_move(&o->spaces[o->nspaces++], &g, sizeof g);
-            }
-        }
+    if (one_propset_osids(b->s, pset, &cids, &cc, (const struct dsc$descriptor **) 0)) {
+        m = cc < arr_count(&cids) ? cc : arr_count(&cids);
+        if (m && !$VMS_STATUS_SUCCESS(arr_get1(&o.spaces, sizeof(eguid), m, b->zone))) b->oom = 1;
+        for (k = 0; !b->oom && k < m; k++)
+            if (resolve_cid(b, arr_u32(&cids, k), &g)) arr_put(&o.spaces, o.nspaces++, &g, sizeof g);
     }
-    if (!one_propset_oids(b->s, pset, cids, 2048, &cc, (const struct dsc$descriptor **) 0)) return;
-    m = cc < 2048 ? cc : 2048;
-    if (!m) return;
-    o->kids = (eguid *) zalloc(b->zone, m * sizeof(eguid));
-    if (!o->kids) { b->oom = 1; return; }
-    for (k = 0; k < m; k++) { eguid g; if (resolve_cid(b, cids[k], &g)) o->kids[o->nkids++] = g; }
+    if (!b->oom && one_propset_oids(b->s, pset, &cids, &cc, (const struct dsc$descriptor **) 0)) {
+        m = cc < arr_count(&cids) ? cc : arr_count(&cids);
+        if (m && !$VMS_STATUS_SUCCESS(arr_get1(&o.kids, sizeof(eguid), m, b->zone))) b->oom = 1;
+        for (k = 0; !b->oom && k < m; k++)
+            if (resolve_cid(b, arr_u32(&cids, k), &g)) arr_put(&o.kids, o.nkids++, &g, sizeof g);
+    }
+    arr_put(&b->objs, at, &o, sizeof o);
 }
 
 /* ---- revisions: which manifests of a list are the current page ----------- */
@@ -1288,24 +1633,29 @@ static void take_object(builder *b, const one_filenode *node, uint32_t oidc, uin
 *
 * Parameters:
 *
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       p          uint8_t *  const           IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       s          dsc64$descriptor *  const           IN
+*       off        uint64_t            -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int is_zero20(const uint8_t *p)
+static int is_zero20(const struct dsc64$descriptor *s, uint64_t off)
 {
+    DSC64_IN(s);
     size_t i;
-    for (i = 0; i < 20; i++) if (p[i]) return 0;
-    return 1;
+    int zero = 1;
+    for (i = 0; zero && i < 20; i++) zero = rd_u8(s, off + i) == 0;
+    return zero;
 }
 
 /*
@@ -1370,6 +1720,7 @@ static int is_rev_start(uint16_t id)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1378,41 +1729,43 @@ static int revscan_cb(const onestore *s, const one_filenode *node, void *user)
 {
     BLK_IN(s, onestore);
     builder *b = (builder *) user;
-    const uint8_t *f = one_bytes(s) + node->fnd_off;
-
+    BLK_IN(b, builder);
+    /* the node's data, from this offset of the image, read through its
+     * descriptor at offsets below fnd_len (each read checks once more) */
+    size_t f = node->fnd_off, room = arr_count(&b->revs);
     if (is_rev_start(node->id)) {
         size_t role_off = node->id == ONE_FND_REVISION_MANIFEST_START_4 ? 48u : 40u;
         size_t need = node->id == ONE_FND_REVISION_MANIFEST_START_4 ? 54u
                     : node->id == ONE_FND_REVISION_MANIFEST_START_6 ? 46u : 66u;
-        brev *r;
-        if (b->nrev == b->caprev) {
-            size_t nc = b->caprev ? b->caprev * 2 : 64;
-            brev *na = (brev *) zalloc(b->zone, nc * sizeof(brev));
-            if (!na) { b->oom = 1; return 0; }
-            if (b->revs) { mem_move(na, b->revs, b->nrev * sizeof(brev)); zfree(b->zone, b->revs); }
-            b->revs = na;
-            b->caprev = nc;
+        brev r;
+        if (b->nrev == room && !$VMS_STATUS_SUCCESS(arr_grow(&b->revs, room ? room * 2u : 64u, b->zone))) {
+            b->oom = 1;
+            return 0;
         }
-        r = &b->revs[b->nrev++];
-        mem_fill(r, 0, sizeof *r);
+        mem_fill(&r, 0, sizeof r);
         if (node->fnd_len >= need) {
-            mem_move(r->rid, f, 20);
-            mem_move(r->dep, f + 20, 20);
+            rd_get(r.rid, sizeof r.rid, &s->file, f);
+            rd_get(r.dep, sizeof r.dep, &s->file, f + 20);
             /* role 1 in the default context: for Start7 the context (the 20
              * bytes after odcsDefault) must be the null ExtendedGUID */
-            if (rd32(f + role_off) == 1 &&
-                (node->id != ONE_FND_REVISION_MANIFEST_START_7 || is_zero20(f + 46))) {
-                mem_move(b->active, r->rid, 20);
+            if (rd_le32(&s->file, f + role_off) == 1 &&
+                (node->id != ONE_FND_REVISION_MANIFEST_START_7 || is_zero20(&s->file, f + 46))) {
+                mem_move(b->active, r.rid, sizeof b->active);
                 b->has_active = 1;
             }
         }
+        arr_put(&b->revs, b->nrev++, &r, sizeof r);
     } else if (node->id == ONE_FND_REVISION_ROLE_DECL) {
         /* rid (20), RevisionRole (4): the default context */
-        if (node->fnd_len >= 24 && rd32(f + 20) == 1) { mem_move(b->active, f, 20); b->has_active = 1; }
+        if (node->fnd_len >= 24 && rd_le32(&s->file, f + 20) == 1) {
+            rd_get(b->active, sizeof b->active, &s->file, f);
+            b->has_active = 1;
+        }
     } else if (node->id == ONE_FND_REVISION_ROLE_CONTEXT_DECL) {
         /* rid (20), RevisionRole (4), gctxid (20) */
-        if (node->fnd_len >= 44 && rd32(f + 20) == 1 && is_zero20(f + 24)) {
-            mem_move(b->active, f, 20); b->has_active = 1;
+        if (node->fnd_len >= 44 && rd_le32(&s->file, f + 20) == 1 && is_zero20(&s->file, f + 24)) {
+            rd_get(b->active, sizeof b->active, &s->file, f);
+            b->has_active = 1;
         }
     }
     return 1;
@@ -1432,30 +1785,27 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user);
 *       Parameter  Datatype   const/volatile  Input/Output/Both
 *       b          builder *  -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New: taken out of take_revlist
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static bspace *new_space(builder *b)
+static size_t new_space(builder *b)
 {
-    bspace *sp;
-    if (b->nspace == b->capspace) {
-        size_t nc = b->capspace ? b->capspace * 2 : 64;
-        bspace *na = (bspace *) zalloc(b->zone, nc * sizeof(bspace));
-        if (!na) { b->oom = 1; return (bspace *) 0; }
-        if (b->spaces) { mem_move(na, b->spaces, b->nspace * sizeof(bspace)); zfree(b->zone, b->spaces); }
-        b->spaces = na;
-        b->capspace = nc;
-    }
-    sp = &b->spaces[b->nspace++];
-    mem_fill(sp, 0, sizeof *sp);
-    return sp;
+    BLK_IN(b, builder);
+    size_t at = (size_t) -1, room = arr_count(&b->spaces);
+    /* the new entry is zero: arr_grow zeroes what it adds */
+    if (b->nspace < room || $VMS_STATUS_SUCCESS(arr_grow(&b->spaces, room ? room * 2u : 64u, b->zone)))
+        at = b->nspace++;
+    else b->oom = 1;
+    return at;
 }
 
 /*
@@ -1467,10 +1817,11 @@ static bspace *new_space(builder *b)
 * Parameters:
 *
 *       Parameter  Datatype   const/volatile  Input/Output/Both
-*       b          builder *  -               OUT
+*       b          builder *  -               IN/OUT
 *       list       one_fcr    -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder.
 *
 * Change history:
 *
@@ -1478,15 +1829,18 @@ static bspace *new_space(builder *b)
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Space entry through new_space
 *   2026-12-06  Bruli       Claude       The space keeps its identity
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void take_revlist(builder *b, one_fcr list)
 {
-    size_t cur = (size_t) -1, i;
-    bspace *sp;
-
+    BLK_IN(b, builder);
+    size_t cur = (size_t) -1, i, at, j;
+    bspace sp;
+    brev r, dep;
+    int more = 1, found;
     b->nrev = 0;
     b->has_active = 0;
     onestore_walk(b->s, list, revscan_cb, b, (const struct dsc$descriptor **) 0);
@@ -1497,32 +1851,41 @@ static void take_revlist(builder *b, one_fcr list)
      * the later one. A list in which nothing claims (default, role 1) - not
      * seen in a real file - falls back to its first manifest, which is what
      * this reader showed before it knew about roles. */
-    if (b->has_active)
-        for (i = b->nrev; i-- > 0; )
-            if (mem_eq(b->revs[i].rid, b->active, 20)) { cur = i; break; }
-    if (cur == (size_t) -1) cur = 0;
-
-    sp = new_space(b);
-    if (!sp) return;
-    sp->revlist = list;
-    mem_move(sp->rid, b->revs[cur].rid, 20);
-    if (b->has_osml_osid) {
-        mem_move(&sp->osid, &b->osml_osid, sizeof sp->osid);
-        sp->has_osid = 1;
+    for (i = b->nrev; b->has_active && cur == (size_t) -1 && i-- > 0; ) {
+        arr_get(&r, sizeof r, &b->revs, i);
+        if (mem_eq(r.rid, b->active, sizeof r.rid)) cur = i;
     }
+    if (cur == (size_t) -1) cur = 0;
+    at = new_space(b);
+    if (at == (size_t) -1) return;
+    arr_get(&sp, sizeof sp, &b->spaces, at);
+    arr_get(&r, sizeof r, &b->revs, cur);
+    sp.revlist = list;
+    mem_move(sp.rid, r.rid, sizeof sp.rid);
+    if (b->has_osml_osid) {
+        mem_move(&sp.osid, &b->osml_osid, sizeof sp.osid);
+        sp.has_osid = 1;
+    }
+    arr_put(&b->spaces, at, &sp, sizeof sp);
 
     /* the dependency chain: ridDependent "MUST be" the rid of an EARLIER
      * manifest of the same list ([MS-ONESTORE] 2.5.7), so the search for it
      * only looks below cur - which also means the chain cannot loop, each
      * step moving strictly towards the start of the list */
-    for (;;) {
-        size_t j = cur;
-        b->revs[cur].live = 1;
-        if (is_zero20(b->revs[cur].dep)) break;
-        while (j-- > 0)
-            if (mem_eq(b->revs[j].rid, b->revs[cur].dep, 20)) break;
-        if (j == (size_t) -1) break;       /* dependency not in the list: take what there is */
-        cur = j;
+    while (more) {
+        struct dsc64$descriptor depv;
+        arr_get(&r, sizeof r, &b->revs, cur);
+        r.live = 1;
+        arr_put(&b->revs, cur, &r, sizeof r);
+        dsc64_view(&depv, r.dep, sizeof r.dep);
+        found = 0;
+        for (j = cur; !is_zero20(&depv, 0) && !found && j-- > 0; ) {
+            arr_get(&dep, sizeof dep, &b->revs, j);
+            found = mem_eq(dep.rid, r.dep, sizeof dep.rid);
+        }
+        /* a dependency not in the list: take what there is */
+        if (found) cur = j;
+        else more = 0;
     }
 
     b->space = (uint32_t) b->nspace;       /* 1-based: the space just added */
@@ -1597,6 +1960,7 @@ static int revref_cb(const onestore *s, const one_filenode *node, void *user)
 *   2026-12-06  Bruli       Claude       Read-only object declarations read too
 *   2026-12-06  Bruli       Claude       An object space's identity noted
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1605,8 +1969,13 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
 {
     BLK_IN(s, onestore);
     builder *b = (builder *) user;
-    const uint8_t *d = one_bytes(s);
-
+    BLK_IN(b, builder);
+    brev r;
+    bspace sp;
+    gident gi;
+    filedata fd;
+    bobj o;
+    struct dsc64$descriptor roots, src, img;
     /* Manifest boundaries, while a revision manifest list is being read. The
      * k-th start node is the k-th record of the scan; everything from a
      * manifest that is not live up to its end is passed over - its nodes are
@@ -1616,7 +1985,8 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
     if (b->space) {
         if (is_rev_start(node->id)) {
             size_t k = b->revk++;
-            b->skip = !(k < b->nrev && b->revs[k].live);
+            if (k < b->nrev) arr_get(&r, sizeof r, &b->revs, k);
+            b->skip = !(k < b->nrev && r.live);
             return 1;
         }
         if (node->id == ONE_FND_REVISION_MANIFEST_END) { b->skip = 0; return 1; }
@@ -1630,13 +2000,18 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
          * root for the same role - the same layering as for objects. The
          * writer repeats them in the manifest it appends. */
         if (b->space && node->fnd_len >= 24) {
-            bspace *sp = &b->spaces[b->space - 1];
-            uint32_t i, role = rd32(d + node->fnd_off + 20);
-            for (i = 0; i < sp->nroots; i++)
-                if (rd32(sp->roots[i] + 20) == role) break;
+            uint32_t i, role = rd_le32(&s->file, node->fnd_off + 20);
+            int same = 0;
+            /* the space's roots as bytes: 24 each, the role at 20 */
+            arr_get(&sp, sizeof sp, &b->spaces, b->space - 1u);
+            dsc64_view(&roots, sp.roots, sizeof sp.roots);
+            for (i = 0; !same && i < sp.nroots; i++) same = rd_le32(&roots, 24u * i + 20u) == role;
+            if (same) i--;
             if (i < ONE_REV_ROOTS_MAX) {
-                mem_move(sp->roots[i], d + node->fnd_off, 24);
-                if (i == sp->nroots) sp->nroots++;
+                dsc64_part(&src, &s->file, node->fnd_off, 24);
+                wr_set(&roots, 24u * i, &src);
+                if (i == sp.nroots) sp.nroots++;
+                arr_put(&b->spaces, b->space - 1u, &sp, sizeof sp);
             }
         }
         break;
@@ -1644,22 +2019,23 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
         b->ngid = 0;
         break;
     case 0x024:                        /* GlobalIdTableEntryFNDX: index (4) + guid (16) */
-        if (node->fnd_len >= 20 && b->ngid < b->capgid) {
-            b->gid[b->ngid].index = rd32(d + node->fnd_off);
-            mem_move(b->gid[b->ngid].guid, d + node->fnd_off + 4, 16);
-            b->ngid++;
+        if (node->fnd_len >= 20 && b->ngid < arr_count(&b->gid)) {
+            gi.index = rd_le32(&s->file, node->fnd_off);
+            rd_get(gi.guid, sizeof gi.guid, &s->file, node->fnd_off + 4);
+            arr_put(&b->gid, b->ngid++, &gi, sizeof gi);
         }
         break;
     case 0x094: {                      /* FileDataStoreObjectReference: blob ref + guidReference */
         size_t used = 0;
         one_fcr blob = one_fnd_ref(s, node, &used);
-        if (used + 16 <= node->fnd_len && b->nfd < b->capfd) {
-            blk_init(&b->fd[b->nfd].blk, filedata_BID, sizeof b->fd[b->nfd]);
-            mem_move(b->fd[b->nfd].guid, d + node->fnd_off + used, 16);
-            b->fd[b->nfd].blob = blob;
-            b->fd[b->nfd].raw = 0;
-            dsc64_init(&b->fd[b->nfd].bytes);
-            b->nfd++;
+        if (used + 16 <= node->fnd_len && b->nfd < arr_count(&b->fd)) {
+            mem_fill(&fd, 0, sizeof fd);
+            blk_init(&fd.blk, filedata_BID, sizeof fd);
+            rd_get(fd.guid, sizeof fd.guid, &s->file, node->fnd_off + used);
+            fd.blob = blob;
+            fd.raw = 0;
+            dsc64_init(&fd.bytes);
+            arr_put(&b->fd, b->nfd++, &fd, sizeof fd);
         }
         break;
     }
@@ -1675,29 +2051,34 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
         size_t used = 0;
         one_fcr pset = one_fnd_ref(s, node, &used);
         if (used + 8 <= node->fnd_len)
-            take_object(b, node, rd32(d + node->fnd_off + used), rd32(d + node->fnd_off + used + 4), pset);
+            take_object(b, node, rd_le32(&s->file, node->fnd_off + used), rd_le32(&s->file, node->fnd_off + used + 4),
+                        pset);
         break;
     }
     case 0x072: case 0x073: {          /* ObjectDeclarationFileData3(Large)RefCountFND */
         size_t p = node->fnd_off, end = node->fnd_off + node->fnd_len, crefsz = node->id == 0x072 ? 1 : 4;
         if (p + 8 + crefsz + 4 <= end) {
-            uint32_t oidc = rd32(d + p), jcid = rd32(d + p + 4), cch;
+            uint32_t oidc = rd_le32(&s->file, p), jcid = rd_le32(&s->file, p + 4), cch;
             eguid key;
+            size_t at;
             p += 8 + crefsz;
-            cch = rd32(d + p); p += 4;
+            cch = rd_le32(&s->file, p); p += 4;
             if (p + (size_t) cch * 2 <= end && resolve_cid(b, oidc, &key)) {
-                bobj *o = claim_slot(b, &key);
-                if (o) {
-                    uint8_t g[16];
+                at = claim_slot(b, &key);
+                if (at != (size_t) -1) {
+                    struct dsc64$descriptor name;
                     /* space is recorded so a later revision of the same page
                      * can replace this declaration; group and decl_off stay
                      * zero - a file-data object has no property set to edit */
-                    o->key = key; o->jcid = jcid; o->space = b->space;
-                    struct dsc64$descriptor name;
+                    arr_get(&o, sizeof o, &b->objs, at);
+                    o.key = key; o.jcid = jcid; o.space = b->space;
                     /* the name as a part of the image; p + cch * 2 <= end was
-                     * checked above, and dsc64_part clamps besides */
+                     * checked above, and dsc64_part clamps besides. The GUID
+                     * goes straight into the field, through a view of it */
                     dsc64_part(&name, &s->file, p, (uint64_t) cch * 2);
-                    if (parse_ifndf(&name, g)) { mem_move(o->img, g, 16); o->has_img = 1; }
+                    dsc64_view(&img, o.img, sizeof o.img);
+                    if (parse_ifndf(&name, &img)) o.has_img = 1;
+                    arr_put(&b->objs, at, &o, sizeof o);
                 }
             }
         }
@@ -1724,8 +2105,8 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
                 (void) one_fnd_ref(s, node, &used);
                 b->has_osml_osid = 0;
                 if (used + 20 <= node->fnd_len) {
-                    mem_move(b->osml_osid.guid, one_bytes(s) + node->fnd_off + used, 16);
-                    b->osml_osid.n = rd32(one_bytes(s) + node->fnd_off + used + 16);
+                    rd_get(b->osml_osid.guid, sizeof b->osml_osid.guid, &s->file, node->fnd_off + used);
+                    b->osml_osid.n = rd_le32(&s->file, node->fnd_off + used + 16);
                     b->has_osml_osid = 1;
                 }
                 b->last_revref = 0;
@@ -1785,6 +2166,7 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-06  Bruli       Claude       The space keeps its identity
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1792,13 +2174,18 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
 static int pkg_space(void *user, const one_xguid *osid)
 {
     builder *b = (builder *) user;
-    bspace *sp = new_space(b);
-    if (!sp) return 0;
-    mem_move(sp->osid.guid, osid->guid, 16);
-    sp->osid.n = osid->n;
-    sp->has_osid = 1;
-    b->space = (uint32_t) b->nspace;
-    return 1;
+    BLK_IN(b, builder);
+    bspace sp;
+    size_t at = new_space(b);
+    if (at != (size_t) -1) {
+        arr_get(&sp, sizeof sp, &b->spaces, at);
+        mem_move(sp.osid.guid, osid->guid, sizeof sp.osid.guid);
+        sp.osid.n = osid->n;
+        sp.has_osid = 1;
+        arr_put(&b->spaces, at, &sp, sizeof sp);
+        b->space = (uint32_t) b->nspace;
+    }
+    return at != (size_t) -1;
 }
 
 /*
@@ -1830,6 +2217,7 @@ static int pkg_space(void *user, const one_xguid *osid)
 *   2026-12-06  Bruli       Claude       The object spaces it references kept
 *   2026-12-08  Bruli       Claude       Marked as declared in a package (ONE_DECL_PKG)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1838,14 +2226,22 @@ static int pkg_object(void *user, const one_pkg_object *po)
 {
     BLK_IN(po, one_pkg_object);
     builder *b = (builder *) user;
+    BLK_IN(b, builder);
     eguid key;
+    one_xguid x;
+    bobj obj;
     bobj *o;
+    filedata fd;
     capctx cx;
-    size_t k;
-    mem_move(key.guid, po->key.guid, 16);
+    struct dsc64$descriptor img;
+    size_t k, at, nrefs = arr_count(&po->refs), nspaces = arr_count(&po->spaces);
+    mem_move(key.guid, po->key.guid, sizeof key.guid);
     key.n = po->key.n;
-    o = claim_slot(b, &key);
-    if (!o) return !b->oom;               /* another space's identity: kept as it is */
+    at = claim_slot(b, &key);
+    if (at == (size_t) -1) return !b->oom;    /* another space's identity: kept as it is */
+    /* the object filled in a copy of its slot (take_object says why) */
+    arr_get(&obj, sizeof obj, &b->objs, at);
+    o = &obj;
     o->key = key;
     o->jcid = po->jcid;
     o->space = b->space;
@@ -1855,49 +2251,53 @@ static int pkg_object(void *user, const one_pkg_object *po)
      * (one_pkg_append) finds the declaration from them (onemodel.h,
      * ONE_DECL_PKG) */
     o->decl_id = ONE_DECL_PKG;
+    mem_fill(&cx, 0, sizeof cx);
+    blk_init(&cx.blk, capctx_BID, sizeof cx);
     cx.b = b;
     cx.o = o;
     one_propset_parse(b->s, po->pset, cap_cb, &cx, (const struct dsc$descriptor **) 0);
-    if (po->nrefs) {
-        o->kids = (eguid *) zalloc(b->zone, po->nrefs * sizeof(eguid));
-        if (!o->kids) { b->oom = 1; return 0; }
-        for (k = 0; k < po->nrefs; k++) {
-            mem_move(o->kids[k].guid, po->refs[k].guid, 16);
-            o->kids[k].n = po->refs[k].n;
-        }
-        o->nkids = po->nrefs;
+    look_walk(b, o, po->pset);
+    /* the references, copied element by element: the reader's tables are
+     * gone when this callback returns */
+    if (nrefs && !$VMS_STATUS_SUCCESS(arr_get1(&o->kids, sizeof(eguid), nrefs, b->zone))) b->oom = 1;
+    for (k = 0; !b->oom && k < nrefs; k++) {
+        arr_get(&x, sizeof x, &po->refs, k);
+        mem_move(key.guid, x.guid, sizeof key.guid);
+        key.n = x.n;
+        arr_put(&o->kids, o->nkids++, &key, sizeof key);
     }
-    if (po->nspaces) {
-        o->spaces = (eguid *) zalloc(b->zone, po->nspaces * sizeof(eguid));
-        if (!o->spaces) { b->oom = 1; return 0; }
-        for (k = 0; k < po->nspaces; k++) {
-            mem_move(o->spaces[k].guid, po->spaces[k].guid, 16);
-            o->spaces[k].n = po->spaces[k].n;
-        }
-        o->nspaces = po->nspaces;
+    if (!b->oom && nspaces && !$VMS_STATUS_SUCCESS(arr_get1(&o->spaces, sizeof(eguid), nspaces, b->zone))) b->oom = 1;
+    for (k = 0; !b->oom && k < nspaces; k++) {
+        eguid g;
+        arr_get(&x, sizeof x, &po->spaces, k);
+        mem_move(g.guid, x.guid, sizeof g.guid);
+        g.n = x.n;
+        arr_put(&o->spaces, o->nspaces++, &g, sizeof g);
     }
-    if (po->blob.dsc64$q_length && b->nfd < b->capfd) {
+    mem_move(key.guid, po->key.guid, sizeof key.guid);
+    key.n = po->key.n;
+    if (!b->oom && po->blob.dsc64$q_length && b->nfd < arr_count(&b->fd)) {
         if (!o->has_img) {
             /* no FileDataObject_GUID to file the bytes under (the property
              * is left out for an invalid file data object, [MS-ONESTORE]
              * 2.7.6 - but the bytes are there): the object's own identity
              * is used, its number mixed into the last four bytes - a key of
              * this document's, which no <ifndf> reference can name */
-            mem_move(o->img, key.guid, 16);
-            o->img[12] ^= (uint8_t) key.n;
-            o->img[13] ^= (uint8_t) (key.n >> 8);
-            o->img[14] ^= (uint8_t) (key.n >> 16);
-            o->img[15] ^= (uint8_t) (key.n >> 24);
+            mem_move(o->img, key.guid, sizeof o->img);
+            dsc64_view(&img, o->img, sizeof o->img);
+            wr_le32(&img, 12, rd_le32(&img, 12) ^ key.n);
             o->has_img = 1;
         }
-        blk_init(&b->fd[b->nfd].blk, filedata_BID, sizeof b->fd[b->nfd]);
-        mem_move(b->fd[b->nfd].guid, o->img, 16);
-        b->fd[b->nfd].blob.stp = 0;
-        b->fd[b->nfd].blob.cb = 0;
-        b->fd[b->nfd].raw = 1;
-        dsc64_part(&b->fd[b->nfd].bytes, &po->blob, 0, po->blob.dsc64$q_length);
-        b->nfd++;
+        mem_fill(&fd, 0, sizeof fd);
+        blk_init(&fd.blk, filedata_BID, sizeof fd);
+        mem_move(fd.guid, o->img, sizeof fd.guid);
+        fd.blob.stp = 0;
+        fd.blob.cb = 0;
+        fd.raw = 1;
+        dsc64_part(&fd.bytes, &po->blob, 0, po->blob.dsc64$q_length);
+        arr_put(&b->fd, b->nfd++, &fd, sizeof fd);
     }
+    arr_put(&b->objs, at, o, sizeof *o);
     return !b->oom;
 }
 
@@ -1954,8 +2354,8 @@ static one_kind map_kind(uint32_t jcid)
 *       b          builder *  -               IN/OUT
 *       o          bobj *     -               IN/OUT
 *
-* Side effects: Stops the process with a stack dump (blk_fatal) if o is not a
-*               valid bobj.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder or o is not a valid bobj.
 *
 * Change history:
 *
@@ -1964,12 +2364,15 @@ static one_kind map_kind(uint32_t jcid)
 *   2026-12-06  Bruli       Claude       Text is 64-bit
 *   2026-12-08  Bruli       Claude       src_text_ascii carried over
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static one_node *new_node(builder *b, bobj *o)
 {
+    BLK_IN(b, builder);
     BLK_IN(o, bobj);
     one_node *n = (one_node *) zalloc(b->zone, sizeof *n);
     if (!n) { b->oom = 1; return (one_node *) 0; }
@@ -1980,11 +2383,15 @@ static one_node *new_node(builder *b, bobj *o)
     dsc64_init(&n->image);
     dsc64_init(&n->ink);
     dsc64_init(&n->edit_text);
+    /* ... and so are its arrays (an array descriptor has its class) */
+    arr_view(&n->runs, (void *) 0, sizeof(one_run), 0);
+    arr_view(&n->run_fmts, (void *) 0, sizeof(one_fmt), 0);
+    arr_view(&n->stroke.xy, (void *) 0, sizeof(int32_t), 0);
     n->kind = map_kind(o->jcid);
     n->pos = o->pos;
     n->text = o->text;
     n->jcid = o->jcid;
-    mem_move(n->oid_guid, o->key.guid, 16);
+    mem_move(n->oid_guid, o->key.guid, sizeof n->oid_guid);
     n->oid_n = o->key.n;
     /* writer bookkeeping: where this object was declared and where its
      * editable values live in the source image, so one_doc_save can redeclare
@@ -1997,7 +2404,10 @@ static one_node *new_node(builder *b, bobj *o)
     n->src_text_off = o->src_text_off;
     n->src_text_len = o->src_text_len;
     n->src_text_ascii = o->src_text_ascii;
-    mem_move(n->src_pos_off, o->src_pos_off, sizeof n->src_pos_off);
+    n->src_pos_x = o->src_pos_x;
+    n->src_pos_y = o->src_pos_y;
+    n->src_pos_w = o->src_pos_w;
+    n->src_pos_h = o->src_pos_h;
     n->src_run_max = o->run_max;
     return n;
 }
@@ -2054,6 +2464,7 @@ static void append_child(one_node *parent, one_node *child)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2061,12 +2472,11 @@ static void append_child(one_node *parent, one_node *child)
 static int ink_number(const struct dsc64$descriptor *path, size_t *at, int64_t *v)
 {
     DSC64_IN(path);
-    const uint8_t *p = (const uint8_t *) path->dsc64$pq_pointer;
-    size_t len = p ? (size_t) path->dsc64$q_length : 0;
+    size_t len = path->dsc64$pq_pointer ? (size_t) path->dsc64$q_length : 0;
     uint64_t u = 0;
     unsigned shift = 0;
     while (*at < len) {
-        uint8_t c = p[*at];
+        unsigned int c = rd_u8(path, *at);
         (*at)++;
         u |= (uint64_t) (c & 0x7Fu) << shift;
         if (!(c & 0x80u)) {
@@ -2135,35 +2545,42 @@ static int32_t ink_coord(double v)
 *       o          bobj *      const           IN
 *       n          one_node *  -               IN/OUT
 *
-* Side effects: Stops the process with a stack dump (blk_fatal) if o is not a
-*               valid bobj.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder or o is not a valid bobj.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void ink_stroke(builder *b, const bobj *o, one_node *n)
 {
+    BLK_IN(b, builder);
     BLK_IN(o, bobj);
     const int64_t lim = (int64_t) 1 << 40;
     one_stroke *st = &n->stroke;
+    bobj pen_o;
     const bobj *pen = (const bobj *) 0;
+    eguid kid;
     size_t len = n->ink.dsc64$pq_pointer ? (size_t) n->ink.dsc64$q_length : 0, at = 0, k, i, points;
     unsigned ndim = 2, ix = 0, iy = 1, d;
     double ux = 1.0, uy = 1.0;
     int64_t count;
-    int32_t *xy;
+    int x, y;
     b->info.strokes++;
-    for (k = 0; k < o->nkids; k++) {
-        size_t ci = obj_index(b, &o->kids[k]);
-        if (ci != (size_t) -1 && b->objs[ci].jcid == JCID_INK_PEN) {
-            pen = &b->objs[ci];
-            break;
+    /* the first of its kids that is a pen, copied out of the table */
+    for (k = 0; !pen && k < o->nkids; k++) {
+        size_t ci;
+        arr_get(&kid, sizeof kid, &o->kids, k);
+        ci = obj_index(b, &kid);
+        if (ci != (size_t) -1) {
+            arr_get(&pen_o, sizeof pen_o, &b->objs, ci);
+            if (pen_o.jcid == JCID_INK_PEN) pen = &pen_o;
         }
     }
     /* a pen the file does not describe: black, round, 2 px wide (53
@@ -2187,8 +2604,8 @@ static void ink_stroke(builder *b, const bobj *o, one_node *n)
         (uint64_t) count % ndim != 0 || (uint64_t) count / ndim > 0x7FFFFFFFu)
         goto none;
     points = (size_t) ((uint64_t) count / ndim);
-    xy = (int32_t *) zalloc(b->zone, points * 2u * sizeof *xy);
-    if (!xy) {
+    /* x0, y0, x1, y1, ...: an array of the zone, every point through it */
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&st->xy, sizeof(int32_t), points * 2u, b->zone))) {
         b->oom = 1;
         return;
     }
@@ -2196,29 +2613,215 @@ static void ink_stroke(builder *b, const bobj *o, one_node *n)
         int64_t acc = 0, v;
         for (i = 0; i < points; i++) {
             if (!ink_number(&n->ink, &at, &v) || v > lim || v < -lim) {
-                zfree(b->zone, xy);
+                arr_free1(&st->xy, b->zone);
                 goto none;
             }
             acc += v;
             if (acc > lim) acc = lim;
             else if (acc < -lim) acc = -lim;
-            if (d == ix) xy[2 * i] = ink_coord((double) acc * ux);
-            else if (d == iy) xy[2 * i + 1] = ink_coord((double) acc * uy);
+            if (d == ix) arr_set_int(&st->xy, 2 * i, ink_coord((double) acc * ux));
+            else if (d == iy) arr_set_int(&st->xy, 2 * i + 1, ink_coord((double) acc * uy));
         }
     }
-    st->min_x = st->max_x = xy[0];
-    st->min_y = st->max_y = xy[1];
+    st->min_x = st->max_x = arr_int(&st->xy, 0);
+    st->min_y = st->max_y = arr_int(&st->xy, 1);
     for (i = 1; i < points; i++) {
-        if (xy[2 * i] < st->min_x) st->min_x = xy[2 * i];
-        if (xy[2 * i] > st->max_x) st->max_x = xy[2 * i];
-        if (xy[2 * i + 1] < st->min_y) st->min_y = xy[2 * i + 1];
-        if (xy[2 * i + 1] > st->max_y) st->max_y = xy[2 * i + 1];
+        x = arr_int(&st->xy, 2 * i);
+        y = arr_int(&st->xy, 2 * i + 1);
+        if (x < st->min_x) st->min_x = x;
+        if (x > st->max_x) st->max_x = x;
+        if (y < st->min_y) st->min_y = y;
+        if (y > st->max_y) st->max_y = y;
     }
-    st->xy = xy;
     st->n = (uint32_t) points;
     return;
 none:
     b->info.strokes_none++;
+}
+
+/*
+* Function: text_units
+*
+* Description: The UTF-16 code units of the UTF-8 text t: one a character, two
+*              for a character beyond the Basic Multilingual Plane (four bytes
+*              of UTF-8) - what a run index counts in. A text read from
+*              TextExtendedAscii counts one a character too: it was read one
+*              byte a character, and each became one character here.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       t          dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if t is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (the formatting of paragraphs read)
+*   2026-12-18  Bruli       Claude       One course: no break (rule 17)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint64_t text_units(const struct dsc64$descriptor *t)
+{
+    DSC64_IN(t);
+    uint64_t i, n = t->dsc64$pq_pointer ? t->dsc64$q_length : 0, units = 0;
+    unsigned int c;
+    /* a lead byte begins a character; a continuation byte does not (each
+     * byte read through the descriptor) */
+    for (i = 0; i < n; i++) {
+        c = rd_u8(t, i);
+        if ((c & 0xC0u) != 0x80u) units += c >= 0xF0u ? 2u : 1u;
+    }
+    return units;
+}
+
+/*
+* Function: kid_obj
+*
+* Description: Copies into *out the object that kid k of o (an index among its
+*              references) names, where the table has one: 1, or 0 for a kid no
+*              object was read for. k must be below o->nkids.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       b          builder *  -               IN/OUT
+*       o          bobj *     const           IN
+*       k          size_t     -               IN
+*       out        bobj *     -               OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder or o is not a valid bobj.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int kid_obj(builder *b, const bobj *o, size_t k, bobj *out)
+{
+    BLK_IN(b, builder);
+    BLK_IN(o, bobj);
+    eguid key;
+    size_t ci;
+    PROGRAM_ERROR_IF(k >= o->nkids, "a kid past the object's references");
+    arr_get(&key, sizeof key, &o->kids, k);
+    ci = obj_index(b, &key);
+    if (ci != (size_t) -1) arr_get(out, sizeof *out, &b->objs, ci);
+    return ci != (size_t) -1;
+}
+
+/*
+* Function: look_node
+*
+* Description: The look of the node n of the object o (onemodel.h, "How a
+*              paragraph looks"), read through o's references: for a text the
+*              style object its ParagraphStyle references and the format
+*              objects its TextRunFormatting does, with the run ends of its
+*              TextRunIndex; for an element the list item of its ListNodes.
+*              Used only where o's kids are its references one for one - the
+*              references counted while its properties were walked are as many
+*              as its kids (a reference that could not be resolved is not among
+*              the kids, and every index after it would point one too far).
+*              Runs are kept only where they add up: one format more than the
+*              index has ends, ascending, the last before the text's end -
+*              otherwise the text has its style's look. No memory: no runs (the
+*              builder is marked out of memory).
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       b          builder *   -               IN/OUT
+*       o          bobj *      const           IN
+*       n          one_node *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder or o is not a valid bobj.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (the formatting of paragraphs read)
+*   2026-12-18  Bruli       Claude       One course (rule 17); a sum written as what is left (rule 13); runs freed
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void look_node(builder *b, const bobj *o, one_node *n)
+{
+    BLK_IN(b, builder);
+    BLK_IN(o, bobj);
+    size_t k;
+    bobj x;
+    one_run run;
+    one_fmt fmt;
+    /* the references counted are the kids one for one: an index among the
+     * references is an index among the kids */
+    int aligned = (size_t) o->nref_seen == o->nkids;
+    n->style = ONE_STYLE_P;
+    n->pstyle.colour = ONE_FMT_COLOUR_NONE;
+    n->pstyle.highlight = ONE_FMT_COLOUR_NONE;
+    if (aligned && n->kind == ONE_RICH_TEXT && o->style_ref && kid_obj(b, o, o->style_ref - 1u, &x) &&
+        x.jcid == JCID_PARA_STYLE) {
+        mem_move(&n->pstyle, &x.fmt, sizeof n->pstyle);
+        n->has_pstyle = 1;
+        if (x.style_id) n->style = x.style_id - 1u;
+    }
+    /* the formats' references inside the kids: their first index plus their
+     * count no more than the kids - written as a comparison with what is
+     * left (README, coding standard 13) */
+    if (aligned && n->kind == ONE_RICH_TEXT && o->runs_ref && o->nruns_ref <= 4096u &&
+        o->ridx_len == 4u * ((size_t) o->nruns_ref - 1u) && (size_t) o->nruns_ref <= o->nkids &&
+        (size_t) (o->runs_ref - 1u) <= o->nkids - (size_t) o->nruns_ref) {
+        uint64_t units = text_units(&n->text), last = 0;
+        int ok = $VMS_STATUS_SUCCESS(arr_get1(&n->runs, sizeof(one_run), o->nruns_ref, b->zone)) &&
+                 $VMS_STATUS_SUCCESS(arr_get1(&n->run_fmts, sizeof(one_fmt), o->nruns_ref, b->zone));
+        if (!ok) b->oom = 1;
+        for (k = 0; ok && k < o->nruns_ref; k++) {
+            uint64_t end = units;
+            /* the run index, an array of 32-bit positions in the image
+             * (its length checked against nruns_ref above): a read past the
+             * image is refused as a run that does not add up */
+            if (k + 1u < o->nruns_ref) {
+                ok = o->ridx_off <= one_len(b->s) && 4u * k + 4u <= one_len(b->s) - o->ridx_off;
+                if (ok) end = rd_le32(&b->s->file, (uint64_t) o->ridx_off + 4u * k);
+            }
+            ok = ok && end > last && end <= units;
+            last = end;
+            run.end = (uint32_t) end;
+            run.fmt = (uint32_t) k;
+            arr_put(&n->runs, k, &run, sizeof run);
+            mem_fill(&fmt, 0, sizeof fmt);
+            fmt.colour = ONE_FMT_COLOUR_NONE;
+            fmt.highlight = ONE_FMT_COLOUR_NONE;
+            if (ok && kid_obj(b, o, o->runs_ref - 1u + k, &x) && x.jcid == JCID_PARA_STYLE)
+                mem_move(&fmt, &x.fmt, sizeof fmt);
+            arr_put(&n->run_fmts, k, &fmt, sizeof fmt);
+        }
+        /* runs that do not add up are not shown wrongly: none at all, and
+         * their tables go back to the zone at once */
+        if (ok) {
+            n->nruns = o->nruns_ref;
+        } else {
+            arr_free1(&n->runs, b->zone);
+            arr_free1(&n->run_fmts, b->zone);
+            n->nruns = 0;
+        }
+    }
+    if (aligned && n->kind == ONE_OUTLINE_ELEMENT && o->list_ref && kid_obj(b, o, o->list_ref - 1u, &x) &&
+        x.jcid == JCID_LIST && x.list_kind) {
+        n->list = x.list_kind;
+        n->list_char = x.list_char;
+    }
 }
 
 /*
@@ -2234,13 +2837,14 @@ none:
 *
 * Parameters:
 *
-*       Parameter  Datatype         const/volatile  Input/Output/Both
-*       b          builder *        -               IN/OUT
-*       key        eguid *          const           IN
-*       seen       unsigned char *  -               IN/OUT
-*       depth      int              -               IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       b          builder *           -               IN/OUT
+*       key        eguid *             const           IN
+*       seen       dsc$descriptor_a *  const           IN
+*       depth      int                 -               IN
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder.
 *
 * Change history:
 *
@@ -2248,36 +2852,47 @@ none:
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Pictures counted (one_doc_info)
 *   2026-12-06  Bruli       Claude       Ink strokes decoded; the page margin
+*   2026-12-18  Bruli       Claude       How a paragraph looks read for its node (look_node)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static one_node *build_node(builder *b, const eguid *key, unsigned char *seen, int depth)
+static one_node *build_node(builder *b, const eguid *key, const struct dsc$descriptor_a *seen, int depth)
 {
+    BLK_IN(b, builder);
+    ARR_IN(seen);
     size_t i = obj_index(b, key);
-    bobj *o;
+    bobj obj, x;
+    const bobj *o;
+    eguid kid;
+    filedata fd;
     one_node *n;
-    if (i == (size_t) -1 || seen[i] || depth > 64) return (one_node *) 0;
-    seen[i] = 1;
-    o = &b->objs[i];
-    n = new_node(b, o);
+    if (i == (size_t) -1 || arr_u8(seen, i) || depth > 64) return (one_node *) 0;
+    arr_set_u8(seen, i, 1);
+    /* the object copied out of the table: building its kids reads the
+     * table again, and nothing here writes it */
+    arr_get(&obj, sizeof obj, &b->objs, i);
+    o = &obj;
+    n = new_node(b, &obj);
     if (!n) return (one_node *) 0;
+    look_node(b, o, n);
 
     if (n->kind == ONE_IMAGE) {
         /* an image node references the picture twice (full + optimised copy);
          * take the first file-data child and attach its bytes, do not recurse */
         static const $DESCRIPTOR(k_other, "application/octet-stream");
         size_t k;
-        int had = 0;
+        int had = 0, done = 0;
         b->info.pictures++;
-        for (k = 0; k < o->nkids; k++) {
-            size_t ci = obj_index(b, &o->kids[k]);
-            if (ci != (size_t) -1 && b->objs[ci].has_img) {
-                const filedata *fd = find_fd(b, b->objs[ci].img);
-                if (fd) {
+        for (k = 0; !done && k < o->nkids; k++) {
+            if (kid_obj(b, o, k, &x) && x.has_img) {
+                /* the first file-data child decides, found or not */
+                done = 1;
+                if (find_fd(b, &x, &fd)) {
                     const struct dsc$descriptor *mime = (const struct dsc$descriptor *) 0;
                     struct dsc64$descriptor bytes;
-                    if (filedata_bytes(b->s, fd, &bytes, &mime) && bytes.dsc64$q_length) {
+                    if (filedata_bytes(b->s, &fd, &bytes, &mime) && bytes.dsc64$q_length) {
                         dsc64_part(&n->image, &bytes, 0, bytes.dsc64$q_length);
                         n->image_mime = mime;
                         had = 1;
@@ -2287,14 +2902,14 @@ static one_node *build_node(builder *b, const eguid *key, unsigned char *seen, i
                              * what kind of file it is, or what wraps it */
                             b->info.pictures_other++;
                             if (!b->info.other_len) {
-                                uint64_t m = bytes.dsc64$q_length < 8 ? bytes.dsc64$q_length : 8;
-                                mem_move(b->info.other_head, bytes.dsc64$pq_pointer, (size_t) m);
+                                uint64_t m = bytes.dsc64$q_length < sizeof b->info.other_head ?
+                                             bytes.dsc64$q_length : sizeof b->info.other_head;
+                                rd_get(b->info.other_head, (size_t) m, &bytes, 0);
                                 b->info.other_len = (unsigned) m;
                             }
                         }
                     }
                 }
-                break;
             }
         }
         if (!had) b->info.pictures_none++;
@@ -2316,7 +2931,9 @@ static one_node *build_node(builder *b, const eguid *key, unsigned char *seen, i
     {
         size_t k;
         for (k = 0; k < o->nkids; k++) {
-            one_node *c = build_node(b, &o->kids[k], seen, depth + 1);
+            one_node *c;
+            arr_get(&kid, sizeof kid, &o->kids, k);
+            c = build_node(b, &kid, seen, depth + 1);
             if (c) append_child(n, c);
         }
     }
@@ -2345,74 +2962,93 @@ static one_node *build_node(builder *b, const eguid *key, unsigned char *seen, i
 *
 * Parameters:
 *
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       b          builder *  -               IN/OUT
-*       out        size_t *   -               OUT
-*       doc        one_doc *  -               OUT
-*       max        size_t     -               IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       b          builder *           -               IN/OUT
+*       out        dsc$descriptor_a *  const           IN
+*       doc        one_doc *           -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (only the pages the section lists)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static size_t section_pages(builder *b, size_t *out, one_doc *doc, size_t max)
+static size_t section_pages(builder *b, const struct dsc$descriptor_a *out, one_doc *doc)
 {
-    size_t sec = (size_t) -1, i, k, m, n = 0;
-    size_t *page_of;
-    unsigned char *level_of, *taken;
+    BLK_IN(b, builder);
+    ARR_IN(out);
+    BLK_IN(doc, one_doc);
+    size_t sec = (size_t) -1, i, k, m, n = 0, sp, max = arr_count(out);
+    struct dsc$descriptor_a page_of, level_of, taken;
+    bobj o, section, ser;
+    bspace space;
+    eguid kid, want;
+    int found;
+    arr_view(&page_of, (void *) 0, sizeof(size_t), 0);
+    arr_view(&level_of, (void *) 0, 1, 0);
+    arr_view(&taken, (void *) 0, 1, 0);
     /* the section node of the current state: a later revision's
      * declaration has already replaced an earlier one's (claim_slot) */
-    for (i = 0; i < b->nobj; i++)
-        if (b->objs[i].jcid == JCID_SECTION && b->objs[i].nkids) { sec = i; break; }
+    for (i = 0; sec == (size_t) -1 && i < b->nobj; i++) {
+        arr_get(&o, sizeof o, &b->objs, i);
+        if (o.jcid == JCID_SECTION && o.nkids) sec = i;
+    }
     if (sec == (size_t) -1 || !b->nspace) return 0;
+    arr_get(&section, sizeof section, &b->objs, sec);
     /* per space: its page object and its page's level (spaces are 1-based) */
-    page_of = (size_t *) zalloc(b->zone, (b->nspace + 1) * sizeof(size_t));
-    level_of = (unsigned char *) zalloc(b->zone, b->nspace + 1);
-    taken = (unsigned char *) zalloc(b->zone, b->nobj ? b->nobj : 1);
-    if (!page_of || !level_of || !taken) {
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&page_of, sizeof(size_t), b->nspace + 1, b->zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&level_of, 1, b->nspace + 1, b->zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&taken, 1, b->nobj ? b->nobj : 1, b->zone))) {
         b->oom = 1;
-        if (page_of) zfree(b->zone, page_of);
-        if (level_of) zfree(b->zone, level_of);
-        if (taken) zfree(b->zone, taken);
+        arr_free1(&page_of, b->zone);
+        arr_free1(&level_of, b->zone);
+        arr_free1(&taken, b->zone);
         return 0;
     }
-    for (k = 0; k <= b->nspace; k++) { page_of[k] = (size_t) -1; level_of[k] = 1; }
-    mem_fill(taken, 0, b->nobj ? b->nobj : 1);
-    for (i = 0; i < b->nobj; i++) {
-        const bobj *o = &b->objs[i];
-        if (!o->space || o->space > b->nspace) continue;
-        if (o->jcid == JCID_PAGE && page_of[o->space] == (size_t) -1) page_of[o->space] = i;
-        /* OneNote has three levels: a page, its subpage, and that one's */
-        if (o->jcid == JCID_PAGE_META && o->level)
-            level_of[o->space] = (unsigned char) (o->level > 3 ? 3 : o->level);
+    for (k = 0; k <= b->nspace; k++) {
+        arr_set_sz(&page_of, k, (size_t) -1);
+        arr_set_u8(&level_of, k, 1);
     }
-    for (k = 0; k < b->objs[sec].nkids && n < max; k++) {
-        size_t ser = obj_index(b, &b->objs[sec].kids[k]);
-        if (ser == (size_t) -1 || b->objs[ser].jcid != JCID_PAGE_SERIES) continue;
-        for (m = 0; m < b->objs[ser].nspaces && n < max; m++) {
-            const eguid *want = &b->objs[ser].spaces[m];
-            size_t sp;
-            for (sp = 0; sp < b->nspace; sp++)
-                if (b->spaces[sp].has_osid && b->spaces[sp].osid.n == want->n &&
-                    mem_eq(b->spaces[sp].osid.guid, want->guid, 16))
-                    break;
-            if (sp == b->nspace) continue;               /* a space the file does not hold */
-            i = page_of[sp + 1];
-            if (i == (size_t) -1 || taken[i]) continue;
-            taken[i] = 1;
-            doc->levels[n] = level_of[sp + 1];
-            out[n++] = i;
+    for (i = 0; i < b->nobj; i++) {
+        arr_get(&o, sizeof o, &b->objs, i);
+        if (o.space && o.space <= b->nspace) {
+            if (o.jcid == JCID_PAGE && arr_sz(&page_of, o.space) == (size_t) -1) arr_set_sz(&page_of, o.space, i);
+            /* OneNote has three levels: a page, its subpage, and that one's */
+            if (o.jcid == JCID_PAGE_META && o.level) arr_set_u8(&level_of, o.space, o.level > 3 ? 3 : o.level);
         }
     }
-    zfree(b->zone, taken);
-    zfree(b->zone, level_of);
-    zfree(b->zone, page_of);
+    for (k = 0; k < section.nkids && n < max; k++) {
+        size_t s;
+        arr_get(&kid, sizeof kid, &section.kids, k);
+        s = obj_index(b, &kid);
+        if (s != (size_t) -1) arr_get(&ser, sizeof ser, &b->objs, s);
+        for (m = 0; s != (size_t) -1 && ser.jcid == JCID_PAGE_SERIES && m < ser.nspaces && n < max; m++) {
+            arr_get(&want, sizeof want, &ser.spaces, m);
+            found = 0;
+            for (sp = 0; !found && sp < b->nspace; sp++) {
+                arr_get(&space, sizeof space, &b->spaces, sp);
+                found = space.has_osid && space.osid.n == want.n &&
+                        mem_eq(space.osid.guid, want.guid, sizeof want.guid);
+            }
+            /* a space the file does not hold, a space without a page, or a
+             * page taken already is passed over */
+            i = found ? arr_sz(&page_of, sp) : (size_t) -1;
+            if (i != (size_t) -1 && !arr_u8(&taken, i)) {
+                arr_set_u8(&taken, i, 1);
+                arr_set_u8(&doc->levels, n, arr_u8(&level_of, sp));
+                arr_set_sz(out, n++, i);
+            }
+        }
+    }
+    arr_free1(&taken, b->zone);
+    arr_free1(&level_of, b->zone);
+    arr_free1(&page_of, b->zone);
     return n;
 }
 
@@ -2447,6 +3083,7 @@ static size_t section_pages(builder *b, size_t *out, one_doc *doc, size_t max)
 *   2026-12-06  Bruli       Claude       Only the pages the section lists; levels, colour
 *   2026-12-08  Bruli       Claude       The object index given back
 *   2026-12-12  Bruli       Claude       A cobalt answer read as the packaging is (one_pkg_read_cobalt)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2457,12 +3094,23 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
     builder b;
     onestore s;
     one_doc *doc;
-    unsigned char *seen;
+    struct dsc$descriptor_a seen, which;
+    bobj o;
     size_t i, np;
     int packaged, cobalt;
-
     mem_fill(&b, 0, sizeof b);
+    blk_init(&b.blk, builder_BID, sizeof b);
     b.zone = zone;
+    /* every table an empty array to begin with (an array descriptor has its
+     * class: zero bytes are not one) */
+    arr_view(&b.gid, (void *) 0, sizeof(gident), 0);
+    arr_view(&b.objs, (void *) 0, sizeof(bobj), 0);
+    arr_view(&b.hix, (void *) 0, sizeof(size_t), 0);
+    arr_view(&b.fd, (void *) 0, sizeof(filedata), 0);
+    arr_view(&b.revs, (void *) 0, sizeof(brev), 0);
+    arr_view(&b.spaces, (void *) 0, sizeof(bspace), 0);
+    arr_view(&seen, (void *) 0, 1, 0);
+    arr_view(&which, (void *) 0, sizeof(size_t), 0);
     if (!file) { ONE_WHY(why, "no image"); return (one_doc *) 0; }
     /* the server packaging is read by onepkg, which has no header to
      * validate in onestore's sense; the store is then only the image, for
@@ -2474,11 +3122,12 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
     if (packaged) onestore_view(&s, file);
     else if (!onestore_open(&s, file, why)) return (one_doc *) 0;
     b.s = &s;
-    b.capgid = 16384;
-    b.capfd = 8192;
-    b.gid = (gident *) zalloc(zone, b.capgid * sizeof(gident));
-    b.fd = (filedata *) zalloc(zone, b.capfd * sizeof(filedata));
-    if (!b.gid || !b.fd) { ONE_WHY(why, "out of memory"); return (one_doc *) 0; }
+    /* the id table and the file data table have a fixed room */
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&b.gid, sizeof(gident), 16384u, zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&b.fd, sizeof(filedata), 8192u, zone))) {
+        ONE_WHY(why, "out of memory");
+        return (one_doc *) 0;
+    }
 
     if (packaged) {
         static const one_pkg_sink sink = { pkg_space, pkg_object };
@@ -2496,95 +3145,119 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
 
     /* phase two: one tree per page object, each with its own visited set */
     np = 0;
-    for (i = 0; i < b.nobj; i++) if (b.objs[i].jcid == JCID_PAGE) np++;
+    for (i = 0; i < b.nobj; i++) {
+        arr_get(&o, sizeof o, &b.objs, i);
+        if (o.jcid == JCID_PAGE) np++;
+    }
     doc = (one_doc *) zalloc(zone, sizeof *doc);
-    seen = (unsigned char *) zalloc(zone, b.nobj ? b.nobj : 1);
-    if (!doc || !seen) { ONE_WHY(why, "out of memory"); return (one_doc *) 0; }
+    if (!doc || !$VMS_STATUS_SUCCESS(arr_get1(&seen, 1, b.nobj ? b.nobj : 1, zone))) {
+        ONE_WHY(why, "out of memory");
+        return (one_doc *) 0;
+    }
     mem_fill(doc, 0, sizeof *doc);
     blk_init(&doc->blk, one_doc_BID, sizeof *doc);
     doc->zone = zone;
     doc->npage = 0;
+    arr_view(&doc->pages, (void *) 0, sizeof(one_node *), 0);
+    arr_view(&doc->metas, (void *) 0, sizeof(bmeta), 0);
+    arr_view(&doc->levels, (void *) 0, 1, 0);
     /* borrowed; must outlive the document, as the image/ink views and the
      * writer both read it. A view of the same memory, so the caller's
      * descriptor itself need not live on. */
     dsc64_part(&doc->src, file, 0, file->dsc64$q_length);
-    doc->spaces = b.spaces;   /* kept: save needs each space's current revision */
-    doc->nspace = b.nspace;
+    /* the spaces kept: save needs each space's current revision. The table
+     * as many as were read (its room may be more) */
+    arr_head(&doc->spaces, &b.spaces, b.nspace);
     /* the page metadata objects, in their current state (a later live
      * revision's declaration has already replaced an earlier one's): not part
      * of any page tree, but save must find them when a title changes */
     {
         size_t nm = 0, k = 0;
-        for (i = 0; i < b.nobj; i++) if (b.objs[i].jcid == JCID_PAGE_META) nm++;
-        if (nm) {
-            doc->metas = (bmeta *) zalloc(zone, nm * sizeof(bmeta));
-            if (!doc->metas) { ONE_WHY(why, "out of memory"); return (one_doc *) 0; }
-            for (i = 0; i < b.nobj; i++) {
-                const bobj *o = &b.objs[i];
-                bmeta *m;
-                if (o->jcid != JCID_PAGE_META) continue;
-                m = &doc->metas[k++];
-                mem_fill(m, 0, sizeof *m);
-                m->space = o->space;
-                mem_move(&m->key, &o->key, sizeof m->key);
-                m->group = o->group;
-                m->decl_off = o->decl_off;
-                m->decl_id = o->decl_id;
-                m->pset = o->pset;
-                m->title_off = o->meta_title_off;
-                m->title_len = o->meta_title_len;
-                mem_move(m->entity, o->entity, 16);
-                m->has_entity = o->has_entity;
+        bmeta m;
+        for (i = 0; i < b.nobj; i++) {
+            arr_get(&o, sizeof o, &b.objs, i);
+            if (o.jcid == JCID_PAGE_META) nm++;
+        }
+        if (nm && !$VMS_STATUS_SUCCESS(arr_get1(&doc->metas, sizeof(bmeta), nm, zone))) {
+            ONE_WHY(why, "out of memory");
+            return (one_doc *) 0;
+        }
+        for (i = 0; nm && i < b.nobj; i++) {
+            arr_get(&o, sizeof o, &b.objs, i);
+            if (o.jcid == JCID_PAGE_META) {
+                mem_fill(&m, 0, sizeof m);
+                m.space = o.space;
+                mem_move(&m.key, &o.key, sizeof m.key);
+                m.group = o.group;
+                m.decl_off = o.decl_off;
+                m.decl_id = o.decl_id;
+                m.pset = o.pset;
+                m.title_off = o.meta_title_off;
+                m.title_len = o.meta_title_len;
+                mem_move(m.entity, o.entity, sizeof m.entity);
+                m.has_entity = o.has_entity;
+                arr_put(&doc->metas, k++, &m, sizeof m);
             }
-            doc->nmeta = nm;
         }
     }
-    doc->pages = np ? (one_node **) zalloc(zone, np * sizeof(one_node *)) : (one_node **) 0;
-    doc->levels = np ? (unsigned char *) zalloc(zone, np) : (unsigned char *) 0;
-    if (np && (!doc->pages || !doc->levels)) { ONE_WHY(why, "out of memory"); return (one_doc *) 0; }
+    if (np && (!$VMS_STATUS_SUCCESS(arr_get1(&doc->pages, sizeof(one_node *), np, zone)) ||
+               !$VMS_STATUS_SUCCESS(arr_get1(&doc->levels, 1, np, zone)) ||
+               !$VMS_STATUS_SUCCESS(arr_get1(&which, sizeof(size_t), np, zone)))) {
+        ONE_WHY(why, "out of memory");
+        return (one_doc *) 0;
+    }
     {
         /* the pages the section lists, in its order (section_pages); a file
          * without the section's own objects gives every page object, in the
          * order of the table */
-        size_t *which = np ? (size_t *) zalloc(zone, np * sizeof(size_t)) : (size_t *) 0;
         size_t nw = 0, k;
-        if (np && !which) { ONE_WHY(why, "out of memory"); return (one_doc *) 0; }
-        if (np) nw = section_pages(&b, which, doc, np);
+        one_node *pg;
+        if (np) nw = section_pages(&b, &which, doc);
         if (b.oom) { ONE_WHY(why, "out of memory"); return (one_doc *) 0; }
-        if (!nw)
-            for (i = 0; i < b.nobj; i++)
-                if (b.objs[i].jcid == JCID_PAGE) { doc->levels[nw] = 1; which[nw++] = i; }
-        for (k = 0; k < nw; k++) {
-            mem_fill(seen, 0, b.nobj);
-            {
-                one_node *pg = build_node(&b, &b.objs[which[k]].key, seen, 0);
-                if (pg) {
-                    doc->levels[doc->npage] = doc->levels[k];
-                    doc->pages[doc->npage++] = pg;
+        if (!nw) {
+            for (i = 0; i < b.nobj; i++) {
+                arr_get(&o, sizeof o, &b.objs, i);
+                if (o.jcid == JCID_PAGE) {
+                    arr_set_u8(&doc->levels, nw, 1);
+                    arr_set_sz(&which, nw++, i);
                 }
             }
         }
-        if (which) zfree(zone, which);
+        for (k = 0; k < nw; k++) {
+            /* each page with its own visited set: all zero again */
+            struct dsc64$descriptor sv;
+            arr_bytes(&sv, &seen);
+            dsc64_fill(&sv, 0);
+            arr_get(&o, sizeof o, &b.objs, arr_sz(&which, k));
+            pg = build_node(&b, &o.key, &seen, 0);
+            if (pg) {
+                arr_set_u8(&doc->levels, doc->npage, arr_u8(&doc->levels, k));
+                arr_set_ptr(&doc->pages, doc->npage++, pg);
+            }
+        }
+        arr_free1(&which, zone);
     }
     if (b.oom) { ONE_WHY(why, "out of memory"); return (one_doc *) 0; }
     /* the section's colour, from its metadata (the first that gives one) */
     doc->colour = ONE_NO_COLOUR;
-    for (i = 0; i < b.nobj; i++)
-        if (b.objs[i].jcid == JCID_SECTION_META && b.objs[i].has_colour) { doc->colour = b.objs[i].colour; break; }
+    for (i = 0; doc->colour == ONE_NO_COLOUR && i < b.nobj; i++) {
+        arr_get(&o, sizeof o, &b.objs, i);
+        if (o.jcid == JCID_SECTION_META && o.has_colour) doc->colour = o.colour;
+    }
     mem_move(&doc->info, &b.info, sizeof b.info);
-
     /* the build tables were scratch; the tree and its text/picture spans do not
      * point into them, so give them back to the zone now */
-    zfree(zone, seen);
+    arr_free1(&seen, zone);
     for (i = 0; i < b.nobj; i++) {
-        if (b.objs[i].kids) zfree(zone, b.objs[i].kids);
-        if (b.objs[i].spaces) zfree(zone, b.objs[i].spaces);
+        arr_get(&o, sizeof o, &b.objs, i);
+        arr_free1(&o.kids, zone);
+        arr_free1(&o.spaces, zone);
     }
-    zfree(zone, b.objs);
-    if (b.hix) zfree(zone, b.hix);
-    zfree(zone, b.fd);
-    zfree(zone, b.gid);
-    if (b.revs) zfree(zone, b.revs);
+    arr_free1(&b.objs, zone);
+    arr_free1(&b.hix, zone);
+    arr_free1(&b.fd, zone);
+    arr_free1(&b.gid, zone);
+    arr_free1(&b.revs, zone);
     return doc;
 }
 
@@ -2605,11 +3278,15 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-size_t one_doc_page_count(const one_doc *doc) { return doc ? doc->npage : 0; }
+size_t one_doc_page_count(const one_doc *doc)
+{
+    return doc ? doc->npage : 0;
+}
 
 /*
 * Function: one_doc_page
@@ -2635,7 +3312,55 @@ size_t one_doc_page_count(const one_doc *doc) { return doc ? doc->npage : 0; }
 */
 one_node *one_doc_page(const one_doc *doc, size_t i)
 {
-    return (doc && i < doc->npage) ? doc->pages[i] : (one_node *) 0;
+    return (doc && i < doc->npage) ? (one_node *) arr_ptr(&doc->pages, i) : (one_node *) 0;
+}
+
+/*
+* Function: one_doc_page_ids
+*
+* Description: The identities under which something is added to page i of a
+*              section read from the server packaging or a cobalt answer
+*              (one_pkg_new_outline): the page's object space, as the reader
+*              named it, into *space, and its page node, into *node. 1, or 0 -
+*              with nothing set - for a page that is not there, a section in
+*              the revision store form, or a space whose identity the reader
+*              did not name.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       doc        one_doc *    const           IN
+*       i          size_t       -               IN
+*       space      one_xguid *  -               OUT
+*       node       one_xguid *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (a new outline on a page)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int one_doc_page_ids(const one_doc *doc, size_t i, one_xguid *space, one_xguid *node)
+{
+    const one_node *pg = one_doc_page(doc, i);
+    bspace bs;
+    int have = 0;
+    if (pg && doc->info.packaged && pg->src_space && pg->src_space <= arr_count(&doc->spaces)) {
+        arr_get(&bs, sizeof bs, &doc->spaces, pg->src_space - 1u);
+        have = bs.has_osid;
+    }
+    if (have) {
+        mem_move(space->guid, bs.osid.guid, sizeof space->guid);
+        space->n = bs.osid.n;
+        mem_move(node->guid, pg->oid_guid, sizeof node->guid);
+        node->n = pg->oid_n;
+    }
+    return have;
 }
 
 /*
@@ -2657,13 +3382,15 @@ one_node *one_doc_page(const one_doc *doc, size_t i)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (subpages)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 unsigned one_doc_page_level(const one_doc *doc, size_t i)
 {
-    return (doc && i < doc->npage && doc->levels && doc->levels[i]) ? doc->levels[i] : 1u;
+    unsigned level = doc && i < doc->npage ? arr_u8(&doc->levels, i) : 0u;
+    return level ? level : 1u;
 }
 
 /*
@@ -2774,6 +3501,7 @@ void one_doc_info_get(const one_doc *doc, one_doc_info *out)
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       Reads 64-bit data
 *   2026-12-13  Bruli       Claude       Its check of text strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2781,29 +3509,28 @@ void one_doc_info_get(const one_doc *doc, one_doc_info *out)
 static unsigned u8_next(const struct dsc64$descriptor *text, uint64_t *i)
 {
     DSC64_IN(text);
-    /* unsigned bytes: lead bytes are compared with values above 0x7F */
-    const uint8_t *u = (const uint8_t *) text->dsc64$pq_pointer;
-    uint64_t len = u ? text->dsc64$q_length : 0;
-    unsigned c = u[*i], cp;
-    if (c < 0x80) { *i += 1; return c; }
-    if ((c & 0xE0) == 0xC0 && *i + 1 < len && (u[*i + 1] & 0xC0) == 0x80) {
-        cp = ((c & 0x1F) << 6) | (u[*i + 1] & 0x3F);
-        *i += 2;
-        return cp;
+    uint64_t len = text->dsc64$pq_pointer ? text->dsc64$q_length : 0, at = *i;
+    /* the lead byte and the three after it, each read only where it lies
+     * inside the text (a byte past the end counts as no continuation) */
+    unsigned c = rd_u8(text, at), cp = 0xFFFDu, n = 1;
+    unsigned c1 = at + 1 < len ? rd_u8(text, at + 1) : 0u, c2 = at + 2 < len ? rd_u8(text, at + 2) : 0u;
+    unsigned c3 = at + 3 < len ? rd_u8(text, at + 3) : 0u;
+    if (c < 0x80) {
+        cp = c;
+    } else if ((c & 0xE0) == 0xC0 && (c1 & 0xC0) == 0x80) {
+        cp = ((c & 0x1F) << 6) | (c1 & 0x3F);
+        n = 2;
+    } else if ((c & 0xF0) == 0xE0 && (c1 & 0xC0) == 0x80 && (c2 & 0xC0) == 0x80) {
+        cp = ((c & 0x0F) << 12) | ((c1 & 0x3F) << 6) | (c2 & 0x3F);
+        n = 3;
+        if (cp >= 0xD800 && cp <= 0xDFFF) cp = 0xFFFDu;
+    } else if ((c & 0xF8) == 0xF0 && (c1 & 0xC0) == 0x80 && (c2 & 0xC0) == 0x80 && (c3 & 0xC0) == 0x80) {
+        cp = ((c & 0x07) << 18) | ((c1 & 0x3F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F);
+        n = 4;
+        if (cp < 0x10000 || cp > 0x10FFFF) cp = 0xFFFDu;
     }
-    if ((c & 0xF0) == 0xE0 && *i + 2 < len && (u[*i + 1] & 0xC0) == 0x80 && (u[*i + 2] & 0xC0) == 0x80) {
-        cp = ((c & 0x0F) << 12) | ((u[*i + 1] & 0x3F) << 6) | (u[*i + 2] & 0x3F);
-        *i += 3;
-        return (cp >= 0xD800 && cp <= 0xDFFF) ? 0xFFFDu : cp;
-    }
-    if ((c & 0xF8) == 0xF0 && *i + 3 < len && (u[*i + 1] & 0xC0) == 0x80 && (u[*i + 2] & 0xC0) == 0x80 &&
-        (u[*i + 3] & 0xC0) == 0x80) {
-        cp = ((c & 0x07) << 18) | ((u[*i + 1] & 0x3F) << 12) | ((u[*i + 2] & 0x3F) << 6) | (u[*i + 3] & 0x3F);
-        *i += 4;
-        return (cp < 0x10000 || cp > 0x10FFFF) ? 0xFFFDu : cp;
-    }
-    *i += 1;
-    return 0xFFFDu;
+    *i = at + n;
+    return cp;
 }
 
 /*
@@ -2836,6 +3563,7 @@ static unsigned u8_next(const struct dsc64$descriptor *text, uint64_t *i)
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       Takes 64-bit data; stores checked
 *   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2845,7 +3573,6 @@ static int enc_utf16le(unsigned int zone, const struct dsc64$descriptor *s, int 
 {
     DSC64_IN(s);
     uint64_t i = 0, units = 0, p = 0, len = s->dsc64$pq_pointer ? s->dsc64$q_length : 0;
-    uint8_t *buf;
     dsc64_init(out);
     /* pass one: count UTF-16 units, in 64 bits as the text's length is */
     while (i < len) units += u8_next(s, &i) > 0xFFFF ? 2u : 1u;
@@ -2855,30 +3582,24 @@ static int enc_utf16le(unsigned int zone, const struct dsc64$descriptor *s, int 
      * descriptor can describe in this address space */
     if (units > UINT64_MAX / 2) return 0;
     if (!$VMS_STATUS_SUCCESS(dsc64_get1(out, units * 2, zone))) return 0;
-    /* the new string's bytes, written in this function only; p ends at
-     * exactly units * 2, the length that was allocated (pass one counted
-     * what pass two writes), and every store tests that once more */
-    buf = (uint8_t *) out->dsc64$pq_pointer;
-    /* pass two: write each code point little-endian, as one unit or a pair */
+    /* pass two: each code point little-endian, as one unit or a pair,
+     * written through the new string's descriptor; p ends at exactly
+     * units * 2, the length allocated - pass one counted what pass two
+     * writes, so a store past it is a program error (wr_le16) */
     i = 0;
     while (i < len) {
         unsigned cp = u8_next(s, &i);
         if (cp > 0xFFFF) {
-            unsigned v = cp - 0x10000u, hi = 0xD800u + (v >> 10), lo = 0xDC00u + (v & 0x3FF);
-            if (units * 2 - p < 4) { dsc64_free1(out, zone); return 0; }
-            buf[p++] = (uint8_t) (hi & 0xFF); buf[p++] = (uint8_t) (hi >> 8);
-            buf[p++] = (uint8_t) (lo & 0xFF); buf[p++] = (uint8_t) (lo >> 8);
+            unsigned v = cp - 0x10000u;
+            wr_le16(out, p, 0xD800u + (v >> 10));
+            wr_le16(out, p + 2u, 0xDC00u + (v & 0x3FF));
+            p += 4;
         } else {
-            if (units * 2 - p < 2) { dsc64_free1(out, zone); return 0; }
-            buf[p++] = (uint8_t) (cp & 0xFF);
-            buf[p++] = (uint8_t) (cp >> 8);
+            wr_le16(out, p, cp);
+            p += 2;
         }
     }
-    if (trailing_nul) {
-        if (units * 2 - p < 2) { dsc64_free1(out, zone); return 0; }
-        buf[p++] = 0;
-        buf[p++] = 0;
-    }
+    if (trailing_nul) wr_le16(out, p, 0);
     return 1;
 }
 
@@ -2904,6 +3625,7 @@ static int enc_utf16le(unsigned int zone, const struct dsc64$descriptor *s, int 
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (one-byte text is edited)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2911,11 +3633,15 @@ static int enc_utf16le(unsigned int zone, const struct dsc64$descriptor *s, int 
 static int w1252_byte(unsigned cp)
 {
     unsigned k;
-    if (cp < 0x80u || (cp >= 0xA0u && cp <= 0xFFu)) return (int) cp;
-    if (cp == 0xFFFDu) return -1;
-    for (k = 0; k < 32u; k++)
-        if (W1252[k] == cp) return (int) (0x80u + k);
-    return -1;
+    int b = -1;
+    if (cp < 0x80u || (cp >= 0xA0u && cp <= 0xFFu)) {
+        b = (int) cp;
+    } else if (cp != 0xFFFDu) {
+        /* the byte of the table's entry that is this code point */
+        for (k = 0; b < 0 && k < arr_count(&W1252); k++)
+            if (arr_u16(&W1252, k) == cp) b = (int) (0x80u + k);
+    }
+    return b;
 }
 
 /*
@@ -2947,6 +3673,7 @@ static int w1252_byte(unsigned cp)
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (one-byte text is edited)
 *   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2956,7 +3683,6 @@ static int enc_w1252(unsigned int zone, const struct dsc64$descriptor *s, int tr
 {
     DSC64_IN(s);
     uint64_t i = 0, n = 0, p = 0, len = s->dsc64$pq_pointer ? s->dsc64$q_length : 0;
-    uint8_t *buf;
     dsc64_init(out);
     *bad = 0;
     /* pass one: every character must have its byte; one byte each */
@@ -2967,19 +3693,14 @@ static int enc_w1252(unsigned int zone, const struct dsc64$descriptor *s, int tr
     if (trailing_nul) n++;
     if (!n) return 1;
     if (!$VMS_STATUS_SUCCESS(dsc64_get1(out, n, zone))) return 0;
-    /* pass two writes what pass one counted (the new string's bytes, written
-     * in this function only), each store tested against the length */
-    buf = (uint8_t *) out->dsc64$pq_pointer;
+    /* pass two writes what pass one counted, through the new string's
+     * descriptor (wr_u8: a store past it would be a program error) */
     i = 0;
     while (i < len) {
         int b = w1252_byte(u8_next(s, &i));
-        if (b < 0 || p >= n) { dsc64_free1(out, zone); return 0; }
-        buf[p++] = (uint8_t) b;
+        wr_u8(out, p++, b < 0 ? 0x3Fu : (unsigned int) b);
     }
-    if (trailing_nul) {
-        if (p >= n) { dsc64_free1(out, zone); return 0; }
-        buf[p++] = 0;
-    }
+    if (trailing_nul) wr_u8(out, p, 0);
     return 1;
 }
 
@@ -3145,18 +3866,18 @@ unsigned int one_node_set_text(one_doc *doc, one_node *node, const struct dsc64$
     DSC64_IN_OPT(utf8);
     int src_has_nul;
     struct dsc64$descriptor enc;    /* the new text as UTF-16LE: zone memory */
-    uint8_t tail[2];
-    const uint8_t *u;
+    uint64_t tail;                  /* the run's last unit, where it has one */
     uint64_t units, i, len;
+    int bad_char = 0;
     if (!doc || !node || !utf8) return ONE_E_BADARG;
-    u = (const uint8_t *) utf8->dsc64$pq_pointer;
-    len = u ? utf8->dsc64$q_length : 0;
+    len = utf8->dsc64$pq_pointer ? utf8->dsc64$q_length : 0;
     if (node->kind != ONE_RICH_TEXT) return ONE_E_BADARG;
     /* a run is one paragraph: RichEditTextUnicode "MUST NOT contain" a line
      * feed ([MS-ONE] 2.2.23), and a NUL inside would end the string for every
-     * reader that stops at the terminator */
-    for (i = 0; i < len; i++)
-        if (u[i] == '\n' || u[i] == 0) return ONE_E_BADARG;
+     * reader that stops at the terminator - each byte read through the
+     * text's descriptor */
+    for (i = 0; !bad_char && i < len; i++) bad_char = rd_u8(utf8, i) == '\n' || rd_u8(utf8, i) == 0u;
+    if (bad_char) return ONE_E_BADARG;
     /* there must be a text value to replace, in an object that can be
      * redeclared; adding the property to an object without one is not written */
     if (!node->src_text_off || !node_rewritable(node)) return ONE_E_UNSUPPORTED;
@@ -3166,19 +3887,17 @@ unsigned int one_node_set_text(one_doc *doc, one_node *node, const struct dsc64$
      * save replaces values only - keeping the source run's terminator
      * convention: OneNote stores the string with a trailing NUL (one unit,
      * one byte), and a run that had one gets one again. (The run's last bytes
-     * are read through dsc64_get, which checks the offset against the source
+     * are read through rd_try, which checks the offset against the source
      * image.) */
     if (node->src_text_ascii) {
         int bad;
         src_has_nul = node->src_text_len >= 1 &&
-                      dsc64_get(tail, 1, &doc->src, (uint64_t) node->src_text_off + node->src_text_len - 1) &&
-                      tail[0] == 0;
+                      rd_try(&doc->src, (uint64_t) node->src_text_off + node->src_text_len - 1, 1, &tail) && tail == 0;
         if (!enc_w1252(doc->zone, utf8, src_has_nul, &enc, &bad)) return bad ? ONE_E_UNSUPPORTED : ONE_E_NOMEM;
         units = enc.dsc64$q_length - (src_has_nul ? 1u : 0u);
     } else {
         src_has_nul = node->src_text_len >= 2 &&
-                      dsc64_get(tail, 2, &doc->src, (uint64_t) node->src_text_off + node->src_text_len - 2) &&
-                      tail[0] == 0 && tail[1] == 0;
+                      rd_try(&doc->src, (uint64_t) node->src_text_off + node->src_text_len - 2, 2, &tail) && tail == 0;
         if (!enc_utf16le(doc->zone, utf8, src_has_nul, &enc)) return ONE_E_NOMEM;
         units = enc.dsc64$q_length / 2 - (src_has_nul ? 1u : 0u);
     }
@@ -3241,7 +3960,7 @@ unsigned int one_node_move(one_node *node, float x, float y)
     if (!node) return ONE_E_BADARG;
     /* both offsets must already be properties of the object: save replaces
      * values, it does not add a property (see onemodel.h) */
-    if (!node->src_pos_off[0] || !node->src_pos_off[1] || !node_rewritable(node)) return ONE_E_UNSUPPORTED;
+    if (!node->src_pos_x || !node->src_pos_y || !node_rewritable(node)) return ONE_E_UNSUPPORTED;
     node->pos.x = x; node->pos.has_x = 1;
     node->pos.y = y; node->pos.has_y = 1;
     node->edits |= ONE_EDIT_X | ONE_EDIT_Y;
@@ -3275,7 +3994,7 @@ unsigned int one_node_move(one_node *node, float x, float y)
 unsigned int one_node_resize(one_node *node, float w, float h)
 {
     if (!node) return ONE_E_BADARG;
-    if (!node->src_pos_off[2] || !node->src_pos_off[3] || !node_rewritable(node)) return ONE_E_UNSUPPORTED;
+    if (!node->src_pos_w || !node->src_pos_h || !node_rewritable(node)) return ONE_E_UNSUPPORTED;
     node->pos.w = w; node->pos.has_w = 1;
     node->pos.h = h; node->pos.has_h = 1;
     node->edits |= ONE_EDIT_W | ONE_EDIT_H;
@@ -3283,32 +4002,6 @@ unsigned int one_node_resize(one_node *node, float w, float h)
 }
 
 /* ---- pass three: saving -------------------------------------------------- */
-
-/*
-* Function: wr32
-*
-* Description: Stores v at p as four bytes, little-endian.
-*
-* Parameters:
-*
-*       Parameter  Datatype   const/volatile  Input/Output/Both
-*       p          uint8_t *  -               OUT
-*       v          uint32_t   -               IN
-*
-* Side effects: None.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static void wr32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t) v; p[1] = (uint8_t) (v >> 8); p[2] = (uint8_t) (v >> 16); p[3] = (uint8_t) (v >> 24);
-}
 
 /*
 * Function: decl_rewritable
@@ -3352,10 +4045,10 @@ static int decl_rewritable(uint32_t space, one_fcr group, size_t decl_off, uint1
 *
 * Parameters:
 *
-*       Parameter  Datatype     const/volatile  Input/Output/Both
-*       n          one_node *   -               IN/OUT
-*       v          one_node **  -               IN/OUT
-*       k          size_t *     -               IN/OUT
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       n          one_node *          -               IN/OUT
+*       v          dsc$descriptor_a *  const           IN
+*       k          size_t *            -               IN/OUT
 *
 * Side effects: None.
 *
@@ -3363,16 +4056,21 @@ static int decl_rewritable(uint32_t space, one_fcr group, size_t decl_off, uint1
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void gather_edits(one_node *n, one_node **v, size_t *k)
+static void gather_edits(one_node *n, const struct dsc$descriptor_a *v, size_t *k)
 {
     one_node *c;
-    if (!n) return;
-    if (n->edits) { if (v) v[*k] = n; (*k)++; }
-    for (c = n->first_child; c; c = c->next) gather_edits(c, v, k);
+    if (n) {
+        if (n->edits) {
+            if (v) arr_set_ptr(v, *k, n);
+            (*k)++;
+        }
+        for (c = n->first_child; c; c = c->next) gather_edits(c, v, k);
+    }
 }
 
 /*
@@ -3496,6 +4194,7 @@ static one_node *title_run(one_node *page)
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-08  Bruli       Claude       pad8: the packaging's sets are not padded
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3509,7 +4208,7 @@ static int rewrite_pset(one_doc *doc, const onestore *s, one_fcr pset,
     DSC64_IN(newtext);
     size_t base = (size_t) pset.stp, content = 0, toff = 0, told = 0, tnew = 0, newlen, padded;
     struct dsc64$descriptor part;   /* a piece of the source set, or of out */
-    uint8_t num[4];
+    uint64_t srclen = doc->src.dsc64$pq_pointer ? doc->src.dsc64$q_length : 0;
     int k, ok = 1;
 
     dsc64_init(out);
@@ -3522,8 +4221,8 @@ static int rewrite_pset(one_doc *doc, const onestore *s, one_fcr pset,
          * its 4-byte length sits right before it and says the same length
          * (read through dsc64_get, which checks the offset against the image) */
         if (text_off < base + 4 || text_off - base > content ||
-            text_len > content - (text_off - base) ||
-            !dsc64_get(num, 4, &doc->src, (uint64_t) text_off - 4) || rd32(num) != text_len) {
+            text_len > content - (text_off - base) || text_off > srclen ||
+            rd_le32(&doc->src, (uint64_t) text_off - 4) != text_len) {
             ONE_WHY(why, "text value is not where the object's property set has it");
             *st = ONE_E_CORRUPT; return 0;
         }
@@ -3549,9 +4248,7 @@ static int rewrite_pset(one_doc *doc, const onestore *s, one_fcr pset,
     if (text_off) {
         dsc64_part(&part, &doc->src, base, toff - 4);
         ok &= dsc64_put(out, 0, &part);
-        wr32(num, (uint32_t) tnew);
-        dsc64_view(&part, num, 4);
-        ok &= dsc64_put(out, toff - 4, &part);
+        wr_le32(out, toff - 4, (uint32_t) tnew);
         ok &= dsc64_put(out, toff, newtext);
         dsc64_part(&part, &doc->src, base + toff + told, content - toff - told);
         ok &= dsc64_put(out, toff + tnew, &part);
@@ -3565,29 +4262,27 @@ static int rewrite_pset(one_doc *doc, const onestore *s, one_fcr pset,
 
     /* position and size: 4-byte floats, overwritten in the copy. A float
      * that lies after the replaced text has moved by the length difference.
-     * The float's bytes are stored as the machine holds them, which is the
-     * file's order (little-endian IEEE) on every target this builds for -
-     * the same assumption rd_f32 makes when reading them. */
+     * The float's bits are written little-endian (wr_le32), the file's
+     * order, as rd_float reads them */
     for (k = 0; n && k < 4; k++) {
         size_t off;
-        const float *val = k == 0 ? &n->pos.x : k == 1 ? &n->pos.y : k == 2 ? &n->pos.w : &n->pos.h;
-        if (!(n->edits & (ONE_EDIT_X << k))) continue;
-        if (n->src_pos_off[k] < base || n->src_pos_off[k] - base > content ||
-            content - (n->src_pos_off[k] - base) < 4) {
-            ONE_WHY(why, "position value is not where the object's property set has it");
-            dsc64_free1(out, doc->zone);
-            *st = ONE_E_CORRUPT; return 0;
+        uint32_t at = k == 0 ? n->src_pos_x : k == 1 ? n->src_pos_y : k == 2 ? n->src_pos_w : n->src_pos_h, bits;
+        float val = k == 0 ? n->pos.x : k == 1 ? n->pos.y : k == 2 ? n->pos.w : n->pos.h;
+        if (n->edits & (ONE_EDIT_X << k)) {
+            if (at < base || at - base > content || content - (at - base) < 4) {
+                ONE_WHY(why, "position value is not where the object's property set has it");
+                dsc64_free1(out, doc->zone);
+                *st = ONE_E_CORRUPT; return 0;
+            }
+            off = at - base;
+            if (text_off && off >= toff) off = off - told + tnew;
+            mem_move(&bits, &val, sizeof bits);
+            wr_le32(out, off, bits);
         }
-        off = n->src_pos_off[k] - base;
-        if (text_off && off >= toff) off = off - told + tnew;
-        dsc64_view(&part, val, 4);
-        ok &= dsc64_put(out, off, &part);
     }
-    if (!ok) {
-        ONE_WHY(why, "internal: a piece of the new property set did not fit it");
-        dsc64_free1(out, doc->zone);
-        *st = ONE_E_CORRUPT; return 0;
-    }
+    /* the arithmetic above sizes every piece: one that does not fit is this
+     * code's error, not the file's (README, coding standard 20) */
+    PROGRAM_ERROR_IF(!ok, "a piece of the new property set does not fit it");
     return 1;
 }
 
@@ -3622,13 +4317,13 @@ typedef struct {
 *
 * Parameters:
 *
-*       Parameter  Datatype           const/volatile  Input/Output/Both
-*       doc        one_doc *          -               IN/OUT
-*       s          onestore *         const           IN
-*       run        one_node *         const           IN
-*       pq         pend *             -               IN/OUT
-*       npq        size_t *           -               IN/OUT
-*       why        dsc$descriptor **  const           IN/OUT
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       doc        one_doc *           -               IN/OUT
+*       s          onestore *          const           IN
+*       run        one_node *          const           IN
+*       pq         dsc$descriptor_a *  const           IN
+*       npq        size_t *            -               IN/OUT
+*       why        dsc$descriptor **   const           IN/OUT
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid onestore.
@@ -3645,12 +4340,14 @@ typedef struct {
 *
 */
 static unsigned int queue_title_metas(one_doc *doc, const onestore *s, const one_node *run,
-                                      pend *pq, size_t *npq, const struct dsc$descriptor **why)
+                                      const struct dsc$descriptor_a *pq, size_t *npq, const struct dsc$descriptor **why)
 {
     BLK_IN(s, onestore);
-    const bmeta *own = (const bmeta *) 0;
-    size_t i, j, body;
-    uint8_t two[2];                 /* a string's last UTF-16 unit, read out */
+    ARR_IN(pq);
+    bmeta own_m, m_;
+    const bmeta *own = (const bmeta *) 0, *m = &m_;
+    pend p, q;
+    size_t i, j, body, nmeta = arr_count(&doc->metas);
     unsigned int st = ONE_S_OK;
     struct dsc64$descriptor u16;    /* the new title as UTF-16: a view of the
                                      * run's pending bytes, or - for one-byte
@@ -3669,31 +4366,37 @@ static unsigned int queue_title_metas(one_doc *doc, const onestore *s, const one
         body = (size_t) u16.dsc64$q_length;
     } else {
         body = (size_t) run->edit_text.dsc64$q_length;
-        if (body >= 2 && dsc64_get(two, 2, &run->edit_text, body - 2) && two[0] == 0 && two[1] == 0) body -= 2;
+        if (body >= 2 && rd_le16(&run->edit_text, body - 2) == 0) body -= 2;
         dsc64_part(&u16, &run->edit_text, 0, body);
     }
     if (!body) { if (made) dsc64_free1(&u16, doc->zone); return ONE_S_OK; }
-
-    for (i = 0; i < doc->nmeta; i++)
-        if (doc->metas[i].space == run->src_space) { own = &doc->metas[i]; break; }
-
-    for (i = 0; i < doc->nmeta; i++) {
-        const bmeta *m = &doc->metas[i];
+    for (i = 0; !own && i < nmeta; i++) {
+        arr_get(&own_m, sizeof own_m, &doc->metas, i);
+        if (own_m.space == run->src_space) own = &own_m;
+    }
+    for (i = 0; i < nmeta; i++) {
         struct dsc64$descriptor text, ps, piece;
         uint32_t tlen;
-        int nul, ok;
-        if (m != own && !(own && own->has_entity && m->has_entity && mem_eq(m->entity, own->entity, 16))) continue;
+        int nul, ok, queued = 0, mine;
+        arr_get(&m_, sizeof m_, &doc->metas, i);
+        /* this page's own metadata, or another of the same page entity */
+        mine = own && (m_.space == own->space && m_.key.n == own->key.n &&
+                       mem_eq(m_.key.guid, own->key.guid, sizeof m_.key.guid));
+        if (!mine && !(own && own->has_entity && m->has_entity && mem_eq(m->entity, own->entity, sizeof m->entity)))
+            continue;
         if (!m->title_off || !decl_rewritable(m->space, m->group, m->decl_off, m->decl_id, m->pset)) continue;
         /* already queued? The same object in the same space: its identity
          * says so in either form (in the packaging every decl_off is 0) */
-        for (j = 0; j < *npq; j++)
-            if (pq[j].space == m->space && pq[j].key.n == m->key.n && mem_eq(pq[j].key.guid, m->key.guid, 16)) break;
-        if (j < *npq) continue;
-
-        /* keep this copy's own terminator convention */
-        nul = m->title_len >= 2 &&
-              dsc64_get(two, 2, &doc->src, (uint64_t) m->title_off + m->title_len - 2) &&
-              two[0] == 0 && two[1] == 0;
+        for (j = 0; !queued && j < *npq; j++) {
+            arr_get(&q, sizeof q, pq, j);
+            queued = q.space == m->space && q.key.n == m->key.n && mem_eq(q.key.guid, m->key.guid, sizeof q.key.guid);
+        }
+        if (queued) continue;
+        /* keep this copy's own terminator convention (a title inside the
+         * image: the parser recorded it there) */
+        nul = m->title_len >= 2 && m->title_off <= doc->src.dsc64$q_length &&
+              m->title_len <= doc->src.dsc64$q_length - m->title_off &&
+              rd_le16(&doc->src, (uint64_t) m->title_off + m->title_len - 2) == 0;
         tlen = (uint32_t) body + (nul ? 2u : 0u);
         /* this copy's title: the run's text without its terminator, and a
          * terminator of its own if the copy had one - built in a 64-bit
@@ -3706,11 +4409,7 @@ static unsigned int queue_title_metas(one_doc *doc, const onestore *s, const one
         }
         dsc64_part(&piece, &u16, 0, body);
         ok = dsc64_put(&text, 0, &piece);
-        if (nul) {
-            two[0] = 0; two[1] = 0;
-            dsc64_view(&piece, two, 2);
-            ok &= dsc64_put(&text, body, &piece);
-        }
+        if (nul) wr_le16(&text, body, 0);
         ok = ok && rewrite_pset(doc, s, m->pset, m->title_off, m->title_len, &text,
                                 (const one_node *) 0, !doc->info.packaged, &ps, &st, why);
         dsc64_free1(&text, doc->zone);
@@ -3718,14 +4417,15 @@ static unsigned int queue_title_metas(one_doc *doc, const onestore *s, const one
             if (made) dsc64_free1(&u16, doc->zone);
             return st != ONE_S_OK ? st : ONE_E_CORRUPT;
         }
-        blk_init(&pq[*npq].blk, pend_BID, sizeof pq[*npq]);
-        pq[*npq].space    = m->space;
-        mem_move(&pq[*npq].key, &m->key, sizeof pq[*npq].key);
-        pq[*npq].group    = m->group;
-        pq[*npq].decl_off = m->decl_off;
-        pq[*npq].old      = m->pset;
-        pq[*npq].pset     = ps;
-        (*npq)++;
+        mem_fill(&p, 0, sizeof p);
+        blk_init(&p.blk, pend_BID, sizeof p);
+        p.space    = m->space;
+        mem_move(&p.key, &m->key, sizeof p.key);
+        p.group    = m->group;
+        p.decl_off = m->decl_off;
+        p.old      = m->pset;
+        p.pset     = ps;
+        arr_put(pq, (*npq)++, &p, sizeof p);
     }
     if (made) dsc64_free1(&u16, doc->zone);
     return ONE_S_OK;
@@ -3784,19 +4484,30 @@ unsigned int one_doc_save(one_doc *doc, one_rand_fn rnd, struct dsc64$descriptor
                           const struct dsc$descriptor **why)
 {
     onestore s;
-    one_node **ed = (one_node **) 0;
-    pend *pq = (pend *) 0;
-    one_rev_obj *objs = (one_rev_obj *) 0;
-    one_rev_space *sps = (one_rev_space *) 0;
-    one_pkg_edit *pe = (one_pkg_edit *) 0;
-    size_t i, k, ned = 0, npq = 0, nfill = 0, nsp = 0;
+    /* the tables of the save, each an array descriptor of the zone, empty
+     * until it is made, so that "done" can give back every one */
+    struct dsc$descriptor_a ed, pq, objs, sps, pe, part;
+    one_rev_space sp;
+    one_rev_obj ro;
+    one_pkg_edit e;
+    bspace bs;
+    pend p;
+    size_t i, k, ned = 0, npq = 0, nfill = 0, nsp = 0, nmeta, nspace;
     unsigned int st = ONE_S_OK;
-
+    arr_view(&ed, (void *) 0, sizeof(one_node *), 0);
+    arr_view(&pq, (void *) 0, sizeof(pend), 0);
+    arr_view(&objs, (void *) 0, sizeof(one_rev_obj), 0);
+    arr_view(&sps, (void *) 0, sizeof(one_rev_space), 0);
+    arr_view(&pe, (void *) 0, sizeof(one_pkg_edit), 0);
     if (!doc || !out) return ONE_E_BADARG;
+    nmeta = arr_count(&doc->metas);
+    nspace = arr_count(&doc->spaces);
     dsc64_init(out);
-    if (!doc->src.dsc64$pq_pointer || !doc->src.dsc64$q_length) { ONE_WHY(why, "no source image"); return ONE_E_BADARG; }
-
-    for (i = 0; i < doc->npage; i++) gather_edits(doc->pages[i], (one_node **) 0, &ned);
+    if (!doc->src.dsc64$pq_pointer || !doc->src.dsc64$q_length) {
+        ONE_WHY(why, "no source image");
+        return ONE_E_BADARG;
+    }
+    for (i = 0; i < doc->npage; i++) gather_edits(one_doc_page(doc, i), (const struct dsc$descriptor_a *) 0, &ned);
     if (!ned) {
         /* nothing changed: the saved image is the source, byte for byte. No
          * revision is appended for a save that changes nothing - a new
@@ -3818,23 +4529,23 @@ unsigned int one_doc_save(one_doc *doc, one_rand_fn rnd, struct dsc64$descriptor
 
     /* every edited node becomes one redeclared object, and a title edit may
      * add each page metadata object once: ned + nmeta bounds the queue */
-    ed   = (one_node **) zalloc(doc->zone, ned * sizeof *ed);
-    pq   = (pend *) zalloc(doc->zone, (ned + doc->nmeta) * sizeof *pq);
-    objs = (one_rev_obj *) zalloc(doc->zone, (ned + doc->nmeta) * sizeof *objs);
-    /* at most one entry per space that exists; fewer if some have no edits */
-    sps  = (one_rev_space *) zalloc(doc->zone, (doc->nspace ? doc->nspace : 1) * sizeof *sps);
-    if (!ed || !pq || !objs || !sps) { st = ONE_E_NOMEM; ONE_WHY(why, "out of memory"); goto done; }
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&ed, sizeof(one_node *), ned, doc->zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&pq, sizeof(pend), ned + nmeta, doc->zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&objs, sizeof(one_rev_obj), ned + nmeta, doc->zone)) ||
+        /* at most one entry per space that exists; fewer if some have no edits */
+        !$VMS_STATUS_SUCCESS(arr_get1(&sps, sizeof(one_rev_space), nspace ? nspace : 1, doc->zone))) {
+        st = ONE_E_NOMEM; ONE_WHY(why, "out of memory"); goto done;
+    }
     k = 0;
-    for (i = 0; i < doc->npage; i++) gather_edits(doc->pages[i], ed, &k);
-
+    for (i = 0; i < doc->npage; i++) gather_edits(one_doc_page(doc, i), &ed, &k);
     /* the edit calls only record what can be saved; check again all the same,
      * since the fields are public and a caller may have set them by hand */
     for (k = 0; k < ned; k++) {
-        const one_node *n = ed[k];
-        if (!node_rewritable(n) || n->src_space > doc->nspace ||
+        const one_node *n = (const one_node *) arr_ptr(&ed, k);
+        if (!node_rewritable(n) || n->src_space > nspace ||
             ((n->edits & ONE_EDIT_TEXT) && (!n->src_text_off || !n->edit_text.dsc64$pq_pointer)) ||
-            ((n->edits & ONE_EDIT_X) && !n->src_pos_off[0]) || ((n->edits & ONE_EDIT_Y) && !n->src_pos_off[1]) ||
-            ((n->edits & ONE_EDIT_W) && !n->src_pos_off[2]) || ((n->edits & ONE_EDIT_H) && !n->src_pos_off[3])) {
+            ((n->edits & ONE_EDIT_X) && !n->src_pos_x) || ((n->edits & ONE_EDIT_Y) && !n->src_pos_y) ||
+            ((n->edits & ONE_EDIT_W) && !n->src_pos_w) || ((n->edits & ONE_EDIT_H) && !n->src_pos_h)) {
             st = ONE_E_UNSUPPORTED;
             ONE_WHY(why, "an edit adds a property or changes an object that cannot be rewritten");
             goto done;
@@ -3843,96 +4554,109 @@ unsigned int one_doc_save(one_doc *doc, one_rand_fn rnd, struct dsc64$descriptor
 
     /* the new property set of every edited node */
     for (k = 0; k < ned; k++) {
-        const one_node *n = ed[k];
+        const one_node *n = (const one_node *) arr_ptr(&ed, k);
         int text = (n->edits & ONE_EDIT_TEXT) != 0;
         struct dsc64$descriptor ps;
         if (!rewrite_pset(doc, &s, n->src_pset, text ? n->src_text_off : 0, n->src_text_len,
                           &n->edit_text, n, !doc->info.packaged, &ps, &st, why))
             goto done;
-        blk_init(&pq[npq].blk, pend_BID, sizeof pq[npq]);
-        pq[npq].space    = n->src_space;
-        mem_move(pq[npq].key.guid, n->oid_guid, 16);
-        pq[npq].key.n    = n->oid_n;
-        pq[npq].group    = n->src_group;
-        pq[npq].decl_off = n->src_decl_off;
-        pq[npq].old      = n->src_pset;
-        pq[npq].pset     = ps;
-        npq++;
+        mem_fill(&p, 0, sizeof p);
+        blk_init(&p.blk, pend_BID, sizeof p);
+        p.space    = n->src_space;
+        mem_move(p.key.guid, n->oid_guid, sizeof p.key.guid);
+        p.key.n    = n->oid_n;
+        p.group    = n->src_group;
+        p.decl_off = n->src_decl_off;
+        p.old      = n->src_pset;
+        p.pset     = ps;
+        arr_put(&pq, npq++, &p, sizeof p);
     }
     /* and, where a page's title run was edited, its cached titles */
     for (i = 0; i < doc->npage; i++) {
-        const one_node *run = title_run(doc->pages[i]);
-        if (!run || !(run->edits & ONE_EDIT_TEXT)) continue;
-        st = queue_title_metas(doc, &s, run, pq, &npq, why);
-        if (st != ONE_S_OK) goto done;
+        const one_node *run = title_run(one_doc_page(doc, i));
+        if (run && (run->edits & ONE_EDIT_TEXT)) {
+            st = queue_title_metas(doc, &s, run, &pq, &npq, why);
+            if (st != ONE_S_OK) goto done;
+        }
     }
-
     if (doc->info.packaged) {
         /* the packaging writer: each queued object by its space's identity
          * and its own, with the set it had and the set it gets */
-        pe = (one_pkg_edit *) zalloc(doc->zone, npq * sizeof *pe);
-        if (!pe) { st = ONE_E_NOMEM; ONE_WHY(why, "out of memory"); goto done; }
-        mem_fill(pe, 0, npq * sizeof *pe);
+        if (!$VMS_STATUS_SUCCESS(arr_get1(&pe, sizeof(one_pkg_edit), npq, doc->zone))) {
+            st = ONE_E_NOMEM; ONE_WHY(why, "out of memory"); goto done;
+        }
         for (k = 0; k < npq; k++) {
-            const bspace *bs;
-            if (!pq[k].space || pq[k].space > doc->nspace || !doc->spaces[pq[k].space - 1].has_osid) {
-                st = ONE_E_CORRUPT;
-                ONE_WHY(why, "internal: an edited object's space has no identity");
-                goto done;
-            }
-            bs = &doc->spaces[pq[k].space - 1];
-            blk_init(&pe[k].blk, one_pkg_edit_BID, sizeof pe[k]);
-            mem_move(pe[k].osid.guid, bs->osid.guid, 16);
-            pe[k].osid.n = bs->osid.n;
-            mem_move(pe[k].key.guid, pq[k].key.guid, 16);
-            pe[k].key.n = pq[k].key.n;
-            pe[k].pset_old = pq[k].old;
+            arr_get(&p, sizeof p, &pq, k);
+            /* every queued object's space was read with its identity (a
+             * packaged section's spaces all have one): one without is this
+             * code's error (README, coding standard 20) */
+            PROGRAM_ERROR_IF(!p.space || p.space > nspace, "an edited object's space is not one of the document's");
+            arr_get(&bs, sizeof bs, &doc->spaces, p.space - 1u);
+            PROGRAM_ERROR_IF(!bs.has_osid, "an edited object's space has no identity");
+            mem_fill(&e, 0, sizeof e);
+            blk_init(&e.blk, one_pkg_edit_BID, sizeof e);
+            mem_move(e.osid.guid, bs.osid.guid, sizeof e.osid.guid);
+            e.osid.n = bs.osid.n;
+            mem_move(e.key.guid, p.key.guid, sizeof e.key.guid);
+            e.key.n = p.key.n;
+            e.pset_old = p.old;
             /* a view: pq keeps the string and frees it at "done" */
-            dsc64_part(&pe[k].pset, &pq[k].pset, 0, pq[k].pset.dsc64$q_length);
+            dsc64_part(&e.pset, &p.pset, 0, p.pset.dsc64$q_length);
+            arr_put(&pe, k, &e, sizeof e);
         }
         /* a section read from a cobalt answer has no file to write back: it
          * is saved as OneNote Online saves one, by a Put Changes of only the
          * new parts (onepkg.h, "saving through cobalt"), and out is that
          * request; a packaged file gets its new image */
-        st = doc->info.cobalt ? one_pkg_put_changes(doc->zone, &doc->src, pe, npq, rnd, out, why)
-                              : one_pkg_append(doc->zone, &doc->src, pe, npq, rnd, out, why);
+        st = doc->info.cobalt ? one_pkg_put_changes(doc->zone, &doc->src, &pe, rnd, out, why)
+                              : one_pkg_append(doc->zone, &doc->src, &pe, rnd, out, why);
     } else {
         /* One revision per object space that has something queued. The objects
          * of a space are laid out next to each other in objs, so each space's
-         * entry for the writer is a plain sub-array. */
-        for (i = 1; i <= doc->nspace; i++) {
-            const bspace *bs = &doc->spaces[i - 1];
+         * entry for the writer is a part of that one array (arr_head of the
+         * rest). */
+        for (i = 1; i <= nspace; i++) {
             size_t first = nfill;
+            arr_get(&bs, sizeof bs, &doc->spaces, i - 1u);
             for (k = 0; k < npq; k++) {
-                if (pq[k].space != i) continue;
-                blk_init(&objs[nfill].blk, one_rev_obj_BID, sizeof objs[nfill]);
-                objs[nfill].decl_off = pq[k].decl_off;
-                objs[nfill].group    = pq[k].group;
-                /* the writer reads the set through a view; pq keeps the string
-                 * and frees it at "done" */
-                dsc64_part(&objs[nfill].pset, &pq[k].pset, 0, pq[k].pset.dsc64$q_length);
-                nfill++;
+                arr_get(&p, sizeof p, &pq, k);
+                if (p.space == i) {
+                    mem_fill(&ro, 0, sizeof ro);
+                    blk_init(&ro.blk, one_rev_obj_BID, sizeof ro);
+                    ro.decl_off = p.decl_off;
+                    ro.group    = p.group;
+                    /* the writer reads the set through a view; pq keeps the
+                     * string and frees it at "done" */
+                    dsc64_part(&ro.pset, &p.pset, 0, p.pset.dsc64$q_length);
+                    arr_put(&objs, nfill++, &ro, sizeof ro);
+                }
             }
-            if (nfill == first) continue;                  /* nothing in this space */
-            mem_fill(&sps[nsp], 0, sizeof sps[nsp]);
-            sps[nsp].revlist = bs->revlist;
-            mem_move(sps[nsp].rid_cur, bs->rid, 20);
-            mem_move(sps[nsp].roots, bs->roots, sizeof bs->roots);
-            sps[nsp].nroots  = bs->nroots;
-            sps[nsp].objs    = &objs[first];
-            sps[nsp].nobjs   = nfill - first;
-            nsp++;
+            /* a space with nothing queued gets no revision */
+            if (nfill != first) {
+                mem_fill(&sp, 0, sizeof sp);
+                sp.revlist = bs.revlist;
+                mem_move(sp.rid_cur, bs.rid, sizeof sp.rid_cur);
+                mem_move(sp.roots, bs.roots, sizeof sp.roots);
+                sp.nroots  = bs.nroots;
+                /* this space's objects: the entries first .. nfill - 1 */
+                arr_head(&part, &objs, nfill);
+                arr_tail(&sp.objs, &part, first);
+                arr_put(&sps, nsp++, &sp, sizeof sp);
+            }
         }
-
-        st = one_rev_append(doc->zone, &s, sps, nsp, rnd, out, why);
+        arr_head(&part, &sps, nsp);
+        st = one_rev_append(doc->zone, &s, &part, rnd, out, why);
     }
 done:
     /* the new property sets were copied into the image (or never used) */
-    if (pq) for (k = 0; k < npq; k++) dsc64_free1(&pq[k].pset, doc->zone);
-    if (ed) zfree(doc->zone, ed);
-    if (pq) zfree(doc->zone, pq);
-    if (objs) zfree(doc->zone, objs);
-    if (sps) zfree(doc->zone, sps);
-    if (pe) zfree(doc->zone, pe);
+    for (k = 0; k < npq; k++) {
+        arr_get(&p, sizeof p, &pq, k);
+        dsc64_free1(&p.pset, doc->zone);
+    }
+    arr_free1(&ed, doc->zone);
+    arr_free1(&pq, doc->zone);
+    arr_free1(&objs, doc->zone);
+    arr_free1(&sps, doc->zone);
+    arr_free1(&pe, doc->zone);
     return st;
 }

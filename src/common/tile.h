@@ -83,6 +83,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "buf.h"
+#include "dscacc.h"   /* the numbers of the bands: an array descriptor */
 
 #define TILE_BAND_ROWS 32u   /* about two lines of text at 100 % */
 #define TILE_BANDS_MAX 32u   /* a tile has at most 1024 rows (wframe.h) */
@@ -99,13 +100,14 @@ uint64_t tile_hash(const struct dsc64$descriptor *pixels);
 int tile_pack(buf *out, const struct dsc64$descriptor *pixels);
 
 /* Appends the answer for a tile of cw by ch pixels to out. has: the
- * numbers the asker has for its bands, nhas of them - a band whose number
- * is still that is answered without pixels. Returns how many bands have
+ * numbers the asker has for its bands, an array descriptor of uint64_t
+ * (NULL: none) - a band whose number is still that is answered without
+ * pixels. Returns how many bands have
  * their pixels in the answer - 0: the asker has all of the tile - or -1
  * if the tile is none (no pixel, more than TILE_ROWS_MAX rows, or fewer
  * bytes in pixels than cw by ch pixels take) or out could not take the
  * answer. */
-int tile_bands(buf *out, const struct dsc64$descriptor *pixels, unsigned cw, unsigned ch, const uint64_t *has,
-               unsigned nhas);
+int tile_bands(buf *out, const struct dsc64$descriptor *pixels, unsigned cw, unsigned ch,
+               const struct dsc$descriptor_a *has);
 
 #endif

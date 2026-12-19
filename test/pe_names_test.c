@@ -54,6 +54,7 @@
 #include <string.h>
 
 #include "dsc.h"
+#include "dscacc.h"
 
 /* ---- what <windows.h> would have supplied -------------------------------
  * The structures of a PE file as Microsoft's specification of the format

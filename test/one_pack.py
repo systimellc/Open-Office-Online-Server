@@ -898,11 +898,18 @@ def fsshttp_answer(binary, form="body", error=None, url="http://host/wopi/files/
 # JCIDs ([MS-ONE] 2.1.13) and properties ([MS-ONE] 2.1.12) of the objects
 # the sample is made of. Which property holds a reference does not matter to
 # the reader (every reference of an object is a child to the model), only
-# that each property has the type its value is laid out by.
+# that each property has the type its value is laid out by - but it does to
+# the writer, which changes a node's children (onepkg.c, w_set_children:
+# ElementChildNodes), so the sample has them where OneNote has them: a
+# section's page series, a page's outlines and ink, an outline's and a
+# title's paragraphs in ElementChildNodes; a page's title in
+# StructureElementChildNodes; a paragraph's content in ContentChildNodes.
 J_SECTION, J_SERIES, J_PAGE, J_OUTLINE = 0x00060007, 0x00060008, 0x0006000B, 0x0006000C
 J_ELEMENT, J_RICH, J_IMAGE, J_TITLE = 0x0006000D, 0x0006000E, 0x00060011, 0x0006002C
 J_PICTURE = 0x00080039                       # jcidPictureContainer14: IsFileData
-P_CHILDREN = 0x24001C1F                      # an array of object IDs
+P_CHILDREN = 0x24001C1F                      # ContentChildNodes: an array of object IDs
+P_ELEMENTS = 0x24001C20                      # ElementChildNodes
+P_STRUCTURE = 0x24001D5F                     # StructureElementChildNodes: a page's title
 P_SPACES = 0x2C001D63                        # an array of object space IDs
 P_TEXT = 0x1C001C22                          # RichEditTextUnicode
 P_ASCII = 0x1C003498                         # TextExtendedAscii
@@ -997,12 +1004,13 @@ class Sample:
         f32 = lambda v: struct.pack("<f", v)
         # page one: its own margin (the title block begins there); page
         # two: none (the view's default), an outline at an offset, and ink
-        p1 = [obj(g1, 2, J_PAGE, refs=[3, 6], props=[(P_CHILDREN, struct.pack("<I", 2)),
+        p1 = [obj(g1, 2, J_PAGE, refs=[3, 6], props=[(P_STRUCTURE, struct.pack("<I", 1)),
+                                                     (P_ELEMENTS, struct.pack("<I", 1)),
                                                      (P_MARGIN_X, f32(2.0)), (P_MARGIN_Y, f32(1.0))]),
-              obj(g1, 3, J_TITLE, refs=[4], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+              obj(g1, 3, J_TITLE, refs=[4], props=[(P_ELEMENTS, struct.pack("<I", 1))]),
               obj(g1, 4, J_ELEMENT, refs=[5], props=[(P_CHILDREN, struct.pack("<I", 1))]),
               obj(g1, 5, J_RICH, props=[sample_text("Read from SharePoint")]),
-              obj(g1, 6, J_OUTLINE, refs=[7, 9], props=[(P_CHILDREN, struct.pack("<I", 2)), (P_Y, f32(2.0))]),
+              obj(g1, 6, J_OUTLINE, refs=[7, 9], props=[(P_ELEMENTS, struct.pack("<I", 2)), (P_Y, f32(2.0))]),
               obj(g1, 7, J_ELEMENT, refs=[8], props=[(P_CHILDREN, struct.pack("<I", 1))]),
               obj(g1, 8, J_RICH, props=[sample_text("Text of the first revision.")]),
               obj(g1, 9, J_ELEMENT, refs=[10], props=[(P_CHILDREN, struct.pack("<I", 1))]),
@@ -1010,11 +1018,12 @@ class Sample:
               obj(g1, 11, J_PICTURE, filedata=("<ifndf>{5A0D2C14-8E2B-4B64-9F13-6A1B2C3D4E5F}", ".png"))]
         p1b = [obj(g1, 8, J_RICH, props=[sample_text("Text of the second revision, which replaces the first.")])]
         u8 = lambda v: bytes([v])
-        p2 = [obj(g2, 2, J_PAGE, refs=[3, 6, 9], props=[(P_CHILDREN, struct.pack("<I", 3))]),
-              obj(g2, 3, J_TITLE, refs=[4], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+        p2 = [obj(g2, 2, J_PAGE, refs=[3, 6, 9], props=[(P_STRUCTURE, struct.pack("<I", 1)),
+                                                        (P_ELEMENTS, struct.pack("<I", 2))]),
+              obj(g2, 3, J_TITLE, refs=[4], props=[(P_ELEMENTS, struct.pack("<I", 1))]),
               obj(g2, 4, J_ELEMENT, refs=[5], props=[(P_CHILDREN, struct.pack("<I", 1))]),
               obj(g2, 5, J_RICH, props=[sample_text("Second page")]),
-              obj(g2, 6, J_OUTLINE, refs=[7], props=[(P_CHILDREN, struct.pack("<I", 1)),
+              obj(g2, 6, J_OUTLINE, refs=[7], props=[(P_ELEMENTS, struct.pack("<I", 1)),
                                                      (P_X, f32(3.0)), (P_Y, f32(4.0))]),
               obj(g2, 7, J_ELEMENT, refs=[8], props=[(P_CHILDREN, struct.pack("<I", 1))]),
               obj(g2, 8, J_RICH, props=[sample_ascii("Plain text on the second page: K\u00e4se for \u20ac 5.")]),
@@ -1038,13 +1047,13 @@ class Sample:
         # a page that was deleted: its space is still in the package, and no
         # page series names it
         g3 = hashlib.md5(b"page deleted").digest()
-        p3 = [obj(g3, 2, J_PAGE, refs=[3], props=[(P_CHILDREN, struct.pack("<I", 1))]),
-              obj(g3, 3, J_TITLE, refs=[4], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+        p3 = [obj(g3, 2, J_PAGE, refs=[3], props=[(P_STRUCTURE, struct.pack("<I", 1))]),
+              obj(g3, 3, J_TITLE, refs=[4], props=[(P_ELEMENTS, struct.pack("<I", 1))]),
               obj(g3, 4, J_ELEMENT, refs=[5], props=[(P_CHILDREN, struct.pack("<I", 1))]),
               obj(g3, 5, J_RICH, props=[sample_text("Deleted page")])]
         # the section: its page series names the two pages; its metadata
         # gives its colour (a COLORREF, 0x00BBGGRR)
-        sec = [obj(gs, 2, J_SECTION, refs=[3], props=[(P_CHILDREN, struct.pack("<I", 1))]),
+        sec = [obj(gs, 2, J_SECTION, refs=[3], props=[(P_ELEMENTS, struct.pack("<I", 1))]),
                obj(gs, 3, J_SERIES, cells=[(g1, 1), (g2, 1)], props=[(P_SPACES, struct.pack("<I", 2))]),
                obj(gs, 4, J_SECTION_META, props=[(P_COLOUR, struct.pack("<I", colour))])]
         def rev(tag, dep, root, groups):

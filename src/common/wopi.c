@@ -364,6 +364,7 @@ void wopi_answer_append(struct dsc$descriptor *line, const wopi_trace *t)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -372,21 +373,24 @@ int wopi_corr_new(struct dsc$descriptor *out)
 {
     DSC_IN(out);
     static const $DESCRIPTOR(k_dash, "-");
-    unsigned char r[16];
+    unsigned char r_[16];
     /* the sixteen bytes as a string, and the five groups of a GUID's text
-     * as parts of it - clamped to it by dsc_part */
+     * as parts of it - clamped to it by dsc_part; r: the same bytes, read
+     * and written through it */
     struct dsc$descriptor all, part;
+    struct dsc64$descriptor r;
     $DESCRIPTOR_D(id);
     unsigned int st;
     /* zeroed before it is described and filled: no byte of the id can be a
      * leftover of the stack if the generator fills less than it says */
-    mem_fill(r, 0, sizeof r);
-    dsc_view(&all, r, sizeof r);
+    mem_fill(r_, 0, sizeof r_);
+    dsc_view(&all, r_, sizeof r_);
+    dsc64_view(&r, r_, sizeof r_);
     if (!plat_random(&all)) return 0;
     /* RFC 4122, 4.4: version 4 in the high nibble of byte 6, the variant
      * bits 10 in byte 8 - a host that parses the value as a GUID gets one */
-    r[6] = (unsigned char) ((r[6] & 0x0F) | 0x40);
-    r[8] = (unsigned char) ((r[8] & 0x3F) | 0x80);
+    wr_u8(&r, 6, (rd_u8(&r, 6) & 0x0Fu) | 0x40u);
+    wr_u8(&r, 8, (rd_u8(&r, 8) & 0x3Fu) | 0x80u);
     dsc_part(&part, &all, 0, 4);
     st = dsc_append_hex(&id, &part);
     if ($VMS_STATUS_SUCCESS(st)) st = str$append(&id, &k_dash);
@@ -596,6 +600,7 @@ typedef struct wopi_extra {
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -605,10 +610,16 @@ static int add_hdr(http_get *g, const struct dsc$descriptor *name, const struct 
     BLK_IN(g, http_get);
     DSC_IN(name);
     DSC_IN(value);
-    if (g->nh == HTTP_MAX_XHDR) return 0;
-    g->hname[g->nh] = name;
-    g->hval[g->nh++] = value;
-    return 1;
+    struct dsc$descriptor_a names, values;
+    int room = g->nh < HTTP_MAX_XHDR;
+    /* the header into its place in the two tables */
+    if (room) {
+        ARR_OF(names, g->hname_);
+        ARR_OF(values, g->hval_);
+        arr_set_ptr(&names, (size_t) g->nh, name);
+        arr_set_ptr(&values, (size_t) g->nh++, value);
+    }
+    return room;
 }
 
 /*
@@ -634,6 +645,7 @@ static int add_hdr(http_get *g, const struct dsc$descriptor *name, const struct 
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -643,9 +655,13 @@ static int add_want(http_get *g, const struct dsc$descriptor *name, struct dsc$d
     BLK_IN(g, http_get);
     DSC_IN(name);
     DSC_IN(dst);
+    struct dsc$descriptor_a want, got;   /* the two tables, by place */
     if (g->nwant == HTTP_MAX_WANT) return 0;
-    g->want_hdr[g->nwant] = name;
-    g->got_hdr[g->nwant++] = dst;
+    ARR_OF(want, g->want_);
+    ARR_OF(got, g->got_);
+    arr_set_ptr(&want, (size_t) g->nwant, name);
+    arr_set_ptr(&got, (size_t) g->nwant, dst);
+    g->nwant++;
     return 1;
 }
 
@@ -1426,6 +1442,7 @@ void wopi_cobalt_query(struct dsc64$descriptor *out)
 *   2026-12-12  Bruli       Claude       Url the WOPISrc's path, no host: SharePoint refused its internal name there
 *   2026-12-13  Bruli       Claude       Url the full WOPISrc address (the published name), no query; never another name
 *   2026-12-13  Bruli       Claude       A chunk of the payload is a piece of it (dsc64_text), not pointer and offset
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1450,15 +1467,19 @@ int wopi_cobalt_body(buf *out, const url_t *src, const struct dsc64$descriptor *
     enum { CHUNK = 3072 };
     $DESCRIPTOR_D(t);
     struct dsc$descriptor in;
+    struct dsc64$descriptor idv;       /* id's bytes, written through it */
     char id[36];
     uint64_t off = 0, n = payload->dsc64$q_length;
     unsigned short i, len = corr->dsc$w_length < sizeof id ? corr->dsc$w_length : (unsigned short) sizeof id;
+    unsigned c;
     int ok;
 
     /* the correlation id in upper case, as the examples write a GUID */
+    mem_fill(id, 0, sizeof id);
+    dsc64_view(&idv, id, sizeof id);
     for (i = 0; i < len; i++) {
-        char c = corr->dsc$a_pointer[i];
-        id[i] = c >= 'a' && c <= 'z' ? (char) (c - ('a' - 'A')) : c;
+        c = ch_at(corr, i);
+        wr_u8(&idv, i, c >= 'a' && c <= 'z' ? c - ('a' - 'A') : c);
     }
     dsc_view(&in, id, len);
     ok = buf_append(out, &k_head) && buf_append(out, &in) && buf_append(out, &k_url) &&
@@ -2166,6 +2187,7 @@ static int child_member(void *ctx, uint32_t index, const struct dsc$descriptor *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (section groups listed by their path)
 *   2026-12-13  Bruli       Claude       Its check of in strict: NULL passed it, and no caller hands it one
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2176,82 +2198,67 @@ static int utf7_encode(const struct dsc$descriptor *in, struct dsc$descriptor *o
     DSC_IN(out);
     static const $DESCRIPTOR(k_b64, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
     static const $DESCRIPTOR(k_direct, "'(),-./:? ");
-    char *t;
-    size_t n = in->dsc$w_length, i = 0, o = 0, cap, k;
-    uint32_t bits = 0;
-    unsigned nbits = 0;
-    int run = 0, ok = 0;
+    $DESCRIPTOR_D(w16);                 /* in as UTF-16: what UTF-7 encodes  */
+    struct dsc64$descriptor units, t;   /* its code units; the result's bytes */
     struct dsc$descriptor v;
-    /* at most 8 bytes out per input byte: a 4-byte character is two code
-     * units, 32 bits, 6 base64 letters, with "+" and "-" around them */
-    cap = n * 8 + 8;
-    t = (char *) zalloc(0, cap);
-    if (!t) return 0;
-    while (i < n) {
-        const unsigned char *u = (const unsigned char *) in->dsc$a_pointer + i;
-        uint32_t c;
-        size_t len;
-        int is_direct = 0;
-        if (u[0] < 0x80) { c = u[0]; len = 1; }
-        else if ((u[0] & 0xE0) == 0xC0 && i + 1 < n && (u[1] & 0xC0) == 0x80) {
-            c = ((uint32_t) (u[0] & 0x1F) << 6) | (u[1] & 0x3F); len = 2;
-            if (c < 0x80) goto done;
-        } else if ((u[0] & 0xF0) == 0xE0 && i + 2 < n && (u[1] & 0xC0) == 0x80 && (u[2] & 0xC0) == 0x80) {
-            c = ((uint32_t) (u[0] & 0x0F) << 12) | ((uint32_t) (u[1] & 0x3F) << 6) | (u[2] & 0x3F); len = 3;
-            if (c < 0x800 || (c >= 0xD800 && c <= 0xDFFF)) goto done;
-        } else if ((u[0] & 0xF8) == 0xF0 && i + 3 < n && (u[1] & 0xC0) == 0x80 && (u[2] & 0xC0) == 0x80 &&
-                   (u[3] & 0xC0) == 0x80) {
-            c = ((uint32_t) (u[0] & 0x07) << 18) | ((uint32_t) (u[1] & 0x3F) << 12) |
-                ((uint32_t) (u[2] & 0x3F) << 6) | (u[3] & 0x3F); len = 4;
-            if (c < 0x10000 || c > 0x10FFFF) goto done;
-        } else {
-            goto done;
+    size_t nu = 0, q, o = 0, k;
+    uint32_t c, bits = 0;
+    unsigned nbits = 0;
+    int run = 0, is_direct, ok;
+    dsc64_init(&t);
+    /* the code units by the library's converter, which also refuses what
+     * is no well-formed UTF-8 - an overlong, a surrogate, more than
+     * U+10FFFF - and a name of more than 32766 units, which as UTF-7 would
+     * not fit in a string anyway */
+    ok = $VMS_STATUS_SUCCESS(utf8_to_utf16_dx(&w16, in));
+    if (ok) {
+        dsc64_of(&units, &w16);
+        nu = (size_t) (units.dsc64$q_length / 2u) - 1u;      /* without the end's unit of 0 */
+        /* at most four bytes out per unit - "+" and three letters of
+         * base64 for its 16 bits beside fewer than six left over, or the
+         * last letter of a run, its "-" and the character itself - and two
+         * for the end of the last run. Counted right, no write below ends
+         * outside t (wr_u8 would stop the program: the count is wrong). */
+        ok = $VMS_STATUS_SUCCESS(dsc64_get1(&t, (uint64_t) nu * 4u + 2u, 0));
+    }
+    for (q = 0; ok && q < nu; q++) {
+        c = rd_le16(&units, 2u * q);
+        is_direct = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+        for (k = 0; !is_direct && k < k_direct.dsc$w_length; k++) is_direct = c == ch_at(&k_direct, k);
+        if (is_direct && run) {
+            /* the bits left over, padded with zeros, and the end */
+            if (nbits) wr_u8(&t, o++, ch_at(&k_b64, (bits << (6 - nbits)) & 0x3F));
+            wr_u8(&t, o++, '-');
+            run = 0;
+            bits = 0;
+            nbits = 0;
         }
-        i += len;
-        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) is_direct = 1;
-        for (k = 0; !is_direct && k < k_direct.dsc$w_length; k++)
-            if (c == (unsigned char) k_direct.dsc$a_pointer[k]) is_direct = 1;
         if (is_direct) {
-            if (run) {
-                /* the bits left over, padded with zeros, and the end */
-                if (nbits) t[o++] = k_b64.dsc$a_pointer[(bits << (6 - nbits)) & 0x3F];
-                t[o++] = '-';
-                run = 0;
-                bits = 0;
-                nbits = 0;
+            wr_u8(&t, o++, c);
+        } else {
+            /* a code unit - one half of a surrogate pair is one, too - as
+             * sixteen bits of the run, written out six at a time */
+            if (!run) {
+                wr_u8(&t, o++, '+');
+                run = 1;
             }
-            t[o++] = (char) c;
-            continue;
-        }
-        if (!run) { t[o++] = '+'; run = 1; }
-        {
-            uint32_t units[2];
-            unsigned nu = 1, q;
-            if (c >= 0x10000) {
-                units[0] = 0xD800u + ((c - 0x10000u) >> 10);
-                units[1] = 0xDC00u + ((c - 0x10000u) & 0x3FFu);
-                nu = 2;
-            } else {
-                units[0] = c;
+            bits = (bits << 16) | c;
+            nbits += 16;
+            while (nbits >= 6) {
+                nbits -= 6;
+                wr_u8(&t, o++, ch_at(&k_b64, (bits >> nbits) & 0x3F));
             }
-            for (q = 0; q < nu; q++) {
-                bits = (bits << 16) | units[q];
-                nbits += 16;
-                while (nbits >= 6) {
-                    nbits -= 6;
-                    t[o++] = k_b64.dsc$a_pointer[(bits >> nbits) & 0x3F];
-                }
-                bits &= (1u << nbits) - 1u;
-            }
+            bits &= (1u << nbits) - 1u;
         }
     }
-    if (run) {
-        if (nbits) t[o++] = k_b64.dsc$a_pointer[(bits << (6 - nbits)) & 0x3F];
-        t[o++] = '-';
+    if (ok && run) {
+        if (nbits) wr_u8(&t, o++, ch_at(&k_b64, (bits << (6 - nbits)) & 0x3F));
+        wr_u8(&t, o++, '-');
     }
-    ok = o <= DSC_MAX && $VMS_STATUS_SUCCESS(dsc_view(&v, t, o)) && $VMS_STATUS_SUCCESS(str$copy_dx(out, &v));
-done:
-    zfree(0, t);
+    ok = ok && o <= DSC_MAX && $VMS_STATUS_SUCCESS(dsc64_text(&v, &t, 0, o)) &&
+         $VMS_STATUS_SUCCESS(str$copy_dx(out, &v));
+    dsc64_free1(&t, 0);
+    str$free1_dx(&w16);
     return ok;
 }
 

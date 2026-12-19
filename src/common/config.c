@@ -22,6 +22,7 @@
  * config.c - configuration checks and host policy (see config.h)
  */
 #include "config.h"
+#include "dscacc.h"   /* every element of a table through its descriptor (rule 21) */
 #include "text.h"
 #include "plat.h"   /* plat_log_set_level / plat_log_set_keep_days: the logging
                      * level and retention are pushed to the platform logger */
@@ -35,7 +36,7 @@
 /* The formats LibreOffice imports faithfully enough for viewing; the same
  * set Office Online Server offers for its viewers (Word, Excel,
  * PowerPoint, PDF), plus the OpenDocument formats. */
-const ext_entry policy_exts[] = {
+static const ext_entry policy_exts_[] = {
     EXT("doc", APP_WORD), EXT("docm", APP_WORD), EXT("docx", APP_WORD),
     EXT("dot", APP_WORD), EXT("dotm", APP_WORD), EXT("dotx", APP_WORD),
     EXT("odt", APP_WORD), EXT("rtf", APP_WORD),
@@ -47,7 +48,35 @@ const ext_entry policy_exts[] = {
     EXT("pptx", APP_POWERPOINT),
     EXT("pdf", APP_PDF),
 };
-const unsigned policy_nexts = sizeof policy_exts / sizeof policy_exts[0];
+static const $ARRAY(policy_exts, policy_exts_);     /* each entry by its place */
+const unsigned policy_nexts = sizeof policy_exts_ / sizeof policy_exts_[0];
+
+/*
+* Function: policy_ext
+*
+* Description: Entry i of the table of extensions, in its place (arr_ref: the
+*              entry holds the extension's descriptor). An i of policy_nexts or
+*              more is a program error.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       i          unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+const ext_entry *policy_ext(unsigned i)
+{
+    return (const ext_entry *) arr_ref(&policy_exts, i, sizeof(ext_entry));
+}
 
 /* separators and pieces used by several functions below */
 static const $DESCRIPTOR(k_sep, ": ");
@@ -136,6 +165,37 @@ void config_init(config *c)
 }
 
 /*
+* Function: host_at
+*
+* Description: Entry i of a host list (AllowedHosts, OnlineViewerHosts): a
+*              string of the configuration's own table, which does not move
+*              while the configuration lives. An i outside the table is a
+*              program error.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       list       dsc$descriptor_a *  const           IN
+*       i          int                 -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New: every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static struct dsc$descriptor *host_at(const struct dsc$descriptor_a *list, int i)
+{
+    ARR_IN(list);
+    PROGRAM_ERROR_IF(i < 0, "a host list entry before the first");
+    return (struct dsc$descriptor *) arr_ref(list, (size_t) i, sizeof(struct dsc$descriptor));
+}
+
+/*
 * Function: config_free
 *
 * Description: Every string the configuration owns, then config_init again: the
@@ -156,6 +216,7 @@ void config_init(config *c)
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       No cluster directory (ClusterLockDir removed)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -163,6 +224,7 @@ void config_init(config *c)
 void config_free(config *c)
 {
     BLK_IN(c, config);
+    struct dsc$descriptor_a hosts;      /* a host list, as the table it is */
     int i;
     str$free1_dx(&c->external_url);
     str$free1_dx(&c->internal_url);
@@ -177,9 +239,11 @@ void config_free(config *c)
     str$free1_dx(&c->font_aliases);
     url_free(&c->ext);
     url_free(&c->intl);
-    for (i = 0; i < c->nallowed; i++) str$free1_dx(&c->allowed[i]);
+    ARR_OF(hosts, c->allowed);
+    for (i = 0; i < c->nallowed; i++) str$free1_dx(host_at(&hosts, i));
     str$free1_dx(&c->frame_ancestors);
-    for (i = 0; i < c->nviewer; i++) str$free1_dx(&c->viewer[i]);
+    ARR_OF(hosts, c->viewer);
+    for (i = 0; i < c->nviewer; i++) str$free1_dx(host_at(&hosts, i));
     str$free1_dx(&c->viewer_ancestors);
     config_init(c);
 }
@@ -246,6 +310,7 @@ static int err_set(struct dsc$descriptor *err, const struct dsc$descriptor *msg,
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -264,7 +329,7 @@ static int check_base(url_t *u, const struct dsc$descriptor *raw, struct dsc$des
     size_t n = raw->dsc$w_length;
     int ok;
     /* one trailing slash is tolerated ("https://oos.contoso.com/") */
-    dsc_part(&trimmed, raw, 0, n && raw->dsc$a_pointer[n - 1] == '/' ? n - 1 : n);
+    dsc_part(&trimmed, raw, 0, n && ch_at(raw, n - 1) == '/' ? n - 1 : n);
     ok = url_parse(u, &trimmed, &why);
     if (!ok) err_set(err, &m_invalid, &why);
     str$free1_dx(&why);
@@ -288,13 +353,13 @@ static int check_base(url_t *u, const struct dsc$descriptor *raw, struct dsc$des
 *
 * Parameters:
 *
-*       Parameter  Datatype          const/volatile  Input/Output/Both
-*       raw        dsc$descriptor *  const           IN
-*       list       dsc$descriptor *  -               IN/OUT
-*       is_ip      int *             -               OUT
-*       n          int *             -               IN/OUT
-*       what       dsc$descriptor *  const           IN
-*       err        dsc$descriptor *  -               IN/OUT
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       raw        dsc$descriptor *    const           IN
+*       list       dsc$descriptor_a *  const           IN
+*       is_ip      dsc$descriptor_a *  const           IN
+*       n          int *               -               IN/OUT
+*       what       dsc$descriptor *    const           IN
+*       err        dsc$descriptor *    -               IN/OUT
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if raw, what or
 *               err are not a valid descriptor.
@@ -303,14 +368,20 @@ static int check_base(url_t *u, const struct dsc$descriptor *raw, struct dsc$des
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int parse_hosts(const struct dsc$descriptor *raw, struct dsc$descriptor *list, int *is_ip, int *n,
-                       const struct dsc$descriptor *what, struct dsc$descriptor *err)
+static int parse_hosts(const struct dsc$descriptor *raw, const struct dsc$descriptor_a *list,
+                       const struct dsc$descriptor_a *is_ip, int *n, const struct dsc$descriptor *what,
+                       struct dsc$descriptor *err)
 {
     DSC_IN(raw);
+    DSC_IN(what);
+    DSC_IN(err);
+    ARR_IN(list);
+    ARR_IN(is_ip);
     DSC_IN(what);
     DSC_IN(err);
     static const $DESCRIPTOR(m_many, "too many entries");
@@ -320,7 +391,7 @@ static int parse_hosts(const struct dsc$descriptor *raw, struct dsc$descriptor *
     static const $DESCRIPTOR(k_slash, "/");
     size_t pos = 0, len = raw->dsc$w_length;
     int i;
-    for (i = 0; i < *n; i++) str$free1_dx(&list[i]);
+    for (i = 0; i < *n; i++) str$free1_dx(host_at(list, i));
     *n = 0;
     while (pos < len) {
         size_t e = pos;
@@ -329,8 +400,8 @@ static int parse_hosts(const struct dsc$descriptor *raw, struct dsc$descriptor *
         $DESCRIPTOR_D(why);
         url_t probe;
         int ok;
-        const char *p = raw->dsc$a_pointer;
-        while (e < len && p[e] != ';' && p[e] != ',' && p[e] != ' ' && p[e] != '\t')
+        while (e < len && ch_at(raw, e) != ';' && ch_at(raw, e) != ',' && ch_at(raw, e) != ' ' &&
+               ch_at(raw, e) != '\t')
             e++;
         dsc_part(&item, raw, pos, e - pos);
         pos = e + 1;
@@ -339,7 +410,7 @@ static int parse_hosts(const struct dsc$descriptor *raw, struct dsc$descriptor *
          * the string starts with it) */
         if (str$position(&item, &k_star, NULL) == 1) dsc_part(&item, &item, 2, DSC_MAX);
         else if (str$position(&item, &k_dot, NULL) == 1) dsc_part(&item, &item, 1, DSC_MAX);
-        if (*n == MAX_ALLOWED_HOSTS) {
+        if ((size_t) *n == arr_count(list) || (size_t) *n == arr_count(is_ip)) {
             str$concat(err, what, &k_sep, &m_many, DSC_END);
             return 0;
         }
@@ -347,14 +418,14 @@ static int parse_hosts(const struct dsc$descriptor *raw, struct dsc$descriptor *
         ok = $VMS_STATUS_SUCCESS(str$concat(&probe_s, &k_https, &item, DSC_END)) &&
              url_parse(&probe, &probe_s, &why) && str$compare_eql(&probe.path, &k_slash) == 0 &&
              !probe.port_explicit;
-        dsc_init(&list[*n]);
-        if (ok) ok = $VMS_STATUS_SUCCESS(str$copy_dx(&list[*n], &probe.host));
-        is_ip[*n] = probe.host_is_ip;
+        dsc_init(host_at(list, *n));
+        if (ok) ok = $VMS_STATUS_SUCCESS(str$copy_dx(host_at(list, *n), &probe.host));
+        arr_set_int(is_ip, (size_t) *n, probe.host_is_ip);
         url_free(&probe);
         str$free1_dx(&probe_s);
         str$free1_dx(&why);
         if (!ok) {
-            str$free1_dx(&list[*n]);
+            str$free1_dx(host_at(list, *n));
             str$concat(err, what, &k_sep, &m_invalid, &item, DSC_END);
             return 0;
         }
@@ -372,12 +443,12 @@ static int parse_hosts(const struct dsc$descriptor *raw, struct dsc$descriptor *
 *
 * Parameters:
 *
-*       Parameter  Datatype          const/volatile  Input/Output/Both
-*       out        dsc$descriptor *  -               IN/OUT
-*       list       dsc$descriptor *  const           IN
-*       is_ip      int *             const           IN
-*       n          int               -               IN
-*       http       int               -               IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       out        dsc$descriptor *    -               IN/OUT
+*       list       dsc$descriptor_a *  const           IN
+*       is_ip      dsc$descriptor_a *  const           IN
+*       n          int                 -               IN
+*       http       int                 -               IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
 *               valid descriptor.
@@ -386,31 +457,36 @@ static int parse_hosts(const struct dsc$descriptor *raw, struct dsc$descriptor *
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static unsigned int add_ancestors(struct dsc$descriptor *out, const struct dsc$descriptor *list,
-                                  const int *is_ip, int n, int http)
+static unsigned int add_ancestors(struct dsc$descriptor *out, const struct dsc$descriptor_a *list,
+                                  const struct dsc$descriptor_a *is_ip, int n, int http)
 {
     DSC_IN(out);
+    ARR_IN(list);
+    ARR_IN(is_ip);
     static const $DESCRIPTOR(k_sub, " https://*.");
     static const $DESCRIPTOR(k_http, " http://");
     static const $DESCRIPTOR(k_anyport, ":*");
     int i;
     unsigned int st = SS$_NORMAL;
     for (i = 0; i < n && $VMS_STATUS_SUCCESS(st); i++) {
+        const struct dsc$descriptor *host = host_at(list, i);
+        int ip = arr_int(is_ip, (size_t) i);
         /* an IPv6 literal is written in brackets */
-        const struct dsc$descriptor *lb = is_ip[i] == 6 ? &k_lbr : NULL;
-        const struct dsc$descriptor *rb = is_ip[i] == 6 ? &k_rbr : NULL;
+        const struct dsc$descriptor *lb = ip == 6 ? &k_lbr : NULL;
+        const struct dsc$descriptor *rb = ip == 6 ? &k_rbr : NULL;
         if (out->dsc$w_length) st = str$append(out, &k_blank);
         if ($VMS_STATUS_SUCCESS(st))
-            st = lb ? str$concat(out, out, &k_https, lb, &list[i], rb, DSC_END)
-                    : str$concat(out, out, &k_https, &list[i], DSC_END);
-        if ($VMS_STATUS_SUCCESS(st) && !is_ip[i]) st = str$concat(out, out, &k_sub, &list[i], DSC_END);
+            st = lb ? str$concat(out, out, &k_https, lb, host, rb, DSC_END)
+                    : str$concat(out, out, &k_https, host, DSC_END);
+        if ($VMS_STATUS_SUCCESS(st) && !ip) st = str$concat(out, out, &k_sub, host, DSC_END);
         if ($VMS_STATUS_SUCCESS(st) && http)
-            st = lb ? str$concat(out, out, &k_http, lb, &list[i], rb, &k_anyport, DSC_END)
-                    : str$concat(out, out, &k_http, &list[i], &k_anyport, DSC_END);
+            st = lb ? str$concat(out, out, &k_http, lb, host, rb, &k_anyport, DSC_END)
+                    : str$concat(out, out, &k_http, host, &k_anyport, DSC_END);
     }
     return st;
 }
@@ -438,6 +514,7 @@ static unsigned int add_ancestors(struct dsc$descriptor *out, const struct dsc$d
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -467,6 +544,7 @@ int config_finish(config *c, struct dsc$descriptor *err)
     static const $DESCRIPTOR(n_allowed, "AllowedHosts");
     static const $DESCRIPTOR(n_viewer, "OnlineViewerHosts");
     static const $DESCRIPTOR(k_quote, "\"");
+    struct dsc$descriptor_a allowed, allowed_ip, viewer, viewer_ip;
     unsigned int st;
 
     if (!c->external_url.dsc$w_length) return err_set(err, &m_noext, NULL);
@@ -497,11 +575,16 @@ int config_finish(config *c, struct dsc$descriptor *err)
         str$find_first_in_set(&c->worker_path, &k_quote))
         return err_set(err, &m_quotes, NULL);
 
-    if (!parse_hosts(&c->allowed_hosts, c->allowed, c->allowed_ip, &c->nallowed, &n_allowed, err))
+    /* the host lists and their IP marks, as the tables they are */
+    ARR_OF(allowed, c->allowed);
+    ARR_OF(allowed_ip, c->allowed_ip);
+    ARR_OF(viewer, c->viewer);
+    ARR_OF(viewer_ip, c->viewer_ip);
+    if (!parse_hosts(&c->allowed_hosts, &allowed, &allowed_ip, &c->nallowed, &n_allowed, err))
         return 0;
     if (c->nallowed == 0) return err_set(err, &m_noallowed, NULL);
     /* may be empty: then the Online Viewers are off */
-    if (!parse_hosts(&c->viewer_hosts, c->viewer, c->viewer_ip, &c->nviewer, &n_viewer, err))
+    if (!parse_hosts(&c->viewer_hosts, &viewer, &viewer_ip, &c->nviewer, &n_viewer, err))
         return 0;
 
     /* CSP frame-ancestors: our frame may only be embedded by allowed hosts.
@@ -509,10 +592,10 @@ int config_finish(config *c, struct dsc$descriptor *err)
      * (the embed code of the start page). Those pages may sit on a WOPI
      * host or on a host the documents come from; nowhere else. */
     str$free1_dx(&c->frame_ancestors);
-    st = add_ancestors(&c->frame_ancestors, c->allowed, c->allowed_ip, c->nallowed, c->allow_http);
+    st = add_ancestors(&c->frame_ancestors, &allowed, &allowed_ip, c->nallowed, c->allow_http);
     if ($VMS_STATUS_SUCCESS(st)) st = str$copy_dx(&c->viewer_ancestors, &c->frame_ancestors);
     if ($VMS_STATUS_SUCCESS(st))
-        st = add_ancestors(&c->viewer_ancestors, c->viewer, c->viewer_ip, c->nviewer,
+        st = add_ancestors(&c->viewer_ancestors, &viewer, &viewer_ip, c->nviewer,
                            c->allow_http || c->viewer_http);
     if (!$VMS_STATUS_SUCCESS(st)) return err_set(err, &m_memory, NULL);
 
@@ -548,12 +631,12 @@ int config_finish(config *c, struct dsc$descriptor *err)
 *
 * Parameters:
 *
-*       Parameter   Datatype          const/volatile  Input/Output/Both
-*       list        dsc$descriptor *  const           IN
-*       list_ip     int *             const           IN
-*       n           int               -               IN
-*       host        dsc$descriptor *  const           IN
-*       host_is_ip  int               -               IN
+*       Parameter   Datatype            const/volatile  Input/Output/Both
+*       list        dsc$descriptor_a *  const           IN
+*       list_ip     dsc$descriptor_a *  const           IN
+*       n           int                 -               IN
+*       host        dsc$descriptor *    const           IN
+*       host_is_ip  int                 -               IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if host is not
 *               a valid descriptor.
@@ -562,27 +645,32 @@ int config_finish(config *c, struct dsc$descriptor *err)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int host_in(const struct dsc$descriptor *list, const int *list_ip, int n,
+static int host_in(const struct dsc$descriptor_a *list, const struct dsc$descriptor_a *list_ip, int n,
                    const struct dsc$descriptor *host, int host_is_ip)
 {
     DSC_IN(host);
-    int i;
+    ARR_IN(list);
+    ARR_IN(list_ip);
+    DSC_IN(host);
+    int i, in = 0;
     size_t hl = host->dsc$w_length;
-    for (i = 0; i < n; i++) {
-        const struct dsc$descriptor *a = &list[i];
+    for (i = 0; !in && i < n; i++) {
+        const struct dsc$descriptor *a = host_at(list, i);
         size_t al = a->dsc$w_length;
-        if (str$compare_eql(host, a) == 0) return 1;
-        if (!host_is_ip && !list_ip[i] && hl > al + 1 && host->dsc$a_pointer[hl - al - 1] == '.') {
-            struct dsc$descriptor tail;
+        struct dsc$descriptor tail;
+        in = str$compare_eql(host, a) == 0;
+        /* a subdomain: the entry at the end, after a dot */
+        if (!in && !host_is_ip && !arr_int(list_ip, (size_t) i) && hl > al + 1 && ch_at(host, hl - al - 1) == '.') {
             dsc_part(&tail, host, hl - al, al);
-            if (str$compare_eql(&tail, a) == 0) return 1;
+            in = str$compare_eql(&tail, a) == 0;
         }
     }
-    return 0;
+    return in;
 }
 
 /*
@@ -607,6 +695,7 @@ static int host_in(const struct dsc$descriptor *list, const int *list_ip, int n,
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -616,7 +705,10 @@ int policy_host_allowed(const config *c, const url_t *u)
     BLK_IN(c, config);
     BLK_IN(u, url_t);
     if (!u->https && !c->allow_http) return 0;
-    return host_in(c->allowed, c->allowed_ip, c->nallowed, &u->host, u->host_is_ip);
+    struct dsc$descriptor_a hosts, ips;
+    ARR_OF(hosts, c->allowed);
+    ARR_OF(ips, c->allowed_ip);
+    return host_in(&hosts, &ips, c->nallowed, &u->host, u->host_is_ip);
 }
 
 /*
@@ -637,6 +729,7 @@ int policy_host_allowed(const config *c, const url_t *u)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -644,12 +737,11 @@ int policy_host_allowed(const config *c, const url_t *u)
 static int dot_segment(const struct dsc$descriptor *seg)
 {
     DSC_IN(seg);
-    const char *p = seg->dsc$a_pointer;
     size_t n = seg->dsc$w_length, i = 0, dots = 0;
     while (i < n) {
-        if (p[i] == '.') {
+        if (ch_at(seg, i) == '.') {
             i++;
-        } else if (i + 2 < n && p[i] == '%' && p[i + 1] == '2' && (p[i + 2] == 'e' || p[i + 2] == 'E')) {
+        } else if (i + 2 < n && ch_at(seg, i) == '%' && ch_at(seg, i + 1) == '2' && (ch_at(seg, i + 2) == 'e' || ch_at(seg, i + 2) == 'E')) {
             i += 3;
         } else {
             return 0;
@@ -678,6 +770,7 @@ static int dot_segment(const struct dsc$descriptor *seg)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -689,9 +782,9 @@ static int starts_wopi(const struct dsc$descriptor *seg)
     size_t i;
     if (seg->dsc$w_length < k_wopi.dsc$w_length) return 0;
     for (i = 0; i < k_wopi.dsc$w_length; i++) {
-        char c = seg->dsc$a_pointer[i];
-        if (c >= 'A' && c <= 'Z') c = (char) (c - 'A' + 'a');
-        if (c != k_wopi.dsc$a_pointer[i]) return 0;
+        unsigned c = ch_at(seg, i);
+        if (c >= 'A' && c <= 'Z') c = c - 'A' + 'a';
+        if (c != ch_at(&k_wopi, i)) return 0;
     }
     return 1;
 }
@@ -718,6 +811,7 @@ static int starts_wopi(const struct dsc$descriptor *seg)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       Was is_files; compares with any word
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -729,9 +823,9 @@ static int is_word(const struct dsc$descriptor *seg, const struct dsc$descriptor
     size_t i, n = seg->dsc$w_length;
     if (n != word->dsc$w_length) return 0;
     for (i = 0; i < n; i++) {
-        char c = seg->dsc$a_pointer[i];
-        if (c >= 'A' && c <= 'Z') c = (char) (c - 'A' + 'a');
-        if (c != word->dsc$a_pointer[i]) return 0;
+        unsigned c = ch_at(seg, i);
+        if (c >= 'A' && c <= 'Z') c = c - 'A' + 'a';
+        if (c != ch_at(word, i)) return 0;
     }
     return 1;
 }
@@ -759,6 +853,7 @@ static int is_word(const struct dsc$descriptor *seg, const struct dsc$descriptor
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       Was policy_wopisrc_path; folders as well
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -768,22 +863,21 @@ int policy_wopisrc_kind(const struct dsc$descriptor *path)
     DSC_IN(path);
     static const $DESCRIPTOR(k_files, "files");
     static const $DESCRIPTOR(k_folders, "folders");
-    const char *p = path->dsc$a_pointer;
     size_t n = path->dsc$w_length, i = 0, seg, len;
     struct dsc$descriptor part;
     int prev_wopi = 0, after = 0, shape = 0;
     while (i < n) {
-        if (p[i] != '/') return 0;                 /* a path starts with a slash */
+        if (ch_at(path, i) != '/') return 0;                 /* a path starts with a slash */
         seg = ++i;
-        while (i < n && p[i] != '/') i++;
+        while (i < n && ch_at(path, i) != '/') i++;
         len = i - seg;
         dsc_part(&part, path, seg, len);
         if (dot_segment(&part)) return 0;
         {
             size_t k;
             for (k = seg; k + 2 < i; k++) {
-                if (p[k] == '%' && ((p[k + 1] == '2' && (p[k + 2] == 'f' || p[k + 2] == 'F')) ||
-                                    (p[k + 1] == '5' && (p[k + 2] == 'c' || p[k + 2] == 'C'))))
+                if (ch_at(path, k) == '%' && ((ch_at(path, k + 1) == '2' && (ch_at(path, k + 2) == 'f' || ch_at(path, k + 2) == 'F')) ||
+                                    (ch_at(path, k + 1) == '5' && (ch_at(path, k + 2) == 'c' || ch_at(path, k + 2) == 'C'))))
                     return 0;
             }
         }
@@ -850,6 +944,7 @@ int policy_wopisrc_path(const struct dsc$descriptor *path)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -858,7 +953,10 @@ int policy_viewer_host(const config *c, const struct dsc$descriptor *host, int h
 {
     BLK_IN(c, config);
     DSC_IN(host);
-    return c->nviewer > 0 && host_in(c->viewer, c->viewer_ip, c->nviewer, host, host_is_ip);
+    struct dsc$descriptor_a hosts, ips;
+    ARR_OF(hosts, c->viewer);
+    ARR_OF(ips, c->viewer_ip);
+    return c->nviewer > 0 && host_in(&hosts, &ips, c->nviewer, host, host_is_ip);
 }
 
 /*
@@ -907,6 +1005,7 @@ static int path_sep(char c)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -916,7 +1015,7 @@ static int vanishing_name(const struct dsc$descriptor *name)
     DSC_IN(name);
     size_t i;
     for (i = 0; i < name->dsc$w_length; i++) {
-        if (name->dsc$a_pointer[i] != '.' && name->dsc$a_pointer[i] != ' ') return 0;
+        if (ch_at(name, i) != '.' && ch_at(name, i) != ' ') return 0;
     }
     return 1;
 }
@@ -960,6 +1059,7 @@ static int vanishing_name(const struct dsc$descriptor *name)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -967,13 +1067,12 @@ static int vanishing_name(const struct dsc$descriptor *name)
 int policy_log_dir(const struct dsc$descriptor *dir)
 {
     DSC_IN(dir);
-    const char *p = dir->dsc$a_pointer;
     size_t n = dir->dsc$w_length, i, start, names = 0, need;
     struct dsc$descriptor name;
-    if (n >= 3 && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' && path_sep(p[2])) {
+    if (n >= 3 && ((ch_at(dir, 0) >= 'A' && ch_at(dir, 0) <= 'Z') || (ch_at(dir, 0) >= 'a' && ch_at(dir, 0) <= 'z')) && ch_at(dir, 1) == ':' && path_sep(ch_at(dir, 2))) {
         i = 3;
         need = 1;                       /* X:\ and at least one name below it */
-    } else if (n >= 2 && path_sep(p[0]) && path_sep(p[1])) {
+    } else if (n >= 2 && path_sep(ch_at(dir, 0)) && path_sep(ch_at(dir, 1))) {
         i = 2;
         need = 3;                       /* \\server\share and a name below it */
     } else {
@@ -981,16 +1080,16 @@ int policy_log_dir(const struct dsc$descriptor *dir)
     }
     /* name by name; doubled separators and trailing ones are passed over */
     while (i < n) {
-        while (i < n && path_sep(p[i])) i++;
+        while (i < n && path_sep(ch_at(dir, i))) i++;
         start = i;
-        while (i < n && !path_sep(p[i])) i++;
+        while (i < n && !path_sep(ch_at(dir, i))) i++;
         if (i == start) break;          /* nothing but separators was left */
         dsc_part(&name, dir, start, i - start);
         if (vanishing_name(&name)) return 0;
         /* "\\?\..." is not a server: an extended-length path, in which the
          * drive or the share comes one name later ("\\.\...", a device, has
          * been refused as a vanishing name already) */
-        if (need == 3 && names == 0 && i - start == 1 && p[start] == '?') return 0;
+        if (need == 3 && names == 0 && i - start == 1 && ch_at(dir, start) == '?') return 0;
         names++;
     }
     return names >= need;
@@ -999,18 +1098,21 @@ int policy_log_dir(const struct dsc$descriptor *dir)
 /*
 * Function: ip4_allowed
 *
-* Description: 1 if the IPv4 address a (four bytes) may be a WOPI host: not
-*              0.0.0.0/8, not link-local 169.254/16, not multicast, reserved or
-*              broadcast (224 and above); loopback 127/8 only if the
-*              configuration allows it. Else 0.
+* Description: 1 if the IPv4 address in a at byte at (four bytes) may be a WOPI
+*              host: not 0.0.0.0/8, not link-local 169.254/16, not multicast,
+*              reserved or broadcast (224 and above); loopback 127/8 only if
+*              the configuration allows it. Else 0.
 *
 * Parameters:
 *
-*       Parameter  Datatype         const/volatile  Input/Output/Both
-*       c          config *         const           IN
-*       a          unsigned char *  const           IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       c          config *            const           IN
+*       a          dsc64$descriptor *  const           IN
+*       at         uint64_t            -               IN
 *
-* Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
+* Side effects: Stops the process with a stack dump (dsc_fatal) if a is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config.
 *
 * Change history:
@@ -1018,17 +1120,21 @@ int policy_log_dir(const struct dsc$descriptor *dir)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int ip4_allowed(const config *c, const unsigned char *a)
+static int ip4_allowed(const config *c, const struct dsc64$descriptor *a, uint64_t at)
 {
     BLK_IN(c, config);
-    if (a[0] == 0) return 0;                                  /* 0.0.0.0/8      */
-    if (a[0] == 127) return c->allow_loopback;                /* loopback       */
-    if (a[0] == 169 && a[1] == 254) return 0;                 /* link-local     */
-    if (a[0] >= 224) return 0;                                /* multicast, 240/4, broadcast */
+    DSC64_IN(a);
+    /* the first two bytes decide; rd_u8 tests each against a */
+    unsigned b0 = rd_u8(a, at), b1 = rd_u8(a, at + 1u);
+    if (b0 == 0) return 0;                                    /* 0.0.0.0/8      */
+    if (b0 == 127) return c->allow_loopback;                  /* loopback       */
+    if (b0 == 169 && b1 == 254) return 0;                     /* link-local     */
+    if (b0 >= 224) return 0;                                  /* multicast, 240/4, broadcast */
     return 1;
 }
 
@@ -1050,12 +1156,14 @@ static int ip4_allowed(const config *c, const unsigned char *a)
 *
 * Parameters:
 *
-*       Parameter  Datatype         const/volatile  Input/Output/Both
-*       c          config *         const           IN
-*       family     int              -               IN
-*       a          unsigned char *  const           IN
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       c          config *            const           IN
+*       family     int                 -               IN
+*       a          dsc64$descriptor *  const           IN
 *
-* Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
+* Side effects: Stops the process with a stack dump (dsc_fatal) if a is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config.
 *
 * Change history:
@@ -1063,29 +1171,36 @@ static int ip4_allowed(const config *c, const unsigned char *a)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-int policy_ip_allowed(const config *c, int family, const unsigned char *a)
+int policy_ip_allowed(const config *c, int family, const struct dsc64$descriptor *a)
 {
     BLK_IN(c, config);
-    static const unsigned char mapped[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF };
-    static const unsigned char nat64[12] = { 0, 0x64, 0xFF, 0x9B, 0, 0, 0, 0, 0, 0, 0, 0 };
+    DSC64_IN(a);
+    static const unsigned char mapped_[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF };
+    static const unsigned char nat64_[12] = { 0, 0x64, 0xFF, 0x9B, 0, 0, 0, 0, 0, 0, 0, 0 };
+    static const $BYTES64(mapped, mapped_);
+    static const $BYTES64(nat64, nat64_);
     int i;
-    if (family == 4) return ip4_allowed(c, a);
-    if (family != 6) return 0;
-    if (mem_eq(a, mapped, 12) || mem_eq(a, nat64, 12)) return ip4_allowed(c, a + 12);
-    if (a[0] == 0x20 && a[1] == 0x02) return ip4_allowed(c, a + 2);
-    for (i = 0; i < 12 && a[i] == 0; i++)
+    if (family != 4 && family != 6) return 0;
+    /* an address shorter than its family's is the caller's mistake: it
+     * would be judged by bytes that are not there */
+    PROGRAM_ERROR_IF(a->dsc64$q_length < (family == 6 ? 16u : 4u), "an address shorter than its family's");
+    if (family == 4) return ip4_allowed(c, a, 0);
+    if (rd_eq(a, 0, &mapped) || rd_eq(a, 0, &nat64)) return ip4_allowed(c, a, 12);
+    if (rd_u8(a, 0) == 0x20 && rd_u8(a, 1) == 0x02) return ip4_allowed(c, a, 2);
+    for (i = 0; i < 12 && rd_u8(a, (uint64_t) i) == 0; i++)
         ;
     if (i == 12) {
         /* ::/96 - of which only ::1 is an address */
-        if (a[12] == 0 && a[13] == 0 && a[14] == 0 && a[15] == 1) return c->allow_loopback;
+        if (rd_be32(a, 12) == 1u) return c->allow_loopback;
         return 0;                                             /* ::, ::a.b.c.d  */
     }
-    if (a[0] == 0xFE && (a[1] & 0xC0) == 0x80) return 0;      /* fe80::/10      */
-    if (a[0] == 0xFF) return 0;                               /* multicast      */
+    if (rd_u8(a, 0) == 0xFE && (rd_u8(a, 1) & 0xC0) == 0x80) return 0;   /* fe80::/10 */
+    if (rd_u8(a, 0) == 0xFF) return 0;                       /* multicast      */
     return 1;
 }
 
@@ -1108,6 +1223,7 @@ int policy_ip_allowed(const config *c, int family, const unsigned char *a)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1124,12 +1240,12 @@ int policy_app_for(const struct dsc$descriptor *filename, struct dsc$descriptor 
     dsc_part(&e, filename, (size_t) dot, DSC_MAX);
     if (e.dsc$w_length == 0 || e.dsc$w_length > 8) return APP_NONE;
     for (i = 0; i < policy_nexts; i++) {
-        const struct dsc$descriptor *k = &policy_exts[i].ext;
+        const struct dsc$descriptor *k = &policy_ext(i)->ext;
         /* the table holds ASCII constants, so the case-blind comparison
          * is exact once the lengths match */
         if (e.dsc$w_length == k->dsc$w_length && str$case_blind_compare(&e, k) == 0) {
             if (!$VMS_STATUS_SUCCESS(str$copy_dx(ext, k))) return APP_NONE;
-            return policy_exts[i].app;
+            return policy_ext(i)->app;
         }
     }
     return APP_NONE;

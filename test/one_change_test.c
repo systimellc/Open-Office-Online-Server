@@ -1,0 +1,420 @@
+/*
+ * Copyright (C) Bruli, 2026
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ *
+ * one_change_test.c - the requests that change a page through cobalt
+ * (onepkg.c, "changes to a page"; onepkg.h): made from a section's cobalt
+ * answer (--in, as one_pack.cobalt_answer writes it) for its page --page
+ * (from 1), whose identities the model gives (one_doc_page_ids), and
+ * written to --out for one_change_check.py, which applies the request as a
+ * host does and reads what the host then holds with the server's own view.
+ * One change a run (--op):
+ *
+ *   rich     a new outline with what a paragraph can have: a heading, runs
+ *            bold, italic and coloured, highlighted, of another font and
+ *            size and struck through, superscript; bullets and numbers;
+ *            three levels; an empty paragraph (one_pkg_put_outline);
+ *   rewrite  the page's last outline with its first paragraph kept and the
+ *            others replaced: a heading and a bullet with a bold run;
+ *   rewrite-first  the page's first outline - the sample's own, a text and
+ *            a picture - with its text replaced by one with a bold word
+ *            and its picture kept;
+ *   picture  a picture at 3, 20 half-inches, shown 4 by 2, of the size 8 by
+ *            4, with a web version (one_pkg_new_picture) - the picture's
+ *            file 120000 bytes, longer than a stream object's short header
+ *            holds;
+ *   remove   the page's last child taken off it (one_pkg_remove).
+ *
+ * For every op it checks first what must be refused, each with a reason and
+ * nothing returned: for rich, a spec whose first paragraph is not of level
+ * 1, a level that jumps two steps, a run that does not end at its text's
+ * end, an unknown style, a format with an unknown flag, a font name that is
+ * not ASCII, more than 48 formats; for picture, a place off the page, no
+ * picture, an extension that is neither PNG nor JPEG; for remove, a child
+ * that is not on the page. And that the same random bytes give the same
+ * request, byte for byte.
+ *
+ * Libc harness; the writer it drives is pure vmsrt.
+ *   ./one_change_test --in answer.bin --out request.bin --op rich [--page 1]
+ */
+#include "onepkg.h"
+#include "onemodel.h"
+#include "one_test.h"
+#include "lib$routines.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* xorshift64*, as in one_page_test: repeatable GUIDs, a seed of its own
+ * (one_new_test's or one_outline_test's would give this request the GUID of
+ * the section or the outline those tests made) */
+static uint64_t rng_state;
+static int test_rnd(struct dsc$descriptor *out)
+{
+    uint8_t *b = (uint8_t *) out->dsc$a_pointer;
+    size_t i, n = out->dsc$w_length;
+    for (i = 0; i < n; i++) {
+        rng_state ^= rng_state >> 12; rng_state ^= rng_state << 25; rng_state ^= rng_state >> 27;
+        b[i] = (uint8_t) ((rng_state * 0x2545F4914F6CDD1Dull) >> 56);
+    }
+    return 1;
+}
+
+static int fails;
+#define CHECK(cond, what) do { if (cond) printf("  ok   %s\n", what); else { printf("  FAIL %s\n", what); fails++; } } while (0)
+#define CREATED 134420688000000000ull   /* 2026-12-18 12:00 UTC as a FILETIME */
+
+static one_xguid g_space, g_page;
+
+/* a 1 x 1 PNG, the colour of the editor's frame: the web version */
+static const uint8_t K_PNG[69] = {
+    0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A,0x00,0x00,0x00,0x0D,0x49,0x48,0x44,0x52,0x00,0x00,0x00,0x01,0x00,
+    0x00,0x00,0x01,0x08,0x02,0x00,0x00,0x00,0x90,0x77,0x53,0xDE,0x00,0x00,0x00,0x0C,0x49,0x44,0x41,0x54,0x78,
+    0x9C,0x63,0x28,0x97,0x5C,0x05,0x00,0x02,0x45,0x01,0x3B,0x5D,0xBB,0x1D,0x03,0x00,0x00,0x00,0x00,0x49,0x45,
+    0x4E,0x44,0xAE,0x42,0x60,0x82 };
+
+/* ---- building an outline spec ------------------------------------------- */
+#define MAXP 16
+#define MAXR 32
+static one_para  g_paras[MAXP];
+static one_run   g_runs[MAXR];
+static one_fmt   g_fmts[64];
+static uint8_t   g_text[4096];
+static size_t    g_np, g_nr, g_nf, g_tl;
+
+static void spec_reset(void) { g_np = g_nr = g_nf = g_tl = 0; mem_fill(g_paras, 0, sizeof g_paras); }
+
+static uint32_t fmt(uint32_t flags, uint32_t colour, uint32_t highlight, uint32_t size2, const char *font)
+{
+    one_fmt *f = &g_fmts[g_nf];
+    mem_fill(f, 0, sizeof *f);
+    f->flags = flags;
+    f->colour = colour;
+    f->highlight = highlight;
+    f->size2 = size2;
+    if (font) mem_move(f->font, font, strlen(font) < ONE_FMT_FONT_MAX ? strlen(font) : ONE_FMT_FONT_MAX - 1);
+    return (uint32_t) g_nf++;
+}
+
+/* a paragraph of level, style and list; its runs added by run() */
+static one_para *para(uint32_t level, uint32_t style, uint32_t list)
+{
+    one_para *p = &g_paras[g_np++];
+    p->level = level;
+    p->style = style;
+    p->list = list;
+    p->text_at = g_tl;
+    p->run_at = (uint32_t) g_nr;
+    return p;
+}
+
+/* a run of ASCII text in format f, at the end of paragraph p */
+static void run(one_para *p, const char *z, uint32_t f)
+{
+    size_t i, n = strlen(z);
+    for (i = 0; i < n; i++) { g_text[g_tl++] = (uint8_t) z[i]; g_text[g_tl++] = 0; }
+    p->text_len += 2u * n;
+    g_runs[g_nr].end = (uint32_t) (p->text_len / 2u);
+    g_runs[g_nr].fmt = f;
+    g_nr++;
+    p->nruns++;
+}
+
+static void spec_of(one_outline_spec *s)
+{
+    mem_fill(s, 0, sizeof *s);
+    blk_init(&s->blk, one_outline_spec_BID, sizeof *s);
+    dsc64_view(&s->text, g_text, g_tl);
+    s->paras = *TA(g_paras, g_np);
+    s->runs = *TA(g_runs, g_nr);
+    s->fmts = *TA(g_fmts, g_nf);
+}
+
+/* the spec of op rich (the head comment) */
+static void spec_rich(void)
+{
+    uint32_t plain, bold, red, mark, mono, sup;
+    one_para *p;
+    spec_reset();
+    plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+    bold = fmt(ONE_FMT_BOLD, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+    red = fmt(ONE_FMT_ITALIC, 0x000000FFu, ONE_FMT_COLOUR_NONE, 0, NULL);
+    mark = fmt(0, ONE_FMT_COLOUR_NONE, 0x0000FFFFu, 0, NULL);
+    mono = fmt(ONE_FMT_STRIKE, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 24u, "Courier New");
+    sup = fmt(ONE_FMT_SUPER, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+    p = para(1, ONE_STYLE_H1, ONE_LIST_NONE);
+    run(p, "Heading", plain);
+    p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+    run(p, "Bold", bold);
+    run(p, " and ", plain);
+    run(p, "italic red", red);
+    p = para(1, ONE_STYLE_P, ONE_LIST_BULLET);
+    run(p, "First bullet", plain);
+    p = para(2, ONE_STYLE_P, ONE_LIST_BULLET);
+    run(p, "Nested ", plain);
+    run(p, "marked", mark);
+    p = para(3, ONE_STYLE_P, ONE_LIST_NONE);
+    run(p, "Third level", plain);
+    p = para(1, ONE_STYLE_P, ONE_LIST_NUMBER);
+    run(p, "One", plain);
+    p = para(1, ONE_STYLE_P, ONE_LIST_NUMBER);
+    run(p, "Two", plain);
+    p = para(1, ONE_STYLE_CODE, ONE_LIST_NONE);
+    run(p, "struck", mono);
+    p = para(1, ONE_STYLE_P, ONE_LIST_NONE);              /* an empty one */
+    p = para(2, ONE_STYLE_H2, ONE_LIST_NONE);
+    run(p, "E=mc", plain);
+    run(p, "2", sup);
+    (void) p;
+}
+
+static void write_out(const char *path, const struct dsc64$descriptor *req)
+{
+    FILE *f;
+    if (!path || !req->dsc64$pq_pointer) return;
+    f = fopen(path, "wb");
+    if (f) { fwrite(req->dsc64$pq_pointer, 1, (size_t) req->dsc64$q_length, f); fclose(f); printf("       wrote %s\n", path); }
+    else { printf("  FAIL cannot write %s\n", path); fails++; }
+}
+
+/* the page's last child of kind k (any kind where k is ONE_UNKNOWN) */
+static const one_node *last_child(const one_node *page, one_kind k)
+{
+    const one_node *c, *last = NULL;
+    for (c = page->first_child; c; c = c->next)
+        if (c->kind != ONE_TITLE && (k == ONE_UNKNOWN || c->kind == k)) last = c;
+    return last;
+}
+
+static void key_of(const one_node *n, one_xguid *x)
+{
+    mem_move(x->guid, n->oid_guid, 16);
+    x->n = n->oid_n;
+}
+
+/* a spec refused: with a reason, nothing returned */
+static void refused(const struct dsc64$descriptor *answer, const char *what)
+{
+    one_outline_spec s;
+    struct dsc64$descriptor none;
+    const struct dsc$descriptor *why = NULL;
+    unsigned int st;
+    spec_of(&s);
+    rng_state = 0x94D049BB133111EBull;
+    st = one_pkg_put_outline(0, answer, test_rnd, &g_space, &g_page, NULL, 2.0f, 6.0f, 12.0f, &s, CREATED, &none,
+                             &why);
+    CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, what);
+}
+
+int main(int argc, char **argv)
+{
+    const char *inpath = NULL, *outpath = NULL, *op = "rich";
+    uint8_t *ans = NULL;
+    size_t alen = 0, i;
+    unsigned long pageno = 1;
+    struct dsc64$descriptor answer, req, again, none;
+    const struct dsc$descriptor *why = NULL;
+    unsigned int st, zone = 0;
+    struct dsc$descriptor zn;
+    one_outline_spec s;
+    const one_node *page;
+    one_doc *doc;
+    long len;
+    FILE *f;
+    int a;
+    for (a = 1; a < argc; a++) {
+        if (!strcmp(argv[a], "--in") && a + 1 < argc) inpath = argv[++a];
+        else if (!strcmp(argv[a], "--out") && a + 1 < argc) outpath = argv[++a];
+        else if (!strcmp(argv[a], "--page") && a + 1 < argc) pageno = strtoul(argv[++a], NULL, 10);
+        else if (!strcmp(argv[a], "--op") && a + 1 < argc) op = argv[++a];
+    }
+    printf("== a change to a page through cobalt: %s\n", op);
+    if (!inpath || !(f = fopen(inpath, "rb"))) { printf("  FAIL no section's cobalt answer (--in)\n"); return 1; }
+    fseek(f, 0, SEEK_END);
+    len = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (len > 0) ans = (uint8_t *) malloc((size_t) len);
+    if (ans) alen = fread(ans, 1, (size_t) len, f);
+    fclose(f);
+    if (!ans || alen != (size_t) len) { printf("  FAIL cannot read %s\n", inpath); return 1; }
+    dsc64_view(&answer, ans, alen);
+    dsc_view(&zn, "CHANGE", 6);
+    lib$create_vm_zone(&zone, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &zn, NULL, NULL);
+    doc = one_doc_open(zone, &answer, &why);
+    CHECK(doc && pageno >= 1 && one_doc_page_ids(doc, pageno - 1, &g_space, &g_page),
+          "the model gives the page's object space and page node (one_doc_page_ids)");
+    if (!doc || pageno < 1 || !one_doc_page_ids(doc, pageno - 1, &g_space, &g_page)) return 1;
+    page = one_doc_page(doc, pageno - 1);
+    dsc64_init(&req);
+    dsc64_init(&again);
+
+    if (!strcmp(op, "rich")) {
+        /* what must be refused */
+        spec_rich(); g_paras[0].level = 2;
+        refused(&answer, "a first paragraph of level 2: refused, with a reason, nothing returned");
+        spec_rich(); g_paras[4].level = 4;
+        refused(&answer, "a level two steps deeper than the one before: refused, with a reason");
+        spec_rich(); g_runs[0].end = 3;
+        refused(&answer, "a run that does not end at its text's end: refused, with a reason");
+        spec_rich(); g_paras[1].style = ONE_STYLE_COUNT;
+        refused(&answer, "an unknown style: refused, with a reason");
+        spec_rich(); g_fmts[1].flags = 0x40u;
+        refused(&answer, "a format with an unknown flag: refused, with a reason");
+        spec_rich(); g_fmts[4].font[0] = 0xC3; g_fmts[4].font[1] = 0xA4;
+        refused(&answer, "a font name that is not ASCII: refused, with a reason");
+        spec_rich();
+        while (g_nf < 49) fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        refused(&answer, "49 formats: refused, with a reason");
+        /* the request, twice */
+        spec_rich();
+        spec_of(&s);
+        rng_state = 0x94D049BB133111EBull;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, NULL, 2.0f, 20.0f, 14.0f, &s, CREATED, &req,
+                                 &why);
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 400, "a new outline with styles, runs, lists and levels: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+        rng_state = 0x94D049BB133111EBull;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, NULL, 2.0f, 20.0f, 14.0f, &s, CREATED,
+                                 &again, &why);
+    } else if (!strcmp(op, "rewrite")) {
+        /* the last outline: its first paragraph kept, the rest new */
+        const one_node *ol = last_child(page, ONE_OUTLINE), *el, *c;
+        one_xguid okey, keep;
+        uint32_t plain, bold;
+        one_para *p;
+        int have = 0;
+        CHECK(ol != NULL, "the page has an outline to rewrite");
+        if (!ol) return 1;
+        key_of(ol, &okey);
+        for (el = ol->first_child; el && !have; el = el->next)
+            if (el->kind == ONE_OUTLINE_ELEMENT)
+                for (c = el->first_child; c && !have; c = c->next)
+                    if (c->kind == ONE_RICH_TEXT) { key_of(c, &keep); have = 1; }
+        CHECK(have, "its first paragraph has a text to keep");
+        if (!have) return 1;
+        spec_reset();
+        plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        bold = fmt(ONE_FMT_BOLD, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        p->keep = 1;
+        p->content = keep;
+        p = para(1, ONE_STYLE_H2, ONE_LIST_NONE);
+        run(p, "Rewritten", plain);
+        p = para(2, ONE_STYLE_P, ONE_LIST_BULLET);
+        run(p, "kept above, ", plain);
+        run(p, "new", bold);
+        run(p, " below", plain);
+        spec_of(&s);
+        rng_state = 0xD6E8FEB86659FD93ull;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, CREATED, &req,
+                                 &why);
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 200, "the outline rewritten, its first paragraph kept: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+        rng_state = 0xD6E8FEB86659FD93ull;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, CREATED,
+                                 &again, &why);
+        /* an outline that is not on the page */
+        okey.n ^= 0x5A5Au;
+        rng_state = 0xD6E8FEB86659FD93ull;
+        why = NULL;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, CREATED,
+                                 &none, &why);
+        CHECK(st == ONE_E_GONE && why && !none.dsc64$pq_pointer,
+              "an outline that is not in the page's space: refused as gone, with a reason");
+    } else if (!strcmp(op, "rewrite-first")) {
+        const one_node *ol = NULL, *el, *c;
+        one_xguid okey, pic;
+        uint32_t plain, bold;
+        one_para *p;
+        int have = 0;
+        for (c = page->first_child; c && !ol; c = c->next)
+            if (c->kind == ONE_OUTLINE) ol = c;
+        CHECK(ol != NULL, "the page has a first outline");
+        if (!ol) return 1;
+        key_of(ol, &okey);
+        for (el = ol->first_child; el && !have; el = el->next)
+            if (el->kind == ONE_OUTLINE_ELEMENT)
+                for (c = el->first_child; c && !have; c = c->next)
+                    if (c->kind == ONE_IMAGE) { key_of(c, &pic); have = 1; }
+        CHECK(have, "it holds a picture to keep");
+        if (!have) return 1;
+        spec_reset();
+        plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        bold = fmt(ONE_FMT_BOLD, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        run(p, "Text", bold);
+        run(p, " of the second revision, which replaces the first.", plain);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        p->keep = 1;
+        p->content = pic;
+        spec_of(&s);
+        rng_state = 0x8EBC6AF09C88C6E3ull;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, CREATED, &req,
+                                 &why);
+        CHECK(st == ONE_S_OK, "the sample's outline rewritten, its picture kept: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+        rng_state = 0x8EBC6AF09C88C6E3ull;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, CREATED,
+                                 &again, &why);
+    } else if (!strcmp(op, "picture")) {
+        static uint8_t big[120000];
+        static const $DESCRIPTOR(k_png, ".png");
+        static const $DESCRIPTOR(k_gif, ".gif");
+        struct dsc64$descriptor pic, web, empty;
+        mem_move(big, K_PNG, 8);                      /* a PNG's signature, then a pattern */
+        for (i = 8; i < sizeof big; i++) big[i] = (uint8_t) (i * 7u + (i >> 9));
+        dsc64_view(&pic, big, sizeof big);
+        dsc64_view(&web, K_PNG, sizeof K_PNG);
+        dsc64_init(&empty);
+        why = NULL;
+        st = one_pkg_new_picture(0, &answer, test_rnd, &g_space, &g_page, -1.0f, 20.0f, 4.0f, 2.0f, 8.0f, 4.0f, &pic,
+                                 &k_png, &web, CREATED, &none, &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, "a picture left of the page: refused, with a reason");
+        why = NULL;
+        st = one_pkg_new_picture(0, &answer, test_rnd, &g_space, &g_page, 3.0f, 20.0f, 4.0f, 2.0f, 8.0f, 4.0f, &empty,
+                                 &k_png, &web, CREATED, &none, &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, "no picture: refused, with a reason");
+        why = NULL;
+        st = one_pkg_new_picture(0, &answer, test_rnd, &g_space, &g_page, 3.0f, 20.0f, 4.0f, 2.0f, 8.0f, 4.0f, &pic,
+                                 &k_gif, &web, CREATED, &none, &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, "a GIF: refused, with a reason");
+        rng_state = 0xA0761D6478BD642Full;
+        st = one_pkg_new_picture(0, &answer, test_rnd, &g_space, &g_page, 3.0f, 20.0f, 4.0f, 2.0f, 8.0f, 4.0f, &pic,
+                                 &k_png, &web, CREATED, &req, &why);
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > sizeof big, "a picture of 120000 bytes with a web version: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+        rng_state = 0xA0761D6478BD642Full;
+        st = one_pkg_new_picture(0, &answer, test_rnd, &g_space, &g_page, 3.0f, 20.0f, 4.0f, 2.0f, 8.0f, 4.0f, &pic,
+                                 &k_png, &web, CREATED, &again, &why);
+    } else if (!strcmp(op, "remove")) {
+        const one_node *last = last_child(page, ONE_UNKNOWN);
+        one_xguid child, nowhere;
+        CHECK(last != NULL, "the page has something to take away");
+        if (!last) return 1;
+        key_of(last, &child);
+        mem_move(&nowhere, &child, sizeof nowhere);
+        nowhere.n ^= 0x5A5Au;
+        why = NULL;
+        st = one_pkg_remove(0, &answer, test_rnd, &g_space, &g_page, &nowhere, &none, &why);
+        CHECK(st == ONE_E_GONE && why && !none.dsc64$pq_pointer,
+              "something that is not on the page: refused as gone, with a reason");
+        rng_state = 0xE7037ED1A0B428DBull;
+        st = one_pkg_remove(0, &answer, test_rnd, &g_space, &g_page, &child, &req, &why);
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 100, "the page's last child taken away: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+        rng_state = 0xE7037ED1A0B428DBull;
+        st = one_pkg_remove(0, &answer, test_rnd, &g_space, &g_page, &child, &again, &why);
+    } else {
+        printf("  FAIL unknown --op %s\n", op);
+        return 1;
+    }
+    CHECK(req.dsc64$pq_pointer && again.dsc64$q_length == req.dsc64$q_length &&
+          !memcmp(again.dsc64$pq_pointer, req.dsc64$pq_pointer, (size_t) req.dsc64$q_length),
+          "the same random bytes and arguments give the same request, byte for byte");
+    write_out(outpath, &req);
+    if (req.dsc64$pq_pointer) dsc64_free1(&req, 0);
+    if (again.dsc64$pq_pointer) dsc64_free1(&again, 0);
+    free(ans);
+    printf(fails ? "%d check(s) FAILED\n" : "ALL CHECKS PASSED\n", fails);
+    return fails ? 1 : 0;
+}

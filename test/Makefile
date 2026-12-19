@@ -187,6 +187,10 @@ $(B)/one_new_test: one_new_test.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(V
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_new_test.c $(ONE_LINK)
 $(B)/one_page_test: one_page_test.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_page_test.c $(ONE_LINK)
+$(B)/one_outline_test: one_outline_test.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_outline_test.c $(ONE_LINK)
+$(B)/one_change_test: one_change_test.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_change_test.c $(ONE_LINK)
 $(B)/one_set_text: one_set_text.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_set_text.c $(ONE_LINK)
 $(B)/one_toc_test: one_toc_test.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
@@ -293,7 +297,48 @@ check-one-page: check-one-new $(B)/one_page_test $(B)/one_html
 	python3 -I one_page_check.py ./$(B)/one_html $(B)/one-new/section.one $(B)/one-page/new-request.bin "$(PAGE_TITLE)" $(B)/one-page/new-after.one
 	@echo "check-one-page: a page is added to a section with pages and to one just made"
 
-one-tools: $(B)/one_dump $(B)/one_html $(B)/one_model_test $(B)/one_edit_test $(B)/one_crc_test $(B)/one_rev_test $(B)/one_mutate_test $(B)/one_toc_test $(B)/one_pkg_edit_test $(B)/one_set_text $(B)/one_new_test $(B)/one_page_test
+# A new outline on a page (onepkg.c, one_pkg_new_outline): text typed on an
+# empty place of a page or dropped onto it. The request is made from the
+# sample section's cobalt answer for its first page and for its second,
+# applied as a host does, and the section read back (one_outline_check.py);
+# then for the page a new section's request just added (no element yet:
+# the page node gets its ElementChildNodes).
+OUTLINE_TEXT = Dropped text ä|second line||after an empty one
+check-one-outline: check-one-page $(B)/one_outline_test $(B)/one_html
+	@mkdir -p $(B)/one-outline
+	./$(B)/one_outline_test --in $(B)/one-page/answer.bin --out $(B)/one-outline/request1.bin --page 1 --text "$(OUTLINE_TEXT)"
+	python3 -I one_outline_check.py ./$(B)/one_html $(B)/one-page/section.one $(B)/one-outline/request1.bin 1 "$(OUTLINE_TEXT)" $(B)/one-outline/after1.one
+	./$(B)/one_outline_test --in $(B)/one-page/answer.bin --out $(B)/one-outline/request2.bin --page 2 --text "$(OUTLINE_TEXT)"
+	python3 -I one_outline_check.py ./$(B)/one_html $(B)/one-page/section.one $(B)/one-outline/request2.bin 2 "$(OUTLINE_TEXT)" $(B)/one-outline/after2.one
+	$(COBALT_OF) $(B)/one-page/new-after.one $(B)/one-outline/new-answer.bin
+	./$(B)/one_outline_test --in $(B)/one-outline/new-answer.bin --out $(B)/one-outline/request3.bin --page 1 --text "$(OUTLINE_TEXT)"
+	python3 -I one_outline_check.py ./$(B)/one_html $(B)/one-page/new-after.one $(B)/one-outline/request3.bin 1 "$(OUTLINE_TEXT)" $(B)/one-outline/after3.one
+	@echo "check-one-outline: an outline is added to a page with content, to another, and to a page with nothing but its title"
+
+# Changes to a page (onepkg.c, "changes to a page"): a new outline with
+# styles, formatted runs, lists and levels on the sample section's first
+# page; that outline rewritten, its first paragraph kept; a picture with a
+# web version; the picture taken away again - each request made on the
+# section the one before left (its cobalt answer), applied as a host does,
+# and the page read back by the server's own view (one_change_check.py).
+check-one-change: check-one-page $(B)/one_change_test $(B)/lokworker
+	@mkdir -p $(B)/one-change
+	./$(B)/one_change_test --in $(B)/one-page/answer.bin --out $(B)/one-change/rich.bin --op rich --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-page/section.one $(B)/one-change/rich.bin rich 1 $(B)/one-change/rich.one
+	$(COBALT_OF) $(B)/one-change/rich.one $(B)/one-change/rich-answer.bin
+	./$(B)/one_change_test --in $(B)/one-change/rich-answer.bin --out $(B)/one-change/rewrite.bin --op rewrite --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/rich.one $(B)/one-change/rewrite.bin rewrite 1 $(B)/one-change/rewrite.one
+	$(COBALT_OF) $(B)/one-change/rewrite.one $(B)/one-change/rewrite-answer.bin
+	./$(B)/one_change_test --in $(B)/one-change/rewrite-answer.bin --out $(B)/one-change/picture.bin --op picture --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/rewrite.one $(B)/one-change/picture.bin picture 1 $(B)/one-change/picture.one
+	$(COBALT_OF) $(B)/one-change/picture.one $(B)/one-change/picture-answer.bin
+	./$(B)/one_change_test --in $(B)/one-change/picture-answer.bin --out $(B)/one-change/remove.bin --op remove --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/picture.one $(B)/one-change/remove.bin remove 1 $(B)/one-change/remove.one
+	./$(B)/one_change_test --in $(B)/one-page/answer.bin --out $(B)/one-change/first.bin --op rewrite-first --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-page/section.one $(B)/one-change/first.bin rewrite-first 1 $(B)/one-change/first.one
+	@echo "check-one-change: a formatted outline added, rewritten, a picture added and taken away again; the sample's outline rewritten"
+
+one-tools: $(B)/one_dump $(B)/one_html $(B)/one_model_test $(B)/one_edit_test $(B)/one_crc_test $(B)/one_rev_test $(B)/one_mutate_test $(B)/one_toc_test $(B)/one_pkg_edit_test $(B)/one_set_text $(B)/one_new_test $(B)/one_page_test $(B)/one_outline_test $(B)/one_change_test
 
 # Product code (src/common, src/worker, src/one, and the base library's
 # modules in base/src/common) calls nothing of the C library but the few
@@ -380,6 +425,13 @@ check-syms: | $(B)
 # projects build and the package's components are what the catalogs make.
 # (e2e.py runs it again with --blobs: what a language DLL would give, for
 # its servers to read - posix_plat.c, plat_ui_load.)
+# check_buffers.py: no raw access to memory (README, "Coding standards",
+# rule 21). It compiles the sources of src/ with clang's
+# -Wunsafe-buffer-usage, which names every subscript and every piece of
+# pointer arithmetic, and fails on any in the sources that have been brought
+# to the rule ("strict" in standards.json) and on the pragma that switches
+# the warning off anywhere but in the accessors (dscacc.h); what the other
+# sources still have it counts.
 # fnheader.py --check: every function carries its header (coding standard
 # 3) and every descriptor it reads is checked at its head (standard 15), and
 # the parts of the header the script derives - parameters, directions, side
@@ -387,7 +439,7 @@ check-syms: | $(B)
 # "python3 -I base/tools/fnheader.py --config standards.json --write" (from
 # the root) afterwards fails here. The base library's own functions are
 # read, not written: its run keeps their headers.
-check: all check-syms check-pe check-loop check-one-pkg check-one-new check-one-page
+check: all check-syms check-pe check-loop check-one-pkg check-one-new check-one-page check-one-outline check-one-change
 	python3 -I ../tools/mk_selftest_docs.py --check
 	python3 -I ../tools/mk_web_assets.py --check
 	python3 -I ../tools/mk_lang.py --check
@@ -397,6 +449,7 @@ check: all check-syms check-pe check-loop check-one-pkg check-one-new check-one-
 	python3 -I check_projects.py
 	python3 -I ../base/test/check_dsc.py --config ../standards.json
 	python3 -I ../base/test/check_jumps.py --config ../standards.json
+	python3 -I check_buffers.py
 	python3 -I ../base/tools/fnheader.py --config ../standards.json --check
 	python3 -I e2e.py
 

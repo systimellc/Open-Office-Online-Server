@@ -295,7 +295,7 @@ static void check_tile(unsigned int zone, const uint8_t *data, size_t size)
     if (ch == 0 || ch > 1024) return;
     buf_init(&b, zone, 0);
     n = (ch + TILE_BAND_ROWS - 1) / TILE_BAND_ROWS;
-    FZ_REQUIRE(tile_bands(&b, T64(data, (size_t) (cw) * (ch) * 4), cw, ch, NULL, 0) == (int) n && D64N(b.d) >= 1 && D64P(b.d)[0] == n, "every band of a tile is answered");
+    FZ_REQUIRE(tile_bands(&b, T64(data, (size_t) (cw) * (ch) * 4), cw, ch, NULL) == (int) n && D64N(b.d) >= 1 && D64P(b.d)[0] == n, "every band of a tile is answered");
     for (at = 1, i = 0; i < n; i++) {
         size_t rows = ch - i * TILE_BAND_ROWS < TILE_BAND_ROWS ? ch - i * TILE_BAND_ROWS : TILE_BAND_ROWS, len;
         unsigned k;
@@ -312,7 +312,7 @@ static void check_tile(unsigned int zone, const uint8_t *data, size_t size)
     }
     FZ_REQUIRE(at == D64N(b.d), "the answer ends with its last band");
     buf_init(&again, zone, 0);
-    FZ_REQUIRE(tile_bands(&again, T64(data, (size_t) (cw) * (ch) * 4), cw, ch, has, n) == 0 && D64N(again.d) == 1 + 9u * n,
+    FZ_REQUIRE(tile_bands(&again, T64(data, (size_t) (cw) * (ch) * 4), cw, ch, TA(has, n)) == 0 && D64N(again.d) == 1 + 9u * n,
                "an asker that has every band is sent the numbers and no pixels");
     buf_free(&again);
     buf_free(&b);
@@ -438,12 +438,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
          * cursor only moves on, and the list ends */
         {
             size_t at = 0, was, n = 0;
-            uint32_t rc[4];
+            wf_rect rc;
             for (;;) {
                 was = at;
-                if (!wf_page_next(T64((const char *) data, size), &at, rc)) break;
-                FZ_REQUIRE(at > was && at <= size && rc[2] && rc[3] && rc[0] <= WF_COORD_MAX && rc[1] <= WF_COORD_MAX &&
-                           rc[2] <= WF_COORD_MAX && rc[3] <= WF_COORD_MAX,
+                if (!wf_page_next(T64((const char *) data, size), &at, &rc)) break;
+                FZ_REQUIRE(at > was && at <= size && rc.w && rc.h && rc.x <= WF_COORD_MAX && rc.y <= WF_COORD_MAX &&
+                           rc.w <= WF_COORD_MAX && rc.h <= WF_COORD_MAX,
                            "a page rectangle is one, within bounds, and the cursor moves on");
                 FZ_REQUIRE(++n <= size / 8u + 1u, "no more rectangles than the text has room for");
             }

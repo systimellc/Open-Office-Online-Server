@@ -54,10 +54,10 @@ enum {
     WF_TILE  = 'T',   /* u32 view, tile geometry (wframe.c)   -> WF_TILEDATA / WF_ERR */
     WF_KEY   = 'K',   /* u32 view, u8 type, i32 char, i32 key -> WF_ACK               */
     WF_MOUSE = 'M',   /* u32 view, u8 type, i32 x,y,cnt,b,mod -> WF_ACK               */
-    WF_UNO   = 'U',   /* u32 view, str command                -> WF_ACK               */
+    WF_UNO   = 'U',   /* u32 view, str command                -> WF_ACK [u8 2, str]   */
     WF_SAVE  = 'S',   /* str output-path, str format          -> WF_SAVED / WF_ERR    */
     WF_SYNC  = 'Y',   /* u32 view, u32 wait ms, u32 seq       -> WF_SYNCED            */
-    WF_ARG   = 'A',   /* u32 view, u8 what, str value         -> WF_ACK [u8 1]        */
+    WF_ARG   = 'A',   /* u32 view, u8 what, str value         -> WF_ACK [u8 1|2, str] */
     WF_LISTS = 'N',   /* (no payload): fonts and styles       -> WF_NAMES             */
     WF_SEL   = 'X',   /* u32 view: the selected text          -> WF_TEXT              */
     WF_PASTE = 'P',   /* u32 view, str text                   -> WF_ACK               */
@@ -333,7 +333,12 @@ enum {
     WF_ARG_SLIDE = 13
     /* WF_ARG_SHEET_NEW is answered WF_ACK and a byte 1 (from 0.30.650)
      * where LibreOffice added no sheet, by any of three ways
-     * (lokworker.c, sheets_grew); a WF_ACK alone where it did */
+     * (lokworker.c, sheets_grew); a WF_ACK alone where it did.
+     * WF_UNO and WF_ARG are answered WF_ACK, a byte 2 and LibreOffice's
+     * words (from 0.53.1200) where LibreOffice said it did not carry out
+     * the command - "Failed to dispatch .uno:Bold", its error text after
+     * postUnoCommand (lokworker.c, uno_refused); the command was taken all
+     * the same, and the service says it in its log */
 };
 #define WF_CELL_MAX WF_FX_MAX
 /* "<place>:<name>" - the place a number from 0 below WF_PARTS_MAX without
@@ -392,7 +397,7 @@ int      wf_paste_table(buf *out, const struct dsc$descriptor *text);
  * most WF_COORD_MAX, at most WF_PAGES_MAX pages - a text of more has its
  * first WF_PAGES_MAX listed, and the reading view counts no further.
  *
- * wf_page_next: the next rectangle of such a string, from *at on, into r;
+ * wf_page_next: the next rectangle of such a string, from *at on, into *r;
  * 1 if there was one. The string is passed as a 64-bit descriptor - a long
  * text has more rectangles than a 32-bit descriptor holds (a 5000-page text
  * is about 150,000 characters of them). It is LibreOffice's text and is read as warily as
@@ -402,7 +407,13 @@ int      wf_paste_table(buf *out, const struct dsc$descriptor *text);
  * blanks, commas, semicolons and a minus sign ends the list.
  */
 #define WF_PAGES_MAX 10000u
-int      wf_page_next(const struct dsc64$descriptor *list, size_t *at, uint32_t r[4]);
+/* a page's rectangle: where it begins and how large it is, in twips - four
+ * numbers by name, not an array a place could be computed into (README,
+ * coding standard 21) */
+typedef struct {
+    uint32_t x, y, w, h;
+} wf_rect;
+int      wf_page_next(const struct dsc64$descriptor *list, size_t *at, wf_rect *r);
 
 /* ---- exit codes of the worker (both modes) ------------------------------
  * 0 and the numbers from 10 are the worker's own; everything else is what

@@ -156,8 +156,6 @@ unsigned int dsc_from_wd(struct dsc$descriptor *out, const struct dsc$descriptor
 unsigned int dsc_get_w(struct dsc$descriptor *w, size_t n);
 /* class S view of the text of a wide descriptor, without the NUL        */
 void         w_text(struct dsc$descriptor *v, const struct dsc$descriptor *w);
-/* length of a NUL-terminated UTF-16 string an API handed over           */
-size_t       w_len(const wchar_t *w);
 /* out = what + " (Windows error <n>)"                                   */
 void         win_error(struct dsc$descriptor *out, const struct dsc$descriptor *what, DWORD err);
 
@@ -220,15 +218,16 @@ int      proofkeys_rotate(const struct dsc$descriptor *service_sid, struct dsc$d
 void     proofkeys_delete(void);                                                                  /* uninstall */
 
 /* ---- setup (setup.c), used by the MSI custom actions ------------------- */
-/* argv: the UTF-16 command line wmain received                           */
-int      setup_install(int argc, wchar_t **argv);
+/* args: the words of the UTF-16 command line wmain received after the
+ * command, as an array descriptor of wchar_t pointers                   */
+int      setup_install(const struct dsc$descriptor_a *args);
 int      setup_uninstall(int purge);
 int      setup_start(void);
 int      setup_rotate(void);
 int      setup_status(void);
 int      setup_selftest(void);
 /* wopisvc farm create | join | leave | show (setup.c) */
-int      setup_farm(int argc, wchar_t **argv);
+int      setup_farm(const struct dsc$descriptor_a *args);
 /* this server as a node of a farm (winfarm.c): what a node keeps in the
  * registry, and the service's start and stop of its node */
 int      farm_reg_load(struct dsc$descriptor *node, struct dsc$descriptor *cfg, struct dsc$descriptor *pwd);

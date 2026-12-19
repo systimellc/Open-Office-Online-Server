@@ -24,6 +24,7 @@
 #include "viewer.h"
 #include "uitext.h"
 #include "text.h"
+#include "dscacc.h"   /* every character through its descriptor (rule 21) */
 #include "version.h"
 
 /*
@@ -184,6 +185,7 @@ static const $DESCRIPTOR(k_badchars, "<>:\"/\\|?*");
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -198,19 +200,18 @@ static int device_name(const struct dsc$descriptor *comp)
     static const $DESCRIPTOR(com, "COM");
     static const $DESCRIPTOR(lpt, "LPT");
     static const $DESCRIPTOR(dot, ".");
-    const unsigned char *p = (const unsigned char *) comp->dsc$a_pointer;
     int d = str$position(comp, &dot, NULL);
     /* the stem ends before the first dot (1-based position d: d - 1 bytes) */
     size_t n = d ? (size_t) (d - 1) : comp->dsc$w_length;
     struct dsc$descriptor stem, head;
-    while (n > 0 && p[n - 1] == ' ') n--;
+    while (n > 0 && ch_at(comp, n - 1) == ' ') n--;
     dsc_part(&stem, comp, 0, n);
     if (n == 3) return is_ci(&stem, &con) || is_ci(&stem, &prn) || is_ci(&stem, &aux) || is_ci(&stem, &nul);
     if (n != 4 && n != 5) return 0;
     dsc_part(&head, comp, 0, 3);
     if (!is_ci(&head, &com) && !is_ci(&head, &lpt)) return 0;
-    if (n == 4) return p[3] >= '0' && p[3] <= '9';
-    return p[3] == 0xC2 && (p[4] == 0xB9 || p[4] == 0xB2 || p[4] == 0xB3);
+    if (n == 4) return ch_at(comp, 3) >= '0' && ch_at(comp, 3) <= '9';
+    return ch_at(comp, 3) == 0xC2 && (ch_at(comp, 4) == 0xB9 || ch_at(comp, 4) == 0xB2 || ch_at(comp, 4) == 0xB3);
 }
 
 /*
@@ -234,6 +235,7 @@ static int device_name(const struct dsc$descriptor *comp)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -250,19 +252,18 @@ static int component_ok(const struct dsc$descriptor *comp, struct dsc$descriptor
     static const $DESCRIPTOR(r_dev, "reserved device name");
     static const $DESCRIPTOR(dot, ".");
     static const $DESCRIPTOR(dotdot, "..");
-    const unsigned char *p = (const unsigned char *) comp->dsc$a_pointer;
     size_t i, n = comp->dsc$w_length;
     if (n == 0) return why_set(why, &r_empty);
     if (n > 255) return why_set(why, &r_long);
     if (str$compare_eql(comp, &dot) == 0 || str$compare_eql(comp, &dotdot) == 0) return why_set(why, &r_rel);
     if (str$find_first_in_set(comp, &k_badchars)) return why_set(why, &r_char);
     for (i = 0; i < n; i++)
-        if (p[i] < 0x20 || p[i] == 0x7F) return why_set(why, &r_char);
+        if (ch_at(comp, i) < 0x20 || ch_at(comp, i) == 0x7F) return why_set(why, &r_char);
     /* Win32 path handling drops trailing dots and blanks, so "a.docx." and
      * "a.docx " would be second spellings of a.docx. The server opens the
      * path without that normalisation (\\?\UNC\...), but a name that only
      * exists in such a spelling is not a document anyone links to. */
-    if (p[n - 1] == '.' || p[n - 1] == ' ') return why_set(why, &r_trail);
+    if (ch_at(comp, n - 1) == '.' || ch_at(comp, n - 1) == ' ') return why_set(why, &r_trail);
     if (device_name(comp)) return why_set(why, &r_dev);
     return 1;
 }
@@ -285,6 +286,7 @@ static int component_ok(const struct dsc$descriptor *comp, struct dsc$descriptor
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -295,8 +297,7 @@ static int admin_share(const struct dsc$descriptor *share)
     static const $DESCRIPTOR(admin, "ADMIN$");
     static const $DESCRIPTOR(ipc, "IPC$");
     static const $DESCRIPTOR(print, "PRINT$");
-    const char *p = share->dsc$a_pointer;
-    if (share->dsc$w_length == 2 && p[1] == '$' && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')))
+    if (share->dsc$w_length == 2 && ch_at(share, 1) == '$' && ((ch_at(share, 0) >= 'A' && ch_at(share, 0) <= 'Z') || (ch_at(share, 0) >= 'a' && ch_at(share, 0) <= 'z')))
         return 1;
     return is_ci(share, &admin) || is_ci(share, &ipc) || is_ci(share, &print);
 }
@@ -325,6 +326,7 @@ static int admin_share(const struct dsc$descriptor *share)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -357,7 +359,7 @@ int unc_check(const struct dsc$descriptor *src, struct dsc$descriptor *server, i
 
     if (n > VSRC_MAX) return why_set(why, &r_long);
     if (!utf8_valid_dx(src)) return why_set(why, &r_utf8);
-    if (n < 3 || src->dsc$a_pointer[0] != '\\' || src->dsc$a_pointer[1] != '\\') return why_set(why, &r_unc);
+    if (n < 3 || ch_at(src, 0) != '\\' || ch_at(src, 1) != '\\') return why_set(why, &r_unc);
 
     /* the server: from the third character (position 3) up to the next
      * backslash, found at 1-based position e */
@@ -426,6 +428,7 @@ int unc_check(const struct dsc$descriptor *src, struct dsc$descriptor *server, i
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -434,12 +437,11 @@ static int url_name_ok(const struct dsc$descriptor *name)
 {
     DSC_IN(name);
     static const $DESCRIPTOR(seps, "/\\");
-    const unsigned char *p = (const unsigned char *) name->dsc$a_pointer;
     size_t i, n = name->dsc$w_length;
     if (n == 0 || n > 255 || !utf8_valid_dx(name)) return 0;
     if (str$find_first_in_set(name, &seps)) return 0;
     for (i = 0; i < n; i++)
-        if (p[i] < 0x20 || p[i] == 0x7F) return 0;
+        if (ch_at(name, i) < 0x20 || ch_at(name, i) == 0x7F) return 0;
     return 1;
 }
 

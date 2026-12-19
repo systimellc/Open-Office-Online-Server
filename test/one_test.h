@@ -35,6 +35,13 @@ static inline const struct dsc64$descriptor *T(struct dsc64$descriptor *v, const
 #define T64(p, n) (&(struct dsc64$descriptor){ 1, DSC$K_DTYPE_T, DSC$K_CLASS_S, -1, (uint64_t) (n), (char *) (p) })
 #define T32(p, n) (&(struct dsc$descriptor){ (unsigned short) (n), DSC$K_DTYPE_T, DSC$K_CLASS_S, (char *) (p) })
 #endif
+/* n elements of a C array from p on as the array descriptor the library
+ * takes (one_pkg_append's edits, an outline spec's tables): a compound
+ * literal, as T64 */
+#ifndef TA
+#define TA(p, n) (&(struct dsc$descriptor_a){ (unsigned short) sizeof *(p), DSC$K_DTYPE_Z, DSC$K_CLASS_A, \
+                                              (char *) (p), 0, 0, { 0 }, 1, (unsigned int) ((n) * sizeof *(p)) })
+#endif
 
 #ifdef WOPI_ONEMODEL_H
 /* one_doc_save with the image as an address and a length - the form these
@@ -49,6 +56,17 @@ static inline unsigned int t_save(one_doc *doc, one_rand_fn rnd, uint8_t **image
     *image = (uint8_t *) d.dsc64$pq_pointer;
     *len = (size_t) d.dsc64$q_length;
     return st;
+}
+#endif
+
+#ifdef WOPI_ONESTORE_H
+/* The image's bytes as an address, for the tests that walk a file's
+ * structures by hand (one_verify.h, one_dump, the probes). Tests only: the
+ * library itself reads the image through its descriptor (dscacc.h, README
+ * coding standard 21) and has no such accessor. */
+static inline const uint8_t *one_bytes(const onestore *s)
+{
+    return (const uint8_t *) s->file.dsc64$pq_pointer;
 }
 #endif
 

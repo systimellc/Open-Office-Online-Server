@@ -35,8 +35,10 @@ int main(int argc, char **argv)
 
     printf("notebook has %zu register(s):\n", one_toc_count(toc));
     for (i = 0; i < one_toc_count(toc); i++) {
-        const one_register *r = one_toc_reg(toc, i);
+        one_register reg;
+        const one_register *r = &reg;
         int j;
+        if (!one_toc_reg(toc, i, &reg)) return 1;
         printf("  [%u] name=\"%.*s\"  file=\"%.*s\"  colour=0x%08X  guid=",
                r->order,
                (int) r->name.dsc$w_length, (const char *) r->name.dsc$a_pointer,

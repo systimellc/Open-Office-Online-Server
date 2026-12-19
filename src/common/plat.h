@@ -33,6 +33,7 @@
 
 #include "dsc.h"
 #include "wopiblk.h"   /* the server's control block ids */
+#include "dscacc.h"    /* every element of a table through its descriptor */
 #include "buf.h"
 #include "url.h"
 #include "config.h"
@@ -215,8 +216,9 @@ typedef struct http_get {
     const url_t *url;           /* already checked against the host policy */
     const struct dsc$descriptor *full;  /* the URL exactly as sent (proof) */
     int          nh;
-    const struct dsc$descriptor *hname[HTTP_MAX_XHDR];
-    const struct dsc$descriptor *hval[HTTP_MAX_XHDR];
+    const struct dsc$descriptor *hname_[HTTP_MAX_XHDR];   /* each by its
+                                                             place: http_hname */
+    const struct dsc$descriptor *hval_[HTTP_MAX_XHDR];    /* ... http_hval   */
     size_t       max_body;      /* the request fails beyond this           */
     buf         *body;          /* receives the body, or ...               */
     const struct dsc$descriptor *file;  /* ... it is written to this file  */
@@ -232,19 +234,145 @@ typedef struct http_get {
                                                for no body (lock calls)     */
     uint64_t     req_len;       /* bytes of req_file to send (its size)     */
     /* response headers to capture, whatever the status (X-WOPI-Lock on a
-     * lock conflict, the host's X-WOPI-ServerError): the value of
-     * want_hdr[i] is copied into got_hdr[i] (class D), which is emptied if
-     * the header is absent. nwant is 0 on calls that need none. The values
-     * are the remote side's text: for comparing and for the log only. */
+     * lock conflict, the host's X-WOPI-ServerError): the value of header
+     * http_want(g, i) is copied into http_got(g, i) (class D), which is
+     * emptied if the header is absent. nwant is 0 on calls that need none.
+     * The values are the remote side's text: for comparing and for the log
+     * only. The tables are reached by place through those two, which test
+     * the place against them. */
     int          nwant;
-    const struct dsc$descriptor *want_hdr[HTTP_MAX_WANT];
-    struct dsc$descriptor       *got_hdr[HTTP_MAX_WANT];
+    const struct dsc$descriptor *want_[HTTP_MAX_WANT];
+    struct dsc$descriptor       *got_[HTTP_MAX_WANT];
     /* results */
     int          status;        /* HTTP status, 0 if no response           */
     uint64_t     body_len;
     struct dsc$descriptor err;  /* class D, reason when the call failed    */
 } http_get;
 #define http_get_BID BLK$K_HTTP_GET
+
+/*
+* Function: http_hname
+*
+* Description: The name of extra header i of the request g, read from its table
+*              by index (an i beyond the table is a program error).
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       g          http_get *  const           IN
+*       i          unsigned    -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if g is not a
+*               valid http_get.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static inline const struct dsc$descriptor *http_hname(const http_get *g, unsigned i)
+{
+    BLK_IN(g, http_get);
+    struct dsc$descriptor_a a;
+    ARR_OF(a, g->hname_);
+    return (const struct dsc$descriptor *) arr_ptr(&a, i);
+}
+
+/*
+* Function: http_hval
+*
+* Description: The value of extra header i of the request g, as http_hname
+*              gives its name.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       g          http_get *  const           IN
+*       i          unsigned    -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if g is not a
+*               valid http_get.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static inline const struct dsc$descriptor *http_hval(const http_get *g, unsigned i)
+{
+    BLK_IN(g, http_get);
+    struct dsc$descriptor_a a;
+    ARR_OF(a, g->hval_);
+    return (const struct dsc$descriptor *) arr_ptr(&a, i);
+}
+
+/*
+* Function: http_want
+*
+* Description: The name of response header i that the request g asks for (the
+*              table of add_want; an i beyond it is a program error).
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       g          http_get *  const           IN
+*       i          unsigned    -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if g is not a
+*               valid http_get.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static inline const struct dsc$descriptor *http_want(const http_get *g, unsigned i)
+{
+    BLK_IN(g, http_get);
+    struct dsc$descriptor_a a;
+    ARR_OF(a, g->want_);
+    return (const struct dsc$descriptor *) arr_ptr(&a, i);
+}
+
+/*
+* Function: http_got
+*
+* Description: Where the value of response header i goes (class D), as
+*              http_want names the header.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       g          http_get *  const           IN
+*       i          unsigned    -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if g is not a
+*               valid http_get.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static inline struct dsc$descriptor *http_got(const http_get *g, unsigned i)
+{
+    BLK_IN(g, http_get);
+    struct dsc$descriptor_a a;
+    ARR_OF(a, g->got_);
+    return (struct dsc$descriptor *) arr_ptr(&a, i);
+}
 /*
 * Function: http_get_init
 *
@@ -253,8 +381,8 @@ typedef struct http_get {
 *              - and a caller that assigns its fields one by one leaves every
 *              later addition undefined without a compiler warning: that is how
 *              fetch_url() came to pass stack garbage as method, req_file and
-*              got_hdr to the HTTP client. Zeroed, a field a caller does not
-*              know about means "not used".
+*              the places of response headers to the HTTP client. Zeroed, a
+*              field a caller does not know about means "not used".
 *
 * Parameters:
 *

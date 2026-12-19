@@ -525,25 +525,26 @@ int main(int argc, char **argv)
         }
         if (sv) {
             mem_fill(e, 0, sizeof e);
+            blk_init(&e[0].blk, one_pkg_edit_BID, sizeof e[0]);
             e[0].osid = sv->osid;
             e[0].key = sv->key;
             e[0].pset_old = sv->pset;
             dsc64_view(&e[0].pset, set, sizeof set);
-            st = one_pkg_append(z, T64(buf, len), e, 1, test_rnd, &out, &err);
+            st = one_pkg_append(z, T64(buf, len), TA(e, 1), test_rnd, &out, &err);
             CHECK(st == ONE_S_OK && out.dsc64$q_length > 0, "the object as the reader found it: written");
             e[0].pset_old.stp += 1;
-            st = one_pkg_append(z, T64(buf, len), e, 1, test_rnd, &out, &err);
+            st = one_pkg_append(z, T64(buf, len), TA(e, 1), test_rnd, &out, &err);
             CHECK(st == ONE_E_CORRUPT && !out.dsc64$pq_pointer, "an object not where the reader found it: refused");
             e[0].pset_old.stp -= 1;
             e[1] = e[0];
-            st = one_pkg_append(z, T64(buf, len), e, 2, test_rnd, &out, &err);
+            st = one_pkg_append(z, T64(buf, len), TA(e, 2), test_rnd, &out, &err);
             CHECK(st == ONE_E_BADARG, "an object named twice: refused");
             e[1].osid.n ^= 0x5A5A;
-            st = one_pkg_append(z, T64(buf, len), e + 1, 1, test_rnd, &out, &err);
+            st = one_pkg_append(z, T64(buf, len), TA(e + 1, 1), test_rnd, &out, &err);
             CHECK(st == ONE_E_UNSUPPORTED, "a space the package has no cell for: refused");
-            st = one_pkg_append(z, T64(buf, len), e, 1, dead_rnd, &out, &err);
+            st = one_pkg_append(z, T64(buf, len), TA(e, 1), dead_rnd, &out, &err);
             CHECK(st == ONE_E_BADARG && !out.dsc64$pq_pointer, "no random bytes: refused, nothing returned");
-            st = one_pkg_append(z, T64(buf, 200), e, 1, test_rnd, &out, &err);
+            st = one_pkg_append(z, T64(buf, 200), TA(e, 1), test_rnd, &out, &err);
             CHECK(st == ONE_E_CORRUPT, "a package cut short: refused");
         }
         free(ss.v);

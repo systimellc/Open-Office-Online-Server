@@ -33,6 +33,7 @@
 
 #include "dsc.h"
 #include "wopiblk.h"   /* the server's control block ids */
+#include "dscacc.h"    /* every element of a table through its descriptor */
 #include "buf.h"
 #include "config.h"
 
@@ -71,8 +72,9 @@ struct rq {
     int                   status;
     struct dsc$descriptor ctype;            /* class D                       */
     int                   nh;
-    struct dsc$descriptor hname[RQ_NHDR];   /* class D                       */
-    struct dsc$descriptor hval[RQ_NHDR];    /* class D                       */
+    struct dsc$descriptor hname_[RQ_NHDR];  /* class D; each by its place:
+                                               rq_hname                      */
+    struct dsc$descriptor hval_[RQ_NHDR];   /* class D; rq_hval              */
     buf                   out;
     struct dsc$descriptor file;  /* class D; if set: send this file as body  */
     uint64_t              file_size;
@@ -82,7 +84,7 @@ struct rq {
     void                 *done_arg;
     /* ---- string pool -------------------------------------------------- */
     int                   nds;
-    struct dsc$descriptor pool[RQ_NDS];
+    struct dsc$descriptor pool_[RQ_NDS];     /* each by its place: rq_pool_at */
     struct dsc$descriptor spare;     /* handed out when the pool is empty   */
     int                   oom;       /* pool or memory exhausted: 500       */
     /* ---- diagnosis ---------------------------------------------------- */
@@ -97,6 +99,93 @@ struct rq {
     int                   lang;
 };
 #define rq_BID BLK$K_RQ
+
+/*
+* Function: rq_hname
+*
+* Description: The name of response header i of the request r, in its place in
+*              the table (arr_ref: the str$ routines take its address). An i
+*              beyond the table is a program error.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      const           IN
+*       i          unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static inline struct dsc$descriptor *rq_hname(const rq *r, unsigned i)
+{
+    struct dsc$descriptor_a a;
+    ARR_OF(a, r->hname_);
+    return (struct dsc$descriptor *) arr_ref(&a, i, sizeof(struct dsc$descriptor));
+}
+
+/*
+* Function: rq_hval
+*
+* Description: The value of response header i of the request r, as rq_hname
+*              gives its name.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      const           IN
+*       i          unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static inline struct dsc$descriptor *rq_hval(const rq *r, unsigned i)
+{
+    struct dsc$descriptor_a a;
+    ARR_OF(a, r->hval_);
+    return (struct dsc$descriptor *) arr_ref(&a, i, sizeof(struct dsc$descriptor));
+}
+
+/*
+* Function: rq_pool_at
+*
+* Description: String i of the request's pool, in its place in the table.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       r          rq *      const           IN
+*       i          unsigned  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static inline struct dsc$descriptor *rq_pool_at(const rq *r, unsigned i)
+{
+    struct dsc$descriptor_a a;
+    ARR_OF(a, r->pool_);
+    return (struct dsc$descriptor *) arr_ref(&a, i, sizeof(struct dsc$descriptor));
+}
 
 void rq_begin(rq *r, unsigned int zone);
 void rq_end(rq *r);                     /* frees all strings of the request */

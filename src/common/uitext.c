@@ -42,6 +42,7 @@
 #include "uitext.h"
 #include "plat.h"
 #include "text.h"
+#include "dscacc.h"   /* every table through its descriptor (rule 21) */
 
 /* ---- the tables of uitext_gen.h, as descriptors ------------------------ */
 
@@ -51,20 +52,170 @@
 #define UI_TAG_ROW(i, tag, rtl) [i] = UI_DSC_OF(tag),
 #define UI_RTL_ROW(i, tag, rtl) [i] = (rtl),
 
-static const struct dsc$descriptor g_english[UI_COUNT] = { UI_ENGLISH(UI_EN_ROW) };
-static const struct dsc$descriptor g_keys[UI_COUNT] = { UI_KEYS(UI_KEY_ROW) };
-static const struct dsc$descriptor g_tags[UI_NLANG] = { UI_LANGS(UI_TAG_ROW) };
-static const unsigned char g_rtl[UI_NLANG] = { UI_LANGS(UI_RTL_ROW) };
+/* another name of a language range and the tag it stands for (ui_alias) */
+typedef struct tag_alias {
+    const struct dsc$descriptor *from, *to;
+} tag_alias;
 
-/* every language's texts, as views: of g_english, or of g_data[lang] */
-static struct dsc$descriptor g_text[UI_NLANG][UI_COUNT];
+/* Every table below is reached through its array descriptor (README,
+ * coding standard 21): by the accessors english, key_at, tag_at, text_at
+ * and data_at, and by arr_u8/arr_int/arr_u16, each of which tests the
+ * place against its table. */
+static const struct dsc$descriptor g_english_[UI_COUNT] = { UI_ENGLISH(UI_EN_ROW) };
+static const struct dsc$descriptor g_keys_[UI_COUNT] = { UI_KEYS(UI_KEY_ROW) };
+static const struct dsc$descriptor g_tags_[UI_NLANG] = { UI_LANGS(UI_TAG_ROW) };
+static const unsigned char g_rtl_[UI_NLANG] = { UI_LANGS(UI_RTL_ROW) };
+static const $ARRAY(g_english, g_english_);
+static const $ARRAY(g_keys, g_keys_);
+static const $ARRAY(g_tags, g_tags_);
+static const $ARRAY(g_rtl, g_rtl_);
+
+/* every language's texts, as views: of g_english, or of the language's
+ * data - row lang of UI_COUNT texts (text_at) */
+static struct dsc$descriptor g_text_[UI_NLANG * UI_COUNT];
+static const $ARRAY(g_text, g_text_);
 /* what a language DLL gave, kept for as long as the process runs */
-static buf g_data[UI_NLANG];
-static int g_have[UI_NLANG];
+static buf g_data_[UI_NLANG];
+static const $ARRAY(g_data, g_data_);
+static int g_have_[UI_NLANG];
+static const $ARRAY(g_have, g_have_);
 /* 1 for a text whose key ends in .html: it has markup of its own */
-static unsigned char g_html[UI_COUNT];
+static unsigned char g_html_[UI_COUNT];
+static const $ARRAY(g_html, g_html_);
 /* the numbers in the order of their keys, for ui_id */
-static unsigned short g_order[UI_COUNT];
+static unsigned short g_order_[UI_COUNT];
+static const $ARRAY(g_order, g_order_);
+
+/*
+* Function: english
+*
+* Description: The English text of number id (uitext_gen.h).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       id         size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New: every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static const struct dsc$descriptor *english(size_t id)
+{
+    return (const struct dsc$descriptor *) arr_ref(&g_english, id, sizeof(struct dsc$descriptor));
+}
+
+/*
+* Function: key_at
+*
+* Description: The key of text number id (uitext_gen.h).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       id         size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New: every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static const struct dsc$descriptor *key_at(size_t id)
+{
+    return (const struct dsc$descriptor *) arr_ref(&g_keys, id, sizeof(struct dsc$descriptor));
+}
+
+/*
+* Function: tag_at
+*
+* Description: The language tag of language lang of the table (uitext_gen.h).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       lang       size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New: every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static const struct dsc$descriptor *tag_at(size_t lang)
+{
+    return (const struct dsc$descriptor *) arr_ref(&g_tags, lang, sizeof(struct dsc$descriptor));
+}
+
+/*
+* Function: text_at
+*
+* Description: Where text id of language lang is kept: a view of the English
+*              text or of the language's data.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       lang       size_t    -               IN
+*       id         size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New: every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static struct dsc$descriptor *text_at(size_t lang, size_t id)
+{
+    /* the row is tested on its own: an id beyond UI_COUNT would otherwise
+     * land in the next language's row, inside the table */
+    PROGRAM_ERROR_IF(id >= UI_COUNT, "no text of the catalog");
+    return (struct dsc$descriptor *) arr_ref(&g_text, lang * UI_COUNT + id, sizeof(struct dsc$descriptor));
+}
+
+/*
+* Function: data_at
+*
+* Description: The data the DLL of language lang gave (a buf, kept while the
+*              process runs).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       lang       size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New: every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static buf *data_at(size_t lang)
+{
+    return (buf *) arr_ref(&g_data, lang, sizeof(buf));
+}
 
 /*
 * Function: ui_clean
@@ -85,6 +236,7 @@ static unsigned short g_order[UI_COUNT];
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -92,11 +244,10 @@ static unsigned short g_order[UI_COUNT];
 static int ui_clean(const struct dsc$descriptor *s)
 {
     DSC_IN(s);
-    const unsigned char *p = (const unsigned char *) s->dsc$a_pointer;
     unsigned short i;
     if (!s->dsc$w_length || !utf8_valid_dx(s)) return 0;
     for (i = 0; i < s->dsc$w_length; i++)
-        if (p[i] < 0x20 || p[i] == 0x7f) return 0;
+        if (ch_at(s, i) < 0x20 || ch_at(s, i) == 0x7f) return 0;
     return 1;
 }
 
@@ -120,12 +271,13 @@ static int ui_clean(const struct dsc$descriptor *s)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if data is not
 *               a valid descriptor.
-*               Changes g_text.
+*               Changes g_text_.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -138,16 +290,16 @@ static int ui_parse(int lang, const struct dsc64$descriptor *data, unsigned int 
     int fingerprint = 0;
     unsigned int i;
     *dropped = 0;
-    for (i = 0; i < UI_COUNT; i++) g_text[lang][i] = g_english[i];
+    for (i = 0; i < UI_COUNT; i++) *text_at(lang, i) = *english(i);
     for (;;) {
-        unsigned char head[4];
         unsigned int id, len;
         struct dsc$descriptor text;
         if (off == data->dsc64$q_length) break;
-        /* byte by byte: the records follow each other without alignment */
-        if (!dsc64_get(head, 4, data, off)) return 0;
-        id = (unsigned int) head[0] | ((unsigned int) head[1] << 8);
-        len = (unsigned int) head[2] | ((unsigned int) head[3] << 8);
+        /* byte by byte (rd_le16): the records follow each other without
+         * alignment; the four bytes of the head must be there */
+        if (data->dsc64$q_length - off < 4u) return 0;
+        id = rd_le16(data, off);
+        len = rd_le16(data, off + 2u);
         if (data->dsc64$q_length - off - 4 < len) return 0;
         if (!$VMS_STATUS_SUCCESS(dsc64_text(&text, data, off + 4, len))) return 0;
         off += 4u + len;
@@ -155,7 +307,7 @@ static int ui_parse(int lang, const struct dsc64$descriptor *data, unsigned int 
             if (str$compare_eql(&text, &catalog) != 0) return 0;
             fingerprint = 1;
         } else if (id < UI_COUNT && ui_clean(&text)) {
-            g_text[lang][id] = text;
+            *text_at(lang, id) = text;
         } else {
             (*dropped)++;
         }
@@ -180,7 +332,7 @@ static int ui_parse(int lang, const struct dsc64$descriptor *data, unsigned int 
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if report is
 *               not a valid descriptor.
-*               Changes g_data, g_have, g_html, g_order and g_text.
+*               Changes g_data_, g_have_, g_html_, g_order_ and g_text_.
 *               Through plat_ui_load, ui_parse: loads libraries into the
 *               process.
 *
@@ -188,6 +340,7 @@ static int ui_parse(int lang, const struct dsc64$descriptor *data, unsigned int 
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -207,38 +360,38 @@ int ui_init(unsigned int zone, struct dsc$descriptor *report)
     unsigned int i, j;
     int lang;
     for (i = 0; i < UI_COUNT; i++) {
-        unsigned short n = g_keys[i].dsc$w_length;
+        unsigned short n = key_at(i)->dsc$w_length;
         struct dsc$descriptor tail;
-        g_text[0][i] = g_english[i];
+        *text_at(0, i) = *english(i);
         /* the key's last bytes, as long as ".html": a view, compared as a
          * whole (STR$COMPARE_EQL - no blank padding of the shorter) */
-        dsc_part(&tail, &g_keys[i], n > k_html.dsc$w_length ? n - k_html.dsc$w_length : 0, k_html.dsc$w_length);
-        g_html[i] = n > k_html.dsc$w_length && str$compare_eql(&tail, &k_html) == 0;
+        dsc_part(&tail, key_at(i), n > k_html.dsc$w_length ? n - k_html.dsc$w_length : 0, k_html.dsc$w_length);
+        arr_set_u8(&g_html, i, (unsigned) (n > k_html.dsc$w_length && str$compare_eql(&tail, &k_html) == 0));
         /* insertion sort by key: once, a few hundred keys */
-        for (j = i; j > 0 && str$compare(&g_keys[g_order[j - 1]], &g_keys[i]) > 0; j--) g_order[j] = g_order[j - 1];
-        g_order[j] = (unsigned short) i;
+        for (j = i; j > 0 && str$compare(key_at(arr_u16(&g_order, j - 1)), key_at(i)) > 0; j--) arr_set_u16(&g_order, j, arr_u16(&g_order, j - 1));
+        arr_set_u16(&g_order, j, (uint32_t) i);
     }
-    g_have[0] = 1;
+    arr_set_int(&g_have, (size_t) 0, 1);
     str$copy_dx(report, &k_lead);
     for (lang = 1; lang < UI_NLANG; lang++) {
         unsigned int dropped = 0;
-        g_have[lang] = 0;
-        buf_init(&g_data[lang], zone, 4u << 20);
-        if (!plat_ui_load(&g_tags[lang], UI_COUNT, &g_data[lang])) {
-            buf_free(&g_data[lang]);
-            for (i = 0; i < UI_COUNT; i++) g_text[lang][i] = g_english[i];
+        arr_set_int(&g_have, (size_t) lang, 0);
+        buf_init(data_at((size_t) lang), zone, 4u << 20);
+        if (!plat_ui_load(tag_at((size_t) lang), UI_COUNT, data_at((size_t) lang))) {
+            buf_free(data_at((size_t) lang));
+            for (i = 0; i < UI_COUNT; i++) *text_at(lang, i) = *english(i);
             continue;
         }
-        if (g_data[lang].failed || !ui_parse(lang, &g_data[lang].d, &dropped)) {
-            str$concat(&refused, &refused, &k_sp, &g_tags[lang], DSC_END);
-            buf_free(&g_data[lang]);
-            for (i = 0; i < UI_COUNT; i++) g_text[lang][i] = g_english[i];
+        if (data_at((size_t) lang)->failed || !ui_parse(lang, &data_at((size_t) lang)->d, &dropped)) {
+            str$concat(&refused, &refused, &k_sp, tag_at((size_t) lang), DSC_END);
+            buf_free(data_at((size_t) lang));
+            for (i = 0; i < UI_COUNT; i++) *text_at(lang, i) = *english(i);
             continue;
         }
-        g_have[lang] = 1;
-        str$concat(report, report, &k_sp, &g_tags[lang], DSC_END);
+        arr_set_int(&g_have, (size_t) lang, 1);
+        str$concat(report, report, &k_sp, tag_at((size_t) lang), DSC_END);
         if (dropped) {
-            str$concat(&dropped_list, &dropped_list, &k_sp, &g_tags[lang], &k_colon, DSC_END);
+            str$concat(&dropped_list, &dropped_list, &k_sp, tag_at((size_t) lang), &k_colon, DSC_END);
             dsc_append_u64(&dropped_list, dropped);
         }
     }
@@ -262,12 +415,13 @@ int ui_init(unsigned int zone, struct dsc$descriptor *report)
 *
 *       None
 *
-* Side effects: Changes g_data, g_have and g_text.
+* Side effects: Changes g_data_, g_have_ and g_text_.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -277,13 +431,13 @@ void ui_done(void)
     unsigned int i;
     int lang;
     for (lang = 1; lang < UI_NLANG; lang++) {
-        if (!g_have[lang]) continue;
+        if (!arr_int(&g_have, (size_t) lang)) continue;
         /* first the language is no longer there, then its texts point at
          * the English ones, and only then is the data they pointed at
          * given back */
-        g_have[lang] = 0;
-        for (i = 0; i < UI_COUNT; i++) g_text[lang][i] = g_english[i];
-        buf_free(&g_data[lang]);
+        arr_set_int(&g_have, (size_t) lang, 0);
+        for (i = 0; i < UI_COUNT; i++) *text_at(lang, i) = *english(i);
+        buf_free(data_at((size_t) lang));
     }
 }
 
@@ -304,13 +458,14 @@ void ui_done(void)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int ui_loaded(int lang)
 {
-    return lang >= 0 && lang < UI_NLANG && g_have[lang];
+    return lang >= 0 && lang < UI_NLANG && arr_int(&g_have, (size_t) lang);
 }
 
 /*
@@ -330,13 +485,14 @@ int ui_loaded(int lang)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 const struct dsc$descriptor *ui_tag(int lang)
 {
-    return &g_tags[ui_loaded(lang) ? lang : 0];
+    return tag_at(ui_loaded(lang) ? (size_t) lang : 0u);
 }
 
 /*
@@ -356,13 +512,14 @@ const struct dsc$descriptor *ui_tag(int lang)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 int ui_rtl(int lang)
 {
-    return ui_loaded(lang) ? g_rtl[lang] : 0;
+    return ui_loaded(lang) ? arr_u8(&g_rtl, (size_t) lang) : 0;
 }
 
 /*
@@ -435,6 +592,7 @@ int ui_choice_lang(const ui_choice *c)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -444,8 +602,8 @@ static int ui_find_tag(const struct dsc$descriptor *tag)
     DSC_IN(tag);
     int lang;
     for (lang = 0; lang < UI_NLANG; lang++)
-        if (g_have[lang] && g_tags[lang].dsc$w_length == tag->dsc$w_length &&
-            str$case_blind_compare(&g_tags[lang], tag) == 0)
+        if (arr_int(&g_have, (size_t) lang) && tag_at((size_t) lang)->dsc$w_length == tag->dsc$w_length &&
+            str$case_blind_compare(tag_at((size_t) lang), tag) == 0)
             return lang;
     return -1;
 }
@@ -474,6 +632,7 @@ static int ui_find_tag(const struct dsc$descriptor *tag)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -524,7 +683,7 @@ static int ui_alias(const struct dsc$descriptor *range)
     static const $DESCRIPTOR(a_sr_latn, "sr-Latn");
     static const $DESCRIPTOR(a_iw, "iw");           static const $DESCRIPTOR(t_he, "he-IL");
     static const $DESCRIPTOR(a_in, "in");           static const $DESCRIPTOR(t_id, "id-ID");
-    static const struct { const struct dsc$descriptor *from, *to; } map[] = {
+    static const tag_alias map_[] = {
         { &a_en, &t_en_us }, { &a_en_au, &t_en_gb }, { &a_en_nz, &t_en_gb }, { &a_en_ie, &t_en_gb },
         { &a_en_za, &t_en_gb }, { &a_en_in, &t_en_gb }, { &a_fr, &t_fr_fr }, { &a_es, &t_es_es },
         { &a_es_419, &t_es_mx }, { &a_es_ar, &t_es_mx }, { &a_es_bo, &t_es_mx }, { &a_es_cl, &t_es_mx },
@@ -537,11 +696,16 @@ static int ui_alias(const struct dsc$descriptor *range)
         { &a_nn, &t_nb_no }, { &a_nb, &t_nb_no }, { &a_sr, &t_sr }, { &a_sr_latn, &t_sr }, { &a_iw, &t_he },
         { &a_in, &t_id },
     };
+    static const $ARRAY(map, map_);
+    const tag_alias *m;
     size_t i;
-    for (i = 0; i < sizeof map / sizeof map[0]; i++)
-        if (map[i].from->dsc$w_length == range->dsc$w_length && str$case_blind_compare(map[i].from, range) == 0)
-            return ui_find_tag(map[i].to);
-    return -1;
+    int found = -1;
+    for (i = 0; found < 0 && i < arr_count(&map); i++) {
+        m = (const tag_alias *) arr_ref(&map, i, sizeof(tag_alias));
+        if (m->from->dsc$w_length == range->dsc$w_length && str$case_blind_compare(m->from, range) == 0)
+            found = ui_find_tag(m->to);
+    }
+    return found;
 }
 
 /*
@@ -570,6 +734,7 @@ static int ui_alias(const struct dsc$descriptor *range)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *   2026-12-13  Bruli       Claude       Shorter views made by dsc_part, not by assigning a length or a class
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -596,12 +761,12 @@ int ui_match(const struct dsc$descriptor *range)
     /* the language alone: the first of the table that has it */
     for (lang = 0; lang < UI_NLANG; lang++) {
         struct dsc$descriptor primary;
-        dsc_part(&primary, &g_tags[lang], 0, g_tags[lang].dsc$w_length);
+        dsc_part(&primary, tag_at((size_t) lang), 0, tag_at((size_t) lang)->dsc$w_length);
         at = dsc_rposition(&primary, '-');
-        if (!g_have[lang]) continue;
+        if (!arr_int(&g_have, (size_t) lang)) continue;
         /* the tags have one or two hyphens; the language is before the first */
         while (at > 1) {
-            dsc_part(&primary, &g_tags[lang], 0, (size_t) (at - 1));
+            dsc_part(&primary, tag_at((size_t) lang), 0, (size_t) (at - 1));
             at = dsc_rposition(&primary, '-');
         }
         if (primary.dsc$w_length == cut.dsc$w_length && str$case_blind_compare(&primary, &cut) == 0) return lang;
@@ -630,6 +795,7 @@ int ui_match(const struct dsc$descriptor *range)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -637,16 +803,15 @@ int ui_match(const struct dsc$descriptor *range)
 static int ui_weight(const struct dsc$descriptor *v)
 {
     DSC_IN(v);
-    const unsigned char *p = (const unsigned char *) v->dsc$a_pointer;
     unsigned short n = v->dsc$w_length, i;
     int w, scale = 100;
-    if (n < 1 || n > 5 || (p[0] != '0' && p[0] != '1')) return -1;
-    w = (p[0] - '0') * 1000;
+    if (n < 1 || n > 5 || (ch_at(v, 0) != '0' && ch_at(v, 0) != '1')) return -1;
+    w = (ch_at(v, 0) - '0') * 1000;
     if (n == 1) return w;
-    if (p[1] != '.') return -1;
+    if (ch_at(v, 1) != '.') return -1;
     for (i = 2; i < n; i++) {
-        if (p[i] < '0' || p[i] > '9') return -1;
-        w += (p[i] - '0') * scale;
+        if (ch_at(v, i) < '0' || ch_at(v, i) > '9') return -1;
+        w += (ch_at(v, i) - '0') * scale;
         scale /= 10;
     }
     return w > 1000 ? -1 : w;
@@ -762,6 +927,7 @@ void ui_pick(ui_choice *c, const struct dsc$descriptor *accept)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -772,8 +938,8 @@ const struct dsc$descriptor *ui_text(int lang, unsigned id)
     if (id >= UI_COUNT) return &none;
     /* English straight from the program's table: also before ui_init, for
      * the code that runs before the service starts (and the unit tests) */
-    if (lang <= 0 || !ui_loaded(lang)) return &g_english[id];
-    return &g_text[lang][id];
+    if (lang <= 0 || !ui_loaded(lang)) return english(id);
+    return text_at(lang, id);
 }
 
 /*
@@ -795,6 +961,7 @@ const struct dsc$descriptor *ui_text(int lang, unsigned id)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -805,10 +972,11 @@ int ui_id(const struct dsc$descriptor *key)
     int lo = 0, hi = UI_COUNT - 1;
     while (lo <= hi) {
         int mid = lo + (hi - lo) / 2;
-        int cmp = str$compare(&g_keys[g_order[mid]], key);
+        int id = (int) arr_u16(&g_order, (size_t) mid);     /* the mid-th key's number */
+        int cmp = str$compare(key_at((size_t) id), key);
         /* STR$COMPARE pads the shorter string with blanks: "equal" is made
          * sure of with STR$COMPARE_EQL, which does not */
-        if (cmp == 0) return str$compare_eql(&g_keys[g_order[mid]], key) == 0 ? g_order[mid] : -1;
+        if (cmp == 0) return str$compare_eql(key_at((size_t) id), key) == 0 ? id : -1;
         if (cmp < 0) lo = mid + 1;
         else hi = mid - 1;
     }
@@ -834,6 +1002,7 @@ int ui_id(const struct dsc$descriptor *key)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -841,9 +1010,8 @@ int ui_id(const struct dsc$descriptor *key)
 static int ui_arg(const struct dsc$descriptor *t, unsigned short off)
 {
     DSC_IN(t);
-    const char *p = t->dsc$a_pointer;
-    if (off + 3u > t->dsc$w_length || p[off] != '{' || p[off + 2] != '}') return 0;
-    return p[off + 1] >= '1' && p[off + 1] <= '9' ? p[off + 1] - '0' : 0;
+    if (off + 3u > t->dsc$w_length || ch_at(t, off) != '{' || ch_at(t, off + 2) != '}') return 0;
+    return ch_at(t, off + 1) >= '1' && ch_at(t, off + 1) <= '9' ? ch_at(t, off + 1) - '0' : 0;
 }
 
 /*
@@ -875,6 +1043,7 @@ static int ui_arg(const struct dsc$descriptor *t, unsigned short off)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -887,9 +1056,12 @@ int ui_put(buf *b, int lang, unsigned id, const struct dsc$descriptor *a1, const
     DSC_IN_OPT(a2);
     DSC_IN_OPT(a3);
     const struct dsc$descriptor *t = ui_text(lang, id);
-    const struct dsc$descriptor *args[3] = { a1, a2, a3 };
-    int raw = id < UI_COUNT && g_html[id];
+    const struct dsc$descriptor *args_[3] = { a1, a2, a3 };
+    struct dsc$descriptor_a args;      /* the arguments by number, {1} to {3} */
+    const struct dsc$descriptor *arg;
+    int raw = id < UI_COUNT && arr_u8(&g_html, id);
     unsigned short i, from = 0;
+    ARR_OF(args, args_);
     for (i = 0; i < t->dsc$w_length; i++) {
         int n = ui_arg(t, i);
         struct dsc$descriptor piece;
@@ -897,7 +1069,8 @@ int ui_put(buf *b, int lang, unsigned id, const struct dsc$descriptor *a1, const
         dsc_part(&piece, t, from, i - from);
         if (raw) buf_append(b, &piece);
         else buf_append_esc(b, &piece);
-        if (n <= 3 && args[n - 1]) buf_append_esc(b, args[n - 1]);
+        arg = n <= 3 ? (const struct dsc$descriptor *) arr_ptr(&args, (size_t) (n - 1)) : NULL;
+        if (arg) buf_append_esc(b, arg);
         from = (unsigned short) (i + 3);
         i = (unsigned short) (i + 2);
     }
@@ -935,6 +1108,7 @@ int ui_put(buf *b, int lang, unsigned id, const struct dsc$descriptor *a1, const
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -947,16 +1121,20 @@ unsigned int ui_fmt(struct dsc$descriptor *out, int lang, unsigned id, const str
     DSC_IN_OPT(a2);
     DSC_IN_OPT(a3);
     const struct dsc$descriptor *t = ui_text(lang, id);
-    const struct dsc$descriptor *args[3] = { a1, a2, a3 };
+    const struct dsc$descriptor *args_[3] = { a1, a2, a3 };
+    struct dsc$descriptor_a args;      /* the arguments by number, {1} to {3} */
+    const struct dsc$descriptor *arg;
     unsigned short i, from = 0;
     unsigned int st = SS$_NORMAL;
+    ARR_OF(args, args_);
     for (i = 0; i < t->dsc$w_length && $VMS_STATUS_SUCCESS(st); i++) {
         int n = ui_arg(t, i);
         struct dsc$descriptor piece;
         if (!n) continue;
         dsc_part(&piece, t, from, i - from);
         st = str$append(out, &piece);
-        if ($VMS_STATUS_SUCCESS(st) && n <= 3 && args[n - 1]) st = str$append(out, args[n - 1]);
+        arg = n <= 3 ? (const struct dsc$descriptor *) arr_ptr(&args, (size_t) (n - 1)) : NULL;
+        if ($VMS_STATUS_SUCCESS(st) && arg) st = str$append(out, arg);
         from = (unsigned short) (i + 3);
         i = (unsigned short) (i + 2);
     }
@@ -1081,6 +1259,7 @@ int ui_expand(buf *b, int lang, const struct dsc64$descriptor *tmpl)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: language DLLs
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1106,7 +1285,7 @@ int ui_json(buf *b, int lang, const struct dsc$descriptor *prefix)
         struct dsc$descriptor head;
         /* the key's first bytes, as long as the prefix: a view; a key
          * shorter than the prefix gives a shorter view, which is unequal */
-        dsc_part(&head, &g_keys[id], 0, prefix->dsc$w_length);
+        dsc_part(&head, key_at(id), 0, prefix->dsc$w_length);
         if (str$compare_eql(&head, prefix) != 0) continue;
         if (!$VMS_STATUS_SUCCESS(json_text_append(&esc, ui_text(lang, id), DSC_MAX))) {
             str$free1_dx(&esc);
@@ -1116,10 +1295,10 @@ int ui_json(buf *b, int lang, const struct dsc$descriptor *prefix)
         if (!first) buf_append(b, &k_comma);
         first = 0;
         buf_append(b, &k_quote);
-        buf_append(b, &g_keys[id]);
+        buf_append(b, key_at(id));
         buf_append(b, &k_colon);
         for (i = 0; i < esc.dsc$w_length; i++) {
-            char c = esc.dsc$a_pointer[i];
+            unsigned c = ch_at(&esc, i);
             struct dsc$descriptor piece;
             if (c != '<' && c != '>' && c != '&') continue;
             dsc_part(&piece, &esc, from, i - from);

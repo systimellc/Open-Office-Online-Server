@@ -722,6 +722,7 @@ static void opts_free(opts *o)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -729,11 +730,12 @@ static void opts_free(opts *o)
 static int unreplaced_property(const struct dsc$descriptor *v)
 {
     DSC_IN(v);
-    const char *p = v->dsc$a_pointer;
     size_t i, n = v->dsc$w_length;
-    if (n < 3 || p[0] != '[' || p[n - 1] != ']') return 0;
+    unsigned c;
+    if (n < 3 || ch_at(v, 0) != '[' || ch_at(v, n - 1) != ']') return 0;
     for (i = 1; i + 1 < n; i++) {
-        if (!((p[i] >= 'A' && p[i] <= 'Z') || (p[i] >= '0' && p[i] <= '9') || p[i] == '_')) return 0;
+        c = ch_at(v, i);
+        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) return 0;
     }
     return 1;
 }
@@ -741,8 +743,8 @@ static int unreplaced_property(const struct dsc$descriptor *v)
 /*
 * Function: parse_opts
 *
-* Description: Reads the options of "wopisvc install" (argc arguments at argv)
-*              into o: each "--key=value" for the known keys (external-url,
+* Description: Reads the options of "wopisvc install" (the words of args) into
+*              o: each "--key=value" for the known keys (external-url,
 *              internal-url, allowed-hosts, cert, port, the viewer, editing,
 *              broadcast, OneNote, fonts, reading view, LibreOffice, start
 *              page, limit and log settings); arguments without "--" that
@@ -754,10 +756,9 @@ static int unreplaced_property(const struct dsc$descriptor *v)
 *
 * Parameters:
 *
-*       Parameter  Datatype    const/volatile  Input/Output/Both
-*       argc       int         -               IN
-*       argv       wchar_t **  -               IN/OUT
-*       o          opts *      -               IN/OUT
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       args       dsc$descriptor_a *  const           IN
+*       o          opts *              -               IN/OUT
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if o is not a
 *               valid opts.
@@ -769,12 +770,15 @@ static int unreplaced_property(const struct dsc$descriptor *v)
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       No --cluster-dir any more: the farm edit lock of a shared folder is gone
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int parse_opts(int argc, wchar_t **argv, opts *o)
+static int parse_opts(const struct dsc$descriptor_a *args, opts *o)
 {
+    BLK_IN(o, opts);
+    ARR_IN(args);
     BLK_IN(o, opts);
     static const $DESCRIPTOR(k_dashes, "--");
     static const $DESCRIPTOR(k_eq, "=");
@@ -812,12 +816,13 @@ static int parse_opts(int argc, wchar_t **argv, opts *o)
     static const $DESCRIPTOR(m_unexpected, "unexpected argument: ");
     static const $DESCRIPTOR(m_bad, "argument is not valid Unicode");
     struct dsc$descriptor *cur = NULL;
-    int i, ok = 1;
+    size_t i, argc = arr_count(args);
+    int ok = 1;
     for (i = 0; i < argc && ok; i++) {
         $DESCRIPTOR_D(a);
         struct dsc$descriptor key, val;
         int eq;
-        if (!$VMS_STATUS_SUCCESS(dsc_from_w(&a, argv[i], -1))) {
+        if (!$VMS_STATUS_SUCCESS(dsc_from_w(&a, (const wchar_t *) arr_ptr(args, i), -1))) {
             say(&m_bad);
             return 0;
         }
@@ -882,9 +887,9 @@ static int parse_opts(int argc, wchar_t **argv, opts *o)
 *
 * Parameters:
 *
-*       Parameter  Datatype           const/volatile  Input/Output/Both
-*       s          dsc$descriptor *   const           IN
-*       out        unsigned char[20]  -               OUT
+*       Parameter                 Datatype                  const/volatile  Input/Output/Both
+*       s                         dsc$descriptor *          const           IN
+*       unsigned char (*out)[20]  unsigned char (*out)[20]  -               IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
 *               valid descriptor.
@@ -893,23 +898,26 @@ static int parse_opts(int argc, wchar_t **argv, opts *o)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int thumbprint(const struct dsc$descriptor *s, unsigned char out[20])
+static int thumbprint(const struct dsc$descriptor *s, unsigned char (*out)[20])
 {
     DSC_IN(s);
+    struct dsc64$descriptor o;         /* the twenty bytes, written through it */
     size_t i, n = 0;
-    int hi = -1;
+    int hi = -1, c, v;
+    dsc64_view(&o, *out, sizeof *out);
     for (i = 0; i < s->dsc$w_length; i++) {
-        char c = s->dsc$a_pointer[i];
-        int v = (c >= '0' && c <= '9') ? c - '0' : (c >= 'a' && c <= 'f') ? c - 'a' + 10 :
-                (c >= 'A' && c <= 'F') ? c - 'A' + 10 : -1;
+        c = (int) ch_at(s, i);
+        v = (c >= '0' && c <= '9') ? c - '0' : (c >= 'a' && c <= 'f') ? c - 'a' + 10 :
+            (c >= 'A' && c <= 'F') ? c - 'A' + 10 : -1;
         if (v < 0) continue;
         if (n == 20) return 0;
         if (hi < 0) hi = v;
-        else { out[n++] = (unsigned char) (hi * 16 + v); hi = -1; }
+        else { wr_u8(&o, n++, (unsigned) (hi * 16 + v)); hi = -1; }
     }
     return n == 20 && hi < 0;
 }
@@ -935,6 +943,7 @@ static int thumbprint(const struct dsc$descriptor *s, unsigned char out[20])
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -958,7 +967,7 @@ static int service_sid(struct dsc$descriptor *sid_w)
      * given back with LocalFree (dsc.h, "Memory") */
     str$free1_dx(&dom);
     if (ok) {
-        unsigned short bytes = (unsigned short) ((w_len(text) + 1) * sizeof(wchar_t));
+        unsigned short bytes = (unsigned short) ((wz_len(text, WZ_MAX) + 1) * sizeof(wchar_t));
         ok = $VMS_STATUS_SUCCESS(str$copy_r(sid_w, &bytes, text));
     }
     if (text) LocalFree(text);
@@ -1242,6 +1251,39 @@ static int exe_path(struct dsc$descriptor *out)
 }
 
 /*
+* Function: sc_action
+*
+* Description: Recovery action i of the table acts: what the service control
+*              manager does after a failure (type) and after how many
+*              milliseconds (delay). An i outside the table is a program error.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       acts       dsc$descriptor_a *  const           IN
+*       i          size_t              -               IN
+*       type       SC_ACTION_TYPE      -               IN
+*       delay      DWORD               -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New: every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void sc_action(const struct dsc$descriptor_a *acts, size_t i, SC_ACTION_TYPE type, DWORD delay)
+{
+    ARR_IN(acts);
+    SC_ACTION *a = (SC_ACTION *) arr_ref(acts, i, sizeof(SC_ACTION));
+    a->Type = type;
+    a->Delay = delay;
+}
+
+/*
 * Function: install_service
 *
 * Description: Creates the service wopisvc, or brings an existing one up to
@@ -1266,6 +1308,7 @@ static int exe_path(struct dsc$descriptor *out)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1293,6 +1336,7 @@ static int install_service(struct dsc$descriptor *err)
     SERVICE_REQUIRED_PRIVILEGES_INFOW priv;
     SERVICE_FAILURE_ACTIONSW fa;
     SC_ACTION act[3];
+    struct dsc$descriptor_a acts;      /* the recovery actions, by place */
     int ok = 0;
     /* quoted: the path contains blanks ("C:\Program Files\...") and an
      * unquoted service path with blanks is a classic privilege escalation */
@@ -1331,9 +1375,10 @@ static int install_service(struct dsc$descriptor *err)
     ChangeServiceConfig2W(svc, SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO, &priv);
     /* restart after 1 min, twice; then stay down (a crash loop is a bug
      * to look at, not to hide); counters reset after a day */
-    act[0].Type = SC_ACTION_RESTART; act[0].Delay = 60000;
-    act[1].Type = SC_ACTION_RESTART; act[1].Delay = 60000;
-    act[2].Type = SC_ACTION_NONE;    act[2].Delay = 0;
+    ARR_OF(acts, act);
+    sc_action(&acts, 0, SC_ACTION_RESTART, 60000);
+    sc_action(&acts, 1, SC_ACTION_RESTART, 60000);
+    sc_action(&acts, 2, SC_ACTION_NONE, 0);
     mem_fill(&fa, 0, sizeof fa);
     fa.dwResetPeriod = 86400;
     fa.cActions = 3;
@@ -1620,6 +1665,7 @@ static int acl_one(const struct dsc$descriptor *u, const struct dsc$descriptor *
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1631,16 +1677,19 @@ static int url_acl(unsigned port, int https, const struct dsc$descriptor *sid_w,
     static const $DESCRIPTOR(p_hosting, "/hosting/");
     static const $DESCRIPTOR(p_oo, "/oo/");
     static const $DESCRIPTOR(p_op, "/op/");
-    static const struct dsc$descriptor *const paths[] = { &p_hosting, &p_oo, &p_op };
+    static const struct dsc$descriptor *const paths_[] = { &p_hosting, &p_oo, &p_op };
+    static const $ARRAY(paths, paths_);
     $DESCRIPTOR_D(u);
     $DESCRIPTOR_D(wsddl);
-    int i, ok = 1, have = 0;
+    size_t i;
+    int ok = 1, have = 0;
     if (sid_w && add) {
         if (!$VMS_STATUS_SUCCESS(listen_sddl(&wsddl, sid_w))) return 0;
         have = 1;
     }
-    for (i = 0; i < 3; i++) {
-        if (!$VMS_STATUS_SUCCESS(prefix_url(&u, port, https, paths[i])) || !acl_one(&u, have ? &wsddl : NULL, err))
+    for (i = 0; i < arr_count(&paths); i++) {
+        if (!$VMS_STATUS_SUCCESS(prefix_url(&u, port, https, (const struct dsc$descriptor *) arr_ptr(&paths, i))) ||
+            !acl_one(&u, have ? &wsddl : NULL, err))
             ok = 0;
     }
     str$free1_dx(&wsddl);
@@ -1722,6 +1771,7 @@ static void release_roots(const struct dsc$descriptor *list)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1739,7 +1789,8 @@ static void root_acls(HKEY k, unsigned port, int https, const struct dsc$descrip
     static const $DESCRIPTOR(k_colon, ":");
     static const $DESCRIPTOR(k_slash, "/");
     static const $DESCRIPTOR(k_semi, ";");
-    const struct dsc$descriptor *const names[] = { &rv_external_url, &rv_internal_url };
+    static const struct dsc$descriptor *const names_[] = { &rv_external_url, &rv_internal_url };
+    static const $ARRAY(names, names_);    /* the two values, in this order */
     $DESCRIPTOR_D(old);
     $DESCRIPTOR_D(now);
     $DESCRIPTOR_D(u);
@@ -1753,10 +1804,10 @@ static void root_acls(HKEY k, unsigned port, int https, const struct dsc$descrip
         struct dsc$descriptor trimmed;
         url_t pu;
         url_init(&pu);
-        if (reg_get_str(k, names[i], &raw) && raw.dsc$w_length) {
+        if (reg_get_str(k, (const struct dsc$descriptor *) arr_ptr(&names, (size_t) i), &raw) && raw.dsc$w_length) {
             size_t n = raw.dsc$w_length;
             /* one trailing slash, as config_finish() tolerates it */
-            dsc_part(&trimmed, &raw, 0, raw.dsc$a_pointer[n - 1] == '/' ? n - 1 : n);
+            dsc_part(&trimmed, &raw, 0, ch_at(&raw, n - 1) == '/' ? n - 1 : n);
             if (url_parse(&pu, &trimmed, &why)) {
                 int v6 = pu.host_is_ip == 6;
                 unsigned int st = str$concat(&u, https ? &k_https : &k_http, v6 ? &k_lbr : &k_none, &pu.host,
@@ -1800,6 +1851,7 @@ static void root_acls(HKEY k, unsigned port, int https, const struct dsc$descrip
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-11  Bruli       Claude       New: a port's byte order without a call into the socket library (htons)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1809,9 +1861,9 @@ static void net_port_put(USHORT *field, unsigned port)
     /* written as the bytes they are, whatever the byte order of the
      * machine: a byte order is arithmetic, and no reason for a call into
      * the system (README, "Calls into the operating system") */
-    unsigned char *b = (unsigned char *) field;
-    b[0] = (unsigned char) ((port >> 8) & 0xFFu);
-    b[1] = (unsigned char) (port & 0xFFu);
+    struct dsc64$descriptor b;         /* the field's two bytes */
+    dsc64_view(&b, field, sizeof *field);
+    wr_be16(&b, 0, port & 0xFFFFu);
 }
 
 /*
@@ -1831,14 +1883,16 @@ static void net_port_put(USHORT *field, unsigned port)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-11  Bruli       Claude       New: a port's byte order without a call into the socket library (ntohs)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static unsigned net_port_get(const USHORT *field)
 {
-    const unsigned char *b = (const unsigned char *) field;
-    return ((unsigned) b[0] << 8) | b[1];
+    struct dsc64$descriptor b;         /* the field's two bytes */
+    dsc64_view(&b, field, sizeof *field);
+    return rd_be16(&b, 0);
 }
 
 /*
@@ -2280,6 +2334,7 @@ done:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2288,14 +2343,13 @@ static void append_hresult(struct dsc$descriptor *out, HRESULT hr)
 {
     DSC_IN(out);
     static const $DESCRIPTOR(k_hex, "0x");
-    unsigned char b[4];
+    unsigned char b_[4];
+    struct dsc64$descriptor b;         /* the four bytes, the highest first */
     struct dsc$descriptor four;
-    b[0] = (unsigned char) ((unsigned long) hr >> 24);
-    b[1] = (unsigned char) ((unsigned long) hr >> 16);
-    b[2] = (unsigned char) ((unsigned long) hr >> 8);
-    b[3] = (unsigned char) hr;
+    dsc64_view(&b, b_, sizeof b_);
+    wr_be32(&b, 0, (uint32_t) (unsigned long) hr);
     str$append(out, &k_hex);
-    dsc_view(&four, b, sizeof b);
+    dsc_view(&four, b_, sizeof b_);
     dsc_append_hex(out, &four);
 }
 
@@ -2583,6 +2637,7 @@ static int font_file_ok(const struct dsc$descriptor *path_w)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-11  Bruli       Claude       The cases of an entry are branches; no jumps to the end of the loop
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2652,7 +2707,8 @@ static void install_fonts(const struct dsc$descriptor *dir)
                         if ($VMS_STATUS_SUCCESS(str$concat(&vn, &name, &k_marker, DSC_END)) &&
                             $VMS_STATUS_SUCCESS(dsc_to_w(&wvn, &vn)))
                             RegSetValueExW(fk, W(&wvn), 0, REG_SZ, (const BYTE *) fd.cFileName,
-                                           (DWORD) ((w_len(fd.cFileName) + 1) * sizeof(wchar_t)));
+                                           (DWORD) ((wz_len(fd.cFileName, sizeof fd.cFileName / sizeof(wchar_t)) + 1) *
+                                                    sizeof(wchar_t)));
                         str$free1_dx(&vn); str$free1_dx(&wvn);
                     }
                     n++;
@@ -2692,6 +2748,7 @@ static void install_fonts(const struct dsc$descriptor *dir)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2712,7 +2769,7 @@ static void install_font_aliases(const struct dsc$descriptor *aliases, int add)
             if (add) {
                 if ($VMS_STATUS_SUCCESS(dsc_to_w(&wt, &to)))
                     RegSetValueExW(sk, W(&wf), 0, REG_SZ, (const BYTE *) W(&wt),
-                                   (DWORD) ((w_len(W(&wt)) + 1) * sizeof(wchar_t)));
+                                   (DWORD) ((wz_len(W(&wt), WZ_MAX) + 1) * sizeof(wchar_t)));
             } else {
                 RegDeleteValueW(sk, W(&wf));
             }
@@ -2786,6 +2843,7 @@ static void install_font_aliases(const struct dsc$descriptor *aliases, int add)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-11  Bruli       Claude       An entry without a file name is a branch; no jump to the end of the loop
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2846,7 +2904,7 @@ void setup_fonts_session(struct dsc$descriptor *report)
         if (type != REG_SZ || nb < sizeof(wchar_t)) continue;
         /* a string in the registry need not end in a NUL; there is room
          * for one behind what was read */
-        WBUF(&wfile)[nb / sizeof(wchar_t)] = 0;
+        w_put(&wfile, nb / sizeof(wchar_t), 0);
         /* an entry that names no file, or whose file name cannot be had, is
          * passed over */
         if ($VMS_STATUS_SUCCESS(dsc_from_wd(&file, &wfile, -1)) && file.dsc$w_length) {
@@ -3097,6 +3155,7 @@ static int name_usable(const struct dsc$descriptor *name)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3112,8 +3171,8 @@ static void computer_name(COMPUTER_NAME_FORMAT which, struct dsc$descriptor *out
     n = WCHARS(&w);
     if (GetComputerNameExW(which, WBUF(&w), &n) && n > 0 && $VMS_STATUS_SUCCESS(dsc_from_wd(out, &w, -1))) {
         for (i = 0; i < out->dsc$w_length; i++) {
-            char c = out->dsc$a_pointer[i];
-            if (c >= 'A' && c <= 'Z') out->dsc$a_pointer[i] = (char) (c - 'A' + 'a');
+            unsigned c = ch_at(out, i);
+            if (c >= 'A' && c <= 'Z') ch_put(out, i, c - 'A' + 'a');
         }
         if (!name_usable(out)) str$free1_dx(out);
     }
@@ -3531,27 +3590,71 @@ static int encode_ext(LPCSTR type, const void *info, BYTE **out, DWORD *len)
 }
 
 /*
-* Function: selfsigned_make
+* Function: cert_ext
 *
-* Description: Makes a self-signed certificate for the names (nnames of them,
-*              at most MAXNAMES): a new 4096-bit RSA key of its own in the
-*              machine's key storage, not exportable, readable by the service
-*              (service_sid); the certificate with the names as subject and DNS
-*              names, for server authentication, signed with that key and added
-*              to the computer's store, and trusted where that can be done
-*              (*trusted). Its SHA-1 hash into hash, its expiry into until. 1,
-*              or 0 with the reason in err - the key is deleted again then.
+* Description: Extension i of a certificate's table ext (the system's form, for
+*              CertCreateSelfSignCertificate): its object identifier, whether a
+*              reader that does not know it must refuse the certificate
+*              (critical), and its DER bytes (der). An i outside the table is a
+*              program error.
 *
 * Parameters:
 *
-*       Parameter    Datatype                 const/volatile  Input/Output/Both
-*       names        dsc$descriptor *const *  const           IN
-*       nnames       int                      -               IN
-*       service_sid  dsc$descriptor *         const           IN
-*       hash         unsigned char[20]        -               OUT
-*       trusted      int *                    -               OUT
-*       until        dsc$descriptor *         -               IN/OUT
-*       err          dsc$descriptor *         -               IN/OUT
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       ext        dsc$descriptor_a *  const           IN
+*       i          size_t              -               IN
+*       oid        LPCSTR              -               IN
+*       critical   BOOL                -               IN
+*       der        dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if der is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-18  Bruli       Claude       New: every access through its descriptor (dscacc.h, rule 21)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void cert_ext(const struct dsc$descriptor_a *ext, size_t i, LPCSTR oid, BOOL critical,
+                     const struct dsc64$descriptor *der)
+{
+    DSC64_IN(der);
+    ARR_IN(ext);
+    DSC64_IN(der);
+    CERT_EXTENSION *e = (CERT_EXTENSION *) arr_ref(ext, i, sizeof(CERT_EXTENSION));
+    e->pszObjId = (LPSTR) oid;
+    e->fCritical = critical;
+    /* the system takes the bytes as their address and their number: both
+     * the descriptor's (encode_ext's blocks are far below 4 GiB) */
+    e->Value.cbData = (DWORD) der->dsc64$q_length;
+    e->Value.pbData = (BYTE *) der->dsc64$pq_pointer;
+}
+
+/*
+* Function: selfsigned_make
+*
+* Description: Makes a self-signed certificate for the names (an array
+*              descriptor of descriptor addresses, at most MAXNAMES): a new
+*              4096-bit RSA key of its own in the machine's key storage, not
+*              exportable, readable by the service (service_sid); the
+*              certificate with the names as subject and DNS names, for server
+*              authentication, signed with that key and added to the computer's
+*              store, and trusted where that can be done (*trusted). Its SHA-1
+*              hash into hash, its expiry into until. 1, or 0 with the reason
+*              in err - the key is deleted again then.
+*
+* Parameters:
+*
+*       Parameter    Datatype            const/volatile  Input/Output/Both
+*       names        dsc$descriptor_a *  const           IN
+*       service_sid  dsc$descriptor *    const           IN
+*       hash         unsigned char[20]   -               OUT
+*       trusted      int *               -               OUT
+*       until        dsc$descriptor *    -               IN/OUT
+*       err          dsc$descriptor *    -               IN/OUT
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if service_sid,
 *               until or err are not a valid descriptor.
@@ -3565,14 +3668,19 @@ static int encode_ext(LPCSTR type, const void *info, BYTE **out, DWORD *len)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int selfsigned_make(const struct dsc$descriptor *const *names, int nnames,
-                           const struct dsc$descriptor *service_sid, unsigned char hash[20], int *trusted,
-                           struct dsc$descriptor *until, struct dsc$descriptor *err)
+static int selfsigned_make(const struct dsc$descriptor_a *names, const struct dsc$descriptor *service_sid,
+                           unsigned char hash[20], int *trusted, struct dsc$descriptor *until,
+                           struct dsc$descriptor *err)
 {
+    DSC_IN(service_sid);
+    DSC_IN(until);
+    DSC_IN(err);
+    ARR_IN(names);
     DSC_IN(service_sid);
     DSC_IN(until);
     DSC_IN(err);
@@ -3590,8 +3698,14 @@ static int selfsigned_make(const struct dsc$descriptor *const *names, int nnames
     $DESCRIPTOR_D(wkeyname);
     $DESCRIPTOR_D(subject);
     $DESCRIPTOR_D(wsubject);
+    /* each name as UTF-16, and as the DNS name of the certificate: by
+     * place, through wnames and alts */
     struct dsc$descriptor wname[MAXNAMES];
     CERT_ALT_NAME_ENTRY alt[MAXNAMES];
+    struct dsc$descriptor_a wnames, alts, exta;
+    struct dsc$descriptor *wn;
+    CERT_ALT_NAME_ENTRY *an;
+    size_t nnames = arr_count(names), j;
     CERT_ALT_NAME_INFO san;
     CERT_ENHKEY_USAGE eku;
     LPSTR eku_oid[1];
@@ -3600,8 +3714,10 @@ static int selfsigned_make(const struct dsc$descriptor *const *names, int nnames
     CERT_BASIC_CONSTRAINTS2_INFO bc;
     CERT_EXTENSION ext[NEXT];
     CERT_EXTENSIONS exts;
-    BYTE *enc[NEXT];
-    DWORD enclen[NEXT];
+    /* the four extensions encoded (encode_ext): their bytes and lengths */
+    BYTE *enc_san = NULL, *enc_eku = NULL, *enc_ku = NULL, *enc_bc = NULL;
+    DWORD len_san = 0, len_eku = 0, len_ku = 0, len_bc = 0;
+    struct dsc64$descriptor der;       /* one of them, as cert_ext takes it */
     BYTE subj[1024];
     DWORD subjlen = sizeof subj;
     CERT_NAME_BLOB subject_blob;
@@ -3617,12 +3733,14 @@ static int selfsigned_make(const struct dsc$descriptor *const *names, int nnames
     DWORD bits = 4096, policy = 0, usage = NCRYPT_ALLOW_SIGNING_FLAG | NCRYPT_ALLOW_DECRYPT_FLAG, hashlen = 20;
     unsigned char h[20];
     SECURITY_STATUS st;
-    int i, ok = 0;
+    int ok = 0;
 
     *trusted = 0;
-    mem_fill(enc, 0, sizeof enc);
-    mem_fill(enclen, 0, sizeof enclen);
-    for (i = 0; i < MAXNAMES; i++) dsc_init(&wname[i]);
+    ARR_OF(wnames, wname);
+    ARR_OF(alts, alt);
+    ARR_OF(exta, ext);
+    for (j = 0; j < MAXNAMES; j++)
+        dsc_init((struct dsc$descriptor *) arr_ref(&wnames, j, sizeof(struct dsc$descriptor)));
     if (nnames < 1 || nnames > MAXNAMES) { str$copy_dx(err, &m_enc); return 0; }
 
     /* 1. the key. Every certificate gets one of its own: the name carries
@@ -3664,7 +3782,8 @@ static int selfsigned_make(const struct dsc$descriptor *const *names, int nnames
      * '-', '_' and dots (see above), so the quotes around the CN are all
      * the escaping the X.500 name needs, and the names fit the IA5 string
      * a DNS name is in a certificate. */
-    if (!$VMS_STATUS_SUCCESS(str$concat(&subject, &k_cn, names[0], &k_quote, DSC_END)) ||
+    if (!$VMS_STATUS_SUCCESS(str$concat(&subject, &k_cn, (const struct dsc$descriptor *) arr_ptr(names, 0), &k_quote,
+                                        DSC_END)) ||
         !$VMS_STATUS_SUCCESS(dsc_to_w(&wsubject, &subject)) ||
         !CertStrToNameW(X509_ASN_ENCODING, W(&wsubject), CERT_X500_NAME_STR, NULL, subj, &subjlen, NULL)) {
         win_error(err, &m_enc, GetLastError());
@@ -3672,11 +3791,16 @@ static int selfsigned_make(const struct dsc$descriptor *const *names, int nnames
     }
     subject_blob.cbData = subjlen;
     subject_blob.pbData = subj;
-    for (i = 0; i < nnames; i++) {
-        if (!$VMS_STATUS_SUCCESS(dsc_to_w(&wname[i], names[i]))) { str$copy_dx(err, &m_enc); goto done; }
-        mem_fill(&alt[i], 0, sizeof alt[i]);
-        alt[i].dwAltNameChoice = CERT_ALT_NAME_DNS_NAME;
-        alt[i].pwszDNSName = WBUF(&wname[i]);
+    for (j = 0; j < nnames; j++) {
+        wn = (struct dsc$descriptor *) arr_ref(&wnames, j, sizeof(struct dsc$descriptor));
+        an = (CERT_ALT_NAME_ENTRY *) arr_ref(&alts, j, sizeof(CERT_ALT_NAME_ENTRY));
+        if (!$VMS_STATUS_SUCCESS(dsc_to_w(wn, (const struct dsc$descriptor *) arr_ptr(names, j)))) {
+            str$copy_dx(err, &m_enc);
+            goto done;
+        }
+        mem_fill(an, 0, sizeof *an);
+        an->dwAltNameChoice = CERT_ALT_NAME_DNS_NAME;
+        an->pwszDNSName = WBUF(wn);
     }
     san.cAltEntry = (DWORD) nnames;
     san.rgAltEntry = alt;
@@ -3691,24 +3815,24 @@ static int selfsigned_make(const struct dsc$descriptor *const *names, int nnames
     ku.pbData = &ku_bits;
     ku.cUnusedBits = 5;
     mem_fill(&bc, 0, sizeof bc);                 /* fCA FALSE: not an authority */
-    if (!encode_ext(X509_ALTERNATE_NAME, &san, &enc[0], &enclen[0]) ||
-        !encode_ext(X509_ENHANCED_KEY_USAGE, &eku, &enc[1], &enclen[1]) ||
-        !encode_ext(X509_KEY_USAGE, &ku, &enc[2], &enclen[2]) ||
-        !encode_ext(X509_BASIC_CONSTRAINTS2, &bc, &enc[3], &enclen[3])) {
+    if (!encode_ext(X509_ALTERNATE_NAME, &san, &enc_san, &len_san) ||
+        !encode_ext(X509_ENHANCED_KEY_USAGE, &eku, &enc_eku, &len_eku) ||
+        !encode_ext(X509_KEY_USAGE, &ku, &enc_ku, &len_ku) ||
+        !encode_ext(X509_BASIC_CONSTRAINTS2, &bc, &enc_bc, &len_bc)) {
         win_error(err, &m_enc, GetLastError());
         goto done;
     }
+    /* the extensions in a table of the system's form: the key usage and
+     * the basic constraints critical, as RFC 5280 wants them */
     mem_fill(ext, 0, sizeof ext);
-    ext[0].pszObjId = (LPSTR) szOID_SUBJECT_ALT_NAME2;
-    ext[1].pszObjId = (LPSTR) szOID_ENHANCED_KEY_USAGE;
-    ext[2].pszObjId = (LPSTR) szOID_KEY_USAGE;
-    ext[2].fCritical = TRUE;
-    ext[3].pszObjId = (LPSTR) szOID_BASIC_CONSTRAINTS2;
-    ext[3].fCritical = TRUE;
-    for (i = 0; i < NEXT; i++) {
-        ext[i].Value.cbData = enclen[i];
-        ext[i].Value.pbData = enc[i];
-    }
+    dsc64_view(&der, enc_san, len_san);
+    cert_ext(&exta, 0, szOID_SUBJECT_ALT_NAME2, FALSE, &der);
+    dsc64_view(&der, enc_eku, len_eku);
+    cert_ext(&exta, 1, szOID_ENHANCED_KEY_USAGE, FALSE, &der);
+    dsc64_view(&der, enc_ku, len_ku);
+    cert_ext(&exta, 2, szOID_KEY_USAGE, TRUE, &der);
+    dsc64_view(&der, enc_bc, len_bc);
+    cert_ext(&exta, 3, szOID_BASIC_CONSTRAINTS2, TRUE, &der);
     exts.cExtension = NEXT;
     exts.rgExtension = ext;
 
@@ -3764,15 +3888,19 @@ done:
     if (stored) CertFreeCertificateContext(stored);
     if (cert) CertFreeCertificateContext(cert);
     if (store) CertCloseStore(store, 0);
-    for (i = 0; i < NEXT; i++)
-        zfree(0, enc[i]);                                  /* encode_ext; NULL is nothing */
+    /* encode_ext's blocks; NULL is nothing */
+    zfree(0, enc_san);
+    zfree(0, enc_eku);
+    zfree(0, enc_ku);
+    zfree(0, enc_bc);
     /* A key without its certificate is of no use to anybody. Deleting it
      * frees the handle; if it cannot be deleted - a key that was never
      * finalised is not in storage -, the handle is still to be freed. */
     if (key && !ok && NCryptDeleteKey(key, 0) == ERROR_SUCCESS) key = 0;
     if (key) NCryptFreeObject(key);
     if (prov) NCryptFreeObject(prov);
-    for (i = 0; i < MAXNAMES; i++) str$free1_dx(&wname[i]);
+    for (j = 0; j < MAXNAMES; j++)
+        str$free1_dx((struct dsc$descriptor *) arr_ref(&wnames, j, sizeof(struct dsc$descriptor)));
     str$free1_dx(&keyname); str$free1_dx(&wkeyname); str$free1_dx(&subject); str$free1_dx(&wsubject);
     return ok;
 }
@@ -3901,9 +4029,8 @@ static void selfsigned_retrust(const unsigned char hash[20])
 *
 * Parameters:
 *
-*       Parameter  Datatype    const/volatile  Input/Output/Both
-*       argc       int         -               IN
-*       argv       wchar_t **  -               IN/OUT
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       args       dsc$descriptor_a *  const           IN
 *
 * Side effects: Changes the registry (RegDeleteValueW).
 *               Through bool_opt, dflt_dw, eventlog_source, firewall,
@@ -3920,11 +4047,12 @@ static void selfsigned_retrust(const unsigned char hash[20])
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-11  Bruli       Claude       WarmWorkers and WarmWorkersPercent written with their defaults
 *   2026-12-12  Bruli       Claude       ClusterLockDir no longer written; a value an earlier version left is deleted
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-int setup_install(int argc, wchar_t **argv)
+int setup_install(const struct dsc$descriptor_a *args)
 {
     /* install.log names the build that did the work. During an upgrade the
      * MSI runs this program after copying the new files; if Windows
@@ -4015,7 +4143,7 @@ int setup_install(int argc, wchar_t **argv)
     opts_init(&o);
     url_init(&eu);
     url_init(&iu);
-    if (!parse_opts(argc, argv, &o)) goto done;
+    if (!parse_opts(args, &o)) goto done;
     /* The log directory is checked here, before anything is written: setup
      * is going to replace the access control list of that folder (step 3),
      * and a drive root or a relative path must not get that far - nor into
@@ -4070,7 +4198,7 @@ int setup_install(int argc, wchar_t **argv)
         set_dw(k, &rv_port, (DWORD) v);
     }
     if (o.cert.dsc$w_length) {
-        if (!thumbprint(&o.cert, hash)) { say2(&m_thumb, &o.cert); goto done; }
+        if (!thumbprint(&o.cert, &hash)) { say2(&m_thumb, &o.cert); goto done; }
         set_str(k, &rv_cert_thumbprint, &o.cert);
     }
     if (o.editing.dsc$w_length) set_dw(k, &rv_editing, str$compare_eql(&o.editing, &k_one) == 0);
@@ -4155,7 +4283,7 @@ int setup_install(int argc, wchar_t **argv)
     port = get_dw(k, &rv_port, 443);
     if (!o.cert.dsc$w_length) {
         $DESCRIPTOR_D(t);
-        if (reg_get_str(k, &rv_cert_thumbprint, &t) && t.dsc$w_length && thumbprint(&t, hash)) have_cert = 1;
+        if (reg_get_str(k, &rv_cert_thumbprint, &t) && t.dsc$w_length && thumbprint(&t, &hash)) have_cert = 1;
         str$free1_dx(&t);
     } else {
         have_cert = 1;
@@ -4167,7 +4295,7 @@ int setup_install(int argc, wchar_t **argv)
      * whatever names it. */
     {
         $DESCRIPTOR_D(t);
-        if (reg_get_str(k, &rv_cert_self, &t) && t.dsc$w_length && thumbprint(&t, self) &&
+        if (reg_get_str(k, &rv_cert_self, &t) && t.dsc$w_length && thumbprint(&t, &self) &&
             selfsigned_own(self, 0) != 0)
             have_self = 1;
         str$free1_dx(&t);
@@ -4328,7 +4456,8 @@ int setup_install(int argc, wchar_t **argv)
             }
         }
         if (make) {
-            const struct dsc$descriptor *names[3];
+            const struct dsc$descriptor *names_[3];
+            struct dsc$descriptor_a names, given;      /* the names by place; those given */
             /* have_cert here: there was one of setup's before */
             const struct dsc$descriptor *head = have_cert ? &m_self_renew : &m_self;
             $DESCRIPTOR_D(until);
@@ -4340,12 +4469,14 @@ int setup_install(int argc, wchar_t **argv)
              * Names only: a server that is addressed by number gets no
              * certificate here - the binding below is one by name, which
              * a client that connects to a number never asks for. */
-            if (fqdn.dsc$w_length) names[nn++] = &fqdn;
-            if (!eu.host_is_ip && str$compare_eql(&eu.host, &fqdn) != 0) names[nn++] = &eu.host;
+            ARR_OF(names, names_);
+            if (fqdn.dsc$w_length) arr_set_ptr(&names, (size_t) nn++, &fqdn);
+            if (!eu.host_is_ip && str$compare_eql(&eu.host, &fqdn) != 0) arr_set_ptr(&names, (size_t) nn++, &eu.host);
             if (iu.host.dsc$w_length && !iu.host_is_ip && str$compare_eql(&iu.host, &fqdn) != 0)
-                names[nn++] = &iu.host;
+                arr_set_ptr(&names, (size_t) nn++, &iu.host);
+            arr_head(&given, &names, (size_t) nn);
             str$copy_dx(&err, &m_self_noname);
-            if (nn && selfsigned_make(names, nn, &sid, hash, &trusted, &until, &err)) {
+            if (nn && selfsigned_make(&given, &sid, hash, &trusted, &until, &err)) {
                 have_cert = 1;
                 made = 1;
                 {
@@ -4359,7 +4490,7 @@ int setup_install(int argc, wchar_t **argv)
                 str$copy_dx(&line, head);
                 for (j = 0; j < nn; j++) {
                     if (j) str$append(&line, &k_comma);
-                    str$append(&line, names[j]);
+                    str$append(&line, (const struct dsc$descriptor *) arr_ptr(&given, (size_t) j));
                 }
                 str$append(&line, &m_self_until);
                 str$append(&line, &until);
@@ -4459,6 +4590,7 @@ done:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4491,7 +4623,7 @@ int setup_uninstall(int purge)
          * stays with the configuration that names it: the installation
          * that configuration is kept for goes on with the certificate
          * the other computers were told to trust. (Below.) */
-        own_cert = reg_get_str(k, &rv_cert_self, &thumb) && thumb.dsc$w_length && thumbprint(&thumb, hash);
+        own_cert = reg_get_str(k, &rv_cert_self, &thumb) && thumb.dsc$w_length && thumbprint(&thumb, &hash);
         reg_get_str(k, &rv_cert_host, &bh);
         reg_get_str(k, &rv_cert_host_int, &bhi);
         reg_get_str(k, &rv_start_urls, &roots);
@@ -4833,6 +4965,7 @@ done:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4850,7 +4983,7 @@ static void status_cert(void)
     $DESCRIPTOR_D(until);
     unsigned char hash[20];
     out_dsc(&m_cert);
-    if (k && reg_get_str(k, &rv_cert_thumbprint, &t) && t.dsc$w_length && thumbprint(&t, hash)) {
+    if (k && reg_get_str(k, &rv_cert_thumbprint, &t) && t.dsc$w_length && thumbprint(&t, &hash)) {
         {
             struct dsc$descriptor hash_d;
             dsc_view(&hash_d, hash, sizeof hash);
@@ -5131,6 +5264,7 @@ static void farm_why(const struct dsc$descriptor *what, unsigned int st)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-10  Bruli       Claude       New (the farm)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5144,7 +5278,7 @@ static int farm_opt(const struct dsc$descriptor *a, const struct dsc$descriptor 
     if (a->dsc$w_length < key->dsc$w_length) return 0;
     dsc_part(&head, a, 0, key->dsc$w_length);
     if (str$compare_eql(&head, key) != 0) return 0;
-    if (key->dsc$a_pointer[key->dsc$w_length - 1] != '=') return a->dsc$w_length == key->dsc$w_length;
+    if (ch_at(key, (size_t) key->dsc$w_length - 1u) != '=') return a->dsc$w_length == key->dsc$w_length;
     dsc_part(&rest, a, key->dsc$w_length, (size_t) a->dsc$w_length - key->dsc$w_length);
     return $VMS_STATUS_SUCCESS(str$copy_dx(val, &rest)) && val->dsc$w_length > 0;
 }
@@ -5169,6 +5303,7 @@ static int farm_opt(const struct dsc$descriptor *a, const struct dsc$descriptor 
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-10  Bruli       Claude       New (the farm)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5177,17 +5312,25 @@ static int farm_read_line(struct dsc$descriptor *out)
 {
     DSC_IN(out);
     HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
-    char buf[64];
+    char buf_[64];
+    struct dsc$descriptor buf, at, line;   /* the room; the byte read next; what was read */
     unsigned short n = 0;
-    DWORD got;
-    int ok;
+    DWORD got = 0;
+    int more = 1, ok;
     if (h == NULL || h == INVALID_HANDLE_VALUE) return 0;
-    while (n < sizeof buf && ReadFile(h, buf + n, 1, &got, NULL) && got == 1) {
-        if (buf[n] == '\n') break;
-        if (buf[n] != '\r') n++;
+    mem_fill(buf_, 0, sizeof buf_);
+    dsc_view(&buf, buf_, sizeof buf_);
+    /* a byte at a time, into place n: a carriage return is read over (the
+     * next byte takes its place), a line feed ends the line, and so do a
+     * failed read and a full buffer */
+    while (more && n < buf.dsc$w_length) {
+        dsc_part(&at, &buf, n, 1);
+        more = ReadFile(h, at.dsc$a_pointer, 1, &got, NULL) && got == 1 && ch_at(&buf, n) != '\n';
+        if (more && ch_at(&buf, n) != '\r') n++;
     }
-    ok = n > 0 && $VMS_STATUS_SUCCESS(str$copy_r(out, &n, buf));
-    mem_fill(buf, 0, sizeof buf);
+    dsc_part(&line, &buf, 0, n);
+    ok = n > 0 && $VMS_STATUS_SUCCESS(str$copy_dx(out, &line));
+    mem_fill(buf_, 0, sizeof buf_);
     return ok;
 }
 
@@ -5322,9 +5465,8 @@ static void farm_purge(void)
 *
 * Parameters:
 *
-*       Parameter  Datatype    const/volatile  Input/Output/Both
-*       argc       int         -               IN
-*       argv       wchar_t **  -               IN/OUT
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       args       dsc$descriptor_a *  const           IN
 *
 * Side effects: Through farm_firewall, farm_reg_clear, farm_reg_store,
 *               farm_restart, farm_why, out_dsc and 2 more: changes g_ilog;
@@ -5337,11 +5479,12 @@ static void farm_purge(void)
 *   Date        Designer    Coder        What was changed
 *   2026-12-10  Bruli       Claude       New (the farm)
 *   2026-12-11  Bruli       Claude       Leave: another node removed, or this one - two branches, no jump between
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-int setup_farm(int argc, wchar_t **argv)
+int setup_farm(const struct dsc$descriptor_a *args)
 {
     static const $DESCRIPTOR(c_create, "create");
     static const $DESCRIPTOR(c_join, "join");
@@ -5398,14 +5541,15 @@ int setup_farm(int argc, wchar_t **argv)
     $DESCRIPTOR_D(sid_w);
     uint64_t group = 0, port = FARM_PORT;
     unsigned int st;
-    int i, force = 0, rc = 1, in_farm;
-    if (argc < 1 || !$VMS_STATUS_SUCCESS(dsc_from_w(&cmd, argv[0], -1))) {
+    int force = 0, rc = 1, in_farm;
+    size_t i, argc = arr_count(args);
+    if (argc < 1 || !$VMS_STATUS_SUCCESS(dsc_from_w(&cmd, (const wchar_t *) arr_ptr(args, 0), -1))) {
         say(&m_usage);
         return 1;
     }
     for (i = 1; i < argc; i++) {
         $DESCRIPTOR_D(a);
-        int known = $VMS_STATUS_SUCCESS(dsc_from_w(&a, argv[i], -1));
+        int known = $VMS_STATUS_SUCCESS(dsc_from_w(&a, (const wchar_t *) arr_ptr(args, i), -1));
         if (known && farm_opt(&a, &o_force, &text)) force = 1;
         else known = known && (farm_opt(&a, &o_machine, &machine) || farm_opt(&a, &o_group, &group_t) ||
                                farm_opt(&a, &o_password, &pwd) || farm_opt(&a, &o_address, &host) ||

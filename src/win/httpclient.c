@@ -163,6 +163,7 @@ void httpclient_stop(void)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -170,10 +171,15 @@ void httpclient_stop(void)
 static int sockaddr_ok(const config *c, const struct sockaddr *sa)
 {
     BLK_IN(c, config);
-    if (sa->sa_family == AF_INET)
-        return policy_ip_allowed(c, 4, (const unsigned char *) &((const struct sockaddr_in *) sa)->sin_addr);
-    if (sa->sa_family == AF_INET6)
-        return policy_ip_allowed(c, 6, (const unsigned char *) &((const struct sockaddr_in6 *) sa)->sin6_addr);
+    struct dsc64$descriptor ip;        /* the address's bytes, as a string */
+    if (sa->sa_family == AF_INET) {
+        dsc64_view(&ip, &((const struct sockaddr_in *) sa)->sin_addr, sizeof(struct in_addr));
+        return policy_ip_allowed(c, 4, &ip);
+    }
+    if (sa->sa_family == AF_INET6) {
+        dsc64_view(&ip, &((const struct sockaddr_in6 *) sa)->sin6_addr, sizeof(struct in6_addr));
+        return policy_ip_allowed(c, 6, &ip);
+    }
     return 0;
 }
 
@@ -263,6 +269,7 @@ int win_resolve_ok(const config *c, const struct dsc$descriptor *host_w, struct 
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-11  Bruli       Claude       Reading the body is a branch of its own; no jump over it for other statuses
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -325,7 +332,7 @@ int plat_http_get(const config *c, http_get *g)
     else
         st = str$copy_dx(&pq, &g->url->path);
     for (i = 0; i < g->nh && $VMS_STATUS_SUCCESS(st); i++)
-        st = str$concat(&hd, &hd, g->hname[i], &k_sep, g->hval[i], &k_crlf, DSC_END);
+        st = str$concat(&hd, &hd, http_hname(g, (unsigned) i), &k_sep, http_hval(g, (unsigned) i), &k_crlf, DSC_END);
     if (!$VMS_STATUS_SUCCESS(st) || !$VMS_STATUS_SUCCESS(dsc_to_w(&path, &pq)) ||
         !$VMS_STATUS_SUCCESS(dsc_to_w(&hdrs, &hd))) {
         str$copy_dx(&g->err, &m_large);
@@ -421,12 +428,12 @@ int plat_http_get(const config *c, http_get *g)
     /* capture the response headers the caller asked for, whatever the
      * status (X-WOPI-Lock comes back on a 409 lock conflict, the host's
      * X-WOPI-ServerError on a failure). A missing header is not an error:
-     * its got_hdr is left empty. */
+     * its http_got is left empty. */
     for (i = 0; i < g->nwant; i++) {
         $DESCRIPTOR_D(wwant);
         DWORD hlen = 0;
-        str$free1_dx(g->got_hdr[i]);
-        if ($VMS_STATUS_SUCCESS(dsc_to_w(&wwant, g->want_hdr[i]))) {
+        str$free1_dx(http_got(g, (unsigned) i));
+        if ($VMS_STATUS_SUCCESS(dsc_to_w(&wwant, http_want(g, (unsigned) i)))) {
             /* the first call asks for the size and is meant to fail */
             SetLastError(ERROR_SUCCESS);
             WinHttpQueryHeaders(req, WINHTTP_QUERY_CUSTOM, W(&wwant), WINHTTP_NO_OUTPUT_BUFFER, &hlen,
@@ -437,7 +444,7 @@ int plat_http_get(const config *c, http_get *g)
                     /* hlen counts the terminating NUL; it fits in the buffer */
                     if (WinHttpQueryHeaders(req, WINHTTP_QUERY_CUSTOM, W(&wwant), WBUF(&hw), &hlen,
                                             WINHTTP_NO_HEADER_INDEX))
-                        dsc_from_wd(g->got_hdr[i], &hw, -1);
+                        dsc_from_wd(http_got(g, (unsigned) i), &hw, -1);
                 }
                 str$free1_dx(&hw);
             }
