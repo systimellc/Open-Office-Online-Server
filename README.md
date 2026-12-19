@@ -78,7 +78,7 @@ and every update is tested on SharePoint before it is published (see
 |---|---|
 | Hosts | SharePoint Server (view, embedview; edit with `EnableEditing`), Exchange Server (attachment preview) |
 | Start page | **Open Office Online Server**: links and embed code for documents on web servers and file shares (Online Viewers, off by default) |
-| Formats | doc docm docx dot dotm dotx odt rtf · ods xls xlsb xlsm xlsx · odp pot potm potx pps ppsm ppsx ppt pptm pptx · pdf · one onetoc2 (OneNote, read by the server itself; `EnableOneNote`; the text of paragraphs and titles editable as a test, `EnableOneNoteEditing`) |
+| Formats | doc docm docx dot dotm dotx odt rtf · ods xls xlsb xlsm xlsx · odp pot potm potx pps ppsm ppsx ppt pptm pptx · pdf · one onetoc2 (OneNote, read by the server itself; `EnableOneNote`; pages edited as in OneNote Online - outlines, pictures, the ribbon - with `EnableOneNoteEditing`) |
 | Platform | Windows Server 2025, Full Desktop, x64 (Server Core unsupported - LibreOffice's DLLs will not load there) |
 | Tested | every update, before it is published to the GitHub repository: on Windows Server 2025 with SharePoint Server Subscription Edition and SharePoint Server 2019, each in a single-server and in a multi-server deployment ([On Windows, with SharePoint](#on-windows-with-sharepoint)) |
 | Build | Visual Studio 2022 or 2026, ClangCL toolset, WiX Toolset v3 |
@@ -1896,7 +1896,7 @@ error.
 | `WarmWorkersPercent` | DWORD | 10 | ... and how many for every hundred documents open with that LibreOffice, rounded up (0..100); with `WarmWorkers` 0 as well, there are none |
 | `EnableBroadcast` | DWORD | 0 | offer PowerPoint `present`/`attend` for Skype for Business: the slides in HTML5 from 0.30.640 ([Presentations](#presentations)) |
 | `EnableOneNote` | DWORD | 0 | announce OneNote in discovery, from 0.50: the application `OneNote`, bound to a notebook (`progid="OneNote.Notebook"`) and to `.one` and `.onetoc2`, with the requirements a host looks for (`cobalt,containers`). A host that reads this - SharePoint, when the binding is made - builds its notebook links for this server (`WopiFrame.aspx?...&IsFolder=1`) instead of opening the notebook's folder. From 0.50 the server answers them with a **read-only** view of the notebook: its sections and section groups from the host's folder (CheckFolderInfo, EnumerateChildren) in the order and the colours of the notebook's index, each section read by a worker when its tab is first chosen, as OneNote Online shows a notebook ([The OneNote view](#the-onenote-view)). The edit action shows the same view and says in the bar that notebooks are not edited - unless `EnableOneNoteEditing` is set; FSSHTTP (cobalt), which OneNote's own clients use, is not answered. Set by `install --onenote=1`; on SharePoint, remove the binding and make it again afterwards ([docs/HOSTS.md](docs/HOSTS.md)) |
-| `EnableOneNoteEditing` | DWORD | 0 | a **test**, from 0.52: the OneNote view's edit action edits the text of a section's paragraphs and titles and saves it into the section on the host each time a paragraph is left - through cobalt where the host offers it (a Put Changes, as OneNote Online saves), else WOPI Lock, GetFile, the worker's section writer, PutFile, Unlock ([Editing a section (a test)](#editing-a-section-a-test)); and it adds sections to a notebook, a just-made empty one too, through cobalt ([Adding a section](#adding-a-section)). Only with `EnableOneNote` and `EnableEditing`; the view action stays read-only. Not established yet: that OneNote and SharePoint take every such section - try it on a copy of a notebook. Set by `install --onenote-editing=1` |
+| `EnableOneNoteEditing` | DWORD | 0 | from 0.52 (a test until 1.0): the OneNote view's edit action edits a section's pages - the text of paragraphs and titles, outlines, pictures and their places - and saves it into the section on the host each time a paragraph is left - through cobalt where the host offers it (a Put Changes, as OneNote Online saves), else WOPI Lock, GetFile, the worker's section writer, PutFile, Unlock ([Editing a section](#editing-a-section)); and it adds sections to a notebook, a just-made empty one too, through cobalt ([Adding a section](#adding-a-section)). Only with `EnableOneNote` and `EnableEditing`; the view action stays read-only. Not established yet: that OneNote and SharePoint take every such section - try it on a copy of a notebook. Set by `install --onenote-editing=1` |
 | `ReadingViewDocuments` | DWORD | 16 | the [reading view](#the-reading-view) of texts, from 0.30.640 of presentations - which is also what a meeting of Skype for Business shows - and from 0.30.650 of workbooks: how many documents may be open in it at once (0..256), each with a LibreOffice of its own for as long as somebody reads it. Beyond that, a document is shown as a PDF. 0 turns the reading view off: every view is a PDF, as up to 0.30.590, and a meeting shows the PDF in a frame, as up to 0.30.630. Written by `install` with its default, so that it can be found |
 | `FontsDir` | SZ | `fonts` in DataDir | the directory of font files the service gives every worker ([Fonts](#fonts)). Set by `install --fonts=`, which also adds its files to the fonts of Windows, for all users: `install` runs as SYSTEM and copies every font file it finds there into the Windows font directory, replacing files of the same name. Only administrators may be able to write to this directory |
 | `FontAliases` | SZ | – | font names that are drawn with other fonts, `From=To; From2=To2` (e.g. `Helvetica=Arial`): LibreOffice's font replacement table in every worker ([Fonts](#fonts)), and font substitutes of Windows. Set by `install --font-aliases=` |
@@ -4137,7 +4137,7 @@ is read by GetFile instead and the log says why: an answer that is partial
 not made yet), that reports an error, or that holds no data elements. A
 host that does not answer the request, or answers it with another status
 than 200, is not asked through cobalt again for that notebook. An edit is
-saved through cobalt too ([Editing a section](#editing-a-section-a-test)).
+saved through cobalt too ([Editing a section](#editing-a-section)).
 A section is created through it too ([Adding a section](#adding-a-section)).
 Like the reader of the packaging, the reader of the
 answer and the writer of the Put Changes were written from the
@@ -4242,7 +4242,7 @@ section has is not found (404). Each document is served so:
   'unsafe-inline'; sandbox`: no script, nothing loaded from anywhere, no
   origin. Should a worker ever be made to write something else, the
   policy still holds (the edit action's pages, which run the server's own
-  script: [Editing a section](#editing-a-section-a-test)). One thing a
+  script: [Editing a section](#editing-a-section)). One thing a
   page may load, and only while it asks for the colours of its tabs: its
   `style-src` then has `'self'` as well, for that stylesheet of this
   server. A page with nothing left to ask for has the policy without it;
@@ -4416,12 +4416,12 @@ somebody else has locked, a user who may not change it, requests that are
 not right (400), and that the view action has no save; in Chromium, a
 paragraph typed into, left, and saved on the host.
 
-#### Editing a section (a test)
+#### Editing a section
 
 With `EnableOneNoteEditing` (and `EnableOneNote` and `EnableEditing`) the
 edit action shows the same view, and the text of a section's paragraphs
-and titles can be changed in it. It is a test version, and the bar says
-so. In a section read through cobalt, outlines, pictures and the ribbon
+and titles can be changed in it. Until 1.0 the bar said that this was a
+test version; it no longer does. In a section read through cobalt, outlines, pictures and the ribbon
 are edited as in OneNote Online ([Editing pages: the ribbon, outlines,
 pictures](#editing-pages-the-ribbon-outlines-pictures)); what follows here
 is the editing of single runs - titles, and the paragraphs of outlines the
@@ -4431,7 +4431,7 @@ not begin a new one (Shift+Enter is a line break in it, as in OneNote),
 nothing is formatted, and nothing is added to a page, moved or deleted. A
 section can be added to the notebook ([Adding a section](#adding-a-section)),
 a page to a section ([Adding a page](#adding-a-page)). The view action, and
-an embedded view (which has no bar to say so in), stay read-only.
+an embedded view, stay read-only.
 
 What can be edited is what the section writer can save
 ([The OneNote library](#the-onenote-library)): a run of rich text whose
@@ -4668,6 +4668,18 @@ server splits the upload there and checks each part by its first bytes -
 a PNG or a JPEG, the file's matching its name. A picture on the page is
 chosen with a click and taken away with Delete.
 
+**Moving.** As in OneNote Online, a bar appears above an outline while
+the pointer is over it or the cursor is in it; dragged, it moves the
+outline. A picture on the page is moved by dragging the picture itself (a
+click without a drag still chooses it). The element follows the pointer,
+never above or left of the page's corner, and where it is let go is sent
+in half-inches from that corner, as a new outline's place is, after any
+change of an outline's text not yet sent (`move <page> <element> <x>
+<y>`; `lokworker.c`, `run_onechange`, which takes only an outline or a
+picture of that page's own; `onepkg.c`, `one_pkg_move`). The page is not
+read again: nothing gets a new identity. If the move is not made, the
+element goes back to where it was.
+
 **How a change is made** is how a new page is: through cobalt only (a
 host without it for the section is told so, as is one that does not let
 the user change it), the section read by a Query Changes, the worker
@@ -4679,7 +4691,8 @@ anew, up to three times. Each request is one new revision of the page's
 object space with one node declared again, its children changed and
 everything else as it was: the page node with a new outline or picture at
 the end of its children, or without the one taken away; an outline with
-its new paragraphs. A paragraph's element is always new (so that the tree
+its new paragraphs; an outline or a picture with its new offsets from the
+page's corner (the two properties added where the element had none). A paragraph's element is always new (so that the tree
 of levels can be built anew), its text new where it changed. The new
 objects are what [MS-ONE] asks and what sections OneNote wrote have: the
 eleven paragraph styles with the font, size, colour and next style OneNote
@@ -4693,7 +4706,7 @@ is now: where one of them was taken away meanwhile, nothing is sent and
 the page says that someone changed it (`conflict`). The log says
 `OneNote: page changed: <section>: <what> (<n> bytes by a Put Changes
 through cobalt)` - an outline added, an outline changed, a picture added,
-an outline or a picture taken away - or `OneNote: page not changed:
+an outline or a picture taken away, an outline or a picture moved - or `OneNote: page not changed:
 <section>: <why>`.
 
 The view shows what the model reads of a paragraph's look in every
@@ -4708,18 +4721,18 @@ element and its text) or 65 535 bytes, is not saved; a paragraph's
 alignment, its authors and the times it was made are not kept for a
 paragraph whose element is new; a number list's restart is not written.
 
-`make check-one-change` makes the four kinds of request on the sample
+`make check-one-change` makes the five kinds of request on the sample
 section - a new outline with every style, look, list and level, that
 outline rewritten with its first paragraph kept, a picture with a web
 version of 120 000 bytes (past a stream object's short header), the
-picture taken away - applies each as a host does, checks that only the
+picture taken away, a picture and then an outline moved - applies each as a host does, checks that only the
 page's cell changed (a new revision on the old one) and reads the page
 back with the server's own view. The end-to-end test makes the changes
 through the test host - a conflict, a mislabeled picture, parts out of
 order, a host without cobalt and a user who may not write among them -
 and in Chromium: a word made bold with the ribbon, a paragraph made a
 Heading 2 with bullets, a new outline by a click, text dropped, a picture
-inserted. Not verified here: that SharePoint and OneNote take the
+inserted, an outline moved by its bar and a picture by itself. Not verified here: that SharePoint and OneNote take the
 changes - try them on a copy of a notebook.
 
 ### The OneNote library
@@ -4801,7 +4814,7 @@ that OneNote opens every such file - try it on a copy of a notebook first. `test
 prints the runs that can be edited, and `one_set_text in.one out.one OLD NEW
 ...` gives the run that reads OLD the text NEW and saves, in either form.
 The OneNote view saves with it where `EnableOneNoteEditing` is set
-([Editing a section](#editing-a-section-a-test)); otherwise nothing in
+([Editing a section](#editing-a-section)); otherwise nothing in
 the server saves a notebook.
 
 ### Fuzzing
@@ -5133,9 +5146,9 @@ Not yet:
   (sub-page) tile repaint, and a Windows Failover Cluster / `$ENQ` backend
   behind the existing `plat_clock_*` seam.
 - **OneNote.** The server shows notebooks read-only (`EnableOneNote`,
-  [The OneNote view](#the-onenote-view)); as a test, its edit action
-  changes the text of paragraphs and titles (`EnableOneNoteEditing`),
-  nothing else yet. It does not answer FSSHTTP (cobalt). The view is built on the library
+  [The OneNote view](#the-onenote-view)); its edit action edits pages as
+  OneNote Online does - outlines, pictures, the ribbon, an outline or a
+  picture moved (`EnableOneNoteEditing`). It does not answer FSSHTTP (cobalt). The view is built on the library
   `src/one`, written from Microsoft's Open
   Specifications ([MS-ONESTORE], [MS-ONE]) with no third-party code: a
   reader for the revision store (`onestore`), the page tree on top of it

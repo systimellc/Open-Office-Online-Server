@@ -39,7 +39,6 @@ bar.noedit.web = biblioteka dokumenata ne dopušta njezino uređivanje u pregled
 bar.noedit.locks = biblioteka dokumenata ne nudi zaključavanja za nju
 bar.noedit.update = biblioteka dokumenata ne prihvaća njezino spremanje
 bar.noedit.onenote = ovaj poslužitelj prikazuje bilježnice, ali ih još ne uređuje
-bar.one_editing = Probna verzija: tekst odlomaka i naslova može se mijenjati i sprema se kada ga napustite
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Ovu adresu otvara WOPI glavno računalo pomoću POST obrasca koji sadrži token za pristup.

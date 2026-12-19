@@ -23,7 +23,10 @@
  *            4, with a web version (one_pkg_new_picture) - the picture's
  *            file 120000 bytes, longer than a stream object's short header
  *            holds;
- *   remove   the page's last child taken off it (one_pkg_remove).
+ *   remove   the page's last child taken off it (one_pkg_remove);
+ *   move     the page's last child (the picture of op picture) to 6, 2
+ *            half-inches (one_pkg_move);
+ *   move-outline  the page's last outline to 5, 30 half-inches.
  *
  * For every op it checks first what must be refused, each with a reason and
  * nothing returned: for rich, a spec whose first paragraph is not of level
@@ -31,7 +34,8 @@
  * end, an unknown style, a format with an unknown flag, a font name that is
  * not ASCII, more than 48 formats; for picture, a place off the page, no
  * picture, an extension that is neither PNG nor JPEG; for remove, a child
- * that is not on the page. And that the same random bytes give the same
+ * that is not on the page; for a move, a node not in the page's space and a
+ * place off the page. And that the same random bytes give the same
  * request, byte for byte.
  *
  * Libc harness; the writer it drives is pure vmsrt.
@@ -404,6 +408,38 @@ int main(int argc, char **argv)
         if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
         rng_state = 0xE7037ED1A0B428DBull;
         st = one_pkg_remove(0, &answer, test_rnd, &g_space, &g_page, &child, &again, &why);
+    } else if (!strcmp(op, "move") || !strcmp(op, "move-outline")) {
+        /* the page's last child (a picture, after op picture) or its last
+         * outline, to a place of its own */
+        const one_node *what = last_child(page, !strcmp(op, "move") ? ONE_UNKNOWN : ONE_OUTLINE);
+        float x = !strcmp(op, "move") ? 6.0f : 5.0f, y = !strcmp(op, "move") ? 2.0f : 30.0f;
+        uint64_t seed;
+        one_xguid child, nowhere;
+        CHECK(what != NULL, "the page has something to move");
+        if (!what) return 1;
+        key_of(what, &child);
+        mem_move(&nowhere, &child, sizeof nowhere);
+        nowhere.n ^= 0x5A5Au;
+        why = NULL;
+        st = one_pkg_move(0, &answer, test_rnd, &g_space, &nowhere, x, y, &none, &why);
+        CHECK(st == ONE_E_GONE && why && !none.dsc64$pq_pointer,
+              "something that is not in the page's space: refused as gone, with a reason");
+        why = NULL;
+        st = one_pkg_move(0, &answer, test_rnd, &g_space, &child, -0.5f, y, &none, &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, "a place left of the page: refused, with a reason");
+        why = NULL;
+        st = one_pkg_move(0, &answer, test_rnd, &g_space, &child, x, 1001.0f, &none, &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, "a place far below the page: refused, with a reason");
+        /* a seed for each of the two ops: the second is made on the
+         * section the first made, and a request of the same GUIDs would
+         * name the storage index the section has already */
+        seed = !strcmp(op, "move") ? 0x9E3779B97F4A7C15ull : 0xC2B2AE3D27D4EB4Full;
+        rng_state = seed;
+        st = one_pkg_move(0, &answer, test_rnd, &g_space, &child, x, y, &req, &why);
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 100, "moved: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+        rng_state = seed;
+        st = one_pkg_move(0, &answer, test_rnd, &g_space, &child, x, y, &again, &why);
     } else {
         printf("  FAIL unknown --op %s\n", op);
         return 1;

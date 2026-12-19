@@ -3275,14 +3275,15 @@ def onenote_edit_checks(tmp):
             del wopi_seen[:]
             return out
 
-        # the edit action: the bar says the view edits, and what
+        # the edit action: the view edits (its section page runs the
+        # script, below), and the bar has no note - editing is no test
+        # any more (1.0)
         st, h, html = open_nb("")
         vp = re.search(rb'<iframe src="(/oo/s/[A-Za-z0-9_-]{43}/view\.html)"', html)
         vp = vp.group(1).decode() if vp else None
-        check(st == 200 and vp and b"Test version: the text of paragraphs and titles can be changed" in html and
-              b"does not edit them yet" not in html,
-              "EnableOneNoteEditing: the edit action opens the notebook for editing, and the bar says what is "
-              "edited (%s)" % st)
+        check(st == 200 and vp and b'<span class="note">' not in html and b"Test version" not in html,
+              "EnableOneNoteEditing: the edit action opens the notebook for editing, with no note in the bar "
+              "(%s)" % st)
         st, h, body = section(vp)
         csp = h.get("Content-Security-Policy", "")
         check(st == 200 and "script-src 'self'" in csp and "connect-src 'self'" in csp and "sandbox" not in csp and
@@ -3386,8 +3387,7 @@ def onenote_edit_checks(tmp):
         vv = re.search(rb'<iframe src="(/oo/s/[A-Za-z0-9_-]{43}/view\.html)"', html)
         vv = vv.group(1).decode() if vv else None
         st, h, body = section(vv)
-        check(st == 200 and "sandbox" in h.get("Content-Security-Policy", "") and b"<script" not in body and
-              b"Test version" not in html,
+        check(st == 200 and "sandbox" in h.get("Content-Security-Policy", "") and b"<script" not in body,
               "the view action shows the same notebook read-only: no script, a sandbox")
         st, a = save(vv, [(1, keys[new_title], new_title, "From a view")])
         check(st == 404, "a view's session has no onesave (%s)" % st)
@@ -3923,14 +3923,17 @@ def onenote_change_browser_checks(base):
     given Heading 2 and bullets the same way; a click on an empty place
     opens a new outline, its text saved when it is left; text dropped on the
     page becomes an outline; a picture chosen with Insert, Pictures is
-    uploaded and put on the page."""
+    uploaded and put on the page; an outline dragged by the bar above it
+    and that picture dragged by itself are saved where they were let go,
+    without the page being read again (1.0)."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
         print("       playwright not available - the OneNote editor in a browser is skipped")
         return
-    png = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c4944415478"
-                        "9c6328975c05000245013b5dbb1d030000000049454e44ae426082")
+    # a picture large enough to be grabbed with the mouse (1.0: it is moved
+    # below)
+    png = tiny_png(96, 64)
     with sync_playwright() as p:
         b = p.chromium.launch()
         pg = b.new_page(viewport={"width": 1400, "height": 900})
@@ -4056,9 +4059,56 @@ def onenote_change_browser_checks(base):
         except Exception as e:
             errs.append("no reload after a picture: %s" % e)
         pics = pg.evaluate("document.querySelectorAll('.el[data-p] img').length")
+        check(pics >= 1, "a picture chosen with Insert, Pictures is uploaded and put on the page (%s)" % pics)
+
+        # moving: an element's identity and place (the view's margins, in
+        # px: half-inches of 48), a drag with the mouse in steps, and a
+        # mark on the window that a reading of the page again would lose
+        def place(sel):
+            return pg.evaluate("""(function (sel) {
+                var e = document.querySelector(sel);
+                return e ? [e.getAttribute('data-o') || e.getAttribute('data-p'),
+                            Math.round(parseFloat(e.style.marginLeft) || 0),
+                            Math.round(parseFloat(e.style.marginTop) || 0)] : null; })""", sel)
+
+        def drag(handle, dx, dy):
+            handle.scroll_into_view_if_needed()
+            r = handle.bounding_box()
+            x, y = r["x"] + r["width"] / 2, r["y"] + r["height"] / 2
+            pg.mouse.move(x, y)
+            pg.mouse.down()
+            pg.mouse.move(x + dx / 2, y + dy / 2, steps=4)
+            pg.mouse.move(x + dx, y + dy, steps=4)
+            pg.mouse.up()
+
+        # an outline by its bar: shown while the pointer is over it
+        ol = place(".page:first-of-type .el[data-o]")
+        shown, st, a, kept, moved = None, None, None, None, None
+        if ol:
+            pg.locator('.page:first-of-type .el[data-o="%s"]' % ol[0]).hover()
+            shown = pg.evaluate("(function () { var g = document.querySelector('.grip');"
+                                " return !!g && g.style.display === 'block'; })()")
+            pg.evaluate("window.oneMark = 1")
+            st, a = saved(lambda: drag(pg.locator(".grip"), 96, 48))
+            kept = pg.evaluate("window.oneMark === 1")
+            pg.goto(url)
+            moved = place('.page:first-of-type .el[data-o="%s"]' % ol[0])
+        check(shown and st == 200 and a == {"ok": True} and kept and ol and moved == [ol[0], ol[1] + 96, ol[2] + 48],
+              "an outline dragged by the bar above it: saved without the page read again, and where it was let go "
+              "when it is read again (%s %s %s %s %s -> %s)" % (shown, st, a, kept, ol, moved))
+        # the picture by itself
+        pc = place(".page:first-of-type .el[data-p]")
+        st, a, kept, moved = None, None, None, None
+        if pc:
+            pg.evaluate("window.oneMark = 1")
+            st, a = saved(lambda: drag(pg.locator('.page:first-of-type .el[data-p="%s"] img' % pc[0]), 48, 96))
+            kept = pg.evaluate("window.oneMark === 1")
+            pg.goto(url)
+            moved = place('.page:first-of-type .el[data-p="%s"]' % pc[0])
         b.close()
-    check(pics >= 1 and not errs, "a picture chosen with Insert, Pictures is uploaded and put on the page "
-          "(%s pictures, errors %s)" % (pics, errs))
+    check(st == 200 and a == {"ok": True} and kept and pc and moved == [pc[0], pc[1] + 48, pc[2] + 96] and not errs,
+          "a picture dragged by itself: saved, and where it was let go when the page is read again "
+          "(%s %s %s %s -> %s, errors %s)" % (st, a, kept, pc, moved, errs))
 
 def onenote_new_page_browser_checks(base, pages):
     """The page column's button in Chromium: a click opens the box with the

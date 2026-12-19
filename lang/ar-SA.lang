@@ -39,7 +39,6 @@ bar.noedit.web = لا تسمح مكتبة المستندات بتحريره في
 bar.noedit.locks = لا توفر مكتبة المستندات أقفالاً له
 bar.noedit.update = لا تقبل مكتبة المستندات حفظه
 bar.noedit.onenote = يعرض هذا الخادم دفاتر الملاحظات لكنه لا يحرّرها بعد
-bar.one_editing = إصدار تجريبي: يمكن تغيير نص الفقرات والعناوين، ويُحفظ التغيير عند مغادرتها
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = يفتح مضيف WOPI هذا العنوان بطلب POST لنموذج يحتوي على رمز الوصول المميز.

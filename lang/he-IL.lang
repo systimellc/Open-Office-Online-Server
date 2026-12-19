@@ -39,7 +39,6 @@ bar.noedit.web = ספריית המסמכים אינה מאפשרת לערוך א
 bar.noedit.locks = ספריית המסמכים אינה מציעה נעילות עבורו
 bar.noedit.update = ספריית המסמכים אינה מקבלת את שמירתו
 bar.noedit.onenote = שרת זה מציג מחברות אך עדיין אינו עורך אותן
-bar.one_editing = גרסת ניסיון: ניתן לשנות את הטקסט של פסקאות וכותרות, והוא נשמר כשעוזבים אותו
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = כתובת זו נפתחת על-ידי מארח WOPI באמצעות POST של טופס המכיל את אסימון הגישה.

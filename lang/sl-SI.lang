@@ -39,7 +39,6 @@ bar.noedit.web = knjižnica dokumentov ne dovoli urejanja v brskalniku
 bar.noedit.locks = knjižnica dokumentov zanjo ne ponuja zaklepanja
 bar.noedit.update = knjižnica dokumentov ne sprejme njenega shranjevanja
 bar.noedit.onenote = ta strežnik prikazuje beležnice, vendar jih še ne ureja
-bar.one_editing = Preskusna različica: besedilo odstavkov in naslovov je mogoče spreminjati in se shrani, ko ga zapustite
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Ta naslov odpre gostitelj WOPI z obrazcem POST, ki vsebuje žeton za dostop.

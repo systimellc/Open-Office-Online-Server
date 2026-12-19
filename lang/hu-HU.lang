@@ -39,7 +39,6 @@ bar.noedit.web = a dokumentumtár nem engedi a böngészőben való szerkesztés
 bar.noedit.locks = a dokumentumtár nem kínál hozzá zárolást
 bar.noedit.update = a dokumentumtár nem fogadja el a mentését
 bar.noedit.onenote = ez a kiszolgáló megjeleníti a jegyzetfüzeteket, de még nem szerkeszti őket
-bar.one_editing = Próbaverzió: a bekezdések és címek szövege módosítható, és a módosítás mentésre kerül, amikor elhagyja
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Ezt a címet egy WOPI-gazdagép nyitja meg egy űrlap POST-kérésével, amely tartalmazza a hozzáférési jogkivonatot.

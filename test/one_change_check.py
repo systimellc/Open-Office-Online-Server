@@ -11,7 +11,7 @@ read back - its structure here, its page as the server's own view shows it
     one_change_check.py lokworker section.one request.bin OP PAGE after.one
 
 OP is the change one_change_test made (rich, rewrite, rewrite-first,
-picture, remove);
+picture, remove, move, move-outline);
 PAGE the page's number from 1. Checked for every change:
   1. the host applies it (the expected storage index is the section's own);
   2. one cell changed - the page's: a new current revision built on the one
@@ -37,7 +37,10 @@ And for each change what the page shows:
   picture  a picture at 3, 20 half-inches (144, 960 px), shown 192 by 96
            px (its box as wide), the file's own bytes (not the web
            version's), marked as one the editor may take away (data-p);
-  remove   the page's last box gone, every other box as it was.
+  remove   the page's last box gone, every other box as it was;
+  move     the picture at 6, 2 half-inches (288, 96 px), the page's boxes
+           otherwise as they were;
+  move-outline  the last outline at 5, 30 half-inches (240, 1440 px).
 """
 import os
 import re
@@ -193,6 +196,17 @@ def main(argv):
             check(data == bytes(want), "its bytes are the picture's file, all 120000 of them, not the web version's")
     elif op == "remove":
         check(len(b1) == len(b0) - 1 and b1 == b0[:-1], "the page's last box is gone, every other one as it was")
+    elif op in ("move", "move-outline"):
+        # every box as it was but its place - one box at its new place,
+        # with the same identity and the same content
+        unplaced = lambda b: re.sub(r'margin:[0-9]+px 0 0 [0-9]+px', 'margin:-', b)
+        want = "margin:96px 0 0 288px" if op == "move" else "margin:1440px 0 0 240px"
+        moved = [b for b in b1 if b not in b0]
+        check(len(b1) == len(b0) and sorted(map(unplaced, b1)) == sorted(map(unplaced, b0)),
+              "the page's boxes are the same, with the same identities and contents")
+        check(len(moved) == 1 and want in moved[0] and
+              ('data-p="' in moved[0] if op == "move" else 'data-o="' in moved[0]),
+              "one box moved: the %s, now at %s" % ("picture" if op == "move" else "outline", want[7:]))
     else:
         check(False, "a known change (%s)" % op)
     print("ALL CHECKS PASSED" if not fails else "%d check(s) FAILED" % fails)

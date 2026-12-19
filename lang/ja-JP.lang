@@ -39,7 +39,6 @@ bar.noedit.web = ドキュメント ライブラリでブラウザーでの編�
 bar.noedit.locks = ドキュメント ライブラリがこのファイルのロックを提供していません
 bar.noedit.update = ドキュメント ライブラリが保存を受け付けません
 bar.noedit.onenote = このサーバーはノートブックを表示しますが、まだ編集はできません
-bar.one_editing = テスト版: 段落とタイトルのテキストを変更でき、離れると保存されます
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = このアドレスは、アクセス トークンを含むフォーム POST を使用して WOPI ホストによって開かれます。

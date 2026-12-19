@@ -39,7 +39,6 @@ bar.noedit.web = la raccolta documenti non consente di modificarlo nel browser
 bar.noedit.locks = la raccolta documenti non offre blocchi per questo file
 bar.noedit.update = la raccolta documenti non accetta il salvataggio
 bar.noedit.onenote = questo server mostra i blocchi appunti, ma non li modifica ancora
-bar.one_editing = Versione di prova: il testo di paragrafi e titoli può essere modificato e viene salvato quando lo si lascia
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Questo indirizzo viene aperto da un host WOPI con un POST di modulo che contiene il token di accesso.

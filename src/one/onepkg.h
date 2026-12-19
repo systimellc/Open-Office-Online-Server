@@ -437,4 +437,17 @@ unsigned int one_pkg_remove(unsigned int zone, const struct dsc64$descriptor *fi
                             const one_xguid *space, const one_xguid *page, const one_xguid *child,
                             struct dsc64$descriptor *out, const struct dsc$descriptor **why);
 
+/* The request moving child - an outline or a picture on a page, a node of
+ * the page's object space (space as above) - to x, y half-inches from the
+ * page's corner: the child's node declared again with OffsetFromParentHoriz
+ * and OffsetFromParentVert set to those, every other byte of it as it was.
+ * The caller makes sure child is one of the page's (the model, as for a
+ * rewritten outline). ONE_S_OK; ONE_E_BADARG (no answer, a place off the
+ * page, no random bytes); ONE_E_CORRUPT; ONE_E_GONE (child is not in the
+ * space's current revision); ONE_E_UNSUPPORTED (a node whose place is not
+ * two 32-bit floats); ONE_E_NOMEM. */
+unsigned int one_pkg_move(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                          const one_xguid *space, const one_xguid *child, float x, float y,
+                          struct dsc64$descriptor *out, const struct dsc$descriptor **why);
+
 #endif /* WOPI_ONEPKG_H */

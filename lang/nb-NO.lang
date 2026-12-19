@@ -39,7 +39,6 @@ bar.noedit.web = dokumentbiblioteket tillater ikke redigering i nettleseren
 bar.noedit.locks = dokumentbiblioteket tilbyr ikke låser for den
 bar.noedit.update = dokumentbiblioteket godtar ikke at den lagres
 bar.noedit.onenote = denne serveren viser notatblokker, men redigerer dem ikke ennå
-bar.one_editing = Testversjon: teksten i avsnitt og titler kan endres, og lagres når du forlater den
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Denne adressen åpnes av en WOPI-vert med en skjema-POST som inneholder tilgangstokenet.

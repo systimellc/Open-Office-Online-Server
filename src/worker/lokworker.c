@@ -10681,7 +10681,7 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
  *
  * The editing page changes a page (web/onenote.js; app.c, h_onenote_change):
  * a new outline, an outline with new paragraphs, a new picture, an outline
- * or a picture taken away. The service asks for the request that makes the
+ * or a picture taken away or moved. The service asks for the request that makes the
  * change (onepkg.h, "changes to a page through cobalt") with the section as
  * the host's Query Changes answer gave it (in, a ".one"; cobalt_binary takes
  * its wrapping off) and the output's name ending in ".onechange". The
@@ -10709,6 +10709,8 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
  *     version, "<profile>.web" (empty: none) - the service put them there
  *     from what the page uploaded (bytes is its count of the first)
  *   remove <page> <child>
+ *   move <page> <child> <x> <y>
+ *     an outline or a picture of the page to x, y (from 1.0)
  *
  * Identities are written as the view writes them (onehtml.c, id_attr): 32
  * hexadecimal digits of the GUID, a full stop, the number; places and sizes
@@ -11138,14 +11140,15 @@ static one_node *chg_page(const one_doc *doc, const one_xguid *key, one_xguid *s
 *              parameters read, the section unwrapped (cobalt_binary) and read
 *              (one_doc_open), the page found by its identity (chg_page) - and
 *              for a rewritten outline the outline and every content to be kept
-*              (chg_find) -, the request made (one_pkg_put_outline,
-*              one_pkg_new_picture, one_pkg_remove) and written to out, and
-*              "made" written to "<profile>.result"; "gone" there, and no
-*              request, where the page, the outline, a content or the child is
-*              not there any more. Exit codes as for a section: WX_ONE_READ
-*              (parameters that are not what the service writes, a section or a
-*              picture that cannot be read), WX_ONE_WRITE (no request made or
-*              written), with the reason in the note.
+*              (chg_find), for a move the child among the page's own -, the
+*              request made (one_pkg_put_outline, one_pkg_new_picture,
+*              one_pkg_remove, one_pkg_move) and written to out, and "made"
+*              written to "<profile>.result"; "gone" there, and no request,
+*              where the page, the outline, a content or the child is not there
+*              any more. Exit codes as for a section: WX_ONE_READ (parameters
+*              that are not what the service writes, a section or a picture
+*              that cannot be read), WX_ONE_WRITE (no request made or written),
+*              with the reason in the note.
 *
 * Parameters:
 *
@@ -11167,6 +11170,7 @@ static one_node *chg_page(const one_doc *doc, const one_xguid *key, one_xguid *s
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-19  Bruli       Claude       An outline or a picture moved on its page (one_pkg_move)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11184,6 +11188,7 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
     static const $DESCRIPTOR(k_outline, "outline");
     static const $DESCRIPTOR(k_picture, "picture");
     static const $DESCRIPTOR(k_remove, "remove");
+    static const $DESCRIPTOR(k_move, "move");
     static const $DESCRIPTOR(k_new, "new");
     static const $DESCRIPTOR(w_made, "made");
     static const $DESCRIPTOR(w_gone, "gone");
@@ -11247,6 +11252,12 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
     } else if (ok && str$compare_eql(&op, &k_remove) == 0) {
         ok = chg_word(&line, &pos, &word) && chg_key(&word, &child) && pos >= line.dsc$w_length &&
              at >= params.d.dsc64$q_length;
+    } else if (ok && str$compare_eql(&op, &k_move) == 0) {
+        /* "move <page> <child> <x> <y>": the child and where it goes, in
+         * half-inches from the page's corner (one_pkg_move bounds them) */
+        ok = chg_word(&line, &pos, &word) && chg_key(&word, &child) && chg_word(&line, &pos, &word) &&
+             chg_num(&word, &x) && chg_word(&line, &pos, &word) && chg_num(&word, &y) && pos >= line.dsc$w_length &&
+             at >= params.d.dsc64$q_length;
     } else {
         ok = 0;
     }
@@ -11281,6 +11292,15 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
                 }
             }
         }
+        /* what is moved must be one of the page's own: an outline or a
+         * picture among its children, where the section has it now - the
+         * writer finds any node of the page's space (a paragraph's picture
+         * too), the model says what hangs off the page itself */
+        if (!gone && str$compare_eql(&op, &k_move) == 0) {
+            const one_node *m = pg->first_child;
+            while (m && !(m->oid_n == child.n && mem_eq(m->oid_guid, child.guid, 16))) m = m->next;
+            gone = !m || (m->kind != ONE_OUTLINE && m->kind != ONE_IMAGE);
+        }
         if (!gone) {
             if (str$compare_eql(&op, &k_outline) == 0) {
                 st = one_pkg_put_outline(0, &image, onesave_rnd, &space, &pnode, fresh ? (const one_xguid *) 0 : &okey,
@@ -11291,6 +11311,8 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
                 dsc64_part(&w64, &web.d, 0, web.d.dsc64$q_length);
                 st = one_pkg_new_picture(0, &image, onesave_rnd, &space, &pnode, x, y, w, h, nw, nh, &p64, &ext, &w64,
                                          created, &req, &why);
+            } else if (str$compare_eql(&op, &k_move) == 0) {
+                st = one_pkg_move(0, &image, onesave_rnd, &space, &child, x, y, &req, &why);
             } else {
                 st = one_pkg_remove(0, &image, onesave_rnd, &space, &pnode, &child, &req, &why);
             }

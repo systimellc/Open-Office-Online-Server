@@ -39,7 +39,6 @@ bar.noedit.web = pustaka dokumen tidak mengizinkan pengeditan file ini di browse
 bar.noedit.locks = pustaka dokumen tidak menyediakan penguncian untuk file ini
 bar.noedit.update = pustaka dokumen tidak menerima penyimpanan file ini
 bar.noedit.onenote = server ini menampilkan buku catatan, tetapi belum mengeditnya
-bar.one_editing = Versi uji coba: teks paragraf dan judul dapat diubah, dan disimpan saat Anda meninggalkannya
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Alamat ini dibuka oleh host WOPI dengan POST formulir yang berisi token akses.

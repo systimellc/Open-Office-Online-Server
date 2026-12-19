@@ -62,7 +62,9 @@
  * chosen with Insert, Pictures - a picture (uploaded first in parts, POST
  * oneup, with a web version of at most 1024 pixels where it is larger, as
  * [MS-ONE] asks); a picture clicked and Delete takes it away, and so does
- * an outline whose text is all deleted. After a new outline or picture, or
+ * an outline whose text is all deleted. An outline is moved by the bar
+ * above it, a picture by dragging it (POST onechange, "move"). After a new
+ * outline or picture, or
  * a removal, the page is read again (the new things' identities are the
  * section's); after an outline's change it is not - what was sent as new
  * text loses its identity on the page, so that it is not kept by an
@@ -1006,8 +1008,11 @@
   }
 
   /* ---- the outlines the page rebuilds ----------------------------------- */
-  var dirty = [], sending = false, timer = null;
-  function outlinesPending() { return dirty.length > 0 || sending; }
+  /* the outlines changed and not yet sent, the moves not yet sent (an
+   * outline's text before its place: both are made on the section as the
+   * host has it, one request after the other) */
+  var dirty = [], moves = [], sending = false, timer = null;
+  function outlinesPending() { return dirty.length > 0 || moves.length > 0 || sending; }
   function prepare(box) {
     var ps = paras(box), k;
     box.setAttribute('contenteditable', 'true');
@@ -1117,11 +1122,15 @@
     for (k = 0; k < ps.length; k++) if (ps[k].nodeName === 'IMG' || runsOf(ps[k]).length) return false;
     return true;
   }
-  /* the outlines changed, one after another */
+  /* the outlines changed, one after another - then the moves */
   function flush() {
     var box, text, used = [], g;
     if (timer) { clearTimeout(timer); timer = null; }
-    if (sending || !dirty.length) return;
+    if (sending) return;
+    if (!dirty.length) {
+      if (moves.length) sendMove(moves.shift());
+      return;
+    }
     box = dirty.shift();
     g = pageKey(elOf(box, function (a) { return a.nodeName === 'ARTICLE'; }));
     if (!g) return;
@@ -1360,6 +1369,148 @@
     e.preventDefault();
     g = pageKey(elOf(picked, function (a) { return a.nodeName === 'ARTICLE'; }));
     if (g) sendChange('remove ' + g + ' ' + picked.getAttribute('data-p') + '\n', function () {}, true);
+  });
+
+  /* ---- moving an outline or a picture --------------------------------- */
+  /* As in OneNote Online: an outline is moved by the bar that appears above
+   * it while the pointer is over it or the cursor is in it, a picture on
+   * the page by dragging the picture itself. The element follows the
+   * pointer on the page, never above or left of its corner, and where it
+   * is let go is sent in half-inches from the page's corner - as a new
+   * outline's place is - after any change of the outline's text not yet
+   * sent ("move <page> <element> <x> <y>": lokworker.c, run_onechange). If
+   * the move is not made, the element goes back to where it was. */
+  var grip = document.createElement('div'), gripFor = null, gripHide = null, drag = null, over = null;
+  grip.className = 'grip';
+  grip.setAttribute('title', T('js.one.move'));
+  grip.setAttribute('aria-hidden', 'true');
+  function movable(node) {
+    return elOf(node, function (a) {
+      return a.className.indexOf && /(^| )el\b/.test(a.className) &&
+             (a.getAttribute('data-o') || a.getAttribute('data-p')) &&
+             !!pageKey(elOf(a, function (b) { return b.nodeName === 'ARTICLE'; }));
+    });
+  }
+  function placeOfBox(box) {
+    return { x: parseFloat(box.style.marginLeft) || 0, y: parseFloat(box.style.marginTop) || 0 };
+  }
+  function setPlace(box, at) {
+    box.style.marginTop = Math.round(at.y) + 'px';
+    box.style.marginLeft = Math.round(at.x) + 'px';
+  }
+  /* the bar above an outline: on its canvas, in the same grid cell, just
+   * above the box and as wide as it */
+  function showGrip(box) {
+    var at;
+    if (gripHide) { clearTimeout(gripHide); gripHide = null; }
+    if (!box || !box.getAttribute('data-o') || drag) return;
+    at = placeOfBox(box);
+    gripFor = box;
+    if (grip.parentNode !== box.parentNode) box.parentNode.appendChild(grip);
+    grip.style.marginTop = Math.max(0, at.y - 10) + 'px';
+    grip.style.marginLeft = at.x + 'px';
+    grip.style.width = box.offsetWidth + 'px';
+    grip.style.display = 'block';
+  }
+  /* the bar goes a moment after the pointer and the cursor left its
+   * outline - the moment it takes to reach the bar - but not while either
+   * is still there, nor during a drag */
+  function hideGrip() {
+    if (gripHide) clearTimeout(gripHide);
+    gripHide = setTimeout(function () {
+      gripHide = null;
+      if (drag || !gripFor || over === gripFor || gripFor.contains(document.activeElement)) return;
+      grip.style.display = 'none';
+      gripFor = null;
+    }, 400);
+  }
+  document.addEventListener('mouseover', function (e) {
+    var box = e.target === grip ? gripFor : movable(e.target);
+    over = box;
+    if (box && box.getAttribute('data-o')) showGrip(box);
+    else if (gripFor) hideGrip();
+  });
+  document.addEventListener('focusin', function (e) {
+    var box = movable(e.target);
+    if (box && box.getAttribute('data-o')) showGrip(box);
+  });
+  document.addEventListener('focusout', function () {
+    if (gripFor) hideGrip();
+  });
+  /* a drag begins on the bar, or on a picture of the page; it is a move
+   * only once the pointer went 3 pixels - less is a click, which chooses a
+   * picture. The default of a press on a picture is kept: it takes the
+   * focus from an outline, so that Delete takes the picture away, not the
+   * outline's text. While it lasts, nothing of the page is selected
+   * (body.moving). */
+  function dragStart(e, box) {
+    var ev = e.touches ? e.touches[0] : e;
+    if (!box || (e.button !== undefined && e.button !== 0)) return;
+    drag = { box: box, was: placeOfBox(box), x: ev.clientX, y: ev.clientY, moved: false };
+  }
+  /* the element follows the pointer; a page that would scroll under a
+   * finger does not while it drags */
+  function dragMove(e) {
+    var ev = e.touches ? e.touches[0] : e, dx, dy, at;
+    if (!drag) return;
+    e.preventDefault();
+    dx = ev.clientX - drag.x;
+    dy = ev.clientY - drag.y;
+    if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      body.className += ' moving';
+      drag.box.className += ' moving';
+    }
+    at = { x: Math.max(0, drag.was.x + dx), y: Math.max(0, drag.was.y + dy) };
+    setPlace(drag.box, at);
+    if (gripFor === drag.box) {
+      grip.style.marginTop = Math.max(0, at.y - 10) + 'px';
+      grip.style.marginLeft = at.x + 'px';
+    }
+  }
+  /* let go: where it is, if not where it was, is queued for the section
+   * (flush sends the outlines' texts first, then the moves, one by one) */
+  function dragEnd() {
+    var d = drag, at, g;
+    drag = null;
+    if (!d || !d.moved) return;
+    body.className = body.className.replace(/ moving\b/g, '');
+    d.box.className = d.box.className.replace(/ moving\b/g, '');
+    at = placeOfBox(d.box);
+    if (at.x === d.was.x && at.y === d.was.y) return;
+    g = pageKey(elOf(d.box, function (a) { return a.nodeName === 'ARTICLE'; }));
+    moves.push({ box: d.box, was: d.was,
+                 text: 'move ' + g + ' ' + (d.box.getAttribute('data-o') || d.box.getAttribute('data-p')) + ' ' +
+                       (at.x / HALF_INCH).toFixed(2) + ' ' + (at.y / HALF_INCH).toFixed(2) + '\n' });
+    flush();
+  }
+  function sendMove(m) {
+    sendChange(m.text, function (ok) {
+      if (!ok) setPlace(m.box, m.was);
+      if (gripFor === m.box) showGrip(m.box);
+      flush();
+    });
+  }
+  grip.addEventListener('mousedown', function (e) { dragStart(e, gripFor); e.preventDefault(); });
+  grip.addEventListener('touchstart', function (e) { dragStart(e, gripFor); e.preventDefault(); }, { passive: false });
+  document.addEventListener('mousedown', function (e) {
+    var box = movable(e.target);
+    if (box && box.getAttribute('data-p')) dragStart(e, box);
+  });
+  document.addEventListener('touchstart', function (e) {
+    var box = movable(e.target);
+    if (box && box.getAttribute('data-p')) dragStart(e, box);
+  }, { passive: false });
+  document.addEventListener('mousemove', dragMove);
+  document.addEventListener('touchmove', dragMove, { passive: false });
+  document.addEventListener('mouseup', dragEnd);
+  document.addEventListener('touchend', dragEnd);
+  /* a picture of the page is never dragged as a file: dropped on the page,
+   * it would be inserted a second time */
+  document.addEventListener('dragstart', function (e) {
+    var box = movable(e.target);
+    if (box && box.getAttribute('data-p')) e.preventDefault();
   });
 
   /* leaving the page with a change not yet saved: the browser asks */

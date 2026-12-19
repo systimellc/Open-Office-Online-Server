@@ -39,7 +39,6 @@ bar.noedit.web = de documentbibliotheek staat niet toe het in de browser te bewe
 bar.noedit.locks = de documentbibliotheek biedt er geen vergrendelingen voor
 bar.noedit.update = de documentbibliotheek accepteert het opslaan niet
 bar.noedit.onenote = deze server toont notitieblokken, maar bewerkt ze nog niet
-bar.one_editing = Testversie: de tekst van alinea's en titels kan worden gewijzigd en wordt opgeslagen wanneer u deze verlaat
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Dit adres wordt geopend door een WOPI-host met een formulier-POST die het toegangstoken bevat.

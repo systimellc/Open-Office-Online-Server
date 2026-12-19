@@ -39,7 +39,6 @@ bar.noedit.web = tiedostokirjasto ei salli sen muokkaamista selaimessa
 bar.noedit.locks = tiedostokirjasto ei tarjoa sille lukituksia
 bar.noedit.update = tiedostokirjasto ei hyväksy sen tallentamista
 bar.noedit.onenote = tämä palvelin näyttää muistikirjat, mutta ei vielä muokkaa niitä
-bar.one_editing = Testiversio: kappaleiden ja otsikoiden tekstiä voi muuttaa, ja se tallennetaan, kun poistut siitä
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Tämän osoitteen avaa WOPI-isäntä lomakkeen POST-pyynnöllä, joka sisältää käyttöoikeustunnuksen.

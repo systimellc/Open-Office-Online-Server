@@ -39,7 +39,6 @@ bar.noedit.web = a biblioteca de documentos non permite editalo no navegador
 bar.noedit.locks = a biblioteca de documentos non ofrece bloqueos para el
 bar.noedit.update = a biblioteca de documentos non acepta que se garde
 bar.noedit.onenote = este servidor mostra os cadernos, pero aínda non os edita
-bar.one_editing = Versión de proba: o texto dos parágrafos e dos títulos pódese cambiar, e gárdase ao saír del
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Este enderezo ábreo un host WOPI cun POST de formulario que contén o token de acceso.

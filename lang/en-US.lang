@@ -39,7 +39,6 @@ bar.noedit.web = the document library does not allow editing it in the browser
 bar.noedit.locks = the document library does not offer locks for it
 bar.noedit.update = the document library does not accept saving it
 bar.noedit.onenote = this server shows notebooks but does not edit them yet
-bar.one_editing = Test version: the text of paragraphs and titles can be changed, and is saved when you leave it
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = This address is opened by a WOPI host with a form POST that carries the access token.
@@ -255,6 +254,7 @@ js.one.chgconflict = Not saved: someone changed this page meanwhile. Reload the 
 js.one.chgunsupported = Not saved: this document library cannot change pages through this server.
 js.one.chgbig = Not saved: too much text changed at once. Save smaller changes one after another.
 js.one.pasteblocked = The browser does not let the page read the clipboard: paste with Ctrl+V.
+js.one.move = Move: drag to another place on the page
 js.one.picadding = Adding the picture…
 js.one.picbig = The picture is too large: at most 60 MB.
 js.one.pickind = Only PNG and JPEG pictures can be added.

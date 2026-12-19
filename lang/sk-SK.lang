@@ -39,7 +39,6 @@ bar.noedit.web = knižnica dokumentov nedovoľuje jeho úpravy v prehliadači
 bar.noedit.locks = knižnica dokumentov preň neponúka zámky
 bar.noedit.update = knižnica dokumentov neprijíma jeho uloženie
 bar.noedit.onenote = tento server zobrazuje poznámkové bloky, ale zatiaľ ich neupravuje
-bar.one_editing = Skúšobná verzia: text odsekov a nadpisov možno meniť a uloží sa, keď ho opustíte
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Túto adresu otvára hostiteľ WOPI odoslaním formulára metódou POST, ktorý obsahuje prístupový token.

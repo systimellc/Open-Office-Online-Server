@@ -39,7 +39,6 @@ bar.noedit.web = belge kitaplığı tarayıcıda düzenlenmesine izin vermiyor
 bar.noedit.locks = belge kitaplığı bunun için kilit sunmuyor
 bar.noedit.update = belge kitaplığı kaydedilmesini kabul etmiyor
 bar.noedit.onenote = bu sunucu not defterlerini gösterir ancak henüz düzenlemez
-bar.one_editing = Deneme sürümü: paragrafların ve başlıkların metni değiştirilebilir ve metinden ayrıldığınızda kaydedilir
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Bu adres, erişim belirtecini içeren bir form POST isteğiyle bir WOPI ana bilgisayarı tarafından açılır.

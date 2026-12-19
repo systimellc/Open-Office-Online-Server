@@ -334,9 +334,14 @@ check-one-change: check-one-page $(B)/one_change_test $(B)/lokworker
 	$(COBALT_OF) $(B)/one-change/picture.one $(B)/one-change/picture-answer.bin
 	./$(B)/one_change_test --in $(B)/one-change/picture-answer.bin --out $(B)/one-change/remove.bin --op remove --page 1
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/picture.one $(B)/one-change/remove.bin remove 1 $(B)/one-change/remove.one
+	./$(B)/one_change_test --in $(B)/one-change/picture-answer.bin --out $(B)/one-change/move.bin --op move --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/picture.one $(B)/one-change/move.bin move 1 $(B)/one-change/move.one
+	$(COBALT_OF) $(B)/one-change/move.one $(B)/one-change/move-answer.bin
+	./$(B)/one_change_test --in $(B)/one-change/move-answer.bin --out $(B)/one-change/move-outline.bin --op move-outline --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/move.one $(B)/one-change/move-outline.bin move-outline 1 $(B)/one-change/move-outline.one
 	./$(B)/one_change_test --in $(B)/one-page/answer.bin --out $(B)/one-change/first.bin --op rewrite-first --page 1
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-page/section.one $(B)/one-change/first.bin rewrite-first 1 $(B)/one-change/first.one
-	@echo "check-one-change: a formatted outline added, rewritten, a picture added and taken away again; the sample's outline rewritten"
+	@echo "check-one-change: a formatted outline added, rewritten, a picture added and taken away again, the picture and the outline moved; the sample's outline rewritten"
 
 one-tools: $(B)/one_dump $(B)/one_html $(B)/one_model_test $(B)/one_edit_test $(B)/one_crc_test $(B)/one_rev_test $(B)/one_mutate_test $(B)/one_toc_test $(B)/one_pkg_edit_test $(B)/one_set_text $(B)/one_new_test $(B)/one_page_test $(B)/one_outline_test $(B)/one_change_test
 

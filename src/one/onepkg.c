@@ -9628,3 +9628,255 @@ unsigned int one_pkg_remove(unsigned int zone, const struct dsc64$descriptor *fi
     }
     return ch_end(&w, ch, out, why);
 }
+
+/*
+* Function: w_set_place
+*
+* Description: The property set of the first edited object (w->ob, element 0)
+*              with its place changed: OffsetFromParentHoriz (0x14001C14) and
+*              OffsetFromParentVert (0x14001C15, [MS-ONE] 2.3.18, 2.3.19:
+*              half-inches from the parent's corner, a 32-bit float each) set
+*              to x and y - or added at the end of the set where the node has
+*              none (no place reads as 0, the page's corner). The set is read
+*              as w_set_children reads it ([MS-ONESTORE] 2.6), and its
+*              references are left as they are: the node keeps every object it
+*              references, so sp says that its arrays are copied whole (no new
+*              child, nothing replaced). A place that is not four bytes, a set
+*              with a property that holds properties, or one whose references
+*              do not add up, is refused. 1 with the new set in pset (zone
+*              memory) and the number of objects it references in *nref, or 0
+*              with the reason in w.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               IN/OUT
+*       pset       dsc64$descriptor *  -               IN/OUT
+*       nref       uint64_t *          -               OUT
+*       sp         wsplit *            -               IN/OUT
+*       x          float               -               IN
+*       y          float               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if pset is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (outlines and pictures moved on a page)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int w_set_place(pkw *w, struct dsc64$descriptor *pset, uint64_t *nref, wsplit *sp, float x, float y)
+{
+    BLK_IN(w, pkw);
+    DSC64_IN(pset);
+    ARR_IN(&sp->kids);
+    const struct dsc64$descriptor *img = &w->p.file;
+    struct dsc64$descriptor part;
+    wobj o;
+    size_t at, end, off, oids_at, streams_end, prids_at, data_at, hx_at = 0, vy_at = 0, newlen, put, k;
+    uint32_t h1, h, id, type, nprops = 0, cnt, oid = 0, refs, added;
+    uint64_t vsize, v;
+    int ok, has_x = 0, has_y = 0;
+    cur c;
+
+    /* the object, its property set in the image, its streams and its
+     * properties - as w_set_children reads them, every read through rd_try
+     * (a place outside the image is the file's error) */
+    arr_get(&o, sizeof o, &w->ob, 0);
+    at = o.pset_at;
+    end = o.pset_at + o.pset_len;
+    ok = rd_try(img, at, 4, &v);
+    h1 = (uint32_t) v;
+    oids_at = at + 4u;
+    off = oids_at + 4u * (size_t) (h1 & 0xFFFFFFu);
+    if (ok && !(h1 & 0x80000000u)) {
+        ok = rd_try(img, off, 4, &v);
+        h = (uint32_t) v;
+        off += 4u + 4u * (size_t) (h & 0xFFFFFFu);
+        if (ok && (h & 0x40000000u)) {
+            ok = rd_try(img, off, 4, &v);
+            h = (uint32_t) v;
+            off += 4u + 4u * (size_t) (h & 0xFFFFFFu);
+        }
+    }
+    streams_end = off;
+    ok = ok && streams_end <= end && rd_try(img, off, 2, &v);
+    nprops = (uint32_t) v;
+    prids_at = off + 2u;
+    data_at = prids_at + 4u * (size_t) nprops;
+    off = data_at;
+    ok = ok && data_at <= end;
+    for (k = 0; ok && k < nprops; k++) {
+        ok = rd_try(img, prids_at + 4u * k, 4, &v);
+        id = (uint32_t) v;
+        type = (id >> 26) & 0x1Fu;
+        vsize = 0;
+        refs = 0;
+        if (type == 0x3u) vsize = 1;
+        else if (type == 0x4u) vsize = 2;
+        else if (type == 0x5u) vsize = 4;
+        else if (type == 0x6u) vsize = 8;
+        else if (type == 0x8u) refs = 1;
+        else if (type == 0x7u || type == 0x9u || type == 0xBu || type == 0xDu) {
+            ok = ok && rd_try(img, off, 4, &v);
+            cnt = (uint32_t) v;
+            vsize = type == 0x7u ? 4u + (uint64_t) cnt : 4u;
+            if (type == 0x9u) refs = cnt;
+        } else if (type != 0x1u && type != 0x2u && type != 0xAu && type != 0xCu) {
+            ok = 0;
+        }
+        ok = ok && refs <= (h1 & 0xFFFFFFu) - oid;
+        /* the place: four bytes each, or this writer does not know it */
+        if (ok && (id & 0x7FFFFFFFu) == PRID_OFFSET_HORIZ) {
+            ok = vsize == 4u;
+            has_x = 1;
+            hx_at = off;
+        }
+        if (ok && (id & 0x7FFFFFFFu) == PRID_OFFSET_VERT) {
+            ok = vsize == 4u;
+            has_y = 1;
+            vy_at = off;
+        }
+        ok = ok && vsize <= (uint64_t) (end - off);
+        if (ok) {
+            oid += refs;
+            off += (size_t) vsize;
+        }
+    }
+    if (!ok || oid != (h1 & 0xFFFFFFu) || (uint64_t) oid != o.nref || o.ncell != 0) {
+        W_FAIL(w, ONE_E_UNSUPPORTED, "cobalt: the node's property set is not one this writer can move");
+        return 0;
+    }
+    /* its arrays copied whole: past their count, nothing put in, nothing
+     * skipped (w_redeclared_group) */
+    cur_init(&w->p, &c, o.arrays_at, o.arrays_end);
+    sp->nref = c_cu64(&w->p, &c);
+    sp->after_count = c.at;
+    sp->ins_at = sp->skip_end = o.arrays_end;
+    sp->arrays_end = o.arrays_end;
+    if (c.bad || sp->nref != o.nref) {
+        W_FAIL(w, ONE_E_CORRUPT, "cobalt: the node's references do not match its property set");
+        return 0;
+    }
+
+    /* the new set: the streams as they are, the count of properties with
+     * those added, the IDs and the IDs added, the values and the values
+     * added, whatever followed the values; then the place written over
+     * the two values where the node had them. Numbers through pset's
+     * descriptor (wr_le*: newlen counts them), the parts copied with
+     * dsc64_put */
+    added = (has_x ? 0u : 1u) + (has_y ? 0u : 1u);
+    newlen = o.pset_len + 8u * (size_t) added;
+    if (!$VMS_STATUS_SUCCESS(dsc64_get1(pset, (uint64_t) newlen, w->p.zone))) {
+        W_FAIL(w, ONE_E_NOMEM, "out of memory");
+        return 0;
+    }
+    put = 0;
+    dsc64_part(&part, img, at, streams_end - at);
+    ok = dsc64_put(pset, put, &part);
+    put += streams_end - at;
+    wr_le16(pset, put, nprops + added);
+    put += 2;
+    dsc64_part(&part, img, prids_at, 4u * (uint64_t) nprops);
+    ok = ok && dsc64_put(pset, put, &part);
+    put += 4u * (size_t) nprops;
+    if (!has_x) {
+        wr_le32(pset, put, PRID_OFFSET_HORIZ);
+        put += 4;
+    }
+    if (!has_y) {
+        wr_le32(pset, put, PRID_OFFSET_VERT);
+        put += 4;
+    }
+    dsc64_part(&part, img, data_at, off - data_at);
+    ok = ok && dsc64_put(pset, put, &part);
+    /* where the values the node had are now: as far in as before, and as
+     * many IDs further as were added */
+    if (has_x) wr_le32(pset, hx_at - at + 4u * (size_t) added, f32_bits(x));
+    if (has_y) wr_le32(pset, vy_at - at + 4u * (size_t) added, f32_bits(y));
+    put += off - data_at;
+    if (!has_x) {
+        wr_le32(pset, put, f32_bits(x));
+        put += 4;
+    }
+    if (!has_y) {
+        wr_le32(pset, put, f32_bits(y));
+        put += 4;
+    }
+    dsc64_part(&part, img, off, end - off);
+    ok = ok && dsc64_put(pset, put, &part);
+    put += end - off;
+    PROGRAM_ERROR_IF(!ok || put != newlen, "the node's new property set does not add up");
+    *nref = sp->nref;
+    return 1;
+}
+
+/*
+* Function: one_pkg_move
+*
+* Description: The Put Changes request moving child - an outline or a picture
+*              of a page, a node of the page's object space - to x, y
+*              half-inches from the page's corner (onepkg.h): the section read
+*              and the child's node found (ch_begin), its property set with the
+*              new place (w_set_place), the request written (ch_finish) - the
+*              child's node again, no new object, every reference and every
+*              other property as it was.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       rnd        one_rand_fn         -               IN
+*       space      one_xguid *         const           IN
+*       child      one_xguid *         const           IN
+*       x          float               -               IN
+*       y          float               -               IN
+*       out        dsc64$descriptor *  -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (outlines and pictures moved on a page)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_pkg_move(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                          const one_xguid *space, const one_xguid *child, float x, float y,
+                          struct dsc64$descriptor *out, const struct dsc$descriptor **why)
+{
+    DSC64_IN_OPT(file);
+    pkw w;
+    one_pkg_edit pe;
+    nchange *ch = (nchange *) 0;
+    wsplit sp;
+
+    if (!out) { ONE_WHY(why, "no place for the request"); return ONE_E_BADARG; }
+    dsc64_init(out);
+    if (!file || !rnd || !space || !child) {
+        ONE_WHY(why, "no section, nothing to move, or no random source for new GUIDs");
+        return ONE_E_BADARG;
+    }
+    /* on the page, as a new outline's place is (a NaN fails both tests) */
+    if (!(x >= 0.0f && x <= OL_POS_MAX && y >= 0.0f && y <= OL_POS_MAX)) {
+        ONE_WHY(why, "a place off the page");
+        return ONE_E_BADARG;
+    }
+    if (!one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
+    mem_fill(&sp, 0, sizeof sp);
+    if (ch_begin(&w, &pe, &ch, zone, file, rnd, space, child, 0u)) {
+        arr_head(&sp.kids, &ch->kids, 0);
+        if (w_set_place(&w, &ch->pset, &ch->nref, &sp, x, y)) ch_finish(&w, ch, &sp, out);
+    }
+    return ch_end(&w, ch, out, why);
+}

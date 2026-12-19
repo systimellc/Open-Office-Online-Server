@@ -39,7 +39,6 @@ bar.noedit.web = la bibliothèque de documents ne permet pas de le modifier dans
 bar.noedit.locks = la bibliothèque de documents ne propose pas de verrous pour ce fichier
 bar.noedit.update = la bibliothèque de documents n’accepte pas son enregistrement
 bar.noedit.onenote = ce serveur affiche les blocs-notes, mais ne les modifie pas encore
-bar.one_editing = Version d’essai : le texte des paragraphes et des titres peut être modifié, et il est enregistré lorsque vous le quittez
 
 # ---- a document opened by a WOPI host (SharePoint, Exchange) -------------
 wopi.post.text = Cette adresse est ouverte par un hôte WOPI avec un formulaire POST qui contient le jeton d’accès.

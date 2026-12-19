@@ -1785,6 +1785,7 @@ static int form_content_type(rq *r)
 *   2026-12-06  Bruli       Claude       OneNote: the frame shows view.html
 *   2026-12-08  Bruli       Claude       A OneNote view that edits says so
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-19  Bruli       Claude       The OneNote editing note taken away: editing is no test any more
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1834,14 +1835,6 @@ static void frame_page(rq *r, const session *s)
         if (s->note.dsc$w_length) {
             buf_append(b, &f_note);
             ui_put(b, lang, UI_BAR_READONLY, &s->note, NULL, NULL);
-            buf_append(b, &f_span_end);
-        }
-        /* a OneNote view that edits says so, and what it edits - it is a
-         * test of the writer, and the user should know a change is saved
-         * into the notebook (h_onenote_save) */
-        if (s->one_edit) {
-            buf_append(b, &f_note);
-            ui_put(b, lang, UI_BAR_ONE_EDITING, NULL, NULL, NULL);
             buf_append(b, &f_span_end);
         }
         if (s->edit_url.dsc$w_length) {
@@ -7603,6 +7596,7 @@ done:
 *   2026-12-13  Bruli       Claude       Asks for the colours of the tabs not read yet (s<n>.css), its policy for it
 *   2026-12-13  Bruli       Claude       Counts the page: reading ahead for an earlier page ends (nb->pages)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-19  Bruli       Claude       Styles for moving: the bar above an outline, a picture dragged
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7840,8 +7834,19 @@ static void onenote_document(rq *r, session *s, long want)
                                       ".el[contenteditable]:focus-within,.el.newbox,.el.picked{border-color:#7719aa}"
                                       ".el.unsaved{border-color:#a4262c}"
                                       ".el.newbox{min-height:22px}"
-                                      ".el[data-p]{cursor:pointer}"
                                       ".page[data-g] .cv{cursor:text}"
+                                      /* moving: the bar above an outline (onenote.js puts it on the
+                                       * canvas, in the outline's grid cell, above the outlines), a
+                                       * picture dragged by itself; while a drag lasts nothing of the
+                                       * page is selected */
+                                      ".page[data-g] .el[data-p]{cursor:move}"
+                                      ".grip{display:none;position:relative;z-index:2;height:8px;"
+                                      "box-sizing:border-box;border:1px solid #c8c6c4;border-radius:2px;"
+                                      "background:#f3f2f1;cursor:move}"
+                                      ".grip:hover{background:#e1dfdd;border-color:#7719aa}"
+                                      ".el.moving{border-color:#7719aa;opacity:.85}"
+                                      "body.moving{cursor:move;-webkit-user-select:none;-ms-user-select:none;"
+                                      "user-select:none}"
                                       "@media print{.rib,.stat,.tabs,.plist,.bt,.bp{display:none}"
                                       "body.ribbed .one{display:block;height:auto}.page{overflow:visible}}"
                                       "</style>");
@@ -10886,14 +10891,15 @@ out:
  * empty place of it or dropped onto it (a new outline), an outline edited -
  * its text, the look of its runs, its paragraphs' styles, lists and levels
  * (the outline with new paragraphs) -, a picture dropped onto it, an outline
- * or a picture taken away. Through cobalt only, as a new page (above): each
- * try reads the section as the host has it, has the worker make the request
- * on it (lokworker.c, run_onechange; onepkg.h, "changes to a page through
- * cobalt") and sends it (onenote_put); coherency failure, another try.
+ * or a picture taken away or moved. Through cobalt only, as a new page
+ * (above): each try reads the section as the host has it, has the worker
+ * make the request on it (lokworker.c, run_onechange; onepkg.h, "changes to
+ * a page through cobalt") and sends it (onenote_put); coherency failure,
+ * another try.
  *
  * POST onechange?s=<section>: the body is the change as the page describes
  * it, in the form run_onechange reads (its first line says which change: an
- * outline, a picture, a removal; then, for an outline, its formats,
+ * outline, a picture, a removal, a move; then, for an outline, its formats,
  * paragraphs and runs, a line each) - UTF-8, lines ended by a line feed,
  * no control character but a tab and the vertical tab of a line break, at
  * most 65535 bytes; checked here for that form only (onechange_body_ok):
@@ -10925,8 +10931,8 @@ static const $DESCRIPTOR(l_one_unchanged, "OneNote: page not changed");
 * Description: 1 if body has the form of a change as the editing page sends it
 *              (above): text of 1 to 65535 bytes, valid UTF-8, every line ended
 *              by a line feed, no control character in it but a tab and the
-*              vertical tab, its first word "outline", "picture" or "remove".
-*              The change is in t then - a view of body as a string.
+*              vertical tab, its first word "outline", "picture", "remove" or
+*              "move". The change is in t then - a view of body as a string.
 *
 * Parameters:
 *
@@ -10942,6 +10948,7 @@ static const $DESCRIPTOR(l_one_unchanged, "OneNote: page not changed");
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-19  Bruli       Claude       A move of an outline or a picture accepted (move)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10952,6 +10959,7 @@ static int onechange_body_ok(const struct dsc64$descriptor *body, struct dsc$des
     static const $DESCRIPTOR(k_outline, "outline ");
     static const $DESCRIPTOR(k_picture, "picture ");
     static const $DESCRIPTOR(k_remove, "remove ");
+    static const $DESCRIPTOR(k_move, "move ");
     struct dsc$descriptor head;
     unsigned short i;
     int ok = body->dsc64$q_length >= 2u && body->dsc64$q_length <= 65535u &&
@@ -10966,6 +10974,8 @@ static int onechange_body_ok(const struct dsc64$descriptor *body, struct dsc$des
         ok = str$compare_eql(&head, &k_outline) == 0 || str$compare_eql(&head, &k_picture) == 0;
         dsc_part(&head, t, 0, 7);
         ok = ok || str$compare_eql(&head, &k_remove) == 0;
+        dsc_part(&head, t, 0, 5);
+        ok = ok || str$compare_eql(&head, &k_move) == 0;
     }
     return ok;
 }
@@ -11556,6 +11566,7 @@ static void h_onenote_upload(rq *r, session *s)
 *   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
 *   2026-12-18  Bruli       Claude       The picture extension's copy checked (rule 14)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-19  Bruli       Claude       A move logged as an outline or a picture moved
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11586,6 +11597,8 @@ static void h_onenote_change(rq *r, session *s)
     static const $DESCRIPTOR(w_outline, "an outline changed");
     static const $DESCRIPTOR(w_picture, "a picture added");
     static const $DESCRIPTOR(w_remove, "an outline or a picture taken away");
+    static const $DESCRIPTOR(k_move, "move ");
+    static const $DESCRIPTOR(w_move, "an outline or a picture moved");
     const struct dsc$descriptor *answer = &j_one_failed, *what = &w_remove;
     notebook *nb = (notebook *) s->notebook;
     struct dsc$descriptor body, head, word, *v = rq_dsc(r), *tok = rq_dsc(r), *err = rq_dsc(r);
@@ -11640,6 +11653,9 @@ static void h_onenote_change(rq *r, session *s)
         while (e < body.dsc$w_length && ch_at(&body, e) != '\n') e++;
         dsc_part(&word, &body, 0, e);
         what = str$position(&word, &k_new, NULL) != 0 ? &w_new_outline : &w_outline;
+    } else {
+        dsc_part(&head, &body, 0, 5);
+        if (str$compare_eql(&head, &k_move) == 0) what = &w_move;
     }
     sess_work(s);
     k = sec < nb->n && !nb_node_at(nb, sec)->group ? (unsigned) sec : NB_NODES_MAX;
