@@ -176,6 +176,43 @@ static void say2(const struct dsc$descriptor *m, const struct dsc$descriptor *d)
 }
 
 /*
+* Function: vendor_dir
+*
+* Description: The vendor's folder below ProgramData, %ProgramData%\Systime,
+*              into out: the folder the data directory is in (data_dir). 1, or
+*              0 if Windows does not say where ProgramData is.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (the data directory's folder, made first)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int vendor_dir(struct dsc$descriptor *out)
+{
+    DSC_IN(out);
+    static const $DESCRIPTOR(k_vendor, "\\Systime");
+    PWSTR pd = NULL;
+    int ok = SHGetKnownFolderPath(&FOLDERID_ProgramData, 0, NULL, &pd) == S_OK &&
+             $VMS_STATUS_SUCCESS(dsc_from_w(out, pd, -1)) && $VMS_STATUS_SUCCESS(str$append(out, &k_vendor));
+    /* the path is COM's memory, to be given back with CoTaskMemFree also
+     * when the call failed; what is kept was copied into STR$ memory
+     * (dsc.h, "Memory") */
+    CoTaskMemFree(pd);
+    return ok;
+}
+
+/*
 * Function: data_dir
 *
 * Description: The data directory of the server, %ProgramData%\Systime\Open
@@ -194,6 +231,7 @@ static void say2(const struct dsc$descriptor *m, const struct dsc$descriptor *d)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-19  Bruli       Claude       Below vendor_dir
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -201,15 +239,113 @@ static void say2(const struct dsc$descriptor *m, const struct dsc$descriptor *d)
 static int data_dir(struct dsc$descriptor *out)
 {
     DSC_IN(out);
-    static const $DESCRIPTOR(k_sub, "\\Systime\\Open Office Online Server");
-    PWSTR pd = NULL;
-    int ok = SHGetKnownFolderPath(&FOLDERID_ProgramData, 0, NULL, &pd) == S_OK &&
-             $VMS_STATUS_SUCCESS(dsc_from_w(out, pd, -1)) && $VMS_STATUS_SUCCESS(str$append(out, &k_sub));
-    /* the path is COM's memory, to be given back with CoTaskMemFree also
-     * when the call failed; what is kept was copied into STR$ memory
-     * (dsc.h, "Memory") */
-    CoTaskMemFree(pd);
-    return ok;
+    static const $DESCRIPTOR(k_product, "\\Open Office Online Server");
+    return vendor_dir(out) && $VMS_STATUS_SUCCESS(str$append(out, &k_product));
+}
+
+/*
+* Function: make_dir
+*
+* Description: One folder made, its parent having to exist: ERROR_SUCCESS, also
+*              when the folder is there already, or Windows' error code - taken
+*              at once, before any other call can change it, so that the
+*              message names the real cause (make_data_dir).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       path       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path is not
+*               a valid descriptor.
+*               Creates, moves or deletes files and directories
+*               (CreateDirectoryW).
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (the error code kept for the message)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static DWORD make_dir(const struct dsc$descriptor *path)
+{
+    DSC_IN(path);
+    $DESCRIPTOR_D(w);
+    DWORD e = ERROR_NOT_ENOUGH_MEMORY;
+    if ($VMS_STATUS_SUCCESS(dsc_to_w(&w, path))) {
+        e = CreateDirectoryW(W(&w), NULL) ? ERROR_SUCCESS : GetLastError();
+        if (e == ERROR_ALREADY_EXISTS) e = ERROR_SUCCESS;
+    }
+    str$free1_dx(&w);
+    return e;
+}
+
+/*
+* Function: make_data_dir
+*
+* Description: The data directory, into dir, made where it is not yet: first
+*              the vendor's folder (%ProgramData%\Systime), then the server's
+*              in it. A computer that has never had a program of Systime's has
+*              neither, and a folder whose parent is missing cannot be made;
+*              before 1.0.1390 only the second was made, so that every first
+*              installation on such a computer failed - without a word of why.
+*              1, or 0 with the reason in err: no ProgramData, or the folder
+*              that could not be made and Windows' words for why.
+*
+*              The vendor's folder keeps what it inherits from ProgramData, as
+*              every vendor's folder there does; the data directory gets its
+*              own access control list (protect_dir).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       dir        dsc$descriptor *  -               IN/OUT
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if dir or err
+*               are not a valid descriptor.
+*               Through make_dir: creates, moves or deletes files and
+*               directories.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (a first installation on a computer without the vendor's folder)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int make_data_dir(struct dsc$descriptor *dir, struct dsc$descriptor *err)
+{
+    DSC_IN(dir);
+    DSC_IN(err);
+    static const $DESCRIPTOR(m_where, "cannot find the ProgramData folder: Windows does not say where it is");
+    static const $DESCRIPTOR(m_make, "cannot create the folder ");
+    $DESCRIPTOR_D(vendor);
+    $DESCRIPTOR_D(msg);
+    const struct dsc$descriptor *failed = NULL;     /* the folder that could not be made */
+    DWORD e = ERROR_SUCCESS;
+    if (!vendor_dir(&vendor) || !data_dir(dir)) {
+        str$copy_dx(err, &m_where);
+        str$free1_dx(&vendor);
+        return 0;
+    }
+    e = make_dir(&vendor);
+    if (e != ERROR_SUCCESS) failed = &vendor;
+    if (!failed) {
+        e = make_dir(dir);
+        if (e != ERROR_SUCCESS) failed = dir;
+    }
+    if (failed) {
+        /* a log text: status not checked (dsc.h) */
+        str$concat(&msg, &m_make, failed, DSC_END);
+        win_error(err, &msg, e);
+    }
+    str$free1_dx(&msg);
+    str$free1_dx(&vendor);
+    return !failed;
 }
 
 /*
@@ -226,13 +362,14 @@ static int data_dir(struct dsc$descriptor *out)
 *
 * Side effects: Changes g_ilog.
 *               Opens or creates files (CreateFileW).
-*               Through plat_mkdir: creates, moves or deletes files and
+*               Through make_data_dir: creates, moves or deletes files and
 *               directories.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-19  Bruli       Claude       The folders made as the install makes them (make_data_dir)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -242,12 +379,16 @@ static void ilog_open(void)
     static const $DESCRIPTOR(k_log, "\\install.log");
     $DESCRIPTOR_D(p);
     $DESCRIPTOR_D(w);
-    if (data_dir(&p)) {
-        plat_mkdir(&p);
+    $DESCRIPTOR_D(why);
+    /* the folders made as the install makes them (make_data_dir), so that
+     * the first installation on a computer has its install.log too; why
+     * they could not be is said by the install itself, step 3 */
+    if (make_data_dir(&p, &why)) {
         if ($VMS_STATUS_SUCCESS(str$append(&p, &k_log)) && $VMS_STATUS_SUCCESS(dsc_to_w(&w, &p)))
             g_ilog = CreateFileW(W(&w), FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL,
                                  NULL);
     }
+    str$free1_dx(&why);
     str$free1_dx(&w);
     str$free1_dx(&p);
 }
@@ -4034,7 +4175,7 @@ static void selfsigned_retrust(const unsigned char hash[20])
 *
 * Side effects: Changes the registry (RegDeleteValueW).
 *               Through bool_opt, dflt_dw, eventlog_source, firewall,
-*               http_cfg_begin, http_cfg_end and 24 more: changes buf and
+*               http_cfg_begin, http_cfg_end and 25 more: changes buf and
 *               g_ilog; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; changes
 *               services or the service status; changes the HTTP.sys
@@ -4048,6 +4189,7 @@ static void selfsigned_retrust(const unsigned char hash[20])
 *   2026-12-11  Bruli       Claude       WarmWorkers and WarmWorkersPercent written with their defaults
 *   2026-12-12  Bruli       Claude       ClusterLockDir no longer written; a value an earlier version left is deleted
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-19  Bruli       Claude       The data directory's folder made first; every refusal with its reason
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4070,6 +4212,7 @@ int setup_install(const struct dsc$descriptor_a *args)
     static const $DESCRIPTOR(m_sid, "cannot resolve the service SID");
     static const $DESCRIPTOR(m_data, "data directory: ");
     static const $DESCRIPTOR(m_httpapi, "cannot initialise the HTTP API");
+    static const $DESCRIPTOR(m_urlacl, "cannot reserve the server's addresses with HTTP.sys");
     static const $DESCRIPTOR(m_fw, "firewall: HTTPS inbound allowed, worker outbound blocked");
     static const $DESCRIPTOR(m_bound, "certificate bound for ");
     static const $DESCRIPTOR(m_other, "  (bind the certificate with netsh http add sslcert, or remove the other "
@@ -4342,8 +4485,9 @@ int setup_install(const struct dsc$descriptor_a *args)
     say(&m_service);
     if (!service_sid(&sid)) { say(&m_sid); goto done; }
 
-    /* 3. data directory */
-    if (!data_dir(&dir) || !plat_mkdir(&dir) || !protect_dir(&dir, &sid, &w_data, &err)) { say(&err); goto done; }
+    /* 3. data directory: made with the vendor's folder it is in, if need be
+     * (make_data_dir); each refusal with its reason */
+    if (!make_data_dir(&dir, &err) || !protect_dir(&dir, &sid, &w_data, &err)) { say(&err); goto done; }
     if ($VMS_STATUS_SUCCESS(str$concat(&sub, &dir, &k_jobs, DSC_END))) plat_mkdir(&sub);
     /* logs: a configured LogDirectory (often off the system drive - C: is a
      * poor place for logs that grow a file a day) or <data>\logs. The folder
@@ -4405,7 +4549,13 @@ int setup_install(const struct dsc$descriptor_a *args)
     if (!http_cfg_begin()) { say(&m_httpapi); goto done; }
     http_on = 1;
     /* the prefix scheme follows ExternalUrl (http only for tests) */
-    if (!url_acl(port, eu.https || !ext.dsc$w_length, &sid, 1, &err)) { say(&err); goto done; }
+    if (!url_acl(port, eu.https || !ext.dsc$w_length, &sid, 1, &err)) {
+        /* a refusal without a word from HTTP.sys (no memory for the
+         * request) still says which step it was */
+        if (!err.dsc$w_length) str$copy_dx(&err, &m_urlacl);
+        say(&err);
+        goto done;
+    }
     /* not fatal: the start page is also at /op/generate.aspx */
     str$free1_dx(&err);
     root_acls(k, port, eu.https || !ext.dsc$w_length, &sid, &err);

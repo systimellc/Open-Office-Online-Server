@@ -103,15 +103,15 @@
  * read from to pre-fill the fields (wincfg.c uses the same path) */
 #define CFG_KEY L"SOFTWARE\\Systime\\Open Office Online Server"
 
-/* a fixed window: a brand band down the left, a white body to its right,
- * a button bar along the bottom */
+/* the window: a brand band down the left, a white body to its right, a
+ * button bar along the bottom. Its width is fixed; its height is at least
+ * WIN_H, more where the fonts need it (layout) */
 #define WIN_W 720
 #define WIN_H 540
 #define BAND_W 220
 #define BODY_X (BAND_W + 28)
-#define BODY_TOP 96
-#define ROW_H 58
 #define BAR_H 60
+#define TITLE_TOP 24
 
 /* F_LIST is a text field too; /? says of it that it is a list, whose
  * entries are separated by semicolons (and the package's pages show the
@@ -251,6 +251,18 @@ static int g_row[NFIELDS];                 /* each field's row within its page *
 static HFONT g_font, g_font_h1, g_font_h2, g_font_band;
 static int g_page = FIRST_PAGE;
 static volatile int g_installing = 0;
+
+/* The heights of the body, measured from the fonts once at the start
+ * (layout): a text is as high as Windows draws it with its font, not as a
+ * number that fitted one font on one screen - before 1.0.1390 the title, a
+ * subtitle of two lines and the labels' lower parts (g, p, y) were cut off */
+static int g_line;          /* a line of g_font                                 */
+static int g_title_h;       /* the page title, g_font_h1                        */
+static int g_sub_top;       /* the subtitle below it                            */
+static int g_body_top;      /* the first field: below the longest subtitle      */
+static int g_edit_h;        /* an edit box                                      */
+static int g_row_h;         /* a field: its label, its box, the gap below       */
+static int g_win_h;         /* the client area: the fullest page and the bar    */
 #define WM_INSTALL_DONE (WM_APP + 1)
 static wchar_t g_logpath[MAX_PATH];
 
@@ -851,6 +863,7 @@ static void begin_install(void)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-19  Bruli       Claude       Title, subtitle and labels as high as their fonts (layout)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -880,16 +893,16 @@ static void paint_frame(HDC dc)
     /* the body heading */
     SetTextColor(dc, BRAND_DARK_RGB);
     SelectObject(dc, g_font_h1);
-    t.left = BODY_X; t.top = 28; t.right = rc.right - 20; t.bottom = 58;
+    t.left = BODY_X; t.top = TITLE_TOP; t.right = rc.right - 20; t.bottom = TITLE_TOP + g_title_h;
     DrawTextW(dc, g_titles[g_page], -1, &t, DT_SINGLELINE | DT_END_ELLIPSIS);
     SetTextColor(dc, MUTED_RGB);
     SelectObject(dc, g_font);
-    t.left = BODY_X; t.top = 58; t.right = rc.right - 28; t.bottom = 92;
+    t.left = BODY_X; t.top = g_sub_top; t.right = rc.right - 28; t.bottom = g_body_top;
     DrawTextW(dc, g_subtitles[g_page], -1, &t, DT_WORDBREAK);
     /* page 0: a sentence and the hint about Extract */
     if (g_page == FIRST_PAGE) {
         SetTextColor(dc, TEXT_RGB);
-        t.left = BODY_X; t.top = BODY_TOP + 10; t.right = rc.right - 28; t.bottom = BODY_TOP + 150;
+        t.left = BODY_X; t.top = g_body_top + 10; t.right = rc.right - 28; t.bottom = g_win_h - BAR_H - 10;
         DrawTextW(dc, L"This wizard configures and installs the server. "
                       L"The settings you enter are applied by the Windows Installer package it carries.\n\n"
                       L"To deploy with Endpoint Configuration Manager or a script instead, use Extract "
@@ -902,13 +915,13 @@ static void paint_frame(HDC dc)
     SelectObject(dc, g_font);
     for (i = 0; i < NFIELDS; i++) {
         if (g_fields[i].page != g_page || g_fields[i].kind == F_BOOL) continue;
-        t.left = BODY_X; t.top = BODY_TOP + g_row[i] * ROW_H; t.right = rc.right - 28; t.bottom = t.top + 18;
+        t.left = BODY_X; t.top = g_body_top + g_row[i] * g_row_h; t.right = rc.right - 28; t.bottom = t.top + g_line;
         DrawTextW(dc, g_fields[i].label, -1, &t, DT_SINGLELINE);
     }
     /* page 8: tell them the install uses the embedded package */
     if (g_page == READY_PAGE) {
         SetTextColor(dc, TEXT_RGB);
-        t.left = BODY_X; t.top = BODY_TOP + 10; t.right = rc.right - 28; t.bottom = BODY_TOP + 120;
+        t.left = BODY_X; t.top = g_body_top + 10; t.right = rc.right - 28; t.bottom = g_win_h - BAR_H - 10;
         DrawTextW(dc, L"Click Install. The server, its Windows service, the HTTPS binding and a "
                       L"certificate are set up with the settings from the previous pages.", -1, &t, DT_WORDBREAK);
     }
@@ -1015,6 +1028,7 @@ static HWND mk(const wchar_t *cls, const wchar_t *txt, DWORD style, int x, int y
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-13  Bruli       Claude       The ellipsis written as \x2026: the sources hold ASCII only
+*   2026-12-19  Bruli       Claude       Fields, check boxes and the bar placed by the measured heights
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1022,27 +1036,34 @@ static HWND mk(const wchar_t *cls, const wchar_t *txt, DWORD style, int x, int y
 static void create_controls(void)
 {
     int i, rows[NPAGES];
-    int by = WIN_H - BAR_H;
+    int by = g_win_h - BAR_H;
+    /* a check box as high as a line of its text, and never lower than the
+     * box Windows draws */
+    int check_h = g_line + 4 > 24 ? g_line + 4 : 24;
     for (i = 0; i < NPAGES; i++) rows[i] = 0;
     for (i = 0; i < NFIELDS; i++) {
         int p = g_fields[i].page, y;
         g_row[i] = rows[p]++;
-        y = BODY_TOP + g_row[i] * ROW_H;
+        y = g_body_top + g_row[i] * g_row_h;
+        /* a text field: its label (paint_frame) a line high, the box below */
         if (g_fields[i].kind == F_BOOL)
             g_edit[i] = mk(L"BUTTON", g_fields[i].label, BS_AUTOCHECKBOX | WS_TABSTOP,
-                           BODY_X, y + 4, WIN_W - BODY_X - 40, 24, 0);
+                           BODY_X, y + 4, WIN_W - BODY_X - 40, check_h, 0);
         else
             g_edit[i] = mk(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL |
                            (g_fields[i].kind == F_NUM ? ES_NUMBER : 0),
-                           BODY_X, y + 20, g_fields[i].kind == F_NUM ? 130 : WIN_W - BODY_X - 40, 26, 0);
+                           BODY_X, y + g_line + 3, g_fields[i].kind == F_NUM ? 130 : WIN_W - BODY_X - 40, g_edit_h,
+                           0);
     }
     g_back = mk(L"BUTTON", L"Back", BS_OWNERDRAW | WS_TABSTOP, BODY_X, by + 10, 96, 34, ID_BACK);
     g_next = mk(L"BUTTON", L"Next", BS_OWNERDRAW | WS_TABSTOP, WIN_W - 224, by + 10, 96, 34, ID_NEXT);
     g_cancel = mk(L"BUTTON", L"Cancel", BS_OWNERDRAW | WS_TABSTOP, WIN_W - 120, by + 10, 96, 34, ID_CANCEL);
     g_extract = mk(L"BUTTON", L"Extract package\x2026", BS_OWNERDRAW | WS_TABSTOP, BODY_X + 110, by + 10, 150, 34,
                    ID_EXTRACT);
-    g_status = mk(L"STATIC", L"", 0, BODY_X, BODY_TOP + 20, WIN_W - BODY_X - 40, 40, 0);
-    g_progress = mk(PROGRESS_CLASSW, L"", PBS_MARQUEE, BODY_X, BODY_TOP + 70, WIN_W - BODY_X - 40, 22, 0);
+    /* "Installing ...": two lines, the progress bar below them */
+    g_status = mk(L"STATIC", L"", 0, BODY_X, g_body_top + 20, WIN_W - BODY_X - 40, 2 * g_line + 4, 0);
+    g_progress = mk(PROGRESS_CLASSW, L"", PBS_MARQUEE, BODY_X, g_body_top + 30 + 2 * g_line, WIN_W - BODY_X - 40, 22,
+                    0);
 }
 
 /* ---- window proc ------------------------------------------------------- */
@@ -1076,6 +1097,7 @@ static void create_controls(void)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-19  Bruli       Claude       The status of a failed install as high as the body leaves
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1158,7 +1180,8 @@ static LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         /* the status text was made two lines high, for "Installing ...";
          * the progress bar below it is hidden now, so the text may have
          * the room - without it the lines that name the logs are cut off */
-        SetWindowPos(g_status, NULL, 0, 0, WIN_W - BODY_X - 40, 200, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(g_status, NULL, 0, 0, WIN_W - BODY_X - 40, g_win_h - BAR_H - g_body_top - 30,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         SetWindowTextW(g_status, msg);
         SetWindowTextW(g_cancel, L"Close");
         EnableWindow(g_cancel, TRUE);
@@ -1978,6 +2001,73 @@ static HFONT ui_font(int height, int weight)
 }
 
 /*
+* Function: layout
+*
+* Description: The heights of the body, from the fonts as Windows draws them: a
+*              line of the dialog font and the title's height (their cells and
+*              the leading between lines), the subtitle as high as the longest
+*              of them wraps at the body's width, an edit box a line and its
+*              border high, a field's row its label, its box and a gap. The
+*              window is as high as its fullest page needs, and not lower than
+*              WIN_H. Measured once, before the window is made: the fonts do
+*              not change while it is open.
+*
+*              The process declares no DPI awareness (wopisetup.manifest), so
+*              Windows measures and draws at 96 DPI and enlarges the whole
+*              window on a screen that is set larger: these heights hold there
+*              too.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_body_top, g_edit_h, g_line, g_row_h, g_sub_top,
+*               g_title_h and g_win_h.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-19  Bruli       Claude       New (heights from the fonts: texts were cut off)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void layout(void)
+{
+    HDC dc = GetDC(NULL);
+    HGDIOBJ was;
+    TEXTMETRICW tm;
+    RECT r;
+    int i, sub = 0, most = 0, rows[NPAGES];
+    was = SelectObject(dc, g_font_h1);
+    GetTextMetricsW(dc, &tm);
+    g_title_h = tm.tmHeight + tm.tmExternalLeading;
+    SelectObject(dc, g_font);
+    GetTextMetricsW(dc, &tm);
+    g_line = tm.tmHeight + tm.tmExternalLeading;
+    /* the subtitle's room: the longest of them, wrapped as paint_frame
+     * wraps it */
+    for (i = 0; i < NPAGES; i++) {
+        r.left = 0; r.top = 0; r.right = WIN_W - 28 - BODY_X; r.bottom = 0;
+        DrawTextW(dc, g_subtitles[i], -1, &r, DT_WORDBREAK | DT_CALCRECT);
+        if (r.bottom > sub) sub = r.bottom;
+    }
+    SelectObject(dc, was);
+    ReleaseDC(NULL, dc);
+    g_sub_top = TITLE_TOP + g_title_h + 2;
+    g_body_top = g_sub_top + sub + 14;
+    g_edit_h = g_line + 8;
+    g_row_h = g_line + 3 + g_edit_h + 12;
+    /* the page with the most fields decides the height */
+    for (i = 0; i < NPAGES; i++) rows[i] = 0;
+    for (i = 0; i < NFIELDS; i++) rows[g_fields[i].page]++;
+    for (i = 0; i < NPAGES; i++)
+        if (rows[i] > most) most = rows[i];
+    g_win_h = g_body_top + most * g_row_h + 8 + BAR_H;
+    if (g_win_h < WIN_H) g_win_h = WIN_H;
+}
+
+/*
 * Function: wWinMain
 *
 * Description: The program's entry. A command line with arguments is carried
@@ -1985,8 +2075,9 @@ static HFONT ui_font(int height, int weight)
 *              exit code. Without, it is the wizard: without administrator
 *              rights it starts itself again with them (run_elevated) and ends;
 *              with them it registers the window class, creates the main window
-*              with a client area of exactly WIN_W x WIN_H, shows it and runs
-*              the message loop. 1 if the window cannot be made, else 0.
+*              with a client area of exactly WIN_W x g_win_h (layout), shows it
+*              and runs the message loop. 1 if the window cannot be made, else
+*              0.
 *
 * Parameters:
 *
@@ -1999,14 +2090,17 @@ static HFONT ui_font(int height, int weight)
 * Side effects: Changes g_font, g_font_band, g_font_h1, g_font_h2 and g_main.
 *               Changes the console, the desktop or windows (CreateWindowExW,
 *               ShowWindow).
-*               Through command_line: writes files, pipes or devices; creates,
-*               moves or deletes files and directories; opens or creates files.
+*               Through command_line, layout: changes g_body_top, g_edit_h,
+*               g_line, g_row_h, g_sub_top, g_title_h and g_win_h; writes
+*               files, pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-06  Bruli       Claude       Command line (/?, /extract); elevates itself for the wizard
+*   2026-12-19  Bruli       Claude       The heights measured from the fonts first (layout)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2049,6 +2143,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     g_font_h1 = ui_font(-26, FW_SEMIBOLD);
     g_font_h2 = ui_font(-20, FW_SEMIBOLD);
     g_font_band = ui_font(-22, FW_SEMIBOLD);
+    layout();
     zero_out(&wc, sizeof wc);
     wc.lpfnWndProc = wnd_proc;
     wc.hInstance = inst;
@@ -2057,8 +2152,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     wc.lpszClassName = L"WopiSetupWnd";
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
     RegisterClassW(&wc);
-    /* size the window so its client area is exactly WIN_W x WIN_H */
-    want.left = 0; want.top = 0; want.right = WIN_W; want.bottom = WIN_H;
+    /* size the window so its client area is exactly WIN_W x g_win_h */
+    want.left = 0; want.top = 0; want.right = WIN_W; want.bottom = g_win_h;
     AdjustWindowRect(&want, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
     g_main = CreateWindowExW(0, wc.lpszClassName, L"Open Office Online Server Setup",
                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,

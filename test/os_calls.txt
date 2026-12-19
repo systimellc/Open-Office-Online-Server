@@ -261,7 +261,7 @@ VirtualQuery                                 lokworker vm_zone
 CancelIoEx                                   httpsys
 CloseHandle                                  dsc editworker farm_lock farm_net httpclient httpsys lokworker sandbox service setup uncread winplat
 CopyFileW                                    setup winplat
-CreateDirectoryW                             winplat
+CreateDirectoryW                             setup winplat
 CreateFileW                                  editworker httpclient lokworker setup uncread winplat
 CreatePipe                                   editworker
 DeleteFileW                                  service winplat

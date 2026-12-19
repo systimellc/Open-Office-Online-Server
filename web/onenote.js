@@ -115,10 +115,33 @@
   /* how a save went; in the tab row a long text may be cut short, so it
    * is the tooltip too */
   function say(text, bad) {
+    if (hintTimer) { clearTimeout(hintTimer); hintTimer = null; }
+    hintWas = null;
     stat.textContent = text;
     stat.title = text;
     stat.className = bad ? 'stat bad' : 'stat';
   }
+  /* a word about the page itself, not about a save - which keys to use
+   * where the browser keeps the clipboard from the page: shown for a moment
+   * in the save's place, not as a fault, and then the save's word again */
+  var hintTimer = null, hintWas = null;
+  function hint(text) {
+    if (!hintWas) hintWas = { text: stat.textContent, cls: stat.className };
+    stat.textContent = text;
+    stat.title = text;
+    stat.className = 'stat hint';
+    if (hintTimer) clearTimeout(hintTimer);
+    hintTimer = setTimeout(function () {
+      hintTimer = null;
+      stat.textContent = hintWas.text;
+      stat.title = hintWas.text;
+      stat.className = hintWas.cls;
+      hintWas = null;
+    }, 8000);
+  }
+  /* the key that goes with Ctrl, or Cmd on a Mac, in the user's words */
+  var MOD = /Mac|iPhone|iPad/.test(navigator.platform || '') ? 'Cmd' : T('js.one.ctrl');
+  function keyOf(k) { return MOD + '+' + k; }
   /* why a request was not done, as far as the page can tell (from 1.0):
    * this server's answer names it - in the words of map for this kind of
    * request, "bad" and "session" alike for all -; an answer that is not
@@ -637,12 +660,17 @@
     r1 = document.createElement('div');
     r1.className = 'rcols';
     g.appendChild(r1);
-    button(r1, 'js.one.rib.paste', 'paste', true, paste, true);
+    /* each with its key in the tooltip, as OneNote Online has it: the keys
+     * work where the buttons cannot (clip, paste) */
+    button(r1, 'js.one.rib.paste', 'paste', true, paste, true).title =
+      T('js.one.rib.pastetip').replace('{1}', keyOf('V'));
     r2 = document.createElement('div');
     r2.className = 'rstack';
     r1.appendChild(r2);
-    button(row(r2), 'js.one.rib.cut', 'cut', true, function () { exec('cut'); });
-    button(row(r2), 'js.one.rib.copy', 'copy', true, function () { exec('copy'); });
+    button(row(r2), 'js.one.rib.cut', 'cut', true, function () { clip('cut', 'X'); }).title =
+      T('js.one.rib.cuttip').replace('{1}', keyOf('X'));
+    button(row(r2), 'js.one.rib.copy', 'copy', true, function () { clip('copy', 'C'); }).title =
+      T('js.one.rib.copytip').replace('{1}', keyOf('C'));
     controls.painter = button(row(r2), 'js.one.rib.painter', 'painter', true, takeLook);
     g = group(b, 'js.one.rib.gtext');
     r1 = row(g);
@@ -795,15 +823,34 @@
     document.execCommand(cmd, false, value === undefined ? null : value);
     touched(editableOf(savedRange.startContainer));
   }
-  function paste() {
-    if (navigator.clipboard && navigator.clipboard.readText) {
-      navigator.clipboard.readText().then(function (t) {
-        restoreRange();
-        document.execCommand('insertText', false, String(t).replace(/\r\n?/g, '\n'));
-      }, function () { say(T('js.one.pasteblocked'), true); });
-    } else {
-      say(T('js.one.pasteblocked'), true);
+  /* Cut and Copy: the browser's own commands, which a click may give a
+   * page in most browsers; where the browser does not, the key that does */
+  function clip(cmd, key) {
+    var done;
+    try { done = document.execCommand(cmd, false, null); } catch (e) { done = false; }
+    if (!done) {
+      hint(T(cmd === 'cut' ? 'js.one.cutblocked' : 'js.one.copyblocked').replace('{1}', keyOf(key)));
+      return;
     }
+    if (cmd === 'cut' && savedRange) touched(editableOf(savedRange.startContainer));
+  }
+  /* Paste: the page may read the clipboard only if the browser lets it -
+   * after the user's yes, and in a frame only if the frame was given
+   * clipboard-read: the host's frame by the host's page (allow=, as Office
+   * Online's hosts must give it), this server's own frame (app.c,
+   * frame_page) by the browser, as it is of the same origin. Where it may
+   * not, Ctrl+V does what the button cannot: the paste handlers take it
+   * (onPaste, and an outline's own). */
+  function paste() {
+    var tip = T('js.one.pasteblocked').replace('{1}', keyOf('V'));
+    if (!navigator.clipboard || !navigator.clipboard.readText) {
+      hint(tip);
+      return;
+    }
+    navigator.clipboard.readText().then(function (t) {
+      restoreRange();
+      document.execCommand('insertText', false, String(t).replace(/\r\n?/g, '\n'));
+    }, function () { hint(tip); });
   }
   /* a size in points: the browser's largest step first, then that span
    * given the size asked for (execCommand knows sizes 1 to 7 only) */

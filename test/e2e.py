@@ -3949,6 +3949,83 @@ def onenote_change_checks(logpath, form, hdr, sample):
     st, a = change("remove %s %s\n" % (g, okey), 2)
     check(st == 200 and a == {"ok": False, "why": "denied"}, "a section this user may not change: \"denied\" (%s)" % a)
     onenote_change_browser_checks(base)
+    onenote_clipboard_browser_checks(src)
+
+def onenote_clipboard_browser_checks(src):
+    """Paste on the ribbon, in Chromium, with the notebook in a host's frame
+    as SharePoint has it (another origin): where the host's frame gives it
+    clipboard-read (allow=, as Office Online's hosts must) and the user said
+    yes, the button reads the clipboard through this server's own frame
+    (the browser gives it on to that frame, of the same origin) and puts
+    the text in at the cursor; where the host's frame does not, the button says to use Ctrl+V -
+    a word in the save's place, not a fault. The tooltips name the keys."""
+    global EDIT_HOST_PAGE
+    from playwright.sync_api import sync_playwright
+    host = """<!DOCTYPE html><html><body>
+<form id="f" target="frame" method="post" action="http://127.0.0.1:%d/oo/onenote?WOPISrc=%s">
+<input type="hidden" name="access_token" value="%s"><input type="hidden" name="access_token_ttl" value="0"></form>
+<iframe name="frame" id="frame" %s style="width:1300px;height:850px"></iframe>
+<script>document.getElementById('f').submit();</script></body></html>"""
+    out = {}
+
+    def until(f, expr, secs):
+        # polled with evaluate: the page's policy has no eval, which
+        # wait_for_function would need to poll an expression
+        for _ in range(int(secs * 10)):
+            if f.evaluate(expr):
+                return True
+            f.page.wait_for_timeout(100)
+        raise RuntimeError("not within %d s: %s" % (secs, expr))
+
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        for allow in (True, False):
+            EDIT_HOST_PAGE = host % (SWITCH_PORT, urllib.parse.quote(src, safe=""), TOKEN,
+                                     # the frame has no src (a form's POST fills it), so
+                                     # the allowlist names any origin, not 'src'
+                                     'allow="clipboard-read *; clipboard-write *"' if allow else "")
+            c = b.new_context(viewport={"width": 1400, "height": 900},
+                              permissions=["clipboard-read", "clipboard-write"])
+            pg = c.new_page()
+            errs = []
+            pg.on("pageerror", lambda e: errs.append(str(e)))
+            res = {"errs": errs}
+            try:
+                pg.goto("http://127.0.0.1:%d/edithost.html" % MOCK_PORT)
+                f = None
+                for _ in range(150):
+                    f = next((x for x in pg.frames if x.url.endswith("/view.html")), None)
+                    if f and f.evaluate("!!document.querySelector('.rib') && document.readyState === 'complete'"):
+                        break
+                    pg.wait_for_timeout(100)
+                pg.evaluate("navigator.clipboard.writeText('pasted by the button')")
+                para = f.locator(".page:first-of-type .el[data-o]").first.locator("p").last
+                para.click()
+                f.locator("body").press("End")
+                btn = f.locator("button.rbtn.big", has_text="Paste").first
+                res["tip"] = btn.get_attribute("title")
+                btn.click()
+                if allow:
+                    until(f, "[].some.call(document.querySelectorAll('.el[data-o] p'), function (p) {"
+                             " return /pasted by the button$/.test(p.textContent); })", 15)
+                    res["pasted"] = True
+                    until(f, "document.getElementById('onestat').textContent === 'Saved'", 60)
+                    res["saved"] = True
+                else:
+                    until(f, "document.getElementById('onestat').className === 'stat hint'", 15)
+                    res["hint"] = f.evaluate("document.getElementById('onestat').textContent")
+            except Exception as e:
+                res["error"] = str(e)[:300]
+            out[allow] = res
+            c.close()
+        b.close()
+    a, n = out[True], out[False]
+    check(a.get("pasted") and a.get("saved") and a.get("tip") == "Paste (Ctrl+V)" and not a["errs"],
+          "Paste on the ribbon, in a host's frame that gives it the clipboard: the text read and put in at the "
+          "cursor, through this server's own frame, and saved (%s)" % a)
+    check(n.get("hint") == "The browser does not let the page read the clipboard: paste with Ctrl+V." and
+          not n["errs"],
+          "... in a frame that does not: the button says to use Ctrl+V, as a word, not a fault (%s)" % n)
 
 def onenote_change_browser_checks(base):
     """The editor in Chromium (web/onenote.js): the ribbon above the page as

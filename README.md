@@ -1442,7 +1442,12 @@ the URL reservations, the certificate binding (an SNI binding for the
 External URL's host name - what `netsh http add sslcert hostnameport=...`
 makes, and `netsh http show sslcert` shows), firewall rules, the Event Log
 source, the data directory and the proof keys, then starts the service. Every step is
-written to `%ProgramData%\Systime\Open Office Online Server\install.log`.
+written to `%ProgramData%\Systime\Open Office Online Server\install.log`; a step that
+fails says why there, and the installation ends with `install FAILED`. The
+data directory is made with the folder it is in, `%ProgramData%\Systime`,
+where that is missing - before 1.0.1390 only the data directory itself was
+made, so that the first installation on a computer without that folder
+failed, without a word of why and without an `install.log`.
 
 Check it: open `https://oos.contoso.com/hosting/discovery` in a browser,
 and run
@@ -4621,8 +4626,8 @@ stands above the page as in OneNote Online (`web/onenote.js`; its look in
 **Insert**, **Draw**, **View**, **Print** and the inactive "Tell me what
 you want to do" box - and a body of 93 px, folded up by the arrow at the
 row's end. **Home** has OneNote Online's groups: **Undo** (Undo, Redo),
-**Clipboard** (Paste - from the clipboard where the browser allows it, Cut,
-Copy, Format Painter), **Basic Text** (font and size, Bullets, Numbering,
+**Clipboard** (Paste, Cut, Copy - their keys in the tooltips - and Format
+Painter; see **The clipboard** below), **Basic Text** (font and size, Bullets, Numbering,
 Clear All Formatting, Bold, Italic, Underline, Strikethrough, Subscript,
 Superscript, Text Highlight Color, Font Color, Decrease and Increase
 Indent), **Styles** (Normal, Heading 1 to 4, and Heading 5 and 6, Page
@@ -4633,6 +4638,21 @@ Title, Citation, Quote and Code under More Styles), **Tags** and
 alignment, tags, tables, links, drawing, the Immersive Reader - is greyed,
 its tooltip saying so. Tab and Shift+Tab move a paragraph a level in and
 out, as in OneNote.
+
+**The clipboard.** Ctrl+V, Ctrl+C and Ctrl+X always work: the page takes a
+paste as text, an outline's lines as its paragraphs. The ribbon's **Paste**
+can read the clipboard only where the browser lets the page do so: after
+the user's yes, and - the page being in the host's frame, of another
+origin - only if the host's page gives its frame `clipboard-read`
+(`allow="clipboard-read *; clipboard-write *"` on the iframe that its form
+posts to; `'src'` does not match a frame that has no `src`), as Office
+Online's hosts must. This server's own frame needs nothing: the browser
+gives it on to a frame of the same origin. Where the browser does not
+(in the SharePoint frames tried so far), Paste says for a moment in the tab row to use
+Ctrl+V - a word, not a fault - and Cut and Copy, where the browser refuses
+them, Ctrl+X and Ctrl+C. Office Online's own Paste button says the same in
+that case. The end-to-end tests paste with the button in a host's frame
+that gives the clipboard, and see the word in one that does not.
 
 **Saving.** Every change is saved by itself, as in OneNote Online: a run
 when it is left, an outline 1.5 seconds after the typing stops and when it
