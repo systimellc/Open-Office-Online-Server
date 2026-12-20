@@ -25,12 +25,20 @@
  *
  * The OpenVMS Cluster is the definition, term for term:
  *   - every node has VOTES (1, or 0 for a node that does not vote); the
- *     farm has EXPECTED_VOTES, the votes of all its voting nodes;
- *     QUORUM = (EXPECTED_VOTES + 2) / 2, computed from the higher of
- *     EXPECTED_VOTES and the votes of the current members. Systime's rule
- *     on top: the number of voting nodes is odd - an even number can split
- *     into two halves of which neither has quorum, and a farm of two has no
- *     quorum without a quorum disk, which shared nothing has not;
+ *     farm has EXPECTED_VOTES, the votes of all its voting nodes. QUORUM
+ *     as VMS has it: when the cluster forms, the estimate (EXPECTED_VOTES
+ *     + 2) / 2, rounded down; in the running cluster, computed with every
+ *     state transition, (VOTES + 2) / 2, rounded down, VOTES being the
+ *     votes of all members - and never below the quorum the cluster had: a
+ *     node that is lost lowers it for nobody, only a node that leaves does
+ *     (VMS's REMOVE_NODE). Here the configuration holds EXPECTED_VOTES and
+ *     changes only when a node joins or leaves, so the quorum it had is
+ *     the estimate from EXPECTED_VOTES, and both come to one computation:
+ *     (the higher of EXPECTED_VOTES and VOTES, + 2) / 2 (farm.c,
+ *     quorum_of, cfg_quorum). Systime's rule on top: the number of voting
+ *     nodes is odd - an even number can split into two halves of which
+ *     neither has quorum, and a farm of two has no quorum without a quorum
+ *     disk, which shared nothing has not;
  *   - no node is special, and no one assigns votes: the farm balances them
  *     itself with every change of its configuration (a node joins or
  *     leaves). Every node votes, except - when the farm has an even number

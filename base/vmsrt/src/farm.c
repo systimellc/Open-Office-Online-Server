@@ -785,7 +785,11 @@ static unsigned int cfg_votes(const farm_cfg *c, farm_set s)
 * Function: cfg_quorum
 *
 * Description: QUORUM under configuration c for the members s: (the higher of
-*              EXPECTED_VOTES and their votes, + 2) / 2, as VMS computes it.
+*              EXPECTED_VOTES and their votes, + 2) / 2, rounded down - VMS's
+*              (VOTES + 2) / 2 of the running cluster, never below its estimate
+*              (EXPECTED_VOTES + 2) / 2 at the start (vrt_farm.h): c's
+*              EXPECTED_VOTES changes only with a node that joins or leaves,
+*              so a node that is lost lowers it for nobody.
 *
 * Parameters:
 *
@@ -799,6 +803,7 @@ static unsigned int cfg_votes(const farm_cfg *c, farm_set s)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-10  Bruli       Claude       New (the farm)
+*   2026-12-20  Bruli       Claude       Described as VMS has it: (VOTES + 2) / 2 running, the estimate at the start
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1125,9 +1130,10 @@ farm_set vrt$$farm_voters(const vrt$$farm *f)
 /*
 * Function: quorum_of
 *
-* Description: QUORUM for the members s: (EXPECTED_VOTES + 2) / 2, with the
-*              higher of EXPECTED_VOTES and the votes of s - as VMS raises its
-*              quorum when more votes are present than expected.
+* Description: QUORUM for the members s: (the higher of EXPECTED_VOTES and the
+*              votes of s, + 2) / 2, rounded down - VMS's (VOTES + 2) / 2 of
+*              the running cluster, never below its estimate (EXPECTED_VOTES +
+*              2) / 2 at the start (vrt_farm.h).
 *
 * Parameters:
 *
@@ -1141,6 +1147,7 @@ farm_set vrt$$farm_voters(const vrt$$farm *f)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-10  Bruli       Claude       New (the farm)
+*   2026-12-20  Bruli       Claude       Described as VMS has it: (VOTES + 2) / 2 running, the estimate at the start
 *
 * Copyright: (C) Bruli, 2026
 *

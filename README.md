@@ -1845,8 +1845,16 @@ manager on it. The definitions are VMS's, term for term, and nothing else
   for **TIMVCFAIL** (16 s) is broken; a node that is gone is removed by a
   **state transition** when it has not come back within **RECNXINTERVAL**
   (20 s);
-- **VOTES**, **EXPECTED_VOTES** and **QUORUM** = (EXPECTED_VOTES + 2) / 2:
-  without quorum a node grants nothing. It logs `%CNXMAN, Quorum lost,
+- **VOTES**, **EXPECTED_VOTES** and **QUORUM**. When the farm starts, a
+  node estimates QUORUM = (EXPECTED_VOTES + 2) / 2, rounded down. In the
+  running farm the connection manager computes it with every state
+  transition: QUORUM = (VOTES + 2) / 2, rounded down, VOTES being the
+  votes of all members - and, as on VMS, never below what it was: a node
+  that is lost lowers no one's quorum; only a node that leaves the farm
+  does, as its vote leaves EXPECTED_VOTES (VMS's REMOVE_NODE). In
+  `farm.c` (`quorum_of`): (the higher of EXPECTED_VOTES and VOTES, + 2) /
+  2, EXPECTED_VOTES being the votes the configuration holds. Without
+  quorum a node grants nothing. It logs `%CNXMAN, Quorum lost,
   blocking activity` and waits until quorum is back - `%CNXMAN, Quorum
   regained, resuming activity`. It does not stop, and nobody shoots
   another node: a node that was removed while it was cut off, and then
