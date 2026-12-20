@@ -26,7 +26,14 @@
  *   remove   the page's last child taken off it (one_pkg_remove);
  *   move     the page's last child (the picture of op picture) to 6, 2
  *            half-inches (one_pkg_move);
- *   move-outline  the page's last outline to 5, 30 half-inches.
+ *   move-outline  the page's last outline to 5, 30 half-inches;
+ *   ink      the page's last ink container (the sample's, four strokes)
+ *            taken away and three strokes drawn, each in a container of its
+ *            own: a line with a pen, a highlighter's stroke, a dot with the
+ *            line's pen (one_pkg_ink);
+ *   ink-move the page's last ink container (the dot's, after op ink) taken
+ *            away and its stroke put on again 2 cm to the right - as the
+ *            editing page moves a stroke.
  *
  * For every op it checks first what must be refused, each with a reason and
  * nothing returned: for rich, a spec whose first paragraph is not of level
@@ -35,7 +42,11 @@
  * not ASCII, more than 48 formats; for picture, a place off the page, no
  * picture, an extension that is neither PNG nor JPEG; for remove, a child
  * that is not on the page; for a move, a node not in the page's space and a
- * place off the page. And that the same random bytes give the same
+ * place off the page; for ink, nothing to do, 49 strokes, a container named
+ * twice, a point off the page, a pen too thin, a raster operation that is
+ * neither a pen's nor a highlighter's, a stroke whose pen the request has
+ * not, a stroke of 2001 points, and a container that is not on the page;
+ * and that the longest path one is let through fits its object. And that the same random bytes give the same
  * request, byte for byte.
  *
  * Libc harness; the writer it drives is pure vmsrt.
@@ -203,6 +214,66 @@ static void key_of(const one_node *n, one_xguid *x)
 {
     mem_move(x->guid, n->oid_guid, 16);
     x->n = n->oid_n;
+}
+
+/* an ink change (op ink, ink-move): its containers to take away, pens,
+ * strokes and points, and the spec that views them */
+static one_xguid g_drops[4];
+static one_pen g_pens[4];
+static one_ink_stroke g_strokes[64];
+static int32_t g_points[2 * 4200];
+static size_t g_ndrop, g_npen, g_nst, g_npt;
+static void ink_reset(void) { g_ndrop = g_npen = g_nst = g_npt = 0; }
+static uint32_t ink_pen(uint32_t colour, float w, float h, uint32_t tip, uint32_t transp, uint32_t rop)
+{
+    one_pen *p = &g_pens[g_npen];
+    p->colour = colour; p->width = w; p->height = h; p->tip = tip; p->transparency = transp; p->rop = rop;
+    return (uint32_t) g_npen++;
+}
+static void ink_stroke(uint32_t pen, const int32_t *xy, size_t n)
+{
+    one_ink_stroke *st = &g_strokes[g_nst++];
+    st->pen = pen;
+    st->point_at = (uint32_t) (2 * g_npt);
+    st->npoints = (uint32_t) n;
+    mem_move(&g_points[2 * g_npt], xy, 2 * n * sizeof(int32_t));
+    g_npt += n;
+}
+static void ink_spec_of(one_ink_spec *s)
+{
+    mem_fill(s, 0, sizeof *s);
+    blk_init(&s->blk, one_ink_spec_BID, sizeof *s);
+    arr_view(&s->drop, g_drops, sizeof g_drops[0], g_ndrop);
+    arr_view(&s->pens, g_pens, sizeof g_pens[0], g_npen);
+    arr_view(&s->strokes, g_strokes, sizeof g_strokes[0], g_nst);
+    arr_view(&s->points, g_points, sizeof g_points[0], 2 * g_npt);
+}
+/* the three strokes of op ink, with the sample's container taken away */
+static void ink_three(const one_xguid *box)
+{
+    static const int32_t line[] = { 2540, 12700, 5080, 13970, 7620, 12700 };
+    static const int32_t mark[] = { 2540, 15240, 10160, 15240 };
+    static const int32_t dot[] = { 12700, 15240 };
+    uint32_t pen, hl;
+    ink_reset();
+    g_drops[g_ndrop++] = *box;
+    pen = ink_pen(0x00402010u, 50.0f, 50.0f, 0, 0, ONE_ROP_COPY);
+    hl = ink_pen(0x0020F3FAu, 500.0f, 70.0f, 1, 127, ONE_ROP_MASK);
+    ink_stroke(pen, line, 3);
+    ink_stroke(hl, mark, 2);
+    ink_stroke(pen, dot, 1);
+}
+/* an ink spec refused: with a reason, nothing returned */
+static void ink_refused(const struct dsc64$descriptor *answer, unsigned int want, const char *what)
+{
+    one_ink_spec s;
+    struct dsc64$descriptor none;
+    const struct dsc$descriptor *why = NULL;
+    unsigned int st;
+    ink_spec_of(&s);
+    rng_state = 0x1B873593CC9E2D51ull;
+    st = one_pkg_ink(0, answer, test_rnd, &g_space, &g_page, &s, CREATED, NULL, &none, &why);
+    CHECK(st == want && why && !none.dsc64$pq_pointer, what);
 }
 
 /* a spec refused: with a reason, nothing returned */
@@ -481,6 +552,88 @@ int main(int argc, char **argv)
         if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
         rng_state = seed;
         st = one_pkg_move(0, &answer, test_rnd, &g_space, &child, x, y, &again, &why);
+    } else if (!strcmp(op, "ink") || !strcmp(op, "ink-move")) {
+        const one_node *box = last_child(page, ONE_INK);
+        one_xguid key, made_[3];
+        struct dsc$descriptor_a made;
+        one_ink_spec is;
+        uint64_t seed = !strcmp(op, "ink") ? 0x2127599BF4325C37ull : 0x880355F21E6D1965ull;
+        CHECK(box != NULL, "the page has an ink container to take away");
+        if (!box) return 1;
+        key_of(box, &key);
+        if (!strcmp(op, "ink")) {
+            static int32_t far_[2 * 2001], wide_[2 * 2000];
+            static const int32_t off[] = { 1270001, 100 };
+            ink_reset();
+            ink_refused(&answer, ONE_E_BADARG, "nothing to do: refused, with a reason");
+            ink_three(&key);
+            while (g_nst < 49) ink_stroke(0, &g_points[0], 1);
+            ink_refused(&answer, ONE_E_BADARG, "49 strokes: refused, with a reason");
+            ink_three(&key);
+            g_drops[g_ndrop++] = key;
+            ink_refused(&answer, ONE_E_BADARG, "a container named twice: refused, with a reason");
+            ink_three(&key);
+            ink_stroke(0, off, 1);
+            ink_refused(&answer, ONE_E_BADARG, "a point off the page: refused, with a reason");
+            ink_three(&key);
+            g_pens[0].width = 0.5f;
+            ink_refused(&answer, ONE_E_BADARG, "a pen thinner than a HIMETRIC: refused, with a reason");
+            ink_three(&key);
+            g_pens[1].rop = 13u;
+            ink_refused(&answer, ONE_E_BADARG, "a raster operation neither a pen's nor a highlighter's: refused");
+            ink_three(&key);
+            g_strokes[2].pen = 5u;
+            ink_refused(&answer, ONE_E_BADARG, "a stroke whose pen the request has not: refused, with a reason");
+            ink_three(&key);
+            for (i = 0; i < 2001; i++) { far_[2 * i] = (int32_t) (i % 100); far_[2 * i + 1] = 100; }
+            ink_stroke(0, far_, 2001);
+            ink_refused(&answer, ONE_E_BADARG, "a stroke of 2001 points: refused, with a reason");
+            /* the longest path the writer takes - 2000 points, every
+             * difference the page's width, four bytes each - fits its
+             * object (onepkg.c, INK_PATH_MAX): made */
+            ink_three(&key);
+            for (i = 0; i < 2000; i++) {
+                wide_[2 * i] = (i & 1) ? 1270000 : 0;
+                wide_[2 * i + 1] = (i & 1) ? 0 : 1270000;
+            }
+            ink_stroke(0, wide_, 2000);
+            {
+                one_ink_spec ws;
+                struct dsc64$descriptor wreq;
+                ink_spec_of(&ws);
+                rng_state = 0x1B873593CC9E2D51ull;
+                why = NULL;
+                st = one_pkg_ink(0, &answer, test_rnd, &g_space, &g_page, &ws, CREATED, NULL, &wreq, &why);
+                CHECK(st == ONE_S_OK && wreq.dsc64$q_length > 16000,
+                      "the longest path the writer takes (2000 points, each step the page's width): made");
+                if (wreq.dsc64$pq_pointer) dsc64_free1(&wreq, 0);
+            }
+            ink_three(&key);
+            g_drops[0].n ^= 0x5A5Au;
+            ink_refused(&answer, ONE_E_GONE, "a container that is not on the page: refused as gone, with a reason");
+            ink_three(&key);
+        } else {
+            /* the dot's stroke, 2 cm to the right, with its pen: the
+             * editing page moves a stroke so */
+            static const int32_t dot[] = { 14700, 15240 };
+            ink_reset();
+            g_drops[g_ndrop++] = key;
+            ink_stroke(ink_pen(0x00402010u, 50.0f, 50.0f, 0, 0, ONE_ROP_COPY), dot, 1);
+        }
+        ink_spec_of(&is);
+        arr_view(&made, made_, sizeof made_[0], g_nst);
+        mem_fill(made_, 0, sizeof made_);
+        rng_state = seed;
+        st = one_pkg_ink(0, &answer, test_rnd, &g_space, &g_page, &is, CREATED, &made, &req, &why);
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 100,
+              !strcmp(op, "ink") ? "the sample's ink taken away, three strokes drawn: made"
+                                 : "the dot's container taken away, its stroke put on again: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+        CHECK(made_[0].n && (g_nst < 2 || (made_[1].n && memcmp(&made_[0], &made_[1], sizeof made_[0]))) &&
+                  (g_nst < 3 || (made_[2].n && memcmp(&made_[1], &made_[2], sizeof made_[0]))),
+              "the identity of each new container handed back, each its own");
+        rng_state = seed;
+        st = one_pkg_ink(0, &answer, test_rnd, &g_space, &g_page, &is, CREATED, NULL, &again, &why);
     } else {
         printf("  FAIL unknown --op %s\n", op);
         return 1;

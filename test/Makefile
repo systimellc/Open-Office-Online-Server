@@ -318,9 +318,11 @@ check-one-outline: check-one-page $(B)/one_outline_test $(B)/one_html
 # Changes to a page (onepkg.c, "changes to a page"): a new outline with
 # styles, formatted runs, lists and levels on the sample section's first
 # page; that outline rewritten, its first paragraph kept; a picture with a
-# web version; the picture taken away again - each request made on the
-# section the one before left (its cobalt answer), applied as a host does,
-# and the page read back by the server's own view (one_change_check.py).
+# web version; the picture taken away again; on the second page the sample's
+# ink taken away and three strokes drawn, then one of them moved - each
+# request made on the section the one before left (its cobalt answer),
+# applied as a host does, and the page read back by the server's own view
+# (one_change_check.py).
 check-one-change: check-one-page $(B)/one_change_test $(B)/lokworker
 	@mkdir -p $(B)/one-change
 	./$(B)/one_change_test --in $(B)/one-page/answer.bin --out $(B)/one-change/rich.bin --op rich --page 1
@@ -342,7 +344,12 @@ check-one-change: check-one-page $(B)/one_change_test $(B)/lokworker
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/move.one $(B)/one-change/move-outline.bin move-outline 1 $(B)/one-change/move-outline.one
 	./$(B)/one_change_test --in $(B)/one-page/answer.bin --out $(B)/one-change/first.bin --op rewrite-first --page 1
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-page/section.one $(B)/one-change/first.bin rewrite-first 1 $(B)/one-change/first.one
-	@echo "check-one-change: a formatted outline added, rewritten, a picture added and taken away again, the picture and the outline moved; the sample's outline rewritten"
+	./$(B)/one_change_test --in $(B)/one-page/answer.bin --out $(B)/one-change/ink.bin --op ink --page 2
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-page/section.one $(B)/one-change/ink.bin ink 2 $(B)/one-change/ink.one
+	$(COBALT_OF) $(B)/one-change/ink.one $(B)/one-change/ink-answer.bin
+	./$(B)/one_change_test --in $(B)/one-change/ink-answer.bin --out $(B)/one-change/ink-move.bin --op ink-move --page 2
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/ink.one $(B)/one-change/ink-move.bin ink-move 2 $(B)/one-change/ink-move.one
+	@echo "check-one-change: a formatted outline added, rewritten, a picture added and taken away again, the picture and the outline moved; the sample's outline rewritten; ink drawn in place of the sample's, a stroke moved"
 
 one-tools: $(B)/one_dump $(B)/one_html $(B)/one_model_test $(B)/one_edit_test $(B)/one_crc_test $(B)/one_rev_test $(B)/one_mutate_test $(B)/one_toc_test $(B)/one_pkg_edit_test $(B)/one_set_text $(B)/one_new_test $(B)/one_page_test $(B)/one_outline_test $(B)/one_change_test
 

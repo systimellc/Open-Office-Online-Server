@@ -11,7 +11,7 @@ read back - its structure here, its page as the server's own view shows it
     one_change_check.py lokworker section.one request.bin OP PAGE after.one
 
 OP is the change one_change_test made (rich, rewrite, rewrite-first,
-picture, remove, move, move-outline);
+picture, remove, move, move-outline, ink, ink-move);
 PAGE the page's number from 1. Checked for every change:
   1. the host applies it (the expected storage index is the section's own);
   2. one cell changed - the page's: a new current revision built on the one
@@ -50,10 +50,24 @@ And for each change what the page shows:
   remove   the page's last box gone, every other box as it was;
   move     the picture at 6, 2 half-inches (288, 96 px), the page's boxes
            otherwise as they were;
-  move-outline  the last outline at 5, 30 half-inches (240, 1440 px).
+  move-outline  the last outline at 5, 30 half-inches (240, 1440 px);
+  ink      the sample's drawing gone - and with it the note that some of
+           its ink is not shown -, three drawings in its place, each a
+           container of the request's own (data-o) with one stroke: the
+           line with its pen, the highlighter's stroke drawn as one of
+           OneNote for Windows ("hl"), the dot with the line's pen; each
+           says where its points are on the page (data-b) and its pen
+           (data-i); the page's boxes as they were. And the request's
+           objects as OneNote for Windows writes ink: two pens (the
+           highlighter's with its rectangular tip, MaskPen and half
+           transparency), for each stroke its stroke, ink data and
+           container with their properties, the paths the points;
+  ink-move the dot's drawing gone and one with the dot 2 cm to the right,
+           the other two as they were.
 """
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -138,6 +152,38 @@ def marks(attrs):
     its data-ac, data-an, data-ai, data-au and data-at, by name without the
     "data-a"; a mark it does not have is not in it"""
     return dict(re.findall(r' data-a([cniut])="([^"]*)"', attrs))
+
+
+def inks(page):
+    """the page's drawings (onehtml.c, ink_svg): (the <svg>'s attributes,
+    [each <polyline>'s attributes]) in their order"""
+    return [(a, re.findall(r'<polyline ([^>]*)/>', body))
+            for a, body in re.findall(r'<svg class="ink([^>]*)>\n(.*?)</svg>', page, re.S)]
+
+
+def path_points(path):
+    """a stroke's path decoded (onemodel.h, one_stroke): its points"""
+    vals, i = [], 0
+    while i < len(path):
+        u, sh = 0, 0
+        while True:
+            b = path[i]
+            i += 1
+            u |= (b & 0x7F) << sh
+            sh += 7
+            if not b & 0x80:
+                break
+        vals.append(-(u >> 1) if u & 1 else u >> 1)
+    n = vals[0] // 2
+    xs_, ys_, acc = [], [], 0
+    for v in vals[1:1 + n]:
+        acc += v
+        xs_.append(acc)
+    acc = 0
+    for v in vals[1 + n:1 + 2 * n]:
+        acc += v
+        ys_.append(acc)
+    return list(zip(xs_, ys_)) if len(vals) == 1 + 2 * n else None
 
 
 def key_of(attrs):
@@ -311,6 +357,79 @@ def main(argv):
         check(len(moved) == 1 and want in moved[0] and
               ('data-p="' in moved[0] if op == "move" else 'data-o="' in moved[0]),
               "one box moved: the %s, now at %s" % ("picture" if op == "move" else "outline", want[7:]))
+    elif op in ("ink", "ink-move"):
+        check(b1 == b0, "the page's boxes are as they were")
+        d0, d1 = inks(v0[page - 1]), inks(v1[page - 1])
+        # where each stands: its corner in HIMETRIC (data-b) and in pixels
+        # (96 to the inch, 2540 HIMETRIC each), its size in both
+        line = ('" data-b="2515 12675 1000 1000" viewBox="0 0 5130 1320" preserveAspectRatio="none" '
+                'style="margin:479px 0 0 95px;width:194px;height:50px"',
+                ['points="25,25 2565,1295 5105,25" stroke="#102040" stroke-width="50" data-i="50 50 0 0 0"'])
+        mark = (' hl" data-b="2290 14990 1000 1000" viewBox="0 0 8120 500" preserveAspectRatio="none" '
+                'style="margin:567px 0 0 87px;width:307px;height:19px"',
+                ['points="250,250 7870,250" stroke="#faf320" stroke-width="500" opacity="0.50" class="sq hl" '
+                 'data-i="500 70 1 127 9"'])
+        dot = lambda x: ('" data-b="%d 15215 1000 1000" viewBox="0 0 50 50" preserveAspectRatio="none" '
+                         'style="margin:575px 0 0 %dpx;width:2px;height:2px"' % (x - 25, round((x - 25) * 96 / 2540)),
+                         ['points="25,25 25,25" stroke="#102040" stroke-width="50" data-i="50 50 0 0 0"'])
+        unkeyed = lambda d: [(re.sub(r' data-o="[0-9a-f]{32}\.[0-9]+"', "", a), ls) for a, ls in d]
+        keys = [re.search(r'data-o="([^"]+)"', a).group(1) for a, _ in d1 if 'data-o="' in a]
+        if op == "ink":
+            check(len(d0) == 1 and 'data-o="' in d0[0][0] and "{{one.ink}}" in v0[page - 1],
+                  "before: the sample's drawing, marked as one the page may change, and the note that some of its "
+                  "ink is not shown")
+            check(unkeyed(d1) == [line, mark, dot(12700)],
+                  "after: three drawings in its place - the line with its pen, the highlighter's stroke as one of "
+                  "OneNote for Windows, the dot - each with where its points are and its pen (%r)" % unkeyed(d1))
+            check(len(keys) == 3 and len(set(keys)) == 3 and d0[0][0] not in "".join(a for a, _ in d1),
+                  "each its own container, none the sample's")
+            check("{{one.ink}}" not in v1[page - 1], "the note is gone with the ink it was about")
+            objs = P.request_objects(req)
+            by = {}
+            for k, o in objs.items():
+                by.setdefault(o.get("jcid"), []).append((k, o))
+            pens, strokes = by.get(0x00120048, []), by.get(0x00020047, [])
+            datas, boxes_ = by.get(0x0002003B, []), by.get(0x00060014, [])
+            check(len(pens) == 2 and len(strokes) == 3 and len(datas) == 3 and len(boxes_) == 3 and
+                  len(objs) == 12 and len(by.get(0x0006000B, [])) == 1,
+                  "the request's objects: the page node again, two pens and, for each stroke, its stroke, ink data "
+                  "and container (%d objects)" % len(objs))
+            dims = (bytes.fromhex("8f6a8a59c052a04b93afaf357411a561") + bytes.fromhex("00000080ffffff7f0200000000007a44") +
+                    bytes.fromhex("759f3fb5e0049844a7eec30dbb5a9011") + bytes.fromhex("00000080ffffff7f0200000000007a44"))
+            f32 = lambda v: struct.unpack("<I", struct.pack("<f", v))[0]
+            want_pen = {0x08003410: True, 0x0C003413: 0, 0x1400340C: f32(50.0), 0x1400340D: f32(50.0),
+                        0x1400340F: 0x00402010, 0x1C00340A: dims}
+            want_hl = {0x08003410: True, 0x0C003412: 1, 0x0C003413: 9, 0x0C003414: 127, 0x1400340C: f32(500.0),
+                       0x1400340D: f32(70.0), 0x1400340F: 0x0020F3FA, 0x1C00340A: dims}
+            got = [P.object_props(o) for _, o in pens]
+            check(got == [want_pen, want_hl] and [list(g) for g in got] == [list(want_pen), list(want_hl)],
+                  "the pens as OneNote for Windows writes them, in its order of properties: the pen's colour, size "
+                  "and dimensions; the highlighter's rectangular tip, MaskPen and half transparency")
+            pen_keys = [k for k, _ in pens]
+            sp = [P.object_props(o) for _, o in strokes]
+            check([list(p) for p in sp] == [[0x0C00341C, 0x1000341B, 0x1C00340B, 0x20003409]] * 3 and
+                  all(p[0x0C00341C] == 2 and p[0x1000341B] == 0 for p in sp) and
+                  [p[0x20003409] for p in sp] == [pen_keys[0], pen_keys[1], pen_keys[0]],
+                  "each stroke with the two numbers OneNote writes on every stroke, its path and its pen - the dot "
+                  "the line's")
+            check([path_points(p[0x1C00340B]) for p in sp] ==
+                  [[(2540, 12700), (5080, 13970), (7620, 12700)], [(2540, 15240), (10160, 15240)], [(12700, 15240)]],
+                  "the paths hold the points, on the page, in HIMETRIC")
+            stroke_keys = [k for k, _ in strokes]
+            dp = [P.object_props(o) for _, o in datas]
+            check([p for p in dp] == [{0x24003416: [k]} for k in stroke_keys],
+                  "each ink data lists its one stroke")
+            data_keys = [k for k, _ in datas]
+            bp = [P.object_props(o) for _, o in boxes_]
+            check(bp == [{0x14001C14: 0, 0x14001C15: 0, 0x14001C46: f32(1.0), 0x14001C47: f32(1.0), 0x20003415: k}
+                         for k in data_keys] and [view_key(k) for k, _ in boxes_] == keys,
+                  "each container at the page's corner, at the scale 1, with its ink data - the drawings' "
+                  "identities its own")
+        else:
+            check(len(d0) == 3 and unkeyed(d0) == [line, mark, dot(12700)], "before: the three drawings of op ink")
+            check(unkeyed(d1) == [line, mark, dot(14700)] and d1[:2] == d0[:2] and d1[2][0] != d0[2][0],
+                  "after: the line and the highlighter's stroke as they were, the dot 2 cm to the right in a "
+                  "container of its own (%r)" % unkeyed(d1))
     else:
         check(False, "a known change (%s)" % op)
     print("ALL CHECKS PASSED" if not fails else "%d check(s) FAILED" % fails)

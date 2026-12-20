@@ -92,6 +92,7 @@
 #define PRID_INK_COLOUR   0x1400340Fu   /* pen colour, a COLORREF                          */
 #define PRID_INK_TIP      0x0C003412u   /* pen tip: 0 round, 1 rectangle                   */
 #define PRID_INK_TRANSP   0x0C003414u   /* transparency, 0 opaque .. 255                   */
+#define PRID_INK_ROP      0x0C003413u   /* raster operation: 9 MaskPen (a highlighter)     */
 #define PRID_INK_SCALE_X  0x14001C46u   /* an ink container's scale in x (float)           */
 #define PRID_INK_SCALE_Y  0x14001C47u   /*   ... and in y                                  */
 #define PRID_FDO_GUID     0x1C00343Eu   /* FileDataObject_GUID: a file data
@@ -171,7 +172,7 @@ typedef struct {
      * scale; ink_has says which of them the file gave (INK_HAS_*) */
     float    ink_w, ink_h;        /* tip size, HIMETRIC                          */
     uint32_t ink_colour;          /* a COLORREF                                  */
-    uint8_t  ink_transp, ink_tip;
+    uint8_t  ink_transp, ink_tip, ink_rop;
     float    ink_sx, ink_sy;      /* a container's scale                         */
     uint8_t  ink_ndim;            /* the path's dimensions ...                   */
     uint8_t  ink_ix, ink_iy;      /*   ... which of them are X and Y ...         */
@@ -241,6 +242,7 @@ typedef struct {
 #define INK_HAS_SX     0x20u
 #define INK_HAS_SY     0x40u
 #define INK_HAS_DIMS   0x80u
+#define INK_HAS_ROP    0x100u
 
 /* A page metadata object, kept for the save. OneNote does not read a page's
  * title for its page list from the title's text: it keeps a copy - the
@@ -1318,6 +1320,7 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
         c->o->has_img = 1;
     else if (type == ONE_PT_1BYTE && len == 1) {
         if (prid == PRID_INK_TIP) { c->o->ink_tip = (uint8_t) rd_u8(value, 0); c->o->ink_has |= INK_HAS_TIP; }
+        else if (prid == PRID_INK_ROP) { c->o->ink_rop = (uint8_t) rd_u8(value, 0); c->o->ink_has |= INK_HAS_ROP; }
         else if (prid == PRID_INK_TRANSP) {
             c->o->ink_transp = (uint8_t) rd_u8(value, 0);
             c->o->ink_has |= INK_HAS_TRANSP;
@@ -1446,6 +1449,7 @@ static uint32_t look_style_id(const struct dsc64$descriptor *v)
 *   2026-12-18  Bruli       Claude       One course: no early return, no break (rule 17)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       Reads an element's authors and time, an author object's name
+*   2026-12-20  Bruli       Claude       A pen's raster operation (MaskPen: a highlighter)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2662,6 +2666,7 @@ static int32_t ink_coord(double v)
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       The pen's raster operation taken into the stroke
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2700,6 +2705,7 @@ static void ink_stroke(builder *b, const bobj *o, one_node *n)
         if (pen->ink_has & INK_HAS_COLOUR) st->colour = pen->ink_colour;
         if (pen->ink_has & INK_HAS_TRANSP) st->transparency = pen->ink_transp;
         if (pen->ink_has & INK_HAS_TIP) st->tip = pen->ink_tip;
+        if (pen->ink_has & INK_HAS_ROP) st->rop = pen->ink_rop;
         if (pen->ink_has & INK_HAS_DIMS) {
             ndim = pen->ink_ndim;
             ix = pen->ink_ix;

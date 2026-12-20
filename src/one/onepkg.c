@@ -7009,6 +7009,8 @@ static int w_root_of(pkw *w, const one_xguid *osid, uint32_t role, one_xguid *ke
 #define KIDS_APPEND 0   /* the new ones after the last                     */
 #define KIDS_ALL    1   /* the new ones in place of all of them            */
 #define KIDS_ONE    2   /* the new ones in place of the one named (match)  */
+#define KIDS_DROP   3   /* those named (wsplit.drop) taken away, the new
+                         * ones after the last (ink: onepkg.h, one_pkg_ink) */
 
 /* where a node's arrays are split for its new children: the objects it
  * references begin at after_count (behind their count); the new ones
@@ -7024,6 +7026,14 @@ typedef struct {
     size_t   arrays_end;         /* the end of both arrays                    */
     struct dsc$descriptor_a kids;    /* the new children (one_xguid): a view
                                       * of the caller's table             */
+    struct dsc$descriptor_a drop;    /* KIDS_DROP: the children to take
+                                      * away (one_xguid), a view of the
+                                      * caller's table - read in no other
+                                      * mode                              */
+    struct dsc$descriptor_a made;    /* KIDS_DROP: the children kept, then
+                                      * the new ones - zone memory, which
+                                      * kids views then; the caller made it
+                                      * an empty view and gives it back   */
 } wsplit;
 
 /*
@@ -7035,26 +7045,32 @@ typedef struct {
 *              section its page series, of a page its outlines and pictures, of
 *              an outline its paragraphs) with how KIDS_APPEND, in place of all
 *              of them with KIDS_ALL, in place of the one that is match with
-*              KIDS_ONE (none: it is taken away) - or that property added where
-*              the node has none (a section has no page series by default,
-*              [MS-ONE] 2.2.48, and a page with nothing but its title has no
-*              element children). The set is read as [MS-ONESTORE] 2.6 lays it
-*              out: the stream of object references (OIDs) and, where present,
-*              of object spaces and contexts; the count of properties, their
-*              IDs, their values. A property's objects are its CompactIDs in
-*              OIDs, in the order of the IDs (2.6.1), an ObjectID one, an
-*              ArrayOfObjectIDs as many as its value says; so the new
-*              references go in where those of ElementChildNodes are, the
-*              array's count and the OIDs count change by as many as were added
-*              and taken away. The same place in the object's Extended GUID
-*              array takes the new children's identities (sp says where;
-*              w_redeclared_group writes the arrays). Every other byte is
-*              copied as it was. A set with a property that holds properties
-*              (types 0x10, 0x11), whose references this does not count, or
-*              whose references do not add up, is refused; so is a match that
-*              is not a child of the node (the section changed). 1 with the new
-*              set in pset (zone memory) and the number of objects it
-*              references in *nref, or 0 with the reason in w.
+*              KIDS_ONE (none: it is taken away); with KIDS_DROP every child
+*              that sp->drop names taken away and the new ones after those kept
+*              - the kept ones and the new ones become a list of their own
+*              (sp->made, zone memory, which sp->kids views afterwards) that
+*              takes the place of all of them, as KIDS_ALL does, and a child
+*              named that the node does not have is ONE_E_GONE - or that
+*              property added where the node has none (a section has no page
+*              series by default, [MS-ONE] 2.2.48, and a page with nothing but
+*              its title has no element children). The set is read as
+*              [MS-ONESTORE] 2.6 lays it out: the stream of object references
+*              (OIDs) and, where present, of object spaces and contexts; the
+*              count of properties, their IDs, their values. A property's
+*              objects are its CompactIDs in OIDs, in the order of the IDs
+*              (2.6.1), an ObjectID one, an ArrayOfObjectIDs as many as its
+*              value says; so the new references go in where those of
+*              ElementChildNodes are, the array's count and the OIDs count
+*              change by as many as were added and taken away. The same place
+*              in the object's Extended GUID array takes the new children's
+*              identities (sp says where; w_redeclared_group writes the
+*              arrays). Every other byte is copied as it was. A set with a
+*              property that holds properties (types 0x10, 0x11), whose
+*              references this does not count, or whose references do not add
+*              up, is refused; so is a match that is not a child of the node
+*              (the section changed). 1 with the new set in pset (zone memory)
+*              and the number of objects it references in *nref, or 0 with the
+*              reason in w.
 *
 * Parameters:
 *
@@ -7079,6 +7095,7 @@ typedef struct {
 *   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Any node, any number of new children, in place of all or of one (outlines rewritten, things taken away)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       KIDS_DROP: the children named taken away, the new ones after those kept
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7093,12 +7110,12 @@ static int w_set_children(pkw *w, struct dsc64$descriptor *pset, uint64_t *nref,
     struct dsc64$descriptor part;
     wobj o;
     size_t at, end, oids_at, streams_end, prids_at, data_at, off;
-    size_t value_at = 0, newlen, put, k, n = arr_count(&sp->kids);
+    size_t value_at = 0, newlen, put, k, n = arr_count(&sp->kids), kept = 0, dropped = 0, j;
     uint32_t h1, h, id, type, nprops = 0, cnt = 0, oid = 0, refs, first = 0, last = 0, from, to;
     uint64_t vsize, v;
-    int found = 0, ok;
+    int found = 0, ok, hit;
     cur c;
-    one_xguid g;
+    one_xguid g, d;
 
     /* the object, and where its property set lies in the image (w_space
      * found both; every read below is one the file's numbers place, so
@@ -7180,6 +7197,15 @@ static int w_set_children(pkw *w, struct dsc64$descriptor *pset, uint64_t *nref,
      * skip_end before the to-th */
     from = how == KIDS_APPEND ? last : first;
     to = last;
+    /* KIDS_DROP: room for the children that stay and the new ones, which
+     * replace them all (one more, so that the room is never of none) */
+    if (how == KIDS_DROP) {
+        ARR_IN(&sp->drop);
+        if (!$VMS_STATUS_SUCCESS(arr_get1(&sp->made, sizeof(one_xguid), (size_t) (last - first) + n + 1u, w->p.zone))) {
+            W_FAIL(w, ONE_E_NOMEM, "out of memory");
+            return 0;
+        }
+    }
     cur_init(&w->p, &c, o.arrays_at, o.arrays_end);
     sp->nref = c_cu64(&w->p, &c);
     sp->after_count = c.at;
@@ -7193,6 +7219,17 @@ static int w_set_children(pkw *w, struct dsc64$descriptor *pset, uint64_t *nref,
         if (k == (size_t) from) sp->ins_at = begins;
         if (k == (size_t) to) sp->skip_end = begins;
         c_xguid(&w->p, &c, &g);
+        if (how == KIDS_DROP && k >= first && k < last) {
+            /* a child named is counted and left out; the others stay, in
+             * their order */
+            hit = 0;
+            for (j = 0; !hit && j < arr_count(&sp->drop); j++) {
+                arr_get(&d, sizeof d, &sp->drop, j);
+                hit = xeq(&g, &d);
+            }
+            if (hit) dropped++;
+            else arr_put(&sp->made, kept++, &g, sizeof g);
+        }
         if (how == KIDS_ONE && to == from && k >= first && k < last && xeq(&g, match)) {
             /* the one to replace: from this one to the next */
             from = (uint32_t) k;
@@ -7211,6 +7248,21 @@ static int w_set_children(pkw *w, struct dsc64$descriptor *pset, uint64_t *nref,
     if (how == KIDS_ONE && to == from) {
         W_FAIL(w, ONE_E_GONE, "cobalt: what is to be replaced or taken away is not on the page any more");
         return 0;
+    }
+    /* KIDS_DROP: each child named found once (the caller named none
+     * twice), or the page changed meanwhile; then the new ones after those
+     * kept, and that list in the place of all of them */
+    if (how == KIDS_DROP && dropped != arr_count(&sp->drop)) {
+        W_FAIL(w, ONE_E_GONE, "cobalt: ink to be taken away is not on the page any more");
+        return 0;
+    }
+    if (how == KIDS_DROP) {
+        for (j = 0; j < n; j++) {
+            arr_get(&g, sizeof g, &sp->kids, j);
+            arr_put(&sp->made, kept + j, &g, sizeof g);
+        }
+        n = kept + n;
+        arr_head(&sp->kids, &sp->made, n);
     }
 
     /* the new set: OIDs with the new CompactIDs in place of from..to, the
@@ -10346,5 +10398,465 @@ unsigned int one_pkg_move(unsigned int zone, const struct dsc64$descriptor *file
         arr_head(&sp.kids, &ch->kids, 0);
         if (w_set_place(&w, &ch->pset, &ch->nref, &sp, x, y)) ch_finish(&w, ch, &sp, out);
     }
+    return ch_end(&w, ch, out, why);
+}
+
+/* ---- ink on a page, through cobalt -------------------------------------------
+ *
+ * What the editing view draws, erases and moves (onepkg.h, "ink on a page"),
+ * as one request on the page's space like every change above: the page node
+ * declared again with its new children (w_set_children, KIDS_DROP: the
+ * containers taken away left out, the new ones after those kept) and the new
+ * objects. [MS-ONE] does not describe ink; what is written here is what
+ * OneNote for Windows wrote for each stroke drawn with its pens and
+ * highlighters in the sections read (onemodel.h, one_stroke, says how the
+ * reader found it) - a container a stroke, four objects:
+ *
+ *   ink container (0x00060014)  OffsetFromParentHoriz and -Vert 0 (the
+ *                               page's corner: the points are on the page),
+ *                               its scale in x and y 1 (0x14001C46,
+ *                               0x14001C47), and a reference to its ink data
+ *                               (0x20003415);
+ *   ink data (0x0002003B)       the strokes, an array of references
+ *                               (0x24003416): the one stroke;
+ *   stroke (0x00020047)         two small numbers OneNote writes on every
+ *                               stroke - 2 (0x0C00341C) and 0 (0x1000341B),
+ *                               whose meaning is not known -, the path
+ *                               (0x1C00340B, ink_path_bytes) and a reference
+ *                               to its pen (0x20003409);
+ *   pen (0x00120048)            a Boolean OneNote sets on every pen
+ *                               (0x08003410), the tip where it is a
+ *                               rectangle (0x0C003412), the raster operation
+ *                               (0x0C003413: 0, or 9 for a highlighter), the
+ *                               transparency where there is one (0x0C003414),
+ *                               the tip's width and height in HIMETRIC
+ *                               (0x1400340C, 0x1400340D, 32-bit floats), the
+ *                               colour (0x1400340F) and the path's two
+ *                               dimensions (0x1C00340A: X and Y, centimetres
+ *                               at a resolution of 1000 - HIMETRIC - as every
+ *                               pen read has them). A pen is read-only
+ *                               (its JCID says so) and is shared: one per pen
+ *                               the request's strokes use, referenced by each
+ *                               of them, as OneNote shares its pens.
+ *
+ * OneNote keeps no author and no time on ink, so neither does this. Each
+ * request makes at most ONE_INK_PENS_MAX pens and ONE_INK_STROKES_MAX
+ * strokes - 160 objects, below CH_CAP. */
+
+#define JCID_INK_BOX       0x00060014u   /* an ink container                  */
+#define JCID_INK_DATA      0x0002003Bu   /* the strokes of a container        */
+#define JCID_INK_STROKE    0x00020047u   /* one stroke                        */
+#define JCID_INK_PEN       0x00120048u   /* its pen                           */
+#define PRID_INK_SCALE_X   0x14001C46u   /* a container's scale in x (float)  */
+#define PRID_INK_SCALE_Y   0x14001C47u   /*   ... and in y                    */
+#define PRID_INK_OF_BOX    0x20003415u   /* the container's ink data          */
+#define PRID_INK_STROKES   0x24003416u   /* the ink data's strokes            */
+#define PRID_INK_STROKE_A  0x0C00341Cu   /* on every stroke: 2                */
+#define PRID_INK_STROKE_B  0x1000341Bu   /* on every stroke: 0                */
+#define PRID_INK_PATH      0x1C00340Bu   /* a stroke's path                   */
+#define PRID_INK_PEN       0x20003409u   /* a stroke's pen                    */
+#define PRID_INK_PEN_FLAG  0x08003410u   /* on every pen: true                */
+#define PRID_INK_TIP       0x0C003412u   /* 1: a rectangle                    */
+#define PRID_INK_ROP       0x0C003413u   /* the raster operation              */
+#define PRID_INK_TRANSP    0x0C003414u   /* the transparency                  */
+#define PRID_INK_WIDTH     0x1400340Cu   /* the tip's width, HIMETRIC         */
+#define PRID_INK_HEIGHT    0x1400340Du   /*   ... and height                  */
+#define PRID_INK_COLOUR    0x1400340Fu   /* a COLORREF                        */
+#define PRID_INK_DIMS      0x1C00340Au   /* the path's dimensions             */
+#define INK_STROKE_A       2u
+#define INK_STROKE_B       0u
+#define INK_PATH_MAX       (NSET_DATA - 64u)   /* a path's bytes, at most: what
+                                                * a stroke's set holds beside
+                                                * its other three values. The
+                                                * longest path ink_check lets
+                                                * through fits: a difference
+                                                * of two coordinates is at
+                                                * most ONE_INK_COORD_MAX,
+                                                * four bytes, so 2000 points
+                                                * take 16003 bytes at most   */
+
+/* the path's dimensions as every pen OneNote wrote has them: X
+ * {598A6A8F-52C0-4BA0-93AF-AF357411A561} and Y
+ * {B53F9F75-04E0-4498-A7EE-C30DBB5A9011}, each from INT32_MIN to INT32_MAX,
+ * in centimetres (unit 2) at a resolution of 1000 (the 32-bit float 1000.0):
+ * the GUID as stored, then the four numbers little-endian */
+static const uint8_t K_INK_DIMS_[64] = {
+    0x8F,0x6A,0x8A,0x59, 0xC0,0x52, 0xA0,0x4B, 0x93,0xAF, 0xAF,0x35,0x74,0x11,0xA5,0x61,
+    0x00,0x00,0x00,0x80, 0xFF,0xFF,0xFF,0x7F, 0x02,0x00,0x00,0x00, 0x00,0x00,0x7A,0x44,
+    0x75,0x9F,0x3F,0xB5, 0xE0,0x04, 0x98,0x44, 0xA7,0xEE, 0xC3,0x0D,0xBB,0x5A,0x90,0x11,
+    0x00,0x00,0x00,0x80, 0xFF,0xFF,0xFF,0x7F, 0x02,0x00,0x00,0x00, 0x00,0x00,0x7A,0x44 };
+static const $BYTES64(K_INK_DIMS, K_INK_DIMS_);
+
+/*
+* Function: ink_number
+*
+* Description: Appends the number v to the path in room at *at, as a path holds
+*              its numbers (onemodel.h, one_stroke): its sign in the lowest bit
+*              (set: negative) and its magnitude in the bits above, seven bits
+*              a byte, the lowest first, the top bit of each byte saying that
+*              another follows. *at is moved past it. 1, or 0 where room has no
+*              space for it (nothing is written then past room's end: every
+*              byte goes through its descriptor).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       room       dsc64$descriptor *  const           IN
+*       at         size_t *            -               IN/OUT
+*       v          int64_t             -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if room is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (ink drawn on a page, through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int ink_number(const struct dsc64$descriptor *room, size_t *at, int64_t v)
+{
+    DSC64_IN(room);
+    /* the magnitude of a value of a path is at most twice the page's
+     * width (a difference of two coordinates), far from INT64_MIN */
+    uint64_t u = v < 0 ? (((uint64_t) (-v)) << 1) | 1u : ((uint64_t) v) << 1;
+    size_t n = *at;
+    int fits = 1;
+    while (fits && u >= 0x80u) {
+        fits = (uint64_t) n < room->dsc64$q_length;
+        if (fits) wr_u8(room, n++, (unsigned int) ((u & 0x7Fu) | 0x80u));
+        u >>= 7;
+    }
+    fits = fits && (uint64_t) n < room->dsc64$q_length;
+    if (fits) wr_u8(room, n++, (unsigned int) u);
+    *at = n;
+    return fits;
+}
+
+/*
+* Function: ink_path_bytes
+*
+* Description: The path of stroke s of spec in room, as OneNote writes it
+*              (onemodel.h, one_stroke): the count of the numbers that follow
+*              - two a point -, then the x of every point, then the y of every
+*              point, each the difference from the one before it (the first
+*              from 0), each written by ink_number. Its length in *len. 1, or 0
+*              where room is too small for it.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       spec       one_ink_spec *      const           IN
+*       s          one_ink_stroke *    const           IN
+*       room       dsc64$descriptor *  const           IN
+*       len        size_t *            -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if room is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if spec is not
+*               a valid one_ink_spec.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (ink drawn on a page, through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int ink_path_bytes(const one_ink_spec *spec, const one_ink_stroke *s, const struct dsc64$descriptor *room,
+                          size_t *len)
+{
+    BLK_IN(spec, one_ink_spec);
+    DSC64_IN(room);
+    size_t at = 0, i, d;
+    int64_t prev, v;
+    int ok = ink_number(room, &at, 2 * (int64_t) s->npoints);
+    /* the x of every point, then the y of every point */
+    for (d = 0; ok && d < 2u; d++) {
+        prev = 0;
+        for (i = 0; ok && i < s->npoints; i++) {
+            v = (int64_t) arr_int(&spec->points, (size_t) s->point_at + 2u * i + d);
+            ok = ink_number(room, &at, v - prev);
+            prev = v;
+        }
+    }
+    *len = at;
+    return ok;
+}
+
+/*
+* Function: ink_check
+*
+* Description: Whether spec asks for what one request may do (onepkg.h,
+*              one_pkg_ink): something to do; at most ONE_INK_DROPS_MAX
+*              containers to take away, none named twice; at most
+*              ONE_INK_PENS_MAX pens, each a pen - a colour of 24 bits, the
+*              tip's sides from ONE_PEN_SIZE_MIN to ONE_PEN_SIZE_MAX, the tip 0
+*              or 1, a transparency of a byte, the raster operation
+*              ONE_ROP_COPY or ONE_ROP_MASK; at most ONE_INK_STROKES_MAX
+*              strokes, each with a pen of the spec and 1 to ONE_INK_POINTS_MAX
+*              points that lie within the spec's points, each point from 0 to
+*              ONE_INK_COORD_MAX. ONE_S_OK, or ONE_E_BADARG with the reason in
+*              *why.
+*
+* Parameters:
+*
+*       Parameter  Datatype           const/volatile  Input/Output/Both
+*       spec       one_ink_spec *     const           IN
+*       why        dsc$descriptor **  const           OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if spec is not
+*               a valid one_ink_spec.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (ink drawn on a page, through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned int ink_check(const one_ink_spec *spec, const struct dsc$descriptor **why)
+{
+    BLK_IN(spec, one_ink_spec);
+    size_t ndrop = arr_count(&spec->drop), npen = arr_count(&spec->pens), nst = arr_count(&spec->strokes);
+    size_t npts = arr_count(&spec->points), i, j;
+    one_xguid a, b;
+    one_pen p;
+    one_ink_stroke s;
+    /* which rule failed: 0 none, then in the order of the checks */
+    int bad = ndrop + nst > 0 && ndrop <= ONE_INK_DROPS_MAX && npen <= ONE_INK_PENS_MAX &&
+              nst <= ONE_INK_STROKES_MAX ? 0 : 1;
+    for (i = 0; !bad && i < ndrop; i++) {
+        arr_get(&a, sizeof a, &spec->drop, i);
+        for (j = i + 1u; !bad && j < ndrop; j++) {
+            arr_get(&b, sizeof b, &spec->drop, j);
+            if (xeq(&a, &b)) bad = 2;
+        }
+    }
+    for (i = 0; !bad && i < npen; i++) {
+        arr_get(&p, sizeof p, &spec->pens, i);
+        /* the sides as written, a NaN failing both tests */
+        if (!(p.colour <= 0xFFFFFFu && p.width >= ONE_PEN_SIZE_MIN && p.width <= ONE_PEN_SIZE_MAX &&
+              p.height >= ONE_PEN_SIZE_MIN && p.height <= ONE_PEN_SIZE_MAX && p.tip <= 1u && p.transparency <= 255u &&
+              (p.rop == ONE_ROP_COPY || p.rop == ONE_ROP_MASK)))
+            bad = 3;
+    }
+    for (i = 0; !bad && i < nst; i++) {
+        arr_get(&s, sizeof s, &spec->strokes, i);
+        /* its points within the table: compared without a sum that could
+         * wrap */
+        if (!(s.pen < npen && s.npoints >= 1u && s.npoints <= ONE_INK_POINTS_MAX && (size_t) s.point_at <= npts &&
+              2u * (size_t) s.npoints <= npts - (size_t) s.point_at))
+            bad = 4;
+        for (j = 0; !bad && j < 2u * (size_t) s.npoints; j++) {
+            int v = arr_int(&spec->points, (size_t) s.point_at + j);
+            if (!(v >= 0 && v <= ONE_INK_COORD_MAX)) bad = 4;
+        }
+    }
+    if (bad == 1) ONE_WHY(why, "nothing to do, or more containers, pens or strokes than one request takes");
+    if (bad == 2) ONE_WHY(why, "a container named twice");
+    if (bad == 3) ONE_WHY(why, "a pen whose values are out of bounds");
+    if (bad == 4) ONE_WHY(why, "a stroke with no point or too many, a point off the page, or a pen the request has not");
+    return bad ? ONE_E_BADARG : ONE_S_OK;
+}
+
+/*
+* Function: ch_ink
+*
+* Description: The objects of spec's strokes in ch (the comment "ink on a page"
+*              lists them): a pen for each pen of the spec that a stroke uses,
+*              then for each stroke its stroke object, its ink data and its
+*              container, whose identity goes to ch->kids - the page's new
+*              children, in the strokes' order - and to made (where not NULL).
+*              1, or 0 with the reason in w (no memory). Every set fits by
+*              design - a path of what ink_check lets through fits
+*              INK_PATH_MAX, the others are small and fixed -: one that does
+*              not is a program error and stops the process with a report.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               IN/OUT
+*       ch         nchange *           -               IN/OUT
+*       spec       one_ink_spec *      const           IN
+*       made       dsc$descriptor_a *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw, ch is not a valid nchange or spec is not a valid
+*               one_ink_spec.
+*               Changes one_stroke.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (ink drawn on a page, through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int ch_ink(pkw *w, nchange *ch, const one_ink_spec *spec, const struct dsc$descriptor_a *made)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(ch, nchange);
+    BLK_IN(spec, one_ink_spec);
+    unsigned int zone = w->p.zone;
+    size_t npen = arr_count(&spec->pens), nst = arr_count(&spec->strokes), i, len = 0;
+    one_xguid pen_key_[ONE_INK_PENS_MAX], stroke_key;
+    uint8_t used_[ONE_INK_PENS_MAX];
+    struct dsc$descriptor_a pen_key, used, one_stroke;
+    struct dsc64$descriptor room;
+    struct dsc$descriptor path;
+    one_pen p;
+    one_ink_stroke s;
+    nobj *m;
+    int ok = 1, fits;
+
+    arr_view(&pen_key, pen_key_, sizeof pen_key_[0], ONE_INK_PENS_MAX);
+    arr_view(&used, used_, 1, ONE_INK_PENS_MAX);
+    mem_fill(used_, 0, sizeof used_);
+    dsc64_init(&room);
+    /* the new children: a container a stroke (ch_begin gave room for one) */
+    arr_free1(&ch->kids, zone);
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&ch->kids, sizeof(one_xguid), nst ? nst : 1u, zone)) ||
+        !$VMS_STATUS_SUCCESS(dsc64_get1(&room, INK_PATH_MAX, zone))) {
+        W_FAIL(w, ONE_E_NOMEM, "out of memory");
+        ok = 0;
+    }
+    /* the pens the strokes use, each once, in the spec's order */
+    for (i = 0; ok && i < nst; i++) {
+        arr_get(&s, sizeof s, &spec->strokes, i);
+        arr_set_u8(&used, s.pen, 1u);
+    }
+    for (i = 0; ok && i < npen; i++) {
+        if (arr_u8(&used, i)) {
+            arr_get(&p, sizeof p, &spec->pens, i);
+            m = ch_new(w, ch, JCID_INK_PEN);
+            nset_bool(m, PRID_INK_PEN_FLAG, 1);
+            if (p.tip) nset_small(m, PRID_INK_TIP, p.tip);
+            nset_small(m, PRID_INK_ROP, p.rop);
+            if (p.transparency) nset_small(m, PRID_INK_TRANSP, p.transparency);
+            nset_u32(m, PRID_INK_WIDTH, f32_bits(p.width));
+            nset_u32(m, PRID_INK_HEIGHT, f32_bits(p.height));
+            nset_u32(m, PRID_INK_COLOUR, p.colour);
+            (void) dsc64_text(&path, &K_INK_DIMS, 0, K_INK_DIMS.dsc64$q_length);
+            nset_raw(m, PRID_INK_DIMS, &path);
+            arr_put(&pen_key, i, &m->key, sizeof m->key);
+        }
+    }
+    /* each stroke: its stroke, the ink data that lists it, its container */
+    for (i = 0; ok && i < nst; i++) {
+        arr_get(&s, sizeof s, &spec->strokes, i);
+        fits = ink_path_bytes(spec, &s, &room, &len);
+        PROGRAM_ERROR_IF(!fits, "a stroke's path does not fit INK_PATH_MAX, which ink_check's bounds promise");
+        m = ch_new(w, ch, JCID_INK_STROKE);
+        nset_small(m, PRID_INK_STROKE_A, INK_STROKE_A);
+        nset_small(m, PRID_INK_STROKE_B, INK_STROKE_B);
+        (void) dsc64_text(&path, &room, 0, len);
+        nset_raw(m, PRID_INK_PATH, &path);
+        arr_get(&stroke_key, sizeof stroke_key, &pen_key, s.pen);
+        nset_ref(m, PRID_INK_PEN, &stroke_key);
+        mem_move(&stroke_key, &m->key, sizeof stroke_key);
+        m = ch_new(w, ch, JCID_INK_DATA);
+        arr_view(&one_stroke, &stroke_key, sizeof stroke_key, 1);
+        nset_refs(m, PRID_INK_STROKES, &one_stroke);
+        mem_move(&stroke_key, &m->key, sizeof stroke_key);
+        m = ch_new(w, ch, JCID_INK_BOX);
+        nset_u32(m, PRID_OFFSET_HORIZ, F32_0);
+        nset_u32(m, PRID_OFFSET_VERT, F32_0);
+        nset_u32(m, PRID_INK_SCALE_X, F32_1);
+        nset_u32(m, PRID_INK_SCALE_Y, F32_1);
+        nset_ref(m, PRID_INK_OF_BOX, &stroke_key);
+        arr_put(&ch->kids, i, &m->key, sizeof m->key);
+        if (made) arr_put(made, i, &m->key, sizeof m->key);
+    }
+    if (ok) ch->nkids = nst;
+    if (room.dsc64$pq_pointer) dsc64_free1(&room, zone);
+    for (i = 0; ok && i < ch->nobj; i++) {
+        int done = nset_done(nobj_at(&ch->obj, i));
+        PROGRAM_ERROR_IF(!done, "an ink object does not fit its property set");
+    }
+    return ok;
+}
+
+/*
+* Function: one_pkg_ink
+*
+* Description: The Put Changes request doing spec on a page of the section read
+*              from the cobalt answer file (onepkg.h, "ink on a page"): spec
+*              checked (ink_check); the section read and the page node found
+*              (ch_begin) with room for a pen a pen and three objects a stroke;
+*              the new objects made (ch_ink); the page's new property set with
+*              the containers named taken away and the new ones after those
+*              kept (w_set_children, KIDS_DROP: ONE_E_GONE where one named is
+*              not on the page); the request written (ch_finish). The
+*              containers taken away keep their objects in the section's
+*              earlier revisions; the page no longer references them.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       rnd        one_rand_fn         -               IN
+*       space      one_xguid *         const           IN
+*       page       one_xguid *         const           IN
+*       spec       one_ink_spec *      const           IN
+*       created    uint64_t            -               IN
+*       made       dsc$descriptor_a *  const           IN
+*       out        dsc64$descriptor *  -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if spec is not
+*               a valid one_ink_spec.
+*               Through ch_ink: changes one_stroke.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (ink drawn, erased and moved on a page, through cobalt)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_pkg_ink(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                         const one_xguid *space, const one_xguid *page, const one_ink_spec *spec, uint64_t created,
+                         const struct dsc$descriptor_a *made, struct dsc64$descriptor *out,
+                         const struct dsc$descriptor **why)
+{
+    DSC64_IN_OPT(file);
+    BLK_IN(spec, one_ink_spec);
+    pkw w;
+    one_pkg_edit pe;
+    nchange *ch = (nchange *) 0;
+    wsplit sp;
+    unsigned int st;
+    size_t npen = arr_count(&spec->pens), nst = arr_count(&spec->strokes);
+
+    (void) created;
+    if (!out) { ONE_WHY(why, "no place for the request"); return ONE_E_BADARG; }
+    dsc64_init(out);
+    if (!file || !rnd || !space || !page) {
+        ONE_WHY(why, "no section, no page, or no random source for new GUIDs");
+        return ONE_E_BADARG;
+    }
+    PROGRAM_ERROR_IF(made && arr_count(made) < nst, "one_pkg_ink: a table of the new containers too short");
+    st = ink_check(spec, why);
+    if (st != ONE_S_OK) return st;
+    if (!one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
+    mem_fill(&sp, 0, sizeof sp);
+    arr_view(&sp.made, (void *) 0, sizeof(one_xguid), 0);
+    if (ch_begin(&w, &pe, &ch, zone, file, rnd, space, page, npen + 3u * nst) && ch_ink(&w, ch, spec, made)) {
+        arr_head(&sp.kids, &ch->kids, ch->nkids);
+        arr_head(&sp.drop, &spec->drop, arr_count(&spec->drop));
+        if (w_set_children(&w, &ch->pset, &ch->nref, KIDS_DROP, (const one_xguid *) 0, &sp))
+            ch_finish(&w, ch, &sp, out);
+    }
+    arr_free1(&sp.made, zone);
     return ch_end(&w, ch, out, why);
 }

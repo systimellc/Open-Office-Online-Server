@@ -77,6 +77,12 @@
  * was sent as new text loses its identity on the page instead, so that it
  * is not kept by an identity the section no longer gives it.
  *
+ * Ink. The Draw tab draws, erases and moves ink as OneNote for Windows
+ * does - pens and highlighters, the erasers, Lasso Select, Panning Hand,
+ * shapes - and each change goes to the section as the containers it takes
+ * away and the strokes it puts on (POST onechange, "ink"); the section
+ * "ink: the Draw tab" below says how.
+ *
  * Saving. Everything is saved by itself, as in OneNote Online; Save - the
  * button at the start of the tab row, File, Save, or Ctrl+S - sends at
  * once what is not saved yet (below, "saving now"). How the last save
@@ -491,6 +497,1041 @@
     return null;
   }
 
+  /* ---- ink: the Draw tab ------------------------------------------------ */
+  /* As OneNote for Windows draws: with a pen or a highlighter chosen on the
+   * Draw tab the pointer draws on the page; the eraser takes strokes away -
+   * the stroke eraser whole strokes, the small, medium and large eraser
+   * what they pass over, cutting a stroke in pieces -; Lasso Select chooses
+   * the strokes a line drawn around them holds, which are then moved by
+   * dragging the box around them, or taken away with Delete; Panning Hand
+   * moves the page; Shapes draws lines, arrows, shapes and axes with the
+   * pen chosen. Type ends it, and the page takes text again (so does
+   * Escape).
+   *
+   * What the page draws on. While a tool is chosen, every page that can be
+   * changed has a pad over its canvas (div.inkpad, in the canvas's grid
+   * cell from the page's corner, larger than what the page holds), which
+   * takes the pointer from the outlines and pictures under it; what is
+   * being drawn is shown on it (svg.inklive) until it is done.
+   *
+   * What the page knows of a stroke. The view marks each drawing on the
+   * page with its container and where its points are (onehtml.c, ink_svg:
+   * data-o, data-b) and each stroke with its pen (ink_lines: data-i), so
+   * that the page reads every stroke back - its points in HIMETRIC from the
+   * page's corner, its pen - when a tool is first chosen (inkRead). A stroke
+   * drawn here becomes a drawing of the same form (inkSvg). One container a
+   * stroke, as OneNote for Windows writes them; a container of several
+   * strokes (OneNote Online's) is read as several strokes that share it.
+   *
+   * What is sent. Every change of ink is the containers it takes away and
+   * the strokes it puts on the page (POST onechange, "ink": lokworker.c,
+   * run_onechange; onepkg.h, one_pkg_ink): a stroke drawn is put on; one
+   * erased whole has its container taken away; one cut by an eraser or
+   * moved has its container taken away and what is left of it put on again
+   * as new strokes with its pen - and so has every other stroke of a
+   * container of several. A change waits a moment for the next stroke, so
+   * that strokes drawn one after another go together, then goes after the
+   * outlines' and the moves' (flush), in parts where one request would
+   * carry too much (INK_STROKES, INK_BYTES). The server answers with each
+   * new stroke's container ("keys", in the strokes' order), which the page
+   * takes as the stroke's own, so that it can be erased or moved again
+   * without the page being read again. A stroke whose change could not be
+   * saved is drawn dashed, and Save sends it again. */
+  var HM = 2540 / 96;                 /* HIMETRIC a CSS pixel                  */
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  var INK_STROKES = 40, INK_DROPS = 256, INK_BYTES = 60000, INK_POINTS = 1500, INK_WAIT = 700;
+  var INK_MAX = 1270000;              /* HIMETRIC: as far from the corner as a
+                                       * point may lie (onepkg.h)            */
+  /* a pen: its colour (rrggbb), its tip's width and height in HIMETRIC, the
+   * tip (1: a rectangle), its transparency and how it is laid on the page
+   * (9: MaskPen, a highlighter) - as OneNote for Windows keeps a pen; mm
+   * its thickness. A highlighter's tip is as flat as theirs (5 mm by 0.7) */
+  function inkPen(c, mm, hl) {
+    var w = Math.round(mm * 100);
+    return hl ? { c: c, w: w, h: Math.max(1, Math.round(w * 0.14)), tip: 1, t: 127, rop: 9 }
+              : { c: c, w: w, h: w, tip: 0, t: 0, rop: 0 };
+  }
+  /* the favourite pens, as OneNote for Windows has them first: two rows of
+   * pens in black, red, blue, green and grey, and highlighters */
+  var INK_FAVS = [
+    inkPen('000000', 0.35), inkPen('e81123', 0.35), inkPen('0063b1', 0.35), inkPen('107c10', 0.35),
+    inkPen('7a7574', 0.35), inkPen('faf320', 5, true), inkPen('3db8ff', 5, true),
+    inkPen('000000', 1), inkPen('e81123', 1), inkPen('0063b1', 1), inkPen('107c10', 1), inkPen('404040', 1),
+    inkPen('6be04a', 5, true), inkPen('ff40ff', 5, true)
+  ];
+  /* the pens built in: each colour in three thicknesses, then the
+   * highlighters */
+  var INK_COLOURS = ['000000', '404040', '7a7574', 'e81123', 'ff8c00', 'ffb900', '16c60c', '107c10', '00b7c3',
+                     '0078d7', '0063b1', '8764b8', 'e3008c', 'ff69b4', '8e562e'];
+  var INK_HLS = ['faf320', '6be04a', '3db8ff', 'ff40ff', 'ff8c00', 'b882ff', 'ff5252'];
+  var INK_BUILTIN = [];
+  (function () {
+    var k;
+    for (k = 0; k < INK_COLOURS.length; k++)
+      INK_BUILTIN.push(inkPen(INK_COLOURS[k], 0.25), inkPen(INK_COLOURS[k], 0.5), inkPen(INK_COLOURS[k], 1));
+    for (k = 0; k < INK_HLS.length; k++) INK_BUILTIN.push(inkPen(INK_HLS[k], 5, true));
+  })();
+  var INK_SIZES = [0.25, 0.35, 0.5, 0.7, 1, 1.4, 2, 3.5];   /* a pen's, in mm      */
+  var HL_SIZES = [2, 3.5, 5, 8, 10];                        /* a highlighter's     */
+  /* the erasers: how far around the pointer each takes away, in pixels (the
+   * stroke eraser takes away a stroke it touches, whole) */
+  var ERASERS = { small: 3, medium: 8, large: 16, stroke: 4 };
+  var ERASER_KEYS = ['small', 'js.one.rib.erasesmall', 'medium', 'js.one.rib.erasemedium', 'large',
+                     'js.one.rib.eraselarge', 'stroke', 'js.one.rib.erasestroke'];
+  var GRID = 12;                      /* px: Snap to Grid, an eighth of an inch */
+  var inkState = { tool: null, pen: INK_FAVS[0], eraser: 'stroke', shape: null, lock: false, snap: false,
+                   back: 'pen' };
+  var inkStrokes = [], inkReadDone = false, inkQ = [], inkTimer = null, inkSel = [], gesture = null;
+  var inkTouched = [], inkCtl = { pens: [], shapes: [], erasers: [] };
+
+  /* a pen's colour as CSS writes it, and the width it is drawn with: the
+   * long side of its tip, as the view draws it (onehtml.c, ink_pen) */
+  function penCss(p) { return '#' + p.c; }
+  function penWide(p) { return Math.max(1, p.w, p.h); }
+  function penSame(a, b) {
+    return a.c === b.c && a.w === b.w && a.h === b.h && a.tip === b.tip && a.t === b.t && a.rop === b.rop;
+  }
+  /* a class of an SVG element on or off (its className is no string) */
+  function svgClass(el, cls, on) {
+    var c = (' ' + (el.getAttribute('class') || '') + ' ').replace(' ' + cls + ' ', ' ');
+    el.setAttribute('class', (c + (on ? cls : '')).replace(/^ +| +$/g, '').replace(/ +/g, ' '));
+  }
+  function articleOf(cv) { return elOf(cv, function (a) { return a.nodeName === 'ARTICLE'; }); }
+
+  /* ---- the strokes on the page ----
+   * A stroke: its canvas and page (cv, g); its container (key - null while
+   * it is not saved); its points (pts: x, y, ... in HIMETRIC from the
+   * page's corner); its pen; its drawing and line (svg, poly); the change
+   * that puts it on the page while that waits (op) or is under way
+   * (flight); whether its container is to be taken away once the server
+   * names it (dropLater); and, while an eraser or a move is under way, the
+   * stroke it came from (orig). */
+  function inkRead() {
+    var svgs, k, j, lines, b, cv, g;
+    if (inkReadDone) return;
+    inkReadDone = true;
+    svgs = document.querySelectorAll('svg.ink[data-o][data-b]');
+    for (k = 0; k < svgs.length; k++) {
+      cv = svgs[k].parentNode;
+      g = pageKey(articleOf(cv));
+      b = (svgs[k].getAttribute('data-b') || '').split(' ');
+      lines = svgs[k].getElementsByTagName('polyline');
+      for (j = 0; g && b.length === 4 && j < lines.length; j++) inkReadLine(cv, g, svgs[k], lines[j], b);
+    }
+  }
+  /* one stroke of a drawing the view wrote: its points on the page (from
+   * the drawing's corner, at the container's scale: data-b) and its pen
+   * (data-i, the colour its line's) */
+  function inkReadLine(cv, g, svg, ln, b) {
+    var info = (ln.getAttribute('data-i') || '').split(' '), nums = (ln.getAttribute('points') || '').split(/[ ,]+/);
+    var pts = [], i;
+    if (info.length === 5 && nums.length >= 2) {
+      for (i = 0; i + 1 < nums.length; i += 2)
+        pts.push(Math.max(0, Math.round(+b[0] + (+nums[i]) * (+b[2]) / 1000)),
+                 Math.max(0, Math.round(+b[1] + (+nums[i + 1]) * (+b[3]) / 1000)));
+      /* a dot is written as its point twice (onehtml.c, ink_lines) */
+      if (pts.length === 4 && pts[0] === pts[2] && pts[1] === pts[3]) pts.length = 2;
+      inkStrokes.push({ cv: cv, g: g, key: svg.getAttribute('data-o'), pts: pts,
+                        pen: { c: (ln.getAttribute('stroke') || '#000000').slice(1), w: +info[0], h: +info[1],
+                               tip: +info[2], t: +info[3], rop: +info[4] },
+                        svg: svg, poly: ln, op: null, flight: false, dropLater: false, orig: null });
+    }
+  }
+  /* the drawing of stroke st, as the view writes one (onehtml.c, ink_svg):
+   * its box around the points and half the pen around them, the points
+   * from its corner, placed by its margins on the canvas before the pad */
+  function inkSvg(st) {
+    var p = st.pen, half = Math.ceil(penWide(p) / 2), pts = st.pts, n = pts.length / 2, list = [], k, w, h;
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    var svg = document.createElementNS(SVGNS, 'svg'), ln = document.createElementNS(SVGNS, 'polyline');
+    for (k = 0; k < pts.length; k += 2) {
+      x0 = Math.min(x0, pts[k]);
+      x1 = Math.max(x1, pts[k]);
+      y0 = Math.min(y0, pts[k + 1]);
+      y1 = Math.max(y1, pts[k + 1]);
+    }
+    x0 -= half;
+    y0 -= half;
+    w = x1 + half - x0;
+    h = y1 + half - y0;
+    /* a dot: its point twice, which the round end draws */
+    for (k = 0; k < (n === 1 ? 2 : n); k++) list.push((pts[2 * (k % n)] - x0) + ',' + (pts[2 * (k % n) + 1] - y0));
+    svg.setAttribute('class', p.rop === 9 ? 'ink hl' : 'ink');
+    svg.setAttribute('data-b', x0 + ' ' + y0 + ' 1000 1000');
+    svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.setAttribute('style', 'margin:' + Math.max(0, Math.round(y0 / HM)) + 'px 0 0 ' + Math.max(0, Math.round(x0 / HM)) +
+                     'px;width:' + Math.max(1, Math.round(w / HM)) + 'px;height:' + Math.max(1, Math.round(h / HM)) +
+                     'px');
+    ln.setAttribute('points', list.join(' '));
+    ln.setAttribute('stroke', penCss(p));
+    ln.setAttribute('stroke-width', String(penWide(p)));
+    if (p.t) ln.setAttribute('opacity', (Math.round((255 - p.t) * 100 / 255) / 100).toFixed(2));
+    if (p.tip === 1 || p.rop === 9) ln.setAttribute('class', p.tip !== 1 ? 'hl' : p.rop === 9 ? 'sq hl' : 'sq');
+    ln.setAttribute('data-i', p.w + ' ' + p.h + ' ' + p.tip + ' ' + p.t + ' ' + p.rop);
+    svg.appendChild(ln);
+    st.cv.insertBefore(svg, inkPadOf(st.cv));
+    st.svg = svg;
+    st.poly = ln;
+  }
+  /* a new stroke on canvas cv, drawn there */
+  function inkNew(cv, pts, pen, orig) {
+    var st = { cv: cv, g: pageKey(articleOf(cv)), key: null, pts: pts, pen: pen, svg: null, poly: null, op: null,
+               flight: false, dropLater: false, orig: orig || null };
+    inkSvg(st);
+    inkStrokes.push(st);
+    return st;
+  }
+  /* a stroke off the page: its line out of its drawing, and the drawing
+   * with it when it holds no other */
+  function inkUndraw(st) {
+    var k = inkStrokes.indexOf(st);
+    if (k >= 0) inkStrokes.splice(k, 1);
+    if (st.poly && st.poly.parentNode) st.poly.parentNode.removeChild(st.poly);
+    if (st.svg && st.svg.parentNode && !st.svg.getElementsByTagName('polyline').length)
+      st.svg.parentNode.removeChild(st.svg);
+  }
+
+  /* ---- a change of ink: what it takes away and what it puts on ----
+   * During a gesture each stroke an eraser cuts or a move moves is
+   * replaced on the page by what is left of it (inkReplace), which
+   * remembers the stroke it came from; at the gesture's end (inkCommit) the
+   * strokes they came from say what is sent: a saved one its container to
+   * take away and every other stroke of that container to put on again; one
+   * whose change still waits leaves that change; one whose change is under
+   * way has its container taken away once the server named it. What is
+   * left is put on. */
+  function inkReplace(st, pieces) {
+    var o = st.orig || st, k, out = [];
+    if (inkTouched.indexOf(o) < 0) inkTouched.push(o);
+    inkUndraw(st);
+    for (k = 0; k < pieces.length; k++) if (pieces[k].length >= 2) out.push(inkNew(st.cv, pieces[k], st.pen, o));
+    return out;
+  }
+  function inkCommit() {
+    var touched = inkTouched, k, j, o, drops = [], adds = [], cv = null, g = null, s, i;
+    inkTouched = [];
+    for (k = 0; k < touched.length; k++) {
+      o = touched[k];
+      cv = o.cv;
+      g = o.g;
+      if (o.key && drops.indexOf(o.key) < 0) {
+        drops.push(o.key);
+        /* the other strokes of its container go on again, each in a
+         * container of its own */
+        for (j = inkStrokes.length - 1; j >= 0; j--) {
+          s = inkStrokes[j];
+          if (s.key === o.key && !s.orig) {
+            inkUndraw(s);
+            adds.push(inkNew(s.cv, s.pts.slice(0), s.pen, null));
+          }
+        }
+      } else if (!o.key && o.op && !o.flight) {
+        i = o.op.adds.indexOf(o);
+        if (i >= 0) o.op.adds.splice(i, 1);
+      } else if (!o.key && o.flight) {
+        o.dropLater = true;
+      }
+    }
+    for (k = 0; k < inkStrokes.length; k++) {
+      s = inkStrokes[k];
+      if (s.orig && touched.indexOf(s.orig) >= 0) {
+        s.orig = null;
+        adds.push(s);
+      }
+    }
+    /* a waiting change left with nothing to do goes */
+    for (k = inkQ.length - 1; k >= 0; k--)
+      if (!inkQ[k].sending && !inkQ[k].drops.length && !inkQ[k].adds.length) inkQ.splice(k, 1);
+    if (cv && (drops.length || adds.length)) inkQueue(cv, g, drops, adds, false);
+  }
+  /* a change queued: strokes drawn one after another join the change that
+   * waits for them, which goes a moment after the last; any other goes at
+   * once */
+  function inkQueue(cv, g, drops, adds, wait) {
+    var last = inkQ.length ? inkQ[inkQ.length - 1] : null, op, k;
+    if (wait && last && !last.sending && last.g === g && !last.drops.length && !drops.length) {
+      op = last;
+    } else {
+      op = { cv: cv, g: g, drops: drops.slice(0), adds: [], sending: false };
+      inkQ.push(op);
+    }
+    for (k = 0; k < adds.length; k++) {
+      adds[k].op = op;
+      op.adds.push(adds[k]);
+    }
+    if (inkTimer) clearTimeout(inkTimer);
+    inkTimer = setTimeout(function () { inkTimer = null; flush(); }, wait ? INK_WAIT : 0);
+  }
+  function inkPending() { return inkQ.length > 0 || !!inkTimer; }
+  /* the next part of change op as the server reads it (lokworker.c,
+   * run_onechange): as many of its containers to take away (INK_DROPS) and
+   * of its strokes as one request takes - those in part - and the pens the
+   * strokes use */
+  function inkText(op, part) {
+    var lines = ['ink ' + op.g], pens = [], k, j, st, pi, line, size, room = true;
+    for (k = 0; k < op.drops.length && k < INK_DROPS; k++) lines.push('drop ' + op.drops[k]);
+    size = lines.join('\n').length + 1;
+    for (k = 0; room && k < op.adds.length && part.length < INK_STROKES; k++) {
+      st = op.adds[k];
+      pi = -1;
+      for (j = 0; j < pens.length; j++) if (penSame(pens[j], st.pen)) pi = j;
+      line = 'stroke ' + (pi < 0 ? pens.length : pi) + ' ' + st.pts.join(' ');
+      room = !part.length || (size + line.length + 64 <= INK_BYTES && (pi >= 0 || pens.length < 16));
+      if (room && pi < 0) {
+        pens.push(st.pen);
+        lines.push('pen ' + st.pen.c + ' ' + st.pen.w + ' ' + st.pen.h + ' ' + st.pen.tip + ' ' + st.pen.t + ' ' +
+                   st.pen.rop);
+      }
+      if (room) {
+        lines.push(line);
+        size += line.length + 64;
+        part.push(st);
+      }
+    }
+    return lines.join('\n') + '\n';
+  }
+  function sendInk() {
+    var op = inkQ[0], part = [], text, k;
+    text = inkText(op, part);
+    op.sending = true;
+    for (k = 0; k < part.length; k++) part[k].flight = true;
+    sendChange(text, function (ok, a) {
+      var keys = a && a.keys, good, j, st;
+      op.sending = false;
+      good = ok && Object.prototype.toString.call(keys) === '[object Array]' && keys.length === part.length;
+      for (j = 0; good && j < keys.length; j++) good = typeof keys[j] === 'string' && /^[0-9a-f]{32}\.[0-9]{1,10}$/.test(keys[j]);
+      for (j = 0; j < part.length; j++) {
+        st = part[j];
+        st.flight = false;
+        st.op = null;
+        /* saved: the container the server names is the stroke's own; one
+         * erased or moved meanwhile has it taken away now */
+        if (ok && good) {
+          st.key = keys[j];
+          if (st.svg) {
+            st.svg.setAttribute('data-o', keys[j]);
+            svgClass(st.svg, 'unsaved', false);
+          }
+          if (st.dropLater) inkQueue(st.cv, st.g, [keys[j]], [], false);
+        } else if (!ok && st.svg) {
+          svgClass(st.svg, 'unsaved', true);
+        }
+      }
+      if (ok) {
+        op.drops = op.drops.slice(INK_DROPS);
+        op.adds = op.adds.slice(part.length);
+        if (!op.adds.length && !op.drops.length) inkQ.splice(inkQ.indexOf(op), 1);
+      } else {
+        /* not saved: the change is given up (Save puts its strokes on
+         * again: inkResend), the others go on */
+        inkQ.splice(inkQ.indexOf(op), 1);
+        for (j = 0; j < op.adds.length; j++) {
+          op.adds[j].op = null;
+          if (op.adds[j].svg) svgClass(op.adds[j].svg, 'unsaved', true);
+        }
+      }
+      flush();
+    });
+  }
+  /* Save: the strokes that could not be saved, put on again */
+  function inkResend() {
+    var k, st, by = {}, g;
+    for (k = 0; k < inkStrokes.length; k++) {
+      st = inkStrokes[k];
+      if (!st.key && !st.op && !st.flight && !st.orig) {
+        if (!by[st.g]) by[st.g] = { cv: st.cv, list: [] };
+        by[st.g].list.push(st);
+      }
+    }
+    for (g in by) if (Object.prototype.hasOwnProperty.call(by, g)) inkQueue(by[g].cv, g, [], by[g].list, false);
+  }
+
+  /* ---- the pads ---- */
+  function inkPadOf(cv) {
+    var c = cv.lastChild;
+    return c && c.className === 'inkpad' ? c : null;
+  }
+  /* as large as what the page holds and more, and at least as the page is
+   * shown */
+  function inkPadSize(cv, pad) {
+    var r = cv.getBoundingClientRect(), art = cv.parentNode, k, c, cr, w = 0, h = 0;
+    for (k = 0; k < cv.children.length; k++) {
+      c = cv.children[k];
+      if (c !== pad) {
+        cr = c.getBoundingClientRect();
+        w = Math.max(w, cr.right - r.left);
+        h = Math.max(h, cr.bottom - r.top);
+      }
+    }
+    pad.style.width = Math.ceil(Math.max(w + 240, art.clientWidth || 0)) + 'px';
+    pad.style.height = Math.ceil(Math.max(h + 480, (art.clientHeight || 0) + (art.scrollTop || 0))) + 'px';
+  }
+  /* a pad over each page that can be changed, or none */
+  function inkPads(on) {
+    var k, art;
+    for (k = 0; k < canvases.length; k++) {
+      art = articleOf(canvases[k]);
+      if (art && art.getAttribute('data-g')) inkPadOne(canvases[k], inkPadOf(canvases[k]), on);
+    }
+  }
+  function inkPadOne(cv, pad, on) {
+    var live;
+    if (on && !pad) {
+      pad = document.createElement('div');
+      pad.className = 'inkpad';
+      live = document.createElementNS(SVGNS, 'svg');
+      live.setAttribute('class', 'inklive');
+      pad.appendChild(live);
+      cv.appendChild(pad);
+      inkPadEvents(pad, cv);
+    }
+    if (!on && pad) cv.removeChild(pad);
+    if (on) {
+      inkPadSize(cv, pad);
+      pad.setAttribute('data-tool', inkState.tool);
+    }
+  }
+  /* where an event is: in pixels from the pad's corner and in HIMETRIC from
+   * the page's (never left of or above it), and on the screen */
+  function inkAt(pad, e) {
+    var r = pad.getBoundingClientRect(), ev = e.touches ? (e.touches[0] || e.changedTouches[0]) : e;
+    var x = Math.max(0, ev.clientX - r.left), y = Math.max(0, ev.clientY - r.top);
+    return { x: x, y: y, hx: Math.min(INK_MAX, Math.round(x * HM)), hy: Math.min(INK_MAX, Math.round(y * HM)),
+             cx: ev.clientX, cy: ev.clientY };
+  }
+  /* a line on the pad while it is drawn: in the pen's colour and width, or
+   * dashed grey (the lasso) */
+  function liveLine(pad, pen, pts, dash) {
+    var live = pad.firstChild, ln = document.createElementNS(SVGNS, 'polyline'), k, list = [];
+    for (k = 0; k < pts.length; k += 2) list.push(pts[k] + ',' + pts[k + 1]);
+    if (pts.length === 2) list.push(list[0]);
+    ln.setAttribute('points', list.join(' '));
+    ln.setAttribute('stroke', pen ? penCss(pen) : '#605e5c');
+    ln.setAttribute('stroke-width', pen ? String(Math.max(1, penWide(pen) / HM)) : '1');
+    if (pen && pen.t) ln.setAttribute('opacity', '0.5');
+    if (pen && pen.tip === 1) ln.setAttribute('stroke-linecap', 'square');
+    if (dash) ln.setAttribute('stroke-dasharray', '4 3');
+    svgClass(live, 'hl', !!(pen && pen.rop === 9));
+    live.appendChild(ln);
+    return ln;
+  }
+  function liveClear(pad) {
+    var live = pad.firstChild;
+    while (live.firstChild) live.removeChild(live.firstChild);
+  }
+
+  /* ---- the gestures: a press on the pad, its moves, its end ---- */
+  function inkPadEvents(pad, cv) {
+    function down(e) {
+      if (e.button === undefined || e.button === 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.pointerId !== undefined && pad.setPointerCapture) {
+          try { pad.setPointerCapture(e.pointerId); } catch (x) { /* not captured: the pad still sees it */ }
+        }
+        inkDown(pad, cv, inkAt(pad, e));
+      }
+    }
+    function move(e) {
+      if (gesture && gesture.pad === pad) {
+        e.preventDefault();
+        inkMove(inkAt(pad, e));
+      } else if (inkState.tool === 'erase') {
+        inkDot(pad, inkAt(pad, e));
+      }
+    }
+    function up(e) {
+      if (gesture && gesture.pad === pad) {
+        e.preventDefault();
+        inkUp(inkAt(pad, e));
+      }
+    }
+    if (window.PointerEvent) {
+      pad.addEventListener('pointerdown', down);
+      pad.addEventListener('pointermove', move);
+      pad.addEventListener('pointerup', up);
+      pad.addEventListener('pointercancel', up);
+      pad.addEventListener('pointerleave', function () { inkDot(pad, null); });
+    } else {
+      pad.addEventListener('mousedown', down);
+      document.addEventListener('mousemove', function (e) { if (gesture && gesture.pad === pad) move(e); });
+      pad.addEventListener('mousemove', function (e) { if (!gesture) move(e); });
+      document.addEventListener('mouseup', function (e) { if (gesture && gesture.pad === pad) up(e); });
+      pad.addEventListener('touchstart', down, { passive: false });
+      pad.addEventListener('touchmove', move, { passive: false });
+      pad.addEventListener('touchend', up);
+    }
+    /* a press on the pad is no click on the page (a new outline there) */
+    pad.addEventListener('click', function (e) { e.stopPropagation(); });
+  }
+  function snap(v) { return inkState.snap ? Math.round(v / GRID) * GRID : v; }
+  function inkDown(pad, cv, at) {
+    var t = inkState.tool, art = cv.parentNode;
+    gesture = { pad: pad, cv: cv, tool: t, start: at, last: at, pts: [at.hx, at.hy], px: [at.x, at.y], line: null };
+    if (t === 'pen') {
+      gesture.line = liveLine(pad, inkState.pen, gesture.px, false);
+    } else if (t === 'erase') {
+      inkErase(at, at);
+    } else if (t === 'lasso' && inkSel.length && inkInSel(pad, at)) {
+      gesture.tool = 'drag';
+    } else if (t === 'lasso') {
+      inkSelect([]);
+      gesture.line = liveLine(pad, null, gesture.px, true);
+    } else if (t === 'hand') {
+      gesture.scroll = { x: art.scrollLeft, y: art.scrollTop };
+    } else if (t === 'shape') {
+      gesture.start = { x: snap(at.x), y: snap(at.y), cx: at.cx, cy: at.cy };
+    }
+  }
+  function inkMove(at) {
+    var g = gesture, t = g.tool, dx = at.x - g.start.x, dy = at.y - g.start.y, k, list, b;
+    if (t === 'pen' && (at.x - g.last.x) * (at.x - g.last.x) + (at.y - g.last.y) * (at.y - g.last.y) >= 1) {
+      /* a point at least a pixel from the one before */
+      g.pts.push(at.hx, at.hy);
+      g.px.push(at.x, at.y);
+      g.last = at;
+      g.line.setAttribute('points', g.line.getAttribute('points') + ' ' + at.x + ',' + at.y);
+      if (at.y > parseFloat(g.pad.style.height) - 120) g.pad.style.height = (parseFloat(g.pad.style.height) + 480) + 'px';
+    } else if (t === 'erase') {
+      inkErase(g.last, at);
+      g.last = at;
+      inkDot(g.pad, at);
+    } else if (t === 'lasso') {
+      g.px.push(at.x, at.y);
+      g.line.setAttribute('points', g.line.getAttribute('points') + ' ' + at.x + ',' + at.y);
+    } else if (t === 'drag') {
+      /* the lines moved in their drawings' own units (HIMETRIC at the
+       * container's scale) */
+      for (k = 0; k < inkSel.length; k++) {
+        b = (inkSel[k].svg.getAttribute('data-b') || '0 0 1000 1000').split(' ');
+        inkSel[k].poly.setAttribute('transform', 'translate(' + dx * HM * 1000 / (+b[2] || 1000) + ' ' +
+                                    dy * HM * 1000 / (+b[3] || 1000) + ')');
+      }
+      inkSelBox(g.pad, dx, dy);
+    } else if (t === 'hand') {
+      /* the page follows the pointer on the screen (the pad moves with
+       * the page) */
+      g.cv.parentNode.scrollLeft = g.scroll.x - (at.cx - g.start.cx);
+      g.cv.parentNode.scrollTop = g.scroll.y - (at.cy - g.start.cy);
+    } else if (t === 'shape') {
+      liveClear(g.pad);
+      list = inkShape(inkState.shape, g.start.x, g.start.y, snap(at.x), snap(at.y));
+      for (k = 0; k < list.length; k++) liveLine(g.pad, inkState.pen, list[k], false);
+    }
+  }
+  function inkUp(at) {
+    var g = gesture, t = g.tool;
+    gesture = null;
+    if (t === 'pen') {
+      if (g.line.parentNode) g.line.parentNode.removeChild(g.line);
+      inkDrawn(g.cv, g.pts);
+    } else if (t === 'erase') {
+      inkCommit();
+    } else if (t === 'lasso') {
+      if (g.line.parentNode) g.line.parentNode.removeChild(g.line);
+      inkSelect(inkLassoed(g.cv, g.px));
+    } else if (t === 'drag') {
+      inkMoved(Math.round((at.x - g.start.x) * HM), Math.round((at.y - g.start.y) * HM));
+    } else if (t === 'shape') {
+      liveClear(g.pad);
+      if (Math.abs(at.x - g.start.x) + Math.abs(at.y - g.start.y) >= 3)
+        inkShaped(g.cv, inkShape(inkState.shape, g.start.x, g.start.y, snap(at.x), snap(at.y)));
+    }
+  }
+  /* a stroke drawn with the pen: put on the page, a long one in pieces the
+   * writer takes, each beginning where the one before ended */
+  function inkDrawn(cv, all) {
+    var k = 0, made = [], more = true;
+    while (more) {
+      made.push(inkNew(cv, all.slice(k, k + 2 * INK_POINTS), inkState.pen, null));
+      k += 2 * (INK_POINTS - 1);
+      more = k + 2 < all.length;
+    }
+    inkQueue(cv, pageKey(articleOf(cv)), [], made, true);
+  }
+  /* what is chosen, moved by hx, hy HIMETRIC: each stroke in its new place
+   * in place of the old - and still chosen */
+  function inkMoved(hx, hy) {
+    var moved = inkSel.slice(0), now = [], k, j, pts;
+    inkSelect([]);
+    for (k = 0; k < moved.length; k++) moved[k].poly.removeAttribute('transform');
+    for (k = 0; (hx || hy) && k < moved.length; k++) {
+      pts = moved[k].pts.slice(0);
+      for (j = 0; j < pts.length; j += 2) {
+        pts[j] = Math.min(INK_MAX, Math.max(0, pts[j] + hx));
+        pts[j + 1] = Math.min(INK_MAX, Math.max(0, pts[j + 1] + hy));
+      }
+      now = now.concat(inkReplace(moved[k], [pts]));
+    }
+    if (hx || hy) inkCommit();
+    inkSelect(hx || hy ? now : moved);
+  }
+  /* a shape drawn: its strokes (pixels) put on the page with the pen; then
+   * the tool before it again, unless the drawing mode is locked */
+  function inkShaped(cv, list) {
+    var made = [], k, i, pts;
+    for (k = 0; k < list.length; k++) {
+      pts = [];
+      for (i = 0; i < list[k].length; i++) pts.push(Math.min(INK_MAX, Math.max(0, Math.round(list[k][i] * HM))));
+      made.push(inkNew(cv, pts, inkState.pen, null));
+    }
+    inkQueue(cv, pageKey(articleOf(cv)), [], made, true);
+    if (!inkState.lock) inkTool(inkState.back);
+  }
+
+  /* ---- erasing ---- */
+  /* the distance, squared, from point p to the line from a to b */
+  function segDist2(px, py, ax, ay, bx, by) {
+    var dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = 0, x, y;
+    if (l > 0) t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l));
+    x = ax + t * dx - px;
+    y = ay + t * dy - py;
+    return x * x + y * y;
+  }
+  /* the distance, squared, between the lines a-b and c-d: none where they
+   * cross, else the least from an end of one to the other */
+  function segSeg2(ax, ay, bx, by, cx, cy, dx, dy) {
+    var d1 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax), d2 = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax);
+    var d3 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx), d4 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx);
+    return (d1 > 0) !== (d2 > 0) && (d3 > 0) !== (d4 > 0) ? 0 :
+           Math.min(segDist2(ax, ay, cx, cy, dx, dy), segDist2(bx, by, cx, cy, dx, dy),
+                    segDist2(cx, cy, ax, ay, bx, by), segDist2(dx, dy, ax, ay, bx, by));
+  }
+  /* the eraser moved from a to b (pad events): each stroke of the canvas
+   * it passes over - the stroke eraser takes it away whole, the others cut
+   * out of it what lies within their reach */
+  function inkErase(a, b) {
+    var r = ERASERS[inkState.eraser] * HM, list = inkStrokes.slice(0), k, st, reach, pts, i, hit;
+    for (k = 0; k < list.length; k++) {
+      st = list[k];
+      reach = (r + penWide(st.pen) / 2) * (r + penWide(st.pen) / 2);
+      pts = st.pts;
+      if (st.cv === gesture.cv && inkState.eraser === 'stroke') {
+        hit = pts.length === 2 && segDist2(pts[0], pts[1], a.hx, a.hy, b.hx, b.hy) <= reach;
+        for (i = 0; !hit && i + 3 < pts.length; i += 2)
+          hit = segSeg2(a.hx, a.hy, b.hx, b.hy, pts[i], pts[i + 1], pts[i + 2], pts[i + 3]) <= reach;
+        if (hit) inkReplace(st, []);
+      } else if (st.cv === gesture.cv) {
+        inkCut(st, a, b, r, reach);
+      }
+    }
+  }
+  /* what of stroke st lies within reach of the eraser's way from a to b,
+   * cut out of it: its points first made at most r/2 apart, so that a line
+   * between two far points is cut too; the runs of points left are the
+   * pieces that replace it, where any point is gone */
+  function inkCut(st, a, b, r, reach) {
+    var pts = st.pts, dense = [], i, j, n, keep = [], gone, cut = false, pieces = [], cur = [];
+    for (i = 0; i < pts.length; i += 2) {
+      dense.push(pts[i], pts[i + 1]);
+      n = i + 3 < pts.length ? Math.ceil(Math.sqrt((pts[i + 2] - pts[i]) * (pts[i + 2] - pts[i]) +
+                                                   (pts[i + 3] - pts[i + 1]) * (pts[i + 3] - pts[i + 1])) / (r / 2)) : 0;
+      for (j = 1; j < n; j++)
+        dense.push(Math.round(pts[i] + (pts[i + 2] - pts[i]) * j / n), Math.round(pts[i + 1] + (pts[i + 3] - pts[i + 1]) * j / n));
+    }
+    for (i = 0; i < dense.length; i += 2) {
+      gone = segDist2(dense[i], dense[i + 1], a.hx, a.hy, b.hx, b.hy) <= reach;
+      keep.push(!gone);
+      cut = cut || gone;
+    }
+    for (i = 0; cut && i < keep.length; i++) {
+      if (keep[i]) cur.push(dense[2 * i], dense[2 * i + 1]);
+      if (!keep[i] && cur.length) {
+        pieces.push(cur);
+        cur = [];
+      }
+    }
+    if (cut && cur.length) pieces.push(cur);
+    if (cut) inkReplace(st, pieces);
+  }
+  /* the eraser's mark on the pad: a ring as large as what it takes away */
+  function inkDot(pad, at) {
+    var d = pad.querySelector('.inkdot'), r = ERASERS[inkState.eraser];
+    if (!d && at && inkState.tool === 'erase') {
+      d = document.createElement('div');
+      d.className = 'inkdot';
+      pad.appendChild(d);
+    }
+    if (d) d.style.display = at && inkState.tool === 'erase' ? 'block' : 'none';
+    if (d && at) {
+      d.style.width = d.style.height = (2 * r) + 'px';
+      d.style.left = (at.x - r) + 'px';
+      d.style.top = (at.y - r) + 'px';
+    }
+  }
+
+  /* ---- choosing: Lasso Select ---- */
+  /* whether point x, y lies within the polygon pts (x, y, ...) */
+  function inside(x, y, pts) {
+    var k, j, n = pts.length / 2, inn = false, xi, yi, xj, yj;
+    for (k = 0, j = n - 1; k < n; j = k++) {
+      xi = pts[2 * k];
+      yi = pts[2 * k + 1];
+      xj = pts[2 * j];
+      yj = pts[2 * j + 1];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inn = !inn;
+    }
+    return inn;
+  }
+  /* the strokes of the canvas the lasso (pixels) holds: more than half of
+   * their points within it */
+  function inkLassoed(cv, poly) {
+    var out = [], k, i, st, inn;
+    for (k = 0; poly.length >= 6 && k < inkStrokes.length; k++) {
+      st = inkStrokes[k];
+      inn = 0;
+      for (i = 0; st.cv === cv && i < st.pts.length; i += 2) if (inside(st.pts[i] / HM, st.pts[i + 1] / HM, poly)) inn++;
+      if (inn * 4 > st.pts.length) out.push(st);
+    }
+    return out;
+  }
+  /* list chosen: marked, with a box around it; Delete can take it away */
+  function inkSelect(list) {
+    var k, pad = list.length ? inkPadOf(list[0].cv) : null, p, box;
+    for (k = 0; k < inkSel.length; k++) if (inkSel[k].svg) svgClass(inkSel[k].svg, 'chosen', false);
+    inkSel = list;
+    for (k = 0; k < inkSel.length; k++) if (inkSel[k].svg) svgClass(inkSel[k].svg, 'chosen', true);
+    for (k = 0; k < canvases.length; k++) {
+      p = inkPadOf(canvases[k]);
+      box = p ? p.querySelector('.inksel') : null;
+      if (box && p !== pad) box.style.display = 'none';
+    }
+    if (pad) inkSelBox(pad, 0, 0);
+    if (inkCtl.del) inkCtl.del.disabled = !list.length;
+  }
+  /* the box around what is chosen, dx, dy pixels from it while it is
+   * dragged */
+  function inkSelBox(pad, dx, dy) {
+    var box = pad.querySelector('.inksel'), x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, k, i, h, p;
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'inksel';
+      pad.appendChild(box);
+    }
+    for (k = 0; k < inkSel.length; k++) {
+      h = penWide(inkSel[k].pen) / 2;
+      p = inkSel[k].pts;
+      for (i = 0; i < p.length; i += 2) {
+        x0 = Math.min(x0, p[i] - h);
+        x1 = Math.max(x1, p[i] + h);
+        y0 = Math.min(y0, p[i + 1] - h);
+        y1 = Math.max(y1, p[i + 1] + h);
+      }
+    }
+    box.style.display = 'block';
+    box.style.left = (x0 / HM - 4 + dx) + 'px';
+    box.style.top = (y0 / HM - 4 + dy) + 'px';
+    box.style.width = ((x1 - x0) / HM + 8) + 'px';
+    box.style.height = ((y1 - y0) / HM + 8) + 'px';
+  }
+  function inkInSel(pad, at) {
+    var box = pad.querySelector('.inksel'), l, t;
+    if (!box || box.style.display === 'none') return false;
+    l = parseFloat(box.style.left);
+    t = parseFloat(box.style.top);
+    return at.x >= l && at.y >= t && at.x <= l + parseFloat(box.style.width) && at.y <= t + parseFloat(box.style.height);
+  }
+  /* Delete: what is chosen taken away */
+  function inkDelete() {
+    var list = inkSel.slice(0), k;
+    inkSelect([]);
+    for (k = 0; k < list.length; k++) inkReplace(list[k], []);
+    if (list.length) inkCommit();
+  }
+
+  /* ---- shapes ---- */
+  /* the strokes of a shape drawn from (x0, y0) to (x1, y1), in pixels: each
+   * a list of points x, y, ... */
+  function inkShape(kind, x0, y0, x1, y1) {
+    var out = [], e = [], k, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = Math.abs(x1 - x0) / 2, ry = Math.abs(y1 - y0) / 2;
+    var top = Math.min(y0, y1), bot = Math.max(y0, y1), lft = Math.min(x0, x1), rgt = Math.max(x0, x1);
+    /* an arrow's head at b, pointing away from a */
+    function head(ax, ay, bx, by) {
+      var l = Math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)) || 1, ux = (bx - ax) / l, uy = (by - ay) / l, s = 12;
+      return [bx - s * ux + s * 0.5 * uy, by - s * uy - s * 0.5 * ux, bx, by, bx - s * ux - s * 0.5 * uy,
+              by - s * uy + s * 0.5 * ux];
+    }
+    if (kind === 'line' || kind === 'arrow' || kind === 'arrow2') out.push([x0, y0, x1, y1]);
+    if (kind === 'arrow' || kind === 'arrow2') out.push(head(x0, y0, x1, y1));
+    if (kind === 'arrow2') out.push(head(x1, y1, x0, y0));
+    if (kind === 'rect') out.push([lft, top, rgt, top, rgt, bot, lft, bot, lft, top]);
+    for (k = 0; kind === 'ellipse' && k <= 64; k++) e.push(cx + rx * Math.cos(Math.PI * k / 32), cy + ry * Math.sin(Math.PI * k / 32));
+    if (kind === 'ellipse') out.push(e);
+    if (kind === 'para') out.push([lft + (rgt - lft) / 4, top, rgt, top, rgt - (rgt - lft) / 4, bot, lft, bot,
+                                   lft + (rgt - lft) / 4, top]);
+    if (kind === 'tri') out.push([cx, top, rgt, bot, lft, bot, cx, top]);
+    if (kind === 'diamond') out.push([cx, top, rgt, cy, cx, bot, lft, cy, cx, top]);
+    if (kind === 'axes') out.push([lft, bot, lft, top], head(lft, bot, lft, top), [lft, bot, rgt, bot], head(lft, bot, rgt, bot));
+    if (kind === 'axes2') out.push([lft, bot, lft, top], head(lft, bot, lft, top), [lft, cy, rgt, cy], head(lft, cy, rgt, cy));
+    if (kind === 'axes4') out.push([cx, bot, cx, top], head(cx, bot, cx, top), [lft, cy, rgt, cy], head(lft, cy, rgt, cy));
+    return out;
+  }
+
+  /* ---- the tools ---- */
+  /* tool t chosen (null: Type): what has the cursor left (its change goes),
+   * the strokes read, the pads put over the pages or taken away, what is
+   * chosen let go, the buttons said so */
+  function inkTool(t) {
+    var a = document.activeElement;
+    if (t && a && a.blur && a !== body) a.blur();
+    if (t && picked) {
+      picked.className = picked.className.replace(/ picked\b/g, '');
+      picked = null;
+    }
+    if (t) inkRead();
+    if (t !== 'lasso') inkSelect([]);
+    if (t && t !== 'shape') inkState.back = t;
+    inkState.tool = t;
+    inkPads(!!t);
+    body.className = body.className.replace(/ inking\b/g, '') + (t ? ' inking' : '');
+    inkUi();
+  }
+  function inkUsePen(p) {
+    inkState.pen = p;
+    inkTool('pen');
+  }
+  /* the ribbon says what is chosen */
+  function inkUi() {
+    var k, t = inkState.tool;
+    function on(b, yes) {
+      if (b) {
+        b.className = b.className.replace(/ on\b/g, '') + (yes ? ' on' : '');
+        b.setAttribute('aria-pressed', yes ? 'true' : 'false');
+      }
+    }
+    on(inkCtl.type, !t);
+    on(inkCtl.lasso, t === 'lasso');
+    on(inkCtl.hand, t === 'hand');
+    on(inkCtl.eraser, t === 'erase');
+    for (k = 0; k < inkCtl.pens.length; k++) on(inkCtl.pens[k].b, t === 'pen' && penSame(inkCtl.pens[k].p, inkState.pen));
+    for (k = 0; k < inkCtl.shapes.length; k++) on(inkCtl.shapes[k].b, t === 'shape' && inkCtl.shapes[k].k === inkState.shape);
+    for (k = 0; k < inkCtl.erasers.length; k++) on(inkCtl.erasers[k].b, inkCtl.erasers[k].k === inkState.eraser);
+    on(inkCtl.lock, inkState.lock);
+    on(inkCtl.snap, inkState.snap);
+  }
+  /* keys while a tool is chosen: Escape lets go of what is chosen, then of
+   * the tool; Delete takes away what is chosen */
+  document.addEventListener('keydown', function (e) {
+    if (inkState.tool && !editableOf(document.activeElement) && e.keyCode === 27) {
+      e.preventDefault();
+      if (inkSel.length) inkSelect([]);
+      else inkTool(null);
+    } else if (inkState.tool && !editableOf(document.activeElement) && (e.keyCode === 46 || e.keyCode === 8) &&
+               inkSel.length) {
+      e.preventDefault();
+      inkDelete();
+    }
+  });
+  /* another page shown, the window resized: the pads as large as needed */
+  window.addEventListener('hashchange', function () { if (inkState.tool) inkPads(true); });
+  window.addEventListener('resize', function () { if (inkState.tool) inkPads(true); });
+
+  /* ---- the Draw tab's controls ---- */
+  /* a pen's picture: a wave in its colour, as thick as it is; a
+   * highlighter's a broad band */
+  function penIcon(p) {
+    var svg = document.createElementNS(SVGNS, 'svg'), path = document.createElementNS(SVGNS, 'path');
+    svg.setAttribute('viewBox', '0 0 30 20');
+    svg.setAttribute('width', '30');
+    svg.setAttribute('height', '20');
+    svg.setAttribute('aria-hidden', 'true');
+    path.setAttribute('d', p.rop === 9 ? 'M4 10h22' : 'M3 13c4-8 7-8 9-2s6 6 9-2 4-4 6-1');
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', penCss(p));
+    path.setAttribute('stroke-width', String(p.rop === 9 ? 9 : Math.max(1, Math.min(5, p.w / 25))));
+    path.setAttribute('stroke-linecap', p.rop === 9 ? 'butt' : 'round');
+    svg.appendChild(path);
+    return svg;
+  }
+  function penName(p) {
+    return T(p.rop === 9 ? 'js.one.ink.hlname' : 'js.one.ink.penname').replace('{1}', String(p.w / 100)) +
+           ' (#' + p.c + ')';
+  }
+  /* a pen of a gallery: chosen by a click, which closes the menu it is in */
+  function penButton(parent, p) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'rbtn rpen';
+    b.title = penName(p);
+    b.setAttribute('aria-label', penName(p));
+    b.appendChild(penIcon(p));
+    b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    b.addEventListener('click', function () {
+      closeMenus(null);
+      inkUsePen(p);
+    });
+    parent.appendChild(b);
+    inkCtl.pens.push({ b: b, p: p });
+    return b;
+  }
+  /* a menu below a control, shown and hidden by it; one menu at a time */
+  function closeMenus(but) {
+    var all = document.querySelectorAll('.rmenu'), k;
+    for (k = 0; k < all.length; k++) if (all[k] !== but) all[k].style.display = 'none';
+  }
+  function dropMenu(wrap, cls) {
+    var m = document.createElement('div');
+    m.className = 'rmenu ' + cls;
+    wrap.appendChild(m);
+    return m;
+  }
+  function menuToggle(m) {
+    closeMenus(m);
+    m.style.display = m.style.display === 'block' ? 'none' : 'block';
+  }
+  function menuHead(m, key) {
+    var h = document.createElement('div');
+    h.className = 'rmhead';
+    h.textContent = T(key);
+    m.appendChild(h);
+  }
+  var SHAPES = [
+    { k: 'line', key: 'js.one.ink.sh.line', d: 'M4 16L16 4', grp: 0 },
+    { k: 'arrow', key: 'js.one.ink.sh.arrow', d: 'M4 16L16 4M10 4h6v6', grp: 0 },
+    { k: 'arrow2', key: 'js.one.ink.sh.arrow2', d: 'M4 16L16 4M10 4h6v6M4 10v6h6', grp: 0 },
+    { k: 'rect', key: 'js.one.ink.sh.rect', d: 'M3 5h14v10H3z', grp: 1 },
+    { k: 'ellipse', key: 'js.one.ink.sh.ellipse', d: 'M3 10a7 5 0 1014 0 7 5 0 10-14 0', grp: 1 },
+    { k: 'para', key: 'js.one.ink.sh.para', d: 'M6 5h11l-3 10H3z', grp: 1 },
+    { k: 'tri', key: 'js.one.ink.sh.tri', d: 'M10 4l7 12H3z', grp: 1 },
+    { k: 'diamond', key: 'js.one.ink.sh.diamond', d: 'M10 3l7 7-7 7-7-7z', grp: 1 },
+    { k: 'axes', key: 'js.one.ink.sh.axes', d: 'M4 3v13h13M2 5l2-2 2 2M15 14l2 2-2 2', grp: 2 },
+    { k: 'axes2', key: 'js.one.ink.sh.axes2', d: 'M4 3v14M4 10h13M2 5l2-2 2 2M15 8l2 2-2 2', grp: 2 },
+    { k: 'axes4', key: 'js.one.ink.sh.axes4', d: 'M10 3v14M3 10h14M8 5l2-2 2 2M15 8l2 2-2 2', grp: 2 }
+  ];
+  var SHAPE_GROUPS = ['js.one.ink.shlines', 'js.one.ink.shbasic', 'js.one.ink.shgraphs'];
+  function shapeButton(parent, sh) {
+    var b;
+    ICONS['sh_' + sh.k] = sh.d;
+    b = button(parent, sh.key, 'sh_' + sh.k, null, function () {
+      closeMenus(null);
+      inkState.shape = sh.k;
+      inkTool('shape');
+    });
+    inkCtl.shapes.push({ b: b, k: sh.k });
+    return b;
+  }
+  /* Color & Thickness: a pen or a highlighter, its thickness and its
+   * colour, as OneNote for Windows asks them; OK draws with it */
+  function inkDialog(anchor) {
+    var old = document.querySelector('.inkdlg'), dlg, kind, size, colour, row1, k, prev, ok, cancel, sizes, cols;
+    function heading(key) {
+      var h = document.createElement('div');
+      h.className = 'rmhead';
+      h.textContent = T(key);
+      dlg.appendChild(h);
+    }
+    function current() { return inkPen(colour, size, kind === 'hl'); }
+    function redraw() {
+      var j;
+      prev.replaceChild(penIcon(current()), prev.firstChild);
+      for (j = 0; j < sizes.children.length; j++)
+        sizes.children[j].className = 'rbtn' + (+sizes.children[j].getAttribute('data-v') === size ? ' on' : '');
+      for (j = 0; j < cols.children.length; j++)
+        cols.children[j].className = 'rsw' + (cols.children[j].getAttribute('data-v') === colour ? ' on' : '');
+    }
+    function sizeButton(v) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = String(v) + ' mm';
+      b.setAttribute('data-v', String(v));
+      b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+      b.addEventListener('click', function () {
+        size = v;
+        redraw();
+      });
+      sizes.appendChild(b);
+    }
+    function fillSizes() {
+      var list = kind === 'hl' ? HL_SIZES : INK_SIZES, j;
+      while (sizes.firstChild) sizes.removeChild(sizes.firstChild);
+      if (list.indexOf(size) < 0) size = list[Math.floor(list.length / 2)];
+      for (j = 0; j < list.length; j++) sizeButton(list[j]);
+    }
+    function kindRadio(v, key) {
+      var l = document.createElement('label'), r = document.createElement('input');
+      r.type = 'radio';
+      r.name = 'inkkind';
+      r.checked = kind === v;
+      r.addEventListener('change', function () {
+        kind = v;
+        fillSizes();
+        redraw();
+      });
+      l.appendChild(r);
+      l.appendChild(document.createTextNode(' ' + T(key) + ' '));
+      row1.appendChild(l);
+    }
+    function swatch(c) {
+      var sw = document.createElement('button');
+      sw.type = 'button';
+      sw.className = 'rsw';
+      sw.title = '#' + c;
+      sw.setAttribute('data-v', c);
+      sw.style.background = '#' + c;
+      sw.addEventListener('mousedown', function (e) { e.preventDefault(); });
+      sw.addEventListener('click', function () {
+        colour = c;
+        redraw();
+      });
+      cols.appendChild(sw);
+    }
+    if (old) {
+      old.parentNode.removeChild(old);
+      return;
+    }
+    closeMenus(null);
+    kind = inkState.pen.rop === 9 ? 'hl' : 'pen';
+    size = inkState.pen.w / 100;
+    colour = inkState.pen.c;
+    dlg = document.createElement('div');
+    dlg.className = 'rmenu inkdlg';
+    dlg.style.display = 'block';
+    dlg.setAttribute('role', 'dialog');
+    dlg.setAttribute('aria-label', T('js.one.rib.colourwidth'));
+    heading('js.one.rib.colourwidth');
+    row1 = document.createElement('div');
+    row1.className = 'rrow';
+    kindRadio('pen', 'js.one.ink.pen');
+    kindRadio('hl', 'js.one.ink.hl');
+    dlg.appendChild(row1);
+    heading('js.one.ink.thick');
+    sizes = document.createElement('div');
+    sizes.className = 'rrow inksizes';
+    dlg.appendChild(sizes);
+    heading('js.one.ink.colour');
+    cols = document.createElement('div');
+    cols.className = 'inkcols';
+    for (k = 0; k < INK_COLOURS.length; k++) swatch(INK_COLOURS[k]);
+    for (k = 0; k < INK_HLS.length; k++) swatch(INK_HLS[k]);
+    dlg.appendChild(cols);
+    prev = document.createElement('div');
+    prev.className = 'inkprev';
+    prev.appendChild(document.createElement('span'));
+    dlg.appendChild(prev);
+    fillSizes();
+    redraw();
+    row1 = document.createElement('div');
+    row1.className = 'rrow inkbtns';
+    ok = document.createElement('button');
+    ok.type = 'button';
+    ok.textContent = T('js.one.ink.ok');
+    ok.addEventListener('click', function () {
+      dlg.parentNode.removeChild(dlg);
+      inkUsePen(current());
+    });
+    cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = T('js.one.ink.cancel');
+    cancel.addEventListener('click', function () { dlg.parentNode.removeChild(dlg); });
+    row1.appendChild(ok);
+    row1.appendChild(cancel);
+    dlg.appendChild(row1);
+    /* below the ribbon, under the button */
+    dlg.style.left = anchor.offsetLeft + 'px';
+    anchor.parentNode.appendChild(dlg);
+  }
+
   /* ---- the ribbon ------------------------------------------------------ */
   var rib = document.createElement('div'), ribBody = document.createElement('div');
   var savedRange = null, painter = null, controls = {};
@@ -513,7 +1554,16 @@
     pen: 'M4 16l2-6 8-8 4 4-8 8zM4 16l4-2', reader: 'M3 5h6v11H3zM11 5h6v11h-6zM9 5c1 0 1 1 2 0',
     collapse: 'M5 12l5-5 5 5', save: 'M4 3h10l3 3v11H4zM7 3v4h6V3M7 17v-5h7v5',
     print: 'M6 8V3h8v5M6 14H3V8h14v6h-3M6 11h8v6H6z',
-    authors: 'M5 7a3 3 0 106 0 3 3 0 10-6 0M2 17c0-3 3-5 6-5s6 2 6 5M16 4v13'
+    authors: 'M5 7a3 3 0 106 0 3 3 0 10-6 0M2 17c0-3 3-5 6-5s6 2 6 5M16 4v13',
+    type: 'M7 4h6M10 4v12M7 16h6', lasso: 'M10 4c4 0 7 2 7 5s-3 5-7 5-7-2-7-5 3-5 7-5M6 13c-1 1-2 2-2 4',
+    hand: 'M7 10V5.5a1 1 0 012 0V9M9 9V4a1 1 0 012 0v5M11 9V5a1 1 0 012 0v4M13 9.5V7a1 1 0 012 0v5c0 3-2 5-5 5-2 ' +
+          '0-3-1-4-2l-3-4a1 1 0 012-1.5l1 1',
+    eraser: 'M4 13l7-7 5 5-6 6H7zM7.5 9.5l5 5M10 17h7',
+    colourwidth: 'M10 3a7 7 0 100 14c1 0 1.5-.8 1.5-1.6s.7-1.9 2-1.9H15a2 2 0 002-2c0-4.5-3-8.5-7-8.5M6 10h.1' +
+                 'M8 6.5h.1M12 6.5h.1',
+    inspace: 'M3 10h14M10 3v4M8 5l2 2 2-2M10 17v-4M8 15l2-2 2 2', del: 'M5 5l10 10M15 5L5 15',
+    arrange: 'M3 3h9v9H3zM8 8h9v9H8z', rotate: 'M15.5 7.5A6 6 0 1016 12M16 3v4.5h-4.5',
+    inktext: 'M2 14c2-7 4-7 5 0s3 7 5 0M13 6h5M15.5 6v9', inkmath: 'M3 10h5M5.5 7.5v5M11 7l6 6M17 7l-6 6'
   };
   function icon(name) {
     var ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), path;
@@ -747,9 +1797,111 @@
     button(g, 'js.one.rib.picture', 'picture', true, choosePicture, true);
     button(g, 'js.one.rib.link', 'link', true, null, true);
   }
+  /* Draw, as OneNote for Windows has it (above, "ink: the Draw tab"):
+   * Tools - Type, Lasso Select, Panning Hand, the eraser and its sizes, the
+   * favourite pens with the built-in ones in their menu, Color & Thickness;
+   * Shapes - lines, shapes and axes, Lock Drawing Mode and Snap to Grid in
+   * their menu; Edit - Delete takes away what is chosen; and what this
+   * version does not do yet, greyed: Insert Space, Arrange, Rotate, Ink to
+   * Text and Ink to Math */
   function buildDraw(b) {
-    var g = group(b, 'js.one.rib.gdraw');
-    button(g, 'js.one.rib.pen', 'pen', true, null, true);
+    var g = group(b, 'js.one.rib.gdraw'), r1, stack, wrap, menu, gal, rows, pr1, pr2, grid, k, cw;
+    r1 = document.createElement('div');
+    r1.className = 'rcols';
+    g.appendChild(r1);
+    inkCtl.type = button(r1, 'js.one.rib.type', 'type', true, function () { inkTool(null); }, true);
+    /* three rows beside Type, as OneNote for Windows has them: a little
+     * lower than the ribbon's other rows, so that they fit its height */
+    stack = document.createElement('div');
+    stack.className = 'rstack rtight';
+    r1.appendChild(stack);
+    inkCtl.lasso = button(row(stack), 'js.one.rib.lasso', 'lasso', true, function () { inkTool('lasso'); });
+    inkCtl.hand = button(row(stack), 'js.one.rib.hand', 'hand', true, function () { inkTool('hand'); });
+    wrap = document.createElement('span');
+    wrap.className = 'rcol';
+    row(stack).appendChild(wrap);
+    inkCtl.eraser = button(wrap, 'js.one.rib.eraser', 'eraser', true, function () { inkTool('erase'); });
+    menu = dropMenu(wrap, 'rerase');
+    (function (m) {
+      button(wrap, 'js.one.rib.erasers', null, '\u25be', function () { menuToggle(m); }).className = 'rbtn rdrop';
+    })(menu);
+    for (k = 0; k < ERASER_KEYS.length; k += 2) {
+      (function (kind, key) {
+        inkCtl.erasers.push({ k: kind, b: button(menu, key, null, true, function () {
+          closeMenus(null);
+          inkState.eraser = kind;
+          inkTool('erase');
+        }) });
+      })(ERASER_KEYS[k], ERASER_KEYS[k + 1]);
+    }
+    /* the favourite pens in two rows, all pens in the menu */
+    gal = document.createElement('div');
+    gal.className = 'rgal rpens';
+    r1.appendChild(gal);
+    rows = document.createElement('div');
+    rows.className = 'rrows';
+    gal.appendChild(rows);
+    pr1 = row(rows);
+    pr2 = row(rows);
+    for (k = 0; k < INK_FAVS.length; k++) penButton(k < 7 ? pr1 : pr2, INK_FAVS[k]);
+    menu = dropMenu(gal, 'rpenmenu');
+    menuHead(menu, 'js.one.rib.favpens');
+    grid = document.createElement('div');
+    grid.className = 'rpengrid';
+    menu.appendChild(grid);
+    for (k = 0; k < INK_FAVS.length; k++) penButton(grid, INK_FAVS[k]);
+    menuHead(menu, 'js.one.rib.builtinpens');
+    grid = document.createElement('div');
+    grid.className = 'rpengrid';
+    menu.appendChild(grid);
+    for (k = 0; k < INK_BUILTIN.length; k++) penButton(grid, INK_BUILTIN[k]);
+    (function (m) {
+      button(gal, 'js.one.rib.morepens', null, '\u25be', function () { menuToggle(m); }).className = 'rbtn rmore';
+    })(menu);
+    cw = button(r1, 'js.one.rib.colourwidth', 'colourwidth', true, function () { inkDialog(cw); }, true);
+    /* shapes: two rows of them, and the menu with their kinds' names and
+     * the two settings */
+    g = group(b, 'js.one.rib.gshapes');
+    gal = document.createElement('div');
+    gal.className = 'rgal rshapes';
+    g.appendChild(gal);
+    rows = document.createElement('div');
+    rows.className = 'rrows';
+    gal.appendChild(rows);
+    pr1 = row(rows);
+    pr2 = row(rows);
+    for (k = 0; k < SHAPES.length; k++) shapeButton(k < 6 ? pr1 : pr2, SHAPES[k]);
+    menu = dropMenu(gal, 'rshapemenu');
+    for (k = 0; k < SHAPES.length; k++) {
+      if (!k || SHAPES[k].grp !== SHAPES[k - 1].grp) {
+        menuHead(menu, SHAPE_GROUPS[SHAPES[k].grp]);
+        grid = row(menu);
+      }
+      shapeButton(grid, SHAPES[k]);
+    }
+    inkCtl.lock = button(menu, 'js.one.rib.shlock', null, true, function () {
+      inkState.lock = !inkState.lock;
+      inkUi();
+    });
+    inkCtl.snap = button(menu, 'js.one.rib.shsnap', null, true, function () {
+      inkState.snap = !inkState.snap;
+      inkUi();
+    });
+    (function (m) {
+      button(gal, 'js.one.rib.moreshapes', null, '\u25be', function () { menuToggle(m); }).className = 'rbtn rmore';
+    })(menu);
+    g = group(b, 'js.one.rib.gedit');
+    r1 = row(g);
+    button(r1, 'js.one.rib.inspace', 'inspace', true, null);
+    inkCtl.del = button(r1, 'js.one.rib.delete', 'del', true, inkDelete);
+    inkCtl.del.disabled = true;
+    r1 = row(g);
+    button(r1, 'js.one.rib.arrange', 'arrange', true, null);
+    button(r1, 'js.one.rib.rotate', 'rotate', true, null);
+    g = group(b, 'js.one.rib.gconvert');
+    button(row(g), 'js.one.rib.inktext', 'inktext', true, null);
+    button(row(g), 'js.one.rib.inkmath', 'inkmath', true, null);
+    inkUi();
   }
   function buildView(b) {
     var g = group(b, 'js.one.rib.gview'), hide;
@@ -1183,7 +2335,7 @@
    * outline's text before its place: both are made on the section as the
    * host has it, one request after the other) */
   var dirty = [], moves = [], sending = false, timer = null;
-  function outlinesPending() { return dirty.length > 0 || moves.length > 0 || sending; }
+  function outlinesPending() { return dirty.length > 0 || moves.length > 0 || sending || inkPending(); }
   function prepare(box) {
     var ps = paras(box), k;
     box.setAttribute('contenteditable', 'true');
@@ -1331,6 +2483,7 @@
     if (sending) return;
     if (!dirty.length) {
       if (moves.length) sendMove(moves.shift());
+      else if (inkQ.length && !inkTimer) sendInk();
       return;
     }
     box = dirty.shift();
@@ -1752,7 +2905,13 @@
     for (k = 0; k < bs.length; k++) if (dirty.indexOf(bs[k]) < 0) dirty.push(bs[k]);
     for (k = 0; k < runs.length; k++)
       if (/(^| )unsaved\b/.test(runs[k].className) && runs[k] !== a) onLeave.call(runs[k]);
-    if (dirty.length || moves.length) flush();
+    /* the ink: what waits goes now, what could not be saved again */
+    inkResend();
+    if (inkTimer) {
+      clearTimeout(inkTimer);
+      inkTimer = null;
+    }
+    if (dirty.length || moves.length || inkQ.length) flush();
     if (!outlinesPending() && !busy && !queue.length) say(T('js.one.allsaved'), false);
   }
   document.addEventListener('keydown', function (e) {

@@ -7857,6 +7857,7 @@ done:
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-19  Bruli       Claude       Styles for moving: the bar above an outline, a picture dragged
 *   2026-12-19  Bruli       Claude       Save state in the tab row (the ribbon covered it), Save at its start
+*   2026-12-20  Bruli       Claude       Highlighters multiplied with the page; styles of the Draw tab
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8018,6 +8019,13 @@ static void onenote_document(rq *r, session *s, long want)
         ".ink{overflow:visible}"
         ".ink polyline{fill:none;stroke-linecap:round;stroke-linejoin:round}"
         ".ink .sq{stroke-linecap:square}"
+        /* a highlighter of OneNote for Windows (MaskPen: onehtml.c,
+         * ink_lines) as it draws one: its colour multiplied with the page
+         * under it, opaque on white - so where the browser can multiply a
+         * drawing with the page; elsewhere (a browser without @supports
+         * reads none of this) as half transparent, as OneNote Online draws
+         * it */
+        "@supports (mix-blend-mode:multiply){.ink.hl{mix-blend-mode:multiply}.ink.hl .hl{opacity:1}}"
         ".note{color:#767676;font-style:italic;padding:0 14px}"
         ".page>.note{padding:0 48px 24px}"
         "</style>");
@@ -8136,6 +8144,43 @@ static void onenote_document(rq *r, session *s, long want)
                                       ".el.moving{border-color:#7719aa;opacity:.85}"
                                       "body.moving{cursor:move;-webkit-user-select:none;-ms-user-select:none;"
                                       "user-select:none}"
+                                      /* ink (onenote.js, "ink: the Draw tab"): the pad over a page while
+                                       * a tool of the Draw tab is chosen, above the outlines (the bar that
+                                       * moves them is hidden meanwhile) and below the ribbon, whose menus
+                                       * and box lie over the page; what is drawn on it as it is drawn, a
+                                       * highlighter's multiplied with the page as the view draws it; the
+                                       * eraser's ring; the box around what Lasso Select chose (the pad
+                                       * takes the pointer, the box only shows where); a drawing chosen,
+                                       * one not saved (dashed, in the drawing's HIMETRIC). The menus and
+                                       * the Color & Thickness box of the Draw tab */
+                                      ".inkpad{position:relative;z-index:1;touch-action:none;cursor:crosshair;"
+                                      "-webkit-user-select:none;-ms-user-select:none;user-select:none}"
+                                      ".inkpad[data-tool=hand]{cursor:grab}.inkpad[data-tool=lasso]{cursor:default}"
+                                      ".inklive{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;"
+                                      "pointer-events:none}"
+                                      ".inklive polyline{fill:none;stroke-linecap:round;stroke-linejoin:round}"
+                                      "@supports (mix-blend-mode:multiply){.inklive.hl{mix-blend-mode:multiply}"
+                                      ".inklive.hl polyline{opacity:1}}"
+                                      ".inkdot{position:absolute;display:none;box-sizing:border-box;border:1px solid #605e5c;"
+                                      "border-radius:50%;background:rgba(255,255,255,.5);pointer-events:none}"
+                                      ".inksel{position:absolute;display:none;box-sizing:border-box;border:1px dashed #7719aa;"
+                                      "pointer-events:none}"
+                                      ".ink.chosen{filter:drop-shadow(0 0 2px #7719aa)}"
+                                      ".ink.unsaved polyline{stroke-dasharray:150 100}"
+                                      "body.inking .grip{display:none!important}"
+                                      ".rpen{height:24px;min-width:0;padding:0 2px}.rpen svg{display:block}"
+                                      ".rmhead{padding:4px 2px 2px;font-weight:600;color:#444;white-space:nowrap}"
+                                      ".rpenmenu,.rshapemenu{top:56px;width:auto}"
+                                      ".rpengrid{display:grid;grid-template-columns:repeat(7,auto);gap:2px}"
+                                      ".rerase{width:160px}.rerase .rbtn,.rshapemenu>.rbtn{display:flex;width:100%}"
+                                      ".rsw.on{outline:2px solid #7719aa}"
+                                      ".inkdlg{top:92px;width:300px;padding:8px}"
+                                      ".rtight{gap:0}.rtight .rbtn{height:22px}"
+                                      ".inksizes{flex-wrap:wrap}"
+                                      ".inkcols{display:grid;grid-template-columns:repeat(11,auto);gap:2px}"
+                                      ".inkprev{display:flex;align-items:center;justify-content:center;height:30px;"
+                                      "margin:6px 0;border:1px solid #e1e1e1}"
+                                      ".inkbtns{justify-content:flex-end;gap:6px}"
                                       "@media print{.rib,.stat,.tabs,.plist,.bt,.bp{display:none}"
                                       "body.ribbed .one{display:block;height:auto}.page{overflow:visible}}"
                                       "</style>");
@@ -11448,7 +11493,8 @@ out:
  * empty place of it or dropped onto it (a new outline), an outline edited -
  * its text, the look of its runs, its paragraphs' styles, lists and levels
  * (the outline with new paragraphs) -, a picture dropped onto it, an outline
- * or a picture taken away or moved. Through cobalt only, as a new page
+ * or a picture taken away or moved, ink drawn, erased or moved (the Draw
+ * tab: onepkg.h, one_pkg_ink). Through cobalt only, as a new page
  * (above): each try reads the section as the host has it, has the worker
  * make the request on it (lokworker.c, run_onechange; onepkg.h, "changes to
  * a page through cobalt") and sends it (onenote_put); coherency failure,
@@ -11456,8 +11502,9 @@ out:
  *
  * POST onechange?s=<section>: the body is the change as the page describes
  * it, in the form run_onechange reads (its first line says which change: an
- * outline, a picture, a removal, a move; then, for an outline, its formats,
- * paragraphs and runs, a line each) - UTF-8, lines ended by a line feed,
+ * outline, a picture, a removal, a move, ink; then, for an outline, its
+ * formats, paragraphs and runs, for ink its containers to take away, pens
+ * and strokes, a line each) - UTF-8, lines ended by a line feed,
  * no control character but a tab and the vertical tab of a line break, at
  * most 65535 bytes; checked here for that form only (onechange_body_ok):
  * what it says is the worker's to read, in its sandbox. The answer is JSON
@@ -11488,8 +11535,9 @@ static const $DESCRIPTOR(l_one_unchanged, "OneNote: page not changed");
 * Description: 1 if body has the form of a change as the editing page sends it
 *              (above): text of 1 to 65535 bytes, valid UTF-8, every line ended
 *              by a line feed, no control character in it but a tab and the
-*              vertical tab, its first word "outline", "picture", "remove" or
-*              "move". The change is in t then - a view of body as a string.
+*              vertical tab, its first word "outline", "picture", "remove",
+*              "move" or "ink". The change is in t then - a view of body as a
+*              string.
 *
 * Parameters:
 *
@@ -11506,6 +11554,7 @@ static const $DESCRIPTOR(l_one_unchanged, "OneNote: page not changed");
 *   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-19  Bruli       Claude       A move of an outline or a picture accepted (move)
+*   2026-12-20  Bruli       Claude       An ink change accepted (ink)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11517,6 +11566,7 @@ static int onechange_body_ok(const struct dsc64$descriptor *body, struct dsc$des
     static const $DESCRIPTOR(k_picture, "picture ");
     static const $DESCRIPTOR(k_remove, "remove ");
     static const $DESCRIPTOR(k_move, "move ");
+    static const $DESCRIPTOR(k_ink, "ink ");
     struct dsc$descriptor head;
     unsigned short i;
     int ok = body->dsc64$q_length >= 2u && body->dsc64$q_length <= 65535u &&
@@ -11533,6 +11583,8 @@ static int onechange_body_ok(const struct dsc64$descriptor *body, struct dsc$des
         ok = ok || str$compare_eql(&head, &k_remove) == 0;
         dsc_part(&head, t, 0, 5);
         ok = ok || str$compare_eql(&head, &k_move) == 0;
+        dsc_part(&head, t, 0, 4);
+        ok = ok || str$compare_eql(&head, &k_ink) == 0;
     }
     return ok;
 }
@@ -12272,6 +12324,7 @@ static void h_onenote_upload(rq *r, session *s)
 *   2026-12-19  Bruli       Claude       A move logged as an outline or a picture moved
 *   2026-12-19  Bruli       Claude       A refusal logged and answered as JSON (one_refuse)
 *   2026-12-20  Bruli       Claude       The writer named by the section's CheckFileInfo (onenote_writer)
+*   2026-12-20  Bruli       Claude       An ink change logged as ink drawn, erased or moved
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -12305,6 +12358,8 @@ static void h_onenote_change(rq *r, session *s)
     static const $DESCRIPTOR(w_remove, "an outline or a picture taken away");
     static const $DESCRIPTOR(k_move, "move ");
     static const $DESCRIPTOR(w_move, "an outline or a picture moved");
+    static const $DESCRIPTOR(k_ink, "ink ");
+    static const $DESCRIPTOR(w_ink, "ink drawn, erased or moved");
     const struct dsc$descriptor *answer = &j_one_failed, *what = &w_remove;
     notebook *nb = (notebook *) s->notebook;
     struct dsc$descriptor body, head, word, *v = rq_dsc(r), *tok = rq_dsc(r), *err = rq_dsc(r);
@@ -12367,6 +12422,8 @@ static void h_onenote_change(rq *r, session *s)
     } else {
         dsc_part(&head, &body, 0, 5);
         if (str$compare_eql(&head, &k_move) == 0) what = &w_move;
+        dsc_part(&head, &body, 0, 4);
+        if (str$compare_eql(&head, &k_ink) == 0) what = &w_ink;
     }
     sess_work(s);
     k = sec < nb->n && !nb_node_at(nb, sec)->group ? (unsigned) sec : NB_NODES_MAX;

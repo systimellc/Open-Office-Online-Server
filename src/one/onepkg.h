@@ -473,4 +473,88 @@ unsigned int one_pkg_move(unsigned int zone, const struct dsc64$descriptor *file
                           const one_xguid *space, const one_xguid *child, float x, float y,
                           struct dsc64$descriptor *out, const struct dsc$descriptor **why);
 
+/* ---- ink on a page, through cobalt -----------------------------------------
+ *
+ * What the editing view draws, erases and moves on a page (web/onenote.js,
+ * the Draw tab), as OneNote for Windows writes ink (onepkg.c, "ink on a
+ * page", has the objects): each stroke in an ink container of its own on
+ * the page, at the page's corner - its points are on the page -, holding
+ * an ink data object that lists the one stroke, which references its pen.
+ * A stroke erased, cut by an eraser or moved is its container taken off
+ * the page and, where anything of it is left, that put on again as new
+ * strokes - so one request draws, erases and moves alike: the containers
+ * it takes away and the strokes it adds, in one revision of the page.
+ *
+ * A pen (one_pen): its colour, a COLORREF (0x00BBGGRR); the size of its
+ * tip in HIMETRIC (0.01 mm), width and height; its tip, 0 round (a pen) or
+ * 1 a rectangle (a highlighter); its transparency, 0 opaque to 255; and
+ * how it is laid on the page, ONE_ROP_COPY or ONE_ROP_MASK (a highlighter:
+ * the colours under it shine through, onemodel.h, one_stroke). Plain
+ * numbers: a table of them is passed as an array descriptor. */
+#define ONE_ROP_COPY 0u          /* a pen: its colour over what is there      */
+#define ONE_ROP_MASK 9u          /* a highlighter: [MS-ONE] keeps the raster
+                                  * operation MaskPen (R2_MASKPEN, 9)          */
+#define ONE_INK_STROKES_MAX 48u  /* strokes one request adds, at most         */
+#define ONE_INK_PENS_MAX    16u  /* pens one request makes, at most           */
+#define ONE_INK_DROPS_MAX   256u /* containers one request takes away, at most */
+#define ONE_INK_POINTS_MAX  2000u    /* points of one stroke, at most         */
+#define ONE_INK_COORD_MAX   1270000  /* HIMETRIC from the page's corner, at
+                                      * most: 1000 half-inches, as far as a
+                                      * page's outline may stand              */
+#define ONE_PEN_SIZE_MIN    1.0f     /* HIMETRIC: a tip's sides, at least ... */
+#define ONE_PEN_SIZE_MAX    5000.0f  /* ... and at most (5 cm)                */
+typedef struct {
+    uint32_t colour;
+    float    width, height;
+    uint32_t tip;
+    uint32_t transparency;
+    uint32_t rop;
+} one_pen;
+
+/* One stroke: the index of its pen among the spec's pens; its points,
+ * npoints of them, as pairs of the spec's points from point_at on (x, then
+ * y, of the first point at point_at and point_at + 1), each in HIMETRIC
+ * from the page's corner. Plain numbers. */
+typedef struct {
+    uint32_t pen;
+    uint32_t point_at;
+    uint32_t npoints;
+} one_ink_stroke;
+
+/* What one request does with a page's ink: the containers it takes away
+ * (drop, one_xguid: ink containers of the page, each named once), the pens
+ * the new strokes use (pens, one_pen), the new strokes (strokes,
+ * one_ink_stroke) and their points (points, int32_t). It holds
+ * descriptors, so it is a control block (dsc.h, "control blocks"); each
+ * array a view of the caller's table, as long as what it holds. */
+typedef struct {
+    blk_head  blk;                    /* block id, length (dsc.h, "control blocks") */
+    struct dsc$descriptor_a drop;     /* one_xguid elements                    */
+    struct dsc$descriptor_a pens;     /* one_pen elements                      */
+    struct dsc$descriptor_a strokes;  /* one_ink_stroke elements               */
+    struct dsc$descriptor_a points;   /* int32_t elements                      */
+} one_ink_spec;
+#define one_ink_spec_BID BLK$K_ONE_INK_SPEC
+
+/* The request doing spec on the page (space, page as for an outline), in
+ * the section read from the cobalt answer file: every container spec drops
+ * taken off the page, every stroke put on it in a container of its own,
+ * after what the page has. made, where not NULL, gets the identity of each
+ * new container, in the order of the strokes - a table of one_xguid with at
+ * least as many elements as the spec has strokes (another table is a
+ * program error, which stops the process with a report). Made at the
+ * FILETIME created (not used yet: OneNote keeps no time on ink), GUIDs from
+ * rnd; in out, allocated from zone (dsc64_free1(out, zone)). ONE_S_OK;
+ * ONE_E_BADARG (no answer, nothing to do, more than the limits above, a
+ * container named twice, a stroke with no point, a point off the page, a
+ * pen that is no pen of the spec or whose values are out of bounds, a path
+ * too long for its object, no random bytes); ONE_E_CORRUPT (an answer that
+ * cannot be read); ONE_E_GONE (the page, or a container to take away, is
+ * not in its space's current revision); ONE_E_UNSUPPORTED (a page node
+ * whose property set this writer cannot change); ONE_E_NOMEM. */
+unsigned int one_pkg_ink(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                         const one_xguid *space, const one_xguid *page, const one_ink_spec *spec, uint64_t created,
+                         const struct dsc$descriptor_a *made, struct dsc64$descriptor *out,
+                         const struct dsc$descriptor **why);
+
 #endif /* WOPI_ONEPKG_H */

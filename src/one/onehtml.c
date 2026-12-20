@@ -16,6 +16,8 @@
 #define HALF_INCH_PX 48.0f
 /* ink is in HIMETRIC (onemodel.h, one_stroke): 2540 to the inch */
 #define HIMETRIC_PX  (2540.0 / 96.0)
+#define HALF_INCH_HM 1270.0     /* a half-inch in HIMETRIC                    */
+#define INK_ROP_MASK 9u         /* one_stroke.rop: MaskPen, a highlighter     */
 /* where the title block begins on a page that does not say
  * (PageMarginOriginX/Y), in half-inches: what every page of the real files
  * carries, those made in OneNote and the one made in a browser alike */
@@ -1111,6 +1113,80 @@ static int64_t ink_pen(const one_stroke *st)
     return (int64_t) (w + 0.5f);
 }
 
+/*
+* Function: ink_side
+*
+* Description: One side of a pen's tip, f in HIMETRIC, as the editing page is
+*              told it (ink_lines, data-i): rounded to a whole number, at least
+*              1 and at most 5000 - the sides a new stroke's pen may have
+*              (onepkg.h, ONE_PEN_SIZE_MIN and _MAX), so that a stroke put on
+*              the page again has a pen the writer takes.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       f          float     -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (a pen's sides for the editing page)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int64_t ink_side(float f)
+{
+    int64_t v = 1;
+    if (f >= 5000.0f) v = 5000;
+    else if (f >= 1.0f) v = (int64_t) (f + 0.5f);
+    return v;
+}
+
+/*
+* Function: ink_mask
+*
+* Description: Counts the strokes with points in the subtree n in *drawn, and
+*              of them those laid on the page by MaskPen (one_stroke.rop 9: a
+*              highlighter of OneNote for Windows) in *masked. A drawing whose
+*              strokes are all such is marked as a whole (ink_svg, class "hl"),
+*              so that the style sheet can multiply it with the page under it:
+*              a stroke by itself is only multiplied with what its own drawing
+*              holds (app.c).
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       n          one_node *  const           IN
+*       drawn      size_t *    -               IN/OUT
+*       masked     size_t *    -               IN/OUT
+*       depth      int         -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (a drawing of highlighters marked as a whole)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void ink_mask(const one_node *n, size_t *drawn, size_t *masked, int depth)
+{
+    const one_node *c;
+    if (n && depth <= DEPTH_MAX && n->kind == ONE_INK_STROKE) {
+        if (n->stroke.n) {
+            (*drawn)++;
+            if (n->stroke.rop == INK_ROP_MASK) (*masked)++;
+        }
+    } else if (n && depth <= DEPTH_MAX) {
+        for (c = n->first_child; c; c = c->next) ink_mask(c, drawn, masked, depth + 1);
+    }
+}
+
 /* the box ink_box widens: least x, least y, greatest x, greatest y, in
  * HIMETRIC, and how many strokes it holds (none: the four are not set) */
 typedef struct {
@@ -1207,10 +1283,21 @@ static int ink_lost(const one_node *n, int depth)
 *              n: its points as whole HIMETRIC from (x0, y0), the corner of the
 *              drawing (ink_svg), in the pen's colour and width, as transparent
 *              as the pen (a highlighter is half: OneNote Online lays one
-*              colour over another as plain transparency, and so does this),
-*              and with square ends for a rectangular tip. A stroke of one
-*              point - a dot - is written as that point twice: a line of no
-*              length, which the round end of the pen draws as a dot.
+*              colour over another as plain transparency), and with square ends
+*              for a rectangular tip (class "sq"). A stroke laid on the page by
+*              MaskPen (one_stroke.rop 9: a highlighter of OneNote for Windows)
+*              is marked "hl": where the browser can, the view's style sheet
+*              draws it as OneNote for Windows does, its colour multiplied with
+*              what is under it (app.c) - opaque on white, text and pictures
+*              shining through, yellow over blue green -, and as plain
+*              transparency where it cannot. A stroke of one point - a dot - is
+*              written as that point twice: a line of no length, which the
+*              round end of the pen draws as a dot. marks: the drawing can be
+*              changed (ink_svg) - each stroke then also says its pen as the
+*              file has it (data-i: the tip's width and height in whole
+*              HIMETRIC, the tip, the transparency, the raster operation), so
+*              that the editing page can put what is left of an erased or moved
+*              stroke on the page again with the same pen.
 *
 * Parameters:
 *
@@ -1219,6 +1306,7 @@ static int ink_lost(const one_node *n, int depth)
 *       n          one_node *  const           IN
 *       x0         int64_t     -               IN
 *       y0         int64_t     -               IN
+*       marks      int         -               IN
 *       depth      int         -               IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
@@ -1230,11 +1318,12 @@ static int ink_lost(const one_node *n, int depth)
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       Highlighters of OneNote for Windows marked (hl); each stroke's pen (data-i)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int ink_lines(buf *out, const one_node *n, int64_t x0, int64_t y0, int depth)
+static int ink_lines(buf *out, const one_node *n, int64_t x0, int64_t y0, int marks, int depth)
 {
     BLK_IN(out, buf);
     static const $DESCRIPTOR(k_line, "<polyline points=\"");
@@ -1244,7 +1333,11 @@ static int ink_lines(buf *out, const one_node *n, int64_t x0, int64_t y0, int de
     static const $DESCRIPTOR(k_width, "\" stroke-width=\"");
     static const $DESCRIPTOR(k_opacity, "\" opacity=\"0.");
     static const $DESCRIPTOR(k_zero, "0");
-    static const $DESCRIPTOR(k_square, "\" class=\"sq");
+    static const $DESCRIPTOR(k_class, "\" class=\"");
+    static const $DESCRIPTOR(k_sq, "sq");
+    static const $DESCRIPTOR(k_sq_hl, "sq hl");
+    static const $DESCRIPTOR(k_hl, "hl");
+    static const $DESCRIPTOR(k_pen, "\" data-i=\"");
     static const $DESCRIPTOR(k_end, "\"/>\n");
     const one_node *c;
     if (!n || depth > DEPTH_MAX) return 1;
@@ -1277,11 +1370,23 @@ static int ink_lines(buf *out, const one_node *n, int64_t x0, int64_t y0, int de
                   buf_append_u64(out, pct)))
                 return 0;
         }
-        if (st->tip == 1 && !buf_append(out, &k_square)) return 0;
+        if (st->tip == 1 || st->rop == INK_ROP_MASK) {
+            if (!(buf_append(out, &k_class) &&
+                  buf_append(out, st->tip != 1 ? &k_hl : st->rop == INK_ROP_MASK ? &k_sq_hl : &k_sq)))
+                return 0;
+        }
+        /* the pen as the file has it (the sides whole HIMETRIC, as the
+         * drawing's own numbers are) */
+        if (marks && !(buf_append(out, &k_pen) && buf_append_u64(out, (uint64_t) ink_side(st->width)) &&
+                       buf_append(out, &k_space) && buf_append_u64(out, (uint64_t) ink_side(st->height)) &&
+                       buf_append(out, &k_space) && buf_append_u64(out, st->tip) && buf_append(out, &k_space) &&
+                       buf_append_u64(out, st->transparency) && buf_append(out, &k_space) &&
+                       buf_append_u64(out, st->rop)))
+            return 0;
         return buf_append(out, &k_end);
     }
     for (c = n->first_child; c; c = c->next)
-        if (!ink_lines(out, c, x0, y0, depth + 1)) return 0;
+        if (!ink_lines(out, c, x0, y0, marks, depth + 1)) return 0;
     return 1;
 }
 
@@ -1296,7 +1401,19 @@ static int ink_lines(buf *out, const one_node *n, int64_t x0, int64_t y0, int de
 *              written as the whole numbers they are. placed: the drawing is
 *              put on the page canvas at the container's offset plus the box's
 *              corner (the points are on the page, onemodel.h); otherwise it
-*              stands where it is met (ink inside an outline).
+*              stands where it is met (ink inside an outline). A drawing all of
+*              whose strokes are highlighters of OneNote for Windows is marked
+*              "hl" (ink_mask, ink_lines say why).
+*
+*              What the editing page may change (a section read from the server
+*              packaging or a cobalt answer): a drawing on the page, placed,
+*              says its container (data-o, the identity a change takes it away
+*              by: onepkg.h, one_pkg_ink) and where its points are on the page
+*              (data-b: the page HIMETRIC of the drawing's corner, x and y, and
+*              the container's scale in x and y in thousandths) - a point x, y
+*              of the drawing is at x0 + x * sx / 1000, y0 + y * sy / 1000 -,
+*              and each stroke its pen (ink_lines). Ink inside an outline is
+*              not the page's to change and says nothing.
 *
 *              Why SVG is safe here. The view's policy allows no script and
 *              loads nothing (app.c, h_document); an inline <svg> is markup of
@@ -1320,6 +1437,7 @@ static int ink_lines(buf *out, const one_node *n, int64_t x0, int64_t y0, int de
 *   2026-12-06  Bruli       Claude       New (ink drawn)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       The container and its place for the editing page (data-o, data-b); hl
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1327,7 +1445,12 @@ static int ink_lines(buf *out, const one_node *n, int64_t x0, int64_t y0, int de
 static int ink_svg(buf *out, const one_node *n, int placed)
 {
     BLK_IN(out, buf);
-    static const $DESCRIPTOR(k_svg, "<svg class=\"ink\" viewBox=\"0 0 ");
+    static const $DESCRIPTOR(k_svg_open, "<svg class=\"ink");
+    static const $DESCRIPTOR(k_hl, " hl");
+    static const $DESCRIPTOR(k_box, " data-o=\"");
+    static const $DESCRIPTOR(k_at, " data-b=\"");
+    static const $DESCRIPTOR(k_q, "\"");
+    static const $DESCRIPTOR(k_svg, " viewBox=\"0 0 ");
     static const $DESCRIPTOR(k_space, " ");
     static const $DESCRIPTOR(k_style, "\" preserveAspectRatio=\"none\" style=\"");
     static const $DESCRIPTOR(k_margin, "margin:");
@@ -1338,17 +1461,36 @@ static int ink_svg(buf *out, const one_node *n, int placed)
     static const $DESCRIPTOR(k_open_end, "px\">\n");
     static const $DESCRIPTOR(k_svg_end, "</svg>\n");
     inkbox box;
-    double sx = n->ink_sx, sy = n->ink_sy;
+    double sx = n->ink_sx, sy = n->ink_sy, ox, oy;
     uint64_t w, h;
+    size_t drawn = 0, masked = 0;
+    /* the page's to change: a container on the page, of a section the
+     * editing page can change */
+    int marks = placed && n->src_decl_id == ONE_DECL_PKG;
     mem_fill(&box, 0, sizeof box);
     ink_box(n, &box, 0);
     if (!box.count) return 1;
+    ink_mask(n, &drawn, &masked, 0);
     /* a scale that is not a number of sense (none, 0, a NaN, a
      * hundredfold) is taken as none */
     if (!(sx > 0.0 && sx < 100.0)) sx = 1.0;
     if (!(sy > 0.0 && sy < 100.0)) sy = 1.0;
     w = (uint64_t) (box.x1 - box.x0);
     h = (uint64_t) (box.y1 - box.y0);
+    /* the drawing's corner on the page in HIMETRIC: the container's
+     * offset and the box's corner at the container's scale (never left of
+     * or above the page's corner, where the page draws nothing) */
+    ox = (n->pos.has_x ? (double) n->pos.x * HALF_INCH_HM : 0.0) + (double) box.x0 * sx;
+    oy = (n->pos.has_y ? (double) n->pos.y * HALF_INCH_HM : 0.0) + (double) box.y0 * sy;
+    if (!(buf_append(out, &k_svg_open) && (drawn == 0 || drawn != masked || buf_append(out, &k_hl)) &&
+          buf_append(out, &k_q)))
+        return 0;
+    if (marks && !(id_attr(out, &k_box, n) && buf_append(out, &k_at) &&
+                   buf_append_u64(out, ox > 0.0 ? (uint64_t) (ox + 0.5) : 0u) && buf_append(out, &k_space) &&
+                   buf_append_u64(out, oy > 0.0 ? (uint64_t) (oy + 0.5) : 0u) && buf_append(out, &k_space) &&
+                   buf_append_u64(out, (uint64_t) (sx * 1000.0 + 0.5)) && buf_append(out, &k_space) &&
+                   buf_append_u64(out, (uint64_t) (sy * 1000.0 + 0.5)) && buf_append(out, &k_q)))
+        return 0;
     if (!(buf_append(out, &k_svg) && buf_append_u64(out, w) && buf_append(out, &k_space) &&
           buf_append_u64(out, h) && buf_append(out, &k_style)))
         return 0;
@@ -1367,7 +1509,7 @@ static int ink_svg(buf *out, const one_node *n, int placed)
               buf_append_u64(out, hpx ? hpx : 1u) && buf_append(out, &k_open_end)))
             return 0;
     }
-    return ink_lines(out, n, box.x0, box.y0, 0) && buf_append(out, &k_svg_end);
+    return ink_lines(out, n, box.x0, box.y0, marks, 0) && buf_append(out, &k_svg_end);
 }
 
 /*

@@ -10806,6 +10806,19 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
  *   remove <page> <child>
  *   move <page> <child> <x> <y>
  *     an outline or a picture of the page to x, y (from 1.0)
+ *   ink <page>
+ *     ink drawn, erased or moved (from 1.0.1480; onepkg.h, one_pkg_ink),
+ *     then a line each:
+ *     drop <container>
+ *                   an ink container of the page to take off it
+ *     pen <colour> <width> <height> <tip> <transparency> <rop>
+ *                   a pen the strokes below use, numbered from 0 in their
+ *                   order: rrggbb, the tip's sides in whole HIMETRIC, 0 or
+ *                   1, 0 to 255, 0 or 9
+ *     stroke <pen> <x> <y> [<x> <y> ...]
+ *                   a stroke with that pen, its points in whole HIMETRIC
+ *                   from the page's corner, each in a container of its own
+ *                   after what the page has
  *
  * Identities are written as the view writes them (onehtml.c, id_attr): 32
  * hexadecimal digits of the GUID, a full stop, the number; places and sizes
@@ -10826,6 +10839,9 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
 #define CHG_RUNS_MAX    2048u
 #define CHG_FMTS_MAX    48u
 #define CHG_PIC_MAX     (64u * 1024u * 1024u)   /* a picture's file, at most */
+#define CHG_INK_POINTS  16384u             /* points of one ink change, at
+                                            * most: a point takes four bytes
+                                            * of the parameters at least     */
 
 /* the outline the page sent: the tables' storage, and each table as an
  * array descriptor of it, through which every element is read and written
@@ -10838,6 +10854,16 @@ static const $ARRAY(g_chg_paras, g_chg_paras_);
 static const $ARRAY(g_chg_runs, g_chg_runs_);
 static const $ARRAY(g_chg_fmts, g_chg_fmts_);
 static const $ARRAY(g_chg_made, g_chg_made_);
+/* an ink change (chg_ink_spec): its containers to take away, its pens, its
+ * strokes and their points, each table an array descriptor of its storage */
+static one_xguid      g_ink_drops_[ONE_INK_DROPS_MAX];
+static one_pen        g_ink_pens_[ONE_INK_PENS_MAX];
+static one_ink_stroke g_ink_strokes_[ONE_INK_STROKES_MAX];
+static int32_t        g_ink_points_[2u * CHG_INK_POINTS];
+static const $ARRAY(g_ink_drops, g_ink_drops_);
+static const $ARRAY(g_ink_pens, g_ink_pens_);
+static const $ARRAY(g_ink_strokes, g_ink_strokes_);
+static const $ARRAY(g_ink_points, g_ink_points_);
 
 /*
 * Function: chg_word
@@ -11374,6 +11400,138 @@ static one_node *chg_page(const one_doc *doc, const one_xguid *key, one_xguid *s
 }
 
 /*
+* Function: chg_int
+*
+* Description: The whole number s - one to seven decimal digits, no sign - in
+*              *v. 1, or 0 for anything else (the page writes points and pens
+*              so: onepkg.h bounds them further).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       s          dsc$descriptor *  const           IN
+*       v          uint32_t *        -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (the numbers of an ink change)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int chg_int(const struct dsc$descriptor *s, uint32_t *v)
+{
+    DSC_IN(s);
+    uint32_t n = 0;
+    size_t i, len = s->dsc$w_length;
+    int ok = len >= 1u && len <= 7u;
+    for (i = 0; ok && i < len; i++) {
+        unsigned c = ch_at(s, i);
+        ok = c >= '0' && c <= '9';
+        if (ok) n = n * 10u + (c - '0');
+    }
+    if (ok) *v = n;
+    return ok;
+}
+
+/*
+* Function: chg_ink_spec
+*
+* Description: An ink change's lines (see above, "a change to a OneNote page")
+*              read from the parameters d from *at to their end into the
+*              worker's tables (g_ink_*) and spec, which views what each holds:
+*              "drop" with a container's identity, "pen" with its six values,
+*              "stroke" with its pen's number and its points - in any order,
+*              each table within its bound. What the writer checks itself - the
+*              pens' values, a stroke's pen, the points' bounds, a container
+*              named twice - it checks (one_pkg_ink); here the form. 1, or 0
+*              for anything that is not what the service writes.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       d          dsc64$descriptor *  const           IN
+*       at         uint64_t *          -               IN/OUT
+*       spec       one_ink_spec *      -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if d is not a
+*               valid descriptor.
+*               Changes g_ink_drops_, g_ink_pens_, g_ink_points_ and
+*               g_ink_strokes_.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (an ink change's lines)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int chg_ink_spec(const struct dsc64$descriptor *d, uint64_t *at, one_ink_spec *spec)
+{
+    DSC64_IN(d);
+    static const $DESCRIPTOR(k_drop, "drop");
+    static const $DESCRIPTOR(k_pen, "pen");
+    static const $DESCRIPTOR(k_stroke, "stroke");
+    struct dsc$descriptor line, op, word;
+    size_t ndrop = 0, npen = 0, nst = 0, npt = 0, pos;
+    uint32_t v, x, y;
+    one_xguid g;
+    one_pen pen;
+    one_ink_stroke st;
+    int ok = 1;
+    while (ok && *at < d->dsc64$q_length) {
+        pos = 0;
+        ok = onesave_line(d, at, &line) && chg_word(&line, &pos, &op);
+        if (ok && str$compare_eql(&op, &k_drop) == 0) {
+            ok = ndrop < ONE_INK_DROPS_MAX && chg_word(&line, &pos, &word) && chg_key(&word, &g) &&
+                 pos >= line.dsc$w_length;
+            if (ok) arr_put(&g_ink_drops, ndrop++, &g, sizeof g);
+        } else if (ok && str$compare_eql(&op, &k_pen) == 0) {
+            mem_fill(&pen, 0, sizeof pen);
+            ok = npen < ONE_INK_PENS_MAX && chg_word(&line, &pos, &word) && chg_colour(&word, &pen.colour) &&
+                 pen.colour != ONE_FMT_COLOUR_NONE && chg_word(&line, &pos, &word) && chg_int(&word, &v);
+            pen.width = (float) v;
+            ok = ok && chg_word(&line, &pos, &word) && chg_int(&word, &v);
+            pen.height = (float) v;
+            ok = ok && chg_word(&line, &pos, &word) && chg_int(&word, &pen.tip) && chg_word(&line, &pos, &word) &&
+                 chg_int(&word, &pen.transparency) && chg_word(&line, &pos, &word) && chg_int(&word, &pen.rop) &&
+                 pos >= line.dsc$w_length;
+            if (ok) arr_put(&g_ink_pens, npen++, &pen, sizeof pen);
+        } else if (ok && str$compare_eql(&op, &k_stroke) == 0) {
+            /* the pen's number, then the points to the line's end */
+            ok = nst < ONE_INK_STROKES_MAX && chg_word(&line, &pos, &word) && chg_int(&word, &st.pen);
+            st.point_at = (uint32_t) (2u * npt);
+            st.npoints = 0;
+            while (ok && pos < line.dsc$w_length) {
+                ok = npt < CHG_INK_POINTS && chg_word(&line, &pos, &word) && chg_int(&word, &x) &&
+                     chg_word(&line, &pos, &word) && chg_int(&word, &y);
+                if (ok) {
+                    arr_set_int(&g_ink_points, 2u * npt, (int) x);
+                    arr_set_int(&g_ink_points, 2u * npt + 1u, (int) y);
+                    npt++;
+                    st.npoints++;
+                }
+            }
+            ok = ok && st.npoints > 0;
+            if (ok) arr_put(&g_ink_strokes, nst++, &st, sizeof st);
+        } else {
+            ok = 0;
+        }
+    }
+    blk_init(&spec->blk, one_ink_spec_BID, sizeof *spec);
+    arr_head(&spec->drop, &g_ink_drops, ndrop);
+    arr_head(&spec->pens, &g_ink_pens, npen);
+    arr_head(&spec->strokes, &g_ink_strokes, nst);
+    arr_head(&spec->points, &g_ink_points, 2u * npt);
+    return ok && ndrop + nst > 0;
+}
+
+/*
 * Function: run_onechange
 *
 * Description: The request making the change described beside the profile prof
@@ -11400,10 +11558,10 @@ static one_node *chg_page(const one_doc *doc, const one_xguid *key, one_xguid *s
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if in, prof or
 *               out are not a valid descriptor.
-*               Through chg_outline_spec, diag, diag_begin, diag_host,
-*               file_get64, file_put64 and 2 more: changes dsc_nul,
-*               g_chg_fmts_, g_chg_paras_, g_chg_runs_, g_diag, g_rnd_at,
-*               g_rnd_bytes and g_rnd_n; writes files, pipes or devices; opens
+*               Through chg_ink_spec, chg_outline_spec, diag, diag_begin,
+*               diag_host, file_get64 and 4 more: changes dsc_nul, g_chg_fmts_,
+*               g_chg_paras_, g_chg_runs_, g_diag, g_ink_drops_, g_ink_pens_,
+*               g_ink_points_ and 5 more; writes files, pipes or devices; opens
 *               or creates files.
 *
 * Change history:
@@ -11413,6 +11571,7 @@ static one_node *chg_page(const one_doc *doc, const one_xguid *key, one_xguid *s
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-19  Bruli       Claude       An outline or a picture moved on its page (one_pkg_move)
 *   2026-12-20  Bruli       Claude       onechange 2: the user's name; elements named; new identities answered
+*   2026-12-20  Bruli       Claude       ink: containers taken away, strokes put on (one_pkg_ink)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11431,6 +11590,7 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
     static const $DESCRIPTOR(k_picture, "picture");
     static const $DESCRIPTOR(k_remove, "remove");
     static const $DESCRIPTOR(k_move, "move");
+    static const $DESCRIPTOR(k_ink, "ink");
     static const $DESCRIPTOR(k_new, "new");
     static const $DESCRIPTOR(w_gone, "gone");
     static const $DESCRIPTOR(d_params, "OneNote: the parameters of a change are not what the service writes");
@@ -11451,6 +11611,7 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
     const struct dsc$descriptor *why = NULL;
     one_xguid pkey, space, pnode, okey, child;
     one_outline_spec spec;
+    one_ink_spec ink;
     one_node *pg = (one_node *) 0, *ol = (one_node *) 0;
     one_doc *doc = (one_doc *) 0;
     uint64_t at = 0, created = 0;
@@ -11507,6 +11668,9 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
         ok = chg_word(&line, &pos, &word) && chg_key(&word, &child) && chg_word(&line, &pos, &word) &&
              chg_num(&word, &x) && chg_word(&line, &pos, &word) && chg_num(&word, &y) && pos >= line.dsc$w_length &&
              at >= params.d.dsc64$q_length;
+    } else if (ok && str$compare_eql(&op, &k_ink) == 0) {
+        /* "ink <page>", then its containers to take away, pens and strokes */
+        ok = pos >= line.dsc$w_length && chg_ink_spec(&params.d, &at, &ink);
     } else {
         ok = 0;
     }
@@ -11560,6 +11724,15 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
             while (m && !(m->oid_n == child.n && mem_eq(m->oid_guid, child.guid, 16))) m = m->next;
             gone = !m || (m->kind != ONE_OUTLINE && m->kind != ONE_IMAGE);
         }
+        /* what ink takes away must be ink containers among the page's
+         * children - never an outline or a picture, which a removal of its
+         * own takes away (and the writer takes away any child it names) */
+        for (i = 0; !gone && str$compare_eql(&op, &k_ink) == 0 && i < arr_count(&ink.drop); i++) {
+            const one_node *m = pg->first_child;
+            arr_get(&child, sizeof child, &ink.drop, i);
+            while (m && !(m->oid_n == child.n && mem_eq(m->oid_guid, child.guid, 16))) m = m->next;
+            gone = !m || m->kind != ONE_INK;
+        }
         if (!gone) {
             if (str$compare_eql(&op, &k_outline) == 0) {
                 arr_head(&made, &g_chg_made, arr_count(&spec.paras));
@@ -11573,6 +11746,9 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
                                          created, &req, &why);
             } else if (str$compare_eql(&op, &k_move) == 0) {
                 st = one_pkg_move(0, &image, onesave_rnd, &space, &child, x, y, &req, &why);
+            } else if (str$compare_eql(&op, &k_ink) == 0) {
+                arr_head(&made, &g_chg_made, arr_count(&ink.strokes));
+                st = one_pkg_ink(0, &image, onesave_rnd, &space, &pnode, &ink, created, &made, &req, &why);
             } else {
                 st = one_pkg_remove(0, &image, onesave_rnd, &space, &pnode, &child, &req, &why);
             }
@@ -11585,7 +11761,8 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
             diag(&d_make, why ? &detail : NULL);
             rc = WX_ONE_WRITE;
         } else if (!file_put64(out, &req) ||
-                   !chg_made(str$compare_eql(&op, &k_outline) == 0 ? arr_count(&spec.paras) : 0u, &result) ||
+                   !chg_made(str$compare_eql(&op, &k_outline) == 0 ? arr_count(&spec.paras)
+                             : str$compare_eql(&op, &k_ink) == 0 ? arr_count(&ink.strokes) : 0u, &result) ||
                    !onesave_result(prof, &result)) {
             diag(&d_write, NULL);
             rc = WX_ONE_WRITE;
@@ -11680,7 +11857,7 @@ static int ends_in(const struct dsc$descriptor *s, const struct dsc$descriptor *
 *               Through dsc_set_fatal_output, run, run_edit, run_onechange,
 *               run_onenew, run_onenote and 5 more: changes dsc_nul, g_all,
 *               g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_, g_chg_runs_,
-*               g_doc_h and 44 more; writes files, pipes or devices; opens or
+*               g_doc_h and 49 more; writes files, pipes or devices; opens or
 *               creates files; starts threads; loads libraries into the
 *               process.
 *
@@ -11814,7 +11991,7 @@ static int main_utf8(int argc, const struct dsc$descriptor_a *args)
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
 *               g_before, g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_ and
-*               53 more; writes files, pipes or devices; opens or creates
+*               58 more; writes files, pipes or devices; opens or creates
 *               files; starts, ends or controls processes and jobs; starts
 *               threads; loads libraries into the process; may end the process.
 *
@@ -11883,7 +12060,7 @@ int wmain(int argc, wchar_t **argv)
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
 *               g_before, g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_ and
-*               53 more; writes files, pipes or devices; opens or creates
+*               58 more; writes files, pipes or devices; opens or creates
 *               files; starts, ends or controls processes and jobs; starts
 *               threads; loads libraries into the process; may end the process.
 *

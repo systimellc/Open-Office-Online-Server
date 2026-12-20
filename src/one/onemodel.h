@@ -123,6 +123,13 @@ typedef struct {
     float    width, height; /* the pen tip's size (HIMETRIC)                  */
     uint8_t  transparency;  /* 0 opaque ... 255 invisible (a highlighter: 127) */
     uint8_t  tip;           /* 0 round (a pen), 1 rectangle (a highlighter)   */
+    uint8_t  rop;           /* how it is laid on the page: 0 its colour over
+                             * what is there; 9 MaskPen (R2_MASKPEN), what
+                             * OneNote for Windows writes for a highlighter -
+                             * each channel the lesser of the pen's and the
+                             * page's, so that text and pictures shine
+                             * through and two highlighters mix (yellow over
+                             * blue is green) */
 } one_stroke;
 
 /* One node of the document tree. The per-kind fields are only meaningful for

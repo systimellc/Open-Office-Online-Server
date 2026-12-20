@@ -701,14 +701,14 @@ the error is in this program's own code, and there is nobody to decide.
 A block copied whole out of a table (`arr_get`, rule 21) is made as one
 copied with `mem_move` is: its head comes with it (`check_dsc.py` is told
 so in `standards.json`, "copy_ok").
-In the server 45 types are control blocks (`check_dsc.py` counts the
+In the server 46 types are control blocks (`check_dsc.py` counts the
 server's against this sentence): `rq`, `session`, `config`,
 `cfi`, `wopi_trace`, `http_get`, the frame reader `wfrd`, the documents,
 shows, warm workers, notebooks and who is editing of `app.c`, the OneNote library's
 stores, nodes, documents, packages, tables of contents, the builders and
 walks that hold its tables (rule 21), what a new page's request is
-made of and what a change reads of who wrote a page's paragraphs, and
-the setup's options. The base library has its own - `url_t`,
+made of, what a change reads of who wrote a page's paragraphs and what
+one change does with a page's ink, and the setup's options. The base library has its own - `url_t`,
 `buf` and `json_val`, and the contexts of its cryptography - numbered
 below `BLK$K_PROGRAM`, so that no type of the server has the id of one of
 the base's, nor of the mail client's, which numbers its own the same
@@ -4782,9 +4782,11 @@ Superscript, Text Highlight Color, Font Color, Decrease and Increase
 Indent), **Styles** (Normal, Heading 1 to 4, and Heading 5 and 6, Page
 Title, Citation, Quote and Code under More Styles), **Tags** and
 **Spelling** (the browser's spelling check on and off). **Insert**,
-**Pictures** adds a picture; **Print** prints the page; **File** has
-**Save** and **Print**. What this version cannot do yet - paragraph
-alignment, tags, tables, links, drawing, the Immersive Reader - is greyed,
+**Pictures** adds a picture; **Draw** draws, erases and moves ink as
+OneNote for Windows does (**Ink (the Draw tab)** below); **Print** prints
+the page; **File** has **Save** and **Print**. What this version cannot do
+yet - paragraph alignment, tags, tables, links, Insert Space, Arrange,
+Rotate, converting ink, the Immersive Reader - is greyed,
 its tooltip saying so. Tab and Shift+Tab move a paragraph a level in and
 out, as in OneNote.
 
@@ -4891,6 +4893,69 @@ picture of that page's own; `onepkg.c`, `one_pkg_move`). The page is not
 read again: nothing gets a new identity. If the move is not made, the
 element goes back to where it was.
 
+**Ink (the Draw tab).** From 1.0.1480 the Draw tab draws as OneNote for
+Windows does. *Tools*: Type (the page takes text again; Escape does the
+same), Lasso Select, Panning Hand, the eraser - Small, Medium and Large
+cut out of a stroke what they pass over, the Stroke Eraser takes a
+stroke it touches away whole -, the favourite pens in two rows (pens in
+black, red, blue, green and grey, 0.35 and 1 mm; highlighters) with the
+built-in pens in the menu below them, and Color & Thickness (a pen or a
+highlighter, its thickness in mm, its colour). *Shapes*: line, arrow,
+double arrow, rectangle, ellipse, parallelogram, triangle, diamond and
+three kinds of axes, drawn with the pen chosen by dragging from one
+corner to the other; in their menu Lock Drawing Mode (the shape stays
+chosen; without it the tool before it comes back) and Snap to Grid (an
+eighth of an inch). *Edit*: Delete takes away what Lasso Select chose
+(the Delete key too). Greyed, not done yet: Insert Space, Arrange,
+Rotate, and *Convert* (Ink to Text, Ink to Math). While a tool is chosen
+the page lies under a pad that takes the pointer (mouse, pen or finger:
+Pointer Events) from the outlines below it.
+
+A highlighter is drawn as OneNote for Windows draws one, its colour
+multiplied with the page under it (it keeps the raster operation MaskPen,
+9, in its pen): opaque on white, text and pictures shining through,
+yellow over blue green. The view does so for every such stroke, read-only
+or not, where the browser can (`mix-blend-mode`); elsewhere, and for a
+highlighter of OneNote Online (which keeps no raster operation), as half
+transparent.
+
+Each change of ink is sent as the containers it takes away and the
+strokes it puts on the page (`ink <page>`, then `drop <container>`, `pen
+<rrggbb> <width> <height> <tip> <transparency> <rop>` and `stroke <pen>
+<x> <y> ...`, a line each; `lokworker.c`, `run_onechange`; `onepkg.h`,
+`one_pkg_ink`): a stroke drawn is put on; a stroke erased whole has its
+container taken away; a stroke cut by an eraser, or moved by dragging the
+box around what Lasso Select chose, has its container taken away and
+what is left of it put on again with its pen - as does every other
+stroke of a container that holds several (OneNote Online's). The view
+marks each drawing on the page with its container and where its points
+are (`data-o`, `data-b`) and each stroke with its pen (`data-i`), from
+which the page reads the strokes back. Strokes drawn one after another go
+together 0.7 seconds after the last, after any outline or move not yet
+sent, in requests of at most 40 strokes and 60 000 bytes; the answer names
+each new stroke's container (`keys`), which the page takes as the
+stroke's own, so that it can be erased or moved again without the page
+being read again. A stroke that could not be saved is drawn dashed, and
+Save sends it again. The worker takes away only ink containers that are
+the page's own (an outline named there is a conflict).
+
+As OneNote for Windows writes them (the objects of sections it wrote,
+`onepkg.c`, "ink on a page"): a container a stroke, on the page at its
+corner and at the scale 1, holding an ink data object that lists the one
+stroke; the stroke with its path - its points in HIMETRIC from the
+page's corner - and a reference to its pen; the pen with its colour, the
+size of its tip, the tip (a highlighter's a flat rectangle, 5 by 0.7 mm),
+its transparency, its raster operation and the path's two dimensions,
+shared by the strokes of a request that use it. OneNote keeps no author
+and no time on ink, and neither does this. Limits: a stroke of at most
+2000 points (a longer one is drawn as several, each beginning where the
+one before ended), 48 strokes and 16 pens a request, points at most 1000
+half-inches from the page's corner; pen pressure is not recorded; ink
+inside an outline is shown but not changed; a stroke of a container of
+several whose path the view cannot draw is lost when another stroke of
+that container is erased or moved; there is no Undo for ink yet (erase
+the stroke instead).
+
 **How a change is made** is how a new page is: through cobalt only (a
 host without it for the section is told so, as is one that does not let
 the user change it), the section read by a Query Changes, the worker
@@ -4901,7 +4966,8 @@ one - a section that changed meanwhile is read again and the change made
 anew, up to three times. Each request is one new revision of the page's
 object space with one node declared again, its children changed and
 everything else as it was: the page node with a new outline or picture at
-the end of its children, or without the one taken away; an outline with
+the end of its children, or without the one taken away, or with the ink
+containers named taken away and the new ones at the end; an outline with
 its new paragraphs; an outline or a picture with its new offsets from the
 page's corner (the two properties added where the element had none). A paragraph's element is always new (so that the tree
 of levels can be built anew), its text new where it changed. The new
@@ -4971,7 +5037,8 @@ lets the page keep it); pressed again it brings them back.
 The log says
 `OneNote: page changed: <section>: <what> (<n> bytes by a Put Changes
 through cobalt)` - an outline added, an outline changed, a picture added,
-an outline or a picture taken away, an outline or a picture moved - or `OneNote: page not changed:
+an outline or a picture taken away, an outline or a picture moved, ink
+drawn, erased or moved - or `OneNote: page not changed:
 <section>: <why>`.
 
 The view shows what the model reads of a paragraph's look in every
@@ -5003,7 +5070,15 @@ Author" and the old time on the kept paragraph and as first author of the
 changed one, the sample's own paragraph, which has no author, given none
 as its first; and the view's marks: one group "Test Author", TA, then on
 the rewrite TA on the kept paragraph and a group "Second Editor", SE, at
-its top only, with the times of the changes. `check-one-page` and `check-one-outline` check a new page's
+its top only, with the times of the changes; and ink on the second page:
+the sample's container of four strokes taken away and three strokes put
+on - a pen's line, a highlighter's stroke, a dot with the line's pen -,
+each in a container of its own, checked object by object against what
+OneNote for Windows writes (the pens' and strokes' properties in its
+order, the paths decoding to the points) and in the view (each drawing
+with its container, place and pen, the highlighter's marked as one of
+OneNote for Windows), then the dot moved 2 cm (its container away, the
+stroke on again). `check-one-page` and `check-one-outline` check a new page's
 title and a new outline's paragraphs the same way, the latter also on a
 page that already has the user's author object (none made again). The end-to-end test makes the changes
 through the test host - a conflict, a mislabeled picture, parts out of
@@ -5016,7 +5091,16 @@ says wrote a new page's title and an outline's paragraphs, the view
 marking them "Test User", TU, in the colour the answer gives, and the
 sample's own "Unknown", the changed paragraph marked at once after Ctrl+S,
 *Hide Authors* kept for the next page and undone, Save with nothing to save, a new outline by a click, text dropped, a picture
-inserted, an outline moved by its bar and a picture by itself. Not verified here: that SharePoint and OneNote take the
+inserted, an outline moved by its bar and a picture by itself; and the
+Draw tab: its groups, a stroke drawn with a favourite pen (one stroke
+with its pen, its container taken from the answer), a highlighter drawn
+multiplied with the page, the stroke eraser, the medium eraser cutting a
+line in two, one stroke of the sample's container of several erased (the
+other two put on again by themselves), a stroke chosen with Lasso Select
+and moved by its box, a rectangle, Type, and the page read again showing
+what was left. Directly through the server also: a stroke put on and
+taken away, an outline named as ink (a conflict), a stroke without a
+point (refused). Not verified here: that SharePoint and OneNote take the
 changes - try them on a copy of a notebook.
 
 #### Compatibility with OneNote for Windows

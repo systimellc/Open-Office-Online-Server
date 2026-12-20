@@ -4066,6 +4066,36 @@ def onenote_change_checks(logpath, form, hdr, sample):
         check(st == 200 and a == {"ok": True} and b'data-p="' not in art and b"Typed heading" in art and
               "OneNote: page changed: A Changes.one: an outline or a picture taken away (" in open(logpath).read(),
               "the picture taken away: the page shows it no more, everything else as it was (%s %s)" % (st, a))
+    # ink on the second page, which has the sample's drawing (onepkg.h,
+    # one_pkg_ink): a stroke put on - its container named in the answer -
+    # and taken away again; what is not ink is not taken away as ink; a
+    # stroke with no point is no change of the page's form
+    st, h, body = req("GET", base + "s0.html", port=SWITCH_PORT)
+    art2 = re.search(rb'<article class="page" id="s0-2" data-g="([0-9a-f]{32}\.[0-9]+)">(.*?)</article>', body, re.S)
+    g2 = art2.group(1).decode() if art2 else "none"
+    ol2 = re.search(rb'<div class="el" data-o="([0-9a-f]{32}\.[0-9]+)"', art2.group(2)).group(1).decode() if art2 else "x"
+    st, a = change("ink %s\npen 102040 50 50 0 0 0\nstroke 0 2540 12700 5080 13970\n" % g2)
+    key = a.get("keys", [None])[0] if isinstance(a, dict) else None
+    st, h, body = req("GET", base + "s0.html", port=SWITCH_PORT)
+    drawn = re.search(rb'<svg class="ink" data-o="%s" data-b="2515 12675 1000 1000"[^>]*>\n<polyline points="25,25 '
+                      rb'2565,1295" stroke="#102040" stroke-width="50" data-i="50 50 0 0 0"/>' % (key or "-").encode(),
+                      body)
+    check(st == 200 and changed(a) and len(a["keys"]) == 1 and drawn and
+          "OneNote: page changed: A Changes.one: ink drawn, erased or moved (" in open(logpath).read(),
+          "a stroke put on the second page: the answer names its container, which the page shows with the stroke's "
+          "points and pen, and the log says so (%s %s)" % (st, a))
+    content = FILES["chsec"]["content"]
+    st, a = change("ink %s\ndrop %s\n" % (g2, ol2))
+    check(st == 200 and a == {"ok": False, "why": "conflict"} and FILES["chsec"]["content"] == content,
+          "an outline is not taken away as ink: a conflict, the section as it was (%s)" % a)
+    st, a = change("ink %s\npen 102040 50 50 0 0 0\nstroke 0\n" % g2)
+    check(st == 200 and a == {"ok": False, "why": "failed"} and FILES["chsec"]["content"] == content,
+          "a stroke without a point: not made, the section as it was (%s)" % a)
+    st, a = change("ink %s\ndrop %s\n" % (g2, key))
+    st2, h, body = req("GET", base + "s0.html", port=SWITCH_PORT)
+    check(st == 200 and a == {"ok": True} and key and ('data-o="%s"' % key).encode() not in body and
+          body.count(b'<svg class="ink"') == 1,
+          "the stroke's container taken away: the page shows only the sample's drawing again (%s)" % a)
     content = FILES["chsec"]["content"]
     bad = [change(t) for t in ("outline %s new 1 1 1\npara 1 0 0" % g, "delete %s\n" % g,
                                "outline %s new 1 1 1\npara 1 0 0\nrun 0 a\x01b\n" % g)]
@@ -4083,6 +4113,7 @@ def onenote_change_checks(logpath, form, hdr, sample):
     st, a = change("remove %s %s\n" % (g, okey), 2)
     check(st == 200 and a == {"ok": False, "why": "denied"}, "a section this user may not change: \"denied\" (%s)" % a)
     onenote_change_browser_checks(base)
+    onenote_ink_browser_checks(base)
     onenote_clipboard_browser_checks(src)
 
 def onenote_clipboard_browser_checks(src):
@@ -4494,6 +4525,176 @@ def onenote_change_browser_checks(base):
           "a picture dragged by itself: saved, and where it was let go when the page is read again "
           "(%s %s %s %s -> %s, errors %s)" % (st, a, kept, pc, moved, errs))
 
+def onenote_ink_browser_checks(base):
+    """The Draw tab in Chromium (web/onenote.js, "ink: the Draw tab"), on the
+    second page, which has the sample's drawing: its groups as OneNote for
+    Windows has them, what is not done yet greyed; a stroke drawn with the
+    first favourite pen goes to the section as one stroke with its pen
+    (POST onechange, "ink") and takes the container the answer names; a
+    highlighter's stroke is drawn multiplied with the page; the stroke
+    eraser takes a stroke's container away; the medium eraser cuts a line
+    in two (its container away, two pieces on); erasing one stroke of the
+    sample's container of several takes the container away and puts its
+    other drawn strokes on again, each in a container of its own; Lasso
+    Select chooses a stroke, and dragging its box moves it (its container
+    away, the stroke on again where it was let go); a rectangle is a stroke
+    of five points; Type takes the pads away; read again, the page shows
+    what was drawn where it was left, and nothing of what was erased."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - the Draw tab in a browser is skipped")
+        return
+    HM = 2540 / 96
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1400, "height": 900})
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+        url = "http://127.0.0.1:%d%s" % (SWITCH_PORT, base + "s0.html#s0-2")
+        pg.goto(url)
+        pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+        pg.click(".rib .rtab:text-is('Draw')")
+        tab = pg.evaluate("""(function () {
+            var b = document.querySelectorAll('.rtb')[3];
+            return [[].map.call(b.querySelectorAll('.rname'), function (x) { return x.textContent; }),
+                    [].map.call(b.querySelectorAll('button:disabled'), function (x) { return x.getAttribute('aria-label'); }),
+                    b.querySelectorAll('.rpens > .rrows .rpen').length]; })()""")
+        check(tab[0] == ["Tools", "Shapes", "Edit", "Convert"] and
+              tab[1] == ["Insert Space", "Delete", "Arrange", "Rotate", "Ink to Text", "Ink to Math"] and tab[2] == 14,
+              "the Draw tab as OneNote for Windows has it: Tools, Shapes, Edit, Convert; fourteen favourite pens; "
+              "what is not done yet greyed, and Delete while nothing is chosen %s" % tab)
+        g = pg.evaluate("document.getElementById('s0-2').getAttribute('data-g')")
+
+        def pad_box():
+            return pg.locator("#s0-2 .inkpad").bounding_box()
+
+        def ink_sent(action):
+            """the ink change an action sends: its body and the answer"""
+            try:
+                with pg.expect_request(lambda r: "/onechange" in r.url and (r.post_data or "").startswith("ink "),
+                                       timeout=15000) as rq:
+                    action()
+                r = rq.value.response()
+                return rq.value.post_data, r.json()
+            except Exception as e:
+                errs.append("no ink sent: %s" % e)
+                return "", None
+
+        def stroke(points):
+            """a stroke with the mouse through points (pixels on the page)"""
+            bx = pad_box()
+            pg.mouse.move(bx["x"] + points[0][0], bx["y"] + points[0][1])
+            pg.mouse.down()
+            for x, y in points[1:]:
+                pg.mouse.move(bx["x"] + x, bx["y"] + y, steps=6)
+            pg.mouse.up()
+
+        def svgs():
+            return pg.evaluate("""[].map.call(document.querySelectorAll('#s0-2 svg.ink'), function (s) {
+                return [s.getAttribute('data-o'), s.getAttribute('class'), s.querySelectorAll('polyline').length,
+                        s.getAttribute('data-b')]; })""")
+
+        def numbers(line):
+            return [int(v) for v in line.split()[2:]]
+
+        before = svgs()
+        # a stroke with the first favourite pen: black, 0.35 mm
+        pg.click(".rpens > .rrows .rpen >> nth=0")
+        pads = pg.evaluate("document.querySelectorAll('.inkpad').length")
+        body, a = ink_sent(lambda: stroke([(400, 300), (450, 330), (500, 300)]))
+        lines = body.split("\n")
+        pts = numbers(lines[2]) if len(lines) > 2 and lines[2].startswith("stroke 0 ") else []
+        key = (a or {}).get("keys", [None])[0]
+        after = svgs()
+        check(pads >= 1 and lines[:2] == ["ink " + g, "pen 000000 35 35 0 0 0"] and len(lines) == 4 and
+              len(pts) >= 6 and abs(pts[0] - 400 * HM) < 30 and abs(pts[1] - 300 * HM) < 30 and
+              abs(pts[-2] - 500 * HM) < 30 and abs(pts[-1] - 300 * HM) < 30 and key and
+              [x[0] for x in after] == [x[0] for x in before] + [key],
+              "a stroke drawn with the first favourite pen: sent as one stroke with its pen, its points in HIMETRIC "
+              "from the page's corner; it takes the container the answer names (%s %s)" % (lines[:2], a))
+        black = key
+        # a highlighter: multiplied with the page under it
+        pg.click(".rpens > .rrows .rpen >> nth=5")
+        body, a = ink_sent(lambda: stroke([(400, 400), (600, 400)]))
+        hl = pg.evaluate("""(function () {
+            var s = document.querySelectorAll('#s0-2 svg.ink'), l = s[s.length - 1];
+            return [l.getAttribute('class'), getComputedStyle(l).mixBlendMode,
+                    getComputedStyle(l.querySelector('polyline')).opacity]; })()""")
+        check(body.split("\n")[1:2] == ["pen faf320 500 70 1 127 9"] and hl == ["ink hl", "multiply", "1"],
+              "a highlighter: sent with its flat tip, half transparency and MaskPen; drawn multiplied with the page, "
+              "as OneNote for Windows draws it (%s %s)" % (body.split("\n")[1:2], hl))
+        # the stroke eraser across the black stroke: its container away
+        pg.click(".rib button[aria-label='Eraser']")
+        body, a = ink_sent(lambda: stroke([(450, 280), (450, 350)]))
+        check(body == "ink %s\ndrop %s\n" % (g, black) and a == {"ok": True} and
+              black not in [x[0] for x in svgs()],
+              "the stroke eraser across it: its container taken away, the stroke gone from the page (%r)" % body)
+        # the medium eraser cuts a line in two
+        pg.click(".rpens > .rrows .rpen >> nth=2")
+        body, a = ink_sent(lambda: stroke([(300, 500), (700, 500)]))
+        line = (a or {}).get("keys", [None])[0]
+        pg.click(".rib button[aria-label='Erasers']")
+        pg.click(".rerase button[aria-label='Medium Eraser']")
+        body, a = ink_sent(lambda: stroke([(500, 490), (500, 510)]))
+        lines = body.split("\n")
+        pieces = [numbers(x) for x in lines if x.startswith("stroke ")]
+        check(lines[:3] == ["ink " + g, "drop %s" % line, "pen 0063b1 35 35 0 0 0"] and len(pieces) == 2 and
+              pieces[0][-2] < 500 * HM - 100 and pieces[1][0] > 500 * HM + 100 and len(a.get("keys", [])) == 2,
+              "the medium eraser across a line: its container taken away and the two pieces left put on with its "
+              "pen (%s)" % lines[:3])
+        # one stroke of the sample's container of several: the container
+        # away, its other drawn strokes on again, each by itself
+        sample = before[0][0] if before else None
+        pg.click(".rib button[aria-label='Erasers']")
+        pg.click(".rerase button[aria-label='Stroke Eraser']")
+        body, a = ink_sent(lambda: stroke([(144, 80), (144, 120)]))
+        lines = body.split("\n")
+        check(sample and lines[:2] == ["ink " + g, "drop %s" % sample] and
+              sum(1 for x in lines if x.startswith("stroke ")) == 2 and len(a.get("keys", [])) == 2 and
+              sample not in [x[0] for x in svgs()],
+              "one stroke of the sample's container of several erased: the container taken away, its two other "
+              "drawn strokes put on again, each in a container of its own (%s)" % lines[:2])
+        # Lasso Select: a stroke chosen, its box dragged
+        pg.click(".rpens > .rrows .rpen >> nth=7")
+        body, a = ink_sent(lambda: stroke([(800, 300), (850, 320)]))
+        moved = (a or {}).get("keys", [None])[0]
+        old = [numbers(x) for x in body.split("\n") if x.startswith("stroke ")]
+        pg.click(".rib button[aria-label='Lasso Select']")
+        stroke([(780, 280), (880, 280), (880, 340), (780, 340), (781, 281)])
+        chosen = pg.evaluate("[document.querySelectorAll('#s0-2 svg.ink.chosen').length,"
+                             " !document.querySelector(\".rib button[aria-label='Delete']\").disabled]")
+        body, a = ink_sent(lambda: stroke([(825, 310), (873, 334)]))
+        lines = body.split("\n")
+        new = [numbers(x) for x in lines if x.startswith("stroke ")]
+        shift = [new[0][i] - old[0][i] for i in range(min(4, len(new[0]) if new else 0))] if new and old else []
+        check(chosen == [1, True] and lines[:2] == ["ink " + g, "drop %s" % moved] and len(new) == 1 and
+              len(shift) == 4 and all(abs(v - d * HM) < 30 for v, d in zip(shift, (48, 24, 48, 24))),
+              "Lasso Select: the stroke around which the line was drawn chosen (Delete can take it away); its box "
+              "dragged 48, 24 px: its container away, the stroke on again moved as far in HIMETRIC (%s %s)"
+              % (chosen, shift))
+        # a rectangle with the pen
+        pg.click(".rib button[aria-label='Rectangle'] >> nth=0")
+        body, a = ink_sent(lambda: stroke([(300, 600), (400, 680)]))
+        rect = [numbers(x) for x in body.split("\n") if x.startswith("stroke ")]
+        check(len(rect) == 1 and len(rect[0]) == 10 and rect[0][:2] == rect[0][-2:],
+              "a rectangle drawn: one closed stroke of five points (%s)" % rect)
+        # Type: the page takes text again
+        pg.click(".rib button[aria-label='Type']")
+        pads = pg.evaluate("document.querySelectorAll('.inkpad').length")
+        drawn = [x[0] for x in svgs()]
+        pg.wait_for_timeout(300)
+        pg.goto(url)
+        pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+        again = [x[0] for x in svgs()]
+        b.close()
+    check(pads == 0 and drawn == again and black not in again and sample not in again and moved not in again and
+          not errs,
+          "Type takes the pads away; read again, the page shows every drawing it showed - the moved stroke where "
+          "it was left -, and nothing of what was erased (errors %s)" % errs)
+
+
 def onenote_new_page_browser_checks(base, pages):
     """The page column's button in Chromium: a click opens the box with the
     title of a new page, Enter adds the page, and the page is read again
@@ -4857,15 +5058,20 @@ def onenote_view_checks(logpath):
     check('<div class="el" style="margin:192px 0 0 144px">\n<p>Plain text on the second page: Käse for € 5.</p>'
           .encode() in body and b'<div class="el" style="margin:96px 0 0 0px">\n<p>Text of the second' in body,
           "... each outline at its offset from the page's corner, in half-inches (48 px each)")
-    check(b'<svg class="ink" viewBox="0 0 5580 5380" preserveAspectRatio="none" '
-          b'style="margin:94px 0 0 87px;width:211px;height:203px">\n'
-          b'<polyline points="250,50 2790,50" stroke="#0000ff" stroke-width="100"/>\n'
-          b'<polyline points="5330,2590 5330,2590" stroke="#0000ff" stroke-width="100"/>\n'
-          b'<polyline points="250,5130 5330,5130" stroke="#faf320" stroke-width="500" opacity="0.50" class="sq"/>\n'
-          b'</svg>\n</div>\n<p class="note">This page has ink, which is not shown here.</p>\n</article>' in body,
+    check(re.search(rb'<svg class="ink" data-b="2290 2490 1000 1000" '
+                    rb'viewBox="0 0 5580 5380" preserveAspectRatio="none" '
+                    rb'style="margin:94px 0 0 87px;width:211px;height:203px">\n'
+                    rb'<polyline points="250,50 2790,50" stroke="#0000ff" stroke-width="100" data-i="100 100 0 0 0"/>\n'
+                    rb'<polyline points="5330,2590 5330,2590" stroke="#0000ff" stroke-width="100" '
+                    rb'data-i="100 100 0 0 0"/>\n'
+                    rb'<polyline points="250,5130 5330,5130" stroke="#faf320" stroke-width="500" opacity="0.50" '
+                    rb'class="sq" data-i="500 70 1 127 0"/>\n'
+                    rb'</svg>\n</div>\n<p class="note">This page has ink, which is not shown here.</p>\n</article>', body),
           "... the ink drawn where its points are, in HIMETRIC: a blue line, a dot with the same pen, a "
           "half-transparent highlighter with square ends - and the stroke whose path is cut short left out, "
-          "which the page says")
+          "which the page says; the drawing marked with where its points are (its container's identity, taken "
+          "out above with the others) and each stroke with its pen (onehtml.c, ink_svg: harmless where nothing "
+          "edits)")
     check(b'<div class="one">\n<div class="bt" title="Not available: this view is read-only."><span class="add" '
           b'aria-disabled="true">Section</span></div>\n<div class="bp" title="Not available: this view is read-only.">'
           b'<div class="srch" aria-disabled="true"><span>Search this page</span>' in body and

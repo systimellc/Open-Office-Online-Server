@@ -88,7 +88,8 @@ enum {
     BLK$K_BUILDER,       /* builder      onemodel.c   */
     BLK$K_MODEL_CAPCTX,  /* capctx       onemodel.c   */
     BLK$K_EDIT_PERSON,   /* edit_person  app.c        */
-    BLK$K_CHWHO          /* chwho        onepkg.c     */
+    BLK$K_CHWHO,         /* chwho        onepkg.c     */
+    BLK$K_ONE_INK_SPEC   /* one_ink_spec onepkg.h     */
 };
 
 #endif
