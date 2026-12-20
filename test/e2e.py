@@ -2108,9 +2108,10 @@ def diag_checks(tmp):
     check(len(lines) == 1 and lines[0].startswith("[ERROR] self-test FAILED: LibreOffice did not convert the test "
           "document: worker exit code 11: LibreOffice could not be loaded from LibreOfficeProgramDir; the worker "
           "says: LibreOffice library not loaded: /nonexistent/program/") and
-          lines[0].endswith(". It fails with the sandbox restrictions switched off as well, so they are not the "
-                            "cause."),
-          "without LibreOffice: an error that names the cause, and rules the sandbox out %s" % [l[:90] for l in lines])
+          lines[0].endswith(". Tried once more, alone and with the same restrictions: it fails the same way. It "
+                            "fails with the sandbox restrictions switched off as well, so they are not the cause."),
+          "without LibreOffice: an error that names the cause, tried once more, and the sandbox ruled out %s"
+          % [l[:90] for l in lines])
     check(os.listdir(os.path.join(data, "jobs")) == [], "nothing left behind there either")
     check(beats["ok"][:3] == (200, b"OK", b"OK\n") and beats["ok"][3] == [],
           "after a test that passed /hosting/heartbeats.ashx says OK %s" % (beats["ok"],))
@@ -2139,7 +2140,9 @@ def diag_checks(tmp):
     DLL = ("worker exit code 0xc0000142: a DLL failed to initialise - often the process may not use the window "
            "station or desktop")
     HEAD = "[ERROR] self-test FAILED: LibreOffice did not convert the test document: " + DLL
-    BASE = ". It does convert it with all Sandbox... values set to 0. One restriction at a time: "
+    # the diagnosis begins with the same restrictions once more (1.0.1430)
+    AGAIN = ". Tried once more, alone and with the same restrictions: it fails the same way"
+    BASE = AGAIN + ". It does convert it with all Sandbox... values set to 0. One restriction at a time: "
     def diagnosis(name, block, expect, what, **over):
         lines, data = start(name, WOPI_WORKER=fake, WOPI_TEST_SANDBOX_BLOCK=block, **over)
         check(lines == [HEAD + expect], "%s %s" % (what, [l[len(HEAD):] for l in lines]))
@@ -2179,9 +2182,10 @@ def diag_checks(tmp):
               "two that only fail together: found by trying the pairs")
     diagnosis("triple", "sids+mitigations+lowil",
               BASE + S + " - converts; " + M + " - converts; " + L + " - converts. Two at a time: " + S + " + " + M +
-              " - converts; " + S + " + " + L + " - converts; " + M + " + " + L + " - converts. So it runs with " +
-              S + " + " + M + " left on and " + L + " set to 0.",
-              "only all three together fail: every pair works, and one of them is offered")
+              " - converts; " + S + " + " + L + " - converts; " + M + " + " + L + " - converts. So it runs with any "
+              "two of them left on and the third set to 0: it fails only with all three.",
+              "only all three together fail, again when tried once more: every pair works, and none is offered "
+              "over the others")
     diagnosis("of-two", "sids+mitigations",
               BASE + S + " - converts; " + M + " - converts. So it runs with " + S + " left on and " + M +
               " set to 0.",
@@ -2191,8 +2195,8 @@ def diag_checks(tmp):
               " set to 0.",
               "two configured, one in the way", WOPI_SANDBOX_SIDS="0")
     diagnosis("of-one", "lowil",
-              ". It does convert it with " + L + " set to 0, so that restriction is what LibreOffice does not run "
-              "under on this server.",
+              AGAIN + ". It does convert it with " + L + " set to 0, so that restriction is what LibreOffice does "
+              "not run under on this server.",
               "one configured, and it is the one", WOPI_SANDBOX_SIDS="0", WOPI_SANDBOX_MITIGATIONS="0")
 
     print("== self-test: the text converts, a spreadsheet does not come back")
@@ -2216,15 +2220,37 @@ def diag_checks(tmp):
     lines, data = start("sheet", WOPI_WORKER=hangs_on("*.slk"), WOPI_TIMEOUT_S="5")
     check(len(lines) == 1 and re.fullmatch(
               r"\[ERROR\] self-test FAILED: LibreOffice converted the test document in \d+ ms, but not the test "
-              r"spreadsheet: " + re.escape(WHERE) + r"\. It fails with the sandbox restrictions switched off as well, "
-              r"so they are not the cause\.", lines[0]) is not None,
-          "the report says which document, that the one before it converted, and where the worker was when its "
-          "time was up %s" % lines)
-    check(time.time() - t0 < 25 and os.listdir(os.path.join(data, "jobs")) == [],
-          "two tries, each ended at the time limit and not when the worker gives up; nothing left behind (%.1f s)"
-          % (time.time() - t0))
+              r"spreadsheet: " + re.escape(WHERE) + r"\. Tried once more, alone and with the same restrictions: it "
+              r"fails the same way\. It fails with the sandbox restrictions switched off as well, so they are not "
+              r"the cause\.", lines[0]) is not None,
+          "the report says which document, that the one before it converted, where the worker was when its "
+          "time was up, and that it hangs again %s" % lines)
+    check(time.time() - t0 < 30 and os.listdir(os.path.join(data, "jobs")) == [],
+          "three tries, each ended at the time limit and not when the worker gives up; nothing left behind "
+          "(%.1f s)" % (time.time() - t0))
     check(beats["sheet"][0] == 503 and beats["sheet"][1] == b"UNHEALTHY: the self-test failed\n",
           "and the heartbeat is not OK %s" % (beats["sheet"][:2],))
+    # What happened on Windows Server 2025 (1.0.1430): the spreadsheet hung
+    # once, right after the start, and converted when tried again with the
+    # same restrictions. A worker that hangs on the first spreadsheet only.
+    once = os.path.join(tmp, "hang-once.sh")
+    flag = os.path.join(tmp, "hang-once.flag")
+    if os.path.exists(flag):
+        os.remove(flag)
+    with open(once, "w") as f:
+        f.write("#!/bin/sh\ncase \"$3\" in\n*.slk)\n  if [ ! -e '%s' ]; then\n    : > '%s'\n"
+                "    printf 'loading the document, begun 7 ms after its start; before that: library loaded in 3 ms, "
+                "LibreOffice started in 4 ms' > \"$2.err\"\n    sleep 30\n  fi\n  ;;\nesac\n"
+                "printf '%%%%PDF-1.4\\n' > \"$4\"\n" % (flag, flag))
+    os.chmod(once, 0o755)
+    lines, data = start("sheet-once", WOPI_WORKER=once, WOPI_TIMEOUT_S="5")
+    check(len(lines) == 1 and re.fullmatch(
+              r"\[ERROR\] self-test FAILED: LibreOffice converted the test document in \d+ ms, but not the test "
+              r"spreadsheet: " + re.escape(WHERE) + r"\. Tried once more, alone and with the same restrictions, it "
+              r"converted: the failure did not repeat, so it says nothing about the restrictions, and none is to be "
+              r"switched off for it\.", lines[0]) is not None and os.listdir(os.path.join(data, "jobs")) == [],
+          "a spreadsheet that hangs once and converts when tried again: the report says that the failure did not "
+          "repeat, and names no restriction to switch off %s" % [l[-260:] for l in lines])
     # the server that was: text and plain spreadsheet convert, the Excel
     # workbook hangs. With the sandbox off, so that the test is one try.
     lines, data = start("book", WOPI_WORKER=hangs_on("*.xlsx"), WOPI_TIMEOUT_S="5", WOPI_SANDBOX_SIDS="0",
@@ -2248,7 +2274,8 @@ def diag_checks(tmp):
               lines[0]) is not None,
           "a presentation that hangs after the three before it converted: all four are in the report %s"
           % [l[:230] for l in lines])
-    check(len(lines) == 1 and (WHERE + "; " + "x" * (4500 - len(SAID)) + ". It fails with the sandbox restrictions "
+    check(len(lines) == 1 and (WHERE + "; " + "x" * (4500 - len(SAID)) + ". Tried once more, alone and with the same "
+                               "restrictions: it fails the same way. It fails with the sandbox restrictions "
                                "switched off as well, so they are not the cause.") in lines[0] and
           lines[0].endswith("so they are not the cause."),
           "of 6000 bytes from the worker 4500 are in the report, and the conclusion behind them is whole (%d bytes: "

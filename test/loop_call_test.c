@@ -42,8 +42,11 @@
  * calls by name are defined here under those names.
  *
  * What is tried: which window is taken, among those of other processes;
- * everything that can keep the worker from taking it, each with the
- * reason it then gives; that a call runs in the loop's thread, once, with
+ * a search that a window of another worker going away ends early, and a
+ * window that is found only by a later search - each searched again, and
+ * counted for the report of a step that hangs; what the watch thread
+ * counts on the desktop then; everything that can keep the worker from
+ * taking it, each with the reason it then gives; that a call runs in the loop's thread, once, with
  * its argument, and its result comes back - twenty thousand times in a
  * row, and with other threads posting and sending to the same window all
  * the while; that every other message reaches LibreOffice's procedure
@@ -157,6 +160,12 @@ struct fake_wnd {
     DWORD owner, pid;
     WNDPROC proc;
     int alive;
+    int destroyed;                  /* gone: no search finds it, and one that
+                                       is to go on after it fails             */
+    unsigned vanish_after;          /* destroyed by the search after the one
+                                       that found it this many times (0: no)  */
+    unsigned appear_at;             /* there only from the search with this
+                                       number on, counting from 1 (0: always) */
 };
 #define WND_MAX 8
 static struct fake_wnd g_wnd[WND_MAX];
@@ -198,6 +207,8 @@ static fake_event *g_events;
 /* what happened, for the checks; all under S */
 static unsigned g_finds, g_getlongs, g_setlongs, g_passes, g_bad_pass, g_posts, g_waits, g_peeks;
 static unsigned g_events_made, g_event_sets, g_wfso, g_sleeps, g_bad_args, g_delivered;
+static unsigned g_searches;         /* finds that began at the top: searches     */
+static _Thread_local DWORD t_last_error;
 static HWND g_setlong_wnd;
 static unsigned g_mark_posted, g_mark_seen;
 static int g_probe_seen, g_probe_orig;
@@ -457,6 +468,9 @@ static void nap(unsigned ms)
     nanosleep(&ts, NULL);
 }
 
+static void SetLastError(DWORD e) { t_last_error = e; }
+static DWORD GetLastError(void) { return t_last_error; }
+
 static void Sleep(DWORD ms)
 {
     (void) ms;
@@ -467,6 +481,11 @@ static void Sleep(DWORD ms)
 }
 
 /* ---- the functions it takes as a table ------------------------------------ */
+/* FindWindowExW: the window of the class after the one given, in the
+ * table's order. A search begins with no window given; a window that is
+ * gone is skipped, and one that is to go on after it fails, with
+ * ERROR_INVALID_WINDOW_HANDLE, as Windows does. Windows that are to
+ * appear or go away do so as the searches are counted. */
 static HWND WINAPI fake_find(HWND parent, HWND after, LPCWSTR cls, LPCWSTR title)
 {
     HWND found = NULL;
@@ -474,10 +493,21 @@ static HWND WINAPI fake_find(HWND parent, HWND after, LPCWSTR cls, LPCWSTR title
     pthread_mutex_lock(&S);
     g_finds++;
     if (parent || title || !cls) g_bad_args++;
+    if (!after) g_searches++;
+    if (after && after->destroyed) {
+        pthread_mutex_unlock(&S);
+        t_last_error = 1400u;
+        return NULL;
+    }
     i = after ? (unsigned) (after - g_wnd) + 1 : 0;
     if (g_endless && g_nwnd) i %= g_nwnd;         /* the window after the last is the first */
     for (; i < g_nwnd && !found; i++)
-        if (g_wnd[i].cls && cls && !wcscmp(g_wnd[i].cls, cls)) found = &g_wnd[i];
+        if (g_wnd[i].cls && cls && !wcscmp(g_wnd[i].cls, cls) && !g_wnd[i].destroyed &&
+            (!g_wnd[i].appear_at || g_searches >= g_wnd[i].appear_at))
+            found = &g_wnd[i];
+    /* a worker that ends while the search is past its window: gone before
+     * the next call asks for the window after it */
+    if (found && found->vanish_after && g_searches >= found->vanish_after) found->destroyed = 1;
     pthread_mutex_unlock(&S);
     return found;
 }
@@ -664,6 +694,8 @@ static void scene(const char *name)
     mem_fill(g_sent, 0, sizeof g_sent);
     g_finds = g_getlongs = g_setlongs = g_passes = g_bad_pass = g_posts = g_waits = g_peeks = 0;
     g_events_made = g_event_sets = g_wfso = g_sleeps = g_bad_args = g_delivered = 0;
+    g_searches = 0;
+    t_last_error = 0;
     g_setlong_wnd = NULL;
     g_mark_posted = g_mark_seen = 0;
     g_probe_seen = g_probe_orig = 0;
@@ -681,7 +713,15 @@ static void scene(const char *name)
     g_loop_wnd = NULL;
     g_loop_tid = 0;
     g_loop_why = NULL;
+    g_loop_searches = g_loop_cut = g_loop_others = 0;
+    g_loop_class = NULL;
     mem_fill(&g_loop_call, 0, sizeof g_loop_call);
+}
+
+/* what loop_take()'s searches saw, as the watch thread reads it */
+static void stats_seen(unsigned *searches, unsigned *cut, unsigned *others)
+{
+    loop_stats(searches, cut, others);
 }
 
 /* is the reason loop_call.h gives for not handing calls over this one?
@@ -899,7 +939,57 @@ static void t_no_window(void)
     check(why_is(y_window), "the reason says that the window is missing");
     check(loop_thread_seen() == 0, "the loop's thread is not known");
     check(g_getlongs == 0 && g_setlongs == 0 && g_events_made == 0, "nothing is touched");
+    {
+        unsigned searches, cut, others;
+        DWORD now;
+        stats_seen(&searches, &cut, &others);
+        check(searches == LOOP_SEARCHES && g_searches == LOOP_SEARCHES && cut == 0 && others == 0,
+              "searched %u times, none cut short, no window of others seen (%u, %u, %u)", LOOP_SEARCHES,
+              searches, cut, others);
+        check(g_sleeps == LOOP_SEARCHES - 1, "with a pause between two searches, none before the first (%u)",
+              g_sleeps);
+        check(loop_census(&now) == 0 && now == 0, "the watch thread counts no window of the class now");
+    }
     expect_direct("without a window");
+}
+
+static void t_cut_short(void)
+{
+    HWND a, b, ours;
+    unsigned searches, cut, others;
+    DWORD now;
+    scene("a window of another worker goes away under the search");
+    a = sys_window(k_class, 71, 1111);
+    b = sys_window(k_class, 72, 2222);
+    ours = sys_window(k_class, T_LOOP, MY_PID);
+    b->vanish_after = 1;                          /* the worker ends while the first search is past it */
+    loop_start();
+    loop_take(&fake_api, k_class);
+    stats_seen(&searches, &cut, &others);
+    check(g_loop_wnd == ours && why_is(NULL), "the window is taken all the same: by the second search");
+    check(searches == 2 && cut == 1 && others == 1,
+          "two searches, the first cut short; the second passed one window of another worker (%u, %u, %u)",
+          searches, cut, others);
+    check(g_sleeps == 1 && a->proc == orig_proc, "one pause; the other worker's window keeps its procedure");
+    check(loop_census(&now) == 2 && now == T_LOOP, "the watch thread counts two windows of the class now, one "
+          "this process's, of the loop's thread");
+}
+
+static void t_late(void)
+{
+    HWND ours;
+    unsigned searches, cut, others;
+    scene("the window is found by a later search");
+    sys_window(k_class, 71, 1111);
+    ours = sys_window(k_class, T_LOOP, MY_PID);
+    ours->appear_at = 4;
+    loop_start();
+    loop_take(&fake_api, k_class);
+    stats_seen(&searches, &cut, &others);
+    check(g_loop_wnd == ours && why_is(NULL) && loop_thread_seen() == T_LOOP,
+          "the window is taken at the fourth search, and the calls are handed over");
+    check(searches == 4 && cut == 0 && others == 1 && g_sleeps == 3,
+          "four searches, three pauses, none cut short (%u, %u, %u, %u)", searches, cut, others, g_sleeps);
 }
 
 static void t_other_processes(void)
@@ -940,7 +1030,8 @@ static void t_endless_list(void)
     sys_window(k_class, 73, 3333);
     g_endless = 1;
     loop_take(&fake_api, k_class);
-    check(g_finds == LOOP_WINDOWS_MAX, "the search gives up after %u windows (%u)", LOOP_WINDOWS_MAX, g_finds);
+    check(g_finds == LOOP_SEARCHES * LOOP_WINDOWS_MAX, "each search gives up after %u windows, %u searches (%u)",
+          LOOP_WINDOWS_MAX, LOOP_SEARCHES, g_finds);
     check(g_loop_wnd == NULL && why_is(y_window), "nothing is taken, and the reason says that the window is missing");
     expect_direct("after an endless list");
 }
@@ -1328,6 +1419,8 @@ int main(void)
     alarm(300);
     t_no_window();
     t_other_processes();
+    t_cut_short();
+    t_late();
     t_endless_list();
     t_own_thread();
     t_no_event();

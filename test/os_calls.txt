@@ -351,10 +351,12 @@ RegisterEventSourceW                         winplat
 ReportEventW                                 winplat
 
 # ---- errors ----------------------------------------------------------------
-# The error of the last call.
+# The error of the last call. SetLastError clears it before a call whose NULL alone
+# does not say whether it failed - FindWindowExW at the end of the windows, or after
+# one that went away (the worker's search for the main loop's window, loop_call.h).
 _errno                                       farm_lock vm_zone
 GetLastError                                 editworker httpclient httpsys lokworker sandbox setup uncread winplat
-SetLastError                                 httpclient setup
+SetLastError                                 httpclient lokworker setup
 
 # ---- fonts -----------------------------------------------------------------
 # Fonts: setup installs the ones an administrator supplies and tells the session.

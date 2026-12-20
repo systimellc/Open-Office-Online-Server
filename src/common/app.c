@@ -4754,6 +4754,15 @@ static void sb_result(struct dsc$descriptor *line, int set, int ok, const struct
 *
 * Description: app_selftest() - see app.h. The diagnosis after a failed test:
 *
+*                0. The same restrictions once more, the document alone. If it
+*                   converts now, the failure did not repeat, and the tries
+*                   below would compare a failure that is not there with
+*                   restrictions that are not its cause: the report says so
+*                   and ends. (1.0.1430: on Windows Server 2025 the
+*                   spreadsheet hung right after the service had started -
+*                   every pair converted, and the report named one
+*                   restriction to switch off; with all three it converted a
+*                   few minutes later.)
 *                1. All restrictions off. If the document still does not convert, the
 *                   sandbox is not the cause, and that is all there is to find out
 *                   here.
@@ -4767,10 +4776,12 @@ static void sb_result(struct dsc$descriptor *line, int set, int ok, const struct
 *                   configuration, which is known to fail.)
 *
 *              The report lists every try, and ends with the largest set that
-*              worked: what can stay switched on until the cause is removed. An
-*              earlier version switched the restrictions off one at a time and
-*              stopped at "more than one is in the way" - on the first server
-*              where that happened, which ones and why was the whole question.
+*              worked: what can stay switched on until the cause is removed -
+*              where every pair worked, any two (no pair is better than the
+*              others). An earlier version switched the restrictions off one at
+*              a time and stopped at "more than one is in the way" - on the
+*              first server where that happened, which ones and why was the
+*              whole question.
 *
 * Parameters:
 *
@@ -4799,6 +4810,7 @@ static void sb_result(struct dsc$descriptor *line, int set, int ok, const struct
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       A pass with every restriction on tries the mitigations not yet used
+*   2026-12-20  Bruli       Claude       The failed set tried once more first; every pair working: any two
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4824,6 +4836,13 @@ int app_selftest(const config *c, struct dsc$descriptor *report, struct dsc$desc
     static const $DESCRIPTOR(m_runs_mid, " left on and ");
     static const $DESCRIPTOR(m_runs_end, " set to 0.");
     static const $DESCRIPTOR(m_runs_none, " So it runs only with all of them set to 0.");
+    static const $DESCRIPTOR(m_runs_any, " So it runs with any two of them left on and the third set to 0: it fails "
+                                         "only with all three.");
+    static const $DESCRIPTOR(m_again, ". Tried once more, alone and with the same restrictions: it fails");
+    static const $DESCRIPTOR(m_again_same, " the same way");
+    static const $DESCRIPTOR(m_again_ok, ". Tried once more, alone and with the same restrictions, it converted: "
+                                         "the failure did not repeat, so it says nothing about the restrictions, "
+                                         "and none is to be switched off for it.");
     static const $DESCRIPTOR(m_cut, " The remaining combinations were not tried: the tries so far took too long.");
     /* what failed is in the reason above (the worker's exit code in words,
      * LibreOffice's own text); these only say where not to look */
@@ -4840,7 +4859,7 @@ int app_selftest(const config *c, struct dsc$descriptor *report, struct dsc$desc
     uint64_t ms_[APP_SELFTEST_DOCS], t_end, took;
     struct dsc$descriptor_a ms;             /* each document's time by its place */
     unsigned done;
-    int on, i, ok, first, good = 0, best = 0, cut = 0, pair;
+    int on, i, ok, first, good = 0, best = 0, cut = 0, pair, pairs_ok = 0;
     ARR_OF(ms, ms_);
 
     fontlists_init(&lists);
@@ -4901,6 +4920,24 @@ int app_selftest(const config *c, struct dsc$descriptor *report, struct dsc$desc
         goto out;
     }
     t_end = plat_mono_ms() + APP_SELFTEST_DIAG_S * 1000u;
+    /* 0. once more as it was: whether there is a failure to diagnose */
+    ok = selftest_try(c, doc, on, &other);
+    if (plat_stopping()) goto out;
+    if (ok) {
+        str$append(report, &m_again_ok);
+        goto out;
+    }
+    str$append(report, &m_again);
+    if (str$compare_eql(&other, &why) == 0) {
+        str$append(report, &m_again_same);
+    } else {
+        /* the full text of the first failure is in the report already; of
+         * this one enough to tell the two apart */
+        $DESCRIPTOR_D(cutw);
+        if ($VMS_STATUS_SUCCESS(log_clean(&cutw, &other, SELFTEST_WHY_MAX)))
+            str$concat(report, report, &k_colon, &cutw, DSC_END);
+        str$free1_dx(&cutw);
+    }
     ok = selftest_try(c, doc, 0, &other);
     if (plat_stopping()) goto out;
     if (!ok) {
@@ -4948,11 +4985,14 @@ int app_selftest(const config *c, struct dsc$descriptor *report, struct dsc$desc
             sb_result(report, pair, ok, &other, &why, first);
             first = 0;
             if (ok && sb_count(best) < 2) best = pair;
+            pairs_ok += ok ? 1 : 0;
         }
         if (!first) str$append(report, &k_stop);
     }
     if (cut) str$append(report, &m_cut);
-    if (best) {
+    if (pairs_ok == 3) {
+        str$append(report, &m_runs_any);
+    } else if (best) {
         str$append(report, &m_runs);
         sb_names(report, best);
         str$append(report, &m_runs_mid);

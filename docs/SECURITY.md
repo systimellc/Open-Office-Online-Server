@@ -55,6 +55,15 @@ surface; this is how each is handled.
 - The browser holds only a **session id**: 256 random bits (BCryptGenRandom),
   compared in constant time, in the URL path (cookies would be third-party
   in the host's iframe).
+- **No web application firewall on the sessions.** Behind nginx with
+  libmodsecurity, ModSecurity has to be off for `/oo/s/` (README, "Network
+  zones"): what an open document sends there - keys, pasted text, saved
+  paragraphs, pictures - is document content, and with ModSecurity on,
+  saving documents fails. On the sessions the server's own checks are what
+  stands: the session id above, the 64 KiB limit on bodies, the form of
+  each request, and the sandboxed worker that reads and writes the
+  documents. ModSecurity stays on for the rest of `/oo/`, where the
+  launches come in.
 - The pages that show a document contain **no script**. CSP:
   `default-src 'none'`, styles from our origin only, frames from our origin
   only, `frame-ancestors` limited to the allowed hosts, `form-action

@@ -863,7 +863,7 @@ list by the same check.)
 
 Where the calls are: 212 functions are called by the service's Windows
 layer (`src\win`) - 46 of them by `setup.c` alone, which installs the
-service, the certificate, the firewall rules and the fonts; 66 by the
+service, the certificate, the firewall rules and the fonts; 67 by the
 worker; 48 by vmsrt, its core and the farm. The portable core
 (`src\common`) calls the system in one place, the report of a fault
 (`dsc.c`).
@@ -1542,35 +1542,62 @@ connection 6.
 requests in clear, and re-encrypts them to the WOPI server. The server's
 certificate binding is an SNI binding for the host name of `ExternalUrl`
 ([above](#installing)): the proxy has to send that name in its TLS
-handshake, or HTTP.sys has no certificate to answer with. In nginx:
+handshake, or HTTP.sys has no certificate to answer with. In nginx, with
+what both locations below share in a file of its own
+(`/etc/nginx/oos-proxy.conf`):
 
 ```
-location /oo/ {
-    proxy_pass                    https://10.20.30.40;        # the WOPI server in the internal DMZ
-    proxy_ssl_server_name         on;
-    proxy_ssl_name                oos.contoso.com;            # SNI: the name the binding is made for
-    proxy_ssl_verify              on;                         # the server's certificate, checked for that name
-    proxy_ssl_verify_depth        2;                          # root and one intermediate authority
-    proxy_ssl_trusted_certificate /etc/nginx/contoso-ca.pem;
-    proxy_set_header Host            oos.contoso.com;
-    proxy_set_header X-Forwarded-For $remote_addr;            # see "Who asked - behind a reverse proxy"
+proxy_pass                    https://10.20.30.40;            # the WOPI server in the internal DMZ
+proxy_ssl_server_name         on;
+proxy_ssl_name                oos.contoso.com;                # SNI: the name the binding is made for
+proxy_ssl_verify              on;                             # the server's certificate, checked for that name
+proxy_ssl_verify_depth        2;                              # root and one intermediate authority
+proxy_ssl_trusted_certificate /etc/nginx/contoso-ca.pem;
+proxy_set_header Host            oos.contoso.com;
+proxy_set_header X-Forwarded-For $remote_addr;                # see "Who asked - behind a reverse proxy"
+```
+
+and in the server block:
+
+```
+location /oo/ {                                               # opening a document or notebook, static files
+    include /etc/nginx/oos-proxy.conf;
+}
+location /oo/s/ {                                             # the open documents' sessions
+    modsecurity off;                                          # or saving documents fails (below)
+    include /etc/nginx/oos-proxy.conf;
 }
 ```
+
+nginx takes the location with the longest prefix that matches, so every
+request of an open document goes to the second one.
 
 The server takes no request body larger than 64 KB, so nginx's default
 `client_max_body_size` (1 MB) is enough.
 
-**libmodsecurity** sees what users type: an editor sends each key and each
-pasted text to `/oo/s/<session>/input` and `/paste`, and the OneNote view
-that edits (`EnableOneNoteEditing`) sends each changed paragraph to
-`/oo/s/<session>/onesave`, so a document about SQL or about script is a
-request full of what the OWASP Core Rule Set looks for. Run the rules in
-`DetectionOnly` first, with the editor and the OneNote view in use, and
-exclude those three paths from the injection rules before switching to
-blocking. It also sees access tokens: SharePoint opens the server's frame
-with a form whose body holds the user's token for the document. Keep
-request bodies (`SecAuditLogParts` part `C`) of `/oo/` out of the audit
-log, or keep the audit log as safe as the tokens themselves.
+**libmodsecurity: off for `/oo/s/`.** With nginx and libmodsecurity as
+the reverse proxy, switch ModSecurity off for the location `/oo/s/`
+(`modsecurity off;`, as above). With it on there, storing documents
+fails. Everything an open document sends goes to `/oo/s/<session>/...`:
+the editors' keys and pasted text (`input`, `paste`), their saves
+(`save`), the OneNote view's changed paragraphs, outlines and pictures
+(`onesave`, `onechange`, `oneup` with pictures in parts): the text of
+documents about SQL or about script, which is what the OWASP Core Rule
+Set looks for, and the bytes of pictures. A blocked request never
+reaches the server, so its log says nothing about it; the OneNote view
+says that the answer was not the server's, with its HTTP status ("When a
+change is not saved", in
+[Editing pages](#editing-pages-the-ribbon-outlines-pictures)). What
+comes in on `/oo/s/` is checked by the server itself: a request must
+name a session the server holds (a random 256-bit name, given to the
+browser that opened the document), bodies are limited to 64 KB, and
+documents are read and written only by the sandboxed worker.
+
+Leave ModSecurity on for the rest of `/oo/`. It sees access tokens there:
+SharePoint opens the server's frame with a form whose body holds the
+user's token for the document (`/oo/view`, `/oo/edit`, `/oo/onenote`).
+Keep request bodies (`SecAuditLogParts` part `C`) of `/oo/` out of the
+audit log, or keep the audit log as safe as the tokens themselves.
 
 **A WOPI server outside the domain.** WOPI needs no Windows logon:
 SharePoint gives the server an access token for each document, and the
@@ -1759,11 +1786,26 @@ Two things can make themselves felt:
   time where that is still open. Should it fail, the entry reads like this:
 
   ```
-  self-test FAILED: LibreOffice did not convert the test document: <reason>. It does convert it with all Sandbox... values set to 0. One restriction at a time: SandboxRestrictedSids - fails: <reason>; SandboxMitigations - converts; SandboxLowIntegrity - converts. Two at a time: SandboxMitigations + SandboxLowIntegrity - converts. So it runs with SandboxMitigations + SandboxLowIntegrity left on and SandboxRestrictedSids set to 0.
+  self-test FAILED: LibreOffice did not convert the test document: <reason>. Tried once more, alone and with the same restrictions: it fails the same way. It does convert it with all Sandbox... values set to 0. One restriction at a time: SandboxRestrictedSids - fails: <reason>; SandboxMitigations - converts; SandboxLowIntegrity - converts. Two at a time: SandboxMitigations + SandboxLowIntegrity - converts. So it runs with SandboxMitigations + SandboxLowIntegrity left on and SandboxRestrictedSids set to 0.
   ```
 
   Do what its last sentence says, restart the service, and report the
   whole entry - the reasons in it are what a fix is made from.
+
+  From 1.0.1440 the first try of the diagnosis is the one that failed,
+  once more: the document alone, with the same restrictions. If it
+  converts then, the entry says `Tried once more, alone and with the same
+  restrictions, it converted: the failure did not repeat ...` and names no
+  restriction - there is nothing to switch off. Before, a failure that did
+  not repeat was compared with restrictions that were not its cause: on
+  Windows Server 2025 the spreadsheet hung right after the service had
+  started (below, "where the calls into LibreOffice are made"), every pair
+  of restrictions converted, and the entry named one to switch off, which
+  was the first pair's third and no better a choice than the others'.
+  Where every pair converts and all three fail twice, the entry says that
+  any two can stay on. A failure that does not repeat still fails the
+  test: it happened, and the heartbeat says so until the next self-test
+  (`wopisvc selftest`) passes.
 
   From 1.0.1420 on, a self-test that passes with all three restrictions
   on converts the test document once more under two process mitigations
@@ -2433,6 +2475,26 @@ of whose procedure it puts one of its own; the call is made when the
 main loop comes to the message. If that window cannot be found or
 taken, the calls are made as before, and a time-out line says so
 (`the calls are made by the worker's thread, because ...`).
+
+The window is searched for among the top-level windows of its class on
+the desktop, which every worker's LibreOffice has one of. On Windows
+Server 2025, right after the service had started - the self-test's
+workers and the warm workers starting LibreOffice side by side on a new
+desktop - a worker found none of its own: its spreadsheet hung as the
+first server's did, while the same test a few minutes later, and every
+edit session, found it. LibreOffice creates the window before
+LibreOfficeKit returns, so it was there. A search goes from one window
+of the class to the next in the desktop's order, and can miss one while
+the windows change under it: one it goes on from that goes away ends it.
+Which of that it was is not known yet. From 1.0.1440
+the worker searches up to 20 times, 100 ms apart, until it finds its
+window (`loop_call.h`, `loop_take`), and a time-out line where none was
+found says how the searches went and what the desktop has at that moment
+(`searched 20 times when LibreOffice had started; the last search passed
+6 windows of the class of other workers; 2 searches were cut short by a
+window that went away; now the desktop has 7 windows of the class, one of
+them this process's`) - a window there then and not found, or a window
+that was not there.
 
 The worker is also linked with the stack LibreOffice links its own
 program with (10 MB instead of the linker's 1 MB): LibreOffice's main
@@ -4762,7 +4824,9 @@ their editing session is not this server's: <n> (...)`. A change that
 reaches the worker is logged as before, `OneNote: page changed` or `page
 not changed`, `section saved` or `not saved`. So a page that saves nothing
 and a log that says nothing means that the requests do not reach this
-server: the tab row then says what answered instead.
+server: the tab row then says what answered instead. The usual cause is
+a reverse proxy with ModSecurity on for `/oo/s/`: switch it off there
+([Network zones](#network-zones)).
 
 **Outlines.** The view marks each outline it can rebuild with its identity
 (`data-o`; `onehtml.c`, `outline_simple`: nothing in it but paragraphs of

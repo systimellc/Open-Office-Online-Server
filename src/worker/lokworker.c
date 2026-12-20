@@ -1254,7 +1254,9 @@ static const $DESCRIPTOR(s_edit_done, "edit session ended");
  * If the window is not found (a LibreOffice that names it otherwise), or
  * its procedure cannot be replaced, the calls are made from the worker's
  * own thread as they used to be, and a look at a step that hangs says so
- * and why.
+ * and why. It is searched for more than once before that (loop_call.h,
+ * LOOP_SEARCHES): right after the service had started, a worker's search
+ * missed it, and that worker's spreadsheet hung.
  *
  * Elsewhere than on Windows there is nothing to hand over: the headless
  * backend LibreOfficeKit uses there has no windows that belong to
@@ -1284,8 +1286,9 @@ typedef int (*loop_fn)(void *arg);
 *
 *       None
 *
-* Side effects: Through loop_because, loop_take: changes g_loop, g_loop_done,
-*               g_loop_orig, g_loop_tid, g_loop_why and g_loop_wnd.
+* Side effects: Through loop_because, loop_take: changes g_loop, g_loop_class,
+*               g_loop_cut, g_loop_done, g_loop_orig, g_loop_others,
+*               g_loop_searches, g_loop_tid and 2 more.
 *
 * Change history:
 *
@@ -2898,8 +2901,8 @@ static void diag_lo(lok_office *office, const struct dsc$descriptor *what)
 *               profile, in or out are not a valid descriptor.
 *               Through diag, diag_lo, diag_load, fontlist_ask, fonts_ask,
 *               fonts_take and 4 more: changes dsc_nul, g_before, g_diag,
-*               g_load_dirs_err, g_load_err_, g_loop, g_loop_done, g_loop_orig
-*               and 9 more; writes files, pipes or devices; opens or creates
+*               g_load_dirs_err, g_load_err_, g_loop, g_loop_class, g_loop_cut
+*               and 13 more; writes files, pipes or devices; opens or creates
 *               files; loads libraries into the process.
 *
 * Change history:
@@ -8115,7 +8118,7 @@ static int warm_open(unsigned int zone, const struct dsc$descriptor *profile, st
 *               profile or in are not a valid descriptor.
 *               Through diag, diag_lo, diag_load, edit_loop, fonts_take,
 *               load_lo and 3 more: changes dsc_nul, g_all, g_before,
-*               g_cb_mark, g_cb_marked, g_diag, g_doc_h, g_doc_w and 31 more;
+*               g_cb_mark, g_cb_marked, g_diag, g_doc_h, g_doc_w and 35 more;
 *               writes files, pipes or devices; opens or creates files; loads
 *               libraries into the process.
 *
@@ -8616,6 +8619,63 @@ static unsigned other_threads(const struct dsc$descriptor_a *tid, int *listed)
 }
 
 /*
+* Function: watch_search
+*
+* Description: How the searches for the main loop's window went where they
+*              found none (loop_take, loop_stats), and what the desktop has now
+*              (loop_census), appended to named: " (searched 20 times when
+*              LibreOffice had started; the last search passed 6 windows of the
+*              class of other workers; 2 searches were cut short by a window
+*              that went away); now the desktop has 7 windows of the class, one
+*              of them this process's". A window of this process there now and
+*              not then tells a window that was not found from one that was not
+*              there (1.0.1430: a worker right after the service started found
+*              none, and its spreadsheet hung).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       named      dsc$descriptor *  -               IN/OUT
+*       searches   unsigned          -               IN
+*       cut        unsigned          -               IN
+*       seen       unsigned          -               IN
+*       census     unsigned          -               IN
+*       own        int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if named is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (how the searches went where they found no window, and now)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void watch_search(struct dsc$descriptor *named, unsigned searches, unsigned cut, unsigned seen,
+                         unsigned census, int own)
+{
+    DSC_IN(named);
+    static const $DESCRIPTOR(k_searched, " (searched ");
+    static const $DESCRIPTOR(k_times, " times when LibreOffice had started; the last search passed ");
+    static const $DESCRIPTOR(k_others, " windows of the class of other workers; ");
+    static const $DESCRIPTOR(k_cut, " searches were cut short by a window that went away); now the desktop has ");
+    static const $DESCRIPTOR(k_own, " windows of the class, one of them this process's");
+    static const $DESCRIPTOR(k_none, " windows of the class, none of them this process's");
+    /* a line of a report: the STR$ statuses are not checked (dsc.h) */
+    str$append(named, &k_searched);
+    dsc_append_u64(named, searches);
+    str$append(named, &k_times);
+    dsc_append_u64(named, seen);
+    str$append(named, &k_others);
+    dsc_append_u64(named, cut);
+    str$append(named, &k_cut);
+    dsc_append_u64(named, census);
+    str$append(named, own ? &k_own : &k_none);
+}
+
+/*
 * Function: watch_threads
 *
 * Description: Where the threads are, in two pieces.
@@ -8624,9 +8684,14 @@ static unsigned other_threads(const struct dsc$descriptor_a *tid, int *listed)
 *              <stack>"
 *              - the two that matter when a call into LibreOffice does not return: the
 *              thread that asked for it and waits, and the thread that makes
-*              it. The second is known by the window loop_attach() found. If
-*              the calls could not be handed over, the first thread makes them,
-*              and the text says so and why.
+*              it. The second is known by the window loop_attach() found - or,
+*              where that found none, by the window a search finds now
+*              (loop_census), and the text says that it is there now. If the
+*              calls could not be handed over, the first thread makes them, and
+*              the text says so and why; where the window was not found, also
+*              how the searches for it went and what the desktop has now
+*              (watch_search) - which tells a window that was not there from
+*              one that was not found.
 *
 *              others: "9 other threads in <modules>; 2 in <modules>; ...",
 *              empty if there are none.
@@ -8646,6 +8711,7 @@ static unsigned other_threads(const struct dsc$descriptor_a *tid, int *listed)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       The searches for the window and the desktop now; the loop found late
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8656,6 +8722,7 @@ static void watch_threads(struct dsc$descriptor *named, struct dsc$descriptor *o
     DSC_IN(others);
     static const $DESCRIPTOR(k_main, "worker's thread in ");
     static const $DESCRIPTOR(k_loop, "; LibreOffice's main loop in ");
+    static const $DESCRIPTOR(k_loop_late, "; LibreOffice's main loop - its window is there now - in ");
     static const $DESCRIPTOR(k_noloop, "; LibreOffice's main loop: thread not found");
     static const $DESCRIPTOR(k_direct, "; the calls are made by the worker's thread, because ");
     static const $DESCRIPTOR(k_others, " other threads in ");
@@ -8675,16 +8742,26 @@ static void watch_threads(struct dsc$descriptor *named, struct dsc$descriptor *o
     struct dsc$descriptor kind_[WATCH_KINDS];
     struct dsc$descriptor_a pcs, mainpc, tid, npc, count, kind, stack, rest_of;
     struct dsc$descriptor *kd;
-    DWORD pid = GetCurrentProcessId(), loop = 0;
+    DWORD pid = GetCurrentProcessId(), loop = 0, now_tid = 0;
     const struct dsc$descriptor *direct = loop_seen(&loop);
-    unsigned nmain = 0, nt, i, k, nkinds = 0, rest = 0, closed = 0;
-    int listed = 0, found;
+    unsigned nmain = 0, nt, i, k, nkinds = 0, rest = 0, closed = 0, searches = 0, cut = 0, seen = 0, census;
+    int listed = 0, found, late = 0;
     ARR_OF(pcs, pcs_);
     ARR_OF(mainpc, mainpc_);
     ARR_OF(tid, tid_);
     ARR_OF(npc, npc_);
     ARR_OF(count, count_);
     ARR_OF(kind, kind_);
+
+    /* 0. before any thread is held: how the search for the main loop's
+     * window went, and the windows of its class now - where none was
+     * found then, the one of this process now names the loop's thread */
+    loop_stats(&searches, &cut, &seen);
+    census = loop_census(&now_tid);
+    if (!loop && now_tid) {
+        loop = now_tid;
+        late = 1;
+    }
 
     /* 1. the addresses: no text, no allocation while a thread is held */
     nt = other_threads(&tid, &listed);
@@ -8711,7 +8788,7 @@ static void watch_threads(struct dsc$descriptor *named, struct dsc$descriptor *o
     stack_text(named, &mainpc, nmain, 1);
     for (i = 0; i < nt && !(loop && (DWORD) arr_u32(&tid, i) == loop); i++) {}
     if (i < nt) {
-        str$append(named, &k_loop);
+        str$append(named, late ? &k_loop_late : &k_loop);
         arr_tail(&rest_of, &pcs, (size_t) i * WATCH_FRAMES);
         arr_head(&stack, &rest_of, WATCH_FRAMES);
         stack_text(named, &stack, arr_u32(&npc, i), 1);
@@ -8720,6 +8797,7 @@ static void watch_threads(struct dsc$descriptor *named, struct dsc$descriptor *o
         str$append(named, &k_noloop);
     }
     if (direct) str$concat(named, named, &k_direct, direct, DSC_END);
+    if (direct && (late || !loop) && searches) watch_search(named, searches, cut, seen, census, now_tid != 0);
     for (k = 0; k < WATCH_KINDS; k++) {
         dsc_init((struct dsc$descriptor *) arr_ref(&kind, k, sizeof(struct dsc$descriptor)));
         arr_set_u32(&count, k, 0);
@@ -11602,7 +11680,7 @@ static int ends_in(const struct dsc$descriptor *s, const struct dsc$descriptor *
 *               Through dsc_set_fatal_output, run, run_edit, run_onechange,
 *               run_onenew, run_onenote and 5 more: changes dsc_nul, g_all,
 *               g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_, g_chg_runs_,
-*               g_doc_h and 40 more; writes files, pipes or devices; opens or
+*               g_doc_h and 44 more; writes files, pipes or devices; opens or
 *               creates files; starts threads; loads libraries into the
 *               process.
 *
@@ -11736,7 +11814,7 @@ static int main_utf8(int argc, const struct dsc$descriptor_a *args)
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
 *               g_before, g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_ and
-*               49 more; writes files, pipes or devices; opens or creates
+*               53 more; writes files, pipes or devices; opens or creates
 *               files; starts, ends or controls processes and jobs; starts
 *               threads; loads libraries into the process; may end the process.
 *
@@ -11805,7 +11883,7 @@ int wmain(int argc, wchar_t **argv)
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
 *               g_before, g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_ and
-*               49 more; writes files, pipes or devices; opens or creates
+*               53 more; writes files, pipes or devices; opens or creates
 *               files; starts, ends or controls processes and jobs; starts
 *               threads; loads libraries into the process; may end the process.
 *

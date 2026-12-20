@@ -38,7 +38,7 @@
  *
  *   the types and constants of <windows.h> used below (the test brings
  *   its own), and GetCurrentThreadId, GetCurrentProcessId, CreateEventW,
- *   SetEvent, WaitForSingleObject, Sleep;
+ *   SetEvent, WaitForSingleObject, Sleep, SetLastError, GetLastError;
  *   dsc.h;
  *   typedef int (*loop_fn)(void *arg) - what can be handed over.
  *
@@ -65,10 +65,33 @@
  * this number that is somebody else's is passed on like any other */
 #define LOOP_CALL_MSG (WM_APP + 0x2A7)
 
-/* how many windows of the class loop_take() looks at before it gives up:
+/* how many windows of the class one search looks at before it gives up:
  * every worker on the desktop has one, and the service runs a handful of
  * workers at a time */
 #define LOOP_WINDOWS_MAX 256u
+
+/* How often loop_take() searches for the window, and how long it waits
+ * between two searches: at most two seconds, and only when the first
+ * search misses. Seen on Windows Server 2025 (1.0.1430): right after the
+ * service had started - the first workers on a new desktop, the warm
+ * workers starting LibreOffice beside them - a worker found no window of
+ * its own of the class, made its calls itself, and its spreadsheet hung
+ * as the first server's did; the same worker a few minutes later, and
+ * every edit session, found it. LibreOffice creates the window before
+ * LibreOfficeKit returns (vcl/win/app/salinst.cxx, CreateSalInstance,
+ * from the main thread's InitVCL; desktop/source/lib/init.cxx waits for
+ * the main thread to be ready), so the window was there. A search goes
+ * from window to window in the desktop's order and can miss one while the
+ * windows change under it - a window of another worker that goes away
+ * ends it early (loop_search); which it was is not known yet. Searching
+ * again costs nothing when the first search finds the window, and what
+ * the searches saw is kept for the report of a step that hangs
+ * (loop_stats; lokworker.c, watch_search). */
+#define LOOP_SEARCHES   20u
+#define LOOP_SEARCH_MS  100u
+
+/* what FindWindowExW reports when the window to search after is gone */
+#define LOOP_ERROR_INVALID_WINDOW 1400u
 
 typedef HWND (WINAPI *u_find_fn)(HWND, HWND, LPCWSTR, LPCWSTR);
 typedef DWORD (WINAPI *u_owner_fn)(HWND, LPDWORD);
@@ -112,6 +135,16 @@ static DWORD g_loop_tid;            /* the thread that owns the window;
 static const struct dsc$descriptor *g_loop_why; /* why the calls are not
                                        handed over, for a look at a step
                                        that hangs; NULL while they are      */
+static unsigned g_loop_searches;    /* the searches loop_take() made        */
+static unsigned g_loop_cut;         /* ... of them ended early, by a window
+                                       that went away under them            */
+static unsigned g_loop_others;      /* windows of the class of other
+                                       processes the last of them saw       */
+/* the class searched for, once g_loop holds what the search calls - set
+ * last, with release order, and read with acquire order: the watch thread
+ * may search too (loop_census), and finds g_loop complete when it finds
+ * this set */
+static const wchar_t *g_loop_class;
 
 /* The call that is on its way. One at a time: only the asking thread
  * hands calls over, and it waits for each. Written by that thread before
@@ -185,6 +218,140 @@ static const struct dsc$descriptor *loop_seen(DWORD *tid)
 }
 
 /*
+* Function: loop_stats
+*
+* Description: For the watch thread: how loop_take()'s search for the window
+*              went - how many searches it made (0: none yet), how many of them
+*              a window that went away ended early, how many windows of the
+*              class of other processes the last one saw. Read one after the
+*              other, as loop_seen's are.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       searches   unsigned *  -               OUT
+*       cut        unsigned *  -               OUT
+*       others     unsigned *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (how the searches went, for the report of a step that hangs)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void loop_stats(unsigned *searches, unsigned *cut, unsigned *others)
+{
+    *searches = __atomic_load_n(&g_loop_searches, __ATOMIC_RELAXED);
+    *cut = __atomic_load_n(&g_loop_cut, __ATOMIC_RELAXED);
+    *others = __atomic_load_n(&g_loop_others, __ATOMIC_RELAXED);
+}
+
+/*
+* Function: loop_search
+*
+* Description: One search through the top-level windows of class class_name on
+*              the desktop, in their order, for the one of this process: its
+*              handle into *found and its thread into *tid (NULL and 0: none),
+*              the windows of other processes it passed into *others, and into
+*              *cut whether the search ended early - FindWindowExW finds the
+*              window after the one it is given, and fails with
+*              ERROR_INVALID_WINDOW_HANDLE when that one has gone meanwhile, as
+*              a worker's does when the worker ends. The last error is set to 0
+*              before each call, so that a 0 after a NULL is the end of the
+*              windows and nothing else. At most LOOP_WINDOWS_MAX windows are
+*              looked at: a guard against a list that does not end. g_loop
+*              holds the functions.
+*
+* Parameters:
+*
+*       Parameter   Datatype    const/volatile  Input/Output/Both
+*       class_name  wchar_t *   const           IN
+*       found       HWND *      -               OUT
+*       tid         DWORD *     -               OUT
+*       others      unsigned *  -               OUT
+*       cut         int *       -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (one search; a search cut short by a window that went away told)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void loop_search(const wchar_t *class_name, HWND *found, DWORD *tid, unsigned *others, int *cut)
+{
+    DWORD me = GetCurrentProcessId(), pid, t;
+    HWND h = NULL;
+    unsigned seen = 0;
+    int more = 1;
+    *found = NULL;
+    *tid = 0;
+    *others = 0;
+    *cut = 0;
+    while (more && !*found && seen < LOOP_WINDOWS_MAX) {
+        SetLastError(0);
+        h = g_loop.find(NULL, h, class_name, NULL);
+        seen++;
+        more = h != NULL;
+        if (!more) {
+            *cut = GetLastError() == LOOP_ERROR_INVALID_WINDOW;
+        } else {
+            pid = 0;
+            t = g_loop.owner(h, &pid);
+            if (t && pid == me) {
+                *found = h;
+                *tid = t;
+            } else {
+                (*others)++;
+            }
+        }
+    }
+}
+
+/*
+* Function: loop_census
+*
+* Description: For the watch thread, at a step that hangs: the windows of the
+*              main loop's class on the desktop now (returned; one search, as
+*              loop_search makes it), and in *tid the thread of the one of this
+*              process, 0 if there is none - which tells a window that was not
+*              there when loop_take() looked from one it did not find. 0 and 0
+*              before loop_take() has been given its functions.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       tid        DWORD *   -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (the windows of the class now, for the report of a step that hangs)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned loop_census(DWORD *tid)
+{
+    const wchar_t *cls = __atomic_load_n(&g_loop_class, __ATOMIC_ACQUIRE);
+    HWND found = NULL;
+    unsigned others = 0;
+    int cut = 0;
+    *tid = 0;
+    if (cls) loop_search(cls, &found, tid, &others, &cut);
+    return others + (found ? 1u : 0u);
+}
+
+/*
 * Function: loop_proc
 *
 * Description: The window procedure in front of LibreOffice's: runs in the
@@ -236,9 +403,11 @@ static LRESULT CALLBACK loop_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 *
 * Description: Finds the main loop's window - the one of class class_name that
 *              belongs to this process - and puts loop_proc in front of its
-*              procedure. Called once, by the asking thread. Whatever fails
-*              leaves g_loop_wnd NULL and on_loop() calling directly, with the
-*              reason in g_loop_why.
+*              procedure. Called once, by the asking thread. Up to
+*              LOOP_SEARCHES searches (loop_search), LOOP_SEARCH_MS apart,
+*              until one finds the window; what they saw is kept for the watch
+*              thread (loop_stats). Whatever fails leaves g_loop_wnd NULL and
+*              on_loop() calling directly, with the reason in g_loop_why.
 *
 * Parameters:
 *
@@ -246,7 +415,8 @@ static LRESULT CALLBACK loop_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 *       api         loop_api *  const           IN
 *       class_name  wchar_t *   const           IN
 *
-* Side effects: Changes g_loop, g_loop_done, g_loop_orig, g_loop_tid and
+* Side effects: Changes g_loop, g_loop_class, g_loop_cut, g_loop_done,
+*               g_loop_orig, g_loop_others, g_loop_searches, g_loop_tid and
 *               g_loop_wnd.
 *               Through loop_because: changes g_loop_why.
 *
@@ -254,6 +424,7 @@ static LRESULT CALLBACK loop_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-20  Bruli       Claude       Up to LOOP_SEARCHES searches, 100 ms apart; what they saw kept (loop_stats)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -264,22 +435,25 @@ static void loop_take(const loop_api *api, const wchar_t *class_name)
     static const $DESCRIPTOR(y_own, "the main loop is the worker's own thread");
     static const $DESCRIPTOR(y_event, "no event could be created");
     static const $DESCRIPTOR(y_proc, "the window's procedure could not be replaced");
-    DWORD me = GetCurrentProcessId(), tid = 0;
-    HWND h = NULL, found = NULL;
+    DWORD tid = 0;
+    HWND found = NULL;
     LONG_PTR orig, prev;
-    unsigned seen = 0;
+    unsigned searches = 0, cuts = 0, others = 0;
+    int cut = 0;
     mem_move(&g_loop, api, sizeof g_loop);
+    __atomic_store_n(&g_loop_class, class_name, __ATOMIC_RELEASE);
     loop_because(&y_window);
-    /* the top-level windows of that class in turn - other workers share
-     * the desktop, and theirs are of the same class; the count is a guard
-     * against a list that does not end */
-    while (seen++ < LOOP_WINDOWS_MAX && (h = g_loop.find(NULL, h, class_name, NULL)) != NULL) {
-        DWORD pid = 0, t = g_loop.owner(h, &pid);
-        if (t && pid == me) {
-            found = h;
-            tid = t;
-            break;
-        }
+    /* the top-level windows of that class - other workers share the
+     * desktop, and theirs are of the same class - searched again a little
+     * later while the window is not found (LOOP_SEARCHES) */
+    while (!found && searches < LOOP_SEARCHES) {
+        if (searches) Sleep(LOOP_SEARCH_MS);
+        loop_search(class_name, &found, &tid, &others, &cut);
+        searches++;
+        cuts += cut ? 1u : 0u;
+        __atomic_store_n(&g_loop_searches, searches, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_loop_cut, cuts, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_loop_others, others, __ATOMIC_RELAXED);
     }
     if (!found) return;
     /* known from here on, whatever follows: it is what tells the watch
