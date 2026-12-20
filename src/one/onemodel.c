@@ -121,6 +121,15 @@
 #define COLOUR_SET_MASK   0xFF000000u   /* a COLORREF with a high byte is "automatic"
                                          * (OneNote writes 0xFF000000 so)      */
 #define LIST_NUMBER_MARK  0xFFFDu       /* NumberListFormat: the number's place */
+/* Who wrote a paragraph (onepkg.c, "Who wrote a paragraph"): its element
+ * references an author object as who wrote it first and who changed it
+ * last, and says when it was changed; the author object holds the name.
+ * Read by look_cb, put on the element's node by look_node. */
+#define JCID_AUTHOR       0x00120001u   /* jcidReadOnlyPersistablePropertyContainerForAuthor */
+#define PRID_AUTHOR       0x1C001D75u   /* Author: the name, UTF-16 with a null */
+#define PRID_AUTHOR_FIRST 0x20001D78u   /* AuthorOriginal (one reference)      */
+#define PRID_AUTHOR_LAST  0x20001D79u   /* AuthorMostRecent (one reference)    */
+#define PRID_MODIFIED     0x14001D7Au   /* LastModifiedTime (Time32)           */
 
 /* an object identity: its GUID and n (an ExtendedGUID, [MS-ONESTORE] 2.5.1) */
 typedef struct { uint8_t guid[16]; uint32_t n; } eguid;
@@ -188,6 +197,12 @@ typedef struct {
     uint32_t style_ref;           /* ParagraphStyle                             */
     uint32_t runs_ref, nruns_ref; /* TextRunFormatting: the first, how many     */
     uint32_t list_ref;            /* ListNodes: the first                       */
+    uint32_t first_ref, last_ref; /* AuthorOriginal, AuthorMostRecent           */
+    uint32_t modified;            /* LastModifiedTime (Time32) ...              */
+    int      has_modified;        /*   ... if the element gives one             */
+    struct dsc64$descriptor author; /* an author object: the name, UTF-8, a
+                                     * string of the zone (author_name);
+                                     * empty for every other object        */
     size_t   ridx_off, ridx_len;  /* TextRunIndex                               */
     one_fmt  fmt;                 /* a style or format object: what it sets     */
     uint32_t style_id;            /* a style: ONE_STYLE_* plus 1; 0 none of these */
@@ -567,6 +582,7 @@ static size_t obj_index(builder *b, const eguid *k)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*   2026-12-20  Bruli       Claude       Initialises the object's author name
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -579,6 +595,7 @@ static void obj_init(bobj *o)
      * an array one its class): each is made a valid empty one before
      * anything can read it */
     dsc64_init(&o->text);
+    dsc64_init(&o->author);
     arr_view(&o->kids, (void *) 0, sizeof(eguid), 0);
     arr_view(&o->spaces, (void *) 0, sizeof(eguid), 0);
 }
@@ -868,6 +885,66 @@ static unsigned u16_next(const struct dsc64$descriptor *value, size_t *i)
 }
 
 /*
+* Function: utf16_utf8
+*
+* Description: Decodes UTF-16LE (a RichEditTextUnicode value, an author's name)
+*              into a new 64-bit UTF-8 string of the zone (dsc64_get1), of
+*              exactly the length the first pass counted, in *out: 1, or 0 for
+*              an empty value and out of memory (b->oom is set then). A run's
+*              text has no length limit of its own, so neither has this string.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       b          builder *           -               IN/OUT
+*       value      dsc64$descriptor *  const           IN
+*       out        dsc64$descriptor *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int utf16_utf8(builder *b, const struct dsc64$descriptor *value, struct dsc64$descriptor *out)
+{
+    BLK_IN(b, builder);
+    DSC64_IN(value);
+    uint64_t len = value->dsc64$pq_pointer ? value->dsc64$q_length : 0;
+    uint64_t n = 0, p = 0;
+    size_t i;
+    int ok;
+    /* pass one: the length of the UTF-8, counted in 64 bits - a run has no
+     * length limit of its own, and its UTF-8 is up to one and a half times
+     * as long as its UTF-16 */
+    for (i = 0; i + 1 < len; ) {
+        unsigned c = u16_next(value, &i);
+        n += utf8_size(c);
+    }
+    /* a new string each time: an object whose property is met again (a
+     * later revision) gets the new value, and the earlier block stays in
+     * the zone - a node may already show it, and the zone takes it back
+     * with the document */
+    dsc64_init(out);
+    ok = n > 0 && $VMS_STATUS_SUCCESS(dsc64_get1(out, n, b->zone));
+    if (n > 0 && !ok) b->oom = 1;
+    /* pass two writes exactly what pass one counted, through the string's
+     * descriptor (wr_utf8): a byte past what was allocated would be a
+     * program error, and the same count of the same text cannot get there */
+    for (i = 0; ok && i + 1 < len; ) {
+        unsigned c = u16_next(value, &i);
+        p += wr_utf8(out, p, c);
+    }
+    return ok;
+}
+
+/*
 * Function: set_text
 *
 * Description: Decodes a RichEditTextUnicode value (UTF-16LE) into a new 64-bit
@@ -896,6 +973,7 @@ static unsigned u16_next(const struct dsc64$descriptor *value, size_t *i)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       Text converted by utf16_utf8, shared with author names
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -905,34 +983,51 @@ static void set_text(builder *b, bobj *o, const struct dsc64$descriptor *value)
     BLK_IN(b, builder);
     BLK_IN(o, bobj);
     DSC64_IN(value);
-    uint64_t len = value->dsc64$pq_pointer ? value->dsc64$q_length : 0;
-    uint64_t out = 0, p = 0;
-    size_t i;
     struct dsc64$descriptor text;
-    /* pass one: the length of the UTF-8, counted in 64 bits - a run has no
-     * length limit of its own, and its UTF-8 is up to one and a half times
-     * as long as its UTF-16 */
-    for (i = 0; i + 1 < len; ) {
-        unsigned c = u16_next(value, &i);
-        out += utf8_size(c);
-    }
-    if (out == 0) return;
-    /* a new string each time: an object whose text property is met again
-     * (a later revision) gets the new value, and the earlier block stays in
-     * the zone - a node may already show it, and the zone takes it back with
-     * the document */
-    dsc64_init(&text);
-    if (!$VMS_STATUS_SUCCESS(dsc64_get1(&text, out, b->zone))) { b->oom = 1; return; }
-    /* pass two writes exactly what pass one counted, through the string's
-     * descriptor (wr_utf8): a byte past what was allocated would be a
-     * program error, and the same count of the same text cannot get there */
-    for (i = 0; i + 1 < len; ) {
-        unsigned c = u16_next(value, &i);
-        p += wr_utf8(&text, p, c);
-    }
     /* the object takes the string over: the descriptor is copied (24 bytes -
      * below the size at which a compiler calls memcpy for an assignment) */
-    o->text = text;
+    if (utf16_utf8(b, value, &text)) o->text = text;
+}
+
+/*
+* Function: author_name
+*
+* Description: An author object's name (its Author property, 0x1C001D75:
+*              UTF-16LE with its terminating null - "Martin" is 14 bytes) into
+*              o->author as UTF-8 without the null (utf16_utf8). A later
+*              declaration of the object replaces it, as a text's does. Out of
+*              memory: b->oom is set and the object keeps the name it had.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       b          builder *           -               IN/OUT
+*       o          bobj *              -               IN/OUT
+*       value      dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder or o is not a valid bobj.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void author_name(builder *b, bobj *o, const struct dsc64$descriptor *value)
+{
+    BLK_IN(b, builder);
+    BLK_IN(o, bobj);
+    DSC64_IN(value);
+    uint64_t len = value->dsc64$q_length;
+    struct dsc64$descriptor chars, name;
+    /* without the null where the value ends with one */
+    if (len >= 2u && rd_le16(value, len - 2u) == 0) len -= 2u;
+    dsc64_part(&chars, value, 0, len);
+    if (utf16_utf8(b, &chars, &name)) o->author = name;
 }
 
 /* Windows-1252 0x80-0x9F, the bytes where it differs from Latin-1; the five
@@ -1350,6 +1445,7 @@ static uint32_t look_style_id(const struct dsc64$descriptor *v)
 *   2026-12-18  Bruli       Claude       New (the formatting of paragraphs read)
 *   2026-12-18  Bruli       Claude       One course: no early return, no break (rule 17)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       Reads an element's authors and time, an author object's name
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1381,6 +1477,15 @@ static int look_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *v
         o->nruns_ref = count;
     } else if (id == PRID_LIST_NODES && t == ONE_PT_ARRAY_OID && count) {
         o->list_ref = idx + 1u;
+    } else if (id == PRID_AUTHOR_FIRST && t == ONE_PT_OBJECTID) {
+        o->first_ref = idx + 1u;
+    } else if (id == PRID_AUTHOR_LAST && t == ONE_PT_OBJECTID) {
+        o->last_ref = idx + 1u;
+    } else if (id == PRID_MODIFIED && t == ONE_PT_4BYTES && len == 4u) {
+        o->modified = rd_le32(value, 0);
+        o->has_modified = 1;
+    } else if (id == PRID_AUTHOR && t == ONE_PT_LEN_DATA && o->jcid == JCID_AUTHOR) {
+        author_name(c->b, o, value);
     } else if (id == PRID_TEXT_RUN_IDX && t == ONE_PT_LEN_DATA) {
         o->ridx_off = at;
         o->ridx_len = (size_t) len;
@@ -1450,6 +1555,7 @@ static int look_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *v
 *   2026-12-18  Bruli       Claude       One course: no early return (rule 17)
 *   2026-12-18  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       Walks author objects too, so their names are read
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1462,7 +1568,7 @@ static void look_walk(builder *b, bobj *o, one_fcr pset)
     o->fmt.colour = ONE_FMT_COLOUR_NONE;
     o->fmt.highlight = ONE_FMT_COLOUR_NONE;
     if (o->jcid == JCID_RICH_TEXT || o->jcid == JCID_OUTLINE_ELEM || o->jcid == JCID_PARA_STYLE ||
-        o->jcid == JCID_LIST) {
+        o->jcid == JCID_LIST || o->jcid == JCID_AUTHOR) {
         mem_fill(&cx, 0, sizeof cx);
         blk_init(&cx.blk, capctx_BID, sizeof cx);
         cx.b = b;
@@ -2366,6 +2472,7 @@ static one_kind map_kind(uint32_t jcid)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       Initialises the node's author name
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2378,11 +2485,12 @@ static one_node *new_node(builder *b, bobj *o)
     if (!n) { b->oom = 1; return (one_node *) 0; }
     mem_fill(n, 0, sizeof *n);
     blk_init(&n->blk, one_node_BID, sizeof *n);
-    /* the three 64-bit strings of a node are valid, empty descriptors from
-     * the start (zero bytes are not: the 64-bit form has its two marks) */
+    /* the 64-bit strings of a node are valid, empty descriptors from the
+     * start (zero bytes are not: the 64-bit form has its two marks) */
     dsc64_init(&n->image);
     dsc64_init(&n->ink);
     dsc64_init(&n->edit_text);
+    dsc64_init(&n->author);
     /* ... and so are its arrays (an array descriptor has its class) */
     arr_view(&n->runs, (void *) 0, sizeof(one_run), 0);
     arr_view(&n->run_fmts, (void *) 0, sizeof(one_fmt), 0);
@@ -2752,6 +2860,7 @@ static int kid_obj(builder *b, const bobj *o, size_t k, bobj *out)
 *   2026-12-18  Bruli       Claude       New (the formatting of paragraphs read)
 *   2026-12-18  Bruli       Claude       One course (rule 17); a sum written as what is left (rule 13); runs freed
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       An outline element's author and time, for the view's marks
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2822,6 +2931,18 @@ static void look_node(builder *b, const bobj *o, one_node *n)
         n->list = x.list_kind;
         n->list_char = x.list_char;
     }
+    /* who changed it last, or else who wrote it - the name OneNote shows
+     * beside it - and when it was changed */
+    if (n->kind == ONE_OUTLINE_ELEMENT) {
+        n->modified = o->modified;
+        n->has_modified = (uint32_t) o->has_modified;
+    }
+    if (aligned && n->kind == ONE_OUTLINE_ELEMENT && o->last_ref && kid_obj(b, o, o->last_ref - 1u, &x) &&
+        x.jcid == JCID_AUTHOR && x.author.dsc64$q_length)
+        n->author = x.author;
+    if (aligned && n->kind == ONE_OUTLINE_ELEMENT && !n->author.dsc64$q_length && o->first_ref &&
+        kid_obj(b, o, o->first_ref - 1u, &x) && x.jcid == JCID_AUTHOR && x.author.dsc64$q_length)
+        n->author = x.author;
 }
 
 /*

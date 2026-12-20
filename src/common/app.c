@@ -113,6 +113,7 @@ static const $DESCRIPTOR64_A(a_onenote_js, web_onenote_js);
 static const $DESCRIPTOR64_A(a_logo_png, systime_logo_png);
 static const $DESCRIPTOR64_A(a_favicon_ico, favicon_ico);
 #include "lo_profile.h"
+#include "oneauthor.h" /* who wrote a paragraph of OneNote, as OneNote shows it */
 #include "font.h"
 #include "viewer.h"
 #include "version.h"
@@ -7992,6 +7993,28 @@ static void onenote_document(rq *r, session *s, long want)
         ".el p[data-n]{position:relative;padding-inline-start:24px}"
         ".el p[data-n]::before{content:attr(data-n);position:absolute;inset-inline-start:0}"
         ".el img{display:block}"
+        /* who changed a paragraph last, as OneNote shows it (onehtml.c,
+         * para_open; oneauthor.h): after the paragraph, outside the
+         * outline, a bar of the person's colour - consecutive paragraphs
+         * of one person make one bar - and the initials at the top of a
+         * group, "Unknown" for nobody; over a paragraph the name, and where
+         * the editing page has put it, when (web/onenote.js). Not text of
+         * the page: the editing page reads the paragraph as before.
+         * "View, Hide Authors" takes it away (body.noauthors). Between
+         * the name and the time a middle dot, "\B7": the space after an
+         * escape ends it, so a second one is the space of the text. */
+        ".el p[data-ac]{position:relative}"
+        ".el p[data-ac]::after{content:\"\";position:absolute;top:0;bottom:0;left:100%;margin-left:10px;"
+        "padding-left:5px;border-left:2px solid #a19f9d;font:11px/16px \"Segoe UI\",sans-serif;color:#605e5c;"
+        "white-space:nowrap}"
+        ".el p[data-au]::after{content:attr(data-au)}"
+        ".el p[data-an]:hover::after{content:attr(data-an)}"
+        ".el p[data-ad]:hover::after{content:attr(data-an) \" \\B7  \" attr(data-ad)}"
+        ".el p[data-ac=\"0\"]::after{border-color:#e3008c}.el p[data-ac=\"1\"]::after{border-color:#10893e}"
+        ".el p[data-ac=\"2\"]::after{border-color:#0078d4}.el p[data-ac=\"3\"]::after{border-color:#ca5010}"
+        ".el p[data-ac=\"4\"]::after{border-color:#8764b8}.el p[data-ac=\"5\"]::after{border-color:#038387}"
+        ".el p[data-ac=\"6\"]::after{border-color:#c239b3}.el p[data-ac=\"7\"]::after{border-color:#986f0b}"
+        ".noauthors .el p[data-ac]::after{display:none}"
         ".ink{overflow:visible}"
         ".ink polyline{fill:none;stroke-linecap:round;stroke-linejoin:round}"
         ".ink .sq{stroke-linecap:square}"
@@ -10844,6 +10867,57 @@ static int onepage_title_ok(const struct dsc$descriptor *t)
 #define ONE_AUTHOR_LINE_MAX 128u
 
 /*
+* Function: one_author_clean
+*
+* Description: The user's name (name, UTF-8) as the worker gets it and so as a
+*              section records it (one_author_line): copied into line
+*              (ONE_AUTHOR_LINE_MAX bytes; another length is a program error),
+*              every control character turned into "?", cut at
+*              ONE_AUTHOR_LINE_MAX bytes where a character begins, so that no
+*              character is cut in two; *part is the piece of line that holds
+*              it. The answer to a change marks the paragraphs with the same
+*              name (onechange_answer), so that its initials and colour are
+*              those the view finds in the section.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name       dsc$descriptor *  const           IN
+*       line       dsc$descriptor *  const           IN
+*       part       dsc$descriptor *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name or line
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void one_author_clean(const struct dsc$descriptor *name, const struct dsc$descriptor *line,
+                             struct dsc$descriptor *part)
+{
+    DSC_IN(name);
+    DSC_IN(line);
+    size_t i, n = name->dsc$w_length;
+    unsigned int c;
+    PROGRAM_ERROR_IF(line->dsc$w_length != ONE_AUTHOR_LINE_MAX, "one_author_clean: a line of another length");
+    /* where to cut: at most the room, and back to the first byte of the
+     * character there (a UTF-8 continuation byte is 10xxxxxx) */
+    if (n > ONE_AUTHOR_LINE_MAX) {
+        n = ONE_AUTHOR_LINE_MAX;
+        while (n > 0 && (ch_at(name, n) & 0xC0u) == 0x80u) n--;
+    }
+    for (i = 0; i < n; i++) {
+        c = ch_at(name, i);
+        ch_put(line, i, c < 0x20u || c == 0x7Fu ? '?' : (char) c);
+    }
+    dsc_part(part, line, 0, n);
+}
+
+/*
 * Function: one_author_line
 *
 * Description: The user's name (name, UTF-8 from the host's CheckFileInfo:
@@ -10852,7 +10926,8 @@ static int onepage_title_ok(const struct dsc$descriptor *t)
 *              params, every control character - a line feed would end the line
 *              and begin the next parameter - turned into "?", and cut at
 *              ONE_AUTHOR_LINE_MAX bytes where a character begins, so that no
-*              character is cut in two. 1, or 0 (params full).
+*              character is cut in two (one_author_clean). 1, or 0 (params
+*              full).
 *
 * Parameters:
 *
@@ -10869,6 +10944,7 @@ static int onepage_title_ok(const struct dsc$descriptor *t)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-20  Bruli       Claude       New (the user's name as the worker's parameters carry it)
+*   2026-12-20  Bruli       Claude       Name cleaned by one_author_clean, shared with the answer
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10879,20 +10955,8 @@ static int one_author_line(buf *params, const struct dsc$descriptor *name)
     DSC_IN(name);
     char line_[ONE_AUTHOR_LINE_MAX];
     struct dsc$descriptor line, part;
-    size_t i, n = name->dsc$w_length;
-    unsigned int c;
-    /* where to cut: at most the room, and back to the first byte of the
-     * character there (a UTF-8 continuation byte is 10xxxxxx) */
-    if (n > sizeof line_) {
-        n = sizeof line_;
-        while (n > 0 && (ch_at(name, n) & 0xC0u) == 0x80u) n--;
-    }
     dsc_view(&line, line_, sizeof line_);
-    for (i = 0; i < n; i++) {
-        c = ch_at(name, i);
-        ch_put(&line, i, c < 0x20u || c == 0x7Fu ? '?' : (char) c);
-    }
-    dsc_part(&part, &line, 0, n);
+    one_author_clean(name, &line, &part);
     return buf_append(params, &part);
 }
 
@@ -11798,30 +11862,52 @@ static void onechange_done(rq *r, session *s, unsigned k, const struct dsc$descr
 *              keys - the change is made all the same, and the page treats its
 *              paragraphs as new the next time.
 *
+*              With the keys, who the change was written by (author, the name
+*              the worker was given: onenote_writer), as the view marks a
+*              paragraph (oneauthor.h; onehtml.c, para_open): "who":{"n": the
+*              name, "i": the initials, "c": the colour}, so that the page
+*              marks the paragraphs it sent with their text as written by that
+*              person without reading the page again. None where the name is
+*              not known (the changed paragraphs keep their marks then, as the
+*              writer keeps who wrote them).
+*
 * Parameters:
 *
 *       Parameter  Datatype            const/volatile  Input/Output/Both
 *       r          rq *                -               IN/OUT
 *       result     dsc64$descriptor *  const           IN
+*       author     dsc$descriptor *    const           IN
 *
-* Side effects: Stops the process with a stack dump (dsc_fatal) if result is
-*               not a valid descriptor.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if result or
+*               author are not a valid descriptor.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-20  Bruli       Claude       New (the paragraphs' identities after a change, for the page)
+*   2026-12-20  Bruli       Claude       Names the user, initials and colour ("who") for the marks
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static const struct dsc$descriptor *onechange_answer(rq *r, const struct dsc64$descriptor *result)
+static const struct dsc$descriptor *onechange_answer(rq *r, const struct dsc64$descriptor *result,
+                                                     const struct dsc$descriptor *author)
 {
     DSC64_IN(result);
+    DSC_IN(author);
     static const $DESCRIPTOR(k_head, "{\"ok\":true,\"keys\":[");
     static const $DESCRIPTOR(k_quote, "\"");
     static const $DESCRIPTOR(k_comma, ",");
     static const $DESCRIPTOR(k_end, "]}");
+    static const $DESCRIPTOR(k_who, "],\"who\":{\"n\":\"");
+    static const $DESCRIPTOR(k_ini, "\",\"i\":\"");
+    static const $DESCRIPTOR(k_col, "\",\"c\":");
+    static const $DESCRIPTOR(k_who_end, "}}");
+    uint8_t ini_[ONE_INITIALS_MAX];
+    char who_[ONE_AUTHOR_LINE_MAX];
+    struct dsc64$descriptor name64, ini;
+    struct dsc$descriptor ini_text, who, name;
+    size_t nini = 0;
     struct dsc$descriptor *json = rq_dsc(r), line;
     struct dsc64$descriptor piece;
     uint64_t at = 4, end, len = result->dsc64$q_length;  /* past "made" */
@@ -11840,7 +11926,29 @@ static const struct dsc$descriptor *onechange_answer(rq *r, const struct dsc64$d
         n++;
         at = end;
     }
-    ok = ok && $VMS_STATUS_SUCCESS(str$append(json, &k_end));
+    /* who wrote it, where the name is known: the name as the worker got
+     * it (one_author_clean), the initials and the colour made from it as
+     * the view makes them; the name and the initials escaped as text from
+     * outside is (json_text_append) */
+    dsc_view(&who, who_, sizeof who_);
+    one_author_clean(author, &who, &name);
+    dsc64_of(&name64, &name);
+    dsc64_view(&ini, ini_, sizeof ini_);
+    if (name.dsc$w_length) nini = one_author_initials(&name64, &ini);
+    if (ok && nini) {
+        $DESCRIPTOR_D(esc_name);
+        $DESCRIPTOR_D(esc_ini);
+        ok = $VMS_STATUS_SUCCESS(dsc64_text(&ini_text, &ini, 0, nini)) &&
+             $VMS_STATUS_SUCCESS(json_text_append(&esc_name, &name, PEOPLE_NAME_MAX)) &&
+             $VMS_STATUS_SUCCESS(json_text_append(&esc_ini, &ini_text, ONE_INITIALS_MAX)) &&
+             $VMS_STATUS_SUCCESS(str$concat(json, json, &k_who, &esc_name, &k_ini, &esc_ini, &k_col, DSC_END)) &&
+             $VMS_STATUS_SUCCESS(dsc_append_u64(json, one_author_colour(&name64))) &&
+             $VMS_STATUS_SUCCESS(str$append(json, &k_who_end));
+        str$free1_dx(&esc_name);
+        str$free1_dx(&esc_ini);
+    } else {
+        ok = ok && $VMS_STATUS_SUCCESS(str$append(json, &k_end));
+    }
     return ok ? json : &j_one_ok;
 }
 
@@ -11898,6 +12006,7 @@ static const struct dsc$descriptor *onechange_answer(rq *r, const struct dsc64$d
 *   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       The writer's name to the worker; the paragraphs' identities answered
+*   2026-12-20  Bruli       Claude       Passes the user's name to onechange_answer
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -12019,7 +12128,7 @@ static const struct dsc$descriptor *onechange_cobalt(rq *r, session *s, unsigned
                                              &l_one_unchanged, &l_again, &r_changing, tr, &sent);
                         if (answer == &j_one_ok) {
                             onechange_done(r, s, k, what, sent);
-                            answer = onechange_answer(r, &result.d);
+                            answer = onechange_answer(r, &result.d, author);
                         }
                     }
                 }

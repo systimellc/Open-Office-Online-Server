@@ -59,6 +59,7 @@
     <ClInclude Include="..\src\common\dscacc.h" />
     <ClInclude Include="..\src\common\font.h" />
     <ClInclude Include="..\src\common\lo_profile.h" />
+    <ClInclude Include="..\src\common\oneauthor.h" />
     <ClInclude Include="..\src\common\plat.h" />
     <ClInclude Include="..\src\common\proof.h" />
     <ClInclude Include="..\src\common\selftest_docs.h" />

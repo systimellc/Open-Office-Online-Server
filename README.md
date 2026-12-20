@@ -3608,7 +3608,7 @@ cd test
 make check
 ```
 
-- `unit`: 376 checks – descriptors and their validity checks (rule 15: what
+- `unit`: 494 checks – descriptors and their validity checks (rule 15: what
   is valid, a class D string whose length is not its block's, and in a
   child process the report and the end of a process that is handed an
   invalid descriptor), the STR$ semantics the code relies on
@@ -3637,7 +3637,8 @@ make check
   size, a colour and a style may have - and how each is written for
   LibreOffice -, pasted text, text from the worker as part of a JSON
   answer, and the bands and the packed form of a tile, which a second
-  implementation unpacks again. Its last
+  implementation unpacks again; of 1.0.1470, the initials and the colour
+  the OneNote view gives a paragraph's author (`oneauthor.h`). Its last
   check is that no block is left in any zone.
 - `check_stamp.py`: 66 checks – that every build gets version numbers of
   its own, without Windows: the edits of `tools/Set-BuildVersion.ps1` are
@@ -4942,6 +4943,31 @@ worker gets the name on the line after the change's first (`onechange 2`,
 `onepage 2`), control characters replaced and cut at 128 bytes; the
 writer takes up to 255 characters.
 
+**The authors in the view.** From 1.0.1470 the view shows them as OneNote
+does, whether it edits or not: beside each paragraph of an outline, outside
+it, a thin bar in the colour of who changed the paragraph last - the
+consecutive paragraphs of one person make one bar - with the initials at
+the top of the group (the first character of the name's first and of its
+last word, "Martin Brülisauer" MB, "Brülisauer, Martin" BM), and "Unknown"
+in the page's language for paragraphs that name nobody. Over a paragraph
+the bar shows the whole name; in the editing view also when it was
+changed, in the browser's clock and language. The file keeps only the
+name (the author object holds the name alone), so the initials and the
+colour are the view's: the colour one of eight, chosen by the name, so a
+person has the same one on every page and every day - it need not be the
+one OneNote shows for that person. The
+paragraph reads `AuthorMostRecent` (else `AuthorOriginal`) and
+`LastModifiedTime` of its element (`onemodel.c`); the marks are
+attributes of the paragraph that the style sheet draws (`onehtml.c`,
+`para_open`), not text of the page, so the editing page reads and sends
+the paragraph as before. After a change the editing page marks the
+paragraphs it wrote as the user's at once - the answer names the user,
+the initials and the colour (`"who"`, computed in one place for the view
+and the answer: `oneauthor.h`) - and makes the groups anew, without
+reading the page again. *View, Hide Authors* takes the marks away and
+keeps them away on the next page in the same browser (where the browser
+lets the page keep it); pressed again it brings them back.
+
 The log says
 `OneNote: page changed: <section>: <what> (<n> bytes by a Put Changes
 through cobalt)` - an outline added, an outline changed, a picture added,
@@ -4975,7 +5001,9 @@ paragraph (`one_pack.py`, `request_objects`): the new outline "Test
 Author"'s, the rewrite by "Second Editor" an hour later keeping "Test
 Author" and the old time on the kept paragraph and as first author of the
 changed one, the sample's own paragraph, which has no author, given none
-as its first. `check-one-page` and `check-one-outline` check a new page's
+as its first; and the view's marks: one group "Test Author", TA, then on
+the rewrite TA on the kept paragraph and a group "Second Editor", SE, at
+its top only, with the times of the changes. `check-one-page` and `check-one-outline` check a new page's
 title and a new outline's paragraphs the same way, the latter also on a
 page that already has the user's author object (none made again). The end-to-end test makes the changes
 through the test host - a conflict, a mislabeled picture, parts out of
@@ -4984,7 +5012,10 @@ and in Chromium: a word made bold with the ribbon, a paragraph made a
 Heading 2 with bullets, text saved at once with Ctrl+S (the tab row saying
 so, visible; the paragraph sent with `was`, given its new identity by the
 answer and named by it in the next change), who the test host's section
-says wrote a new page's title and an outline's paragraphs, Save with nothing to save, a new outline by a click, text dropped, a picture
+says wrote a new page's title and an outline's paragraphs, the view
+marking them "Test User", TU, in the colour the answer gives, and the
+sample's own "Unknown", the changed paragraph marked at once after Ctrl+S,
+*Hide Authors* kept for the next page and undone, Save with nothing to save, a new outline by a click, text dropped, a picture
 inserted, an outline moved by its bar and a picture by itself. Not verified here: that SharePoint and OneNote take the
 changes - try them on a copy of a notebook.
 

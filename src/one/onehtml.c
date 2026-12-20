@@ -9,6 +9,7 @@
  * buf_append_esc or base64 and can therefore never be markup itself.
  */
 #include "onehtml.h"
+#include "oneauthor.h"
 
 /* [MS-ONE] gives offsets and sizes in half-inch increments; a CSS pixel is
  * a 96th of an inch */
@@ -799,6 +800,74 @@ static int outline_simple(const one_node *n, int depth)
 }
 
 /*
+* Function: author_attrs
+*
+* Description: The attributes of who changed the paragraph of the element el
+*              last (para_open says which and why), appended to out; *au, the
+*              element of the outline's paragraph marked before (NULL: none),
+*              decides whether a group begins here, and becomes el. 1, or 0 if
+*              out has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       out        buf *        -               IN/OUT
+*       el         one_node *   const           IN
+*       au         one_node **  const           IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int author_attrs(buf *out, const one_node *el, const one_node **au)
+{
+    BLK_IN(out, buf);
+    static const $DESCRIPTOR(k_colour, " data-ac=\"");
+    static const $DESCRIPTOR(k_nobody, "u");
+    static const $DESCRIPTOR(k_name, "\" data-an=\"");
+    static const $DESCRIPTOR(k_initials, "\" data-ai=\"");
+    static const $DESCRIPTOR(k_group, "\" data-au=\"");
+    static const $DESCRIPTOR(k_at, "\" data-at=\"");
+    static const $DESCRIPTOR(k_unknown, "{{one.unknown}}");
+    static const $DESCRIPTOR(k_q, "\"");
+    /* seconds from 1970-01-01 to 1980-01-01, where Time32 begins */
+    const uint64_t epoch_1980 = 315532800u;
+    const one_node *prev = *au;
+    const struct dsc64$descriptor *name = &el->author;
+    uint8_t ini_[ONE_INITIALS_MAX], prev_ini_[ONE_INITIALS_MAX];
+    struct dsc64$descriptor ini, prev_ini;
+    size_t n = 0, prev_n = 0;
+    int known, ok, start;
+    dsc64_view(&ini, ini_, sizeof ini_);
+    dsc64_view(&prev_ini, prev_ini_, sizeof prev_ini_);
+    if (name->dsc64$q_length > 0) n = one_author_initials(name, &ini);
+    if (prev && prev->author.dsc64$q_length > 0) prev_n = one_author_initials(&prev->author, &prev_ini);
+    /* a name without a word has no initials: it is shown as nobody's -
+     * for the paragraph before too, so that both are judged alike */
+    known = n > 0;
+    /* a group begins with the first marked paragraph of the outline, and
+     * where the author is another than the one before - nobody being one
+     * author, as OneNote's "Unknown" bar runs on over such paragraphs */
+    start = !prev || (prev_n > 0) != known || (known && !dsc64_eq(&prev->author, name));
+    *au = el;
+    ok = buf_append(out, &k_colour) &&
+         (known ? buf_append_u64(out, one_author_colour(name)) : buf_append(out, &k_nobody)) &&
+         buf_append(out, &k_name) && (known ? esc_part(out, name, 0, name->dsc64$q_length) : buf_append(out, &k_unknown)) &&
+         buf_append(out, &k_initials) && (known ? esc_part(out, &ini, 0, n) : buf_append(out, &k_unknown));
+    if (ok && start)
+        ok = buf_append(out, &k_group) && (known ? esc_part(out, &ini, 0, n) : buf_append(out, &k_unknown));
+    if (ok && el->has_modified)
+        ok = buf_append(out, &k_at) && buf_append_u64(out, (uint64_t) el->modified + epoch_1980);
+    return ok && buf_append(out, &k_q);
+}
+
+/*
 * Function: para_open
 *
 * Description: Appends the opening tag of the paragraph of the run node t: <p>
@@ -817,14 +886,32 @@ static int outline_simple(const one_node *n, int depth)
 *              marks, the ampersand, the angle brackets) - the marker goes into
 *              the attribute as it is, unescaped.
 *
+*              Who changed it last, as OneNote shows it beside the paragraph
+*              (onepkg.c, "Who wrote a paragraph"; oneauthor.h): the colour of
+*              the bar (data-ac, 0 to ONE_AUTHOR_COLOURS - 1, "u" for nobody),
+*              the name (data-an) and the initials (data-ai) - "Unknown" in the
+*              page's language ({{one.unknown}}) for a paragraph whose element
+*              names nobody -, and the initials once more (data-au) where a
+*              group begins: OneNote draws one bar beside consecutive
+*              paragraphs of one person, the initials at its top. *au is the
+*              element of the last paragraph of the outline that was marked
+*              (NULL before the first), and becomes el's. When it was changed
+*              (data-at, seconds since 1970-01-01 UTC), where the element says,
+*              for the editing page to show in the person's time (web/
+*              onenote.js). The style sheet draws it all after the paragraph,
+*              outside its text (app.c): nothing of it is text of the page, and
+*              the editing page reads the paragraph's text as before. The name
+*              comes from the file and is escaped (esc_part).
+*
 * Parameters:
 *
-*       Parameter  Datatype    const/volatile  Input/Output/Both
-*       out        buf *       -               IN/OUT
-*       t          one_node *  const           IN
-*       el         one_node *  const           IN
-*       level      unsigned    -               IN
-*       num        uint32_t    -               IN
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       out        buf *        -               IN/OUT
+*       t          one_node *   const           IN
+*       el         one_node *   const           IN
+*       level      unsigned     -               IN
+*       num        uint32_t     -               IN
+*       au         one_node **  const           IN/OUT
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
 *               valid buf.
@@ -835,11 +922,13 @@ static int outline_simple(const one_node *n, int depth)
 *   2026-12-18  Bruli       Claude       New (paragraphs shown with their style, list and level)
 *   2026-12-18  Bruli       Claude       One course: no early return (rule 17); the comment names all it replaces
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       Marks who changed the paragraph last, as OneNote shows it
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int para_open(buf *out, const one_node *t, const one_node *el, unsigned level, uint32_t num)
+static int para_open(buf *out, const one_node *t, const one_node *el, unsigned level, uint32_t num,
+                     const one_node **au)
 {
     BLK_IN(out, buf);
     static const $DESCRIPTOR(k_p, "<p");
@@ -881,6 +970,7 @@ static int para_open(buf *out, const one_node *t, const one_node *el, unsigned l
              buf_append_u64(out, (uint64_t) (level - 1u) * LEVEL_PX) && buf_append(out, &k_px) &&
              (!t->has_pstyle || css_fmt(out, &t->pstyle)) && buf_append(out, &k_q);
     }
+    if (ok && level && el && au) ok = author_attrs(out, el, au);
     return ok && buf_append(out, &k_gt);
 }
 
@@ -1294,18 +1384,21 @@ static int ink_svg(buf *out, const one_node *n, int placed)
 *              list counts on while its items follow each other). rich: the
 *              outline's paragraphs may be rewritten by the editing page
 *              (outline_simple) - their level, style and list, and a picture's
-*              identity (data-c) and level, go into the markup for it.
+*              identity (data-c) and level, go into the markup for it. au: the
+*              element of the outline's last marked paragraph, for who wrote
+*              each (para_open); the caller sets it to NULL for each outline.
 *
 * Parameters:
 *
-*       Parameter  Datatype    const/volatile  Input/Output/Both
-*       out        buf *       -               IN/OUT
-*       n          one_node *  const           IN
-*       depth      int         -               IN
-*       el         one_node *  const           IN
-*       level      unsigned    -               IN
-*       num        uint32_t    -               IN
-*       rich       int         -               IN
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       out        buf *        -               IN/OUT
+*       n          one_node *   const           IN
+*       depth      int          -               IN
+*       el         one_node *   const           IN
+*       level      unsigned     -               IN
+*       num        uint32_t     -               IN
+*       rich       int          -               IN
+*       au         one_node **  const           IN/OUT
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
 *               valid buf.
@@ -1318,12 +1411,13 @@ static int ink_svg(buf *out, const one_node *n, int placed)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Runs, styles, lists and levels shown; what the editor rewrites marked
 *   2026-12-18  Bruli       Claude       One course: no early return (rule 17)
+*   2026-12-20  Bruli       Claude       Passes the author of the paragraph before to para_open
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int items(buf *out, const one_node *n, int depth, const one_node *el, unsigned level, uint32_t num,
-                 int rich)
+                 int rich, const one_node **au)
 {
     BLK_IN(out, buf);
     static const $DESCRIPTOR(k_p_end, "</p>\n");
@@ -1350,7 +1444,7 @@ static int items(buf *out, const one_node *n, int depth, const one_node *el, uns
              * real pages keep one between two pictures, and without it they
              * would touch */
             uint64_t m = shown_len(&n->text);
-            ok = para_open(out, n, el, level, num) && (m ? runs_append(out, n, m) : buf_append(out, &k_br)) &&
+            ok = para_open(out, n, el, level, num, au) && (m ? runs_append(out, n, m) : buf_append(out, &k_br)) &&
                  buf_append(out, &k_p_end);
         } else if (n->kind == ONE_IMAGE && n->image.dsc64$q_length && shown_mime(n->image_mime)) {
             uint64_t w = n->pos.has_w ? px_of(n->pos.w) : 0, h = n->pos.has_h ? px_of(n->pos.h) : 0;
@@ -1368,9 +1462,9 @@ static int items(buf *out, const one_node *n, int depth, const one_node *el, uns
                 /* an element: its content at its level, a number counting on
                  * from the numbered item just before it */
                 seq = c->list == ONE_LIST_NUMBER ? seq + 1u : 0u;
-                ok = items(out, c, depth + 1, c, n->kind == ONE_OUTLINE ? 1u : level + 1u, seq, rich);
+                ok = items(out, c, depth + 1, c, n->kind == ONE_OUTLINE ? 1u : level + 1u, seq, rich, au);
             } else {
-                ok = items(out, c, depth + 1, el, level, num, rich);
+                ok = items(out, c, depth + 1, el, level, num, rich, au);
             }
         }
     }
@@ -1625,6 +1719,7 @@ static int place(buf *out, float x, float y)
 *   2026-12-06  Bruli       Claude       Laid out as OneNote does: placed elements, ink
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       What the editing page may change is marked (data-o, data-p)
+*   2026-12-20  Bruli       Claude       Starts each outline's author groups anew
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1655,7 +1750,7 @@ static int page_html(buf *out, const one_node *page, size_t n)
     static const $DESCRIPTOR(k_cv_end, "</div>\n");
     static const $DESCRIPTOR(k_ink, "<p class=\"note\">{{one.ink}}</p>\n");
     static const $DESCRIPTOR(k_art_end, "</article>\n");
-    const one_node *c, *title = NULL, *run;
+    const one_node *c, *title = NULL, *run, *au;
     uint64_t last_y = 0, last_i = 0;
     int first = 1, rich;
     float mx = page->margin.has_x ? page->margin.x : MARGIN_X;
@@ -1720,7 +1815,10 @@ static int page_html(buf *out, const one_node *page, size_t n)
         } else if (!buf_append(out, &k_open_end)) {
             return 0;
         }
-        if (!(items(out, next, 0, (const one_node *) 0, 0u, 0u, rich) && buf_append(out, &k_div_end))) return 0;
+        /* each outline's authors from its first paragraph on (para_open) */
+        au = (const one_node *) 0;
+        if (!(items(out, next, 0, (const one_node *) 0, 0u, 0u, rich, &au) && buf_append(out, &k_div_end)))
+            return 0;
     }
     for (c = page->first_child; c; c = c->next)
         if (c->kind == ONE_INK && !ink_svg(out, c, 1)) return 0;

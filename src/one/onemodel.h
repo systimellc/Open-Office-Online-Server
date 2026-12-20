@@ -183,6 +183,17 @@ struct one_node {
     uint32_t list;
     uint32_t list_char;
 
+    /* Who wrote a paragraph (onepkg.c, "Who wrote a paragraph"), as its
+     * element says - ONE_OUTLINE_ELEMENT: author, the name of who changed it
+     * last (AuthorMostRecent) or else of who wrote it (AuthorOriginal),
+     * UTF-8, a string of the document's zone shared with the author object
+     * - empty where the element names neither; modified, when it was
+     * changed (LastModifiedTime, Time32: seconds since 1980-01-01 UTC),
+     * has_modified whether it says. What OneNote shows beside a paragraph,
+     * and the view shows the same (onehtml.c, para_open). */
+    struct dsc64$descriptor author;
+    uint32_t modified, has_modified;
+
     uint8_t  oid_guid[16];     /* the object's ExtendedGUID (identity)...   */
     uint32_t oid_n;            /*   ...and its n                            */
     uint32_t jcid;             /* the raw JCID, for diagnostics / fallback  */

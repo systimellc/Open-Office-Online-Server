@@ -50,6 +50,7 @@ static const unsigned char *twf_bytes(wfrd *r, size_t n)
 #include "plat.h"
 #include "session.h"
 #include "version.h"
+#include "oneauthor.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -3291,6 +3292,46 @@ static void t_utf16(void)
     str$free1_dx(&back);
 }
 
+/* who wrote a paragraph of OneNote, as OneNote shows it (oneauthor.h):
+ * the initials of a name and the colour of its bar */
+static int initials_are(const char *name, const char *want)
+{
+    uint8_t out_[ONE_INITIALS_MAX];
+    struct dsc64$descriptor nm, out;
+    size_t n;
+    dsc64_view(&nm, (void *) name, strlen(name));
+    dsc64_view(&out, out_, sizeof out_);
+    n = one_author_initials(&nm, &out);
+    return n == strlen(want) && !memcmp(out_, want, n);
+}
+
+static void t_authors(void)
+{
+    struct dsc64$descriptor a, b;
+    unsigned int k, c, seen = 0;
+    char name[32];
+    printf("== OneNote authors: initials and colour (oneauthor.h)\n");
+    CHECK(initials_are("Martin Br\xc3\xbclisauer", "MB"), "\"Martin Brülisauer\": MB");
+    CHECK(initials_are("Br\xc3\xbclisauer, Martin", "BM"), "\"Brülisauer, Martin\": BM, the comma parts words");
+    CHECK(initials_are("test user", "TU"), "\"test user\": TU, ASCII letters as capitals");
+    CHECK(initials_are("Administrator", "A"), "one word: one character");
+    CHECK(initials_are("  Anna   Maria  Meier ", "AM"), "the first word's and the last word's, blanks around ignored");
+    CHECK(initials_are("\xc3\x96lz \xc3\x89mile", "\xc3\x96\xc3\x89"), "characters of two bytes kept whole");
+    CHECK(initials_are("\xe5\xbc\xa0 \xe4\xbc\x9f", "\xe5\xbc\xa0\xe4\xbc\x9f"), "characters of three bytes kept whole");
+    CHECK(initials_are("", "") && initials_are(" ,  ", ""), "no word: no initials (shown as Unknown)");
+    dsc64_view(&a, (void *) "Test User", 9);
+    dsc64_view(&b, (void *) "Test User", 9);
+    CHECK(one_author_colour(&a) == one_author_colour(&b) && one_author_colour(&a) < ONE_AUTHOR_COLOURS,
+          "a name's colour is the same each time, and one of the style sheet's");
+    for (k = 0; k < 64; k++) {
+        snprintf(name, sizeof name, "Person %u", k);
+        dsc64_view(&a, name, strlen(name));
+        c = one_author_colour(&a);
+        seen |= 1u << c;
+    }
+    CHECK(seen == (1u << ONE_AUTHOR_COLOURS) - 1u, "sixty-four names use every colour");
+}
+
 int main(void)
 {
     /* The runtime checks the trailer of every block of a zone, but by
@@ -3327,6 +3368,7 @@ int main(void)
     t_sessions();
     t_diag();
     t_uitext();
+    t_authors();
     /* Each test above frees what it allocated. What a zone still holds
      * now, the code under test has lost: this is the leak check of the
      * product code, which LeakSanitizer cannot do (tdsc.h). */

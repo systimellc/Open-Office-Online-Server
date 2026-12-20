@@ -4001,7 +4001,7 @@ def onenote_change_checks(logpath, form, hdr, sample):
                     % okey.encode(), art, re.S)
     paras = re.findall(rb'<p data-k="([0-9a-f]{32}\.[0-9]+)"([^>]*)>(.*?)</p>', box.group(1)) if box else []
     keys = [p[0].decode() for p in paras]
-    check(st == 200 and a == {"ok": True, "keys": keys} and len(paras) == 2 and keys[0] == hkey and
+    check(st == 200 and changed(a) and a["keys"] == keys and len(paras) == 2 and keys[0] == hkey and
           keys[1] != bkey and paras[0][2] == b"Typed heading" and paras[1][2] == b"Rewritten second" and
           b'data-li="n"' in paras[1][1] and b'data-l="2"' in paras[1][1] and
           "OneNote: page changed: A Changes.one: an outline changed (" in open(logpath).read(),
@@ -4010,6 +4010,18 @@ def onenote_change_checks(logpath, form, hdr, sample):
     who = onenote_authors(FILES["chsec"]["content"], keys)
     check(who["names"] == ["Test User"] and who["paras"] == [("Test User", "Test User")] * 2,
           "the rewrite by the same user: the page's author object referenced again, none made (%s)" % who)
+    # the view marks them as OneNote does (onehtml.c, para_open): the name,
+    # the initials, the colour the answer gave, the initials once at the top
+    marks = [dict(re.findall(rb' data-a([cniu])="([^"]*)"', p[1])) for p in paras]
+    check(len(marks) == 2 and all(m.get(b"n") == b"Test User" and m.get(b"i") == b"TU" for m in marks) and
+          marks[0].get(b"u") == b"TU" and b"u" not in marks[1] and isinstance(a, dict) and
+          all(m.get(b"c") == str(a.get("who", {}).get("c")).encode() for m in marks),
+          "the view marks both paragraphs \"Test User\", TU, in the colour of the answer, the initials once (%s)"
+          % marks)
+    st2, h2, page0 = req("GET", base + "s0.html", port=SWITCH_PORT)
+    check(b'data-an="Unknown" data-ai="Unknown" data-au="Unknown"' in page0 and b"{{one.unknown}}" not in page0,
+          "the sample's own paragraphs, which name nobody, are marked \"Unknown\" in the page's language, as "
+          "OneNote marks them")
     content = FILES["chsec"]["content"]
     st, a = change("outline %s %s 0 0 0\npara 1 1 0 %s\n" % (g, okey, "0" * 32 + ".7"))
     check(st == 200 and a == {"ok": False, "why": "conflict"} and FILES["chsec"]["content"] == content and
@@ -4152,10 +4164,16 @@ def onenote_clipboard_browser_checks(src):
 def changed(a):
     """an outline's change made, as the server answers it (app.c,
     onechange_answer): ok, with the identity of each paragraph after it -
-    a list of the view's form of identities (data-k)"""
+    a list of the view's form of identities (data-k) - and who wrote it, as
+    the view marks a paragraph (oneauthor.h): the test host's user, "Test
+    User", TU, a colour of the style sheet's"""
     keys = a.get("keys") if isinstance(a, dict) else None
-    return (isinstance(a, dict) and a.get("ok") is True and set(a) == {"ok", "keys"} and isinstance(keys, list) and
-            len(keys) > 0 and all(isinstance(k, str) and re.match(r"^[0-9a-f]{32}\.[0-9]{1,10}$", k) for k in keys))
+    who = a.get("who") if isinstance(a, dict) else None
+    return (isinstance(a, dict) and a.get("ok") is True and set(a) == {"ok", "keys", "who"} and
+            isinstance(keys, list) and len(keys) > 0 and
+            all(isinstance(k, str) and re.match(r"^[0-9a-f]{32}\.[0-9]{1,10}$", k) for k in keys) and
+            isinstance(who, dict) and set(who) == {"n", "i", "c"} and who["n"] == "Test User" and who["i"] == "TU" and
+            isinstance(who["c"], int) and 0 <= who["c"] <= 7)
 
 
 def onenote_change_browser_checks(base):
@@ -4281,6 +4299,17 @@ def onenote_change_browser_checks(base):
             now = state()
         except Exception as e:
             errs.append("Ctrl+S: %s" % e)
+        # who changed it, marked at once as OneNote marks it (onenote.js,
+        # authorMark): the name, initials and colour of the answer, the
+        # time in the browser's clock; the initials where the group begins
+        mark = last.evaluate("""function (p) {
+            var a = window.getComputedStyle(p, '::after');
+            return [p.getAttribute('data-an'), p.getAttribute('data-ai'), p.getAttribute('data-ac'),
+                    !!p.getAttribute('data-ad'), a.display, a.borderLeftStyle]; }""")
+        check(isinstance(a, dict) and mark[:4] == ["Test User", "TU", str(a.get("who", {}).get("c")), True] and
+              mark[4] != "none" and mark[5] == "solid",
+              "the changed paragraph is marked at once as the user's, in the answer's colour, with a bar beside "
+              "it (%s)" % mark)
         # the paragraph takes the identity the answer gives it (1.0.1430),
         # and its next change names it as the paragraph it was - so the
         # writer keeps who wrote it first (onepkg.c, "Who wrote a paragraph")
@@ -4302,12 +4331,29 @@ def onenote_change_browser_checks(base):
               "gives it, and its next change names that one (%s -> %s)" % (shown, keyed))
         pg.click(".rib .rsave")
         nothing = state()
+        # View, Hide Authors: the marks away, the button pressed; kept for
+        # the next page of this browser (checked below)
+        pg.click(".rib .rtab:text-is('View')")
+        pg.click(".rib .rbtn:has-text('Hide Authors')")
+        hidden = pg.evaluate("""[document.body.className.indexOf('noauthors') >= 0,
+            window.getComputedStyle(document.querySelector('.el p[data-ac]'), '::after').display,
+            [].filter.call(document.querySelectorAll('.rib .rbtn'), function (b) {
+                return b.textContent === 'Hide Authors' && / on$/.test(b.className); }).map(function (b) {
+                return b.getAttribute('aria-pressed'); })[0] || null]""")
         pg.click(".rib .rtab:text-is('File')")
         filetab = pg.evaluate("""[].map.call(document.querySelectorAll('.rtb')[0].querySelectorAll('button'),
                                              function (x) { return x.textContent; })""")
         pg.goto(url)
         kept = pg.evaluate("[].some.call(document.querySelectorAll('.el[data-o] p'), function (p) {"
                            " return / kept by Ctrl\\+S and named$/.test(p.textContent); })")
+        still = pg.evaluate("document.body.className.indexOf('noauthors') >= 0")
+        pg.click(".rib .rtab:text-is('View')")
+        pg.click(".rib .rbtn:has-text('Hide Authors')")
+        shown_again = pg.evaluate("""[document.body.className.indexOf('noauthors') >= 0,
+            window.getComputedStyle(document.querySelector('.el p[data-ac]'), '::after').display]""")
+        check(hidden == [True, "none", "true"] and still and shown_again[0] is False and shown_again[1] != "none",
+              "View, Hide Authors takes the marks away and shows the button pressed; the next page of this browser "
+              "keeps them away; pressed again, they are back (%s %s %s)" % (hidden, still, shown_again))
         check(st == 200 and changed(a) and now == ["Saved", True, True] and kept,
               "Ctrl+S sends an outline's change at once; the tab row says it is saved, visible above the page; "
               "it is there when the page is read again (%s %s %s %s)" % (st, a, now, kept))
@@ -4777,6 +4823,14 @@ def onenote_view_checks(logpath):
           "each title and paragraph is marked with its run's identity (data-k) - the one-byte text of a page made "
           "in a browser too -, and nothing is editable in the view %s" % [k[:2] for k in keys])
     body = re.sub(rb' data-k="[0-9a-f]{32}\.[0-9]+"', b"", body)
+    # who changed each paragraph last, beside it as OneNote shows it
+    # (onehtml.c, para_open): these pages name nobody, so "Unknown", in the
+    # page's language, the initials once at the top of each outline
+    authors = re.findall(rb'<p [^>]*?((?: data-a[cniu]="[^"]*")+)>', body)
+    check(authors == [b' data-ac="u" data-an="Unknown" data-ai="Unknown" data-au="Unknown"'] * 2,
+          "each outline's paragraphs are marked as OneNote marks those that name nobody: Unknown, at the top of the "
+          "outline %s" % authors)
+    body = re.sub(rb' data-a[cniut]="[^"]*"', b"", body)
     # a paragraph's look - its level, style and list, the style's font -
     # and what the editing page may change (onehtml.c, para_open,
     # page_html) are checked with the editing view; here they are left out

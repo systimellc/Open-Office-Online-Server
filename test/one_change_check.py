@@ -133,6 +133,13 @@ def authors_made(request):
     return [P.author_name(o) for o in P.request_objects(request).values() if o.get("jcid") == P.JCID_AUTHOR]
 
 
+def marks(attrs):
+    """who the view says changed a paragraph last (onehtml.c, para_open):
+    its data-ac, data-an, data-ai, data-au and data-at, by name without the
+    "data-a"; a mark it does not have is not in it"""
+    return dict(re.findall(r' data-a([cniut])="([^"]*)"', attrs))
+
+
 def key_of(attrs):
     """a paragraph's or a picture's identity from its attributes, or None"""
     m = re.search(r' data-[kc]="([0-9a-f]{32}\.[0-9]+)"', attrs)
@@ -212,6 +219,13 @@ def main(argv):
         check(authors_made(req) == ["Test Author"], "one author object made: \"Test Author\" (%r)" % authors_made(req))
         check(len(who) == 10 and all(w == ("Test Author", "Test Author", T_CREATED, T_CREATED) for w in who.values()),
               "every paragraph first and last written by \"Test Author\", created and changed at the change's time")
+        m = [marks(a) for a, _ in ps]
+        at = str(T_CREATED + 315532800)
+        check(all(x.get("n") == "Test Author" and x.get("i") == "TA" and x.get("c") == m[0].get("c") and
+                  x.get("t") == at for x in m) and m[0].get("c", "u") in "01234567" and
+              [x.get("u") for x in m] == ["TA"] + [None] * 9,
+              "the view marks every paragraph as OneNote does: \"Test Author\", TA, one colour, the change's time; "
+              "the initials once, at the top of the one group (%r)" % m[:2])
     elif op == "rewrite":
         check(len(b1) == len(b0) and b1[:-1] == b0[:-1], "the page's other boxes are as they were")
         o0 = re.match(r'<div class="el"( data-o="[^"]*")? style="([^"]*)"', b0[-1])
@@ -240,6 +254,13 @@ def main(argv):
               "\"Second Editor\" now (%r)" % (who.get(k[1]),))
         check(who.get(k[2]) == ("Second Editor", "Second Editor", T_LATER, T_LATER),
               "the new bullet \"Second Editor\"'s alone, made now (%r)" % (who.get(k[2]),))
+        m = [marks(a) for a, _ in p1]
+        check([(x.get("n"), x.get("i"), x.get("u")) for x in m] ==
+              [("Test Author", "TA", "TA"), ("Second Editor", "SE", "SE"), ("Second Editor", "SE", None)] and
+              m[1].get("c") == m[2].get("c") and m[0].get("t") == str(T_CREATED + 315532800) and
+              m[1].get("t") == m[2].get("t") == str(T_LATER + 315532800),
+              "the view: the kept paragraph TA, then a group of \"Second Editor\" - SE at its top only - changed an "
+              "hour later (%r)" % m)
     elif op == "rewrite-first":
         check(len(b1) == len(b0) and b1[1:] == b0[1:], "the page's other boxes are as they were")
         p0, p1 = paras(b0[0]), paras(b1[0])
@@ -259,6 +280,9 @@ def main(argv):
               "the text last written by \"Test Author\", first by nobody: the sample's paragraph has no author "
               "and none is made up for it (%r)" % (text,))
         check(pic is not None and pic[:2] == (None, None), "the kept picture with no author, as before (%r)" % (pic,))
+        m = marks(p1[0][0]) if p1 else {}
+        check(m.get("n") == "Test Author" and m.get("u") == "TA" and "data-a" not in img1[0] if img1 else False,
+              "the view: the text \"Test Author\"'s, who changed it last; the picture without a mark (%r)" % m)
     elif op == "picture":
         check(b1[:-1] == b0, "the page's other boxes are as they were")
         pic = b1[-1] if len(b1) == len(b0) + 1 else ""

@@ -512,7 +512,8 @@
     link: 'M8 12l4-4M7 9l-2 2a2.5 2.5 0 004 4l2-2M13 11l2-2a2.5 2.5 0 00-4-4l-2 2',
     pen: 'M4 16l2-6 8-8 4 4-8 8zM4 16l4-2', reader: 'M3 5h6v11H3zM11 5h6v11h-6zM9 5c1 0 1 1 2 0',
     collapse: 'M5 12l5-5 5 5', save: 'M4 3h10l3 3v11H4zM7 3v4h6V3M7 17v-5h7v5',
-    print: 'M6 8V3h8v5M6 14H3V8h14v6h-3M6 11h8v6H6z'
+    print: 'M6 8V3h8v5M6 14H3V8h14v6h-3M6 11h8v6H6z',
+    authors: 'M5 7a3 3 0 106 0 3 3 0 10-6 0M2 17c0-3 3-5 6-5s6 2 6 5M16 4v13'
   };
   function icon(name) {
     var ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), path;
@@ -751,8 +752,17 @@
     button(g, 'js.one.rib.pen', 'pen', true, null, true);
   }
   function buildView(b) {
-    var g = group(b, 'js.one.rib.gview');
+    var g = group(b, 'js.one.rib.gview'), hide;
     button(g, 'js.one.rib.reader', 'reader', true, null, true);
+    hide = button(group(b, 'js.one.rib.gauthors'), 'js.one.rib.authors', 'authors', true, function (btn) {
+      var now = !/(^| )noauthors\b/.test(body.className);
+      authorsShow(now);
+      btn.className = now ? 'rbtn big on' : 'rbtn big';
+      btn.setAttribute('aria-pressed', now ? 'true' : 'false');
+    }, true);
+    hide.title = T('js.one.rib.authorstip');
+    hide.className = authorsHidden() ? 'rbtn big on' : 'rbtn big';
+    hide.setAttribute('aria-pressed', authorsHidden() ? 'true' : 'false');
   }
 
   /* File: Save and Print, as far as this version has them */
@@ -1108,6 +1118,66 @@
     return s;
   }
 
+  /* ---- who changed a paragraph last ------------------------------------- */
+  /* The view marks each paragraph of an outline as OneNote does (onehtml.c,
+   * para_open): data-an the name, data-ai the initials, data-ac the colour
+   * of the bar, data-au the initials where a group of one person's
+   * paragraphs begins, data-at when it was changed (seconds since 1970);
+   * the style sheet draws them beside the paragraph. Here: the time in the
+   * person's own clock and language (data-ad, shown with the name over a
+   * paragraph); after a change, the paragraphs it wrote marked as written
+   * by the user the server names (app.c, onechange_answer: "who"), and the
+   * groups of the outline made anew - without reading the page again. */
+  function authorTime(p) {
+    var at = parseInt(p.getAttribute('data-at') || '', 10);
+    if (at > 0) {
+      try { p.setAttribute('data-ad', new Date(at * 1000).toLocaleString()); } catch (e) { /* no date then */ }
+    }
+  }
+  var timed = document.querySelectorAll('.el p[data-at]'), t0;
+  for (t0 = 0; t0 < timed.length; t0++) authorTime(timed[t0]);
+  /* "who" as the server sends it, checked: a name, initials of at most two
+   * characters, a colour of the style sheet's */
+  function whoOk(w) {
+    return !!w && typeof w.n === 'string' && w.n.length > 0 && w.n.length <= 512 && typeof w.i === 'string' &&
+           w.i.length > 0 && w.i.length <= 8 && typeof w.c === 'number' && w.c >= 0 && w.c <= 7 &&
+           Math.floor(w.c) === w.c;
+  }
+  function authorMark(p, w) {
+    p.setAttribute('data-an', w.n);
+    p.setAttribute('data-ai', w.i);
+    p.setAttribute('data-ac', String(w.c));
+    p.setAttribute('data-at', String(Math.floor(new Date().getTime() / 1000)));
+    authorTime(p);
+  }
+  /* the groups of an outline: the initials (data-au) on a paragraph whose
+   * author is not the one of the marked paragraph before it */
+  function authorGroups(box) {
+    var ps = paras(box), k, prev = null, name;
+    for (k = 0; k < ps.length; k++) {
+      if (ps[k].nodeName === 'P' && ps[k].getAttribute('data-ac') !== null) {
+        name = ps[k].getAttribute('data-an');
+        if (prev !== null && name === prev) ps[k].removeAttribute('data-au');
+        else ps[k].setAttribute('data-au', ps[k].getAttribute('data-ai') || '');
+        prev = name;
+      }
+    }
+  }
+  /* View, Hide Authors: the marks taken away, and left away on the next
+   * page of this browser too, as OneNote keeps it (where the browser lets
+   * the page keep it) */
+  /* (the key a literal in both: the ribbon, built above, asks before this
+   * part of the script has run, and only the functions are there then) */
+  function authorsHidden() {
+    try { return window.localStorage.getItem('oos.one.noauthors') === '1'; } catch (e) { return false; }
+  }
+  function authorsShow(hide) {
+    if (hide && !/(^| )noauthors\b/.test(body.className)) body.className += ' noauthors';
+    if (!hide) body.className = body.className.replace(/(^| )noauthors\b/g, '');
+    try { window.localStorage.setItem('oos.one.noauthors', hide ? '1' : '0'); } catch (e) { /* this page only */ }
+  }
+  if (authorsHidden()) authorsShow(true);
+
   /* ---- the outlines the page rebuilds ----------------------------------- */
   /* the outlines changed and not yet sent, the moves not yet sent (an
    * outline's text before its place: both are made on the section as the
@@ -1284,6 +1354,11 @@
             used[k].removeAttribute('data-k');
             used[k].oneShown = undefined;
           }
+        }
+        /* what went as new text was written by the user now */
+        if (a && whoOk(a.who)) {
+          for (k = 0; k < used.length; k++) authorMark(used[k], a.who);
+          authorGroups(box);
         }
         box.className = box.className.replace(/ unsaved\b/g, '');
       } else if (dirty.indexOf(box) < 0 && !/ unsaved\b/.test(box.className)) {
