@@ -93,6 +93,7 @@ void sess_set_free_hook(sess_free_fn fn)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Its check of s strict: NULL passed it, and no caller hands it one
+*   2026-12-20  Bruli       Claude       The user's name and id (who is editing) are given back
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -123,6 +124,8 @@ static void free_session(session *s)
     str$free1_dx(&s->error);
     str$free1_dx(&s->edit_error);
     str$free1_dx(&s->ref);
+    str$free1_dx(&s->user_name);
+    str$free1_dx(&s->user_id);
     plat_mutex_free(&s->work);
     plat_mutex_free(&s->line);
     plat_mutex_free(&s->load);
@@ -363,6 +366,7 @@ static session *anon_victim(unsigned *slot)
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       A session is a control block (dsc.h): its head made with it
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       The user's name and id (who is editing) start empty
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -404,6 +408,7 @@ session *sess_new(int anon)
     dsc_init(&s->note);
     dsc_init(&s->jobdir); dsc_init(&s->pdf); dsc_init(&s->error); dsc_init(&s->ref);
     dsc_init(&s->edit_error);
+    dsc_init(&s->user_name); dsc_init(&s->user_id);
     plat_mutex_init(&s->work);
     plat_mutex_init(&s->line);
     plat_mutex_init(&s->load);

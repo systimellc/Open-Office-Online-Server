@@ -21,6 +21,11 @@ PAGE is the page's number from 1, the text the paragraphs, "|" between them
      paragraphs in their order, and everything the page had before; every
      other page reads as before. (one_html leaves an empty paragraph out of
      its page: those are compared without it.)
+  4. the paragraphs written by "Test Author" (one_outline_test's name): every
+     element the request writes references an author object of that name
+     as its first and its last author - the one the page already has (the
+     title of a page one_page_test made), or else the one author object the
+     request makes.
 """
 import html
 import os
@@ -83,6 +88,17 @@ def main(argv):
           and all(p1[i] == p0[i] for i in range(len(p0)) if i != page - 1),
           "everything the page had is still there, and every other page reads as before (%d -> %d outlines)"
           % (len(old_els), len(new_els)))
+    objs, olds = P.request_objects(req), P.section_objects(pkg)
+    made = [P.author_name(o) for o in objs.values() if o.get("jcid") == P.JCID_AUTHOR]
+    had = [k for k, o in olds.items() if P.author_name(o) == "Test Author"]
+    elems = [P.object_props(o) or {} for o in objs.values() if o.get("jcid") == P.JCID_ELEMENT]
+
+    def name(ref):
+        return P.author_name(objs.get(ref, olds.get(ref, {}))) if ref else None
+    check(made == ([] if had else ["Test Author"]) and elems and
+          all(name(e.get(P.PRID_AUTHOR_FIRST)) == name(e.get(P.PRID_AUTHOR_LAST)) == "Test Author" for e in elems),
+          "the paragraphs written by \"Test Author\" (%d elements): %s" %
+          (len(elems), "the page's own author object, none made" if had else "one author object made"))
     print("ALL CHECKS PASSED" if not fails else "%d check(s) FAILED" % fails)
     return 1 if fails else 0
 

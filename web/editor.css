@@ -41,6 +41,41 @@ header .tools button{font:inherit;padding:3px 12px;border:1px solid #008c95;bord
 background:#008c95;color:#fff;cursor:pointer;flex:none}
 header .tools button:hover{background:#006d75;border-color:#006d75}
 header .close{margin-left:0;flex:none}
+/* When the bar is too narrow the document's name gives way first, down to
+   a few letters, and the status after it (it is cut with "..."); Save,
+   Close and the circles of who else is editing never do. Shrunk in
+   proportion instead - as both would by default - the tools were pressed
+   under their own content and Save lay over Close on a phone. */
+header .doc{flex-shrink:1000;min-width:3em}
+
+/* ---- who else is editing (editor.js, people): their circles before the
+   status, a little over each other as Office shows them - by 4 pixels, the
+   white ring and as much again, so that no circle covers a letter of the
+   one before it (by 8 the second letter was cut) - each in the
+   colour the server gave its person (app.c, people_join) - all ten with
+   white letters at a contrast of at least 4.5 to 1 - and the list behind
+   them */
+header .people{position:relative;display:flex;align-items:center;flex:none}
+header .tools .people .pp{display:flex;align-items:center;padding:2px;border:0;border-radius:16px;
+background:none;color:inherit}
+header .tools .people .pp:hover,header .tools .people .pp[aria-expanded=true]{background:#e6f4f5}
+.people .av{display:inline-block;width:28px;height:28px;border-radius:50%;border:2px solid #fff;
+color:#fff;font:600 12px/28px "Segoe UI",system-ui,sans-serif;text-align:center;flex:none;
+box-sizing:content-box;margin-inline-start:-4px;letter-spacing:0;overflow:hidden}
+.people .pp .av:first-child{margin-inline-start:0}
+.people .av.more{background:#605e5c}
+.people .p0{background:#0078d4}.people .p1{background:#b4009e}.people .p2{background:#107c10}
+.people .p3{background:#c43e1c}.people .p4{background:#5c2d91}.people .p5{background:#00827a}
+.people .p6{background:#a4262c}.people .p7{background:#8764b8}.people .p8{background:#986f0b}
+.people .p9{background:#4f6bed}
+.people .plist{position:absolute;top:calc(100% + 8px);inset-inline-end:0;z-index:30;min-width:220px;
+max-width:320px;padding:8px 0;background:#fff;color:#1f1f1f;border-radius:4px;
+box-shadow:0 6px 16px rgba(0,0,0,.22)}
+.people .plist p{margin:0;padding:4px 14px 6px;font-weight:600;font-size:.9em;color:#605e5c}
+.people .plist ul{margin:0;padding:0;list-style:none}
+.people .plist li{display:flex;align-items:center;gap:10px;padding:6px 14px}
+.people .plist .av{margin:0;border:0;width:28px}
+.people .plist .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* ---- the ribbon */
 #ribbon{flex:none;background:#fff;border-bottom:1px solid #d2d0ce;user-select:none;-webkit-user-select:none}
@@ -325,6 +360,10 @@ header .tools{gap:.4em}
 header .logo{height:28px}
 header .tools #status{max-width:5.5em;font-size:.8em}
 header .tools button,header .close{padding:3px 8px}
+/* the list of who is editing under the bar, as wide as the window: under
+   its circle, which is left of the middle here, it would begin left of
+   the window */
+.people .plist{position:fixed;top:52px;left:8px;right:8px;min-width:0}
 #bar #s-words{display:none}
 }
 /* ---- a finger instead of a mouse: larger things to hit */

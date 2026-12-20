@@ -37,10 +37,17 @@
  *   fwd_clients      takes an X-Forwarded-For header for a list of
  *                    addresses exactly when the C library's own parser of
  *                    addresses does, and shows what that one would show
+ *   wopi_token_ok    takes a token exactly when a plain reading of RFC
+ *                    6750's b64token does, names the first byte that does
+ *                    not fit, and what it takes makes an Authorization
+ *                    value that may be sent (http_field_ok) - no CR, no LF
+ *                    (security review 2026-12-20, finding 1)
  */
 #include "fuzz.h"
 #include "text.h"
 #include "json.h"
+#include "wopi.h"
+#include "plat.h"
 #include <arpa/inet.h>
 
 /* ---- log_clean ---------------------------------------------------------- */
@@ -368,6 +375,36 @@ static void check_fwd(const struct dsc$descriptor *in)
     str$free1_dx(&out);
 }
 
+/* ---- wopi_token_ok -------------------------------------------------------- */
+static int b64token_char(unsigned char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' ||
+           c == '_' || c == '~' || c == '+' || c == '/';
+}
+
+static void check_token(const struct dsc$descriptor *in)
+{
+    static const $DESCRIPTOR(k_bearer, "Bearer ");
+    const unsigned char *p = (const unsigned char *) in->dsc$a_pointer;
+    size_t n = in->dsc$w_length, body = n, first, i, at = 0;
+    int ok;
+    $DESCRIPTOR_D(auth);
+    /* the plain reading: 1*b64char *"=" - the "=" from the end, then the
+     * first byte before them that is not one of the characters */
+    while (body > 0 && p[body - 1] == '=') body--;
+    for (first = 0; first < body && b64token_char(p[first]); first++) {}
+    ok = wopi_token_ok(in, &at);
+    FZ_REQUIRE(ok == (body > 0 && first == body), "wopi_token_ok agrees with a plain reading of RFC 6750's b64token");
+    if (!ok) FZ_REQUIRE(at == (body > 0 ? first : n), "a refused token: the first byte that does not fit is named");
+    if (ok) {
+        for (i = 0; i < n; i++)
+            FZ_REQUIRE(p[i] > 0x20 && p[i] < 0x7F, "a token taken has no control character, space or byte beyond ASCII");
+        FZ_REQUIRE($VMS_STATUS_SUCCESS(str$concat(&auth, &k_bearer, in, DSC_END)) && http_field_ok(&auth, 0),
+                   "a token taken makes an Authorization value that may be sent as it is");
+    }
+    str$free1_dx(&auth);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     struct dsc$descriptor in = fz_view(data, size);
@@ -386,6 +423,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         check_base64(data, size, 1);
         check_params(&in);
         check_fwd(&in);
+        check_token(&in);
         FZ_END();
     }
     return 0;

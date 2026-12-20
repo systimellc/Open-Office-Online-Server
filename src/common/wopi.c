@@ -411,6 +411,84 @@ int wopi_corr_new(struct dsc$descriptor *out)
 }
 
 /*
+* Function: token_char
+*
+* Description: Whether c is one of the characters of a Bearer token before its
+*              closing "=": RFC 6750 (2.1) b64token - the letters, the digits
+*              and - . _ ~ + /.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       c          unsigned int  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (security review 2026-12-20, finding 1: what a Bearer token holds)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int token_char(unsigned int c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' ||
+           c == '_' || c == '~' || c == '+' || c == '/';
+}
+
+/*
+* Function: wopi_token_ok
+*
+* Description: Whether tok has the shape of a Bearer token (RFC 6750, 2.1): one
+*              or more of the characters token_char names, then any number of
+*              "=". 1, or 0 with the place of the first byte that does not fit
+*              in *at (the token's length for an empty token or one of "="
+*              only: nothing stands before the "="). The token comes from
+*              outside - the browser's form, or the Url of a child the host
+*              lists - and is written, as it is, into the Authorization header
+*              of every request this server makes with it (call): a CR or LF in
+*              it would end that header and begin another of the sender's
+*              choosing, signed with this server's proof key. A header value
+*              may hold more than this alphabet, but a Bearer credential may
+*              not, and the hosts this server serves send tokens of base64url
+*              and dots (JSON Web Tokens). Each place a token comes in refuses
+*              one that is not of this shape (launch, child_src); call() holds
+*              it again, and add_hdr and the HTTP client hold every header to
+*              http_field_ok.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       tok        dsc$descriptor *  const           IN
+*       at         size_t *          -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if tok is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (security review 2026-12-20, finding 1: CR LF in the access token)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int wopi_token_ok(const struct dsc$descriptor *tok, size_t *at)
+{
+    DSC_IN(tok);
+    size_t n = tok->dsc$w_length, body = n, i;
+    /* the "=" at its end, from the end back: the token proper ends there */
+    while (body > 0 && ch_at(tok, body - 1) == '=')
+        body--;
+    for (i = 0; i < body && token_char(ch_at(tok, i)); i++)
+        ;
+    *at = body > 0 ? i : n;
+    return body > 0 && i == body;
+}
+
+/*
 * Function: request_url
 *
 * Description: The request URL: WOPISrc (+ "/contents") with the access token
@@ -601,6 +679,7 @@ typedef struct wopi_extra {
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       A control character in a header name or value is a program error
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -612,6 +691,14 @@ static int add_hdr(http_get *g, const struct dsc$descriptor *name, const struct 
     DSC_IN(value);
     struct dsc$descriptor_a names, values;
     int room = g->nh < HTTP_MAX_XHDR;
+    /* Every header this client sends is made here, of this server's own
+     * text or of values checked where they came in (the token:
+     * wopi_token_ok): a name or a value with a control character - a CR or
+     * an LF would end the header and begin another - is one that was not
+     * checked, a program error. The platform's HTTP client holds the same
+     * when it reads the table (http_hname, http_hval). */
+    PROGRAM_ERROR_IF(!http_field_ok(name, 1), "add_hdr: a header name with a character a name cannot hold");
+    PROGRAM_ERROR_IF(!http_field_ok(value, 0), "add_hdr: a header value with a control character (not checked)");
     /* the header into its place in the two tables */
     if (room) {
         ARR_OF(names, g->hname_);
@@ -704,6 +791,7 @@ static int add_want(http_get *g, const struct dsc$descriptor *name, struct dsc$d
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-12  Bruli       Claude       X-WOPI-Size (wopi_extra.size)
 *   2026-12-13  Bruli       Claude       Accept-Encoding: identity; the answer's Content-Type and Content-Encoding kept
+*   2026-12-20  Bruli       Claude       An access token not checked where it came in is a program error
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -762,9 +850,13 @@ static int call(const config *c, const url_t *src, const struct dsc$descriptor *
     http_get g;
     wopi_trace mine;
     uint64_t ticks = plat_ticks();
-    size_t shown = 0;
+    size_t shown = 0, bad = 0;
     int ok = 0, hdrs = 1;
 
+    /* every token was checked where it came in (wopi_token_ok: launch,
+     * child_src); one that was not would be written into the Authorization
+     * header as it is - a program error, not one more refusal here */
+    PROGRAM_ERROR_IF(!wopi_token_ok(token, &bad), "call: an access token that was not checked where it came in");
     url_init(&u);
     http_get_init(&g);
     wopi_trace_init(&mine);

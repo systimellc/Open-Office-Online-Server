@@ -86,7 +86,9 @@ enum {
     BLK$K_TOC_CAPCTX,    /* capctx       onetoc.c     */
     BLK$K_GRPCTX,        /* grpctx       onerev.c     */
     BLK$K_BUILDER,       /* builder      onemodel.c   */
-    BLK$K_MODEL_CAPCTX   /* capctx       onemodel.c   */
+    BLK$K_MODEL_CAPCTX,  /* capctx       onemodel.c   */
+    BLK$K_EDIT_PERSON,   /* edit_person  app.c        */
+    BLK$K_CHWHO          /* chwho        onepkg.c     */
 };
 
 #endif

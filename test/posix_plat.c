@@ -716,10 +716,13 @@ static void worker_limits(const config *c, int for_edit)
  * The Windows sandbox, as far as the self-test's diagnosis needs one here:
  * WOPI_TEST_SANDBOX_BLOCK names the restrictions LibreOffice "does not run
  * under" in this test. Terms separated by commas; a term is one name or
- * several joined by '+' (sids, mitigations, lowil) and blocks a worker
- * whose configuration has all of them switched on:
+ * several joined by '+' (sids, mitigations, lowil, trial) and blocks a
+ * worker whose configuration has all of them switched on:
  *   sids,mitigations     each of the two is enough
  *   mitigations+lowil    only the two together
+ *   trial                the self-test's try of the two mitigation policies
+ *                        not yet in use (config.h, sandbox_trial), which on
+ *                        Windows come with the mitigations only
  * Returns 0 if the worker may run, otherwise the exit code it is to have
  * ended with - a different one for each term, as on Windows each
  * restriction fails in its own way.
@@ -735,7 +738,8 @@ static unsigned long sandbox_blocks(const config *c)
             size_t n = strcspn(e, "+,");
             int on = n == 4 && !memcmp(e, "sids", 4) ? c->sandbox_sids
                    : n == 11 && !memcmp(e, "mitigations", 11) ? c->sandbox_mitigations
-                   : n == 5 && !memcmp(e, "lowil", 5) ? c->sandbox_lowil : 0;
+                   : n == 5 && !memcmp(e, "lowil", 5) ? c->sandbox_lowil
+                   : n == 5 && !memcmp(e, "trial", 5) ? c->sandbox_trial && c->sandbox_mitigations : 0;
             if (!on) all = 0;
             any = 1;
             e += n;

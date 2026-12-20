@@ -36,6 +36,22 @@ surface; this is how each is handled.
   is copied into the session and then wiped from the request buffers. It is
   never logged and never sent back to the browser. Session memory holding it
   is overwritten before it is freed.
+- The token must have the **shape of a Bearer token** (RFC 6750, 2.1:
+  letters, digits, `- . _ ~ + /`, then any `=`; `wopi_token_ok`), or the
+  launch is refused with 400 and a log line that names the place and the
+  value of the first byte that does not fit - nothing else of the token.
+  The token goes, as it is, into the `Authorization` header of every
+  request the session makes to the host; before 1.0.1420 nothing but an
+  encoded NUL was refused, and a CR LF in the token (`%0D%0A` in the
+  form) ended that header and began one of the sender's choosing, signed
+  with this server's proof key (security review of 2026-12-20, finding 1).
+  The same rule holds a token the host writes into the Url of a notebook's
+  section (`child_src`). Every header the WOPI client makes is checked
+  again where it is made (`add_hdr`) and where the HTTP client reads it to
+  join the lines (`http_hname`, `http_hval`): a control character there is
+  a value that was not checked where it came in - a program error, and
+  the process stops with its stack. The hosts this server serves send
+  JSON Web Tokens (base64url and dots), which the rule takes.
 - The browser holds only a **session id**: 256 random bits (BCryptGenRandom),
   compared in constant time, in the URL path (cookies would be third-party
   in the host's iframe).
@@ -814,7 +830,8 @@ everything above, and:
   accepts the certificate for its own names and refuses a certificate
   signed with its key. Windows' chain building checks an issuer the same
   way - `CERT_TRUST_INVALID_BASIC_CONSTRAINTS` -, which is still to be
-  tried on a Windows machine.) Setup knows its own certificates by the
+  tried on a Windows machine: `tools\Test-SelfSignedRoot.ps1` does it,
+  see "Residual risks".) Setup knows its own certificates by the
   name of their key, not by what the registry says, and removes one -
   certificate, key and trusted-root entry - when another certificate has
   taken its place or with `uninstall --purge`. It never makes one where a
@@ -843,6 +860,110 @@ everything above, and:
 - Request memory lives in a per-thread zone reset after every request.
 - The portable core is tested on Linux under AddressSanitizer and
   UndefinedBehaviorSanitizer (unit and end-to-end tests).
+- Ten fuzz targets state what must hold for every input of the parsers
+  of outside data (URLs and WOPISrc, JSON, text encodings, the access
+  token, viewer links, the host policy, worker frames, the catalogs of
+  texts, packaged OneNote sections, cobalt answers, FSSHTTP). They ran
+  when a developer ran them; from 1.0.1420 on `azure-pipelines-nightly.yml`
+  runs them under libFuzzer for half an hour each, every night, from the
+  corpora of the nights before, on a Linux agent of the build server. The
+  Windows-only code (sandbox, HTTP.sys, WinHTTP, CNG, the service) is
+  compiled and checked for Windows (`test/wincheck.sh`) but has run under
+  no sanitizer.
+- No program takes anything of `base/src/crypto`, the mail client's
+  cryptography in the base library: the server uses CNG, Schannel and
+  BCryptGenRandom, and the farm its own `farm_crypto.c`.
+  `test/wincheck.sh` fails if a program begins to take a member of it - a
+  use of it is a decision that needs a review of its own.
+
+## Residual risks, accepted (security review of 2026-12-20)
+
+A review of the sources at 1.0.1391 found one gap that has been closed
+since (the access token, "Requests from browsers"). What else it listed are
+the risks below. They are known and accepted for now, each for the reason
+given; where something can be done, it says what, in order.
+
+**Hostile content from this server's own origin.** Two kinds of content
+the threat model holds to be hostile reach the browser under this server's
+origin without passing through LibreOffice or the service's own HTML:
+
+- *A host's PDF* (a document whose extension is `.pdf`) is shown as it
+  came, after a check of its first five bytes (`%PDF-`), in a frame of
+  this origin under `frame-ancestors` alone. Its scripts, links and
+  actions are the browser's PDF viewer's to run, which keeps them apart
+  from the page. A `Content-Security-Policy: sandbox` on the PDF is not
+  sent: Chromium's PDF viewer does not run in a sandboxed document, and
+  the document would not be shown. Office Online Server is in the same
+  position with a PDF.
+- *The HTML of a OneNote section* is written by the worker, in the
+  sandbox, and served as it is, under `default-src 'none'; img-src data:;
+  style-src 'unsafe-inline'; sandbox`: no script, no form, nothing loaded
+  from anywhere, an opaque origin. A worker that a crafted section has
+  taken over can draw what it likes there - a false sign-in box in inline
+  CSS, a link that takes the frame to another site - and nothing more: no
+  script runs, no data leaves. The service does not check that HTML
+  against the few tags and attributes `onehtml.c` writes. Such a check
+  would be a parser of what a compromised worker writes, running in the
+  service, outside the sandbox - the one place this design keeps parsing
+  of hostile bytes out of - and the browser holds the policy whatever the
+  HTML says.
+
+**The worker's sandbox.** Taken together, its limits are the product's
+real residual risk: a document that exploits LibreOffice lands in a
+process that
+
+- runs under the same user SID as the service; what keeps it from the
+  data directory, the log, the proof keys and the other workers is the
+  restricting-SID check and the low integrity label - one Windows bypass
+  of either lands in the account that holds every token and the proof
+  keys;
+- has Everyone and Users among its restricting SIDs: what those groups
+  may read on the server, the worker may read (Chromium's strictest level
+  uses the restricted SID and the logon SID alone; LibreOffice did not
+  start that way);
+- shares one window station and desktop with the service and every other
+  worker; the job object's UI limits are what separate them;
+- is kept off the network by a firewall rule on the program, which does
+  not cover file shares or name lookups ("What a compromised worker can
+  and cannot do");
+- has no AppContainer.
+
+What to do, in the order of what it brings: block outbound TCP 445 from
+this server at the network (now - nothing in the product needs it unless
+file share viewers are used); the two process mitigations not used yet -
+dynamic code prohibited, strict handle checks - which the self-test tries
+at every start from 1.0.1420 on and reports in its entry (README, "After
+an upgrade, read the self-test"): they are switched on once servers have
+shown that LibreOffice runs under them; then an AppContainer, which would
+close the network, file shares and other processes with one mechanism and
+take the place of the restricting SIDs, once LibreOffice's needs under it
+are measured.
+
+**The self-signed certificate among the trusted roots** ("The service"):
+what bounds the entry is the certificate's own constraints. That Windows
+holds them as OpenSSL does is tried by `tools\Test-SelfSignedRoot.ps1`,
+which signs a certificate for another name with the key and has Windows
+build its chain; run it on a server that made its own certificate. The
+result is to be written here.
+
+**No rate limit per client.** Every launch costs the server one signed
+CheckFileInfo to the host; the gate bounds conversions, not launches.
+Where the server can be reached from outside the intranet, limit the
+launch addresses (`/oo/`) and `/op/` at the reverse proxy.
+
+**The farm's transport has no forward secrecy.** The keys of a circuit
+come from the cluster password and two public nonces: whoever records the
+traffic and learns the password later can read it. The password is always
+generated (31 random characters, about 180 bits), so guessing it is not a
+concern, and the traffic is the lock manager's messages, not documents.
+An X25519 exchange in the handshake would close it; that changes the
+farm's protocol in the base library, which the mail client shares, and is
+a change of its own.
+
+**The session id is the credential** for a document's tiles, PDF and
+input, and stands in the URL path. `Referrer-Policy: no-referrer` and
+`Cache-Control: no-store` limit where it can go; it is the design of
+Office Online Server.
 
 ## Known limitations of this version
 

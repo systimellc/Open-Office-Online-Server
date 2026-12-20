@@ -1863,6 +1863,78 @@ static void t_http_get(void)
           "http_get_init: no result yet, err is an empty dynamic string");
 }
 
+/* An access token with a CR LF in it, past every check, written into a
+ * request's header table: the HTTP client reads it through http_hval to
+ * join the header lines - and the process must stop there (security review
+ * 2026-12-20, finding 1). */
+static int fault_child(void (*checked_fn)(void), char *out, size_t cap);
+
+static void hdr_crlf(void)
+{
+    static const $DESCRIPTOR(name, "Authorization");
+    static const $DESCRIPTOR(value, "Bearer abc\r\nX-WOPI-Override: LOCK");
+    http_get g;
+    http_get_init(&g);
+    g.hname_[0] = &name;
+    g.hval_[0] = &value;
+    g.nh = 1;
+    (void) http_hval(&g, 0);
+}
+
+/* The rule a Bearer token is held to (wopi_token_ok, RFC 6750 b64token) and
+ * the check of every header field before the wire (http_field_ok). */
+static void t_token(void)
+{
+    static char report[8192];
+    struct dsc$descriptor t;
+    size_t at = 99;
+    int sig;
+    printf("== access tokens and header fields (security review 2026-12-20, finding 1)\n");
+    t = tv("eyJhbGciOi.J9-_~+/AZaz09==");
+    CHECK(wopi_token_ok(&t, &at), "a token of letters, digits, - . _ ~ + / and a closing \"=\" is a Bearer token");
+    t = tv("abc");
+    CHECK(wopi_token_ok(&t, &at), "... and one without \"=\"");
+    t = tv("abc\r\nX: y");
+    CHECK(!wopi_token_ok(&t, &at) && at == 3, "a CR in it is refused, at its place (3)");
+    t = tv("ab\ncd");
+    CHECK(!wopi_token_ok(&t, &at) && at == 2, "an LF in it is refused (2)");
+    t = tv("ab cd");
+    CHECK(!wopi_token_ok(&t, &at) && at == 2, "a space (2)");
+    t = tv("ab\xc3\xbc");
+    CHECK(!wopi_token_ok(&t, &at) && at == 2, "a byte beyond ASCII (2)");
+    t = tv("ab=cd");
+    CHECK(!wopi_token_ok(&t, &at) && at == 2, "an \"=\" before its end (2)");
+    t = tv("ab:cd");
+    CHECK(!wopi_token_ok(&t, &at) && at == 2, "a colon (2)");
+    t = tv("ab\r==");
+    CHECK(!wopi_token_ok(&t, &at) && at == 2, "a CR before the closing \"=\" (2)");
+    t = tv("===");
+    CHECK(!wopi_token_ok(&t, &at) && at == 3, "nothing but \"=\": refused, at its length (3)");
+    t = tv("");
+    CHECK(!wopi_token_ok(&t, &at) && at == 0, "an empty token: refused");
+
+    t = tv("Bearer abc.def");
+    CHECK(http_field_ok(&t, 0), "a header value of printable ASCII and spaces: may be sent");
+    t = tv("");
+    CHECK(http_field_ok(&t, 0) && !http_field_ok(&t, 1), "an empty value may be sent, an empty name not");
+    t = tv("a\r\nb");
+    CHECK(!http_field_ok(&t, 0), "a value with CR LF: not");
+    t = tv("a\tb");
+    CHECK(!http_field_ok(&t, 0), "a value with any other control character: not");
+    t = tv("a\x7f");
+    CHECK(!http_field_ok(&t, 0), "a value with DEL: not");
+    t = tv("X-WOPI-Lock");
+    CHECK(http_field_ok(&t, 1), "a name of printable ASCII: may be sent");
+    t = tv("X-A: b");
+    CHECK(!http_field_ok(&t, 1), "a name with a colon or a space: not");
+
+    sig = fault_child(hdr_crlf, report, sizeof report);
+    CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "%DSC-F-BUGCHECK, program error at ") != NULL &&
+              strstr(report, "http_hval: a header value with a control character") != NULL,
+          "a header value with CR LF that reaches the HTTP client stops the process: a value not checked where it "
+          "came in is a program error");
+}
+
 /* test platform (posix_plat.c): move the system time and the monotonic
  * clock, in milliseconds */
 void plat_test_skew(int64_t wall_ms, int64_t mono_ms);
@@ -3251,6 +3323,7 @@ int main(void)
     t_font();
     t_version();
     t_http_get();
+    t_token();
     t_sessions();
     t_diag();
     t_uitext();

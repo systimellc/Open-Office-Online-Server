@@ -18,7 +18,11 @@ Checked:
      whose one revision has no base and declares two roots: role 1 (the
      page manifest) and role 2 (the page's metadata);
   4. read back, the section has one page more, the new one last, titled
-     Title, and every page it had before reads exactly as before.
+     Title, and every page it had before reads exactly as before;
+  5. the title written by "Test Author" (one_page_test's own name when no
+     --author is given), as OneNote shows beside it: the request makes one
+     author object, with that name, and every element it writes - the
+     title's - references it as both its first and its last author.
 """
 import os
 import re
@@ -41,17 +45,9 @@ def check(cond, what):
 
 
 def xs(raw):
-    """an Extended GUID's bytes as (guid bytes, n), whichever its form"""
-    x = raw[0]
-    if raw == b"\x00":
-        return (b"", 0)
-    if x & 7 == 4:
-        return (raw[1:17], x >> 3)
-    if x & 0x3F == 0x20:
-        return (raw[2:18], int.from_bytes(raw[0:2], "little") >> 6)
-    if x & 0x7F == 0x40:
-        return (raw[3:19], int.from_bytes(raw[0:3], "little") >> 7)
-    return (raw[5:21], int.from_bytes(raw[1:5], "little"))
+    """an Extended GUID's bytes as (guid bytes, n), whichever its form
+    (one_pack.xguid_parts, which the other checks share)"""
+    return P.xguid_parts(raw)
 
 
 def cells_and_revisions(pkg):
@@ -138,6 +134,14 @@ def main(argv):
     check(len(p1) == len(p0) + 1 and last == [title] and p1[:len(p0)] == p0,
           "read back: one page more, the new one last, titled %r, every page before it as it was (%d -> %d pages, "
           "last title %r)" % (title, len(p0), len(p1), last[0] if last else None))
+    objs = P.request_objects(req)
+    made = [P.author_name(o) for o in objs.values() if o.get("jcid") == P.JCID_AUTHOR]
+    elems = [P.object_props(o) or {} for o in objs.values() if o.get("jcid") == P.JCID_ELEMENT]
+    mine = [k for k, o in objs.items() if P.author_name(o) == "Test Author"]
+    check(made == ["Test Author"] and elems and
+          all(e.get(P.PRID_AUTHOR_FIRST) == mine[0] and e.get(P.PRID_AUTHOR_LAST) == mine[0] for e in elems),
+          "the title written by \"Test Author\": one author object made, both authors of its %d element(s) (%r)"
+          % (len(elems), made))
     print("ALL CHECKS PASSED" if not fails else "%d check(s) FAILED" % fails)
     return 1 if fails else 0
 

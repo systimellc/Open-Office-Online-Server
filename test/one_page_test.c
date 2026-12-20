@@ -67,6 +67,10 @@ static size_t utf16(const char *z, uint8_t *out, size_t cap)
     return n;
 }
 
+/* who adds the page (--author, UTF-16LE: the title's author) */
+static uint8_t g_author[512];
+static size_t g_author_len;
+
 /* the request for title, from a fresh random state */
 static unsigned int make(const struct dsc64$descriptor *answer, const uint8_t *title, size_t len, one_rand_fn rnd,
                          struct dsc64$descriptor *out, const struct dsc$descriptor **why)
@@ -76,13 +80,14 @@ static unsigned int make(const struct dsc64$descriptor *answer, const uint8_t *t
      * would see the new parts collide with its own (real GUIDs are random) */
     rng_state = 0xD1B54A32D192ED03ull;
     /* 2026-12-13 12:00 UTC as a FILETIME */
-    return one_pkg_new_page(0, answer, rnd, T64(title, len), 134416368000000000ull, out, why);
+    return one_pkg_new_page(0, answer, rnd, T64(title, len), T64(g_author, g_author_len), 134416368000000000ull, out,
+                            why);
 }
 
 int main(int argc, char **argv)
 {
     static const uint8_t head[12] = { 0x0C, 0x00, 0x0B, 0x00, 0x9C, 0xCF, 0x29, 0xF3, 0x39, 0x94, 0x06, 0x9B };
-    const char *inpath = NULL, *outpath = NULL, *ztitle = "Neue Seite \xC3\xA4";
+    const char *inpath = NULL, *outpath = NULL, *ztitle = "Neue Seite \xC3\xA4", *zauthor = "Test Author";
     uint8_t title[600], other[64], *ans = NULL;
     size_t tlen, olen, i, alen = 0;
     struct dsc64$descriptor answer, req, again, alt, none, bad;
@@ -96,6 +101,7 @@ int main(int argc, char **argv)
         if (!strcmp(argv[a], "--in") && a + 1 < argc) inpath = argv[++a];
         else if (!strcmp(argv[a], "--out") && a + 1 < argc) outpath = argv[++a];
         else if (!strcmp(argv[a], "--title") && a + 1 < argc) ztitle = argv[++a];
+        else if (!strcmp(argv[a], "--author") && a + 1 < argc) zauthor = argv[++a];
     }
     printf("== a new page through cobalt (one_pkg_new_page)\n");
     if (!inpath || !(f = fopen(inpath, "rb"))) { printf("  FAIL no section's cobalt answer (--in)\n"); return 1; }
@@ -109,6 +115,7 @@ int main(int argc, char **argv)
     dsc64_view(&answer, ans, alen);
     tlen = utf16(ztitle, title, sizeof title);
     olen = utf16("Another", other, sizeof other);
+    g_author_len = utf16(zauthor, g_author, sizeof g_author);
     if (!tlen && *ztitle) { printf("  FAIL the title is not UTF-8 of one and two byte characters\n"); return 1; }
 
     st = make(&answer, title, tlen, test_rnd, &req, &why);
@@ -153,6 +160,23 @@ int main(int argc, char **argv)
         st = make(&answer, big, sizeof big, test_rnd, &none, &why);
         CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer,
               "a title of 256 characters: refused, with a reason, nothing returned");
+    }
+    {
+        /* an author's name: of an odd number of bytes, or of 256 characters */
+        size_t keep = g_author_len;
+        g_author_len = 3;
+        why = NULL;
+        st = make(&answer, title, tlen, test_rnd, &none, &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer,
+              "an author's name of an odd number of bytes: refused, with a reason, nothing returned");
+        for (i = 0; i < 512; i++) g_author[i] = (uint8_t) (i & 1u ? 0 : 'y');
+        g_author_len = 512;
+        why = NULL;
+        st = make(&answer, title, tlen, test_rnd, &none, &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer,
+              "an author's name of 256 characters: refused, with a reason, nothing returned");
+        g_author_len = utf16(zauthor, g_author, sizeof g_author);
+        (void) keep;
     }
     why = NULL;
     st = make(&answer, title, tlen, dead_rnd, &none, &why);

@@ -76,6 +76,15 @@ typedef struct config {
                                      LibreOffice's caches all that time    */
     int      sandbox_lowil;       /* worker at low integrity (Windows)       */
     int      sandbox_mitigations; /* process mitigation policies (Windows)   */
+    int      sandbox_trial;       /* with sandbox_mitigations: also the two
+                                     policies not yet in use - dynamic code
+                                     prohibited, strict handle checks. Set
+                                     by the self-test alone (selftest_trial),
+                                     which tries whether LibreOffice runs
+                                     under them; never from the registry, so
+                                     no installation runs its documents so
+                                     before that has been seen (security
+                                     review 2026-12-20, finding 3)           */
     int      sandbox_sids;        /* worker token with restricting SIDs: it
                                      reaches its own job directory and what
                                      every user may read, nothing else of

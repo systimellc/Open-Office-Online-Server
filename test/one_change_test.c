@@ -67,8 +67,17 @@ static int test_rnd(struct dsc$descriptor *out)
 static int fails;
 #define CHECK(cond, what) do { if (cond) printf("  ok   %s\n", what); else { printf("  FAIL %s\n", what); fails++; } } while (0)
 #define CREATED 134420688000000000ull   /* 2026-12-18 12:00 UTC as a FILETIME */
+/* an hour later: when the rewrite is made, so that one_change_check.py can
+ * tell a paragraph that kept its times from one that has the change's */
+#define LATER   (CREATED + 36000000000ull)
 
 static one_xguid g_space, g_page;
+
+/* who makes the change (--author, UTF-16LE: OneNote shows it beside the
+ * paragraphs the change writes) */
+static uint8_t g_author[512];
+static size_t g_author_len;
+#define AUTHOR T64(g_author, g_author_len)
 
 /* a 1 x 1 PNG, the colour of the editor's frame: the web version */
 static const uint8_t K_PNG[69] = {
@@ -205,14 +214,14 @@ static void refused(const struct dsc64$descriptor *answer, const char *what)
     unsigned int st;
     spec_of(&s);
     rng_state = 0x94D049BB133111EBull;
-    st = one_pkg_put_outline(0, answer, test_rnd, &g_space, &g_page, NULL, 2.0f, 6.0f, 12.0f, &s, CREATED, &none,
+    st = one_pkg_put_outline(0, answer, test_rnd, &g_space, &g_page, NULL, 2.0f, 6.0f, 12.0f, &s, AUTHOR, CREATED, NULL, &none,
                              &why);
     CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, what);
 }
 
 int main(int argc, char **argv)
 {
-    const char *inpath = NULL, *outpath = NULL, *op = "rich";
+    const char *inpath = NULL, *outpath = NULL, *op = "rich", *author = "Test Author";
     uint8_t *ans = NULL;
     size_t alen = 0, i;
     unsigned long pageno = 1;
@@ -231,6 +240,12 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--out") && a + 1 < argc) outpath = argv[++a];
         else if (!strcmp(argv[a], "--page") && a + 1 < argc) pageno = strtoul(argv[++a], NULL, 10);
         else if (!strcmp(argv[a], "--op") && a + 1 < argc) op = argv[++a];
+        else if (!strcmp(argv[a], "--author") && a + 1 < argc) author = argv[++a];
+    }
+    /* the name, ASCII, as the writer takes it: UTF-16LE, no null */
+    for (g_author_len = 0; author[g_author_len / 2] && g_author_len + 2 <= sizeof g_author; g_author_len += 2) {
+        g_author[g_author_len] = (uint8_t) author[g_author_len / 2];
+        g_author[g_author_len + 1] = 0;
     }
     printf("== a change to a page through cobalt: %s\n", op);
     if (!inpath || !(f = fopen(inpath, "rb"))) { printf("  FAIL no section's cobalt answer (--in)\n"); return 1; }
@@ -273,92 +288,118 @@ int main(int argc, char **argv)
         spec_rich();
         spec_of(&s);
         rng_state = 0x94D049BB133111EBull;
-        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, NULL, 2.0f, 20.0f, 14.0f, &s, CREATED, &req,
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, NULL, 2.0f, 20.0f, 14.0f, &s, AUTHOR, CREATED, NULL, &req,
                                  &why);
         CHECK(st == ONE_S_OK && req.dsc64$q_length > 400, "a new outline with styles, runs, lists and levels: made");
         if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
         rng_state = 0x94D049BB133111EBull;
-        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, NULL, 2.0f, 20.0f, 14.0f, &s, CREATED,
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, NULL, 2.0f, 20.0f, 14.0f, &s, AUTHOR, CREATED, NULL,
                                  &again, &why);
     } else if (!strcmp(op, "rewrite")) {
-        /* the last outline: its first paragraph kept, the rest new */
+        /* the last outline: its first paragraph kept, its second with a new
+         * text (its element named: it keeps who wrote it first), a third
+         * one new - and the content of each after the change handed back */
         const one_node *ol = last_child(page, ONE_OUTLINE), *el, *c;
-        one_xguid okey, keep;
+        one_xguid okey, keep, keep_el, second_el, made_[3];
+        struct dsc$descriptor_a made;
         uint32_t plain, bold;
         one_para *p;
-        int have = 0;
+        int have = 0, seconds = 0;
         CHECK(ol != NULL, "the page has an outline to rewrite");
         if (!ol) return 1;
         key_of(ol, &okey);
-        for (el = ol->first_child; el && !have; el = el->next)
+        for (el = ol->first_child; el && seconds < 2; el = el->next)
             if (el->kind == ONE_OUTLINE_ELEMENT)
-                for (c = el->first_child; c && !have; c = c->next)
-                    if (c->kind == ONE_RICH_TEXT) { key_of(c, &keep); have = 1; }
-        CHECK(have, "its first paragraph has a text to keep");
-        if (!have) return 1;
+                for (c = el->first_child; c && seconds < 2; c = c->next)
+                    if (c->kind == ONE_RICH_TEXT) {
+                        if (!have) { key_of(c, &keep); key_of(el, &keep_el); have = 1; }
+                        else key_of(el, &second_el);
+                        seconds++;
+                    }
+        CHECK(have && seconds == 2, "its first paragraph has a text to keep, its second one to change");
+        if (!have || seconds < 2) return 1;
         spec_reset();
         plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
         bold = fmt(ONE_FMT_BOLD, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
         p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
         p->keep = 1;
         p->content = keep;
+        p->element = keep_el;
         p = para(1, ONE_STYLE_H2, ONE_LIST_NONE);
         run(p, "Rewritten", plain);
+        p->element = second_el;
         p = para(2, ONE_STYLE_P, ONE_LIST_BULLET);
         run(p, "kept above, ", plain);
         run(p, "new", bold);
         run(p, " below", plain);
         spec_of(&s);
+        arr_view(&made, made_, sizeof made_[0], 3);
+        why = NULL;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s,
+                                 T64(g_author, 3), LATER, NULL, &none, &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer,
+              "an author's name of an odd number of bytes: refused, with a reason");
+        mem_fill(made_, 0, sizeof made_);
         rng_state = 0xD6E8FEB86659FD93ull;
-        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, CREATED, &req,
-                                 &why);
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, LATER,
+                                 &made, &req, &why);
         CHECK(st == ONE_S_OK && req.dsc64$q_length > 200, "the outline rewritten, its first paragraph kept: made");
+        CHECK(!memcmp(&made_[0], &keep, sizeof keep) && made_[1].n && made_[2].n &&
+                  memcmp(&made_[1], &made_[2], sizeof keep) && memcmp(&made_[1], &keep, sizeof keep),
+              "the content of each paragraph after the change handed back: the kept one's own, two new ones");
         if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
         rng_state = 0xD6E8FEB86659FD93ull;
-        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, CREATED,
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, LATER, NULL,
                                  &again, &why);
         /* an outline that is not on the page */
         okey.n ^= 0x5A5Au;
         rng_state = 0xD6E8FEB86659FD93ull;
         why = NULL;
-        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, CREATED,
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, CREATED, NULL,
                                  &none, &why);
         CHECK(st == ONE_E_GONE && why && !none.dsc64$pq_pointer,
               "an outline that is not in the page's space: refused as gone, with a reason");
     } else if (!strcmp(op, "rewrite-first")) {
+        /* the sample's own outline: its text replaced (its element named),
+         * its picture kept (its element named) - the sample's paragraphs
+         * have no authors: none is made up for them */
         const one_node *ol = NULL, *el, *c;
-        one_xguid okey, pic;
+        one_xguid okey, pic, pic_el, text_el;
         uint32_t plain, bold;
         one_para *p;
-        int have = 0;
+        int have = 0, texted = 0;
         for (c = page->first_child; c && !ol; c = c->next)
             if (c->kind == ONE_OUTLINE) ol = c;
         CHECK(ol != NULL, "the page has a first outline");
         if (!ol) return 1;
         key_of(ol, &okey);
-        for (el = ol->first_child; el && !have; el = el->next)
+        for (el = ol->first_child; el; el = el->next)
             if (el->kind == ONE_OUTLINE_ELEMENT)
-                for (c = el->first_child; c && !have; c = c->next)
-                    if (c->kind == ONE_IMAGE) { key_of(c, &pic); have = 1; }
-        CHECK(have, "it holds a picture to keep");
-        if (!have) return 1;
+                for (c = el->first_child; c; c = c->next) {
+                    if (c->kind == ONE_IMAGE && !have) { key_of(c, &pic); key_of(el, &pic_el); have = 1; }
+                    if (c->kind == ONE_RICH_TEXT && !texted) { key_of(el, &text_el); texted = 1; }
+                }
+        CHECK(have && texted, "it holds a picture to keep and a text to replace");
+        if (!have || !texted) return 1;
         spec_reset();
         plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
         bold = fmt(ONE_FMT_BOLD, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
         p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
         run(p, "Text", bold);
         run(p, " of the second revision, which replaces the first.", plain);
+        p->element = text_el;
         p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
         p->keep = 1;
         p->content = pic;
+        p->element = pic_el;
         spec_of(&s);
         rng_state = 0x8EBC6AF09C88C6E3ull;
-        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, CREATED, &req,
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, CREATED, NULL, &req,
                                  &why);
         CHECK(st == ONE_S_OK, "the sample's outline rewritten, its picture kept: made");
         if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
         rng_state = 0x8EBC6AF09C88C6E3ull;
-        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, CREATED,
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, CREATED, NULL,
                                  &again, &why);
     } else if (!strcmp(op, "picture")) {
         static uint8_t big[120000];

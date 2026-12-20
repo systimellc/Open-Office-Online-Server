@@ -50,7 +50,8 @@ WARM_PORT = 18083       # short-lived servers of warm_checks()
 # WOPI_E2E_ONLY=soak runs the long editing session alone, WOPI_E2E_ONLY=fonts
 # the two sections about fonts, WOPI_E2E_ONLY=browser the pages in Chromium,
 # WOPI_E2E_ONLY=edit what there is about editing, WOPI_E2E_ONLY=onenote
-# OneNote in discovery, WOPI_E2E_ONLY=deck the editing of presentations
+# OneNote in discovery, WOPI_E2E_ONLY=deck the editing of presentations,
+# WOPI_E2E_ONLY=diag what a WOPI call carries and what the log says
 # (for work on them)
 ONLY = os.environ.get("WOPI_E2E_ONLY", "")
 # WOPI_E2E_SHOTS=<directory>: the browser section saves pictures of the
@@ -60,6 +61,9 @@ TOKEN = "tok-" + base64.urlsafe_b64encode(os.urandom(18)).decode()
 # the token a host gives each section of a notebook in EnumerateChildren -
 # another than the notebook's, as SharePoint's are
 CHILD_TOKEN = "child-" + base64.urlsafe_b64encode(os.urandom(12)).decode()
+# tokens of other users of the mock host (who is editing, coauth_checks):
+# token -> (UserId, UserFriendlyName); a file's own token stays "u", "Test User"
+USER_TOKENS = {}
 
 checks = fails = 0
 def check(cond, msg):
@@ -638,7 +642,7 @@ class Mock(http.server.BaseHTTPRequestHandler):
             return self.send(500)
         fid = m.group(1)
         file_tokens.append((fid, tok))
-        if tok != TOKEN and not (tok == CHILD_TOKEN and FILES.get(fid, {}).get("child")):
+        if tok != TOKEN and tok not in USER_TOKENS and not (tok == CHILD_TOKEN and FILES.get(fid, {}).get("child")):
             return self.send(401)
         wopi_seen.append(("GET", fid, dict(self.headers)))
         f = FILES.get(fid)
@@ -665,6 +669,8 @@ class Mock(http.server.BaseHTTPRequestHandler):
                 "BreadcrumbBrandName": "Mock <Host>",
                 "CloseUrl": "http://127.0.0.1:%d/library" % MOCK_PORT}
         info.update(f.get("extra", {}))
+        if tok in USER_TOKENS:
+            info["UserId"], info["UserFriendlyName"] = USER_TOKENS[tok]
         return self.send(200, json.dumps(info).encode(), "application/json")
 
     def proof_ok(self):
@@ -772,7 +778,7 @@ class Mock(http.server.BaseHTTPRequestHandler):
         fid = m.group(1)
         # the token of the frame, or - a section of a notebook, which the
         # OneNote view saves - the one EnumerateChildren gave for it
-        if tok != TOKEN and not (tok == CHILD_TOKEN and FILES.get(fid, {}).get("child")):
+        if tok != TOKEN and tok not in USER_TOKENS and not (tok == CHILD_TOKEN and FILES.get(fid, {}).get("child")):
             return self.send(401)
         wopi_seen.append(("POST", fid, dict(self.headers)))
         f = FILES.get(fid)
@@ -1239,6 +1245,9 @@ def run_checks(tmp):
     if ONLY == "soak":
         soak_checks(tmp)
         return
+    if ONLY == "diag":
+        diag_checks(tmp)
+        return
     if ONLY == "fonts":
         fonts_checks(tmp)
         ownfonts_checks(tmp)
@@ -1285,6 +1294,7 @@ def run_checks(tmp):
         edit_checks(tmp)
         protocol_checks()
         host_edit_checks(tmp)
+        coauth_checks()
         real_edit_checks()
         real_docm_checks()
         deaf_checks(tmp)
@@ -1870,6 +1880,33 @@ def diag_checks(tmp):
     check(st == 200 and st2 == 200 and len(seen) == 2, "CheckFileInfo and GetFile reached the host (%d requests)" % len(seen))
     check(all(h.get("Authorization") == "Bearer " + TOKEN for h in seen),
           "Authorization: Bearer <token> on both, beside the token in the URL (MS-WOPI 2.2.1)")
+    # The token goes into that header as it is: one with a CR LF in it would
+    # end it and begin a header of the sender's choosing, signed with this
+    # server's proof key (security review 2026-12-20, finding 1). A Bearer
+    # token has letters, digits, - . _ ~ + / and a closing "=" (RFC 6750);
+    # anything else is refused before the host is asked - and a token of
+    # every character it may have is taken.
+    bad_tokens = [("abc\r\nX-Injected: LOCK", "byte 4 of 21 is 0x0d"),
+                  ("abc\nX-Injected: 1", "byte 4 of 17 is 0x0a"),
+                  ("abc def", "byte 4 of 7 is 0x20"),
+                  ("ab\u00fcc", "byte 3 of 5 is 0xc3"),
+                  ("ab%cd", "byte 3 of 5 is 0x25"),
+                  ("ab=cd", "byte 3 of 5 is 0x3d"),
+                  ("===", "nothing before its closing \"=\"")]
+    del wopi_seen[:]
+    got = [open_frame("hdrs", token=t)[0] for t, _ in bad_tokens]
+    log_tok = server_log(tmp)
+    missing = [w for _, w in bad_tokens if "access token refused: not a Bearer token (RFC 6750): " + w not in log_tok]
+    check(got == [400] * len(bad_tokens) and not wopi_seen and not missing,
+          "a token with a CR or LF, a space, a byte beyond ASCII, a %%, an \"=\" before its end, or nothing but \"=\" "
+          "is refused with 400 and a line in the log, before the host is asked %s %s %d" % (got, missing, len(wopi_seen)))
+    odd = "eyJhbGciOi.J9-_~+/AZaz09=="
+    USER_TOKENS[odd] = ("u9", "Test User")
+    st_odd = open_frame("hdrs", token=odd)[0]
+    seen_odd = [h for m, fid, h in wopi_seen if fid == "hdrs"]
+    check(st_odd == 200 and seen_odd and seen_odd[0].get("Authorization") == "Bearer " + odd and
+          not any("X-Injected" in h for _, _, h in wopi_seen),
+          "a token of every character a Bearer token may have reaches the host as it is (%s)" % st_odd)
     check(all(h.get("X-WOPI-ClientVersion") == ver for h in seen), "X-WOPI-ClientVersion names the build (%s)" % ver)
     corr = [h.get("X-WOPI-CorrelationId", "") for h in seen]
     check(all(re.fullmatch(UUID4, c) for c in corr) and corr[0] != corr[1],
@@ -2053,13 +2090,19 @@ def diag_checks(tmp):
             log = lf.read()
         beats[name] = (st, body, alive, [l for l in log.splitlines() if "heartbeats.ashx" in l])
         return [l for l in log.splitlines() if "self-test" in l], env["WOPI_DATA_DIR"]
+    # with every restriction on, the self-test also tries the two process
+    # mitigations not yet in use (security review 2026-12-20, finding 3)
+    TRIAL = (r" Tried as well: the two process mitigations not yet in use \(dynamic code prohibited, strict handle "
+             r"checks\) - ")
     lines, data = start("ok")
     check(len(lines) == 1 and re.fullmatch(r"\[INFO\] self-test passed: inside the sandbox LibreOffice converted "
                                            r"the test document in \d+ ms, the test spreadsheet in \d+ ms, the test Excel "
-                                           r"workbook in \d+ ms and the test PowerPoint presentation in \d+ ms",
+                                           r"workbook in \d+ ms and the test PowerPoint presentation in \d+ ms\." + TRIAL +
+                                           r"LibreOffice converted the test document under them too\.",
                                            lines[0]) is not None,
           "a working server says so in one line: a text, a spreadsheet, an Excel workbook and a PowerPoint "
-          "presentation, through the real LibreOffice %s" % lines)
+          "presentation, through the real LibreOffice - and whether the two mitigations not yet in use could "
+          "join the others %s" % lines)
     check(os.listdir(os.path.join(data, "jobs")) == [], "and leaves nothing behind in the job directory")
     lines, data = start("nolo", WOPI_LO_DIR="/nonexistent/program")
     check(len(lines) == 1 and lines[0].startswith("[ERROR] self-test FAILED: LibreOffice did not convert the test "
@@ -2108,6 +2151,13 @@ def diag_checks(tmp):
                                            r"Not tested, because set to 0: " + S + r" \+ " + L + r"\.",
                                            lines[0]) is not None,
           "a test that passes with restrictions switched off says which it did not test %s" % lines)
+    lines, data = start("trial", WOPI_WORKER=fake, WOPI_TEST_SANDBOX_BLOCK="trial")
+    check(len(lines) == 1 and re.fullmatch(r"\[INFO\] self-test passed: .* presentation in \d+ ms\." + TRIAL +
+                                           r"LibreOffice does not convert the test document under them: " +
+                                           re.escape(DLL) + r"\.", lines[0]) is not None and
+          beats["trial"][:3] == (200, b"OK", b"OK\n") and os.listdir(os.path.join(data, "jobs")) == [],
+          "a LibreOffice that does not run under the two mitigations not yet in use: the test still passes, and "
+          "says why they cannot be switched on %s" % [l[-150:] for l in lines])
     diagnosis("one", "sids",
               BASE + S + " - fails the same way; " + M + " - converts; " + L + " - converts. Two at a time: " +
               M + " + " + L + " - converts. So it runs with " + M + " + " + L + " left on and " + S + " set to 0.",
@@ -3710,7 +3760,9 @@ def onenote_new_page_checks(logpath, form, hdr, sample):
     writes the Put Changes that adds the page (onepkg.c, one_pkg_new_page),
     the test host applies it as a host does (one_pack.cobalt_apply: the
     expected storage index must be its own), and the section read again has
-    the page last, with its title. In SharePoint's answer form too; a
+    the page last, with its title, written by the user (an author object
+    with the name of the section's CheckFileInfo). In SharePoint's answer
+    form too; a
     section changed meanwhile is read again and the page made anew; a host
     without cobalt, a user who may not write, and titles the server does not
     take are refused before anything changes."""
@@ -3757,6 +3809,14 @@ def onenote_new_page_checks(logpath, form, hdr, sample):
           ("OneNote: page added: A With Pages.one: %s (" % title) in log and " bytes by a Put Changes through cobalt)" in log,
           "a new page: the section read through cobalt, the Put Changes applied by the host, the section read again "
           "with the page last and its title, the log says so (%s %s, %s)" % (st, a, after[-1:]))
+    # its title written by the user (1.0.1430): the name of the section's
+    # CheckFileInfo - the notebook's CheckFolderInfo has none - on an author
+    # object the title's element references as both its authors
+    keyed = re.findall(rb'<h3[^>]*data-k="([0-9a-f]{32}\.[0-9]+)"[^>]*>([^<]*)</h3>', body)
+    who = onenote_authors(FILES["pgsec"]["content"], [keyed[-1][0].decode()] if keyed else [])
+    check(who["names"] == ["Test User"] and who["paras"] == [("Test User", "Test User")],
+          "the new page's title written by the user: one author object, \"Test User\" (the section's "
+          "CheckFileInfo), both authors of the title (%s)" % who)
     FILES["pgsec"]["cobalt_form"] = "message"
     st, a = add(0, "Second New")
     del FILES["pgsec"]["cobalt_form"]
@@ -3803,15 +3863,41 @@ def onenote_new_page_checks(logpath, form, hdr, sample):
     onenote_new_page_browser_checks(base, len(after3))
 
 
+def onenote_authors(section, keys):
+    """who a section says wrote paragraphs (onepkg.c, "Who wrote a
+    paragraph"): {"names": the names of all its author objects, "paras":
+    for each paragraph's identity in keys (data-k), the names of the first
+    and last author of an element holding it, the latest such element of the
+    section's objects - None for one it lacks}"""
+    objs = one_pack.section_objects(section)
+    names = [one_pack.author_name(o) for o in objs.values() if o.get("jcid") == one_pack.JCID_AUTHOR]
+    held = {}
+    for o in objs.values():
+        props = one_pack.object_props(o) if o.get("jcid") == one_pack.JCID_ELEMENT else None
+        for c in (props or {}).get(0x24001C1F) or []:
+            g, n = one_pack.xguid_parts(c)
+            held["%s.%d" % (g.hex(), n)] = tuple(
+                one_pack.author_name(objs.get(props.get(prid), {})) if props.get(prid) else None
+                for prid in (one_pack.PRID_AUTHOR_FIRST, one_pack.PRID_AUTHOR_LAST))
+    return {"names": names, "paras": [held.get(k, (None, None)) for k in keys]}
+
+
 def onenote_change_checks(logpath, form, hdr, sample):
     """Changes to a page as the editing view sends them (app.c,
     h_onenote_change, h_onenote_upload): the section read through cobalt, the
     worker making the request (lokworker.c, run_onechange; onepkg.c,
     "changes to a page"), the test host applying it as a host does
     (one_pack.cobalt_apply), the section read again. A new outline with a
-    heading and a bold red bullet; the outline rewritten, its heading kept
-    by its identity; a rewrite that keeps a paragraph that is not there (a
-    conflict, nothing sent); a picture uploaded in parts with its web version
+    heading and a bold red bullet, written by the session's user ("Test
+    User", the UserFriendlyName of the section's CheckFileInfo - the
+    notebook's CheckFolderInfo names nobody, as [MS-WOPI] allows: one author
+    object on the page, both authors of each paragraph), the answer giving
+    the paragraphs' identities; the outline rewritten, its heading kept by
+    its identity, the bullet changed and named as the paragraph it was
+    ("was"), the answer giving each paragraph's identity after the change,
+    the user's author object the one the page has (none made again); a
+    rewrite that keeps a paragraph that is not there (a conflict, nothing
+    sent); a picture uploaded in parts with its web version
     and put on the page; a picture whose name does not match its bytes
     (refused); the picture taken away; bodies not of the change's form, a
     part out of order, a host without cobalt and a user who may not write,
@@ -3866,7 +3952,8 @@ def onenote_change_checks(logpath, form, hdr, sample):
     box = re.search(rb'<div class="el" data-o="([0-9a-f]{32}\.[0-9]+)" style="margin:960px 0 0 96px;width:672px">\n'
                     rb'(.*?)</div>', art, re.S)
     paras = re.findall(rb'<p data-k="([0-9a-f]{32}\.[0-9]+)"([^>]*)>(.*?)</p>', box.group(2)) if box else []
-    check(st == 200 and a == {"ok": True} and cobalt_applied == [("chsec", "applied")] and len(paras) == 2 and
+    check(st == 200 and changed(a) and a["keys"] == [p[0].decode() for p in paras] and
+          cobalt_applied == [("chsec", "applied")] and len(paras) == 2 and
           paras[0][2] == b"Typed heading" and b'data-s="1"' in paras[0][1] and b'data-li="b"' in paras[1][1] and
           paras[1][2] == b'a <span style="font-weight:bold;color:#ff0000;">bold red</span>' and
           "OneNote: page changed: A Changes.one: an outline added (" in log,
@@ -3875,19 +3962,27 @@ def onenote_change_checks(logpath, form, hdr, sample):
           % (st, a))
     if not box or len(paras) != 2:
         return
-    okey, hkey = box.group(1).decode(), paras[0][0].decode()
-    st, a = change("outline %s %s 0 0 0\nfmt 0 0 - - -\npara 1 1 0 %s\npara 2 0 2\nrun 0 Rewritten second\n"
-                   % (g, okey, hkey))
+    okey, hkey, bkey = box.group(1).decode(), paras[0][0].decode(), paras[1][0].decode()
+    who = onenote_authors(FILES["chsec"]["content"], [hkey, bkey])
+    check(who["names"] == ["Test User"] and who["paras"] == [("Test User", "Test User")] * 2,
+          "the new outline written by the session's user: one author object, \"Test User\" (the section's "
+          "CheckFileInfo), both authors of each paragraph (%s)" % who)
+    st, a = change("outline %s %s 0 0 0\nfmt 0 0 - - -\npara 1 1 0 %s\npara 2 0 2 was %s\nrun 0 Rewritten second\n"
+                   % (g, okey, hkey, bkey))
     st2, g2, art = page1()
     box = re.search(rb'<div class="el" data-o="%s" style="margin:960px 0 0 96px;width:672px">\n(.*?)</div>'
                     % okey.encode(), art, re.S)
     paras = re.findall(rb'<p data-k="([0-9a-f]{32}\.[0-9]+)"([^>]*)>(.*?)</p>', box.group(1)) if box else []
-    check(st == 200 and a == {"ok": True} and len(paras) == 2 and paras[0][0].decode() == hkey and
-          paras[0][2] == b"Typed heading" and paras[1][2] == b"Rewritten second" and b'data-li="n"' in paras[1][1] and
-          b'data-l="2"' in paras[1][1] and
+    keys = [p[0].decode() for p in paras]
+    check(st == 200 and a == {"ok": True, "keys": keys} and len(paras) == 2 and keys[0] == hkey and
+          keys[1] != bkey and paras[0][2] == b"Typed heading" and paras[1][2] == b"Rewritten second" and
+          b'data-li="n"' in paras[1][1] and b'data-l="2"' in paras[1][1] and
           "OneNote: page changed: A Changes.one: an outline changed (" in open(logpath).read(),
-          "the outline rewritten: its heading kept by its identity, a numbered paragraph a level in after it (%s %s)"
-          % (st, a))
+          "the outline rewritten: its heading kept by its identity, a numbered paragraph a level in after it, the "
+          "answer giving each paragraph's identity as the page reads it again (%s %s)" % (st, a))
+    who = onenote_authors(FILES["chsec"]["content"], keys)
+    check(who["names"] == ["Test User"] and who["paras"] == [("Test User", "Test User")] * 2,
+          "the rewrite by the same user: the page's author object referenced again, none made (%s)" % who)
     content = FILES["chsec"]["content"]
     st, a = change("outline %s %s 0 0 0\npara 1 1 0 %s\n" % (g, okey, "0" * 32 + ".7"))
     check(st == 200 and a == {"ok": False, "why": "conflict"} and FILES["chsec"]["content"] == content and
@@ -4027,13 +4122,24 @@ def onenote_clipboard_browser_checks(src):
           not n["errs"],
           "... in a frame that does not: the button says to use Ctrl+V, as a word, not a fault (%s)" % n)
 
+def changed(a):
+    """an outline's change made, as the server answers it (app.c,
+    onechange_answer): ok, with the identity of each paragraph after it -
+    a list of the view's form of identities (data-k)"""
+    keys = a.get("keys") if isinstance(a, dict) else None
+    return (isinstance(a, dict) and a.get("ok") is True and set(a) == {"ok", "keys"} and isinstance(keys, list) and
+            len(keys) > 0 and all(isinstance(k, str) and re.match(r"^[0-9a-f]{32}\.[0-9]{1,10}$", k) for k in keys))
+
+
 def onenote_change_browser_checks(base):
     """The editor in Chromium (web/onenote.js): the ribbon above the page as
     OneNote Online has it - six tabs, Home shown, what is not done yet
     greyed, File with Save and Print -; a word of an outline made bold with
     the ribbon is saved (POST onechange) and shown bold when the page is
     read again; a paragraph given Heading 2 and bullets the same way; text
-    typed and Ctrl+S, sent at once and said in the tab row; a click on an
+    typed and Ctrl+S, sent at once and said in the tab row, the paragraph
+    sent with the identity it was shown with ("was"), given the one the
+    answer names, and named by that one in its next change (1.0.1430); a click on an
     empty place opens a new outline, its text saved when it is left; text
     dropped on the page becomes an outline; a picture chosen with Insert, Pictures is
     uploaded and put on the page; an outline dragged by the bar above it
@@ -4109,7 +4215,7 @@ def onenote_change_browser_checks(base):
                 var p = document.querySelectorAll('.page:first-of-type .el[data-o]')[at[0]].querySelectorAll('p')[at[1]];
                 var s = p && p.querySelector('span[style*="font-weight:bold"]');
                 return s ? s.textContent : null; })""", at)
-        check(st == 200 and a == {"ok": True} and bold == word,
+        check(st == 200 and changed(a) and bold == word,
               "a word double-clicked and made bold with the ribbon: saved, and bold when the page is read again "
               "(%s %s %r %r)" % (st, a, word, bold))
         # Heading 2 and bullets for the first paragraph of the first outline
@@ -4121,7 +4227,7 @@ def onenote_change_browser_checks(base):
         look = pg.evaluate("""(function () {
             var p = document.querySelectorAll('.page:first-of-type .el[data-o]')[0].querySelector('p');
             return [p.getAttribute('data-s'), p.getAttribute('data-li'), p.getAttribute('data-n')]; })()""")
-        check(st == 200 and a == {"ok": True} and look == ["2", "b", "\u2022"],
+        check(st == 200 and changed(a) and look == ["2", "b", "\u2022"],
               "a paragraph given Heading 2 and bullets with the ribbon: saved, and so when the page is read again "
               "(%s %s %s)" % (st, a, look))
         # saving now (1.0): text typed into an outline and Ctrl+S - the
@@ -4138,16 +4244,35 @@ def onenote_change_browser_checks(base):
         last.click()
         pg.keyboard.press("End")
         pg.keyboard.type(" kept by Ctrl+S")
-        st, a, now = None, None, None
+        st, a, now, shown, sent1 = None, None, None, last.get_attribute("data-k"), None
         try:
             with pg.expect_request(lambda r: "/onechange" in r.url, timeout=1000) as rq:
                 pg.keyboard.press("Control+s")
             r = rq.value.response()
-            st, a = r.status, r.json()
+            sent1, st, a = rq.value.post_data, r.status, r.json()
             pg.wait_for_function("document.getElementById('onestat').textContent === 'Saved'", timeout=30000)
             now = state()
         except Exception as e:
             errs.append("Ctrl+S: %s" % e)
+        # the paragraph takes the identity the answer gives it (1.0.1430),
+        # and its next change names it as the paragraph it was - so the
+        # writer keeps who wrote it first (onepkg.c, "Who wrote a paragraph")
+        keyed, sent2 = last.get_attribute("data-k"), None
+        try:
+            last.click()
+            pg.keyboard.press("End")
+            pg.keyboard.type(" and named")
+            with pg.expect_request(lambda r: "/onechange" in r.url, timeout=1000) as rq:
+                pg.keyboard.press("Control+s")
+            rq.value.response()
+            sent2 = rq.value.post_data
+            pg.wait_for_function("document.getElementById('onestat').textContent === 'Saved'", timeout=30000)
+        except Exception as e:
+            errs.append("Ctrl+S again: %s" % e)
+        check(shown and sent1 and (" was %s\n" % shown) in sent1 and changed(a) and keyed in a.get("keys", []) and
+              keyed != shown and sent2 and (" was %s\n" % keyed) in sent2,
+              "a changed paragraph is sent with the identity it was shown with (\"was\"), takes the one the answer "
+              "gives it, and its next change names that one (%s -> %s)" % (shown, keyed))
         pg.click(".rib .rsave")
         nothing = state()
         pg.click(".rib .rtab:text-is('File')")
@@ -4155,8 +4280,8 @@ def onenote_change_browser_checks(base):
                                              function (x) { return x.textContent; })""")
         pg.goto(url)
         kept = pg.evaluate("[].some.call(document.querySelectorAll('.el[data-o] p'), function (p) {"
-                           " return / kept by Ctrl\\+S$/.test(p.textContent); })")
-        check(st == 200 and a == {"ok": True} and now == ["Saved", True, True] and kept,
+                           " return / kept by Ctrl\\+S and named$/.test(p.textContent); })")
+        check(st == 200 and changed(a) and now == ["Saved", True, True] and kept,
               "Ctrl+S sends an outline's change at once; the tab row says it is saved, visible above the page; "
               "it is there when the page is read again (%s %s %s %s)" % (st, a, now, kept))
         check(nothing == ["All changes are saved", True, True] and filetab == ["Save", "Print"],
@@ -4194,7 +4319,7 @@ def onenote_change_browser_checks(base):
             cls = pg.evaluate("document.querySelector('.page:first-of-type .el[data-o]').className")
         except Exception as e:
             errs.append("Save after a refusal: %s" % e)
-        check(st == 200 and a == {"ok": True} and cls is not None and "unsaved" not in cls,
+        check(st == 200 and changed(a) and cls is not None and "unsaved" not in cls,
               "Save sends again what did not save before, and the outline is no longer marked unsaved "
               "(%s %s %r)" % (st, a, cls))
         # a click on an empty place - one the window shows - a new outline,
@@ -4562,6 +4687,23 @@ def onenote_view_checks(logpath):
         log = f.read()
     check("section skipped: Elsewhere.one: the address is on another host than the notebook" in log,
           "a section whose address is on another host is not asked for: the notebook's token stays with its host")
+    # a child whose Url carries a token with a CR LF in it (percent-encoded,
+    # as the host writes a Url): decoded it would end the Authorization
+    # header and begin one of its own - the section is not asked for, and
+    # no request of this server carries the header
+    FOLDERS["nbinj"] = {"name": "Injected Book", "children":
+                        [("Injected.one", wopisrc("onesec") + "?access_token=x%0D%0AX-Injected%3A%201")]}
+    del wopi_seen[:]
+    st, h, html = open_one(folder_src("nbinj"))
+    vpi = view_of(html)
+    sti = req("GET", doc_of(vpi, 0), port=SWITCH_PORT)[0] if vpi else 0
+    with open(logpath, errors="replace") as f:
+        log = f.read()
+    check(st == 200 and sti == 200 and "section skipped: Injected.one: the address carries a token that is not a Bearer "
+          "token (RFC 6750): byte 2 of 16 is 0x0d" in log and
+          not any("X-Injected" in hs for _, _, hs in wopi_seen) and wopi_seen,
+          "a section whose Url carries a token with CR LF in it is not asked for, and no request carries the header "
+          "the token would have begun %s" % [m for m, _, _ in wopi_seen])
     check(any("OneNote: index not read: Open Notebook.onetoc2: worker exit code 17" in l for l in log.splitlines()),
           "an index that cannot be read is logged, and costs the notebook its order only")
     for k, what in ((len(want), "a section beyond the last"), (9999, "a number no section has")):
@@ -5091,6 +5233,24 @@ def onenote_group_checks(logpath, folder_src, open_one, view_of, doc_of, tabs_of
     check(relative_targets == [],
           "a host that lists folders lists them all: a group only the index names is not asked for %s"
           % relative_targets)
+    # sections the index does not place - made by this server, which writes
+    # no index entry, or put into the folder by hand: after those it places,
+    # by the names their tabs show - "neu" before "neu 2" (compared with
+    # ".one", the space put "neu 2.one" first)
+    for fid, name in (("oN", "neu.one"), ("oN2", "neu 2.one"), ("oA", "abc.one"), ("oU", "Unknown Register.one")):
+        FILES[fid] = {"name": name, "child": True, "content": served}
+    FILES["otoc"] = {"name": "Open Notebook.onetoc2", "child": True, "content": one_pack.toc_file([
+        ("Unknown Register.one", 1, None, True)])}
+    FOLDERS["norder"] = {"name": "TestBook", "children": [
+        ("Open Notebook.onetoc2", "otoc"), ("neu 2.one", "oN2"), ("neu.one", "oN"), ("abc.one", "oA"),
+        ("Unknown Register.one", "oU")]}
+    st, h, html = open_one(folder_src("norder"))
+    vo = view_of(html)
+    st, h, body = req("GET", vo, port=SWITCH_PORT) if vo else (0, {}, b"")
+    order = [name for d, kind, name, n, on, op in tabs_of(body)]
+    check(st == 200 and order == ["Unknown Register", "abc", "neu", "neu 2"],
+          "sections the index does not place come after those it does, by the names their tabs show: \"neu\" "
+          "before \"neu 2\" %s" % order)
     check(sorted(k for k in getfile_calls if k.startswith("g")) == ["gB", "gtoc", "gtocz"],
           "the view reads the indexes and the section it shows, and no other section %s" % sorted(getfile_calls))
     deepest = [n for d, kind, name, n, on, op in tabs if name == "Deepest"][0]
@@ -6378,6 +6538,9 @@ def sheets_checks(tmp, open_editor, send, keys, typed, arg, until, cell_text):
     v2 = cell_text_of(b2)
     check(j2.get("ok") and jb.get("part") == 0 and jb2.get("part") == 2 and v2.strip() == "30",
           "sheets: two editors on two sheets - each is on its own, and a formula on one reads the other (%r)" % v2)
+    check(jb.get("people") == [{"n": "Test User", "c": 0, "me": True}] and jb2_people(b2),
+          "sheets: who is editing - the same user in two editors is listed once, and is \"me\" in both %s"
+          % jb.get("people"))
     st, h, body = req("POST", b + "/save", b"", port=port)
     saved = puts.get("realsheets3", b"")
     got = xlsx_sheets(saved) if saved[:2] == b"PK" else []
@@ -7120,6 +7283,11 @@ def real_deck_checks(tmp):
           "stays on slide 1")
     j = until(b, lambda j: True)
     check(j.get("cur", [1])[0] == 0 and "gsel" in j, "presentation: ... and the first editor's shape is still selected")
+    # who is editing (1.0) is the edit document's, whatever it holds: the
+    # second editor here is the same user, one entry for both
+    check(j.get("people") == [{"n": "Test User", "c": 0, "me": True}] and jb2_people(b2),
+          "presentation: who is editing - the same user in two editors is listed once, and is \"me\" in both %s"
+          % j.get("people"))
     jb2 = until(b2, lambda j: j.get("cur", [0])[0] == 1)
     middle(b, 1), middle(b, 3)
     jb2 = until(b2, lambda j: True)
@@ -7637,8 +7805,33 @@ def deck_ribbon_browser_checks():
                   "from the file chooser %s %s %s" % (tabs, label, inserted))
             pg.click("#tab-trans")
             variant_off = pg.evaluate("document.getElementById('b-variant').disabled")
-            pg.click("[data-menu=trans]")
-            pg.click("#pal [data-pick='trans:13']")
+            # Under the load of a full run, two of these steps missed: the
+            # menu of transitions was not open when its entry was clicked,
+            # and the click that selects the title fell where the slide had
+            # been before it was laid out beside the pane. A menu is opened
+            # again if it is not there (menu_open), and a click on the slide
+            # waits for the slide to keep its place (settled).
+            def menu_open(button, entry):
+                pg.click(button)
+                if not wait_for(lambda: pg.evaluate("(function (p, e) { return !p.hidden && !!p.querySelector(e); })"
+                                                    "(document.getElementById('pal'), %r)" % entry), 5):
+                    pg.click(button)
+                pg.click("#pal " + entry)
+
+            def settled():
+                """the slide's place once two looks a quarter second apart agree"""
+                js = ("() => { var r = document.getElementById('cv').getBoundingClientRect(); "
+                      "return [r.left, r.top, r.width]; }")
+                last = None
+                for _ in range(40):
+                    cur = pg.evaluate(js)
+                    if cur == last:
+                        break
+                    last = cur
+                    pg.wait_for_timeout(250)
+                return last
+
+            menu_open("[data-menu=trans]", "[data-pick='trans:13']")
             pg.click("#b-variant")
             variants = pg.evaluate("Array.prototype.map.call(document.querySelectorAll('#pal [data-pick]'), function (b) { return b.textContent; })")
             if SHOTS:
@@ -7658,17 +7851,19 @@ def deck_ribbon_browser_checks():
             off = wait_for(lambda: pg.evaluate("document.getElementById('b-addanim').disabled"))
             pg.click("#b-apane")
             pane = wait_for(lambda: pg.evaluate("!document.getElementById('apane').hidden") and sent("32&b=1"))
-            pg.wait_for_timeout(600)              # the slide is laid out anew beside the pane
-            r = pg.evaluate("() => { var r = document.getElementById('cv').getBoundingClientRect(); return [r.left, r.top, r.width]; }")
-            k = r[2] / 19200.0
-            pg.mouse.click(r[0] + 1820 * k, r[1] + 2067 * k)
-            pg.wait_for_timeout(600)
-            # the click selected the title, or put the cursor into its text:
-            # then Escape leaves the text with the shape selected
             sid = pg.evaluate("document.body.dataset.sid")
-            if json.loads(req("GET", "/oo/s/%s/events?vs=0" % sid, port=REAL_PORT)[2]).get("cur", [0])[0] == 1:
-                pg.keyboard.press("Escape")
-            can = wait_for(lambda: not pg.evaluate("document.getElementById('b-addanim').disabled"))
+            for attempt in range(2):
+                r = settled()                     # the slide is laid out anew beside the pane
+                k = r[2] / 19200.0
+                pg.mouse.click(r[0] + 1820 * k, r[1] + 2067 * k)
+                pg.wait_for_timeout(600)
+                # the click selected the title, or put the cursor into its
+                # text: then Escape leaves the text with the shape selected
+                if json.loads(req("GET", "/oo/s/%s/events?vs=0" % sid, port=REAL_PORT)[2]).get("cur", [0])[0] == 1:
+                    pg.keyboard.press("Escape")
+                can = wait_for(lambda: not pg.evaluate("document.getElementById('b-addanim').disabled"))
+                if can:
+                    break
             pg.click("#b-addanim")
             pg.click("#pal [data-pick='anim:0:2']")
             listed = wait_for(lambda: pg.evaluate("document.querySelectorAll('#a-list li').length") == 1)
@@ -8725,20 +8920,32 @@ def bcast_checks():
     req("POST", bP + "/close", b"", port=port)
     req("POST", bP2 + "/close", b"", port=port)
 
+def jb2_people(b):
+    """whether the editor at b is given the list of who is editing with
+    the test's user once, as itself - the same user as another editor"""
+    j = json.loads(req("GET", b + "/events", port=REAL_PORT)[2])
+    return j.get("people") == [{"n": "Test User", "c": 0, "me": True}]
+
 def coauth_checks():
     port = EDIT_PORT
     q = "WOPISrc=" + urllib.parse.quote(wopisrc("coauth"), safe="")
-    form = urllib.parse.urlencode({"access_token": TOKEN, "access_token_ttl": "0"}).encode()
     LOCKS["coauth"] = ""
 
-    def open_editor():
-        st, h, html = req("POST", "/oo/edit?" + q, form,
+    # the second editor is another user of the host: who is editing
+    tokB, tokE = TOKEN + "-anna", TOKEN + "-beat"
+    USER_TOKENS[tokB] = ("u2", 'Anna "Q" Muster\u0007')
+    USER_TOKENS[tokE] = ("u3", "Beat Meier")
+
+    def open_editor(tok=TOKEN):
+        f = urllib.parse.urlencode({"access_token": tok, "access_token_ttl": "0"}).encode()
+        st, h, html = req("POST", "/oo/edit?" + q, f,
                           {"Content-Type": "application/x-www-form-urlencoded"}, port=port)
         m = re.search(rb'data-sid="([A-Za-z0-9_-]{43})"', html)
+        open_editor.html = html
         return st, (m.group(1).decode() if m else None)
 
     stA, sidA = open_editor()
-    stB, sidB = open_editor()
+    stB, sidB = open_editor(tokB)
     check(stA == 200 and stB == 200 and sidA and sidB and sidA != sidB,
           "two editors get separate sessions on the same document")
     bA, bB = "/oo/s/" + sidA, "/oo/s/" + sidB
@@ -8747,6 +8954,46 @@ def coauth_checks():
     check(jA.get("ok") and jB.get("ok"), "both editors open the shared document")
     check(jA.get("view") != jB.get("view"), "each editor gets its own LibreOffice view")
     check(bool(LOCKS.get("coauth")), "the document is locked once on the host (shared lock)")
+
+    # who is editing (1.0): each page is given the list with its poll - the
+    # names as the host gave them (a control character replaced, the
+    # quotation marks escaped), a colour each, in the order they came, its
+    # own entry marked - and again only when it changed (pg)
+    ev = lambda b, extra="": json.loads(req("GET", b + "/events" + extra, port=port)[2])
+    eA, eB = ev(bA), ev(bB)
+    anna = 'Anna "Q" Muster?'
+    check(b'id="people" class="people" hidden' in open_editor.html and
+          eA.get("people") == [{"n": "Test User", "c": 0, "me": True}, {"n": anna, "c": 1}] and
+          eB.get("people") == [{"n": "Test User", "c": 0}, {"n": anna, "c": 1, "me": True}] and
+          isinstance(eA.get("pg"), int) and eA.get("pg") == eB.get("pg"),
+          "who is editing: each page is given the list - names, a colour each, its own marked %s %s"
+          % (eA.get("people"), eB.get("people")))
+    same = ev(bA, "?pg=%d" % eA["pg"])
+    check(same.get("pg") == eA["pg"] and "people" not in same,
+          "... and not again while it is the same (the page names the list it has) %s" % sorted(same))
+    # the same person in a second tab: once in the list, both tabs "me"
+    stC, sidC = open_editor()
+    bC = "/oo/s/" + sidC
+    req("POST", bC + "/load", b"", port=port)
+    eA2, eC = ev(bA, "?pg=%d" % eA["pg"]), ev(bC)
+    check(eA2.get("people") == eA["people"] and eA2.get("pg") != eA["pg"] and
+          eC.get("people") == [{"n": "Test User", "c": 0, "me": True}, {"n": anna, "c": 1}],
+          "the same user in a second tab is listed once, and both tabs are \"me\" %s %s"
+          % (eA2.get("people"), eC.get("people")))
+    # a third person comes and goes: the next colour - the second tab has
+    # its user's, not one of its own - then gone
+    stE, sidE = open_editor(tokE)
+    bE = "/oo/s/" + sidE
+    req("POST", bE + "/load", b"", port=port)
+    eA3 = ev(bA)
+    req("POST", bC + "/close", b"", port=port)
+    req("POST", bE + "/close", b"", port=port)
+    eA4 = ev(bA, "?pg=%d" % eA3["pg"])
+    check(eA3.get("people") == [{"n": "Test User", "c": 0, "me": True}, {"n": anna, "c": 1},
+                                {"n": "Beat Meier", "c": 2}] and
+          eA4.get("people") == [{"n": "Test User", "c": 0, "me": True}, {"n": anna, "c": 1}],
+          "a third editor gets the next colour, and is gone from the others' lists when the page is closed "
+          "%s %s" % (eA3.get("people"), eA4.get("people")))
 
     g0 = json.loads(req("GET", bB + "/events", port=port)[2])["gen"]
     req("POST", bA + "/input", b"t=u&a=.uno%3ABold",
@@ -9456,6 +9703,45 @@ def browser_checks():
         check(status() in ("Saved", "All changes saved"),
               "editor page: and nothing typed before the click was left unsaved (%r)" % status())
 
+        # who is editing (1.0): another user opens the same document - the
+        # page shows that person's circle in its bar (initials, colour) by
+        # its next poll, the circle opens the list of everyone, and the
+        # circle is gone again when that person has left. Alone, nothing.
+        alone = not shown("#people")
+        tokP = TOKEN + "-petra"
+        USER_TOKENS[tokP] = ("u7", "Petra von Allmen")
+        fP = urllib.parse.urlencode({"access_token": tokP, "access_token_ttl": "0"}).encode()
+        stP, _, htmlP = req("POST", "/oo/edit?WOPISrc=" + urllib.parse.quote(wopisrc("inbrowser"), safe=""), fP,
+                            {"Content-Type": "application/x-www-form-urlencoded"}, port=EDIT_PORT)
+        mP = re.search(rb'data-sid="([A-Za-z0-9_-]{43})"', htmlP)
+        sidP = mP.group(1).decode() if mP else ""
+        req("POST", "/oo/s/" + sidP + "/load", b"", port=EDIT_PORT)
+        came = wait_for(lambda: shown("#people .av"), 6.0)
+        circles = fr.evaluate("""() => Array.prototype.map.call(document.querySelectorAll('#people .pp .av'),
+            function (a) { return [a.textContent, a.className, getComputedStyle(a).backgroundColor]; })""")
+        tip = attr("#people .pp", "title")
+        fr.click("#people .pp")
+        listed = fr.evaluate("""() => { var l = document.querySelector('#people .plist');
+            return l && !l.hidden ? Array.prototype.map.call(l.querySelectorAll('li'),
+                function (i) { return i.textContent; }) : null; }""")
+        expanded = attr("#people .pp", "aria-expanded")
+        if SHOTS:
+            ed.screenshot(path=os.path.join(SHOTS, "edit-people.png"))
+        ed.keyboard.press("Escape")
+        closed = fr.evaluate("(function(l){return !l || l.hidden})(document.querySelector('#people .plist'))")
+        check(alone and stP == 200 and came and circles == [["PA", "av p1", "rgb(180, 0, 158)"]]
+              and tip == "Petra von Allmen is also editing" and expanded == "true"
+              and listed == ["TUTest User (you)", "PAPetra von Allmen"] and closed and not thrown,
+              "editor page: another user's circle shows in the bar, in that person's colour, and opens the list of "
+              "who is editing %s %r %s" % (circles, tip, listed))
+        req("POST", "/oo/s/" + sidP + "/close", b"", port=EDIT_PORT)
+        gone = wait_for(lambda: not shown("#people"), 6.0)
+        check(gone and not thrown, "editor page: ... and is gone when that person has left")
+        # the circle had the keyboard: back to the document, as a click into
+        # it would (a click would also move its cursor, which the checks
+        # after this one count)
+        fr.evaluate("document.getElementById('keys').focus()")
+
         def pressed(at, n, limit=10.0):
             """what reached the document since line at - keys pressed, commands,
             values, pasted text - once n of them are there"""
@@ -9625,7 +9911,15 @@ def browser_checks():
               "editor page: the tabs change the row of commands, the zoom the size of the document and its tiles %s %r" % (zoomed, about))
         if SHOTS:
             ed.screenshot(path=os.path.join(SHOTS, "edit-used.png"))
-        # the session goes away under the page, as when it expires
+        # the session goes away under the page, as when it expires - while
+        # somebody else edits too, whose circle goes with it: who else is
+        # editing is not known any more
+        stP, _, htmlP = req("POST", "/oo/edit?WOPISrc=" + urllib.parse.quote(wopisrc("inbrowser"), safe=""), fP,
+                            {"Content-Type": "application/x-www-form-urlencoded"}, port=EDIT_PORT)
+        mP = re.search(rb'data-sid="([A-Za-z0-9_-]{43})"', htmlP)
+        sidP = mP.group(1).decode() if mP else ""
+        req("POST", "/oo/s/" + sidP + "/load", b"", port=EDIT_PORT)
+        before = wait_for(lambda: shown("#people .av"), 6.0)
         sid = fr.evaluate("document.querySelector('[data-sid]').getAttribute('data-sid')")
         req("POST", "/oo/s/" + sid + "/close", b"", port=EDIT_PORT)
         try:
@@ -9633,8 +9927,9 @@ def browser_checks():
         except Exception:
             pass
         text = fr.evaluate("document.getElementById('ended').hidden ? '' : document.getElementById('ended').textContent")
-        check("session has ended" in text and not thrown,
-              "editor page: when its session is gone it says so and stops (%r)" % text[:60])
+        check("session has ended" in text and before and not shown("#people") and not thrown,
+              "editor page: when its session is gone it says so and stops, and shows nobody else editing (%r)" % text[:60])
+        req("POST", "/oo/s/" + sidP + "/close", b"", port=EDIT_PORT)
 
         # The same page in the window of a phone, opened as a page of its own:
         # the document as wide as the window, the commands in one row that
@@ -9686,6 +9981,48 @@ def browser_checks():
                   and focus == "keys" and got == ["M 0 6000 3077", "M 1 6000 3077", "K 0 112 0", "K 1 112 0", "U .uno:JustifyPara"]
                   and not errs,
                   "editor page on a phone: the document is as wide as the window, a tap is a click, the commands open into rows %s %s" % (fit, got))
+            # four others edit it too: one circle and "+3" fit in the bar
+            # beside the name, the status, Save and Close, and their list in
+            # the window; turned, the window is wide enough for three
+            others = []
+            for k, nm in enumerate(("Anna Muster", "Beat Meier", "Carla Rossi", "Dario Keller")):
+                tk = TOKEN + "-phone%d" % k
+                USER_TOKENS[tk] = ("p%d" % k, nm)
+                f = urllib.parse.urlencode({"access_token": tk, "access_token_ttl": "0"}).encode()
+                html = req("POST", "/oo/edit?WOPISrc=" + urllib.parse.quote(wopisrc("inphone"), safe=""), f,
+                           {"Content-Type": "application/x-www-form-urlencoded"}, port=EDIT_PORT)[2]
+                m = re.search(rb'data-sid="([A-Za-z0-9_-]{43})"', html)
+                others.append(m.group(1).decode() if m else "")
+                req("POST", "/oo/s/" + others[-1] + "/load", b"", port=EDIT_PORT)
+            t0 = time.time()
+            while ev_js("document.querySelectorAll('#people .plist li').length") != 5 and time.time() - t0 < 6:
+                ph.wait_for_timeout(100)
+            bar_js = """(function () { var h = document.querySelector('header'), r = function (s) {
+                var b = document.querySelector(s).getBoundingClientRect(); return [Math.round(b.left), Math.round(b.right)]; };
+                return [h.scrollWidth <= h.clientWidth, document.documentElement.scrollWidth,
+                        Array.prototype.map.call(document.querySelectorAll('#people .pp .av'), function (a) { return a.textContent; }),
+                        r('header .doc'), r('#status'), r('#people .pp'), r('#b-save'), r('header .close')]; })()"""
+            bar = ev_js(bar_js)
+            # (in the bar's order: the name, the circles, the status, Save, Close)
+            apart = lambda b: all(b[k][1] <= b[n][0] for k, n in ((3, 5), (5, 4), (4, 6), (6, 7))) and b[7][1] <= b[1]
+            ph.tap("#people .pp")
+            ph.wait_for_timeout(300)
+            lst = ev_js("""(function () { var l = document.querySelector('#people .plist'), b = l.getBoundingClientRect();
+                return [!l.hidden, Math.round(b.left), Math.round(b.right), l.querySelectorAll('li').length]; })()""")
+            if SHOTS:
+                ph.screenshot(path=os.path.join(SHOTS, "edit-phone-people.png"))
+            ph.set_viewport_size({"width": 800, "height": 390})
+            t0 = time.time()
+            while ev_js("document.querySelectorAll('#people .pp .av').length") != 4 and time.time() - t0 < 3:
+                ph.wait_for_timeout(100)
+            wide = ev_js(bar_js)
+            check(bar[0] and bar[1] == 390 and bar[2] == ["AM", "+3"] and apart(bar) and bar[3][1] - bar[3][0] >= 40
+                  and lst[0] and lst[1] >= 0 and lst[2] <= 390 and lst[3] == 5
+                  and wide[1] == 800 and wide[2] == ["AM", "BM", "CR", "+1"] and apart(wide) and not errs,
+                  "editor page on a phone: four others - one circle and +3 fit in the bar beside the name, the status, "
+                  "Save and Close, their list in the window; turned, three and +1 %s %s %s" % (bar, lst, wide))
+            for sid in others:
+                req("POST", "/oo/s/" + sid + "/close", b"", port=EDIT_PORT)
             pc.close()
         except Exception as e:
             check(False, "editor page on a phone: %s" % str(e)[:200])

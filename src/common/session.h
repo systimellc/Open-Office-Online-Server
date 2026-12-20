@@ -140,6 +140,12 @@ typedef struct session {
     struct dsc$descriptor ref;       /* ... and the reference of the request
                                         that failed: the log line that says
                                         why carries it (app.h, rq.ref)     */
+    /* who the user is, for the others who edit the same document (from 1.0,
+     * app.c, "who is editing"): the host's UserFriendlyName and UserId of
+     * CheckFileInfo, as the host gave them - each written out only through
+     * json_text_append, which cleans text from outside */
+    struct dsc$descriptor user_name;
+    struct dsc$descriptor user_id;
     /* editing (SK_WOPI with editing set): the session attaches to a shared
      * edit document (one worker + one host lock per WOPISrc, see app.c) and
      * holds its own LibreOfficeKit view there, so several people can edit

@@ -1,0 +1,89 @@
+# azure-pipelines-nightly.yml - Open Office Online Server: the nightly
+# tests and long fuzzing, for Azure DevOps Server (on-premises) with one
+# self-hosted Linux agent
+#
+# Why a pipeline of its own: the build pipeline (azure-pipelines.yml)
+# builds, packages and signs on Windows and runs none of the tests; the
+# portable core's tests under the sanitizers and its fuzz targets ran when
+# a developer ran them. For a product whose purpose is to open hostile
+# documents, the fuzzers are worth running for hours, every night, from
+# what the nights before found - not once for 20 seconds (security review
+# of 2026-12-20, finding 5). This pipeline does that. It is a file of its
+# own so that the build pipeline never waits for a Linux agent: create it
+# in Azure DevOps as a second pipeline once such an agent exists.
+#
+# What the agent has to be (an Ubuntu 24.04 machine or VM, for example on
+# the Hyper-V cluster; nothing in a run downloads anything):
+#   - gcc, clang 18 and its run-time libraries (packages gcc, clang-18,
+#     libclang-rt-18-dev: libFuzzer and the sanitizers of clang), make,
+#     binutils;
+#   - Python 3 with the packages cryptography, fontTools and playwright,
+#     and playwright's Chromium (python3 -m playwright install chromium);
+#   - LibreOffice in /usr/lib/libreoffice (package libreoffice), poppler
+#     (pdftotext) and Node.js (node --check of the page script);
+#   - a directory the agent's account may write and that outlives the
+#     runs, for the corpora (fuzzCorpus below).
+#
+# What a run does: make check-all - every check of `make check` (unit and
+# end-to-end tests under AddressSanitizer and UndefinedBehaviorSanitizer,
+# the source checks), the ThreadSanitizer build, the warm workers - and the
+# ten fuzz targets under libFuzzer, each for fuzzSeconds, from the seeds in
+# test/fuzz/corpus and from the corpus the nights before kept. A finding
+# fails the run; the input that found it is published with the run (the
+# artifact "fuzz-findings"), and `make fuzz` prints the command that runs
+# it again.
+
+# no run for a push: the build pipeline is for those
+trigger: none
+pr: none
+
+schedules:
+  - cron: '17 1 * * *'        # every night at 01:17 UTC
+    displayName: 'Nightly tests and fuzzing'
+    branches:
+      include:
+        - main
+        - master
+    always: true               # also without a new commit: the corpus grows
+
+variables:
+  # seconds per fuzz target: ten targets at half an hour are five hours
+  fuzzSeconds: '1800'
+  # where the corpora stay from one night to the next - outside the
+  # workspace, which every run starts empty
+  fuzzCorpus: '$(Agent.WorkFolder)/wopi-fuzz-corpus'
+
+jobs:
+  - job: Nightly
+    displayName: 'Tests and fuzzing (Linux)'
+    timeoutInMinutes: 480
+    pool:
+      name: 'Default'          # <-- the agent pool your Linux agent is registered in
+      demands:
+        - Agent.OS -equals Linux
+    workspace:
+      clean: all
+
+    steps:
+      - checkout: self
+
+      # 1. every test and check, with the fuzz targets under libFuzzer
+      - bash: |
+          set -e
+          mkdir -p "$(fuzzCorpus)"
+          make -C test check-all FUZZER=libfuzzer FUZZ_SECONDS=$(fuzzSeconds) FUZZ_CORPUS="$(fuzzCorpus)"
+        displayName: 'make check-all (libFuzzer, $(fuzzSeconds) s per target)'
+
+      # 2. what a fuzz target found: its input and its log
+      - bash: |
+          mkdir -p "$(Build.ArtifactStagingDirectory)/fuzz-findings"
+          cp test/build/fuzz/*-crash-* test/build/fuzz/*-leak-* test/build/fuzz/*-timeout-* \
+             test/build/fuzz/*-oom-* test/build/fuzz/*.log "$(Build.ArtifactStagingDirectory)/fuzz-findings/" 2>/dev/null || true
+        displayName: 'Collect fuzz findings'
+        condition: failed()
+      - task: PublishBuildArtifacts@1
+        displayName: 'Publish fuzz findings'
+        condition: failed()
+        inputs:
+          PathtoPublish: '$(Build.ArtifactStagingDirectory)/fuzz-findings'
+          ArtifactName: 'fuzz-findings'

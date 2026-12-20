@@ -105,6 +105,7 @@ static const $DESCRIPTOR(k_rbr, "]");
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       No cluster directory (ClusterLockDir removed)
 *   2026-12-12  Bruli       Claude       The control block head first (dsc.h, "control blocks")
+*   2026-12-20  Bruli       Claude       sandbox_trial off: it is the self-test's alone
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -129,6 +130,7 @@ void config_init(config *c)
     c->edit_mem_mb = 2048;
     c->sandbox_lowil = 1;
     c->sandbox_mitigations = 1;
+    c->sandbox_trial = 0;               /* the self-test's alone (config.h) */
     c->sandbox_sids = 1;
     c->editing = 0;
     c->broadcast = 0;

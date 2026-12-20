@@ -251,6 +251,50 @@ typedef struct http_get {
 #define http_get_BID BLK$K_HTTP_GET
 
 /*
+* Function: http_field_ok
+*
+* Description: Whether d may stand in a request header as it is: a value of the
+*              characters from space to "~" (no control character - a CR or an
+*              LF would end the header line and begin another - and nothing
+*              beyond ASCII), or with name set a name of the characters from
+*              "!" to "~" without ":". The HTTP clients join the headers into
+*              lines (CRLF) for the wire or for WinHttpAddRequestHeaders, which
+*              takes several lines in one string: what reaches them has been
+*              checked where it came in (wopi_token_ok), and a field that does
+*              not pass here is a program error (http_hname, http_hval,
+*              add_hdr).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       d          dsc$descriptor *  const           IN
+*       name       int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if d is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (security review 2026-12-20, finding 1: no CR LF in a header)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static inline int http_field_ok(const struct dsc$descriptor *d, int name)
+{
+    DSC_IN(d);
+    size_t i, n = d->dsc$w_length;
+    unsigned int lo = name ? 0x21u : 0x20u, c;
+    int ok = !name || n > 0;            /* a name has a character at least */
+    for (i = 0; ok && i < n; i++) {
+        c = ch_at(d, i);
+        ok = c >= lo && c <= 0x7e && !(name && c == ':');
+    }
+    return ok;
+}
+
+/*
 * Function: http_hname
 *
 * Description: The name of extra header i of the request g, read from its table
@@ -269,6 +313,7 @@ typedef struct http_get {
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*   2026-12-20  Bruli       Claude       A name that may not stand in a header is a program error
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -277,8 +322,12 @@ static inline const struct dsc$descriptor *http_hname(const http_get *g, unsigne
 {
     BLK_IN(g, http_get);
     struct dsc$descriptor_a a;
+    const struct dsc$descriptor *d;
     ARR_OF(a, g->hname_);
-    return (const struct dsc$descriptor *) arr_ptr(&a, i);
+    d = (const struct dsc$descriptor *) arr_ptr(&a, i);
+    /* both clients read the names through here to join them into lines */
+    PROGRAM_ERROR_IF(!http_field_ok(d, 1), "http_hname: a header name with a character a name cannot hold");
+    return d;
 }
 
 /*
@@ -300,6 +349,7 @@ static inline const struct dsc$descriptor *http_hname(const http_get *g, unsigne
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (every access through its descriptor)
+*   2026-12-20  Bruli       Claude       A value with a control character is a program error
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -308,8 +358,14 @@ static inline const struct dsc$descriptor *http_hval(const http_get *g, unsigned
 {
     BLK_IN(g, http_get);
     struct dsc$descriptor_a a;
+    const struct dsc$descriptor *d;
     ARR_OF(a, g->hval_);
-    return (const struct dsc$descriptor *) arr_ptr(&a, i);
+    d = (const struct dsc$descriptor *) arr_ptr(&a, i);
+    /* both clients read the values through here to join them into lines:
+     * a CR or an LF would begin a header nobody meant (add_hdr checks it
+     * when the header is made; this is the last place before the wire) */
+    PROGRAM_ERROR_IF(!http_field_ok(d, 0), "http_hval: a header value with a control character (not checked)");
+    return d;
 }
 
 /*

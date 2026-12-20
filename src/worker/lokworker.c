@@ -4125,6 +4125,7 @@ static void pages_take(lok_office *office, lok_doc *doc, long dw, long dh)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       The pixels' check made once, not twice
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4134,7 +4135,6 @@ static void outside_clear(const struct dsc$descriptor_a *rects, struct dsc64$des
 {
     DSC64_IN(pixels);
     ARR_IN(rects);
-    DSC64_IN(pixels);
     struct dsc64$descriptor line, part;
     wf_rect pg;
     unsigned p = 0, n = (unsigned) arr_count(rects);
@@ -10567,13 +10567,18 @@ static int run_onenew(const struct dsc$descriptor *in, const struct dsc$descript
  * off as for a section shown, cobalt_binary) and the output's name ending in
  * ".onepage", where the request goes. Its parameters are in a file beside
  * the profile, "<profile>.page", as a save's edits are: its first line
- * "onepage 1", then, a line each, the random bytes in hexadecimal (the
+ * "onepage 2", then, a line each, the random bytes in hexadecimal (the
  * writer needs fresh GUIDs, and the worker has no randomness of its own),
  * the time of the request as a FILETIME in decimal (the worker reads no
- * clock), and the title in UTF-8 (the line may be empty: a page without a
- * title). The service sends the request and has the host's answer read as a
- * save's is (run_oneput). */
+ * clock), the user's name in UTF-8 (from 1.0.1430, "onepage 1" had none;
+ * empty where the host gave none: the title's author, as OneNote records
+ * it, chg_author) and the title in UTF-8 (the line may be empty: a page
+ * without a title). The service sends the request and has the host's
+ * answer read as a save's is (run_oneput). */
 #define ONEPAGE_MAX 8192u   /* the parameters file, at most                   */
+
+/* the user's name of a request's parameters (below, with the changes) */
+static void chg_author(const struct dsc$descriptor *line, struct dsc$descriptor *w16, struct dsc64$descriptor *author);
 
 /*
 * Function: run_onepage
@@ -10604,6 +10609,7 @@ static int run_onenew(const struct dsc$descriptor *in, const struct dsc$descript
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
 *   2026-12-13  Bruli       Claude       The title without its end unit is a piece of the text (dsc64_part)
+*   2026-12-20  Bruli       Claude       onepage 2: the user's name as the title's author
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10614,7 +10620,7 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
     DSC_IN(in);
     DSC_IN(prof);
     DSC_IN(out);
-    static const $DESCRIPTOR(k_head, "onepage 1");
+    static const $DESCRIPTOR(k_head, "onepage 2");
     static const $DESCRIPTOR(k_page, ".page");
     static const $DESCRIPTOR(d_params, "OneNote: the parameters of a new page are not what the service writes");
     static const $DESCRIPTOR(d_read, "OneNote: the section file could not be read");
@@ -10623,9 +10629,10 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
     static const $DESCRIPTOR(d_write, "OneNote: the request for a new page could not be written");
     buf params, file;
     struct dsc$descriptor line;
-    struct dsc64$descriptor text16, title16, image, req, detail;
+    struct dsc64$descriptor text16, title16, image, req, detail, author;
     $DESCRIPTOR_D(ppath);
     $DESCRIPTOR_D(w16);
+    $DESCRIPTOR_D(who16);
     $DESCRIPTOR_D(code);
     const struct dsc$descriptor *why = NULL;
     uint64_t at = 0, created = 0;
@@ -10635,10 +10642,13 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
     buf_init(&file, 0, ONE_FILE_MAX);
     dsc64_init(&image);
     dsc64_init(&req);
+    dsc64_init(&author);
     ok = $VMS_STATUS_SUCCESS(str$concat(&ppath, prof, &k_page, DSC_END)) && file_get64(&ppath, &params) &&
          onesave_line(&params.d, &at, &line) && str$compare_eql(&line, &k_head) == 0 &&
          onesave_line(&params.d, &at, &line) && rnd_from_hex(&line) && onesave_line(&params.d, &at, &line) &&
          dsc_to_u64(&line, &created) && onesave_line(&params.d, &at, &line);
+    if (ok) chg_author(&line, &who16, &author);
+    ok = ok && onesave_line(&params.d, &at, &line);
     /* the title: UTF-8 to UTF-16LE. utf8_to_utf16_dx ends the text with a
      * code unit of 0, as Windows takes it; the writer takes the title
      * without one and adds the null OneNote stores itself */
@@ -10657,7 +10667,7 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
          * an empty title has no text at all */
         dsc64_of(&text16, &w16);
         dsc64_part(&title16, &text16, 0, text16.dsc64$q_length >= 2u ? text16.dsc64$q_length - 2u : 0u);
-        if (one_pkg_new_page(0, &image, onesave_rnd, &title16, created, &req, &why) != ONE_S_OK) {
+        if (one_pkg_new_page(0, &image, onesave_rnd, &title16, &author, created, &req, &why) != ONE_S_OK) {
             if (why) dsc64_of(&detail, why);
             diag(&d_make, why ? &detail : NULL);
             rc = WX_ONE_WRITE;
@@ -10670,6 +10680,7 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
     if (owned) dsc64_free1(&image, 0);
     mem_fill(g_rnd_bytes, 0, sizeof g_rnd_bytes);
     str$free1_dx(&w16);
+    str$free1_dx(&who16);
     str$free1_dx(&ppath);
     str$free1_dx(&code);
     buf_free(&file);
@@ -10686,9 +10697,12 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
  * the host's Query Changes answer gave it (in, a ".one"; cobalt_binary takes
  * its wrapping off) and the output's name ending in ".onechange". The
  * parameters are in a file beside the profile, "<profile>.change": its first
- * line "onechange 1", then the random bytes in hexadecimal and the time as
- * a FILETIME (the worker has neither of its own), then what the editing page
- * sent, as the service took it - one change, its first line saying which:
+ * line "onechange 2", then the random bytes in hexadecimal and the time as
+ * a FILETIME (the worker has neither of its own), then the user's name in
+ * UTF-8 (from 1.0.1430 - "onechange 1" had none; empty where the host gave
+ * none: OneNote shows it beside the paragraphs the change writes, onepkg.c,
+ * "Who wrote a paragraph"), then what the editing page sent, as the service
+ * took it - one change, its first line saying which:
  *
  *   outline <page> <outline|new> <x> <y> <width>
  *     then the outline's formats, paragraphs and runs, a line each:
@@ -10697,9 +10711,12 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
  *                   style's), colour and highlight as rrggbb or "-" (the
  *                   style's; none), the font's name to the line's end, "-"
  *                   for the style's
- *     para <level> <style> <list> [<content>]
+ *     para <level> <style> <list> [<content> | was <content>]
  *                   level from 1, style ONE_STYLE_*, list ONE_LIST_*; a
- *                   content's identity: the paragraph kept as it is
+ *                   content's identity: the paragraph kept as it is; "was"
+ *                   and one: the paragraph's runs follow, and the content
+ *                   named is the one it had before its text was changed -
+ *                   the paragraph keeps who wrote it first (from 1.0.1430)
  *     run <fmt> <text>
  *                   a run of the paragraph above, in format fmt (the
  *                   formats' order from 0), its text UTF-8 to the line's end
@@ -10719,8 +10736,13 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
  * an outline to be rewritten - with every content to be kept, which must be
  * one of that outline's own: where any of them is gone (someone changed
  * the page meanwhile), the worker makes no request and says so, "gone" in
- * "<profile>.result"; a request made says "made". Anything else that is
- * not what the service writes is refused (WX_ONE_READ). */
+ * "<profile>.result"; a request made says "made", and for an outline then
+ * the identity of each paragraph's content after the change, a line each
+ * in the paragraphs' order (from 1.0.1430): the page takes them as the
+ * paragraphs' own, so that a paragraph saved once is kept as it is when
+ * another of its outline changes. A content named after "was" that is not
+ * the outline's any more makes its paragraph a new one. Anything else that
+ * is not what the service writes is refused (WX_ONE_READ). */
 #define ONECHANGE_MAX   (65536u + 1024u)   /* the parameters file, at most  */
 #define CHG_PARAS_MAX   200u               /* onepkg.h: one_pkg_put_outline */
 #define CHG_RUNS_MAX    2048u
@@ -10733,9 +10755,11 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
 static one_para g_chg_paras_[CHG_PARAS_MAX];
 static one_run  g_chg_runs_[CHG_RUNS_MAX];
 static one_fmt  g_chg_fmts_[CHG_FMTS_MAX];
+static one_xguid g_chg_made_[CHG_PARAS_MAX];  /* each paragraph's content after the change */
 static const $ARRAY(g_chg_paras, g_chg_paras_);
 static const $ARRAY(g_chg_runs, g_chg_runs_);
 static const $ARRAY(g_chg_fmts, g_chg_fmts_);
+static const $ARRAY(g_chg_made, g_chg_made_);
 
 /*
 * Function: chg_word
@@ -10951,6 +10975,137 @@ static one_node *chg_find(one_node *n, const one_xguid *x, int depth)
 }
 
 /*
+* Function: chg_element
+*
+* Description: The element under n - an outline, or an element of it - that
+*              holds the node whose identity is x as its content (a paragraph's
+*              text, picture or table; not one of its own child elements), or
+*              NULL where none does. At most 64 deep, as the model builds.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       n          one_node *   -               IN/OUT
+*       x          one_xguid *  const           IN
+*       depth      int          -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (the element holding a paragraph's content)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static one_node *chg_element(one_node *n, const one_xguid *x, int depth)
+{
+    one_node *c, *found = (one_node *) 0;
+    if (n && depth <= 64) {
+        /* its children in order, until one is the content sought (then n
+         * holds it) or an element under which it is */
+        for (c = n->first_child; !found && c; c = c->next) {
+            if (c->kind == ONE_OUTLINE_ELEMENT)
+                found = chg_element(c, x, depth + 1);
+            else if (n->kind == ONE_OUTLINE_ELEMENT && c->oid_n == x->n && mem_eq(c->oid_guid, x->guid, 16))
+                found = n;
+        }
+    }
+    return found;
+}
+
+/*
+* Function: chg_author
+*
+* Description: The user's name of a change's parameters (line, UTF-8; empty
+*              where the host gave none) as the writer takes it: UTF-16LE
+*              without a terminating null, in author, a view of w16 (which
+*              holds the conversion and is the caller's to free). A name that
+*              is no UTF-8, or longer than a name OneNote keeps
+*              (ONE_AUTHOR_MAX), counts as none: who made a change is said
+*              where it is known, and a change is not refused for a name.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       line       dsc$descriptor *    const           IN
+*       w16        dsc$descriptor *    -               IN/OUT
+*       author     dsc64$descriptor *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if line or w16
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (the user's name, from the parameters' second line)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void chg_author(const struct dsc$descriptor *line, struct dsc$descriptor *w16, struct dsc64$descriptor *author)
+{
+    DSC_IN(line);
+    DSC_IN(w16);
+    struct dsc64$descriptor all;
+    dsc64_init(author);
+    /* utf8_to_utf16_dx ends the text with a code unit of 0, as Windows
+     * takes it; the writer adds the null OneNote stores itself */
+    if (line->dsc$w_length && $VMS_STATUS_SUCCESS(utf8_to_utf16_dx(w16, line)) && w16->dsc$w_length >= 4u &&
+        w16->dsc$w_length - 2u <= ONE_AUTHOR_MAX) {
+        dsc64_of(&all, w16);
+        dsc64_part(author, &all, 0, all.dsc64$q_length - 2u);
+    }
+}
+
+/*
+* Function: chg_made
+*
+* Description: The word of a change that was made, for "<profile>.result" (run_
+*              onechange): "made", and for an outline (n paragraphs: n of
+*              g_chg_made) each paragraph's content after the change on a line
+*              of its own, written as the view writes an identity - 32
+*              hexadecimal digits of the GUID, a full stop, the number - into
+*              word. 1, or 0 (no memory).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       n          size_t            -               IN
+*       word       dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if word is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (the paragraphs' identities after the change, for the page)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int chg_made(size_t n, struct dsc$descriptor *word)
+{
+    DSC_IN(word);
+    static const $DESCRIPTOR(k_made, "made");
+    static const $DESCRIPTOR(k_nl, "\n");
+    static const $DESCRIPTOR(k_dot, ".");
+    struct dsc$descriptor g;
+    one_xguid x;
+    size_t i;
+    int ok = $VMS_STATUS_SUCCESS(str$copy_dx(word, &k_made));
+    for (i = 0; ok && i < n; i++) {
+        arr_get(&x, sizeof x, &g_chg_made, i);
+        dsc_view(&g, x.guid, sizeof x.guid);
+        ok = $VMS_STATUS_SUCCESS(str$append(word, &k_nl)) && $VMS_STATUS_SUCCESS(dsc_append_hex(word, &g)) &&
+             $VMS_STATUS_SUCCESS(str$append(word, &k_dot)) && $VMS_STATUS_SUCCESS(dsc_append_u64(word, x.n));
+    }
+    return ok;
+}
+
+/*
 * Function: chg_outline_spec
 *
 * Description: The outline's formats, paragraphs and runs (see above, "a change
@@ -10983,6 +11138,7 @@ static one_node *chg_find(one_node *n, const one_xguid *x, int depth)
 *   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
 *   2026-12-18  Bruli       Claude       One return (rule 17)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       para ... was <content>: a changed paragraph names the one it was
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10994,6 +11150,7 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
     static const $DESCRIPTOR(k_fmt, "fmt");
     static const $DESCRIPTOR(k_para, "para");
     static const $DESCRIPTOR(k_run, "run");
+    static const $DESCRIPTOR(k_was, "was");
     static const $DESCRIPTOR(k_none, "-");
     struct dsc$descriptor line, word, rest, room, units;
     $DESCRIPTOR_D(w16);
@@ -11002,7 +11159,7 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
     one_run r;
     size_t np = 0, nr = 0, nf = 0, pos;
     uint64_t v;
-    int ok = 1;
+    int ok = 1, more;
 
     /* each element is built in a local copy and stored into its table by
      * index (arr_put); a run adds to the paragraph before it, which is
@@ -11045,8 +11202,14 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
                 p.style = (uint32_t) v;
                 ok = ok && chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v <= ONE_LIST_NUMBER;
                 p.list = (uint32_t) v;
-                if (ok && chg_word(&line, &pos, &word)) {
-                    ok = chg_key(&word, &p.content);
+                /* a content kept, or the one a changed paragraph had
+                 * ("was": its content is named, but not kept) - or
+                 * nothing more on the line: a new paragraph */
+                more = ok && chg_word(&line, &pos, &word);
+                if (more && str$compare_eql(&word, &k_was) == 0) {
+                    ok = chg_word(&line, &pos, &word) && chg_key(&word, &p.content) && pos >= line.dsc$w_length;
+                } else if (more) {
+                    ok = chg_key(&word, &p.content) && pos >= line.dsc$w_length;
                     p.keep = 1;
                 }
                 p.text_at = text->d.dsc64$q_length;
@@ -11171,6 +11334,7 @@ static one_node *chg_page(const one_doc *doc, const one_xguid *key, one_xguid *s
 *   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-19  Bruli       Claude       An outline or a picture moved on its page (one_pkg_move)
+*   2026-12-20  Bruli       Claude       onechange 2: the user's name; elements named; new identities answered
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11181,7 +11345,7 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
     DSC_IN(in);
     DSC_IN(prof);
     DSC_IN(out);
-    static const $DESCRIPTOR(k_head, "onechange 1");
+    static const $DESCRIPTOR(k_head, "onechange 2");
     static const $DESCRIPTOR(k_change, ".change");
     static const $DESCRIPTOR(k_pic, ".pic");
     static const $DESCRIPTOR(k_web, ".web");
@@ -11190,7 +11354,6 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
     static const $DESCRIPTOR(k_remove, "remove");
     static const $DESCRIPTOR(k_move, "move");
     static const $DESCRIPTOR(k_new, "new");
-    static const $DESCRIPTOR(w_made, "made");
     static const $DESCRIPTOR(w_gone, "gone");
     static const $DESCRIPTOR(d_params, "OneNote: the parameters of a change are not what the service writes");
     static const $DESCRIPTOR(d_read, "OneNote: the section file could not be read");
@@ -11198,11 +11361,15 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
     static const $DESCRIPTOR(d_pic, "OneNote: the picture could not be read");
     static const $DESCRIPTOR(d_make, "OneNote: the request for a change could not be made");
     static const $DESCRIPTOR(d_write, "OneNote: the request for a change could not be written");
+    static const one_xguid k_nobody;    /* all zero: no identity */
     buf params, file, text, pic, web;
     struct dsc$descriptor line, op, word, ext;
-    struct dsc64$descriptor image, req, detail;
+    struct dsc64$descriptor image, req, detail, author;
+    struct dsc$descriptor_a made;
     $DESCRIPTOR_D(path);
     $DESCRIPTOR_D(code);
+    $DESCRIPTOR_D(who16);
+    $DESCRIPTOR_D(result);
     const struct dsc$descriptor *why = NULL;
     one_xguid pkey, space, pnode, okey, child;
     one_outline_spec spec;
@@ -11221,11 +11388,15 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
     buf_init(&web, 0, CHG_PIC_MAX);
     dsc64_init(&image);
     dsc64_init(&req);
+    dsc64_init(&author);
     ok = $VMS_STATUS_SUCCESS(str$concat(&path, prof, &k_change, DSC_END)) && file_get64(&path, &params) &&
          onesave_line(&params.d, &at, &line) && str$compare_eql(&line, &k_head) == 0 &&
          onesave_line(&params.d, &at, &line) && rnd_from_hex(&line) && onesave_line(&params.d, &at, &line) &&
-         dsc_to_u64(&line, &created) && onesave_line(&params.d, &at, &line) && chg_word(&line, &pos, &op) &&
-         chg_word(&line, &pos, &word) && chg_key(&word, &pkey);
+         dsc_to_u64(&line, &created) && onesave_line(&params.d, &at, &line);
+    /* the user's name: who OneNote shows beside what the change writes */
+    if (ok) chg_author(&line, &who16, &author);
+    ok = ok && onesave_line(&params.d, &at, &line) && chg_word(&line, &pos, &op) && chg_word(&line, &pos, &word) &&
+         chg_key(&word, &pkey);
     if (ok && str$compare_eql(&op, &k_outline) == 0) {
         ok = chg_word(&line, &pos, &word);
         fresh = ok && str$compare_eql(&word, &k_new) == 0;
@@ -11285,10 +11456,20 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
             gone = !ol || ol->kind != ONE_OUTLINE;
             for (i = 0; !gone && i < arr_count(&spec.paras); i++) {
                 one_para p;
+                one_node *e;
                 arr_get(&p, sizeof p, &spec.paras, i);
                 if (p.keep) {
                     one_node *c = chg_find(ol, &p.content, 0);
                     gone = !c || (c->kind != ONE_RICH_TEXT && c->kind != ONE_IMAGE);
+                }
+                /* the element that holds a kept or a changed paragraph's
+                 * content now: who wrote the paragraph comes from it */
+                e = !gone && !mem_eq(&p.content, &k_nobody, sizeof p.content) ? chg_element(ol, &p.content, 0)
+                                                                                : (one_node *) 0;
+                if (e) {
+                    mem_move(p.element.guid, e->oid_guid, sizeof p.element.guid);
+                    p.element.n = e->oid_n;
+                    arr_put(&spec.paras, i, &p, sizeof p);
                 }
             }
         }
@@ -11303,8 +11484,9 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
         }
         if (!gone) {
             if (str$compare_eql(&op, &k_outline) == 0) {
+                arr_head(&made, &g_chg_made, arr_count(&spec.paras));
                 st = one_pkg_put_outline(0, &image, onesave_rnd, &space, &pnode, fresh ? (const one_xguid *) 0 : &okey,
-                                         x, y, w, &spec, created, &req, &why);
+                                         x, y, w, &spec, &author, created, &made, &req, &why);
             } else if (str$compare_eql(&op, &k_picture) == 0) {
                 struct dsc64$descriptor p64, w64;
                 dsc64_part(&p64, &pic.d, 0, pic.d.dsc64$q_length);
@@ -11324,7 +11506,9 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
             if (why) dsc64_of(&detail, why);
             diag(&d_make, why ? &detail : NULL);
             rc = WX_ONE_WRITE;
-        } else if (!file_put64(out, &req) || !onesave_result(prof, &w_made)) {
+        } else if (!file_put64(out, &req) ||
+                   !chg_made(str$compare_eql(&op, &k_outline) == 0 ? arr_count(&spec.paras) : 0u, &result) ||
+                   !onesave_result(prof, &result)) {
             diag(&d_write, NULL);
             rc = WX_ONE_WRITE;
         }
@@ -11334,6 +11518,8 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
     mem_fill(g_rnd_bytes, 0, sizeof g_rnd_bytes);
     str$free1_dx(&path);
     str$free1_dx(&code);
+    str$free1_dx(&who16);
+    str$free1_dx(&result);
     buf_free(&web);
     buf_free(&pic);
     buf_free(&text);

@@ -273,16 +273,17 @@ unsigned int one_pkg_new_section(unsigned int zone, one_rand_fn rnd, const struc
 
 /* The request adding a page at the end of the section read from the cobalt
  * answer file: its title is title (UTF-16LE, without a terminating null, at
- * most 255 code units, may be empty), it was made at the FILETIME created,
- * its GUIDs come from rnd; in out, allocated from zone (dsc64_free1(out,
- * zone)). ONE_S_OK; ONE_E_BADARG (no answer, a title of an odd number of
- * bytes or too long, no random bytes); ONE_E_CORRUPT (an answer that cannot
- * be read as a section: no root object space, no section node);
- * ONE_E_UNSUPPORTED (a section node whose property set this writer cannot
- * extend); ONE_E_NOMEM. */
+ * most 255 code units, may be empty), the user who adds it author (as for
+ * one_pkg_put_outline: the title's author, as OneNote records it), it was
+ * made at the FILETIME created, its GUIDs come from rnd; in out, allocated
+ * from zone (dsc64_free1(out, zone)). ONE_S_OK; ONE_E_BADARG (no answer, a
+ * title or an author's name of an odd number of bytes or too long, no random
+ * bytes); ONE_E_CORRUPT (an answer that cannot be read as a section: no root
+ * object space, no section node); ONE_E_UNSUPPORTED (a section node whose
+ * property set this writer cannot extend); ONE_E_NOMEM. */
 unsigned int one_pkg_new_page(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
-                              const struct dsc64$descriptor *title, uint64_t created,
-                              struct dsc64$descriptor *out, const struct dsc$descriptor **why);
+                              const struct dsc64$descriptor *title, const struct dsc64$descriptor *author,
+                              uint64_t created, struct dsc64$descriptor *out, const struct dsc$descriptor **why);
 
 /* ---- changes to a page through cobalt ------------------------------------------
  *
@@ -356,16 +357,26 @@ enum { ONE_LIST_NONE = 0, ONE_LIST_BULLET, ONE_LIST_NUMBER };
  * content as the section holds it - a text, a picture, a table - left as it
  * is) or its text - text_len bytes of UTF-16LE at text_at in the spec's
  * text, without a terminating null - and its runs, nruns of the spec's runs
- * from run_at on (none for an empty paragraph; one for text of one look). */
+ * from run_at on (none for an empty paragraph; one for text of one look).
+ * element is the identity of the paragraph's element in the outline as the
+ * section holds it now - for a kept paragraph, and for one whose text the
+ * editor changed - or null for a paragraph that is new: who wrote the
+ * paragraph first and when ([MS-ONE] AuthorOriginal, CreationTimeStamp)
+ * is taken from it, and for a kept one also who changed it last and when
+ * (AuthorMostRecent, LastModifiedTime). */
 typedef struct {
     uint32_t  level;
     uint32_t  style;
     uint32_t  list;
     uint32_t  keep;
     one_xguid content;
+    one_xguid element;
     uint64_t  text_at, text_len;
     uint32_t  run_at, nruns;
 } one_para;
+
+/* bytes of an author's name, at most: 255 UTF-16 code units (one_pkg_put_outline) */
+#define ONE_AUTHOR_MAX 510u
 
 /* An outline as the editor has it: its paragraphs in order, their text one
  * after another, their runs, the formats the runs name. It holds
@@ -391,26 +402,38 @@ typedef struct {
  * the spec's paragraphs in place of its own (x, y and width are not used).
  * At most 200 paragraphs, each at most 8000 code units in at most 64 runs,
  * at most 48 formats; a kept content must be one of the outline's own (the
- * caller has checked that in the section the request is built on). Made at
- * the FILETIME created, GUIDs from rnd; in out, allocated from zone
- * (dsc64_free1(out, zone)). ONE_S_OK; ONE_E_BADARG (no answer, a place or
- * width out of bounds, a spec that breaks the rules above, more new parts
- * than one request numbers, no random bytes); ONE_E_CORRUPT (an answer that
- * cannot be read); ONE_E_GONE (the page or the outline is not in its space's
+ * caller has checked that in the section the request is built on). author
+ * is the name of the user who makes the change (UTF-16LE without a
+ * terminating null, at most ONE_AUTHOR_MAX bytes; empty: not known), whom
+ * OneNote shows beside each paragraph the change writes or changes, as it
+ * does for its own users. made, where not NULL, gets for each paragraph the
+ * identity of its content after the change - a kept one's own, a new text's
+ * - so that an editor can keep it next time: a table of one_xguid with at
+ * least as many elements as the spec has paragraphs (another table is a
+ * program error, which stops the process with a report). Made at the
+ * FILETIME created, GUIDs from rnd;
+ * in out, allocated from zone (dsc64_free1(out, zone)). ONE_S_OK;
+ * ONE_E_BADARG (no answer, a place or width out of bounds, a spec that
+ * breaks the rules above, an author's name too long or of an odd number of
+ * bytes, more new parts than one request numbers, no random bytes); ONE_E_CORRUPT (an answer that cannot
+ * be read); ONE_E_GONE (the page or the outline is not in its space's
  * current revision); ONE_E_UNSUPPORTED (a node whose property set this
  * writer cannot extend); ONE_E_NOMEM. */
 unsigned int one_pkg_put_outline(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
                                  const one_xguid *space, const one_xguid *page, const one_xguid *outline,
-                                 float x, float y, float width, const one_outline_spec *spec, uint64_t created,
-                                 struct dsc64$descriptor *out, const struct dsc$descriptor **why);
+                                 float x, float y, float width, const one_outline_spec *spec,
+                                 const struct dsc64$descriptor *author, uint64_t created,
+                                 const struct dsc$descriptor_a *made, struct dsc64$descriptor *out,
+                                 const struct dsc$descriptor **why);
 
 /* one_pkg_put_outline for a new outline of plain text: text UTF-16LE without
  * a terminating null, its paragraphs separated by a line feed (U+000A), each
- * in the style Normal - at most 200 paragraphs of at most 8000 code units. */
+ * in the style Normal - at most 200 paragraphs of at most 8000 code units;
+ * author as there. */
 unsigned int one_pkg_new_outline(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
                                  const one_xguid *space, const one_xguid *page, float x, float y, float width,
-                                 const struct dsc64$descriptor *text, uint64_t created,
-                                 struct dsc64$descriptor *out, const struct dsc$descriptor **why);
+                                 const struct dsc64$descriptor *text, const struct dsc64$descriptor *author,
+                                 uint64_t created, struct dsc64$descriptor *out, const struct dsc$descriptor **why);
 
 /* The request putting a picture on the page (space, page as above) at x, y,
  * shown w wide and h high, its own size nat_w by nat_h (half-inch

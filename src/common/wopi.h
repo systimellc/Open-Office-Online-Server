@@ -133,6 +133,13 @@ void wopi_answer_append(struct dsc$descriptor *line, const wopi_trace *t);
  * randomness - a call then goes out without the header. */
 int wopi_corr_new(struct dsc$descriptor *out);
 
+/* whether tok has the shape of a Bearer token (RFC 6750 b64token: letters,
+ * digits, - . _ ~ + /, then any "="): 1, or 0 with the place of the first
+ * byte that does not fit in *at (its length when nothing stands before the
+ * "="). Every token from outside is checked with
+ * it where it comes in; the calls below hold it again (a program error). */
+int wopi_token_ok(const struct dsc$descriptor *tok, size_t *at);
+
 /* GET <WOPISrc>?access_token=...; status is the HTTP status (0: none).
  * Returns 1 only for a 200 with a valid CheckFileInfo object. */
 int wopi_check_file_info(const config *c, const url_t *src, const struct dsc$descriptor *token,

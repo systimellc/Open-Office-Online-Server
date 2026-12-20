@@ -27,7 +27,8 @@
  *   GET  tile?...&z=<numbers> a tile: the bands of it the page does not have
  *   POST input?vs=<n>         lines of input; see sendInput
  *   POST paste?vs=<n>         text for the place of the cursor
- *   GET  events?vs=<n>        the poll
+ *   GET  events?vs=<n>[&pg=<n>] the poll (pg: the list of who is editing
+ *                             the page has, people_json in app.c)
  *   GET  seltext              the selected text
  *   GET  lists                the fonts and the paragraph styles
  *   POST save, POST close
@@ -155,6 +156,8 @@
     var n = j && typeof j.saved === 'number' ? j.saved : -1;
     var el = $('ended');
     closePal();
+    /* who else is editing is no more known from here: the circles go */
+    showPeople([]);
     /* a reading view whose document failed on the server shows the PDF
      * instead, which has a LibreOffice of its own; one whose session is
      * gone can only be opened again */
@@ -2813,6 +2816,116 @@
     if (navigator.sendBeacon) navigator.sendBeacon(base + 'close');
   });
 
+  /* ---- who is editing ------------------------------------------------- */
+  /* As Office Online shows who else has a document open: a circle in the
+   * bar for each of the others, in the colour the server gave them, with
+   * their initials - after the third, one "+n" for the rest - and a click
+   * on them opens the list of everybody, this page's user marked "you".
+   * Alone with the document, the bar shows nothing. The server keeps the
+   * list (app.c, people_join) and gives it with a poll whenever it changed:
+   * the page names the list it has by its number (pg). A name is text from
+   * the host: it is set as text, never as markup. */
+  var peopleEl = document.getElementById('people'), pg = -1, peopleOpen = false, peopleLast = null;
+  /* how many circles the bar shows before "+n": three, as Office does -
+   * and one in the window of a phone, where three, the status, Save and
+   * Close do not fit beside each other (editor.css lets the document's
+   * name give way, but the name cannot give way to nothing). The page
+   * draws the list again when the window changes across that width, as
+   * when a phone is turned. */
+  var PEOPLE_SHOWN = 3, PEOPLE_SHOWN_NARROW = 1;
+  var peopleNarrow = window.matchMedia ? window.matchMedia('(max-width:480px)') : null;
+  function peopleShown() {
+    return peopleNarrow && peopleNarrow.matches ? PEOPLE_SHOWN_NARROW : PEOPLE_SHOWN;
+  }
+  if (peopleNarrow && peopleNarrow.addEventListener) {
+    peopleNarrow.addEventListener('change', function () { if (peopleLast) showPeople(peopleLast); });
+  }
+  /* the first character of a word, a pair of surrogates as one */
+  function firstChar(w) {
+    var c = w.charCodeAt(0);
+    return c >= 0xD800 && c <= 0xDBFF && w.length > 1 ? w.substr(0, 2) : w.charAt(0);
+  }
+  /* as Office writes them: the first letters of the first and the last
+   * word ("Anna Muster" AM, "Muster, Anna" MA), one for a single word */
+  function initials(name) {
+    var w = name.replace(/[,;()]/g, ' ').split(/\s+/).filter(function (x) { return x.length > 0; });
+    if (!w.length) return '?';
+    return (firstChar(w[0]) + (w.length > 1 ? firstChar(w[w.length - 1]) : '')).toUpperCase();
+  }
+  function personName(p) {
+    return typeof p.n === 'string' && p.n.trim() ? p.n.trim() : T('js.people_guest');
+  }
+  function circle(p) {
+    var c = document.createElement('span');
+    c.className = 'av p' + (typeof p.c === 'number' ? p.c % 10 : 0);
+    c.textContent = initials(personName(p));
+    return c;
+  }
+  function closePeople() {
+    var b = peopleEl && peopleEl.querySelector('.pp'), l = peopleEl && peopleEl.querySelector('.plist');
+    peopleOpen = false;
+    if (b) b.setAttribute('aria-expanded', 'false');
+    if (l) l.hidden = true;
+  }
+  function showPeople(list) {
+    var others = list.filter(function (p) { return p.me !== true; }), names, btn, box, ul, i, more;
+    var most = peopleShown();
+    if (!peopleEl) return;
+    peopleLast = list;
+    while (peopleEl.firstChild) peopleEl.removeChild(peopleEl.firstChild);
+    peopleEl.hidden = others.length === 0;
+    if (!others.length) { peopleOpen = false; return; }
+    names = others.map(personName);
+    btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pp';
+    btn.setAttribute('aria-haspopup', 'true');
+    btn.setAttribute('aria-expanded', peopleOpen ? 'true' : 'false');
+    btn.title = others.length === 1 ? T('js.people_one', names[0]) :
+      T('js.people_many', others.length) + ': ' + names.join(', ');
+    btn.setAttribute('aria-label', btn.title);
+    for (i = 0; i < others.length && i < most; i++) btn.appendChild(circle(others[i]));
+    if (others.length > most) {
+      more = document.createElement('span');
+      more.className = 'av more';
+      more.textContent = '+' + (others.length - most);
+      btn.appendChild(more);
+    }
+    /* the list: everybody, in the order they came */
+    box = document.createElement('div');
+    box.className = 'plist';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', T('js.people_title'));
+    box.hidden = !peopleOpen;
+    box.appendChild(document.createElement('p')).textContent = T('js.people_title');
+    ul = box.appendChild(document.createElement('ul'));
+    list.forEach(function (p) {
+      var li = ul.appendChild(document.createElement('li')), nm = document.createElement('span');
+      li.appendChild(circle(p));
+      nm.className = 'nm';
+      nm.textContent = p.me === true ? T('js.people_you', personName(p)) : personName(p);
+      nm.title = nm.textContent;
+      li.appendChild(nm);
+    });
+    btn.addEventListener('click', function () {
+      peopleOpen = !peopleOpen;
+      btn.setAttribute('aria-expanded', peopleOpen ? 'true' : 'false');
+      box.hidden = !peopleOpen;
+    });
+    peopleEl.appendChild(btn);
+    peopleEl.appendChild(box);
+  }
+  /* the list closes as a menu does: Escape, or a click or a touch
+   * elsewhere (pointerdown: the first event of every press, a mouse's, a
+   * pen's or a finger's - a finger that scrolls the document makes no
+   * mousedown at all, only a tap does) */
+  document.addEventListener('pointerdown', function (e) {
+    if (peopleOpen && peopleEl && !peopleEl.contains(e.target)) closePeople();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (peopleOpen && e.key === 'Escape') closePeople();
+  });
+
   /* ---- the poll -------------------------------------------------------- */
   /* Every second and a half the page asks what is new: what others
    * changed, whether the document has unsaved changes, and what
@@ -2839,10 +2952,17 @@
     pollTimer = 0;
     if (ended || polling) return;
     polling = true;
-    get('events?vs=' + vs).then(function (r) { return r && r.ok ? r.json() : null; }).then(function (j) {
+    get('events?vs=' + vs + (pg >= 0 ? '&pg=' + pg : '')).then(function (r) {
+      return r && r.ok ? r.json() : null;
+    }).then(function (j) {
       if (!j) return;
       sync(j, false);
       setUnsaved(j.unsaved === true);
+      /* who is editing, where the list changed */
+      if (typeof j.pg === 'number' && Array.isArray(j.people)) {
+        pg = j.pg;
+        showPeople(j.people);
+      }
     }).catch(function () {}).then(function () {
       polling = false;
       if (!ended) pollIn(soon < SOON.length ? SOON[soon++] : 1500);

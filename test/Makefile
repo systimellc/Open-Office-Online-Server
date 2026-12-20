@@ -326,7 +326,8 @@ check-one-change: check-one-page $(B)/one_change_test $(B)/lokworker
 	./$(B)/one_change_test --in $(B)/one-page/answer.bin --out $(B)/one-change/rich.bin --op rich --page 1
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-page/section.one $(B)/one-change/rich.bin rich 1 $(B)/one-change/rich.one
 	$(COBALT_OF) $(B)/one-change/rich.one $(B)/one-change/rich-answer.bin
-	./$(B)/one_change_test --in $(B)/one-change/rich-answer.bin --out $(B)/one-change/rewrite.bin --op rewrite --page 1
+	./$(B)/one_change_test --in $(B)/one-change/rich-answer.bin --out $(B)/one-change/rewrite.bin --op rewrite --page 1 \
+	    --author "Second Editor"
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/rich.one $(B)/one-change/rewrite.bin rewrite 1 $(B)/one-change/rewrite.one
 	$(COBALT_OF) $(B)/one-change/rewrite.one $(B)/one-change/rewrite-answer.bin
 	./$(B)/one_change_test --in $(B)/one-change/rewrite-answer.bin --out $(B)/one-change/picture.bin --op picture --page 1
@@ -489,9 +490,12 @@ check-warm:
 #                                  fuzz/driver.c, where it is installed
 #
 # A run starts from the seeds in fuzz/corpus/<target> and from what earlier
-# runs found (kept in $(B)/fuzz/corpus/<target>, so a second run goes on
-# where the first one stopped). A finding ends make with an error; its
-# input is in $(B)/fuzz/ and the command to run it again is printed.
+# runs found (kept in $(FUZZ_CORPUS)/<target>, by default
+# $(B)/fuzz/corpus, so a second run goes on where the first one stopped;
+# the nightly pipeline, azure-pipelines-nightly.yml, points it at a
+# directory that outlives its workspace). A finding ends make with an
+# error; its input is in $(B)/fuzz/ and the command to run it again is
+# printed.
 # libFuzzer is clang's and often not installed; GCC has no counterpart.
 # Hence the driver of our own - less clever, but there.
 FUZZ_TARGETS ?= url json text viewer policy wframe lang onepkg cobalt fsshttp
@@ -506,6 +510,7 @@ FUZZ_LEN_onepkg = 8192
 FUZZ_LEN_cobalt = 12288
 FUZZER       ?= driver
 FB            = $(B)/fuzz
+FUZZ_CORPUS  ?= $(FB)/corpus
 ifeq ($(FUZZER),libfuzzer)
 FUZZ_CC   = clang
 FUZZ_COV  = -fsanitize=fuzzer-no-link
@@ -552,13 +557,13 @@ $(FB)/fuzz_%: fuzz/fuzz_%.c fuzz/fuzz.h tdsc.h $(FB)/product.a $(FUZZ_DRV)
 
 fuzz: $(foreach t,$(FUZZ_TARGETS),$(FB)/fuzz_$(t))
 	@for t in $(FUZZ_TARGETS); do \
-	    echo "== fuzz $$t ($(FUZZ_SECONDS) s)"; mkdir -p $(FB)/corpus/$$t; \
+	    echo "== fuzz $$t ($(FUZZ_SECONDS) s)"; mkdir -p $(FUZZ_CORPUS)/$$t; \
 	    dict=; [ -f fuzz/dict/$$t.dict ] && dict="-dict=fuzz/dict/$$t.dict"; \
 	    seeds=; [ -d fuzz/corpus/$$t ] && seeds=fuzz/corpus/$$t; \
 	    len=$(FUZZ_LEN); [ $$t = viewer ] && len=$(FUZZ_LEN_viewer); [ $$t = onepkg ] && len=$(FUZZ_LEN_onepkg); \
 	    [ $$t = cobalt ] && len=$(FUZZ_LEN_cobalt); \
 	    $(FB)/fuzz_$$t -max_total_time=$(FUZZ_SECONDS) -max_len=$$len -artifact_prefix=$(FB)/$$t- $$dict \
-	        $(FB)/corpus/$$t $$seeds 2>$(FB)/$$t.log; rc=$$?; \
+	        $(FUZZ_CORPUS)/$$t $$seeds 2>$(FB)/$$t.log; rc=$$?; \
 	    grep -E '^(#[0-9]+.*done|nothing found|FUZZ:|Done )' $(FB)/$$t.log; \
 	    if [ $$rc -ne 0 ]; then echo "fuzz $$t: FAILED - see $(FB)/$$t.log"; tail -40 $(FB)/$$t.log; exit 1; fi; \
 	done

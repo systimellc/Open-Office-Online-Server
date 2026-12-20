@@ -57,8 +57,11 @@
  * level, style and list, and either its text with its runs and their
  * formats - each as the browser draws it, measured against its paragraph -
  * or, for a paragraph that is as it was shown, its identity, which keeps it
- * as it is. A click on an empty place of the page opens a new outline
- * there; text dropped there becomes one, a PNG or JPEG dropped there - or
+ * as it is. A changed paragraph that had an identity names it too ("was"):
+ * the writer then keeps who wrote the paragraph first and when, and records
+ * the user as who changed it last - OneNote shows the name beside the
+ * paragraph (onepkg.c, "Who wrote a paragraph"). A click on an empty place
+ * of the page opens a new outline there; text dropped there becomes one, a PNG or JPEG dropped there - or
  * chosen with Insert, Pictures - a picture (uploaded first in parts, POST
  * oneup, with a web version of at most 1024 pixels where it is larger, as
  * [MS-ONE] asks); a picture clicked and Delete takes it away, and so does
@@ -66,8 +69,13 @@
  * above it, a picture by dragging it (POST onechange, "move"). After a new
  * outline or picture, or a removal, the page is read again (the new
  * things' identities are the section's); after an outline's change it is
- * not - what was sent as new text loses its identity on the page, so that
- * it is not kept by an identity the section no longer gives it.
+ * not - the server answers with each paragraph's identity after the change
+ * ("keys", one per paragraph line sent, in their order: app.c,
+ * onechange_answer), which the page takes as the paragraphs' own, so that
+ * the next change keeps them and names them again. Without that answer
+ * (from a server before 1.0.1430, or a word the server did not trust) what
+ * was sent as new text loses its identity on the page instead, so that it
+ * is not kept by an identity the section no longer gives it.
  *
  * Saving. Everything is saved by itself, as in OneNote Online; Save - the
  * button at the start of the tab row, File, Save, or Ctrl+S - sends at
@@ -1146,10 +1154,10 @@
   /* the change of an outline as run_onechange reads it: the formats its
    * runs use, then each paragraph - a picture and a paragraph as it was
    * shown by its identity, any other with its runs */
-  function describe(box, used) {
+  function describe(box, used, sent) {
     var g = pageKey(elOf(box, function (a) { return a.nodeName === 'ARTICLE'; }));
     var lines = ['outline ' + g + ' ' + box.getAttribute('data-o') + ' 0 0 0'];
-    return describeParas(box, lines, used);
+    return describeParas(box, lines, used, sent);
   }
   /* text the browser put straight into the outline - after all of it was
    * deleted and typed anew - gathered into paragraphs of its own, so that
@@ -1177,8 +1185,14 @@
       c = next;
     }
   }
-  function describeParas(box, lines, used) {
+  /* the paragraph lines of an outline's change: used gets the paragraphs
+   * sent with their text, sent (where given) every paragraph a line was
+   * written for, in the order of the lines - the order of the identities
+   * the server answers with (applyKeys) -, each with what it held as it was
+   * sent (c; null for a picture) */
+  function describeParas(box, lines, used, sent) {
     var ps, fmts = [], plines = [], kept = {}, k, j, p, r, head, key, li, idx;
+    sent = sent || [];
     normalize(box);
     ps = paras(box);
     renumber(box);
@@ -1189,16 +1203,21 @@
       key = p.getAttribute(p.nodeName === 'IMG' ? 'data-c' : 'data-k');
       if (p.nodeName === 'IMG') {
         if (!key) continue;
+        sent.push({ p: p, c: null });
         plines.push('para ' + levelOf(p) + ' 0 0 ' + key);
         continue;
       }
+      sent.push({ p: p, c: contentOf(p) });
       if (key && !kept[key] && typeof p.oneShown === 'string' && contentOf(p) === p.oneShown) {
         kept[key] = 1;
         plines.push(head + ' ' + key);
         continue;
       }
       used.push(p);
-      plines.push(head);
+      /* changed: the identity it was shown with says which paragraph it
+       * was - also for the second half of a paragraph split in two, which
+       * the browser gives the first half's attributes */
+      plines.push(key ? head + ' was ' + key : head);
       r = runsOf(p);
       for (j = 0; j < r.length; j++) {
         idx = fmts.indexOf(r[j].f);
@@ -1215,9 +1234,29 @@
     for (k = 0; k < ps.length; k++) if (ps[k].nodeName === 'IMG' || runsOf(ps[k]).length) return false;
     return true;
   }
+  /* the identities the server answered a change with (app.c,
+   * onechange_answer: one per paragraph line, in their order) taken as the
+   * paragraphs' own: a text paragraph gets its data-k, and what it held as
+   * it was sent as what the section has under it - not what it holds now:
+   * text typed while the change was on its way is then still a change, and
+   * goes with the next one (the typing marked the outline again). A
+   * picture keeps its own (the server hands it back unchanged). false -
+   * nothing taken - where the answer has none or not as many as lines went:
+   * the caller then treats what went as new text as new. */
+  function applyKeys(a, sent) {
+    var keys = a && a.keys, k, ok;
+    ok = Object.prototype.toString.call(keys) === '[object Array]' && keys.length === sent.length;
+    for (k = 0; ok && k < keys.length; k++) ok = typeof keys[k] === 'string' && /^[0-9a-f]{32}\.[0-9]{1,10}$/.test(keys[k]);
+    for (k = 0; ok && k < sent.length; k++) {
+      if (sent[k].c === null) continue;
+      sent[k].p.setAttribute('data-k', keys[k]);
+      sent[k].p.oneShown = sent[k].c;
+    }
+    return ok;
+  }
   /* the outlines changed, one after another - then the moves */
   function flush() {
-    var box, text, used = [], g;
+    var box, text, used = [], sent = [], g;
     if (timer) { clearTimeout(timer); timer = null; }
     if (sending) return;
     if (!dirty.length) {
@@ -1230,18 +1269,21 @@
     if (blank(box)) {
       text = 'remove ' + g + ' ' + box.getAttribute('data-o') + '\n';
     } else {
-      text = describe(box, used);
+      text = describe(box, used, sent);
     }
-    sendChange(text, function (ok) {
+    sendChange(text, function (ok, a) {
       var k;
       if (ok && /^remove /.test(text)) {
         if (box.parentNode) box.parentNode.removeChild(box);
       } else if (ok) {
-        /* what went as new text has an identity the page does not know;
-         * an outline not saved before is now */
-        for (k = 0; k < used.length; k++) {
-          used[k].removeAttribute('data-k');
-          used[k].oneShown = undefined;
+        /* each paragraph takes its identity after the change; without
+         * them, what went as new text has an identity the page does not
+         * know. An outline not saved before is now. */
+        if (!applyKeys(a, sent)) {
+          for (k = 0; k < used.length; k++) {
+            used[k].removeAttribute('data-k');
+            used[k].oneShown = undefined;
+          }
         }
         box.className = box.className.replace(/ unsaved\b/g, '');
       } else if (dirty.indexOf(box) < 0 && !/ unsaved\b/.test(box.className)) {
@@ -1250,6 +1292,8 @@
       flush();
     });
   }
+  /* a change sent: done(true, the server's answer) when it was made,
+   * done(false) when not */
   function sendChange(text, done, reload) {
     var x = new XMLHttpRequest();
     if (unescape(encodeURIComponent(text)).length > 65535) {
@@ -1272,7 +1316,7 @@
           location.reload();
           return;
         }
-        done(true);
+        done(true, a);
       } else {
         say(whyText(x, a, CHGWHY), true);
         done(false);

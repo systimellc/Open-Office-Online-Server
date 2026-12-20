@@ -764,6 +764,157 @@ def cobalt_apply(pkg, request):
     out += start(0x15, b"\x00", compound=True) + b"".join(kept + added + [index]) + end(0x15)
     return "applied", out + end(0x7A)
 
+# ---- the objects a request writes, for the checks ----------------------------
+#
+# What onepkg.c writes into an object group, read back so that a check can
+# look at the objects themselves - their JCIDs, what they reference, their
+# properties - and not only at what the view makes of them (who wrote a
+# paragraph, for one, the view does not show).
+
+def xguid_parts(raw):
+    """an Extended GUID's bytes (as _xguid hands them on) as (its GUID's 16
+    bytes as stored, its number) - (b"", 0) for the null one"""
+    x = raw[0]
+    if raw == b"\x00":
+        return (b"", 0)
+    if x & 7 == 4:
+        return (raw[1:17], x >> 3)
+    if x & 0x3F == 0x20:
+        return (raw[2:18], int.from_bytes(raw[0:2], "little") >> 6)
+    if x & 0x7F == 0x40:
+        return (raw[3:19], int.from_bytes(raw[0:3], "little") >> 7)
+    return (raw[5:21], int.from_bytes(raw[1:5], "little"))
+
+def group_objects(raw):
+    """an object group data element's objects, in their order: {identity (an
+    Extended GUID's bytes): {"jcid", "refs" (Extended GUIDs' bytes), "pset"}}
+    - a declaration (0x18) paired with its data (0x16): the JCID's partition
+    and the property set's; the BLOBs' are left out"""
+    _, _, j = _elem(raw)
+    decls, datas = [], []
+    for o in _objects(raw, j)[0]:
+        _, typ, n, _, k = _hdr(o, 0)
+        if typ == 0x1D:
+            decls = _objects(o, k + n)[0]
+        elif typ == 0x1E:
+            datas = _objects(o, k + n)[0]
+    out = {}
+    for d, v in zip(decls, datas):
+        _, dt, _, _, k = _hdr(d, 0)
+        if dt != 0x18:
+            continue
+        key, p = _xguid(d, k)
+        part, p = _cu64(d, p)
+        _, _, _, _, q = _hdr(v, 0)
+        nref, q = _cu64(v, q)
+        refs = []
+        for _ in range(nref):
+            x, q = _xguid(v, q)
+            refs.append(x)
+        ncell, q = _cu64(v, q)
+        for _ in range(ncell):
+            _, q = _xguid(v, q)
+            _, q = _xguid(v, q)
+        ln, q = _cu64(v, q)
+        data = bytes(v[q:q + ln])
+        o = out.setdefault(key, {})
+        if part == 4:
+            o["jcid"] = struct.unpack_from("<I", data, 0)[0]
+        elif part == 1:
+            o["refs"], o["pset"] = refs, data
+    return out
+
+def request_objects(request):
+    """the objects of every object group a Put Changes request carries, in
+    their order: as group_objects, one dict for all of them"""
+    parsed = _put_request(request)
+    out = {}
+    for e in (parsed[3] if parsed else []):
+        if _elem(e)[1] == 5:
+            out.update(group_objects(e))
+    return out
+
+def section_objects(pkg):
+    """the objects of every object group of a packaged section (a section a
+    host holds after cobalt_apply): as group_objects"""
+    out = {}
+    for e in _packaging(pkg)[2]:
+        if _elem(e)[1] == 5:
+            out.update(group_objects(e))
+    return out
+
+def object_props(o):
+    """an object's properties ([MS-ONESTORE] 2.6.1, 2.6.7): {PropertyID:
+    value} - a number, the bytes of a length-prefixed value, a boolean, the
+    Extended GUID (bytes) an ObjectID references, a list of them for an
+    array; None for a set this reader does not follow (a property that holds
+    properties)"""
+    pset, refs = o.get("pset", b""), o.get("refs", [])
+    if len(pset) < 6:
+        return None
+    h = struct.unpack_from("<I", pset, 0)[0]
+    q = 4 + 4 * (h & 0xFFFFFF)
+    ext = (h >> 30) & 1
+    if not (h >> 31) & 1:
+        h2 = struct.unpack_from("<I", pset, q)[0]
+        q += 4 + 4 * (h2 & 0xFFFFFF)
+        ext = (h2 >> 30) & 1
+    if ext:
+        h3 = struct.unpack_from("<I", pset, q)[0]
+        q += 4 + 4 * (h3 & 0xFFFFFF)
+    cnt = struct.unpack_from("<H", pset, q)[0]
+    ids = struct.unpack_from("<%dI" % cnt, pset, q + 2)
+    q += 2 + 4 * cnt
+    out, ri = {}, 0
+    for prid in ids:
+        t = (prid >> 26) & 0x1F
+        if t in (1, 0xA, 0xC):
+            v = None
+        elif t == 2:
+            v = bool(prid >> 31)
+        elif t in (3, 4, 5, 6):
+            n = {3: 1, 4: 2, 5: 4, 6: 8}[t]
+            v = int.from_bytes(pset[q:q + n], "little")
+            q += n
+        elif t == 7:
+            n = struct.unpack_from("<I", pset, q)[0]
+            v = pset[q + 4:q + 4 + n]
+            q += 4 + n
+        elif t == 8:
+            v = refs[ri] if ri < len(refs) else None
+            ri += 1
+        elif t == 9:
+            n = struct.unpack_from("<I", pset, q)[0]
+            v = refs[ri:ri + n]
+            ri += n
+            q += 4
+        elif t in (0xB, 0xD):
+            v = struct.unpack_from("<I", pset, q)[0]
+            q += 4
+        else:
+            return None
+        out[prid & 0x7FFFFFFF] = v
+    return out
+
+JCID_ELEMENT = 0x0006000D          # jcidOutlineElementNode
+JCID_AUTHOR = 0x00120001           # the author object a paragraph references
+PRID_AUTHOR = 0x1C001D75           # Author: the name, UTF-16 with its null
+PRID_AUTHOR_FIRST = 0x20001D78     # AuthorOriginal
+PRID_AUTHOR_LAST = 0x20001D79      # AuthorMostRecent
+PRID_CREATED = 0x14001D09          # CreationTimeStamp (Time32)
+PRID_MODIFIED = 0x14001D7A         # LastModifiedTime (Time32)
+
+def author_name(o):
+    """the name an author object holds, or None for any other object"""
+    props = object_props(o) if o.get("jcid") == JCID_AUTHOR else None
+    v = props.get(PRID_AUTHOR) if props else None
+    return v[:-2].decode("utf-16-le") if v and v[-2:] == b"\0\0" else None
+
+def time32(filetime):
+    """a FILETIME as LastModifiedTime and CreationTimeStamp keep it: seconds
+    since 1980-01-01 ([MS-ONE] 2.3.1)"""
+    return filetime // 10000000 - 11960006400
+
 def cobalt_put_answer(sub_error=None):
     """What a host answers to a Put Changes (2.2.3.1.3): its Put Changes
     Response and an empty knowledge, or sub_error (a kind of COBALT_ERRORS

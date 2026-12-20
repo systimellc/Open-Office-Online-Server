@@ -1411,6 +1411,7 @@ void sandbox_prepare_desktop(const config *c)
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       The self-test's try of dynamic code prohibited, strict handle checks
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1524,6 +1525,16 @@ int plat_run_worker(const config *c, const struct dsc$descriptor *profile, const
                      PROCESS_CREATION_MITIGATION_POLICY_HIGH_ENTROPY_ASLR_ALWAYS_ON |
                      PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_ALWAYS_ON |
                      PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_NO_REMOTE_ALWAYS_ON;
+        /* The self-test's try of the two policies not yet in use
+         * (config.h, sandbox_trial): no memory made executable at run time
+         * - a JIT, code written and then run - and an invalid handle ends
+         * the process instead of returning an error an exploit could use
+         * to probe. Whether LibreOffice converts under them has not been
+         * seen on Windows; the self-test says it at every start, and they
+         * stay out of every other conversion until it has. */
+        if (c->sandbox_trial)
+            mitigation |= PROCESS_CREATION_MITIGATION_POLICY_PROHIBIT_DYNAMIC_CODE_ALWAYS_ON |
+                          PROCESS_CREATION_MITIGATION_POLICY_STRICT_HANDLE_CHECKS_ALWAYS_ON;
         if (!UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &mitigation,
                                        sizeof mitigation, NULL, NULL) ||
             !UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &child,

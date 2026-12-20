@@ -89,6 +89,7 @@ and every update is tested on SharePoint before it is published (see
 ```
 WopiServer.sln                 solution: 4 C projects, the base library, the language DLLs, the package, the wizard, BuildVersion
 azure-pipelines.yml            build pipeline for Azure DevOps Server (see "Build pipeline")
+azure-pipelines-nightly.yml    nightly tests and long fuzzing on a Linux agent (see "Build pipeline")
 standards.json                 where the base library's checks of the coding standards look in the server, and the
                                server's exceptions, each with its reason (base\tools\standards.py)
 projects\                      vmsrt_core (the farm), wopicore, wopisvc, lokworker (.vcxproj), common.props
@@ -106,8 +107,10 @@ base\                          the base library the server shares with the mail 
                                (base\README.md): vmsrt 0.4.0 (base\vmsrt: the Windows port, with OTS$MOVE3/MOVE5
                                and STR$ANALYZE_SDESC_64 added, STR$ held against the OpenVMS manual, and the farm:
                                an OpenVMS Cluster with its lock manager, base\vmsrt\src\vrt_farm.h); strings and
-                               data (base\src\common: dsc, text, buf, url, json); the cryptography
-                               (base\src\crypto); the entropy daemon (base\entropyd); the checks of the coding
+                               data (base\src\common: dsc, text, buf, url, json); the mail client's
+                               cryptography (base\src\crypto - the server uses none of it: CNG, Schannel and
+                               the farm's farm_crypto.c; test\wincheck.sh fails if a program takes any of it);
+                               the entropy daemon (base\entropyd); the checks of the coding
                                standards (base\tools\fnheader.py, base\test\check_*.py, base\tools\check-syms.ps1);
                                code signing (base\tools\Sign-WopiFiles.ps1, see "Code signing");
                                base\projects\base.vcxproj builds it as one static library
@@ -125,6 +128,7 @@ tools\mk_selftest_docs.py      makes the workbook and the presentation of the se
 tools\mk_web_assets.py         writes the files of web\ into the program, as a header (src\common\web_assets.h)
 tools\mk_lang.py               makes from lang\*.lang the text table, the string tables, the list of languages
 tools\Test-SetupPackage.ps1    build pipeline: shows and checks what the built package does on an upgrade
+tools\Test-SelfSignedRoot.ps1  on a server: does Windows refuse a certificate signed with the key of setup's own one?
 tools\Install-WopiBuildPrereqs.ps1   prepares the build agent (Visual Studio, Clang tools, WiX Toolset)
 test\                          Linux test build, unit and end-to-end tests, fuzz targets, wincheck.sh
 docs\HOSTS.md                  connecting SharePoint, Exchange, Skype for Business
@@ -697,13 +701,14 @@ the error is in this program's own code, and there is nobody to decide.
 A block copied whole out of a table (`arr_get`, rule 21) is made as one
 copied with `mem_move` is: its head comes with it (`check_dsc.py` is told
 so in `standards.json`, "copy_ok").
-In the server 43 types are control blocks (`check_dsc.py` counts the
+In the server 45 types are control blocks (`check_dsc.py` counts the
 server's against this sentence): `rq`, `session`, `config`,
 `cfi`, `wopi_trace`, `http_get`, the frame reader `wfrd`, the documents,
-shows, warm workers and notebooks of `app.c`, the OneNote library's
+shows, warm workers, notebooks and who is editing of `app.c`, the OneNote library's
 stores, nodes, documents, packages, tables of contents, the builders and
-walks that hold its tables (rule 21) and what a new page's request is
-made of, and the setup's options. The base library has its own - `url_t`,
+walks that hold its tables (rule 21), what a new page's request is
+made of and what a change reads of who wrote a page's paragraphs, and
+the setup's options. The base library has its own - `url_t`,
 `buf` and `json_val`, and the contexts of its cryptography - numbered
 below `BLK$K_PROGRAM`, so that no type of the server has the id of one of
 the base's, nor of the mail client's, which numbers its own the same
@@ -1278,6 +1283,16 @@ Visual Studio with `vswhere`. (The retired Visual Studio setup project
 needed `devenv.com` and a setting per build account; the WiX package builds
 with MSBuild like everything else.)
 
+`azure-pipelines-nightly.yml` is a second pipeline, for a self-hosted
+Linux agent (an Ubuntu VM is enough; its header lists the packages): every
+night `make check-all` - the unit and end-to-end tests under the
+sanitizers, the ThreadSanitizer build, the warm workers - and the ten fuzz
+targets under libFuzzer for half an hour each, from the corpus the nights
+before kept in a directory outside the workspace. A finding fails the run
+and is published with it. Create it like the first one, from
+`/azure-pipelines-nightly.yml`, once such an agent exists; the build
+pipeline does not depend on it.
+
 ## Installing
 
 Prerequisites on the server:
@@ -1615,6 +1630,15 @@ so that the server answers on https at once:
   (self-signed)*.
 - It is bound for the server's names like a certificate that was named.
 
+Because it is a trusted root on this computer, what keeps its key from
+vouching for other names is the certificate's own constraints (no
+authority, no certificate signing, server authentication only).
+`tools\Test-SelfSignedRoot.ps1`, run as an administrator on the server,
+signs a test certificate for another name with the key, has Windows build
+its chain and deletes it again: `PASS` means Windows refuses it, as it
+should. Please report what it prints (security review of 2026-12-20,
+finding 4; `docs/SECURITY.md`).
+
 **Every other computer that connects has to trust this certificate too:**
 the WOPI hosts and the browsers of the users. Setup cannot reach them.
 `wopisvc status` prints the thumbprint; with it, export the certificate
@@ -1740,6 +1764,17 @@ Two things can make themselves felt:
 
   Do what its last sentence says, restart the service, and report the
   whole entry - the reasons in it are what a fix is made from.
+
+  From 1.0.1420 on, a self-test that passes with all three restrictions
+  on converts the test document once more under two process mitigations
+  that no conversion uses yet - dynamic code prohibited (no memory made
+  executable at run time) and strict handle checks (an invalid handle
+  ends the process) - and adds what happened to the same entry: `Tried as
+  well: ... - LibreOffice converted the test document under them too.`,
+  or `... does not convert the test document under them: <reason>.` The
+  test passes either way; please report that sentence too. It is what
+  decides whether they join the others (security review of 2026-12-20,
+  finding 3).
 - A WOPISrc must have the form of a WOPI file address
   (`.../wopi.../files/<id>`), which SharePoint, Exchange and Skype for
   Business all use. A host with another form is refused with *Bad request*;
@@ -1901,7 +1936,7 @@ error.
 | `WarmWorkersPercent` | DWORD | 10 | ... and how many for every hundred documents open with that LibreOffice, rounded up (0..100); with `WarmWorkers` 0 as well, there are none |
 | `EnableBroadcast` | DWORD | 0 | offer PowerPoint `present`/`attend` for Skype for Business: the slides in HTML5 from 0.30.640 ([Presentations](#presentations)) |
 | `EnableOneNote` | DWORD | 0 | announce OneNote in discovery, from 0.50: the application `OneNote`, bound to a notebook (`progid="OneNote.Notebook"`) and to `.one` and `.onetoc2`, with the requirements a host looks for (`cobalt,containers`). A host that reads this - SharePoint, when the binding is made - builds its notebook links for this server (`WopiFrame.aspx?...&IsFolder=1`) instead of opening the notebook's folder. From 0.50 the server answers them with a **read-only** view of the notebook: its sections and section groups from the host's folder (CheckFolderInfo, EnumerateChildren) in the order and the colours of the notebook's index, each section read by a worker when its tab is first chosen, as OneNote Online shows a notebook ([The OneNote view](#the-onenote-view)). The edit action shows the same view and says in the bar that notebooks are not edited - unless `EnableOneNoteEditing` is set; FSSHTTP (cobalt), which OneNote's own clients use, is not answered. Set by `install --onenote=1`; on SharePoint, remove the binding and make it again afterwards ([docs/HOSTS.md](docs/HOSTS.md)) |
-| `EnableOneNoteEditing` | DWORD | 0 | from 0.52 (a test until 1.0): the OneNote view's edit action edits a section's pages - the text of paragraphs and titles, outlines, pictures and their places - and saves it into the section on the host each time a paragraph is left - through cobalt where the host offers it (a Put Changes, as OneNote Online saves), else WOPI Lock, GetFile, the worker's section writer, PutFile, Unlock ([Editing a section](#editing-a-section)); and it adds sections to a notebook, a just-made empty one too, through cobalt ([Adding a section](#adding-a-section)). Only with `EnableOneNote` and `EnableEditing`; the view action stays read-only. Not established yet: that OneNote and SharePoint take every such section - try it on a copy of a notebook. Set by `install --onenote-editing=1` |
+| `EnableOneNoteEditing` | DWORD | 0 | from 0.52 (a test until 1.0): the OneNote view's edit action edits a section's pages - the text of paragraphs and titles, outlines, pictures and their places - and saves it into the section on the host each time a paragraph is left - through cobalt where the host offers it (a Put Changes, as OneNote Online saves), else WOPI Lock, GetFile, the worker's section writer, PutFile, Unlock ([Editing a section](#editing-a-section)); and it adds sections to a notebook, a just-made empty one too, through cobalt ([Adding a section](#adding-a-section)). Only with `EnableOneNote` and `EnableEditing`; the view action stays read-only. A notebook worked on this way through cobalt stays one that OneNote for Windows opens and syncs ([Compatibility with OneNote for Windows](#compatibility-with-onenote-for-windows)). Set by `install --onenote-editing=1` |
 | `ReadingViewDocuments` | DWORD | 16 | the [reading view](#the-reading-view) of texts, from 0.30.640 of presentations - which is also what a meeting of Skype for Business shows - and from 0.30.650 of workbooks: how many documents may be open in it at once (0..256), each with a LibreOffice of its own for as long as somebody reads it. Beyond that, a document is shown as a PDF. 0 turns the reading view off: every view is a PDF, as up to 0.30.590, and a meeting shows the PDF in a frame, as up to 0.30.630. Written by `install` with its default, so that it can be found |
 | `FontsDir` | SZ | `fonts` in DataDir | the directory of font files the service gives every worker ([Fonts](#fonts)). Set by `install --fonts=`, which also adds its files to the fonts of Windows, for all users: `install` runs as SYSTEM and copies every font file it finds there into the Windows font directory, replacing files of the same name. Only administrators may be able to write to this directory |
 | `FontAliases` | SZ | – | font names that are drawn with other fonts, `From=To; From2=To2` (e.g. `Helvetica=Arial`): LibreOffice's font replacement table in every worker ([Fonts](#fonts)), and font substitutes of Windows. Set by `install --font-aliases=` |
@@ -2923,12 +2958,44 @@ a second and a half, and every second and a half after that, which is
 also how it learns what others changed. The ribbon therefore follows the
 cursor with that delay.
 
+**Who is editing.** From 1.0.1410 on the bar of the editor shows who else
+has the document open for editing, as Office Online Server does: a circle
+for each of them, with their initials (the first letters of the first and
+the last word of the name), in a colour of their own, in the order they
+came. Three circles fit in the bar - one on a phone -, and "+n" stands for
+the rest. A click on the circles opens the list of everybody, the page's
+own user marked "(you)"; Escape or a click elsewhere closes it. Alone with
+the document, the bar shows nothing. This works for documents, workbooks
+and presentations alike.
+
+- **The names** are the host's: `UserFriendlyName` from the CheckFileInfo
+  of each person's own token, as SharePoint fills it in with the display
+  name. A host that sends none shows "Guest". A control character in a
+  name is shown as "?".
+- **Colours** are given by the server in the order people arrive, the
+  lowest of ten that nobody has; a colour that comes free is given again,
+  and beyond ten people the colours come round again. Everybody sees the
+  same person in the same colour.
+- **The same person in two tabs** (the same `UserId`) is one circle, and
+  both tabs see themselves as "(you)".
+- **Who leaves** is gone from the others' bars by their next poll: a page
+  that is closed ends its session on its way out. A page that stops
+  asking without ending its session - a laptop closed, a network gone -
+  is left out after three minutes without a poll, and is back with its
+  next poll. A page whose own session has ended shows nobody: who else
+  edits is not known to it any more.
+- **What travels:** the list comes with the poll the page makes anyway
+  (`/events`, every second and a half), and only when it changed: the
+  page names the list it has (`pg`), and the server sends a new one when
+  somebody came, left or went quiet. Nothing is stored about who edited;
+  the list lives as long as the document is open in the server.
+
 **Not built:** other people's cursors and selections (their changes
-appear within a second and a half); tables, pictures, comments and
-tracked changes have no controls of their own, though LibreOffice shows
-and keeps them; find and replace; printing and downloading from the
-editor; a clipboard that carries more than text; zooming with two
-fingers.
+appear within a second and a half; who they are, the bar shows); tables,
+pictures, comments and tracked changes have no controls of their own,
+though LibreOffice shows and keeps them; find and replace; printing and
+downloading from the editor; a clipboard that carries more than text;
+zooming with two fingers.
 
 ### Workbooks
 
@@ -3642,6 +3709,10 @@ make check
   (`Authorization`, client version, correlation id), a host that fails
   with its own reason and server name - the page's reference is the
   correlation id the host received and the reference of the one log line -,
+  an access token that is not a Bearer token (a CR LF, a space, a byte
+  beyond ASCII, `%`, `=` before its end) refused before the host is asked,
+  and one of every character a Bearer token may have taken as it is, a
+  notebook section whose Url carries a token with CR LF not asked for,
   a host that does not accept the signature (the line says what was signed,
   without the token, and what to run on SharePoint; the page says nothing
   of it), the three kinds of failure page, a failed conversion with the
@@ -3804,7 +3875,12 @@ make check
   their method only); **co-authoring** (two editors on one document: separate
   sessions and LibreOffice views, a single shared host lock, one editor's
   change advancing the generation the other polls, Save under the shared
-  lock, the lock released only when the last editor leaves); **two
+  lock, the lock released only when the last editor leaves; who is
+  editing: each page given the names from the host, a colour each and its
+  own entry marked, and again only when the list changed, the same user in
+  two tabs listed once, a third editor gone from the list once the page is
+  closed; in Chromium the circles in the bar, the list behind them, one
+  circle and "+3" beside Save and Close on a phone); **two
   servers of a farm** (the second is refused by the host's lock while the
   first has the document open, and opens it once the first has given the
   lock back);
@@ -4512,9 +4588,11 @@ colours of its tabs, and its `style-src` has `'self'` for it ([Read
 ahead, for the colours of the
 tabs](#read-ahead-for-the-colours-of-the-tabs)).
 
-Not established yet: that OneNote and SharePoint take every section saved
-this way. Try it on a copy of a notebook first, and open the section in
-OneNote afterwards.
+Through cobalt - SharePoint's way - the section stays one that OneNote for
+Windows opens and syncs ([Compatibility with OneNote for
+Windows](#compatibility-with-onenote-for-windows)). The other way, for a host
+without cobalt (the whole file replaced with WOPI's PutFile), has not been
+checked with OneNote for Windows yet: try it on a copy of a notebook first.
 
 #### Adding a section
 
@@ -4700,8 +4778,15 @@ as the browser draws it, measured against its paragraph: bold, italic,
 underline, strike, super- and subscript, size, font, colour, highlight -
 or, for a paragraph that is as it was shown, and for a picture in the
 outline, the identity of its content, which keeps it as it is (its text,
-its runs, whatever else it holds). An outline whose text is all deleted is
-taken off the page.
+its runs, whatever else it holds). A changed paragraph that had an
+identity names it too (`para <level> <style> <list> was <identity>`), so
+that the writer knows which paragraph it was ("Who wrote a paragraph",
+below). The answer gives each paragraph's identity after the change
+(`{"ok":true,"keys":[...]}`, in the order the paragraphs were sent; each
+checked to have the view's form, `app.c`, `onechange_answer`), and the
+page takes them as its paragraphs' own without being read again: the
+next change keeps them and names them again. An outline whose text is
+all deleted is taken off the page.
 
 **New outlines.** A click on an empty place of the page opens a new
 outline there, saved when it is left; text dropped on the page becomes an
@@ -4756,7 +4841,36 @@ and a file data object for its file and its web version, the bytes in an
 Object Data BLOB. Before it writes a rewritten outline the worker finds
 the page, the outline and every paragraph to be kept in the section as it
 is now: where one of them was taken away meanwhile, nothing is sent and
-the page says that someone changed it (`conflict`). The log says
+the page says that someone changed it (`conflict`).
+
+**Who wrote a paragraph.** OneNote shows beside each paragraph who wrote
+it - the name, or its initials - and "Unknown" where the paragraph does
+not say. It keeps that on the paragraph's element: who wrote it first and
+who changed it last (`AuthorOriginal`, `AuthorMostRecent`: references to
+an author object holding the name, one such object per person on a page),
+with the times it was made and last changed. From 1.0.1430 every
+paragraph written here says it too (`onepkg.c`, "Who wrote a paragraph";
+before, every paragraph this server wrote - and every paragraph of an
+outline it rewrote, the kept ones too - was "Unknown" in OneNote):
+
+- a paragraph kept as it was keeps its element's authors and times;
+- a changed paragraph keeps who wrote it first and when, and gets the user
+  as who changed it last, now - the paragraph it was is the one its
+  identity named (`was`); both halves of a paragraph split in two (Enter
+  in it) are taken as that paragraph;
+- a new paragraph, and the title of a new page, get the user as both;
+- the user is the author object of the page that has the user's name,
+  where the page has one, else a new one.
+
+The name is the `UserFriendlyName` of the section's CheckFileInfo, which
+the server reads before each change; where that has none, the one the
+view was opened with (a notebook's CheckFolderInfo need not have one).
+Where neither has a name, nothing is said of the user, as before. The
+worker gets the name on the line after the change's first (`onechange 2`,
+`onepage 2`), control characters replaced and cut at 128 bytes; the
+writer takes up to 255 characters.
+
+The log says
 `OneNote: page changed: <section>: <what> (<n> bytes by a Put Changes
 through cobalt)` - an outline added, an outline changed, a picture added,
 an outline or a picture taken away, an outline or a picture moved - or `OneNote: page not changed:
@@ -4770,9 +4884,13 @@ each other) and its level, a step of 36 px in.
 
 Limits of this version: an outline of more than 200 paragraphs, or a
 change of more than 248 new objects (a new paragraph takes two: its
-element and its text) or 65 535 bytes, is not saved; a paragraph's
-alignment, its authors and the times it was made are not kept for a
-paragraph whose element is new; a number list's restart is not written.
+element and its text, and the user's author object one where the page has
+none) or 65 535 bytes, is not saved; a paragraph's alignment is not kept
+for a paragraph whose element is new; a number list's restart is not
+written; a title or paragraph text saved where it is (`onesave`) and a
+picture put on the page say nothing of who did it (a picture on the page
+has no element to say it on), and no revision names its author (OneNote
+shows the paragraphs' authors, not the revisions').
 
 `make check-one-change` makes the five kinds of request on the sample
 section - a new outline with every style, look, list and level, that
@@ -4780,14 +4898,82 @@ outline rewritten with its first paragraph kept, a picture with a web
 version of 120 000 bytes (past a stream object's short header), the
 picture taken away, a picture and then an outline moved - applies each as a host does, checks that only the
 page's cell changed (a new revision on the old one) and reads the page
-back with the server's own view. The end-to-end test makes the changes
+back with the server's own view; and who the request says wrote each
+paragraph (`one_pack.py`, `request_objects`): the new outline "Test
+Author"'s, the rewrite by "Second Editor" an hour later keeping "Test
+Author" and the old time on the kept paragraph and as first author of the
+changed one, the sample's own paragraph, which has no author, given none
+as its first. `check-one-page` and `check-one-outline` check a new page's
+title and a new outline's paragraphs the same way, the latter also on a
+page that already has the user's author object (none made again). The end-to-end test makes the changes
 through the test host - a conflict, a mislabeled picture, parts out of
 order, a host without cobalt and a user who may not write among them -
 and in Chromium: a word made bold with the ribbon, a paragraph made a
 Heading 2 with bullets, text saved at once with Ctrl+S (the tab row saying
-so, visible), Save with nothing to save, a new outline by a click, text dropped, a picture
+so, visible; the paragraph sent with `was`, given its new identity by the
+answer and named by it in the next change), who the test host's section
+says wrote a new page's title and an outline's paragraphs, Save with nothing to save, a new outline by a click, text dropped, a picture
 inserted, an outline moved by its bar and a picture by itself. Not verified here: that SharePoint and OneNote take the
 changes - try them on a copy of a notebook.
+
+#### Compatibility with OneNote for Windows
+
+Working on a notebook here keeps it a notebook that OneNote for Windows
+opens, syncs and goes on working with - as working on it in OneNote Online
+does. That follows from how each change is written (below), and it has
+been checked on SharePoint with OneNote for Windows open on the same
+notebook (1.0): the sections added here, and the outlines written and
+changed here, are there in OneNote, and what OneNote writes is shown here
+when the page is read again.
+
+- **As OneNote's clients send a change.** Every change goes to the host as
+  an MS-FSSHTTP (cobalt) Put Changes on the section's cell, made on the
+  section as the host has it at that moment, and the host applies it only
+  if the section is still what the request says it expects (the storage
+  index it names): a change somebody made in between - in OneNote for
+  Windows, say - is a coherency failure, and the server reads the section
+  again and makes its change anew, in up to three tries in all. The file is never
+  replaced, and OneNote syncs the change as it syncs another client's.
+- **Only what changes is written.** A change is a new revision of the
+  page's object space, built on its current revision, with the objects it
+  adds or declares anew; every other object, page, revision and identity
+  of the section stays as it was, byte for byte. OneNote's links to pages
+  and paragraphs, its page versions and what it knows of the section's sync
+  state are kept.
+- **What this server does not edit is not touched.** An outline is offered
+  for editing only when the editor can write all of it again - its
+  paragraphs, their texts, styles, lists and pictures (`onehtml.c`,
+  `outline_simple`); an outline that holds anything else - a table, a tag,
+  ink, an embedded file - stays as OneNote wrote it, and so does everything
+  on a page outside the outline that is changed. A move changes nothing of
+  an outline or a picture but its offsets on the page.
+- **New things as the formats describe them.** A new page is an object
+  space as [MS-ONE] describes a page, in the section's page series; a new
+  section is a new `.one` file as [MS-ONESTORE] 2.7 and [MS-ONE] describe
+  one, made through cobalt where no file of its name exists
+  ([Adding a page](#adding-a-page), [Adding a section](#adding-a-section)).
+- **Who wrote what is said as OneNote says it.** Every paragraph written
+  here names who wrote it first and who changed it last, with the times,
+  on its element, as OneNote's own paragraphs do (from 1.0.1430; above,
+  "Who wrote a paragraph"): OneNote for Windows shows the user's name
+  beside what was written here, and keeps the names of the paragraphs that
+  were kept or changed. Paragraphs written here before 1.0.1430 stay
+  "Unknown" until they are changed again, and then show the user as who
+  changed them last.
+- **The notebook's index is read, not written.** The `.onetoc2` holds the
+  order and the colours of the tabs; this server reads it and leaves it as
+  it is. A section added here has no entry in it: OneNote for Windows shows
+  the section all the same, as it shows any section it finds in the
+  notebook's folder, and orders it itself. Where the index does not place a
+  section, this server shows it after the sections the index places, by the
+  name its tab shows - `neu` before `neu 2`, as OneNote orders them (before
+  1.0.1400 the names were compared with `.one` at their end, and the space
+  of `neu 2.one` came before the point of `neu.one`). Where the index
+  places a section, both follow the index.
+- **A host without cobalt** gets a run's text saved by WOPI's Lock,
+  GetFile, PutFile and Unlock, the whole section written anew by the
+  worker's writer ([Editing a section](#editing-a-section)); that way has
+  not been checked with OneNote for Windows yet.
 
 ### The OneNote library
 
@@ -4919,10 +5105,18 @@ counted, which is how an overrun or a leak in the product's own memory
 shows (see above: the sanitizers do not watch it).
 
 The targets have libFuzzer's entry point and build with it
-(`make fuzz FUZZER=libfuzzer`, not tried here: clang's run-time libraries
-are not installed). By default they run under `test/fuzz/driver.c`, a small
-coverage-guided driver for any GCC or clang - less clever than libFuzzer,
-and there. Writing the targets and their first runs found four things,
+(`make fuzz FUZZER=libfuzzer`; clang with its run-time libraries, on
+Ubuntu the package `libclang-rt-18-dev`). By default they run under
+`test/fuzz/driver.c`, a small coverage-guided driver for any GCC or clang
+- less clever than libFuzzer, and there. `FUZZ_CORPUS=<directory>` keeps
+what a run found somewhere else than in the build directory, so that the
+next run goes on from it; the nightly pipeline
+(`azure-pipelines-nightly.yml`) runs every target under libFuzzer for half
+an hour a night that way. The first libFuzzer run, for 1.0.1420: four
+minutes per target, from 86,000 runs (`onepkg`) to 6.4 million
+(`policy`), corpora of 450 to 2,000 inputs - nothing found. `text` now
+also holds the access token rule against a plain reading of RFC 6750, and
+what it takes to the rule for a header value (no CR, no LF). Writing the targets and their first runs found four things,
 all fixed in this version: a host name ending in an allowed IP address
 passed the allow-list; `log_clean` let bytes through that are not UTF-8
 (a lone 0x9B is a control sequence to an 8-bit terminal); a frame string
@@ -4975,8 +5169,13 @@ Done in this step:
   user's token. An editor's own change repaints the areas LibreOffice
   reports as changed; somebody else's change repaints what the page
   shows, ~1.5 s later. Everybody sees a cursor and a selection of their
-  own; those of the others are not drawn yet. The document is a view that
-  scrolls, of any length, and follows its size as pages come and go.
+  own; those of the others are not drawn yet. Since 1.0.1410 the bar shows
+  who else is editing - a circle for each, in a colour of their own, and
+  the list behind them ([Who is editing](#editing-in-the-browser)): the
+  edit document keeps a table of its views with the user's name, id and
+  colour, and hands it to each page with its poll when it changed. The
+  document is a view that scrolls, of any length, and follows its size as
+  pages come and go.
 - **what is typed gets to the host without a click on Save.** A changed
   document is saved by the server a minute after its first unsaved change,
   and every minute while there are more, by the poll of whoever has it

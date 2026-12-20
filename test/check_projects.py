@@ -100,6 +100,9 @@
 #      still undefined then, and that some other source of the tree
 #      defines, is a source missing from a project. Symbols nobody in the
 #      tree defines are Windows' and the C runtime's and are not looked at.
+#      And no program takes a member of base/src/crypto - the mail
+#      client's cryptography, in the base library, which the server does
+#      not use and which has not been reviewed for it.
 #
 #   python3 -I check_projects.py [--objects DIR --nm TOOL]
 
@@ -883,6 +886,19 @@ def main():
                             "(%d own objects, %d taken from %s)%s"
                   % (name, len(p.sources), len(pulled), " and ".join(libs),
                      lost and " - MISSING: " + ", ".join("%s (in %s.c)" % x for x in lost[:8]) or ""))
+            # base.lib also carries the mail client's own cryptography
+            # (base/src/crypto: RSA, AES-GCM, ML-KEM, ...), which nobody has
+            # reviewed for the server. The server uses the platform's (CNG,
+            # Schannel, BCryptGenRandom) and the farm's own farm_crypto.c,
+            # and takes none of it - a linker takes a library member only
+            # when a symbol asks for it, so a member of base/src/crypto in
+            # a program means some source began to use it. That must be a
+            # decision with a review of its own, not an #include that slips
+            # in (security review 2026-12-20, finding 6).
+            crypto = set(objname(s) for lib in libs for s in proj[lib].sources if s.startswith("base/src/crypto/"))
+            took = sorted(set(pulled) & crypto)
+            check(not took, "%s takes nothing of base/src/crypto from the base library (%d members there)%s"
+                  % (name, len(crypto), took and " - TAKEN: " + ", ".join(took) or ""))
         # The wizard (installer/wrapper) is a program of its own: it links
         # its own source and the VMSRT sources its project names, and no
         # library of the tree. What its source and those VMSRT sources need

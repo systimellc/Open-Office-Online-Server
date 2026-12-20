@@ -35,9 +35,12 @@
 #define LEVEL_PX     36u
 /* objects an outline holds besides its elements and texts that the
  * editing page can rebuild (outline_simple): a text's style or format
- * ([MS-ONE] 2.2.43, 2.2.44: the same JCID), an element's list item */
+ * ([MS-ONE] 2.2.43, 2.2.44: the same JCID), an element's list item, the
+ * author an element names (onepkg.c, "Who wrote a paragraph": the writer
+ * keeps it or names the user) */
 #define JCID_STYLE      0x0012004Du
 #define JCID_LIST_ITEM  0x00060012u
+#define JCID_AUTHOR     0x00120001u
 
 static const $DESCRIPTOR(k_br, "<br>");
 /* A page's place in the view: "{{@}}-<n>", n from 1 in the section's
@@ -752,10 +755,14 @@ static int runs_append(buf *out, const one_node *t, uint64_t n)
 * Description: 1 if the outline n holds nothing but what the editing page can
 *              rebuild (web/onenote.js; lokworker.c, run_onechange): elements,
 *              their texts and pictures, their list items, the texts' styles
-*              and formats - so that its paragraphs can be written anew
-*              (onepkg.h, one_pkg_put_outline) without losing a table, a tag,
-*              ink or anything else this reader does not know. Its identity is
-*              offered to the page only then (data-o).
+*              and formats, the paragraphs' authors - so that its paragraphs
+*              can be written anew (onepkg.h, one_pkg_put_outline) without
+*              losing a table, a tag, ink or anything else this reader does not
+*              know. Its identity is offered to the page only then (data-o).
+*              The authors are what every paragraph OneNote writes references
+*              (AuthorOriginal, AuthorMostRecent): before 1.0.1430 they made an
+*              outline of OneNote's one the page could not change, as the
+*              writer did not carry them over; it does now.
 *
 * Parameters:
 *
@@ -770,6 +777,7 @@ static int runs_append(buf *out, const one_node *t, uint64_t n)
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (outlines rewritten through cobalt)
 *   2026-12-18  Bruli       Claude       One course: the search ends by its condition (rule 17)
+*   2026-12-20  Bruli       Claude       Paragraphs' authors do not keep an outline from the editor
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -783,7 +791,9 @@ static int outline_simple(const one_node *n, int depth)
         if (c->kind == ONE_OUTLINE_ELEMENT) ok = outline_simple(c, depth + 1);
         else if (c->kind == ONE_RICH_TEXT) ok = n->kind == ONE_OUTLINE_ELEMENT && outline_simple(c, depth + 1);
         else if (c->kind == ONE_IMAGE) ok = n->kind == ONE_OUTLINE_ELEMENT;
-        else ok = c->kind == ONE_UNKNOWN && (c->jcid == JCID_STYLE || c->jcid == JCID_LIST_ITEM) && !c->first_child;
+        else ok = c->kind == ONE_UNKNOWN && (c->jcid == JCID_STYLE || c->jcid == JCID_LIST_ITEM ||
+                                              (c->jcid == JCID_AUTHOR && n->kind == ONE_OUTLINE_ELEMENT)) &&
+                  !c->first_child;
     }
     return ok;
 }

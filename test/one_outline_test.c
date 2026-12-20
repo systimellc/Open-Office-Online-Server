@@ -17,7 +17,8 @@
  *      byte, and another text another one;
  *   3. what it must refuse - each with a reason and nothing returned: a
  *      text of an odd number of bytes, more new paragraphs than one request
- *      numbers (124: each takes an element and a text, and a request has
+ *      numbers (123: each takes an element and a text, the outline, its
+ *      style and the user's author object one each, and a request has
  *      room for 248 new objects), a paragraph of 8001 characters, a place
  *      off the page, a width of 0, no random bytes, something that is no
  *      cobalt answer.
@@ -86,8 +87,11 @@ static unsigned int make(const struct dsc64$descriptor *answer, const uint8_t *t
      * section's own (real GUIDs are random) */
     rng_state = 0xBF58476D1CE4E5B9ull;
     /* 2026-12-18 12:00 UTC as a FILETIME */
-    return one_pkg_new_outline(0, answer, rnd, &g_space, &g_page, x, y, w, T64(text, len), 134420688000000000ull,
-                               out, why);
+    /* "Test Author" as the writer takes a name: UTF-16LE, no null */
+    static const uint8_t author[] = { 'T', 0, 'e', 0, 's', 0, 't', 0, ' ', 0, 'A', 0, 'u', 0, 't', 0, 'h', 0, 'o', 0,
+                                      'r', 0 };
+    return one_pkg_new_outline(0, answer, rnd, &g_space, &g_page, x, y, w, T64(text, len), T64(author, sizeof author),
+                               134420688000000000ull, out, why);
 }
 
 int main(int argc, char **argv)
@@ -163,18 +167,18 @@ int main(int argc, char **argv)
           "another text gives another request");
     if (alt.dsc64$pq_pointer) dsc64_free1(&alt, 0);
     {
-        /* 123 paragraphs of 8000 characters each: the most one request
-         * takes (the outline, the style, an element and a text each: 248
-         * new objects) */
+        /* 122 paragraphs of 8000 characters each: the most one request
+         * takes (the outline, the style, the author, an element and a text
+         * each: 247 new objects - one more paragraph needs two) */
         static uint8_t most[2 * (124 * 8001) + 16];
         size_t n = 0, p, c;
-        for (p = 0; p < 123; p++) {
+        for (p = 0; p < 122; p++) {
             for (c = 0; c < 8000; c++) { most[n++] = (uint8_t) ('a' + (c % 26)); most[n++] = 0; }
-            if (p < 122) { most[n++] = 0x0A; most[n++] = 0; }
+            if (p < 121) { most[n++] = 0x0A; most[n++] = 0; }
         }
         st = make(&answer, most, n, 0.0f, 0.0f, 100.0f, test_rnd, &alt, &why);
-        CHECK(st == ONE_S_OK && alt.dsc64$q_length > 123u * 16000u,
-              "123 paragraphs of 8000 characters each, at the page's corner, 100 wide: made");
+        CHECK(st == ONE_S_OK && alt.dsc64$q_length > 122u * 16000u,
+              "122 paragraphs of 8000 characters each, at the page's corner, 100 wide: made");
         if (alt.dsc64$pq_pointer) dsc64_free1(&alt, 0);
         /* one paragraph more */
         for (c = 0; c < 2; c++) { most[n++] = c ? 0 : 0x0A; }
@@ -182,7 +186,7 @@ int main(int argc, char **argv)
         why = NULL;
         st = make(&answer, most, n, 0.0f, 0.0f, 12.0f, test_rnd, &none, &why);
         CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer,
-              "124 new paragraphs - more new objects than one request numbers: refused, with a reason, nothing "
+              "123 new paragraphs - more new objects than one request numbers: refused, with a reason, nothing "
               "returned");
         for (c = 0; c < 8001; c++) { most[2 * c] = 'y'; most[2 * c + 1] = 0; }
         why = NULL;

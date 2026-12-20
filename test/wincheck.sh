@@ -158,5 +158,5 @@ python3 -I "$HERE/check_oscalls.py" --nm "$NM" --by-name "$ROOT/src/worker/lokwo
 sed 's/^check_oscalls: /wincheck: /' "$T/oscalls.txt"
 python3 -I "$HERE/check_projects.py" --objects "$T/obj/O2" --wizard-object "$T/wizard/wopisetup.o" --nm "$NM" \
     > "$T/projects.txt" || { cat "$T/projects.txt"; exit 1; }
-grep ' links: ' "$T/projects.txt" | sed 's/^  ok   /wincheck: /'
+grep -e ' links: ' -e ' takes nothing of ' "$T/projects.txt" | sed 's/^  ok   /wincheck: /'
 exit $fail

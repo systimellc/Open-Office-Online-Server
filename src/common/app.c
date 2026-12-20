@@ -1932,6 +1932,7 @@ static void frame_page(rq *r, const session *s)
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-10  Bruli       Claude       Presentations: their own page (web/deck.html)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-20  Bruli       Claude       The bar has the circles of who else is editing (people) before the status
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1943,8 +1944,10 @@ static void edit_frame_page(rq *r, const session *s)
     static const $DESCRIPTOR(e_span, "</span>");
     /* what is saved, and Save: in the bar, where they are seen whichever
      * tab of the ribbon is open */
-    static const $DESCRIPTOR(e_tools, "<span class=\"tools\"><span id=\"status\" role=\"status\"></span>"
-        "<button id=\"b-save\" type=\"button\" title=\"");
+    /* ... and before them, who else is editing (web/editor.js, people):
+     * empty and hidden until the first poll says */
+    static const $DESCRIPTOR(e_tools, "<span class=\"tools\"><span id=\"people\" class=\"people\" hidden></span>"
+        "<span id=\"status\" role=\"status\"></span><button id=\"b-save\" type=\"button\" title=\"");
     static const $DESCRIPTOR(e_tools_mid, "\">");
     static const $DESCRIPTOR(e_tools_end, "</button></span>");
     static const $DESCRIPTOR(e_close, "<a class=\"close\" href=\"");
@@ -2154,6 +2157,63 @@ static int onenote_asked_edit(rq *r)
 }
 
 /*
+* Function: token_why
+*
+* Description: Why tok is not a Bearer token, into why, for the log: the place
+*              of the first byte that does not fit (at, from wopi_token_ok) and
+*              that byte in hex - "byte 4 of 40 is 0x0d" -, or that the token
+*              has nothing before its closing "=". Of the token nothing else is
+*              written: it is the user's key to the document, and the log holds
+*              none of it (wopi.c, request_url). The byte shown is one a token
+*              cannot hold, and so tells nothing of a valid one.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       why        dsc$descriptor *  -               IN/OUT
+*       tok        dsc$descriptor *  const           IN
+*       at         size_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if why or tok
+*               are not a valid descriptor.
+*               Can give the memory of why back (it is empty then).
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (security review 2026-12-20, finding 1: why a token was refused)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void token_why(struct dsc$descriptor *why, const struct dsc$descriptor *tok, size_t at)
+{
+    DSC_IN(why);
+    DSC_IN(tok);
+    static const $DESCRIPTOR(k_head, "not a Bearer token (RFC 6750): ");
+    static const $DESCRIPTOR(k_empty, "nothing before its closing \"=\"");
+    static const $DESCRIPTOR(k_byte, "byte ");
+    static const $DESCRIPTOR(k_of, " of ");
+    static const $DESCRIPTOR(k_is, " is 0x");
+    struct dsc$descriptor one;
+    unsigned int st = str$copy_dx(why, &k_head);
+    if (at < tok->dsc$w_length) {
+        dsc_part(&one, tok, at, 1);
+        if ($VMS_STATUS_SUCCESS(st)) st = str$append(why, &k_byte);
+        if ($VMS_STATUS_SUCCESS(st)) st = dsc_append_u64(why, (uint64_t) at + 1u);
+        if ($VMS_STATUS_SUCCESS(st)) st = str$append(why, &k_of);
+        if ($VMS_STATUS_SUCCESS(st)) st = dsc_append_u64(why, (uint64_t) tok->dsc$w_length);
+        if ($VMS_STATUS_SUCCESS(st)) st = str$append(why, &k_is);
+        if ($VMS_STATUS_SUCCESS(st)) st = dsc_append_hex(why, &one);
+    } else if ($VMS_STATUS_SUCCESS(st)) {
+        st = str$append(why, &k_empty);
+    }
+    /* a reason that could not be written whole is none; the caller's own
+     * text still says what was refused */
+    if (!$VMS_STATUS_SUCCESS(st)) str$free1_dx(why);
+}
+
+/*
 * Function: launch
 *
 * Description: A host opens the frame with the access token. The modes share
@@ -2184,6 +2244,8 @@ static int onenote_asked_edit(rq *r)
 *   2026-12-06  Bruli       Claude       OneNote: notebooks (folders) and sections
 *   2026-12-06  Bruli       Claude       OneNote read-only note from the catalog
 *   2026-12-08  Bruli       Claude       OneNote: the edit action edits where EnableOneNoteEditing says so
+*   2026-12-20  Bruli       Claude       The session keeps the user's name and id from CheckFileInfo, for who is editing
+*   2026-12-20  Bruli       Claude       A token that is not a Bearer token is refused; the raw form is wiped too
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2200,6 +2262,7 @@ static void launch(rq *r, int mode)
     static const $DESCRIPTOR(l_shape, "WOPISrc is not the address of a WOPI file (.../wopi*/files/<id>)");
     static const $DESCRIPTOR(l_host, "WOPI host not in AllowedHosts");
     static const $DESCRIPTOR(l_cfi, "CheckFileInfo failed");
+    static const $DESCRIPTOR(l_token, "access token refused");
     struct dsc$descriptor *src_s = rq_dsc(r), *token = rq_dsc(r), *ttl_s = rq_dsc(r), *embed = rq_dsc(r);
     struct dsc$descriptor *why = rq_dsc(r), *err = rq_dsc(r), *ext = rq_dsc(r), *note = rq_dsc(r);
     struct dsc$descriptor form;
@@ -2209,7 +2272,9 @@ static void launch(rq *r, int mode)
     session *s = NULL;
     int st, app, rc, editing = 0, can_edit = 0, bcast = 0, kind;
     uint64_t ttl = 0, now = plat_now_ms(), max = (uint64_t) g_cfg->max_file_mb * MB;
+    size_t bad = 0;
 
+    (void) dsc_view(&form, (const void *) 0, 0);      /* empty until the body is read */
     url_init(&src);
     cfi_init(&f);
     wopi_trace_init(&tr);
@@ -2234,6 +2299,18 @@ static void launch(rq *r, int mode)
     rc = param_get(&form, &p_token, 1, token);
     if (rc != 1 || token->dsc$w_length == 0) {
         page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_WOPI_TOKEN_MISSING));
+        goto done;
+    }
+    /* The token goes, as it is, into the Authorization header of every
+     * request this server makes for the session (wopi.c, call): a CR or LF
+     * in it - percent-decoding leaves them - would end that header and begin
+     * one of the sender's choosing, signed with this server's proof key. A
+     * Bearer token has letters, digits, - . _ ~ + / and a closing "=" only
+     * (wopi_token_ok); anything else is refused before the host is asked. */
+    if (!wopi_token_ok(token, &bad)) {
+        token_why(why, token, bad);
+        log_ref(r, LOG_WARN, &l_token, why);
+        page(r, 400, T(r, UI_PAGE_BAD_REQUEST_TITLE), T(r, UI_WOPI_TOKEN_BAD));
         goto done;
     }
     rc = param_get(&form, &p_ttl, 1, ttl_s);
@@ -2380,7 +2457,9 @@ static void launch(rq *r, int mode)
     if (!$VMS_STATUS_SUCCESS(str$copy_dx(&s->src, src_s)) || !$VMS_STATUS_SUCCESS(str$copy_dx(&s->token, token)) ||
         !$VMS_STATUS_SUCCESS(str$copy_dx(&s->filename, &f.base_file_name)) ||
         !$VMS_STATUS_SUCCESS(str$copy_dx(&s->ext, ext)) || !$VMS_STATUS_SUCCESS(str$copy_dx(&s->version, &f.version)) ||
-        !$VMS_STATUS_SUCCESS(str$copy_dx(&s->brand, &f.brand))) {
+        !$VMS_STATUS_SUCCESS(str$copy_dx(&s->brand, &f.brand)) ||
+        !$VMS_STATUS_SUCCESS(str$copy_dx(&s->user_name, &f.user_friendly_name)) ||
+        !$VMS_STATUS_SUCCESS(str$copy_dx(&s->user_id, &f.user_id))) {
         r->oom = 1;
         goto done;
     }
@@ -2494,8 +2573,12 @@ static void launch(rq *r, int mode)
         frame_page(r, s);
     }
 done:
-    /* the token was copied into the session; the request's copy is wiped */
+    /* the token was copied into the session; the request's copy is wiped -
+     * the decoded one, and the form as it came, where it stands encoded:
+     * the request's zone is reset after the request, not overwritten
+     * (security review 2026-12-20, smaller observations) */
     dsc_wipe(token);
+    dsc_wipe(&form);
     if (s) sess_put(s);
     cfi_free(&f);
     wopi_trace_free(&tr);
@@ -4491,6 +4574,72 @@ static int selftest_try(const config *c, const selftest_doc *doc, int set, struc
 }
 
 /*
+* Function: selftest_trial
+*
+* Description: After a self-test that passed with every restriction on: the
+*              test document once more, under the two process mitigation
+*              policies not yet in use as well (config.h, sandbox_trial:
+*              dynamic code prohibited, strict handle checks), and whether
+*              LibreOffice converted it appended to report - the data the
+*              decision to switch them on needs, from every server at every
+*              start, without putting a document of a user under them first
+*              (security review 2026-12-20, finding 3). The verdict of the
+*              self-test is not changed by it. Nothing is appended when the
+*              service stops meanwhile: a conversion the stop has ended says
+*              nothing about the policies.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       report     dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if report is
+*               not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
+*               Through selftest_run: changes dsc_nul, g_evsrc, g_logdate,
+*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               starts, ends or controls processes and jobs; changes security
+*               settings of objects; writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (security review 2026-12-20, finding 3: mitigations not yet used)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void selftest_trial(const config *c, struct dsc$descriptor *report)
+{
+    BLK_IN(c, config);
+    DSC_IN(report);
+    /* the passed line ends with the last document's time, without a stop */
+    static const $DESCRIPTOR(m_head, ". Tried as well: the two process mitigations not yet in use (dynamic code "
+                                     "prohibited, strict handle checks) - ");
+    static const $DESCRIPTOR(m_yes, "LibreOffice converted the test document under them too.");
+    static const $DESCRIPTOR(m_no, "LibreOffice does not convert the test document under them: ");
+    static const $DESCRIPTOR(k_stop, ".");
+    const selftest_doc *doc = (const selftest_doc *) arr_ref(&selftest_docs, 0, sizeof(selftest_doc));
+    config t;
+    uint64_t ms = 0;
+    int ok;
+    $DESCRIPTOR_D(why);
+    /* a shallow copy, as selftest_try's: its strings are the originals */
+    mem_move(&t, c, sizeof t);
+    if (t.conv_timeout_s > APP_SELFTEST_TRY_S) t.conv_timeout_s = APP_SELFTEST_TRY_S;
+    t.sandbox_trial = 1;
+    ok = selftest_run(&t, doc, &why, &ms, NULL);
+    if (!plat_stopping()) {
+        if (ok) str$concat(report, report, &m_head, &m_yes, DSC_END);
+        else str$concat(report, report, &m_head, &m_no, &why, &k_stop, DSC_END);
+    }
+    str$free1_dx(&why);
+}
+
+/*
  * The verdict of the last self-test, for /hosting/heartbeats.ashx: 1 after
  * one that failed, 0 before any has finished and after one that passed.
  * Written by whoever runs the self-test (a thread of its own in the
@@ -4635,12 +4784,12 @@ static void sb_result(struct dsc$descriptor *line, int set, int ok, const struct
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config.
 *               Changes g_selftest_failed.
-*               Through fontlist_keep, selftest_run, selftest_try: changes
-*               dsc_nul, g_evsrc, g_logdate, g_logfile and w_nul; writes files,
-*               pipes or devices; creates, moves or deletes files and
-*               directories; opens or creates files; starts, ends or controls
-*               processes and jobs; changes security settings of objects;
-*               writes the Event Log; may end the process.
+*               Through fontlist_keep, selftest_run, selftest_trial,
+*               selftest_try: changes dsc_nul, g_evsrc, g_logdate, g_logfile
+*               and w_nul; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; changes security settings
+*               of objects; writes the Event Log; may end the process.
 *
 * Change history:
 *
@@ -4649,6 +4798,7 @@ static void sb_result(struct dsc$descriptor *line, int set, int ok, const struct
 *   2026-12-12  Bruli       Claude       Control blocks (dsc.h): fontlists made by fontlists_init
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       A pass with every restriction on tries the mitigations not yet used
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4722,6 +4872,9 @@ int app_selftest(const config *c, struct dsc$descriptor *report, struct dsc$desc
             sb_names(report, SB_ALL & ~on);
             str$append(report, &k_stop);
         }
+        /* with all of them on: whether the two policies not yet in use
+         * could join them (selftest_trial) - a statement, not a verdict */
+        if (on == SB_ALL && !plat_stopping()) selftest_trial(c, report);
         str$free1_dx(&why);
         __atomic_store_n(&g_selftest_failed, 0, __ATOMIC_RELAXED);
         return 1;
@@ -5484,6 +5637,7 @@ static nb_list *nb_list_new(rq *r)
 *               folder_tok, tok or why are not a valid descriptor.
 *               Stops the process with a stack dump (blk_fatal) if folder is
 *               not a valid url_t or out is not a valid url_t.
+*               Can give the memory of tok back (it is empty then).
 *
 * Change history:
 *
@@ -5492,6 +5646,7 @@ static nb_list *nb_list_new(rq *r)
 *   2026-12-06  Bruli       Claude       A folder's address too (kind)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       A token in a child's Url is held to the Bearer token rule
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5511,13 +5666,15 @@ static int child_src(const url_t *folder, const struct dsc$descriptor *url, cons
     static const $DESCRIPTOR(m_shape, "the address is not that of a WOPI file");
     static const $DESCRIPTOR(m_shape_folder, "the address is not that of a WOPI folder");
     static const $DESCRIPTOR(m_token, "the address carries its token twice");
+    static const $DESCRIPTOR(m_token_bad, "the address carries a token that is ");
     static const $DESCRIPTOR(k_qm, "?");
     static const $DESCRIPTOR(k_amp, "&");
     url_t u;
     $DESCRIPTOR_D(rebuilt);
     $DESCRIPTOR_D(query);
+    $DESCRIPTOR_D(tw);
     struct dsc$descriptor piece, pname;
-    size_t n, i, k, from = 0;
+    size_t n, i, k, from = 0, bad = 0;
     int rc, ok = 0;
     url_init(&u);
     if (!url_parse(&u, url, why)) goto done;
@@ -5529,6 +5686,16 @@ static int child_src(const url_t *folder, const struct dsc$descriptor *url, cons
     rc = param_get(&u.query, &p_token, 0, tok);
     if (rc < 0) { str$copy_dx(why, &m_token); goto done; }
     if (rc == 0 && !$VMS_STATUS_SUCCESS(str$copy_dx(tok, folder_tok))) goto done;
+    /* The host's own token, but from a Url it wrote, percent-encoded: once
+     * decoded it may hold what no Bearer token holds, and it goes into the
+     * Authorization header as the browser's does (launch, wopi_token_ok) */
+    if (!wopi_token_ok(tok, &bad)) {
+        token_why(&tw, tok, bad);
+        str$concat(why, &m_token_bad, &tw, DSC_END);
+        dsc_wipe(tok);
+        str$free1_dx(tok);
+        goto done;
+    }
     /* the query without the token: call() adds the token itself, and one
      * in the query as well would be sent twice. A byte loop over the query
      * alone, bounded by its length. */
@@ -5556,6 +5723,7 @@ done:
     url_free(&u);
     str$free1_dx(&rebuilt);
     str$free1_dx(&query);
+    str$free1_dx(&tw);
     return ok;
 }
 
@@ -5763,6 +5931,7 @@ static unsigned nb_index_parse(const struct dsc64$descriptor *list, const struct
 *   2026-12-06  Bruli       Claude       New (the order of a folder's sections)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       keep's check made once, not twice
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5772,7 +5941,6 @@ static unsigned nb_index(nb_ctx *c, const nb_list *l, unsigned at, const struct 
     BLK_IN(l, nb_list);
     BLK_IN(keep, buf);
     ARR_IN(ix);
-    BLK_IN(keep, buf);
     static const $DESCRIPTOR(l_skip, "OneNote: index skipped");
     static const $DESCRIPTOR(l_getfile, "GetFile failed");
     static const $DESCRIPTOR(l_failed, "OneNote: index not read");
@@ -6018,6 +6186,49 @@ static int nb_name_cmp(const struct dsc$descriptor *a, const struct dsc$descript
 }
 
 /*
+* Function: nb_section_cmp
+*
+* Description: The order of two sections the index does not place (nb_folder):
+*              by the names their tabs show - the file's name without ".one" -,
+*              as nb_name_cmp compares, and the whole names only where those
+*              are the same. Compared with ".one", a name that goes on after
+*              another would come before it whenever what follows is lower than
+*              the point: "neu 2.one" before "neu.one", as the space is - and
+*              so "neu 2" before "neu", the opposite of OneNote's order for the
+*              sections it finds in a notebook's folder (before 1.0.1400).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       a          dsc$descriptor *  const           IN
+*       b          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if a or b are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (sections without a place in the index ordered as their tabs read)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int nb_section_cmp(const struct dsc$descriptor *a, const struct dsc$descriptor *b)
+{
+    DSC_IN(a);
+    DSC_IN(b);
+    struct dsc$descriptor sa, sb;
+    int k;
+    /* a section's name ends in ".one" (is_section_name: nb_child lists
+     * nothing else as a section), and the stem is what is before it */
+    dsc_part(&sa, a, 0, is_section_name(a) ? a->dsc$w_length - 4u : a->dsc$w_length);
+    dsc_part(&sb, b, 0, is_section_name(b) ? b->dsc$w_length - 4u : b->dsc$w_length);
+    k = nb_name_cmp(&sa, &sb);
+    return k ? k : nb_name_cmp(a, b);
+}
+
+/*
 * Function: nb_ord_name
 *
 * Description: The name of the group at place v of nb_folder's order: the
@@ -6100,6 +6311,7 @@ static const struct dsc$descriptor *nb_ord_name(const nb_list *l, const struct d
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-13  Bruli       Claude       Names compared by nb_same_name: their lengths too (dsc.h)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       Sections the index does not place ordered by their tabs' names
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -6213,15 +6425,17 @@ static int nb_folder(nb_ctx *c, const url_t *folder, const struct dsc$descriptor
             }
         }
     }
-    /* by the index's number, then by name (an insertion sort: a folder has
-     * some dozens of sections) */
+    /* by the index's number, then by the name the tab shows (an insertion
+     * sort: a folder has some dozens of sections); those the index does not
+     * place - NB_NO_ORDER, the highest - come after the others, by name
+     * (nb_section_cmp) */
     for (k = 1; k < ns; k++) {
         li = arr_u32(&ord, k);
         lo = arr_u32(&sorder, k);
         lc = arr_u32(&scolour, k);
         for (j = k; j > 0 && (arr_u32(&sorder, j - 1u) > lo ||
                               (arr_u32(&sorder, j - 1u) == lo &&
-                               nb_name_cmp(nb_name(l, arr_u32(&ord, j - 1u)), nb_name(l, li)) > 0)); j--) {
+                               nb_section_cmp(nb_name(l, arr_u32(&ord, j - 1u)), nb_name(l, li)) > 0)); j--) {
             arr_set_u32(&ord, j, arr_u32(&ord, j - 1u));
             arr_set_u32(&sorder, j, arr_u32(&sorder, j - 1u));
             arr_set_u32(&scolour, j, arr_u32(&scolour, j - 1u));
@@ -8730,6 +8944,41 @@ static const $DESCRIPTOR(l_read_open, "reading view not opened, the PDF view is 
 #define MAX_DOCS 256
 #define EDIT_MAX (64u * 1024u * 1024u)
 
+/* Who is editing (from 1.0): as Office Online shows the others who have a
+ * document open, each page shows who else edits it - a coloured circle
+ * with their initials, their names in a list (web/editor.js, people).
+ * An entry per editor's view: made when the view is (people_join), gone
+ * when it closes (people_leave), seen at each poll of its page
+ * (people_seen). At most as many as LibreOffice has views of a document
+ * (lokworker.c, MAX_VIEWS): the 65th editor is refused before he gets
+ * here. */
+#define EDIT_PEOPLE_MAX 64
+/* the colours of the page's palette (editor.css, .p0 to .p9): an editor
+ * gets the first one nobody has, as Office Online gives each its own */
+#define PEOPLE_COLOURS 10u
+/* an editor whose page has not asked for three minutes is left out of
+ * the list - a browser that was closed without a word, a computer that
+ * went to sleep - and comes back with its next poll. Three minutes, not
+ * seconds: a tab in the background is asked by its browser to wait up to
+ * a minute between polls (Chrome's throttling of hidden pages), and is
+ * still open for its user. */
+#define PEOPLE_AWAY_MS (3u * 60u * 1000u)
+/* a name is written out at most this long (json_text_append cuts it) */
+#define PEOPLE_NAME_MAX 128u
+
+typedef struct edit_person {
+    blk_head blk;                    /* block id, length (dsc.h, "control blocks") */
+    int        used;                 /* an editor's view right now           */
+    unsigned   view;                 /* its LibreOfficeKit view              */
+    unsigned   colour;               /* 0 .. PEOPLE_COLOURS - 1              */
+    unsigned   seq;                  /* the order in which they came         */
+    int        shown;                /* in the list the pages were last given */
+    uint64_t   seen_ms;              /* plat_mono_ms of its page's last poll */
+    struct dsc$descriptor name;      /* UserFriendlyName (session.h)         */
+    struct dsc$descriptor user;      /* UserId: one person, two tabs         */
+} edit_person;
+#define edit_person_BID BLK$K_EDIT_PERSON
+
 typedef struct editdoc {
     blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
     int        used;                 /* slot in use                         */
@@ -8794,6 +9043,13 @@ typedef struct editdoc {
     unsigned   pics;                 /* a presentation's pictures put into
                                         the job directory so far: the next
                                         one's number (h_edit_picture)      */
+    /* who has it open (people_join): edit_person elements from g_zone,
+     * made with the first editor's entry; none for a reading view's
+     * document - its readers edit nothing, and a presentation's share
+     * one view. pgen changes whenever the list the pages are given does. */
+    struct dsc$descriptor_a people;
+    unsigned   people_seq;
+    uint64_t   pgen;
     plat_mutex mtx;                  /* serialises worker access + fields   */
 } editdoc;
 #define editdoc_BID BLK$K_EDITDOC
@@ -10542,24 +10798,84 @@ static int onepage_title_ok(const struct dsc$descriptor *t)
     return ok && units <= ONEPAGE_TITLE_MAX;
 }
 
+/* bytes of the user's name a request of OneNote's carries, at most: as
+ * many as the list of who is editing shows (PEOPLE_NAME_MAX); OneNote's own
+ * author names are of that kind */
+#define ONE_AUTHOR_LINE_MAX 128u
+
+/*
+* Function: one_author_line
+*
+* Description: The user's name (name, UTF-8 from the host's CheckFileInfo:
+*              UserFriendlyName; empty where it sent none) as a line of a
+*              worker's parameters (run_onepage, run_onechange): appended to
+*              params, every control character - a line feed would end the line
+*              and begin the next parameter - turned into "?", and cut at
+*              ONE_AUTHOR_LINE_MAX bytes where a character begins, so that no
+*              character is cut in two. 1, or 0 (params full).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       params     buf *             -               IN/OUT
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if params is
+*               not a valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (the user's name as the worker's parameters carry it)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int one_author_line(buf *params, const struct dsc$descriptor *name)
+{
+    BLK_IN(params, buf);
+    DSC_IN(name);
+    char line_[ONE_AUTHOR_LINE_MAX];
+    struct dsc$descriptor line, part;
+    size_t i, n = name->dsc$w_length;
+    unsigned int c;
+    /* where to cut: at most the room, and back to the first byte of the
+     * character there (a UTF-8 continuation byte is 10xxxxxx) */
+    if (n > sizeof line_) {
+        n = sizeof line_;
+        while (n > 0 && (ch_at(name, n) & 0xC0u) == 0x80u) n--;
+    }
+    dsc_view(&line, line_, sizeof line_);
+    for (i = 0; i < n; i++) {
+        c = ch_at(name, i);
+        ch_put(&line, i, c < 0x20u || c == 0x7Fu ? '?' : (char) c);
+    }
+    dsc_part(&part, &line, 0, n);
+    return buf_append(params, &part);
+}
+
 /*
 * Function: onepage_params_file
 *
 * Description: The parameters of the worker's request for a new page
-*              (lokworker.c, run_onepage) in the file path: "onepage 1",
+*              (lokworker.c, run_onepage) in the file path: "onepage 2",
 *              ONENEW_RND random bytes in hexadecimal - fresh for each try, as
 *              each request has GUIDs of its own - the time now as a FILETIME,
-*              and the title in UTF-8, a line each. 1, or 0.
+*              the user's name (one_author_line: the title's author) and the
+*              title in UTF-8, a line each. 1, or 0.
 *
 * Parameters:
 *
 *       Parameter  Datatype          const/volatile  Input/Output/Both
 *       zone       unsigned int      -               IN
 *       path       dsc$descriptor *  const           IN
+*       author     dsc$descriptor *  const           IN
 *       title      dsc$descriptor *  const           IN
 *
-* Side effects: Stops the process with a stack dump (dsc_fatal) if path or
-*               title are not a valid descriptor.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path, author
+*               or title are not a valid descriptor.
 *               Through plat_remove_tree, plat_write_file: changes w_nul;
 *               writes files, pipes or devices; creates, moves or deletes files
 *               and directories; opens or creates files.
@@ -10568,16 +10884,18 @@ static int onepage_title_ok(const struct dsc$descriptor *t)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
+*   2026-12-20  Bruli       Claude       onepage 2: the user's name on its second line
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int onepage_params_file(unsigned int zone, const struct dsc$descriptor *path,
-                               const struct dsc$descriptor *title)
+                               const struct dsc$descriptor *author, const struct dsc$descriptor *title)
 {
     DSC_IN(path);
+    DSC_IN(author);
     DSC_IN(title);
-    static const $DESCRIPTOR(k_head, "onepage 1\n");
+    static const $DESCRIPTOR(k_head, "onepage 2\n");
     static const $DESCRIPTOR(k_nl, "\n");
     /* milliseconds from 1601-01-01 to 1970-01-01 */
     const uint64_t epoch_ms = 11644473600000ull;
@@ -10592,6 +10910,7 @@ static int onepage_params_file(unsigned int zone, const struct dsc$descriptor *p
     ok = plat_random(&rnd_d) && $VMS_STATUS_SUCCESS(dsc_append_hex(&hex, &rnd_d)) && buf_append(&params, &k_head) &&
          buf_append(&params, &hex) && buf_append(&params, &k_nl) &&
          buf_append_u64(&params, (plat_now_ms() + epoch_ms) * 10000u) && buf_append(&params, &k_nl) &&
+         one_author_line(&params, author) && buf_append(&params, &k_nl) &&
          buf_append(&params, title) && buf_append(&params, &k_nl) && plat_write_file(path, &params.d);
     dsc_wipe(&hex);
     str$free1_dx(&hex);
@@ -10664,6 +10983,45 @@ static void onepage_done(rq *r, session *s, unsigned k, const struct dsc$descrip
 }
 
 /*
+* Function: onenote_writer
+*
+* Description: Who writes into a section of the notebook of session s, as
+*              OneNote is to show it beside what is written (onepkg.c, "Who
+*              wrote a paragraph"): the name the section's own CheckFileInfo
+*              (f) gives the user, or, where it gives none, the session's (from
+*              the CheckFileInfo or CheckFolderInfo it was opened with). The
+*              section's answer comes first: it is the host's word about this
+*              file and this user now, and a notebook is opened by its folder,
+*              whose CheckFolderInfo need not name the user at all
+*              (UserFriendlyName is optional there, [MS-WOPI] 3.3.5.1.1.2).
+*              Empty where neither names the user: nothing is then said of who
+*              wrote.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       s          session *  -               IN/OUT
+*       f          cfi *      const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session or f is not a valid cfi.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (who writes into a section: OneNote shows the name)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static const struct dsc$descriptor *onenote_writer(session *s, const cfi *f)
+{
+    BLK_IN(s, session);
+    BLK_IN(f, cfi);
+    return f->user_friendly_name.dsc$w_length ? &f->user_friendly_name : &s->user_name;
+}
+
+/*
 * Function: onepage_cobalt
 *
 * Description: A new page in section k through cobalt, as onesave_cobalt saves:
@@ -10672,7 +11030,9 @@ static void onepage_done(rq *r, session *s, unsigned k, const struct dsc$descrip
 *              (the parameters in ppath, onepage_params_file; lokworker.c,
 *              run_onepage; the request in out), and sends it (onenote_put).
 *              Applied: onepage_done. Coherency failure: another try, up to
-*              ONESAVE_COBALT_TRIES. Returns the answer for the page.
+*              ONESAVE_COBALT_TRIES. Returns the answer for the page. author is
+*              who adds the page, the name OneNote shows beside its title
+*              (onenote_writer).
 *
 * Parameters:
 *
@@ -10688,10 +11048,12 @@ static void onepage_done(rq *r, session *s, unsigned k, const struct dsc$descrip
 *       ppath      dsc$descriptor *  const           IN
 *       rpath      dsc$descriptor *  const           IN
 *       title      dsc$descriptor *  const           IN
+*       author     dsc$descriptor *  const           IN
 *       tr         wopi_trace *      -               IN/OUT
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if tok, prof,
-*               in, out, ppath, rpath or title are not a valid descriptor.
+*               in, out, ppath, rpath, title or author are not a valid
+*               descriptor.
 *               Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session, csrc is not a valid url_t or tr is not a valid
 *               wopi_trace.
@@ -10708,6 +11070,7 @@ static void onepage_done(rq *r, session *s, unsigned k, const struct dsc$descrip
 *   Date        Designer    Coder        What was changed
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       The writer's name to the worker (the title's author)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10719,7 +11082,8 @@ static const struct dsc$descriptor *onepage_cobalt(rq *r, session *s, unsigned k
                                                    const struct dsc$descriptor *out,
                                                    const struct dsc$descriptor *ppath,
                                                    const struct dsc$descriptor *rpath,
-                                                   const struct dsc$descriptor *title, wopi_trace *tr)
+                                                   const struct dsc$descriptor *title,
+                                                   const struct dsc$descriptor *author, wopi_trace *tr)
 {
     BLK_IN(s, session);
     BLK_IN(csrc, url_t);
@@ -10730,6 +11094,7 @@ static const struct dsc$descriptor *onepage_cobalt(rq *r, session *s, unsigned k
     DSC_IN(ppath);
     DSC_IN(rpath);
     DSC_IN(title);
+    DSC_IN(author);
     BLK_IN(tr, wopi_trace);
     static const $DESCRIPTOR(l_read, "cobalt request failed (reading the section to add a page)");
     static const $DESCRIPTOR(l_again, "OneNote: the section changed while a page was added, read again");
@@ -10776,7 +11141,7 @@ static const struct dsc$descriptor *onepage_cobalt(rq *r, session *s, unsigned k
                          err) || st != 200) {
             log_wopi(LOG_WARN, &l_read, err, st, csrc, tr);
             answer = st == 401 || st == 403 || st == 404 ? &j_one_denied : &j_one_failed;
-        } else if (!onepage_params_file(r->zone, ppath, title)) {
+        } else if (!onepage_params_file(r->zone, ppath, author, title)) {
             str$concat(detail, &nb_node_at(nb, k)->name, &k_sep2, &r_params, DSC_END);
             log_ref(r, LOG_ERROR, &l_one_unpaged, detail);
             answer = &j_one_failed;
@@ -10843,6 +11208,7 @@ static const struct dsc$descriptor *onepage_cobalt(rq *r, session *s, unsigned k
 *   2026-12-13  Bruli       Claude       The section's address derived by nb_section_src
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-19  Bruli       Claude       A refusal logged and answered as JSON (one_refuse)
+*   2026-12-20  Bruli       Claude       The writer named by the section's CheckFileInfo (onenote_writer)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10953,7 +11319,7 @@ static void h_onenote_page(rq *r, session *s)
         log_ref(r, LOG_WARN, &l_one_unpaged, detail);
         goto unlock_work;
     }
-    answer = onepage_cobalt(r, s, k, &csrc, tok, prof, in, out, ppath, rpath, title, &tr);
+    answer = onepage_cobalt(r, s, k, &csrc, tok, prof, in, out, ppath, rpath, title, onenote_writer(s, &f), &tr);
 unlock_work:
     if (named) {
         plat_remove_tree(in);
@@ -11071,21 +11437,23 @@ static int onechange_body_ok(const struct dsc64$descriptor *body, struct dsc$des
 * Function: onechange_params_file
 *
 * Description: The parameters of the worker's request for a change
-*              (lokworker.c, run_onechange) in the file path: "onechange 1",
+*              (lokworker.c, run_onechange) in the file path: "onechange 2",
 *              ONENEW_RND random bytes in hexadecimal - fresh for each try, as
 *              each request has GUIDs of its own - the time now as a FILETIME,
-*              a line each, then the change as the page sent it (body). 1, or
-*              0.
+*              the user's name (one_author_line: OneNote shows it beside what
+*              the change writes), a line each, then the change as the page
+*              sent it (body). 1, or 0.
 *
 * Parameters:
 *
 *       Parameter  Datatype          const/volatile  Input/Output/Both
 *       zone       unsigned int      -               IN
 *       path       dsc$descriptor *  const           IN
+*       author     dsc$descriptor *  const           IN
 *       body       dsc$descriptor *  const           IN
 *
-* Side effects: Stops the process with a stack dump (dsc_fatal) if path or body
-*               are not a valid descriptor.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path, author
+*               or body are not a valid descriptor.
 *               Through plat_remove_tree, plat_write_file: changes w_nul;
 *               writes files, pipes or devices; creates, moves or deletes files
 *               and directories; opens or creates files.
@@ -11094,16 +11462,18 @@ static int onechange_body_ok(const struct dsc64$descriptor *body, struct dsc$des
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
+*   2026-12-20  Bruli       Claude       onechange 2: the user's name on its second line
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int onechange_params_file(unsigned int zone, const struct dsc$descriptor *path,
-                                 const struct dsc$descriptor *body)
+                                 const struct dsc$descriptor *author, const struct dsc$descriptor *body)
 {
     DSC_IN(path);
+    DSC_IN(author);
     DSC_IN(body);
-    static const $DESCRIPTOR(k_head, "onechange 1\n");
+    static const $DESCRIPTOR(k_head, "onechange 2\n");
     static const $DESCRIPTOR(k_nl, "\n");
     /* milliseconds from 1601-01-01 to 1970-01-01 */
     const uint64_t epoch_ms = 11644473600000ull;
@@ -11118,6 +11488,7 @@ static int onechange_params_file(unsigned int zone, const struct dsc$descriptor 
     ok = plat_random(&rnd_d) && $VMS_STATUS_SUCCESS(dsc_append_hex(&hex, &rnd_d)) && buf_append(&params, &k_head) &&
          buf_append(&params, &hex) && buf_append(&params, &k_nl) &&
          buf_append_u64(&params, (plat_now_ms() + epoch_ms) * 10000u) && buf_append(&params, &k_nl) &&
+         one_author_line(&params, author) && buf_append(&params, &k_nl) &&
          buf_append(&params, body) && plat_write_file(path, &params.d);
     dsc_wipe(&hex);
     str$free1_dx(&hex);
@@ -11367,6 +11738,72 @@ static void onechange_done(rq *r, session *s, unsigned k, const struct dsc$descr
     log_ref(r, LOG_INFO, &l_one_changed, detail);
 }
 
+/* bytes of the worker's word after a change, at most: "made" and the
+ * identity of each paragraph of an outline (lokworker.c, run_onechange:
+ * 200 at most, 32 hexadecimal digits, a full stop and up to ten digits) */
+#define ONECHANGE_RESULT_MAX 16384u
+#define CHG_IDS_MAX 200u    /* paragraphs of an outline (onepkg.h, one_pkg_put_outline) */
+
+/*
+* Function: onechange_answer
+*
+* Description: The answer to the editing page for a change that was made, from
+*              the worker's word (result: "made", then for an outline each
+*              paragraph's content after the change, a line each): {"ok":true,
+*              "keys":[...]} with those identities, which the page takes as its
+*              paragraphs' own (web/onenote.js), or {"ok":true} where there are
+*              none. The worker opens documents of others and is not trusted
+*              with the page: an identity must have the form the view writes
+*              (onesave_key_ok), and a word with anything else answers without
+*              keys - the change is made all the same, and the page treats its
+*              paragraphs as new the next time.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       r          rq *                -               IN/OUT
+*       result     dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if result is
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (the paragraphs' identities after a change, for the page)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static const struct dsc$descriptor *onechange_answer(rq *r, const struct dsc64$descriptor *result)
+{
+    DSC64_IN(result);
+    static const $DESCRIPTOR(k_head, "{\"ok\":true,\"keys\":[");
+    static const $DESCRIPTOR(k_quote, "\"");
+    static const $DESCRIPTOR(k_comma, ",");
+    static const $DESCRIPTOR(k_end, "]}");
+    struct dsc$descriptor *json = rq_dsc(r), line;
+    struct dsc64$descriptor piece;
+    uint64_t at = 4, end, len = result->dsc64$q_length;  /* past "made" */
+    size_t n = 0;
+    int ok = len > at && $VMS_STATUS_SUCCESS(str$copy_dx(json, &k_head));
+    /* each line: its line feed, then the identity up to the next one */
+    while (ok && at < len) {
+        ok = rd_u8(result, at) == '\n';
+        at++;
+        for (end = at; ok && end < len && rd_u8(result, end) != '\n'; end++) {}
+        dsc64_part(&piece, result, at, end - at);
+        ok = ok && n < CHG_IDS_MAX && $VMS_STATUS_SUCCESS(dsc64_text(&line, &piece, 0, end - at)) &&
+             onesave_key_ok(&line) && (n == 0 || $VMS_STATUS_SUCCESS(str$append(json, &k_comma))) &&
+             $VMS_STATUS_SUCCESS(str$append(json, &k_quote)) && $VMS_STATUS_SUCCESS(str$append(json, &line)) &&
+             $VMS_STATUS_SUCCESS(str$append(json, &k_quote));
+        n++;
+        at = end;
+    }
+    ok = ok && $VMS_STATUS_SUCCESS(str$append(json, &k_end));
+    return ok ? json : &j_one_ok;
+}
+
 /*
 * Function: onechange_cobalt
 *
@@ -11379,7 +11816,8 @@ static void onechange_done(rq *r, session *s, unsigned k, const struct dsc$descr
 *              the change is for was taken away meanwhile - is a conflict, and
 *              no request is sent. Made: onechange_done. Coherency failure:
 *              another try, up to ONESAVE_COBALT_TRIES. Returns the answer for
-*              the page.
+*              the page. author is who makes the change, the name OneNote shows
+*              beside the paragraphs it writes (onenote_writer).
 *
 * Parameters:
 *
@@ -11396,10 +11834,12 @@ static void onechange_done(rq *r, session *s, unsigned k, const struct dsc$descr
 *       rpath      dsc$descriptor *  const           IN
 *       body       dsc$descriptor *  const           IN
 *       what       dsc$descriptor *  const           IN
+*       author     dsc$descriptor *  const           IN
 *       tr         wopi_trace *      -               IN/OUT
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if tok, prof,
-*               in, out, ppath, rpath, body or what are not a valid descriptor.
+*               in, out, ppath, rpath, body, what or author are not a valid
+*               descriptor.
 *               Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session, csrc is not a valid url_t or tr is not a valid
 *               wopi_trace.
@@ -11417,6 +11857,7 @@ static void onechange_done(rq *r, session *s, unsigned k, const struct dsc$descr
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       The writer's name to the worker; the paragraphs' identities answered
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11429,7 +11870,8 @@ static const struct dsc$descriptor *onechange_cobalt(rq *r, session *s, unsigned
                                                      const struct dsc$descriptor *ppath,
                                                      const struct dsc$descriptor *rpath,
                                                      const struct dsc$descriptor *body,
-                                                     const struct dsc$descriptor *what, wopi_trace *tr)
+                                                     const struct dsc$descriptor *what,
+                                                     const struct dsc$descriptor *author, wopi_trace *tr)
 {
     BLK_IN(s, session);
     BLK_IN(csrc, url_t);
@@ -11441,6 +11883,7 @@ static const struct dsc$descriptor *onechange_cobalt(rq *r, session *s, unsigned
     DSC_IN(rpath);
     DSC_IN(body);
     DSC_IN(what);
+    DSC_IN(author);
     BLK_IN(tr, wopi_trace);
     static const $DESCRIPTOR(l_read, "cobalt request failed (reading the section to change a page)");
     static const $DESCRIPTOR(l_again, "OneNote: the section changed while a page was changed, read again");
@@ -11462,11 +11905,11 @@ static const struct dsc$descriptor *onechange_cobalt(rq *r, session *s, unsigned
     struct dsc$descriptor *q = rq_dsc(r), *ans = rq_dsc(r), *none = rq_dsc(r), *err = rq_dsc(r);
     struct dsc$descriptor *pq = rq_dsc(r), *detail = rq_dsc(r);
     const struct dsc$descriptor *answer = (const struct dsc$descriptor *) 0;
-    struct dsc64$descriptor qbody, word;
+    struct dsc64$descriptor qbody, word, head;
     uint64_t max = (uint64_t) g_cfg->max_file_mb * MB;
     int64_t sent = 0;
     unsigned tries = 0;
-    int st = 0, rc;
+    int st = 0, rc, made;
     buf result;
 
     /* the job directory's names, as a new page's under names of their own */
@@ -11479,7 +11922,7 @@ static const struct dsc$descriptor *onechange_cobalt(rq *r, session *s, unsigned
         r->oom = 1;
         return &j_one_failed;
     }
-    buf_init(&result, r->zone, 64);
+    buf_init(&result, r->zone, ONECHANGE_RESULT_MAX);
     wopi_cobalt_query(&qbody);
     while (!answer) {
         tries++;
@@ -11489,20 +11932,20 @@ static const struct dsc$descriptor *onechange_cobalt(rq *r, session *s, unsigned
         plat_remove_tree(rpath);
         /* the word of this try only */
         buf_free(&result);
-        buf_init(&result, r->zone, 64);
+        buf_init(&result, r->zone, ONECHANGE_RESULT_MAX);
         /* the section as the host has it now */
         if (!wopi_cobalt(g_cfg, csrc, tok, &qbody, (const struct dsc$descriptor *) 0, q, max, in, r->zone, tr, &st,
                          err) || st != 200) {
             log_wopi(LOG_WARN, &l_read, err, st, csrc, tr);
             answer = st == 401 || st == 403 || st == 404 ? &j_one_denied : &j_one_failed;
-        } else if (!onechange_params_file(r->zone, ppath, body)) {
+        } else if (!onechange_params_file(r->zone, ppath, author, body)) {
             str$concat(detail, &nb_node_at(nb, k)->name, &k_sep2, &r_params, DSC_END);
             log_ref(r, LOG_ERROR, &l_one_unchanged, detail);
             answer = &j_one_failed;
         } else {
             /* the request on it, by the worker, and its word */
             rc = plat_run_worker(g_cfg, prof, in, out, err);
-            if (rc != CONV_OK || !plat_read_file(rpath, &result, 64)) {
+            if (rc != CONV_OK || !plat_read_file(rpath, &result, ONECHANGE_RESULT_MAX)) {
                 str$concat(detail, &nb_node_at(nb, k)->name, &k_sep2, err->dsc$w_length ? err : &r_worker, DSC_END);
                 worker_says(prof, detail);
                 log_ref(r, LOG_WARN, &l_one_unchanged, detail);
@@ -11515,8 +11958,16 @@ static const struct dsc$descriptor *onechange_cobalt(rq *r, session *s, unsigned
                     log_ref(r, LOG_INFO, &l_one_unchanged, detail);
                     answer = &j_one_conflict;
                 } else {
+                    /* "made", alone or before the paragraphs' identities
+                     * (lokworker.c, run_onechange) */
                     dsc64_of(&word, &w_made);
-                    if (!dsc64_eq(&result.d, &word) || plat_file_size(out) <= 0) {
+                    made = result.d.dsc64$q_length >= word.dsc64$q_length;
+                    if (made) {
+                        dsc64_part(&head, &result.d, 0, word.dsc64$q_length);
+                        made = dsc64_eq(&head, &word) && (result.d.dsc64$q_length == word.dsc64$q_length ||
+                                                          rd_u8(&result.d, word.dsc64$q_length) == '\n');
+                    }
+                    if (!made || plat_file_size(out) <= 0) {
                         str$concat(detail, &nb_node_at(nb, k)->name, &k_sep2, &r_worker, DSC_END);
                         worker_says(prof, detail);
                         log_ref(r, LOG_WARN, &l_one_unchanged, detail);
@@ -11526,7 +11977,10 @@ static const struct dsc$descriptor *onechange_cobalt(rq *r, session *s, unsigned
                         plat_remove_tree(rpath);
                         answer = onenote_put(r, s, k, csrc, tok, prof, out, pq, ans, none, rpath, tries,
                                              &l_one_unchanged, &l_again, &r_changing, tr, &sent);
-                        if (answer == &j_one_ok) onechange_done(r, s, k, what, sent);
+                        if (answer == &j_one_ok) {
+                            onechange_done(r, s, k, what, sent);
+                            answer = onechange_answer(r, &result.d);
+                        }
                     }
                 }
             }
@@ -11668,6 +12122,7 @@ static void h_onenote_upload(rq *r, session *s)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-19  Bruli       Claude       A move logged as an outline or a picture moved
 *   2026-12-19  Bruli       Claude       A refusal logged and answered as JSON (one_refuse)
+*   2026-12-20  Bruli       Claude       The writer named by the section's CheckFileInfo (onenote_writer)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11826,7 +12281,8 @@ static void h_onenote_change(rq *r, session *s)
         log_ref(r, LOG_WARN, &l_one_unchanged, detail);
         goto unlock_work;
     }
-    answer = onechange_cobalt(r, s, k, &csrc, tok, prof, in, out, ppath, rpath, &body, what, &tr);
+    answer = onechange_cobalt(r, s, k, &csrc, tok, prof, in, out, ppath, rpath, &body, what, onenote_writer(s, &f),
+                              &tr);
 unlock_work:
     if (named) {
         plat_remove_tree(in);
@@ -13224,6 +13680,332 @@ static void res_release(doc_res *x, session *s)
 }
 
 /*
+* Function: people_at
+*
+* Description: The entry of the editor's view view in d's list of who is
+*              editing, or NULL where it has none (a reading view's document,
+*              or a view whose entry could not be made).
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       d          editdoc *  -               IN/OUT
+*       view       unsigned   -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (who is editing)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static edit_person *people_at(editdoc *d, unsigned view)
+{
+    BLK_IN(d, editdoc);
+    edit_person *found = NULL;
+    size_t i;
+    for (i = 0; !found && i < arr_count(&d->people); i++) {
+        edit_person *e = (edit_person *) arr_ref(&d->people, i, sizeof(edit_person));
+        if (e->used && e->view == view) found = e;
+    }
+    return found;
+}
+
+/*
+* Function: people_join
+*
+* Description: An editor's view was made (doc_attach_once): its entry in d's
+*              list of who is editing, under d->mtx - the user's name and
+*              identity as the host gave them, the first colour of the palette
+*              nobody in the list has (where all are taken, the colours go
+*              round again; a second tab of the same user that user's colour),
+*              the next place in the order of arrival. The list is made with
+*              the first entry. Nothing for a reading view's document; without
+*              memory for the list or the names, the editor edits all the same
+*              and is shown without a name, or not at all.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       d          editdoc *  -               IN/OUT
+*       s          session *  const           IN
+*       view       unsigned   -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc or s is not a valid session.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (who is editing)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void people_join(editdoc *d, const session *s, unsigned view)
+{
+    BLK_IN(d, editdoc);
+    BLK_IN(s, session);
+    edit_person *p = NULL, *twin = NULL;
+    size_t i;
+    unsigned c, taken = 0;           /* the colours in use, a bit each */
+    if (d->reading) return;
+    if (!arr_count(&d->people) &&
+        !$VMS_STATUS_SUCCESS(arr_get1(&d->people, sizeof(edit_person), EDIT_PEOPLE_MAX, g_zone)))
+        return;
+    for (i = 0; i < arr_count(&d->people); i++) {
+        edit_person *e = (edit_person *) arr_ref(&d->people, i, sizeof(edit_person));
+        if (e->used) {
+            taken |= 1u << e->colour;
+            /* the same user in another tab already (people_json) */
+            if (!twin && s->user_id.dsc$w_length && str$compare_eql(&e->user, &s->user_id) == 0) twin = e;
+        } else if (!p) {
+            p = e;
+        }
+    }
+    /* as many entries as LibreOffice gives views, and each goes with its
+     * view (people_leave): a view without a free entry is an entry that was
+     * not given back - a program error */
+    PROGRAM_ERROR_IF(!p, "people_join: no free entry for a view (an entry was not given back)");
+    for (c = 0; c < PEOPLE_COLOURS && (taken & (1u << c)); c++) {}
+    mem_fill(p, 0, sizeof *p);
+    blk_init(&p->blk, edit_person_BID, sizeof *p);
+    dsc_init(&p->name);
+    dsc_init(&p->user);
+    p->used = 1;
+    p->view = view;
+    /* a second tab of the same user takes that user's colour: it is listed
+     * as the first tab (people_json), and stands in for it in the same
+     * colour when the first tab is closed - a colour of its own would be
+     * one nobody sees, and the next person would not get it */
+    p->colour = twin ? twin->colour : c < PEOPLE_COLOURS ? c : d->people_seq % PEOPLE_COLOURS;
+    p->seq = d->people_seq++;
+    p->shown = 1;
+    p->seen_ms = plat_mono_ms();
+    /* a name or an identity that cannot be copied (no memory) is left
+     * empty: the page shows a guest, and the person is merged with nobody */
+    if (!$VMS_STATUS_SUCCESS(str$copy_dx(&p->name, &s->user_name))) str$free1_dx(&p->name);
+    if (!$VMS_STATUS_SUCCESS(str$copy_dx(&p->user, &s->user_id))) str$free1_dx(&p->user);
+    d->pgen++;
+}
+
+/*
+* Function: people_leave
+*
+* Description: The editor's view view closes (app_edit_free): its entry is
+*              taken out of d's list, under d->mtx, and the pages learn it with
+*              their next poll.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       d          editdoc *  -               IN/OUT
+*       view       unsigned   -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (who is editing)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void people_leave(editdoc *d, unsigned view)
+{
+    BLK_IN(d, editdoc);
+    edit_person *e = people_at(d, view);
+    if (e) {
+        str$free1_dx(&e->name);
+        str$free1_dx(&e->user);
+        e->used = 0;
+        d->pgen++;
+    }
+}
+
+/*
+* Function: people_free
+*
+* Description: d's list of who is editing given back with the document's slot
+*              (doc_drop: nobody can reach the slot any more), the names of
+*              those still in it first.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       d          editdoc *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (who is editing)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void people_free(editdoc *d)
+{
+    BLK_IN(d, editdoc);
+    size_t i;
+    for (i = 0; i < arr_count(&d->people); i++) {
+        edit_person *e = (edit_person *) arr_ref(&d->people, i, sizeof(edit_person));
+        if (e->used) {
+            str$free1_dx(&e->name);
+            str$free1_dx(&e->user);
+            e->used = 0;
+        }
+    }
+    arr_free1(&d->people, g_zone);
+    arr_view(&d->people, (void *) 0, sizeof(edit_person), 0);
+    d->people_seq = 0;
+    d->pgen = 0;
+}
+
+/*
+* Function: people_seen
+*
+* Description: The page of the editor's view view polled (h_edit_events): its
+*              entry is seen now, and every entry is shown in the list or left
+*              out of it by when its page last asked (PEOPLE_AWAY_MS). Where
+*              that changes the list, pgen changes, and each page is given the
+*              list anew. Under d->mtx.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       d          editdoc *  -               IN/OUT
+*       view       unsigned   -               IN
+*       now        uint64_t   -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
+*               valid editdoc.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (who is editing)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void people_seen(editdoc *d, unsigned view, uint64_t now)
+{
+    BLK_IN(d, editdoc);
+    edit_person *me = people_at(d, view);
+    size_t i;
+    int changed = 0;
+    if (me) me->seen_ms = now;
+    for (i = 0; i < arr_count(&d->people); i++) {
+        edit_person *e = (edit_person *) arr_ref(&d->people, i, sizeof(edit_person));
+        int shown = e->used && now - e->seen_ms < PEOPLE_AWAY_MS;
+        if (e->used && shown != e->shown) {
+            e->shown = shown;
+            changed = 1;
+        }
+    }
+    if (changed) d->pgen++;
+}
+
+/*
+* Function: people_json
+*
+* Description: d's list of who is editing, as the page of session s is given it
+*              (h_edit_events): ,"people":[{"n":name,"c":colour,"me":true},
+*              ...] - those shown, in the order they came, and a person who has
+*              the document open in two tabs (the same UserId) once, in the
+*              place and the colour of the first. "me" marks the entry of this
+*              page's view, and an entry of the same user. A name is cleaned
+*              and escaped as text from outside is (json_text_append) and cut
+*              at PEOPLE_NAME_MAX; the page writes it as text, never as markup.
+*              Under d->mtx. 1, or 0 if out has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       out        buf *      -               IN/OUT
+*       d          editdoc *  -               IN/OUT
+*       s          session *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf, d is not a valid editdoc or s is not a valid
+*               session.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (who is editing)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int people_json(buf *out, editdoc *d, const session *s)
+{
+    BLK_IN(out, buf);
+    BLK_IN(d, editdoc);
+    BLK_IN(s, session);
+    static const $DESCRIPTOR(j_head, ",\"people\":[");
+    static const $DESCRIPTOR(j_n, "{\"n\":\"");
+    static const $DESCRIPTOR(j_c, "\",\"c\":");
+    static const $DESCRIPTOR(j_me, ",\"me\":true");
+    static const $DESCRIPTOR(j_end1, "}");
+    static const $DESCRIPTOR(j_comma, ",");
+    static const $DESCRIPTOR(j_tail, "]");
+    size_t n = arr_count(&d->people), i, j, k;
+    unsigned last = 0;
+    int first = 1, any = 1;
+    buf_append(out, &j_head);
+    /* the next entry in the order of arrival, each round - the first round
+     * the earliest, then the earliest after the last one: a list of at most
+     * EDIT_PEOPLE_MAX, so a search a round is cheap and needs no copy */
+    for (k = 0; any && k < n; k++) {
+        edit_person *e = NULL;
+        for (i = 0; i < n; i++) {
+            edit_person *c = (edit_person *) arr_ref(&d->people, i, sizeof(edit_person));
+            if (c->used && c->shown && (k == 0 || c->seq > last) && (!e || c->seq < e->seq)) e = c;
+        }
+        any = e != NULL;
+        if (e) {
+            int twin = 0, me;
+            $DESCRIPTOR_D(esc);
+            last = e->seq;
+            /* the same person came before, in another tab */
+            for (j = 0; !twin && e->user.dsc$w_length && j < n; j++) {
+                edit_person *c = (edit_person *) arr_ref(&d->people, j, sizeof(edit_person));
+                twin = c != e && c->used && c->shown && c->seq < e->seq &&
+                       str$compare_eql(&c->user, &e->user) == 0;
+            }
+            me = e->view == s->edit_view ||
+                 (e->user.dsc$w_length && str$compare_eql(&e->user, &s->user_id) == 0);
+            if (!twin) {
+                if (!first) buf_append(out, &j_comma);
+                first = 0;
+                /* a name that cannot be escaped (no memory) is written
+                 * empty: the page shows a guest */
+                json_text_append(&esc, &e->name, PEOPLE_NAME_MAX);
+                buf_append(out, &j_n);
+                buf_append(out, &esc);
+                buf_append(out, &j_c);
+                buf_append_u64(out, e->colour);
+                if (me) buf_append(out, &j_me);
+                buf_append(out, &j_end1);
+            }
+            str$free1_dx(&esc);
+        }
+    }
+    buf_append(out, &j_tail);
+    return !out->failed;
+}
+
+/*
 * Function: doc_drop
 *
 * Description: drop holds on d: unref an editor's reference, unpin a request's
@@ -13257,6 +14039,7 @@ static void res_release(doc_res *x, session *s)
 *   2026-12-11  Bruli       Claude       The document is counted off its LibreOffice (warm workers)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       The list of who is editing is given back with the slot (people_free)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -13290,6 +14073,7 @@ static void doc_drop(editdoc *d, session *s, int unref, int unpin)
     str$free1_dx(&d->savefile);
     str$free1_dx(&d->version);
     str$free1_dx(&d->sheet);
+    people_free(d);
     plat_mutex_free(&d->mtx);
     d->used = d->ready = d->dead = d->retired = d->releasing = 0;
     d->gen = 0;
@@ -13475,6 +14259,7 @@ static int doc_key(const session *s, struct dsc$descriptor *key)
 *   2026-12-12  Bruli       Claude       Control blocks (dsc.h): the head made with the block
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       A view that is made is entered in the list of who is editing (people_join)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -13554,6 +14339,7 @@ static int doc_attach_once(rq *r, session *s, int *why, const struct dsc$descrip
         blk_init(&d->blk, editdoc_BID, sizeof *d);
         dsc_init(&d->key); dsc_init(&d->lock); dsc_init(&d->ext);
         dsc_init(&d->jobdir); dsc_init(&d->savefile); dsc_init(&d->version); dsc_init(&d->sheet);
+        arr_view(&d->people, (void *) 0, sizeof(edit_person), 0);
         d->used = 1;
         d->refs = 1;
         d->reading = s->reading;
@@ -13592,6 +14378,7 @@ static int doc_attach_once(rq *r, session *s, int *why, const struct dsc$descrip
         if (view >= 0) {
             if (d->slides) d->view0 = view;
             d->ready = 1;               /* under d->mtx: what a waiting second editor looks at */
+            people_join(d, s, (unsigned) view);     /* who is editing: the first */
         }
         plat_unlock(&d->mtx);
         plat_lock(&g_docs_mtx);         /* (never while holding d->mtx: the order is table, document) */
@@ -13645,6 +14432,8 @@ static int doc_attach_once(rq *r, session *s, int *why, const struct dsc$descrip
      * reader - where LibreOffice has room for 64 views of a document
      * (lokworker.c, MAX_VIEWS). */
     view = d->ready && !d->dead ? (d->slides ? d->view0 : doc_new_view(r, d)) : -1;
+    /* who is editing: one more (a reading view's document has no list) */
+    if (view >= 0) people_join(d, s, (unsigned) view);
     wdead = d->dead;
     dead = wdead || !d->ready;
     plat_unlock(&d->mtx);
@@ -13953,6 +14742,7 @@ static int edit_routine(rq *r, session *s, const struct dsc$descriptor *tail)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-20  Bruli       Claude       The view that closes is taken out of the list of who is editing (people_leave)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -13984,6 +14774,9 @@ static void app_edit_free(session *s)
      * typed since the last minute's save). */
     if (last && d->ready && !d->dead && d->dirty && d->lock.dsc$w_length && !g_shutting_down)
         (void) doc_save(d, s, g_zone, NULL, NULL);
+    /* out of the list of who is editing: the others' pages learn it with
+     * their next poll */
+    people_leave(d, view);
     if (d->ready && !d->dead && !g_shutting_down && !d->slides) {
         /* close just this view (best effort; a failure here ends the
          * document like any other worker failure) - not the one view of a
@@ -16527,6 +17320,7 @@ static void h_read_pages(rq *r, session *s, editdoc *d)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-20  Bruli       Claude       Who is editing: seen each poll (people_seen), the list when it changed
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -16540,11 +17334,19 @@ static void h_edit_events(rq *r, session *s, editdoc *d)
     static const $DESCRIPTOR(j_unsaved, ",\"unsaved\":true");
     static const $DESCRIPTOR(j_comma, ",");
     static const $DESCRIPTOR(j_b, "}");
+    static const $DESCRIPTOR(j_pg, ",\"pg\":");
     static const $DESCRIPTOR(m_exited, "edit worker exited");
-    uint64_t gen, gen_was = 0, have = edit_have(r);
-    buf json;
-    int dead, dirty, synced = 0, changed = 0;
+    static const $DESCRIPTOR(p_pg, "pg");
+    struct dsc$descriptor *v = rq_dsc(r);
+    uint64_t gen, gen_was = 0, have = edit_have(r), pg = 0, pgen = 0;
+    buf json, people;
+    /* the list of who is editing, when the page does not have it yet: it
+     * names the list it has by its number (pg), which is written with
+     * every answer */
+    int dead, dirty, synced = 0, changed = 0, known = param_get(&r->query, &p_pg, 0, v) == 1 && dsc_to_u64(v, &pg);
+    int listed = 0;
     buf_init(&json, r->zone, 65536);
+    buf_init(&people, r->zone, 65536);
     plat_lock(&d->mtx);
     if (d->worker && !d->dead && !plat_edit_alive(d->worker)) {
         log_detail(LOG_ERROR, &l_worker, &m_exited);
@@ -16567,11 +17369,20 @@ static void h_edit_events(rq *r, session *s, editdoc *d)
      * and what saves a changed one that nobody saves */
     doc_keepalive(r, d, s);
     doc_autosave(r, d, s);
+    /* who is editing: this page is here, and the list where it changed */
+    if (!d->reading) {
+        people_seen(d, s->edit_view, plat_mono_ms());
+        pgen = d->pgen;
+        listed = 1;
+        /* a list that could not be written whole (no memory) is not sent,
+         * nor its number: the page asks again with the number it has */
+        if ((!known || pg != pgen) && !people_json(&people, d, s)) listed = 0;
+    }
     gen = d->gen;
     dead = d->dead;
     dirty = d->dirty;
     plat_unlock(&d->mtx);
-    if (edit_check_dead(r, s, d, dead)) { buf_free(&json); return; }
+    if (edit_check_dead(r, s, d, dead)) { buf_free(&json); buf_free(&people); return; }
     r->status = 200;
     set_ctype(r, &ct_json);
     rq_hdr(r, &hn_cache, &hv_no_store);
@@ -16585,8 +17396,14 @@ static void h_edit_events(rq *r, session *s, editdoc *d)
         buf_append(&r->out, &j_comma);
         buf_append64(&r->out, &json.d);
     }
+    if (listed) {
+        buf_append(&r->out, &j_pg);
+        buf_append_u64(&r->out, pgen);
+        buf_append64(&r->out, &people.d);
+    }
     buf_append(&r->out, &j_b);
     buf_free(&json);
+    buf_free(&people);
 }
 
 /*

@@ -6717,9 +6717,14 @@ static void nset_ascii(nobj *o, uint32_t prid, const struct dsc$descriptor *asci
  *                            ParagraphStyle
  *     jcidParagraphStyleObject  "PageTitle": Calibri Light, 20 points - the
  *                            title style of the model
+ *     the author object      where the user who adds the page is known
+ *                            (from 1.0): Author, the name; the title's
+ *                            paragraph references it as AuthorOriginal and
+ *                            AuthorMostRecent, as the model's title does
+ *                            ("changes to a page" says what it is)
  *   (The model's page also has a line with the date and time, a version
- *   history context, a revision metadata root and authors; [MS-ONE] makes
- *   none of them necessary - "if present" - and a new page goes without.)
+ *   history context and a revision metadata root; [MS-ONE] makes none of
+ *   them necessary - "if present" - and a new page goes without.)
  *
  *   in the section's root object space, a new revision on its current one:
  *     the section node again, its ElementChildNodesOfSection with one more
@@ -6746,6 +6751,9 @@ static void nset_ascii(nobj *o, uint32_t prid, const struct dsc$descriptor *asci
 #define PRID_META_ABOVE         0x24003442u   /* MetaDataObjectsAboveGraphSpace */
 #define PRID_CHILD_SPACES       0x2C001D63u   /* ChildGraphSpaceElementNodes */
 #define PRID_LAST_MODIFIED      0x14001D7Au   /* LastModifiedTime (a Time32) */
+#define PRID_AUTHOR             0x1C001D75u   /* Author: a name, UTF-16 with its null */
+#define PRID_AUTHOR_FIRST       0x20001D78u   /* AuthorOriginal: an author object */
+#define PRID_AUTHOR_LAST        0x20001D79u   /* AuthorMostRecent: an author object */
 #define PRID_CACHED_TITLE       0x1C001CF3u   /* CachedTitleString */
 #define PRID_PAGE_LEVEL         0x14001DFFu   /* PageLevel */
 #define PRID_PAGE_WIDTH         0x14001C01u   /* PageWidth */
@@ -6799,6 +6807,7 @@ static void nset_ascii(nobj *o, uint32_t prid, const struct dsc$descriptor *asci
 #define JCID_OUTLINE_ELEMENT    0x0006000Du   /* jcidOutlineElementNode */
 #define JCID_RICH_TEXT          0x0006000Eu   /* jcidRichTextOENode */
 #define JCID_PARA_STYLE         0x0012004Du   /* jcidParagraphStyleObject */
+#define JCID_AUTHOR             0x00120001u   /* jcidReadOnlyPersistablePropertyContainerForAuthor */
 
 /* values of the model's page (floats as their bits, little-endian IEEE 754) */
 #define F32_0             0x00000000u
@@ -6828,9 +6837,11 @@ static const $BYTES64(K_TITLE_INDENTS, K_TITLE_INDENTS_);
 enum {
     PG_SPACE = 1, PG_MANIFEST, PG_META, PG_PAGE, PG_TITLE, PG_OUTLINE, PG_ELEMENT, PG_TEXT, PG_STYLE,
     PG_REV, PG_GROUP, PG_RMAN, PG_CMAN,
-    PG_SERIES, PG_ROOT_META, PG_ROOT_GROUP, PG_ROOT_RID, PG_ROOT_RMAN, PG_ROOT_CMAN, PG_SI
+    PG_SERIES, PG_ROOT_META, PG_ROOT_GROUP, PG_ROOT_RID, PG_ROOT_RMAN, PG_ROOT_CMAN, PG_SI,
+    PG_AUTHOR             /* last: a page without an author numbers the rest as before */
 };
 #define PG_OBJECTS   8u   /* the page space's objects; the first two its roots */
+#define PG_OBJECTS_MAX 9u /* ... and its author object, where it has one    */
 #define PG_TITLE_MAX 510u /* bytes of a title: 255 UTF-16 code units        */
 
 /* what a new page's request is made of: the page space's objects, the root
@@ -6839,8 +6850,10 @@ enum {
  * one place, one_pkg_new_page, and checked where it is handed on. */
 typedef struct {
     blk_head  blk;               /* block id, length (dsc.h, "control blocks") */
-    nobj      obj[PG_OBJECTS];   /* manifest, metadata (the roots), page,
-                                  * title, outline, element, text, style       */
+    nobj      obj[PG_OBJECTS_MAX];   /* manifest, metadata (the roots), page,
+                                  * title, outline, element, text, style, and
+                                  * the author where there is one             */
+    size_t    nobj;              /* PG_OBJECTS, or one more with an author    */
     nobj      root[2];           /* the page series, the page's metadata      */
     struct dsc64$descriptor pset;    /* the section node's new set ...       */
     uint64_t  nref;              /* ... and how many objects it references    */
@@ -7270,10 +7283,15 @@ static int w_set_children(pkw *w, struct dsc64$descriptor *pset, uint64_t *nref,
 *              without a terminator; created a FILETIME, from which the Time32
 *              of LastModifiedTime and CreationTimeStamp is taken (seconds
 *              since 1980, [MS-ONE] 2.3.1); page and series are the
-*              NotebookManagementEntityGuid of the page and of its series. The
-*              caller refused a title of more than 255 code units, so every set
-*              fits (NSET_DATA): one that does not is a program error and stops
-*              the process with a report (README, coding standard 20).
+*              NotebookManagementEntityGuid of the page and of its series.
+*              author is the name of the user who adds the page (UTF-16LE
+*              without a terminator): where it is not empty, a ninth object of
+*              the page space holds it, and the title's paragraph references it
+*              as the paragraph's first and last author, as OneNote's own pages
+*              do (pg->nobj counts it). The caller refused a title or a name of
+*              more than 255 code units, so every set fits (NSET_DATA): one
+*              that does not is a program error and stops the process with a
+*              report (README, coding standard 20).
 *
 * Parameters:
 *
@@ -7281,12 +7299,13 @@ static int w_set_children(pkw *w, struct dsc64$descriptor *pset, uint64_t *nref,
 *       w                            pkw *                        const           IN
 *       pg                           npage *                      -               IN/OUT
 *       title                        dsc64$descriptor *           const           IN
+*       author                       dsc64$descriptor *           const           IN
 *       created                      uint64_t                     -               IN
 *       const uint8_t (*page)[16]    const uint8_t (*page)[16]    -               IN
 *       const uint8_t (*series)[16]  const uint8_t (*series)[16]  -               IN
 *
-* Side effects: Stops the process with a stack dump (dsc_fatal) if title is not
-*               a valid descriptor.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if title or
+*               author are not a valid descriptor.
 *               Stops the process with a stack dump (blk_fatal) if w is not a
 *               valid pkw or pg is not a valid npage.
 *
@@ -7297,30 +7316,37 @@ static int w_set_children(pkw *w, struct dsc64$descriptor *pset, uint64_t *nref,
 *   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       A set that does not fit is a program error (PROGRAM_ERROR_IF); returns nothing
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       The title's author: an author object its element references
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void w_page_objects(const pkw *w, npage *pg, const struct dsc64$descriptor *title, uint64_t created,
-                           const uint8_t (*page)[16], const uint8_t (*series)[16])
+static void w_page_objects(const pkw *w, npage *pg, const struct dsc64$descriptor *title,
+                           const struct dsc64$descriptor *author, uint64_t created, const uint8_t (*page)[16],
+                           const uint8_t (*series)[16])
 {
     BLK_IN(w, pkw);
     BLK_IN(pg, npage);
     DSC64_IN(title);
+    DSC64_IN(author);
     static const $DESCRIPTOR(k_style, "PageTitle");
     static const $DESCRIPTOR(k_font, "Calibri Light");
-    struct dsc$descriptor_a objs, roots;
+    struct dsc$descriptor_a all, objs, roots;
     nobj *m;
-    one_xguid key;
+    one_xguid key, who;
     cellid cell;
     uint64_t secs = created / FT_PER_SECOND;
     uint32_t t32 = secs > FT_TO_1980 && secs - FT_TO_1980 < 0xFFFFFFFFull ? (uint32_t) (secs - FT_TO_1980) : 0u;
     size_t i;
+    int named = author->dsc64$q_length > 0;
 
     mem_fill(pg->obj, 0, sizeof pg->obj);
     mem_fill(pg->root, 0, sizeof pg->root);
-    ARR_OF(objs, pg->obj);
+    pg->nobj = named ? PG_OBJECTS_MAX : PG_OBJECTS;
+    ARR_OF(all, pg->obj);
+    arr_head(&objs, &all, pg->nobj);
     ARR_OF(roots, pg->root);
+    xg_of(w, &who, PG_AUTHOR);
 
     /* the page manifest: its one page node */
     m = nobj_at(&objs, 0);
@@ -7404,6 +7430,11 @@ static void w_page_objects(const pkw *w, npage *pg, const struct dsc64$descripto
     nset_ref(m, PRID_CONTENT_CHILDREN, &key);
     nset_bool(m, PRID_NOT_SELECTABLE, 1);
     nset_bool(m, PRID_TITLE_TEXT, 1);
+    /* who wrote it: the user who adds the page, first and last */
+    if (named) {
+        nset_ref(m, PRID_AUTHOR_FIRST, &who);
+        nset_ref(m, PRID_AUTHOR_LAST, &who);
+    }
 
     /* the title's text and its style */
     m = nobj_at(&objs, 6);
@@ -7433,6 +7464,14 @@ static void w_page_objects(const pkw *w, npage *pg, const struct dsc64$descripto
     nset_ascii(m, PRID_FONT, &k_font);
     nset_small(m, PRID_FONT_SIZE, TITLE_POINTS2);
 
+    /* the author: the user's name, as OneNote's author objects hold it */
+    if (named) {
+        m = nobj_at(&objs, PG_OBJECTS);
+        m->jcid = JCID_AUTHOR;
+        mem_move(&m->key, &who, sizeof m->key);
+        nset_text(m, PRID_AUTHOR, author);
+    }
+
     /* the page series: the page's space, as a Cell ID of its default
      * context and itself, and the page's metadata as the section lists it */
     m = nobj_at(&roots, 0);
@@ -7446,7 +7485,7 @@ static void w_page_objects(const pkw *w, npage *pg, const struct dsc64$descripto
     xg_of(w, &key, PG_ROOT_META);
     nset_ref(m, PRID_META_ABOVE, &key);
 
-    for (i = 0; i < PG_OBJECTS; i++) {
+    for (i = 0; i < pg->nobj; i++) {
         int done = nset_done(nobj_at(&objs, i));
         PROGRAM_ERROR_IF(!done, "a new page's object does not fit its property set");
     }
@@ -7599,6 +7638,7 @@ static void w_redeclared_group(pkw *w, const one_xguid *gid, const struct dsc64$
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
 *   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       As many objects as the page has (its author object)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7607,18 +7647,20 @@ static void w_emit_page(pkw *w, const npage *pg, const wsplit *sp)
 {
     BLK_IN(w, pkw);
     BLK_IN(pg, npage);
-    struct dsc$descriptor_a objs, roots, page_roots;
+    struct dsc$descriptor_a all, objs, roots, page_roots;
     welem old;
     wspace s;
     wmap m;
     one_xguid si, ser, x, y, g, space, rev, group;
 
     /* the storage index read, the root space and its cell's mapping,
-     * copied out of their tables; the page's objects as views */
+     * copied out of their tables; the page's objects as views - as many as
+     * it has (w_page_objects: with an author, one more) */
     arr_get(&old, sizeof old, &w->el, w->si_el);
     arr_get(&s, sizeof s, &w->sp, 0);
     arr_get(&m, sizeof m, &w->wm, s.map);
-    ARR_OF(objs, pg->obj);
+    ARR_OF(all, pg->obj);
+    arr_head(&objs, &all, pg->nobj);
     ARR_OF(roots, pg->root);
     arr_head(&page_roots, &objs, 2);
     w->len = 0;
@@ -7703,12 +7745,13 @@ static void w_emit_page(pkw *w, const npage *pg, const wsplit *sp)
 *       file       dsc64$descriptor *  const           IN
 *       rnd        one_rand_fn         -               IN
 *       title      dsc64$descriptor *  const           IN
+*       author     dsc64$descriptor *  const           IN
 *       created    uint64_t            -               IN
 *       out        dsc64$descriptor *  -               OUT
 *       why        dsc$descriptor **   const           OUT
 *
-* Side effects: Stops the process with a stack dump (dsc_fatal) if file or
-*               title are not a valid descriptor.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file, title
+*               or author are not a valid descriptor.
 *
 * Change history:
 *
@@ -7716,16 +7759,18 @@ static void w_emit_page(pkw *w, const npage *pg, const wsplit *sp)
 *   2026-12-13  Bruli       Claude       New (a new page through cobalt)
 *   2026-12-13  Bruli       Claude       npage is a control block (it holds a descriptor): its head made and given back
 *   2026-12-18  Bruli       Claude       The section node extended by w_set_children; its group by w_redeclared_group
+*   2026-12-20  Bruli       Claude       The title's author: the user (Who wrote a paragraph)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 unsigned int one_pkg_new_page(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
-                              const struct dsc64$descriptor *title, uint64_t created,
-                              struct dsc64$descriptor *out, const struct dsc$descriptor **why)
+                              const struct dsc64$descriptor *title, const struct dsc64$descriptor *author,
+                              uint64_t created, struct dsc64$descriptor *out, const struct dsc$descriptor **why)
 {
     DSC64_IN_OPT(file);
     DSC64_IN(title);
+    DSC64_IN(author);
     pkw w;
     one_pkg_edit pe;
     struct dsc64$descriptor src;
@@ -7743,6 +7788,10 @@ unsigned int one_pkg_new_page(unsigned int zone, const struct dsc64$descriptor *
     if (!file || !rnd) { ONE_WHY(why, "no section, or no random source for new GUIDs"); return ONE_E_BADARG; }
     if ((title->dsc64$q_length & 1u) || title->dsc64$q_length > PG_TITLE_MAX) {
         ONE_WHY(why, "a title of an odd number of bytes, or longer than 255 characters");
+        return ONE_E_BADARG;
+    }
+    if ((author->dsc64$q_length & 1u) || author->dsc64$q_length > ONE_AUTHOR_MAX) {
+        ONE_WHY(why, "an author's name of an odd number of bytes, or longer than 255 characters");
         return ONE_E_BADARG;
     }
     if (!one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
@@ -7805,7 +7854,7 @@ unsigned int one_pkg_new_page(unsigned int zone, const struct dsc64$descriptor *
     xg_of(&w, &ser, PG_SERIES);
     arr_view(&sp.kids, &ser, sizeof ser, 1);
     if (!w_set_children(&w, &pg->pset, &pg->nref, KIDS_APPEND, (const one_xguid *) 0, &sp)) goto done;
-    w_page_objects(&w, pg, title, created, &page, &series);
+    w_page_objects(&w, pg, title, author, created, &page, &series);
     /* size, allocate, write */
     w.writing = 0;
     w_emit_page(&w, pg, &sp);
@@ -7887,6 +7936,9 @@ done:
  *                           ElementChildNodes: the paragraphs one level
  *                           deeper that follow it, where there are any;
  *                           ListNodes: its list item, where it has one;
+ *                           AuthorOriginal and AuthorMostRecent: who wrote
+ *                           it first and who changed it last - see "Who
+ *                           wrote a paragraph" below;
  *   jcidRichTextOENode      per new text: LastModifiedTime, ParagraphStyle,
  *                           RichEditTextUnicode - the text, with the
  *                           terminating null OneNote writes - and, where its
@@ -7921,9 +7973,40 @@ done:
  * sections do with a page's styles: an object may be referenced from more
  * than one place ([MS-ONESTORE] 2.1.5, the object graph). What a paragraph
  * the editor did not change holds - its text with its runs, a picture, a
- * table, a tag, its authors - stays in its content object, which is kept by
- * its identity; only its element is new, so that the tree of levels can be
- * built anew.
+ * table, a tag - stays in its content object, which is kept by its
+ * identity; only its element is new, so that the tree of levels can be
+ * built anew. What its element held is carried over to the new one: when
+ * it was made and changed, and by whom.
+ *
+ * Who wrote a paragraph. OneNote keeps it on the paragraph's element - not
+ * on its text - as two references to an author object: AuthorOriginal, who
+ * wrote the paragraph, and AuthorMostRecent, who changed it last; with
+ * CreationTimeStamp and LastModifiedTime beside them ([MS-ONE] 2.2.21;
+ * every element of the sections OneNote wrote has all four). The author
+ * object is jcidReadOnlyPersistablePropertyContainerForAuthor (0x00120001)
+ * with one property, Author: the name, UTF-16 with its terminating null
+ * ("Jane Doe" as 18 bytes: 8 characters and the null) - one object
+ * referenced by every paragraph that person wrote on the page, and OneNote
+ * shows the name, or its initials, beside the paragraph. A paragraph with
+ * no author is shown as written by "Unknown": every paragraph this writer
+ * made before 1.0.1430, and every paragraph of an outline it rewrote - the
+ * kept ones too, because their new elements carried nothing of the old.
+ * Now (ch_who reads the old elements, ch_outline writes the new):
+ *
+ *   a kept paragraph    its element's four values as they were - nobody
+ *                       changed it;
+ *   a changed one       who wrote it first and when as they were, the user
+ *                       as who changed it last, now (the editor names the
+ *                       element its text came from: one_para.element);
+ *   a new one           the user as both, now;
+ *
+ * a paragraph split in two on the page naming its element twice: both halves
+ * take what the element holds, the kept half as a kept paragraph, the
+ * changed half as a changed one (who wrote the paragraph wrote both); and
+ * the user being the author object of the page whose name is the user's,
+ * where the page has one, or a new one. Where the user's name is not known
+ * (the host sent none), nothing is said of the user: a changed paragraph
+ * keeps who wrote it, and a new one has no author, as before.
  *
  * A picture ([MS-ONE] 2.2.24 jcidImageNode, 2.2.40 jcidPictureContainer14):
  *
@@ -7945,11 +8028,11 @@ done:
  *                           BLOB data element of their own ([MS-FSSHTTPB]
  *                           2.2.1.12.8), as the host's answers carry them.
  *
- * What the model's objects also have and new ones go without: the authors
- * of a paragraph (AuthorOriginal, AuthorMostRecent: "if present"), a text's
+ * What the model's objects also have and new ones go without: a text's
  * language (RichEditTextLangID: a reader takes the user's), its alignment
  * (ParagraphAlignment: left by default), properties of the model's pictures
- * [MS-ONE] does not describe.
+ * [MS-ONE] does not describe; a picture put on the page itself (a new
+ * picture) has no author, as it has no element.
  *
  * Every new part is numbered under the request's own GUID (as a save's,
  * "the writer" above says why): the revision, the group, the manifests, the
@@ -8074,8 +8157,52 @@ typedef struct {
                                        * caller's (nblob: 1, pic; 2, both) */
     size_t    nblob;
     uint32_t  next;              /* the number of the next new object         */
+    /* who writes (an outline's change, "Who wrote a paragraph"): */
+    struct dsc$descriptor_a old;     /* zone memory: per paragraph of the
+                                      * spec, what its element held (olde,
+                                      * ch_who); empty for other changes     */
+    struct dsc64$descriptor name;    /* the user's name (a view of the
+                                      * caller's; empty: not known)          */
+    one_xguid author;            /* the author object of that name ...       */
+    int       has_author;        /* ... found on the page (ch_who) or made
+                                  * (ch_outline): its identity is set         */
 } nchange;
 #define nchange_BID BLK$K_NCHANGE
+
+/* What a paragraph's element held, as the section has it (ch_who): when it
+ * was made and last changed (Time32, as LastModifiedTime holds it), by whom
+ * (the author objects it references) - each where it was there. Plain
+ * numbers and identities, no descriptor. */
+typedef struct {
+    uint32_t  found;             /* the element was found in the page's space */
+    uint32_t  has_created, has_modified, has_first, has_last;
+    uint32_t  created, modified;
+    one_xguid first, last;       /* AuthorOriginal, AuthorMostRecent          */
+} olde;
+
+/* ch_who's reading of the page's space, handed to the reader's sink: what
+ * is sought - the elements the spec's paragraphs name, an author object of
+ * the user's name - and what was found, and the state of the walk through
+ * one object's property set. It holds descriptors, so it is a control
+ * block (dsc.h, "control blocks"): made in ch_who, checked in each callback
+ * it is handed to. */
+typedef struct {
+    blk_head  blk;               /* block id, length (dsc.h, "control blocks") */
+    onestore  st;                /* a view of the answer: the property sets   */
+    one_xguid space;             /* the page's object space                   */
+    int       in_space;          /* the objects handed on now are its         */
+    const one_outline_spec *spec;    /* whose paragraphs' elements are sought */
+    struct dsc$descriptor_a old;     /* olde per paragraph (the change's)     */
+    struct dsc$descriptor name;      /* the name sought, as Author holds it:
+                                      * UTF-16LE and its null; empty: none   */
+    one_xguid author;            /* an author object of that name ...        */
+    int       has_author;        /* ... where the space has one               */
+    const one_pkg_object *obj;   /* the object whose set is walked ...        */
+    size_t    ri;                /* ... the references taken so far           */
+    olde      cur;               /* ... what it holds of an element           */
+    int       named;             /* ... an author object of the name sought   */
+} chwho;
+#define chwho_BID BLK$K_CHWHO
 
 /*
 * Function: f32_bits
@@ -8134,6 +8261,277 @@ static uint32_t t32_of(uint64_t ft)
 {
     uint64_t secs = ft / FT_PER_SECOND;
     return secs > FT_TO_1980 && secs - FT_TO_1980 < 0xFFFFFFFFull ? (uint32_t) (secs - FT_TO_1980) : 0u;
+}
+
+/*
+* Function: who_prop
+*
+* Description: One property of the object whose set ch_who walks (the walk's
+*              callback, one_propset_walk): its references counted, as the walk
+*              reports them in the order of the object's OIDs - one for an
+*              ObjectID, the count of an array -, so that the i-th is the i-th
+*              of the object's references ([MS-ONESTORE] 2.6.1); of an element
+*              the two authors it references and its two times taken into
+*              c->cur; of an author object whether its name is the one sought
+*              (c->named). Always 1: the walk goes on.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       prid       uint32_t            -               IN
+*       type       uint8_t             -               IN
+*       data       dsc64$descriptor *  const           IN
+*       at         size_t              -               IN
+*       user       void *              -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if data is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (the properties of an old element or an author object)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int who_prop(uint32_t prid, uint8_t type, const struct dsc64$descriptor *data, size_t at, void *user)
+{
+    DSC64_IN(data);
+    chwho *c = (chwho *) user;
+    BLK_IN(c, chwho);
+    /* a property inside another counts its references the same way */
+    unsigned int t = type & ~ONE_PT_NESTED;
+    size_t nrefs = arr_count(&c->obj->refs);
+    uint64_t len = data->dsc64$q_length;
+    struct dsc64$descriptor sought;
+    one_xguid ref;
+    (void) at;
+    if (t == ONE_PT_OBJECTID) {
+        /* the reference this property makes is the next of the object's */
+        if (c->ri < nrefs && (prid == PRID_AUTHOR_FIRST || prid == PRID_AUTHOR_LAST)) {
+            arr_get(&ref, sizeof ref, &c->obj->refs, c->ri);
+            if (prid == PRID_AUTHOR_FIRST) {
+                mem_move(&c->cur.first, &ref, sizeof ref);
+                c->cur.has_first = 1;
+            } else {
+                mem_move(&c->cur.last, &ref, sizeof ref);
+                c->cur.has_last = 1;
+            }
+        }
+        c->ri++;
+    } else if (t == ONE_PT_ARRAY_OID) {
+        c->ri += len >= 4u ? rd_le32(data, 0) : 0u;
+    } else if (t == ONE_PT_4BYTES && len == 4u && prid == PRID_CREATION_TIME) {
+        c->cur.created = rd_le32(data, 0);
+        c->cur.has_created = 1;
+    } else if (t == ONE_PT_4BYTES && len == 4u && prid == PRID_LAST_MODIFIED) {
+        c->cur.modified = rd_le32(data, 0);
+        c->cur.has_modified = 1;
+    } else if (t == ONE_PT_LEN_DATA && prid == PRID_AUTHOR) {
+        dsc64_of(&sought, &c->name);
+        c->named = dsc64_eq(data, &sought);
+    }
+    return 1;
+}
+
+/*
+* Function: who_space
+*
+* Description: The reader's call for each object space (one_pkg_sink.space):
+*              whether the objects that follow are the page's. 1: go on.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       user       void *       -               IN/OUT
+*       osid       one_xguid *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (which object space the reader is in)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int who_space(void *user, const one_xguid *osid)
+{
+    chwho *c = (chwho *) user;
+    BLK_IN(c, chwho);
+    c->in_space = xeq(osid, &c->space);
+    return 1;
+}
+
+/*
+* Function: who_object
+*
+* Description: The reader's call for each object (one_pkg_sink.object): of the
+*              page's space, an element that one of the spec's paragraphs names
+*              (one_para.element) has its set walked (who_prop) and what it
+*              holds kept for every paragraph that names it (the two halves of
+*              a paragraph split on the page) - a later declaration of it,
+*              which the reader hands on after the earlier ones, in its place;
+*              an author object has its name compared with the user's, and the
+*              first of that name is the one the change references. An element
+*              whose references do not add up to those its set counts - the
+*              reader leaves null references out - keeps its times but not its
+*              authors, which could not be told apart. 1: go on.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       user       void *            -               IN/OUT
+*       obj        one_pkg_object *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if obj is not a
+*               valid one_pkg_object.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (an old element's authors and times, the user's author object)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int who_object(void *user, const one_pkg_object *obj)
+{
+    BLK_IN(obj, one_pkg_object);
+    chwho *c = (chwho *) user;
+    BLK_IN(c, chwho);
+    const struct dsc$descriptor *why = NULL;
+    size_t i, hits = 0;
+    one_para p;
+    /* every paragraph that names the element takes what it holds: a
+     * paragraph split in two on the page names it twice (the browser copies
+     * the paragraph's attributes, its identity among them, to the new half),
+     * and the kept half must not lose its authors to the changed one */
+    if (c->in_space && obj->jcid == JCID_OUTLINE_ELEMENT) {
+        for (i = 0; i < arr_count(&c->spec->paras); i++) {
+            arr_get(&p, sizeof p, &c->spec->paras, i);
+            if (xeq(&p.element, &obj->key)) hits++;
+        }
+    }
+    if (hits) {
+        mem_fill(&c->cur, 0, sizeof c->cur);
+        c->obj = obj;
+        c->ri = 0;
+        if (one_propset_walk(&c->st, obj->pset, who_prop, c, &why)) {
+            if (c->ri != arr_count(&obj->refs)) {
+                c->cur.has_first = 0;
+                c->cur.has_last = 0;
+            }
+            c->cur.found = 1;
+            for (i = 0; i < arr_count(&c->spec->paras); i++) {
+                arr_get(&p, sizeof p, &c->spec->paras, i);
+                if (xeq(&p.element, &obj->key)) arr_put(&c->old, i, &c->cur, sizeof c->cur);
+            }
+        }
+    } else if (c->in_space && obj->jcid == JCID_AUTHOR && c->name.dsc$w_length && !c->has_author) {
+        c->obj = obj;
+        c->ri = 0;
+        c->named = 0;
+        if (one_propset_walk(&c->st, obj->pset, who_prop, c, &why) && c->named) {
+            mem_move(&c->author, &obj->key, sizeof c->author);
+            c->has_author = 1;
+        }
+    }
+    return 1;
+}
+
+/*
+* Function: ch_who
+*
+* Description: Who wrote the paragraphs a change keeps or changes, and who the
+*              user is on the page ("Who wrote a paragraph" says why): the
+*              answer file read once more, through the reader (as the model is
+*              read), and of the page's object space space each element the
+*              spec's paragraphs name - what it held, into ch->old, one olde
+*              per paragraph - and an author object whose name is name
+*              (UTF-16LE, empty: not known), into ch->author where there is
+*              one. ch->name gets name; ch_outline writes from all this. A
+*              paragraph whose element is not found counts as new. 1, or 0 with
+*              the reason in w (no memory, an answer that cannot be read).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               IN/OUT
+*       ch         nchange *           -               IN/OUT
+*       file       dsc64$descriptor *  const           IN
+*       space      one_xguid *         const           IN
+*       spec       one_outline_spec *  const           IN
+*       name       dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file or name
+*               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw, ch is not a valid nchange or spec is not a valid
+*               one_outline_spec.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (who wrote the paragraphs a change rewrites)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int ch_who(pkw *w, nchange *ch, const struct dsc64$descriptor *file, const one_xguid *space,
+                  const one_outline_spec *spec, const struct dsc64$descriptor *name)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(ch, nchange);
+    DSC64_IN(file);
+    BLK_IN(spec, one_outline_spec);
+    DSC64_IN(name);
+    static const uint8_t k_nul[2] = { 0, 0 };
+    unsigned int zone = w->p.zone;
+    uint8_t sought_[ONE_AUTHOR_MAX + 2u];
+    struct dsc$descriptor sought, chars, nul;
+    const struct dsc$descriptor *why = NULL;
+    one_pkg_sink sink = { who_space, who_object };
+    chwho *c;
+    int ok;
+
+    dsc64_part(&ch->name, name, 0, name->dsc64$q_length);
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&ch->old, sizeof(olde), arr_count(&spec->paras), zone))) {
+        W_FAIL(w, ONE_E_NOMEM, "out of memory");
+        return 0;
+    }
+    c = (chwho *) zalloc(zone, sizeof(chwho));
+    if (!c) { W_FAIL(w, ONE_E_NOMEM, "out of memory"); return 0; }
+    mem_fill(c, 0, sizeof(chwho));
+    blk_init(&c->blk, chwho_BID, sizeof *c);
+    onestore_view(&c->st, file);
+    mem_move(&c->space, space, sizeof c->space);
+    c->spec = spec;
+    mem_move(&c->old, &ch->old, sizeof c->old);
+    /* the name as Author holds it: the characters and their null (the
+     * caller refused a name longer than ONE_AUTHOR_MAX) */
+    dsc_view(&sought, sought_, 0);
+    if (name->dsc64$q_length) {
+        dsc_view(&nul, k_nul, sizeof k_nul);
+        dsc_view(&sought, sought_, sizeof sought_);
+        ok = $VMS_STATUS_SUCCESS(dsc64_text(&chars, name, 0, name->dsc64$q_length)) && dsc_put(&sought, 0, &chars) &&
+             dsc_put(&sought, chars.dsc$w_length, &nul);
+        PROGRAM_ERROR_IF(!ok, "ch_who: a name the caller let through does not fit");
+        dsc_view(&sought, sought_, (size_t) name->dsc64$q_length + 2u);
+    }
+    mem_move(&c->name, &sought, sizeof c->name);
+    ok = one_pkg_read_cobalt(zone, file, &sink, c, (one_pkg_stats *) 0, &why);
+    if (ok && c->has_author) {
+        mem_move(&ch->author, &c->author, sizeof ch->author);
+        ch->has_author = 1;
+    }
+    /* no block any more, before its memory goes back (dsc.h) */
+    mem_fill(&c->blk, 0, sizeof c->blk);
+    zfree(zone, c);
+    if (!ok) W_FAIL(w, ONE_E_CORRUPT, "cobalt: the page's paragraphs cannot be read for their authors");
+    return ok;
 }
 
 /*
@@ -8586,16 +8984,21 @@ static int spec_formatted(const one_outline_spec *spec, const one_para *p)
 *              outline at x, y growing to width; then a style for each style a
 *              new text uses, a format for each format a formatted run uses, a
 *              list item for each kind of list; then for each paragraph its
-*              element and, unless its content is kept, its text. Levels make
-*              the tree: a paragraph's parent is the last paragraph before it
-*              one level up, or the outline. The outline's own children - the
-*              paragraphs of level 1 - go to ch->kids: the new outline
-*              references them, a rewritten one gets them by w_set_children.
-*              The texts are UTF-16LE; created a FILETIME (t32_of). 1, or 0
-*              with the reason in w (no memory). What spec_check let through
-*              fits by design (NSET_DATA, NSET_REFS, spec_need): a set that
-*              does not fit, as an object more than counted (ch_new), is a
-*              program error and stops the process with a report.
+*              element and, unless its content is kept, its text - before them,
+*              the user's author object where the page has none of the user's
+*              name (ch_who found what it has); each element with who wrote it
+*              and when ("Who wrote a paragraph"). Levels make the tree: a
+*              paragraph's parent is the last paragraph before it one level up,
+*              or the outline. The outline's own children - the paragraphs of
+*              level 1 - go to ch->kids: the new outline references them, a
+*              rewritten one gets them by w_set_children. made gets each
+*              paragraph's content after the change (as many as it has room
+*              for; an empty array: none). The texts are UTF-16LE; created a
+*              FILETIME (t32_of). 1, or 0 with the reason in w (no memory).
+*              What spec_check let through fits by design (NSET_DATA,
+*              NSET_REFS, spec_need): a set that does not fit, as an object
+*              more than counted (ch_new), is a program error and stops the
+*              process with a report.
 *
 * Parameters:
 *
@@ -8608,6 +9011,7 @@ static int spec_formatted(const one_outline_spec *spec, const one_para *p)
 *       y          float               -               IN
 *       width      float               -               IN
 *       created    uint64_t            -               IN
+*       made       dsc$descriptor_a *  const           IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
 *               valid pkw, ch is not a valid nchange or spec is not a valid
@@ -8620,16 +9024,18 @@ static int spec_formatted(const one_outline_spec *spec, const one_para *p)
 *   2026-12-18  Bruli       Claude       ch_begin's one-child table freed before the paragraphs' table replaces it
 *   2026-12-18  Bruli       Claude       A set that does not fit is a program error (PROGRAM_ERROR_IF)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       Each paragraph's authors and times on its element (Who wrote a paragraph)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int ch_outline(pkw *w, nchange *ch, const one_outline_spec *spec, int fresh, float x, float y, float width,
-                      uint64_t created)
+                      uint64_t created, const struct dsc$descriptor_a *made)
 {
     BLK_IN(w, pkw);
     BLK_IN(ch, nchange);
     BLK_IN(spec, one_outline_spec);
+    ARR_IN(made);
     unsigned int zone = w->p.zone;
     one_xguid styles_[ONE_STYLE_COUNT], fmts_[OL_FMTS_MAX], lists_[3], key, ref;
     unsigned char style_made_[ONE_STYLE_COUNT], fmt_made_[OL_FMTS_MAX], list_made_[3];
@@ -8642,6 +9048,7 @@ static int ch_outline(pkw *w, nchange *ch, const one_outline_spec *spec, int fre
     one_para p;
     one_run r;
     one_fmt f;
+    olde o;
     size_t i, k, n, outline_at = 0, nkids = 0, npara = arr_count(&spec->paras);
     uint32_t t32 = t32_of(created);
     nobj *m, *t;
@@ -8715,6 +9122,15 @@ static int ch_outline(pkw *w, nchange *ch, const one_outline_spec *spec, int fre
         }
     }
 
+    /* the user, where the name is known: the page's author object of that
+     * name (ch_who), or a new one ("Who wrote a paragraph") */
+    if (ok && ch->name.dsc64$q_length && !ch->has_author) {
+        m = ch_new(w, ch, JCID_AUTHOR);
+        nset_text(m, PRID_AUTHOR, &ch->name);
+        mem_move(&ch->author, &m->key, sizeof ch->author);
+        ch->has_author = 1;
+    }
+
     /* the paragraphs: each element, numbered first, then its text */
     for (i = 0; ok && i < npara; i++) {
         arr_get(&p, sizeof p, &spec->paras, i);
@@ -8751,14 +9167,22 @@ static int ch_outline(pkw *w, nchange *ch, const one_outline_spec *spec, int fre
      * list item */
     for (i = 0; ok && i < npara; i++) {
         arr_get(&p, sizeof p, &spec->paras, i);
+        /* what the paragraph's old element held (ch_who): nothing for a new
+         * paragraph, and for one whose element was not found */
+        mem_fill(&o, 0, sizeof o);
+        if (i < arr_count(&ch->old)) arr_get(&o, sizeof o, &ch->old, i);
         n = 0;
         m = nobj_at(&ch->obj, arr_sz(&elem, i));
-        nset_u32(m, PRID_LAST_MODIFIED, t32);
-        nset_u32(m, PRID_CREATION_TIME, t32);
+        /* when: a kept paragraph was changed when it was, any paragraph
+         * that was there was made when it was; anything else is now */
+        nset_u32(m, PRID_LAST_MODIFIED, p.keep && o.has_modified ? o.modified : t32);
+        nset_u32(m, PRID_CREATION_TIME, o.has_created ? o.created : t32);
         nset_small(m, PRID_CHILD_LEVEL, 1u);
         if (p.keep) mem_move(&key, &p.content, sizeof key);
         else mem_move(&key, &nobj_at(&ch->obj, arr_sz(&elem, i) + 1u)->key, sizeof key);
         nset_ref(m, PRID_CONTENT_CHILDREN, &key);
+        /* its content after the change, for the editor (made) */
+        if (i < arr_count(made)) arr_put(made, i, &key, sizeof key);
         for (k = i + 1u; k < npara; k++)
             if (arr_sz(&parent, k) == i) arr_put(&refs, n++, &nobj_at(&ch->obj, arr_sz(&elem, k))->key, sizeof ref);
         if (n) {
@@ -8769,6 +9193,15 @@ static int ch_outline(pkw *w, nchange *ch, const one_outline_spec *spec, int fre
             arr_get(&key, sizeof key, &lists, p.list);
             nset_ref(m, PRID_LIST_NODES, &key);
         }
+        /* by whom ("Who wrote a paragraph"): who wrote it first stays who
+         * did - the user only for a paragraph that is new; who changed it
+         * last stays for a kept one and is the user for any other - none
+         * where it is not known (an old element without it, a user without
+         * a name) */
+        if (o.has_first) nset_ref(m, PRID_AUTHOR_FIRST, &o.first);
+        else if (!p.keep && !o.found && ch->has_author) nset_ref(m, PRID_AUTHOR_FIRST, &ch->author);
+        if (p.keep && o.has_last) nset_ref(m, PRID_AUTHOR_LAST, &o.last);
+        else if (!p.keep && ch->has_author) nset_ref(m, PRID_AUTHOR_LAST, &ch->author);
         if (arr_sz(&parent, i) == npara) arr_put(&ch->kids, nkids++, &m->key, sizeof m->key);
     }
     ch->nkids = nkids;
@@ -9036,6 +9469,7 @@ static void w_emit_change(pkw *w, const nchange *ch, const wsplit *sp)
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       The paragraphs' old elements and the user's name made ready (authors)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9072,6 +9506,8 @@ static int ch_begin(pkw *w, one_pkg_edit *pe, nchange **ch, unsigned int zone, c
     dsc64_init(&c->web);
     arr_view(&c->obj, (void *) 0, sizeof(nobj), 0);
     arr_view(&c->kids, (void *) 0, sizeof(one_xguid), 0);
+    arr_view(&c->old, (void *) 0, sizeof(olde), 0);
+    dsc64_init(&c->name);
     c->next = CH_OBJ;
     *ch = c;
     /* the objects, as many as the caller counted; a change of one child
@@ -9183,6 +9619,7 @@ static int ch_finish(pkw *w, const nchange *ch, const wsplit *sp, struct dsc64$d
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
 *   2026-12-18  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-20  Bruli       Claude       Frees what was read of the old elements (authors)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9200,6 +9637,7 @@ static unsigned int ch_end(pkw *w, nchange *ch, const struct dsc64$descriptor *o
         if (ch->pset.dsc64$pq_pointer) dsc64_free1(&ch->pset, zone);
         arr_free1(&ch->obj, zone);
         arr_free1(&ch->kids, zone);
+        arr_free1(&ch->old, zone);
         /* no block any more, before its memory goes back (dsc.h) */
         mem_fill(&ch->blk, 0, sizeof ch->blk);
         zfree(zone, ch);
@@ -9220,13 +9658,16 @@ static unsigned int ch_end(pkw *w, nchange *ch, const struct dsc64$descriptor *o
 *              outline where it is new (fresh), a style per style its new texts
 *              use, a format per format its formatted runs use, a list item per
 *              kind of list, an element per paragraph and a text per paragraph
-*              not kept.
+*              not kept - and an author object where the user's name is known
+*              (named; counted whether or not the page has one already, which
+*              is not known before the section is read).
 *
 * Parameters:
 *
 *       Parameter  Datatype            const/volatile  Input/Output/Both
 *       spec       one_outline_spec *  const           IN
 *       fresh      int                 -               IN
+*       named      int                 -               IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if spec is not
 *               a valid one_outline_spec.
@@ -9236,18 +9677,19 @@ static unsigned int ch_end(pkw *w, nchange *ch, const struct dsc64$descriptor *o
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (outlines through cobalt)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-20  Bruli       Claude       Room for the user's author object
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static size_t spec_need(const one_outline_spec *spec, int fresh)
+static size_t spec_need(const one_outline_spec *spec, int fresh, int named)
 {
     BLK_IN(spec, one_outline_spec);
     unsigned char style_[ONE_STYLE_COUNT], fmt_[OL_FMTS_MAX], list_[3];
     struct dsc$descriptor_a style, fmt, list;
     one_para p;
     one_run r;
-    size_t i, k, n = fresh ? 1u : 0u, npara = arr_count(&spec->paras);
+    size_t i, k, n = (fresh ? 1u : 0u) + (named ? 1u : 0u), npara = arr_count(&spec->paras);
 
     mem_fill(style_, 0, sizeof style_);
     mem_fill(fmt_, 0, sizeof fmt_);
@@ -9288,9 +9730,10 @@ static size_t spec_need(const one_outline_spec *spec, int fresh)
 *              (spec_check), and the new parts counted against what one request
 *              numbers (spec_need, CH_CAP); then the section read and the node
 *              found (ch_begin: the page node for a new outline, the outline
-*              for a rewritten one), the objects made (ch_outline), the node's
-*              new property set (w_set_children: the new outline after the
-*              page's children, or the outline's paragraphs in place of its
+*              for a rewritten one), who wrote its paragraphs and who the user
+*              is on the page read (ch_who), the objects made (ch_outline), the
+*              node's new property set (w_set_children: the new outline after
+*              the page's children, or the outline's paragraphs in place of its
 *              own), the request written (ch_finish).
 *
 * Parameters:
@@ -9306,12 +9749,14 @@ static size_t spec_need(const one_outline_spec *spec, int fresh)
 *       y          float               -               IN
 *       width      float               -               IN
 *       spec       one_outline_spec *  const           IN
+*       author     dsc64$descriptor *  const           IN
 *       created    uint64_t            -               IN
+*       made       dsc$descriptor_a *  const           IN
 *       out        dsc64$descriptor *  -               OUT
 *       why        dsc$descriptor **   const           OUT
 *
-* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
-*               a valid descriptor.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file or
+*               author are not a valid descriptor.
 *               Stops the process with a stack dump (blk_fatal) if spec is not
 *               a valid one_outline_spec.
 *
@@ -9319,21 +9764,26 @@ static size_t spec_need(const one_outline_spec *spec, int fresh)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (outlines through cobalt: text dropped or typed on a page, paragraphs rewritten with formats, styles, lists and levels)
+*   2026-12-20  Bruli       Claude       Who wrote each paragraph kept; the paragraphs' new identities handed back
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 unsigned int one_pkg_put_outline(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
                                  const one_xguid *space, const one_xguid *page, const one_xguid *outline,
-                                 float x, float y, float width, const one_outline_spec *spec, uint64_t created,
-                                 struct dsc64$descriptor *out, const struct dsc$descriptor **why)
+                                 float x, float y, float width, const one_outline_spec *spec,
+                                 const struct dsc64$descriptor *author, uint64_t created,
+                                 const struct dsc$descriptor_a *made, struct dsc64$descriptor *out,
+                                 const struct dsc$descriptor **why)
 {
     DSC64_IN_OPT(file);
     BLK_IN(spec, one_outline_spec);
+    DSC64_IN(author);
     pkw w;
     one_pkg_edit pe;
     nchange *ch = (nchange *) 0;
     wsplit sp;
+    struct dsc$descriptor_a none;
     int fresh = outline == (const one_xguid *) 0;
     size_t need;
 
@@ -9350,13 +9800,28 @@ unsigned int one_pkg_put_outline(unsigned int zone, const struct dsc64$descripto
         return ONE_E_BADARG;
     }
     if (!spec_check(spec, why)) return ONE_E_BADARG;
-    need = spec_need(spec, fresh);
+    if ((author->dsc64$q_length & 1u) || author->dsc64$q_length > ONE_AUTHOR_MAX) {
+        ONE_WHY(why, "an author's name of an odd number of bytes, or longer than 255 characters");
+        return ONE_E_BADARG;
+    }
+    /* the table of new identities: the caller's, or none (an empty one).
+     * Its form is the caller's code, not data: a table of other elements,
+     * or with less room than the spec the caller made has paragraphs, is a
+     * program error, as an illegal descriptor is */
+    arr_view(&none, (void *) 0, sizeof(one_xguid), 0);
+    if (made) {
+        ARR_IN(made);
+        PROGRAM_ERROR_IF(made->dsc$w_length != sizeof(one_xguid) || arr_count(made) < arr_count(&spec->paras),
+                         "one_pkg_put_outline: a table of new identities not of identities, or too short");
+    }
+    need = spec_need(spec, fresh, author->dsc64$q_length > 0);
     if (need > CH_CAP) { ONE_WHY(why, "the change has more new parts than one request numbers"); return ONE_E_BADARG; }
     if (!one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
 
     mem_fill(&sp, 0, sizeof sp);
     if (ch_begin(&w, &pe, &ch, zone, file, rnd, space, fresh ? page : outline, need) &&
-        ch_outline(&w, ch, spec, fresh, x, y, width, created)) {
+        ch_who(&w, ch, file, space, spec, author) &&
+        ch_outline(&w, ch, spec, fresh, x, y, width, created, made ? made : &none)) {
         arr_head(&sp.kids, &ch->kids, ch->nkids);
         if (w_set_children(&w, &ch->pset, &ch->nref, fresh ? KIDS_APPEND : KIDS_ALL, (const one_xguid *) 0, &sp))
             ch_finish(&w, ch, &sp, out);
@@ -9385,29 +9850,32 @@ unsigned int one_pkg_put_outline(unsigned int zone, const struct dsc64$descripto
 *       y          float               -               IN
 *       width      float               -               IN
 *       text       dsc64$descriptor *  const           IN
+*       author     dsc64$descriptor *  const           IN
 *       created    uint64_t            -               IN
 *       out        dsc64$descriptor *  -               OUT
 *       why        dsc$descriptor **   const           IN/OUT
 *
-* Side effects: Stops the process with a stack dump (dsc_fatal) if file or text
-*               are not a valid descriptor.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file, text
+*               or author are not a valid descriptor.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (a new outline through cobalt: text dropped or typed on a page)
 *   2026-12-18  Bruli       Claude       Through one_pkg_put_outline
+*   2026-12-20  Bruli       Claude       The paragraphs' author: the user (Who wrote a paragraph)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 unsigned int one_pkg_new_outline(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
                                  const one_xguid *space, const one_xguid *page, float x, float y, float width,
-                                 const struct dsc64$descriptor *text, uint64_t created,
-                                 struct dsc64$descriptor *out, const struct dsc$descriptor **why)
+                                 const struct dsc64$descriptor *text, const struct dsc64$descriptor *author,
+                                 uint64_t created, struct dsc64$descriptor *out, const struct dsc$descriptor **why)
 {
     DSC64_IN(file);
     DSC64_IN(text);
+    DSC64_IN(author);
     one_outline_spec spec;
     struct dsc$descriptor_a paras, runs;
     one_para p;
@@ -9460,8 +9928,8 @@ unsigned int one_pkg_new_outline(unsigned int zone, const struct dsc64$descripto
     mem_move(&spec.paras, &paras, sizeof spec.paras);
     mem_move(&spec.runs, &runs, sizeof spec.runs);
     arr_view(&spec.fmts, &plain, sizeof plain, 1);
-    st = one_pkg_put_outline(zone, file, rnd, space, page, (const one_xguid *) 0, x, y, width, &spec, created, out,
-                             why);
+    st = one_pkg_put_outline(zone, file, rnd, space, page, (const one_xguid *) 0, x, y, width, &spec, author, created,
+                             (const struct dsc$descriptor_a *) 0, out, why);
     mem_fill(&spec.blk, 0, sizeof spec.blk);
     arr_free1(&paras, zone);
     arr_free1(&runs, zone);

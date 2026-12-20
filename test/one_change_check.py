@@ -20,7 +20,9 @@ PAGE the page's number from 1. Checked for every change:
   3. every other page reads as before.
 And for each change what the page shows:
   rich     a new outline at 2, 20 half-inches (96, 960 px), 14 wide (672
-           px); a Heading 1; "Bold" bold, "italic red" italic and red; a
+           px); every paragraph written by "Test Author" (one author object,
+           made by the request, both of each element's authors) at the
+           change's time; a Heading 1; "Bold" bold, "italic red" italic and red; a
            bullet at level 1 and one at level 2 with "marked" on yellow; a
            paragraph at level 3; "One" and "Two" numbered 1. and 2.; Code
            with "struck" struck through in Courier New at 12 points; an empty
@@ -30,10 +32,18 @@ And for each change what the page shows:
   rewrite  the last outline with its first paragraph as it was, by the same
            identity (data-k), then "Rewritten" as a Heading 2 and a bullet at
            level 2 with "new" bold; its old paragraphs after the first gone;
-           the outline in the same place with the same identity;
+           the outline in the same place with the same identity. Made an hour
+           later by "Second Editor" (the Makefile's --author): the kept
+           paragraph still "Test Author"'s with its times, "Rewritten" (in
+           place of the old second paragraph) first written by "Test Author"
+           at the old time and last by "Second Editor" now, the bullet
+           "Second Editor"'s alone; one author object made, "Second
+           Editor"'s - "Test Author"'s is the one the page has;
   rewrite-first  the sample's own outline with its text replaced - a bold
            word - and the old paragraph gone, its picture kept by its
-           identity after it;
+           identity after it; the text last written by "Test Author" and
+           first by nobody (the sample's paragraph has no author, and none
+           is made up for it), the picture with no author at all;
   picture  a picture at 3, 20 half-inches (144, 960 px), shown 192 by 96
            px (its box as wide), the file's own bytes (not the web
            version's), marked as one the editor may take away (data-p);
@@ -50,7 +60,13 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import one_pack as P  # noqa: E402
-from one_page_check import cells_and_revisions  # noqa: E402
+from one_page_check import cells_and_revisions, xs  # noqa: E402
+
+PRID_CONTENT = 0x24001C1F   # ContentChildNodes: an element's text or picture
+# the times one_change_test gives its changes (CREATED, LATER) as the
+# elements keep them
+T_CREATED = P.time32(134420688000000000)
+T_LATER = P.time32(134420688000000000 + 36000000000)
 
 fails = 0
 
@@ -80,6 +96,47 @@ def boxes(page):
 def paras(box):
     """(attributes, inner html) of each paragraph of a box"""
     return re.findall(r'<p([^>]*)>(.*?)</p>', box, re.S)
+
+
+def view_key(raw):
+    """an object's identity (an Extended GUID's bytes) as the view writes it
+    (data-k, data-c: the GUID's bytes as stored, in hex, and its number)"""
+    g, n = xs(raw)
+    return "%s.%d" % (g.hex(), n)
+
+
+def authorship(request, before):
+    """who the request says wrote each paragraph it writes, keyed by the
+    identity of the paragraph's text or picture as the view writes it:
+    {key: (first author's name, last author's name, created, modified)} -
+    a name None where the element has no such author, a time None where it
+    has none; an author object looked up among the request's own objects,
+    then among the section's before it (an author the page already has)"""
+    objs, old = P.request_objects(request), P.section_objects(before)
+    out = {}
+    for o in objs.values():
+        props = P.object_props(o) if o.get("jcid") == P.JCID_ELEMENT else None
+        if props is None:
+            continue
+        names = []
+        for prid in (P.PRID_AUTHOR_FIRST, P.PRID_AUTHOR_LAST):
+            ref = props.get(prid)
+            author = objs.get(ref, old.get(ref)) if ref else None
+            names.append(P.author_name(author) if author else None)
+        for c in props.get(PRID_CONTENT) or []:
+            out[view_key(c)] = (names[0], names[1], props.get(P.PRID_CREATED), props.get(P.PRID_MODIFIED))
+    return out
+
+
+def authors_made(request):
+    """the names of the author objects the request makes, in its order"""
+    return [P.author_name(o) for o in P.request_objects(request).values() if o.get("jcid") == P.JCID_AUTHOR]
+
+
+def key_of(attrs):
+    """a paragraph's or a picture's identity from its attributes, or None"""
+    m = re.search(r' data-[kc]="([0-9a-f]{32}\.[0-9]+)"', attrs)
+    return m.group(1) if m else None
 
 
 def main(argv):
@@ -151,6 +208,10 @@ def main(argv):
         check('data-l="2" data-s="2"' in attrs[9] and
               texts[9] == 'E=mc<span style="vertical-align:super;font-size:smaller;">2</span>',
               "a Heading 2 at level 2 with \"2\" in superscript")
+        who = authorship(req, pkg)
+        check(authors_made(req) == ["Test Author"], "one author object made: \"Test Author\" (%r)" % authors_made(req))
+        check(len(who) == 10 and all(w == ("Test Author", "Test Author", T_CREATED, T_CREATED) for w in who.values()),
+              "every paragraph first and last written by \"Test Author\", created and changed at the change's time")
     elif op == "rewrite":
         check(len(b1) == len(b0) and b1[:-1] == b0[:-1], "the page's other boxes are as they were")
         o0 = re.match(r'<div class="el"( data-o="[^"]*")? style="([^"]*)"', b0[-1])
@@ -168,6 +229,17 @@ def main(argv):
               p1[2][1] == 'kept above, <span style="font-weight:bold;">new</span> below',
               "a bullet at level 2 with \"new\" bold")
         check(all(p not in p1 for p in p0[1:]), "the old paragraphs after the first are gone")
+        who = authorship(req, pkg)
+        k = [key_of(a) for a, _ in p1]
+        check(authors_made(req) == ["Second Editor"],
+              "one author object made: \"Second Editor\" - \"Test Author\" is the page's (%r)" % authors_made(req))
+        check(who.get(k[0]) == ("Test Author", "Test Author", T_CREATED, T_CREATED),
+              "the kept paragraph still \"Test Author\"'s, with its times (%r)" % (who.get(k[0]),))
+        check(who.get(k[1]) == ("Test Author", "Second Editor", T_CREATED, T_LATER),
+              "\"Rewritten\": first written by \"Test Author\" when the paragraph it replaces was, last by "
+              "\"Second Editor\" now (%r)" % (who.get(k[1]),))
+        check(who.get(k[2]) == ("Second Editor", "Second Editor", T_LATER, T_LATER),
+              "the new bullet \"Second Editor\"'s alone, made now (%r)" % (who.get(k[2]),))
     elif op == "rewrite-first":
         check(len(b1) == len(b0) and b1[1:] == b0[1:], "the page's other boxes are as they were")
         p0, p1 = paras(b0[0]), paras(b1[0])
@@ -179,6 +251,14 @@ def main(argv):
               "its text replaced, with a bold word - the old paragraph gone, not left beside the new one")
         check(len(img0) == 1 and img1 == img0 and b1[0].index("<p") < b1[0].index("<img"),
               "its picture kept as it was, by the same identity, after the text")
+        who = authorship(req, pkg)
+        text = who.get(key_of(p1[0][0])) if p1 else None
+        pic = who.get(key_of(img1[0])) if img1 else None
+        check(authors_made(req) == ["Test Author"], "one author object made: \"Test Author\" (%r)" % authors_made(req))
+        check(text is not None and text[:2] == (None, "Test Author"),
+              "the text last written by \"Test Author\", first by nobody: the sample's paragraph has no author "
+              "and none is made up for it (%r)" % (text,))
+        check(pic is not None and pic[:2] == (None, None), "the kept picture with no author, as before (%r)" % (pic,))
     elif op == "picture":
         check(b1[:-1] == b0, "the page's other boxes are as they were")
         pic = b1[-1] if len(b1) == len(b0) + 1 else ""
