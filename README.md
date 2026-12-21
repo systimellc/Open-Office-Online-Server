@@ -4414,8 +4414,11 @@ section has is not found (404). Each document is served so:
   escaped, pictures are `data:` URIs of PNG or JPEG only, and a drawing of
   ink is numbers and constants;
 - it is served under `default-src 'none'; img-src data:; style-src
-  'unsafe-inline'; sandbox`: no script, nothing loaded from anywhere, no
-  origin. Should a worker ever be made to write something else, the
+  'unsafe-inline'; sandbox allow-popups allow-popups-to-escape-sandbox`:
+  no script, no form, nothing loaded from anywhere, no origin - only a
+  link of a page opening in a page of its own, an ordinary page (from
+  1.0.1570; before, a click on a link did nothing). Should a worker ever
+  be made to write something else, the
   policy still holds (the edit action's pages, which run the server's own
   script: [Editing a section](#editing-a-section)). One thing a
   page may load, and only while it asks for the colours of its tabs: its
@@ -4917,6 +4920,31 @@ server splits the upload there and checks each part by its first bytes -
 a PNG or a JPEG, the file's matching its name - for a picture in an
 outline's change at the size its `picture` line names.
 
+**Hyperlinks.** From 1.0.1570 a link is shown as OneNote shows one, in
+the read-only view and in the editing view alike. OneNote writes a link
+(every one of the 1745 texts with links in the sections seen) as a run of
+hidden text - its field code, U+FDDF and `HYPERLINK "<address>"`
+([MS-ONE] Hidden, Hyperlink, HyperlinkProtected) - and then the runs of
+the text it shows (Hyperlink, HyperlinkProtected); 1.0.1560 and before
+showed the field code as text (`HYPERLINK "mailto:..."` before the
+address). The view hides the field code and makes the text after it one
+link, blue and underlined (unless its text has a colour of its own); the
+field code itself stays in the page (`data-f`), so the editing page writes
+it back as it was when the paragraph changes. A click opens the link in a
+page of its own, as OneNote opens one, which learns neither where it was
+opened from nor the view's address (`noopener`, `noreferrer`) - only an
+address of a kind a browser may open from the page: `http`, `https`,
+`mailto` and `ftp`. Any other - `javascript:`, `data:`, `file:`, a link
+into a notebook (`onenote:`) - is shown, kept and never opened; its
+address is the link's tooltip. In the editing view the cursor goes into a
+link's text with the arrow keys, as in OneNote, and what is typed there
+is the link's text. Where a text holds hidden text that is no link's
+field code, or link text that follows none (30 of those 1766 texts: links
+OneNote made of an address typed in, which have no field code), its
+outline stays as OneNote wrote it and is not offered for editing - the
+page could not write it back as it was. The writer takes hidden text only
+as a link's field code with link text after it.
+
 **Search this page.** From 1.0.1530 the box above the page list searches
 the page shown, as OneNote's search on the page does: **Ctrl+F** puts the
 cursor in it, and what is typed is looked for in the page's title,
@@ -5279,8 +5307,10 @@ chosen by a click on its bar and taken away with Delete, Search this page
 (Ctrl+F, the text found as one - with or without quotes, spaces around
 and in it, two words only where they stand together -, Enter and
 Shift+Enter, text added under the marks found, nothing found, Escape, the
-box's hint not cut, the outline's paragraphs without an element more);
-and the
+box's hint not cut, the outline's paragraphs without an element more), a
+hyperlink as OneNote writes one (shown as a link with its field code
+hidden, opened at a click in a page of its own, written back as it was
+when its paragraph changes; hidden text that is no link refused); and the
 Draw tab: its groups, a stroke drawn with a favourite pen (one stroke
 with its pen, its container taken from the answer), a highlighter drawn
 multiplied with the page, the stroke eraser, the medium eraser cutting a

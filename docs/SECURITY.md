@@ -906,11 +906,20 @@ origin without passing through LibreOffice or the service's own HTML:
   position with a PDF.
 - *The HTML of a OneNote section* is written by the worker, in the
   sandbox, and served as it is, under `default-src 'none'; img-src data:;
-  style-src 'unsafe-inline'; sandbox`: no script, no form, nothing loaded
-  from anywhere, an opaque origin. A worker that a crafted section has
-  taken over can draw what it likes there - a false sign-in box in inline
-  CSS, a link that takes the frame to another site - and nothing more: no
-  script runs, no data leaves. The service does not check that HTML
+  style-src 'unsafe-inline'; sandbox allow-popups
+  allow-popups-to-escape-sandbox`: no script, no form, nothing loaded from
+  anywhere, an opaque origin. The two flags (from 1.0.1570) let a link of
+  a page open in a page of its own, an ordinary one, as a link in OneNote
+  opens: the view writes a link's target only for `http`, `https`,
+  `mailto` and `ftp`, with `target="_blank"` and `rel="noopener
+  noreferrer"` (`onehtml.c`, `link_open`), so the page opened gets no hold
+  on the view and no address of it - the view's address names its
+  session, and the server sends `Referrer-Policy: no-referrer` as well. No
+  page opens without a click: there is no script to open one. A worker
+  that a crafted section has taken over can draw what it likes there - a
+  false sign-in box in inline CSS, a link that takes the frame, or a page
+  of its own, to another site - and nothing more: no script runs, no data
+  leaves. The service does not check that HTML
   against the few tags and attributes `onehtml.c` writes. Such a check
   would be a parser of what a compromised worker writes, running in the
   service, outside the sandbox - the one place this design keeps parsing

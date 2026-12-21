@@ -43,7 +43,12 @@
  *            two rows of three cells (spec_table) and a paragraph after it;
  *   table-keep  that outline (the page's last) rewritten: its first
  *            paragraph changed, the table kept by its identity, the last
- *            paragraph kept.
+ *            paragraph kept;
+ *   link     the page's last outline rewritten: its first paragraph kept,
+ *            then "Mail: " and a link to mailto:martin@example.com showing
+ *            the address, " (work)" after it, then a paragraph with a link
+ *            to javascript:alert(1) showing "click" - each link as OneNote
+ *            writes one: its field code hidden, its text a link run.
  *
  * For every op it checks first what must be refused, each with a reason and
  * nothing returned: for rich, a spec whose first paragraph is not of level
@@ -62,8 +67,10 @@
  * no row, a column too narrow, a cell left without a paragraph, a table in
  * a cell, and a cell's paragraph after the table has ended; for
  * picture-in, two new pictures, a picture paragraph without a file, a
- * file without a picture paragraph, and a picture of size 0. And that the same random bytes give the same
- * request, byte for byte.
+ * file without a picture paragraph, and a picture of size 0; for link,
+ * hidden text that is no link, a field code without U+FDDF, a field code
+ * with no link text after it, and one followed by text that is no link.
+ * And that the same random bytes give the same request, byte for byte.
  *
  * Libc harness; the writer it drives is pure vmsrt.
  *   ./one_change_test --in answer.bin --out request.bin --op rich [--page 1]
@@ -155,6 +162,23 @@ static void run(one_para *p, const char *z, uint32_t f)
     size_t i, n = strlen(z);
     for (i = 0; i < n; i++) { g_text[g_tl++] = (uint8_t) z[i]; g_text[g_tl++] = 0; }
     p->text_len += 2u * n;
+    g_runs[g_nr].end = (uint32_t) (p->text_len / 2u);
+    g_runs[g_nr].fmt = f;
+    g_nr++;
+    p->nruns++;
+}
+
+/* a hyperlink's field code as OneNote writes one (onepkg.h, ONE_FMT_LINK):
+ * U+FDDF, then HYPERLINK "url", in format f, at the end of paragraph p */
+static void run_field(one_para *p, const char *url, uint32_t f)
+{
+    char z[160];
+    size_t i, n;
+    snprintf(z, sizeof z, "HYPERLINK \"%s\"", url);
+    n = strlen(z);
+    g_text[g_tl++] = 0xDF; g_text[g_tl++] = 0xFD;
+    for (i = 0; i < n; i++) { g_text[g_tl++] = (uint8_t) z[i]; g_text[g_tl++] = 0; }
+    p->text_len += 2u * (n + 1u);
     g_runs[g_nr].end = (uint32_t) (p->text_len / 2u);
     g_runs[g_nr].fmt = f;
     g_nr++;
@@ -408,7 +432,7 @@ int main(int argc, char **argv)
         refused(&answer, "a run that does not end at its text's end: refused, with a reason");
         spec_rich(); g_paras[1].style = ONE_STYLE_COUNT;
         refused(&answer, "an unknown style: refused, with a reason");
-        spec_rich(); g_fmts[1].flags = 0x40u;
+        spec_rich(); g_fmts[1].flags = 0x100u;
         refused(&answer, "a format with an unknown flag: refused, with a reason");
         spec_rich(); g_fmts[4].font[0] = 0xC3; g_fmts[4].font[1] = 0xA4;
         refused(&answer, "a font name that is not ASCII: refused, with a reason");
@@ -636,6 +660,80 @@ int main(int argc, char **argv)
         rng_state = 0x5DEECE66D1F2E3A4ull;
         st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, LATER,
                                  NULL, &again, &why);
+    } else if (!strcmp(op, "link")) {
+        /* the last outline: its first paragraph kept, two paragraphs with
+         * links after it (the head comment) */
+        const one_node *ol = last_child(page, ONE_OUTLINE), *el, *c;
+        one_xguid okey, keep, keep_el;
+        uint32_t plain, field, link, hidden_only;
+        one_para *p;
+        int have = 0;
+        CHECK(ol != NULL, "the page has an outline to put links in");
+        if (!ol) return 1;
+        key_of(ol, &okey);
+        for (el = ol->first_child; el && !have; el = el->next)
+            for (c = el->kind == ONE_OUTLINE_ELEMENT ? el->first_child : NULL; c && !have; c = c->next)
+                if (c->kind == ONE_RICH_TEXT) { key_of(c, &keep); key_of(el, &keep_el); have = 1; }
+        CHECK(have, "its first paragraph has a text to keep");
+        if (!have) return 1;
+        /* what must be refused, each on a spec of its own */
+        spec_reset();
+        plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        hidden_only = fmt(ONE_FMT_HIDDEN, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        link = fmt(ONE_FMT_LINK, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        run_field(p, "https://example.com/", hidden_only);
+        run(p, "example", link);
+        refused(&answer, "hidden text that is no link: refused, with a reason");
+        spec_reset();
+        plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        field = fmt(ONE_FMT_HIDDEN | ONE_FMT_LINK, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        link = fmt(ONE_FMT_LINK, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        run(p, "HYPERLINK \"https://example.com/\"", field);
+        run(p, "example", link);
+        refused(&answer, "a field code without U+FDDF: refused, with a reason");
+        spec_reset();
+        plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        field = fmt(ONE_FMT_HIDDEN | ONE_FMT_LINK, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        run(p, "Mail: ", plain);
+        run_field(p, "mailto:a@example.com", field);
+        refused(&answer, "a field code with no link text after it: refused, with a reason");
+        spec_reset();
+        plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        field = fmt(ONE_FMT_HIDDEN | ONE_FMT_LINK, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        run_field(p, "mailto:a@example.com", field);
+        run(p, "a@example.com", plain);
+        refused(&answer, "a field code followed by text that is no link: refused, with a reason");
+        /* the request */
+        spec_reset();
+        plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        field = fmt(ONE_FMT_HIDDEN | ONE_FMT_LINK, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        link = fmt(ONE_FMT_LINK, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        p->keep = 1;
+        p->content = keep;
+        p->element = keep_el;
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        run(p, "Mail: ", plain);
+        run_field(p, "mailto:martin@example.com", field);
+        run(p, "martin@example.com", link);
+        run(p, " (work)", plain);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        run_field(p, "javascript:alert(1)", field);
+        run(p, "click", link);
+        spec_of(&s);
+        rng_state = 0x2545F4914F6CDD1Dull;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, LATER,
+                                 NULL, &req, &why);
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 200, "the outline rewritten with two links: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+        rng_state = 0x2545F4914F6CDD1Dull;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, LATER,
+                                 NULL, &again, &why);
+        (void) plain;
     } else if (!strcmp(op, "remove")) {
         const one_node *last = last_child(page, ONE_UNKNOWN);
         one_xguid child, nowhere;

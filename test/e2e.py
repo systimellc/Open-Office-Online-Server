@@ -4871,6 +4871,72 @@ def onenote_change_browser_checks(base):
             found.append(fstate()[:2] + [pg.evaluate("document.getElementById('onefind').value")])
         except Exception as e:
             errs.append("Search this page: %s" % e)
+        # a hyperlink, as OneNote writes one (onepkg.h, ONE_FMT_LINK): put
+        # on the page by a change of the editor's form, shown as a link
+        # (onehtml.c, link_open), opened at a click, and kept when its
+        # paragraph is changed in the page - its field code and link text
+        # written back (runsOf); hidden text that is no link refused
+        link_st = []
+        try:
+            sid, g = pg.evaluate("[document.body.getAttribute('data-sid'), "
+                                 "document.querySelector('.page:target, .page').getAttribute('data-g')]")
+            base = "/oo/s/%s/" % sid
+            hdr = {"Content-Type": "text/plain; charset=utf-8"}
+            text = ("outline %s new 2 40 14\nfmt 0 0 - - -\nfmt 192 0 - - -\nfmt 128 0 - - -\npara 1 0 0\n"
+                    "run 0 Mail: \nrun 1 \ufddfHYPERLINK \"mailto:user@example.com\"\nrun 2 user@example.com\n" % g)
+            st, h, a = req("POST", base + "onechange?s=0", text.encode("utf-8"), hdr, port=SWITCH_PORT)
+            link_st.append(st == 200 and json.loads(a).get("ok") is True)
+            bad = ("outline %s new 2 44 14\nfmt 0 0 - - -\nfmt 64 0 - - -\npara 1 0 0\nrun 0 Seen \n"
+                   "run 1 unseen\n" % g)
+            st, h, a = req("POST", base + "onechange?s=0", bad.encode("utf-8"), hdr, port=SWITCH_PORT)
+            link_st.append(json.loads(a) if st == 200 else st)
+            pg.goto(url)
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            link_st.append(pg.evaluate("""(function () {
+                var a = [].filter.call(document.querySelectorAll('.el[data-o] a[data-f]'), function (x) {
+                  return x.textContent === 'user@example.com'; })[0];
+                return a ? [a.getAttribute('data-f'), a.getAttribute('href'), a.getAttribute('target'),
+                            a.getAttribute('rel'), a.parentNode.textContent,
+                            a.parentNode.innerHTML.indexOf('\ufddf') < 0] : null; })()"""))
+            pg.evaluate("window.open = function (u, t, f) { window.__opened = [u, t, f]; return null; }")
+            pg.locator(".el[data-o] a[data-f]:text-is('user@example.com')").click()
+            link_st.append(pg.evaluate("window.__opened || null"))
+            # a page of the page list, and back: in this tab, not a new one
+            pg.evaluate("window.__opened = null")
+            pg.locator(".plist a").nth(1).click()
+            pg.wait_for_timeout(300)
+            nav = [pg.evaluate("[location.hash, window.__opened]")]
+            pg.locator(".plist a").nth(0).click()
+            pg.wait_for_timeout(300)
+            nav.append(pg.evaluate("[location.hash, window.__opened]"))
+            link_st.append(nav)
+            # the cursor at the paragraph's start, "My " typed, saved
+            pg.evaluate("""(function () {
+                var a = [].filter.call(document.querySelectorAll('.el[data-o] a[data-f]'), function (x) {
+                  return x.textContent === 'user@example.com'; })[0], p = a.parentNode, r = document.createRange(),
+                  sel = window.getSelection();
+                p.parentNode.focus();
+                r.setStart(p.firstChild, 0);
+                r.collapse(true);
+                sel.removeAllRanges();
+                sel.addRange(r); })()""")
+            pg.keyboard.type("My ")
+            with pg.expect_request(lambda r: "/onechange" in r.url and "My Mail" in (r.post_data or ""),
+                                   timeout=30000) as rq:
+                pg.keyboard.press("Control+s")
+            body = rq.value.post_data
+            fm = re.findall(r"^fmt (.*)$", body, re.M)
+            runs = re.findall(r"^run ([0-9]+) (.*)$", body, re.M)
+            link_st.append([(fm[int(i)] if int(i) < len(fm) else None, t) for i, t in runs])
+            link_st.append(rq.value.response().json().get("ok"))
+            pg.goto(url)
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            link_st.append(pg.evaluate("""(function () {
+                var a = [].filter.call(document.querySelectorAll('.el[data-o] a[data-f]'), function (x) {
+                  return x.textContent === 'user@example.com'; })[0];
+                return a ? [a.parentNode.textContent, a.getAttribute('href')] : null; })()"""))
+        except Exception as e:
+            errs.append("a hyperlink: %s" % e)
         b.close()
     check(inpic and inpic[:3] == ["Dropped line one", "pic Test User", "Dropped line two"] and not errs,
           "Insert, Pictures with the caret in an outline: the picture after the caret's paragraph, as OneNote "
@@ -4895,6 +4961,23 @@ def onenote_change_browser_checks(base):
           "with spaces around and in it the same; \"line two\" only where the two words stand together, not "
           "every \"line\"; text added to the page found as the marks are made again; nothing found said; Escape "
           "empties it (%s)" % found)
+    check(len(link_st) == 8 and link_st[0] and link_st[1] == {"ok": False, "why": "failed"} and
+          link_st[2] == ['HYPERLINK "mailto:user@example.com"', "mailto:user@example.com", "_blank",
+                         "noopener noreferrer", "Mail: user@example.com", True],
+          "a hyperlink as OneNote writes one, put on the page: shown as a link - its field code hidden and kept "
+          "(data-f), its address opened in a page of its own -; hidden text that is no link refused (%s)"
+          % link_st[:3])
+    check(len(link_st) == 8 and link_st[3] == ["mailto:user@example.com", "_blank", "noopener,noreferrer"],
+          "... a click on it opens its address in a page of its own, which learns nothing of the view (%s)"
+          % (link_st[3:4],))
+    check(len(link_st) == 8 and link_st[4] == [["#s0-2", None], ["#s0-1", None]],
+          "... and a page of the page list, a link too, opens in this tab, not in a new one (%s)" % (link_st[4:5],))
+    check(len(link_st) == 8 and link_st[5] == [("0 0 - - -", "My Mail: "),
+                                               ("192 0 - - -", '\ufddfHYPERLINK "mailto:user@example.com"'),
+                                               ("128 0 - - -", "user@example.com")] and link_st[6] is True and
+          link_st[7] == ["My Mail: user@example.com", "mailto:user@example.com"],
+          "... its paragraph changed in the page: the link written back as OneNote writes one - its field code "
+          "hidden, its text a link run -, and read again it is the same link (%s)" % (link_st[5:],))
     check(found_hint == ["Search this page", True],
           "... the box's hint whole, not cut where the count would go (%s)" % (found_hint,))
     check(len(found) == 9 and found[0][3] == [1, 1] and found[0][6] == "multiply",
@@ -5374,8 +5457,11 @@ def onenote_view_checks(logpath):
     st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
     csp = h.get("Content-Security-Policy", "")
     check(st == 200 and h.get("Content-Type", "").startswith("text/html") and "default-src 'none'" in csp and
-          "sandbox" in csp and "script" not in csp and "img-src data:" in csp,
-          "the notebook's page is HTML under a policy that allows no script and loads nothing (%s)" % csp)
+          "sandbox allow-popups allow-popups-to-escape-sandbox;" in csp and "script" not in csp and
+          "img-src data:" in csp and "allow-same-origin" not in csp and "allow-forms" not in csp and
+          "allow-top-navigation" not in csp,
+          "the notebook's page is HTML under a policy that allows no script, no form and loads nothing - a link "
+          "only opening a page of its own (%s)" % csp)
     tabs = tabs_of(body)
     names = [t[2] for t in tabs]
     want = ["Broken", "Elsewhere"] + (["Unknown Register"] if sample else [])

@@ -627,14 +627,17 @@ static int css_fmt(buf *out, const one_fmt *f)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (the formatting of paragraphs shown)
+*   2026-12-21  Bruli       Claude       Hidden and link are no look of css_fmt's
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int fmt_any(const one_fmt *f)
 {
-    return f->flags != 0 || f->size2 != 0 || f->font[0] != 0 || f->colour != ONE_FMT_COLOUR_NONE ||
-           f->highlight != ONE_FMT_COLOUR_NONE;
+    /* hidden and link are no look of css_fmt's: runs_append hides the one
+     * and makes a link of the other */
+    return (f->flags & ~(ONE_FMT_HIDDEN | ONE_FMT_LINK)) != 0 || f->size2 != 0 || f->font[0] != 0 ||
+           f->colour != ONE_FMT_COLOUR_NONE || f->highlight != ONE_FMT_COLOUR_NONE;
 }
 
 /*
@@ -689,14 +692,225 @@ static uint64_t unit_offset(const struct dsc64$descriptor *t, uint64_t u, uint64
 }
 
 /*
+* Function: bytes_are
+*
+* Description: 1 if the bytes at of the text t are those of lit - all of them
+*              there, compared without regard to the case of ASCII letters
+*              where fold is set -, else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       t          dsc64$descriptor *  const           IN
+*       at         uint64_t            -               IN
+*       lit        dsc$descriptor *    const           IN
+*       fold       int                 -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if t or lit are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (hyperlinks)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int bytes_are(const struct dsc64$descriptor *t, uint64_t at, const struct dsc$descriptor *lit, int fold)
+{
+    DSC64_IN(t);
+    DSC_IN(lit);
+    uint8_t c[1];
+    unsigned i, a, b;
+    uint64_t n = t->dsc64$pq_pointer ? t->dsc64$q_length : 0;
+    int ok = at <= n && lit->dsc$w_length <= n - at;
+    for (i = 0; ok && i < lit->dsc$w_length; i++) {
+        ok = dsc64_get(c, 1, t, at + i);
+        a = c[0];
+        b = ch_at(lit, i);
+        if (fold && a >= 'A' && a <= 'Z') a += 'a' - 'A';
+        if (fold && b >= 'A' && b <= 'Z') b += 'a' - 'A';
+        ok = ok && a == b;
+    }
+    return ok;
+}
+
+/*
+* Function: link_field
+*
+* Description: 1 if the bytes from..to of the UTF-8 text t are a hyperlink's
+*              field code as OneNote writes one (onepkg.h, ONE_FMT_LINK):
+*              U+FDDF and HYPERLINK, then a space - with *at and *len the field
+*              code after U+FDDF, which the view keeps for the editing page
+*              (data-f), and *url and *ulen the address between the first two
+*              quotes of it (*ulen 0 where it has none) -, else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       t          dsc64$descriptor *  const           IN
+*       from       uint64_t            -               IN
+*       to         uint64_t            -               IN
+*       at         uint64_t *          -               OUT
+*       len        uint64_t *          -               OUT
+*       url        uint64_t *          -               OUT
+*       ulen       uint64_t *          -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if t is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (hyperlinks)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int link_field(const struct dsc64$descriptor *t, uint64_t from, uint64_t to, uint64_t *at, uint64_t *len,
+                      uint64_t *url, uint64_t *ulen)
+{
+    DSC64_IN(t);
+    /* U+FDDF in UTF-8, and the field's name with the space after it */
+    static const $DESCRIPTOR(k_mark, "\xEF\xB7\x9F" "HYPERLINK ");
+    uint8_t c[1];
+    uint64_t i, q1 = 0, q2 = 0;
+    int ok = to > from && bytes_are(t, from, &k_mark, 0) && to - from >= k_mark.dsc$w_length;
+    *at = from + 3u;
+    *len = ok ? to - from - 3u : 0;
+    /* the address: from after the first quote to the second */
+    for (i = from + k_mark.dsc$w_length; ok && i < to && !q2; i++) {
+        if (dsc64_get(c, 1, t, i) && c[0] == '"') {
+            if (!q1) q1 = i + 1u;
+            else q2 = i;
+        }
+    }
+    *url = q1;
+    *ulen = ok && q1 && q2 ? q2 - q1 : 0;
+    return ok;
+}
+
+/*
+* Function: link_open
+*
+* Description: Appends the start of a link (<a>) for the field code at..at+len
+*              of the text t and its address url..url+ulen (link_field): the
+*              field code as it is in data-f, which the editing page writes
+*              back when the paragraph changes (web/onenote.js, runsOf); the
+*              address as its tooltip; and as its target only an address of a
+*              kind a browser may open from the page - http, https, mailto, ftp
+*              -, in a page of its own (target _blank), which learns neither
+*              where it was opened from nor the view's address (noopener,
+*              noreferrer: the view's address names its session). An address of
+*              any other kind - javascript:, data:, file:, a link into a
+*              notebook (onenote:) - is shown and kept, never opened. 1, or 0
+*              if out has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       out        buf *               -               IN/OUT
+*       t          dsc64$descriptor *  const           IN
+*       at         uint64_t            -               IN
+*       len        uint64_t            -               IN
+*       url        uint64_t            -               IN
+*       ulen       uint64_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if t is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (hyperlinks)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int link_open(buf *out, const struct dsc64$descriptor *t, uint64_t at, uint64_t len, uint64_t url,
+                     uint64_t ulen)
+{
+    BLK_IN(out, buf);
+    DSC64_IN(t);
+    static const $DESCRIPTOR(k_a, "<a data-f=\"");
+    static const $DESCRIPTOR(k_title, "\" title=\"");
+    static const $DESCRIPTOR(k_href, "\" href=\"");
+    static const $DESCRIPTOR(k_target, "\" target=\"_blank\" rel=\"noopener noreferrer");
+    static const $DESCRIPTOR(k_end, "\">");
+    static const $DESCRIPTOR(k_http, "http://");
+    static const $DESCRIPTOR(k_https, "https://");
+    static const $DESCRIPTOR(k_mailto, "mailto:");
+    static const $DESCRIPTOR(k_ftp, "ftp://");
+    int opens = ulen > 0 && (bytes_are(t, url, &k_http, 1) || bytes_are(t, url, &k_https, 1) ||
+                             bytes_are(t, url, &k_mailto, 1) || bytes_are(t, url, &k_ftp, 1));
+    int ok = buf_append(out, &k_a) && esc_part(out, t, at, len);
+    ok = ok && (!ulen || (buf_append(out, &k_title) && esc_part(out, t, url, ulen)));
+    ok = ok && (!opens || (buf_append(out, &k_href) && esc_part(out, t, url, ulen) && buf_append(out, &k_target)));
+    return ok && buf_append(out, &k_end);
+}
+
+/*
+* Function: run_html
+*
+* Description: Appends the bytes from..to of the text t as a run of the format
+*              f shows them: in a <span> with that look as its style (css_fmt)
+*              where it has one of its own (fmt_any), else as they are. 1, or 0
+*              if out has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       out        buf *               -               IN/OUT
+*       t          dsc64$descriptor *  const           IN
+*       f          one_fmt *           const           IN
+*       from       uint64_t            -               IN
+*       to         uint64_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if t is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New: out of runs_append (hyperlinks)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int run_html(buf *out, const struct dsc64$descriptor *t, const one_fmt *f, uint64_t from, uint64_t to)
+{
+    BLK_IN(out, buf);
+    DSC64_IN(t);
+    static const $DESCRIPTOR(k_span, "<span style=\"");
+    static const $DESCRIPTOR(k_gt, "\">");
+    static const $DESCRIPTOR(k_span_end, "</span>");
+    int ok;
+    if (fmt_any(f)) {
+        ok = buf_append(out, &k_span) && css_fmt(out, f) && buf_append(out, &k_gt) && text_part(out, t, from, to) &&
+             buf_append(out, &k_span_end);
+    } else {
+        ok = text_part(out, t, from, to);
+    }
+    return ok;
+}
+
+/*
 * Function: runs_append
 *
 * Description: Appends the first n bytes of the text of the run node t as its
-*              runs show it: each run of a look of its own (fmt_any) in a
-*              <span> with that look as its style (css_fmt), each other run as
-*              it is; where t has no runs, its text as it is (text_append). A
-*              run's place is given in UTF-16 code units (onemodel.h) and found
-*              in the UTF-8 text by unit_offset.
+*              runs show it: each run as run_html writes it; a hyperlink as
+*              OneNote shows one (onepkg.h, ONE_FMT_LINK) - its field code, a
+*              run of hidden text, not shown, and the runs of link text after
+*              it in one link (link_open) -, any other hidden text not shown
+*              either (onehtml.c, outline_simple, keeps an outline with such
+*              text from the editor); where t has no runs, its text as it is
+*              (text_append). A run's place is given in UTF-16 code units
+*              (onemodel.h) and found in the UTF-8 text by unit_offset.
 *
 * Parameters:
 *
@@ -714,6 +928,7 @@ static uint64_t unit_offset(const struct dsc64$descriptor *t, uint64_t u, uint64
 *   2026-12-18  Bruli       Claude       New (the formatting of paragraphs shown)
 *   2026-12-18  Bruli       Claude       One course: no early return, no continue (rule 17)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-21  Bruli       Claude       Hyperlinks: the field code hidden, the link text a link
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -721,14 +936,14 @@ static uint64_t unit_offset(const struct dsc64$descriptor *t, uint64_t u, uint64
 static int runs_append(buf *out, const one_node *t, uint64_t n)
 {
     BLK_IN(out, buf);
-    static const $DESCRIPTOR(k_span, "<span style=\"");
-    static const $DESCRIPTOR(k_gt, "\">");
-    static const $DESCRIPTOR(k_span_end, "</span>");
-    uint64_t from = 0, to;
+    static const $DESCRIPTOR(k_a_end, "</a>");
+    uint64_t from = 0, to, at = 0, len = 0, url = 0, ulen = 0;
     uint32_t k;
     one_run r;
     one_fmt f;
-    int ok = 1;
+    /* field: a field code read, for the link text after it; open: its
+     * link written and not closed yet */
+    int ok = 1, field = 0, open = 0;
     if (!t->nruns) {
         ok = text_append(out, &t->text, n);
     } else {
@@ -740,14 +955,76 @@ static int runs_append(buf *out, const one_node *t, uint64_t n)
             arr_get(&r, sizeof r, &t->runs, k);
             arr_get(&f, sizeof f, &t->run_fmts, r.fmt);
             to = k + 1u == t->nruns ? n : unit_offset(&t->text, r.end, n);
-            if (to > from && fmt_any(&f)) {
-                ok = buf_append(out, &k_span) && css_fmt(out, &f) && buf_append(out, &k_gt) &&
-                     text_part(out, &t->text, from, to) && buf_append(out, &k_span_end);
+            if (to > from && (f.flags & ONE_FMT_HIDDEN)) {
+                /* hidden: a link before it ends; a field code begins the
+                 * next */
+                ok = !open || buf_append(out, &k_a_end);
+                open = 0;
+                field = link_field(&t->text, from, to, &at, &len, &url, &ulen);
+            } else if (to > from && (f.flags & ONE_FMT_LINK) && field) {
+                ok = open || link_open(out, &t->text, at, len, url, ulen);
+                open = ok;
+                ok = ok && run_html(out, &t->text, &f, from, to);
             } else if (to > from) {
-                ok = text_part(out, &t->text, from, to);
+                /* text of no link: one before it ends, and so does the
+                 * field code before it */
+                ok = !open || buf_append(out, &k_a_end);
+                open = 0;
+                field = 0;
+                ok = ok && run_html(out, &t->text, &f, from, to);
             }
             if (to > from) from = to;
         }
+        ok = ok && (!open || buf_append(out, &k_a_end));
+    }
+    return ok;
+}
+
+/*
+* Function: text_simple
+*
+* Description: 1 if the hidden text and the links of the run node t are what
+*              the editing page writes back (web/onenote.js, runsOf): every run
+*              of hidden text a hyperlink's field code (link_field) and every
+*              run of link text after one - so that a paragraph the page
+*              changes keeps its links and loses no hidden text it did not show
+*              -, else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       t          one_node *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (hyperlinks)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int text_simple(const one_node *t)
+{
+    uint64_t from = 0, to, n = t->text.dsc64$pq_pointer ? t->text.dsc64$q_length : 0, at, len, url, ulen;
+    uint32_t k;
+    one_run r;
+    one_fmt f;
+    int ok = 1, field = 0;
+    for (k = 0; ok && k < t->nruns; k++) {
+        arr_get(&r, sizeof r, &t->runs, k);
+        arr_get(&f, sizeof f, &t->run_fmts, r.fmt);
+        to = k + 1u == t->nruns ? n : unit_offset(&t->text, r.end, n);
+        if (f.flags & ONE_FMT_HIDDEN) {
+            field = link_field(&t->text, from, to, &at, &len, &url, &ulen);
+            ok = field;
+        } else if (f.flags & ONE_FMT_LINK) {
+            ok = field;
+        } else {
+            field = 0;
+        }
+        from = to;
     }
     return ok;
 }
@@ -761,14 +1038,15 @@ static int table_simple(const one_node *t, int depth);
 * Description: 1 if the outline n holds nothing but what the editing page can
 *              rebuild (web/onenote.js; lokworker.c, run_onechange): elements,
 *              their texts and pictures, their list items, the texts' styles
-*              and formats, the paragraphs' authors - so that its paragraphs
-*              can be written anew (onepkg.h, one_pkg_put_outline) without
-*              losing a table, a tag, ink or anything else this reader does not
-*              know. Its identity is offered to the page only then (data-o).
-*              The authors are what every paragraph OneNote writes references
-*              (AuthorOriginal, AuthorMostRecent): before 1.0.1430 they made an
-*              outline of OneNote's one the page could not change, as the
-*              writer did not carry them over; it does now.
+*              and formats and links (text_simple), the paragraphs' authors -
+*              so that its paragraphs can be written anew (onepkg.h,
+*              one_pkg_put_outline) without losing a table, a tag, ink or
+*              anything else this reader does not know. Its identity is offered
+*              to the page only then (data-o). The authors are what every
+*              paragraph OneNote writes references (AuthorOriginal,
+*              AuthorMostRecent): before 1.0.1430 they made an outline of
+*              OneNote's one the page could not change, as the writer did not
+*              carry them over; it does now.
 *
 * Parameters:
 *
@@ -785,6 +1063,7 @@ static int table_simple(const one_node *t, int depth);
 *   2026-12-18  Bruli       Claude       One course: the search ends by its condition (rule 17)
 *   2026-12-20  Bruli       Claude       Paragraphs' authors do not keep an outline from the editor
 *   2026-12-21  Bruli       Claude       An outline with tables the page can rebuild (table_simple)
+*   2026-12-21  Bruli       Claude       A text's hidden runs and links must be what the page writes back
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -796,7 +1075,8 @@ static int outline_simple(const one_node *n, int depth)
     int ok = depth <= DEPTH_MAX;
     for (c = n->first_child; ok && c; c = c->next) {
         if (c->kind == ONE_OUTLINE_ELEMENT) ok = outline_simple(c, depth + 1);
-        else if (c->kind == ONE_RICH_TEXT) ok = n->kind == ONE_OUTLINE_ELEMENT && outline_simple(c, depth + 1);
+        else if (c->kind == ONE_RICH_TEXT)
+            ok = n->kind == ONE_OUTLINE_ELEMENT && outline_simple(c, depth + 1) && text_simple(c);
         else if (c->kind == ONE_IMAGE) ok = n->kind == ONE_OUTLINE_ELEMENT;
         else if (c->kind == ONE_TABLE) ok = n->kind == ONE_OUTLINE_ELEMENT && table_simple(c, depth + 1);
         else ok = c->kind == ONE_UNKNOWN && (c->jcid == JCID_STYLE || c->jcid == JCID_LIST_ITEM ||

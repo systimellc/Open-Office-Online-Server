@@ -124,6 +124,10 @@
 #define PRID_STRIKE       0x08001C07u
 #define PRID_SUPERSCRIPT  0x08001C08u
 #define PRID_SUBSCRIPT    0x08001C09u
+#define PRID_HIDDEN       0x08001E16u   /* Hidden: a hyperlink's field code     */
+#define PRID_HYPERLINK    0x08001E14u   /* Hyperlink: a link's field code and
+                                         * the text it shows (onepkg.h,
+                                         * ONE_FMT_LINK)                      */
 #define PRID_FONT         0x1C001C0Au   /* Font (UTF-16, with a null)          */
 #define PRID_FONT_SIZE    0x10001C0Bu   /* FontSize, half-points               */
 #define PRID_FONT_COLOUR  0x14001C0Cu   /* FontColor, a COLORREF               */
@@ -1534,6 +1538,8 @@ static int look_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *v
         else if (id == PRID_STRIKE) o->fmt.flags |= ONE_FMT_STRIKE;
         else if (id == PRID_SUPERSCRIPT) o->fmt.flags |= ONE_FMT_SUPER;
         else if (id == PRID_SUBSCRIPT) o->fmt.flags |= ONE_FMT_SUB;
+        else if (id == PRID_HIDDEN) o->fmt.flags |= ONE_FMT_HIDDEN;
+        else if (id == PRID_HYPERLINK) o->fmt.flags |= ONE_FMT_LINK;
     } else if (id == PRID_FONT && t == ONE_PT_LEN_DATA) {
         /* UTF-16 up to the null or ONE_FMT_FONT_MAX - 1 characters, written
          * through a view of the field */

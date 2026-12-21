@@ -7864,6 +7864,7 @@ done:
 *   2026-12-21  Bruli       Claude       A picture or an outline chosen with a click framed, for Delete
 *   2026-12-21  Bruli       Claude       Search this page where the view edits; no grey search box or pin
 *   2026-12-21  Bruli       Claude       The search box's hint not cut: field, count and magnifier in a row
+*   2026-12-21  Bruli       Claude       Hyperlinks blue, underlined; the read-only view opens them in a new page
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7872,12 +7873,19 @@ static void onenote_document(rq *r, session *s, long want)
 {
     BLK_IN(s, session);
     static const $DESCRIPTOR(ct_html, "text/html; charset=utf-8");
-    static const $DESCRIPTOR(csp_one, "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox; "
-                                      "frame-ancestors 'self' ");
+    /* the read-only view: no script, no form, nothing loaded but its
+     * pictures (data:) - a sandbox that lets only a link of a page open in
+     * a page of its own (allow-popups; onehtml.c, link_open: http, https,
+     * mailto, ftp, target _blank) and that page leave the sandbox, as a
+     * page opened from OneNote is an ordinary page (allow-popups-to-escape-
+     * sandbox); without them a click on a link did nothing */
+    static const $DESCRIPTOR(csp_one, "default-src 'none'; img-src data:; style-src 'unsafe-inline'; "
+                                      "sandbox allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self' ");
     /* ... of a page that asks for the colours of its tabs (below): the one
      * thing it loads is a stylesheet of this server */
     static const $DESCRIPTOR(csp_one_ahead, "default-src 'none'; img-src data:; style-src 'unsafe-inline' 'self'; "
-                                            "sandbox; frame-ancestors 'self' ");
+                                            "sandbox allow-popups allow-popups-to-escape-sandbox; "
+                                            "frame-ancestors 'self' ");
     static const $DESCRIPTOR(h_head, "<!DOCTYPE html>\n<html lang=\"");
     static const $DESCRIPTOR(h_rtl, "\" dir=\"rtl");
     static const $DESCRIPTOR(h_title, "\"><head><meta charset=\"utf-8\"><title>");
@@ -8019,6 +8027,11 @@ static void onenote_document(rq *r, session *s, long want)
         ".el p[data-n]{position:relative;padding-inline-start:24px}"
         ".el p[data-n]::before{content:attr(data-n);position:absolute;inset-inline-start:0}"
         ".el img{display:block}.el p.pic{margin:0}"
+        /* a hyperlink (onehtml.c, link_open) as OneNote shows one: blue and
+         * underlined, unless its text has a colour of its own (a span in
+         * it); the hand only over one the browser may open (href) */
+        ".el a{color:#0563c1;text-decoration:underline;cursor:text}"
+        ".el a[href]{cursor:pointer}"
         /* a table (onehtml.c, table_html): its borders where OneNote shows
          * them, each column as wide as the file says at least - wider where
          * a cell needs it, as OneNote widens a column -, a cell's

@@ -311,14 +311,23 @@ unsigned int one_pkg_new_page(unsigned int zone, const struct dsc64$descriptor *
  *
  * The answer to each is read by one_cobalt_put_result. */
 
-/* the formatting of a run of text (one_fmt.flags) */
+/* the formatting of a run of text (one_fmt.flags). A hyperlink, as OneNote
+ * writes one (every one of the 1745 texts with links in the sections seen):
+ * a run of hidden text that is the link's field code - U+FDDF, then
+ * HYPERLINK "<address>" ([MS-ONE] Hidden, Hyperlink, HyperlinkProtected
+ * true) -, then the runs of the text the link shows (Hyperlink and
+ * HyperlinkProtected true): ONE_FMT_HIDDEN | ONE_FMT_LINK, then
+ * ONE_FMT_LINK. Hidden text is only ever such a field code here (from
+ * 1.0.1570; spec_check, onehtml.c outline_simple). */
 #define ONE_FMT_BOLD      0x01u
 #define ONE_FMT_ITALIC    0x02u
 #define ONE_FMT_UNDERLINE 0x04u
 #define ONE_FMT_STRIKE    0x08u
 #define ONE_FMT_SUPER     0x10u
 #define ONE_FMT_SUB       0x20u
-#define ONE_FMT_ALL       0x3Fu
+#define ONE_FMT_HIDDEN    0x40u
+#define ONE_FMT_LINK      0x80u
+#define ONE_FMT_ALL       0xFFu
 #define ONE_FMT_FONT_MAX  32u          /* bytes of a font's name, at most     */
 #define ONE_FMT_COLOUR_NONE 0xFFFFFFFFu  /* colour: the style's; highlight: none */
 

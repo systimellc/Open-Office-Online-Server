@@ -11,7 +11,7 @@ read back - its structure here, its page as the server's own view shows it
     one_change_check.py lokworker section.one request.bin OP PAGE after.one
 
 OP is the change one_change_test made (rich, rewrite, rewrite-first,
-picture, picture-in, remove, move, move-outline, ink, ink-move, arrange,
+picture, picture-in, link, remove, move, move-outline, ink, ink-move, arrange,
 table, table-keep);
 PAGE the page's number from 1. Checked for every change:
   1. the host applies it (the expected storage index is the section's own);
@@ -466,6 +466,36 @@ def main(argv):
                   for g, x, b in files),
               "its file's BLOB named by the file's GUID, numbered 1, its extension ended by a null, as OneNote "
               "writes a file data object (%r)" % [(g.hex() if g else None, x, b[1]) for g, x, b in files])
+    elif op == "link":
+        # the links as OneNote shows them (onehtml.c, link_open): the field
+        # code kept in data-f and hidden, the address the tooltip, the
+        # mailto link one to open in a page of its own, the javascript one
+        # never opened (no href) - and the outline still one to edit
+        ol1 = [b for b in b1 if b not in b0]
+        box = ol1[0] if len(ol1) == 1 else ""
+        mail = ('Mail: <a data-f="HYPERLINK &quot;mailto:martin@example.com&quot;" title="mailto:martin@example.com" '
+                'href="mailto:martin@example.com" target="_blank" rel="noopener noreferrer">martin@example.com</a> '
+                '(work)</p>')
+        js = ('<a data-f="HYPERLINK &quot;javascript:alert(1)&quot;" title="javascript:alert(1)">click</a></p>')
+        check(len(ol1) == 1 and mail in box, "the mail link: its field code hidden (data-f), its address shown as the "
+                                             "tooltip and opened in a page of its own, \" (work)\" after it")
+        check(js in box and "javascript:alert(1)\"" not in box.replace('title="javascript:alert(1)"', ""),
+              "the javascript link shown and kept, never one to open: no href")
+        check("\ufddf" not in box and "HYPERLINK" not in re.sub(r'data-f="[^"]*"', "", box),
+              "no field code in the text shown")
+        check(re.match(r'<div class="el" data-o="', box) is not None, "the outline is still one the page edits")
+        objs = P.request_objects(req)
+        flags = []
+        for o in objs.values():
+            if o.get("jcid") == 0x0012004D:
+                pr = P.object_props(o) or {}
+                flags.append((pr.get(0x08001E16, False), pr.get(0x08001E14, False), pr.get(0x08001E19, False)))
+        # one format object for each look the runs share (w_fmt_object):
+        # the field codes' one, the link texts' one, plain text's
+        check(flags.count((True, True, True)) == 1 and flags.count((False, True, True)) == 1 and
+              all(f in ((True, True, True), (False, True, True), (False, False, False)) for f in flags),
+              "the request: the field codes' run format Hidden, Hyperlink and HyperlinkProtected, the link texts' "
+              "Hyperlink and HyperlinkProtected, as OneNote writes them; no other text hidden or a link (%r)" % flags)
     elif op == "remove":
         check(len(b1) == len(b0) - 1 and b1 == b0[:-1], "the page's last box is gone, every other one as it was")
     elif op in ("move", "move-outline"):

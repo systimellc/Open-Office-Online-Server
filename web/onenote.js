@@ -2609,17 +2609,22 @@
    * p, as the writer takes it: flags (bold 1, italic 2, underline 4,
    * strike 8, superscript 16, subscript 32), the size in half-points, the
    * colour and the highlight as rrggbb, the font ("-": the paragraph's) */
-  function lookOf(el, p) {
+  function lookOf(el, p, link) {
     var f = { flags: 0, size: 0, colour: '-', highlight: '-', font: '-' }, a, cs, pcs, d, v, raised = false;
     if (!p) return f;
     cs = window.getComputedStyle(el);
     pcs = window.getComputedStyle(p);
+    /* text of a link (runsOf): a link run (128; onepkg.h, ONE_FMT_LINK),
+     * whose blue and underline are the link's (app.c: ".el a"), not a look
+     * of its own - its colour is one only where it differs from the
+     * link's */
+    if (link) f.flags |= 128;
     if (parseInt(cs.fontWeight, 10) >= 600 && parseInt(pcs.fontWeight, 10) < 600) f.flags |= 1;
     if (cs.fontStyle === 'italic' && pcs.fontStyle !== 'italic') f.flags |= 2;
     for (a = el; a && a !== p; a = a.parentNode) {
       d = window.getComputedStyle(a);
       v = String(d.textDecorationLine || d.textDecoration || '');
-      if (/underline/.test(v) || a.nodeName === 'U') f.flags |= 4;
+      if ((/underline/.test(v) && a.nodeName !== 'A') || a.nodeName === 'U') f.flags |= 4;
       if (/line-through/.test(v) || a.nodeName === 'S' || a.nodeName === 'STRIKE') f.flags |= 8;
       if (d.verticalAlign === 'super' || a.nodeName === 'SUP') { f.flags |= 16; raised = true; }
       if (d.verticalAlign === 'sub' || a.nodeName === 'SUB') { f.flags |= 32; raised = true; }
@@ -2630,35 +2635,52 @@
       f.size = Math.round(parseFloat(cs.fontSize) * 0.75 * 2);
     if (f.size && (f.size < 2 || f.size > 400)) f.size = 0;
     if (family(cs) !== family(pcs) && /^[A-Za-z0-9 _-]{1,31}$/.test(family(cs))) f.font = family(cs);
-    if (hex(cs.color) && hex(cs.color) !== hex(pcs.color)) f.colour = hex(cs.color);
+    d = link ? window.getComputedStyle(link) : pcs;
+    if (hex(cs.color) && hex(cs.color) !== hex(d.color)) f.colour = hex(cs.color);
     return f;
+  }
+  /* a link's field code as the view keeps it (onehtml.c, link_open:
+   * data-f, the field code after U+FDDF), or '' for an element that is no
+   * link of the view's */
+  function linkField(a) {
+    var f = a.nodeName === 'A' ? a.getAttribute('data-f') || '' : '';
+    return /^HYPERLINK /.test(f) ? f : '';
   }
   function fmtLine(f) {
     return 'fmt ' + f.flags + ' ' + f.size + ' ' + f.colour + ' ' + f.highlight + ' ' + f.font;
   }
   /* a paragraph's runs: its text nodes, a <br> as a vertical tab, each
    * with its look; runs of one look joined; blanks and line breaks at the
-   * end left out, as the view leaves them out (onehtml.c, shown_len) */
+   * end left out, as the view leaves them out (onehtml.c, shown_len). A
+   * link of the view's (linkField) as OneNote writes one (onepkg.h,
+   * ONE_FMT_LINK): its field code, hidden (64 | 128), then its text as
+   * link runs - one with no text left (the browser keeps an empty <a>
+   * now and then) is no link any more and goes */
   function runsOf(p) {
     var out = [];
-    (function walk(n) {
+    (function walk(n, link) {
       var c, t, f, last;
       for (c = n.firstChild; c; c = c.nextSibling) {
         if (c.nodeType === 3 || (c.nodeType === 1 && c.nodeName === 'BR')) {
           t = c.nodeType === 3 ? String(c.nodeValue).replace(/[\r\n]+/g, ' ') : '\u000b';
           if (!t) continue;
-          f = fmtLine(lookOf(c.nodeType === 3 ? c.parentNode : n, p));
+          f = fmtLine(lookOf(c.nodeType === 3 ? c.parentNode : n, p, link));
           last = out[out.length - 1];
           if (last && last.f === f) last.t += t;
           else out.push({ f: f, t: t });
+        } else if (c.nodeType === 1 && !link && linkField(c) && c.textContent.length) {
+          out.push({ f: fmtLine({ flags: 192, size: 0, colour: '-', highlight: '-', font: '-' }),
+                     t: '\ufddf' + linkField(c) });
+          walk(c, c);
         } else if (c.nodeType === 1) {
-          walk(c);
+          walk(c, link);
         }
       }
-    })(p);
+    })(p, null);
     while (out.length) {
       var l = out[out.length - 1];
-      l.t = l.t.replace(/[ \t\u000b]+$/, '');
+      /* a field code with no link text after it any more goes too */
+      l.t = /^fmt 192 /.test(l.f) ? '' : l.t.replace(/[ \t\u000b]+$/, '');
       if (l.t) break;
       out.pop();
     }
@@ -3625,6 +3647,22 @@
   document.addEventListener('mousedown', function (e) {
     var x = pickable(e.target);
     if (x && x.nodeName === 'P') e.preventDefault();
+  });
+  /* a link of a page (onehtml.c, link_open: data-f) with an address the
+   * browser may open (href) opens at a click in a page of its own, as
+   * OneNote opens one - not while text is being chosen, nor with a tool of
+   * the Draw tab; the cursor goes into its text with the arrow keys, as in
+   * OneNote. The page learns neither where it was opened from nor the
+   * view's address, which names its session (noopener, noreferrer). Only
+   * such a link: the tabs and the page list are links too, which go to a
+   * section or a page in this tab (1.0.1570 opened them in a new one) */
+  document.addEventListener('click', function (e) {
+    var a = elOf(e.target, function (x) { return x.nodeName === 'A' && x.getAttribute('data-f') !== null; });
+    var sel = window.getSelection();
+    if (a && a.getAttribute('href') && !inkState.tool && (!sel || sel.isCollapsed)) {
+      e.preventDefault();
+      window.open(a.href, '_blank', 'noopener,noreferrer');
+    }
   });
   /* a click on the page chooses what it is on, or nothing; not one on the
    * ribbon (its Delete takes away what is chosen), nor on the bar, which

@@ -6791,6 +6791,9 @@ static void nset_ascii(nobj *o, uint32_t prid, const struct dsc$descriptor *asci
 #define PRID_STRIKE             0x08001C07u   /* Strikethrough */
 #define PRID_SUPERSCRIPT        0x08001C08u   /* Superscript */
 #define PRID_SUBSCRIPT          0x08001C09u   /* Subscript */
+#define PRID_HIDDEN             0x08001E16u   /* Hidden: a hyperlink's field code */
+#define PRID_HYPERLINK          0x08001E14u   /* Hyperlink */
+#define PRID_HYPERLINK_PROT     0x08001E19u   /* HyperlinkProtected */
 #define PRID_FONT               0x1C001C0Au   /* Font */
 #define PRID_FONT_SIZE          0x10001C0Bu   /* FontSize, in half-points */
 #define PRID_FONT_COLOUR        0x14001C0Cu   /* FontColor */
@@ -8998,10 +9001,11 @@ static int fmt_plain(const one_fmt *f)
 *
 * Description: The run format object of f (jcidParagraphStyleObjectForText; the
 *              comment "changes to a page" says what it holds), as a new object
-*              of ch: each flag f sets as true, its font, size, colour and
-*              highlight where it gives them; for a plain format bold, italic
-*              and underline false - a run of no look of its own beside runs
-*              that have one. Its identity in *key.
+*              of ch: each flag f sets as true - a link's as Hyperlink and
+*              HyperlinkProtected, hidden text as Hidden -, its font, size,
+*              colour and highlight where it gives them; for a plain format
+*              bold, italic and underline false - a run of no look of its own
+*              beside runs that have one. Its identity in *key.
 *
 * Parameters:
 *
@@ -9020,6 +9024,7 @@ static int fmt_plain(const one_fmt *f)
 *   2026-12-18  Bruli       Claude       New (formatting of runs through cobalt)
 *   2026-12-18  Bruli       Claude       Cannot fail any more: a full change is a program error (ch_new)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-21  Bruli       Claude       A link's runs: Hyperlink, HyperlinkProtected; its field code Hidden
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9041,6 +9046,12 @@ static void w_fmt_object(const pkw *w, nchange *ch, const one_fmt *f, one_xguid 
         if (f->flags & ONE_FMT_STRIKE) nset_bool(m, PRID_STRIKE, 1);
         if (f->flags & ONE_FMT_SUPER) nset_bool(m, PRID_SUPERSCRIPT, 1);
         if (f->flags & ONE_FMT_SUB) nset_bool(m, PRID_SUBSCRIPT, 1);
+        /* a hyperlink as OneNote writes one (onepkg.h, ONE_FMT_LINK): its
+         * field code hidden, it and the text it shows a link, protected -
+         * every link run of OneNote's says HyperlinkProtected */
+        if (f->flags & ONE_FMT_HIDDEN) nset_bool(m, PRID_HIDDEN, 1);
+        if (f->flags & ONE_FMT_LINK) nset_bool(m, PRID_HYPERLINK, 1);
+        if (f->flags & ONE_FMT_LINK) nset_bool(m, PRID_HYPERLINK_PROT, 1);
         /* the name up to its first zero (spec_check made sure that it is
          * printable ASCII) */
         fmt_font(&font, f);
@@ -9173,6 +9184,68 @@ static int spec_tables(const one_outline_spec *spec)
 }
 
 /*
+* Function: spec_link_ok
+*
+* Description: 1 if run k of paragraph p of spec, which begins at the UTF-16
+*              code unit start of the paragraph's text, is no field code or a
+*              hyperlink's field code as OneNote writes one (onepkg.h,
+*              ONE_FMT_LINK): a run of hidden text that begins with U+FDDF and
+*              HYPERLINK and a space, followed by a run of link text that is
+*              not hidden - else 0. The run's format is known to be one of the
+*              spec's (spec_check checked it before).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       spec       one_outline_spec *  const           IN
+*       p          one_para *          const           IN
+*       k          uint32_t            -               IN
+*       start      uint64_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if spec is not
+*               a valid one_outline_spec.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (hyperlinks)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int spec_link_ok(const one_outline_spec *spec, const one_para *p, uint32_t k, uint64_t start)
+{
+    BLK_IN(spec, one_outline_spec);
+    /* the field code's first eleven code units: U+FDDF, the name, a space */
+    static const $DESCRIPTOR(k_name, "HYPERLINK ");
+    one_run r, next;
+    one_fmt f, g;
+    uint64_t at = p->text_at + 2u * start;
+    unsigned i;
+    int ok = 1;
+    arr_get(&r, sizeof r, &spec->runs, p->run_at + k);
+    arr_get(&f, sizeof f, &spec->fmts, r.fmt);
+    if (f.flags & ONE_FMT_HIDDEN) {
+        /* the code units read through the text's descriptor (rd_le16); a
+         * run shorter than the field's head is none */
+        ok = (uint64_t) r.end >= start + 1u + k_name.dsc$w_length && rd_le16(&spec->text, at) == 0xFDDFu;
+        for (i = 0; ok && i < k_name.dsc$w_length; i++)
+            ok = rd_le16(&spec->text, at + 2u + 2u * i) == ch_at(&k_name, i);
+        /* the text it is the field code of: the next run, a link not hidden */
+        ok = ok && k + 1u < p->nruns;
+        if (ok) {
+            arr_get(&next, sizeof next, &spec->runs, p->run_at + k + 1u);
+            ok = next.fmt < arr_count(&spec->fmts);
+        }
+        if (ok) {
+            arr_get(&g, sizeof g, &spec->fmts, next.fmt);
+            ok = (g.flags & ONE_FMT_LINK) && !(g.flags & ONE_FMT_HIDDEN);
+        }
+    }
+    return ok;
+}
+
+/*
 * Function: spec_check
 *
 * Description: 1 if the outline spec keeps the rules one_pkg_put_outline names
@@ -9209,6 +9282,7 @@ static int spec_tables(const one_outline_spec *spec)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-21  Bruli       Claude       A cell's paragraph steps from its cell's; new tables checked (spec_tables)
 *   2026-12-21  Bruli       Claude       A new picture: one at most, its sizes, the spec's file
+*   2026-12-21  Bruli       Claude       Hidden text only as a link's field code, a link's text after it
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9239,7 +9313,9 @@ static int spec_check(const one_outline_spec *spec, const struct dsc$descriptor 
     if (!ok) { ONE_WHY(why, "no paragraphs, more than 200, or more than 48 formats"); return 0; }
     for (k = 0; ok && k < nfmt; k++) {
         arr_get(&f, sizeof f, &spec->fmts, k);
-        ok = (f.flags & ~ONE_FMT_ALL) == 0 && (f.size2 == 0 || (f.size2 >= 2u && f.size2 <= 400u));
+        /* hidden text only as a link's field code (onepkg.h, ONE_FMT_LINK) */
+        ok = (f.flags & ~ONE_FMT_ALL) == 0 && (f.size2 == 0 || (f.size2 >= 2u && f.size2 <= 400u)) &&
+             (!(f.flags & ONE_FMT_HIDDEN) || (f.flags & ONE_FMT_LINK));
         /* the name: printable ASCII up to its first zero (fmt_font), then
          * zeros to the end of the field */
         fmt_font(&font, &f);
@@ -9271,7 +9347,8 @@ static int spec_check(const one_outline_spec *spec, const struct dsc$descriptor 
                  p.nruns <= nrun - p.run_at && (units == 0 ? p.nruns == 0 : p.nruns >= 1u);
             for (k = 0; ok && k < p.nruns; k++) {
                 arr_get(&r, sizeof r, &spec->runs, p.run_at + k);
-                ok = r.fmt < nfmt && (uint64_t) r.end > last && (uint64_t) r.end <= units;
+                ok = r.fmt < nfmt && (uint64_t) r.end > last && (uint64_t) r.end <= units &&
+                     spec_link_ok(spec, &p, k, last);
                 last = r.end;
             }
             ok = ok && last == units;
@@ -9279,7 +9356,7 @@ static int spec_check(const one_outline_spec *spec, const struct dsc$descriptor 
         if (!p.in_table) prev = p.level;
     }
     if (!ok) {
-        ONE_WHY(why, "a paragraph of a wrong level, style or list, or whose text or runs do not add up");
+        ONE_WHY(why, "a paragraph of a wrong level, style or list, or whose text, runs or links do not add up");
         return 0;
     }
     if (!spec_tables(spec)) {

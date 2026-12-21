@@ -336,6 +336,8 @@ check-one-change: check-one-page $(B)/one_change_test $(B)/lokworker
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/rewrite.one $(B)/one-change/picture.bin picture 1 $(B)/one-change/picture.one
 	./$(B)/one_change_test --in $(B)/one-change/rewrite-answer.bin --out $(B)/one-change/picture-in.bin --op picture-in --page 1
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/rewrite.one $(B)/one-change/picture-in.bin picture-in 1 $(B)/one-change/picture-in.one
+	./$(B)/one_change_test --in $(B)/one-change/rewrite-answer.bin --out $(B)/one-change/link.bin --op link --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/rewrite.one $(B)/one-change/link.bin link 1 $(B)/one-change/link.one
 	$(COBALT_OF) $(B)/one-change/picture.one $(B)/one-change/picture-answer.bin
 	./$(B)/one_change_test --in $(B)/one-change/picture-answer.bin --out $(B)/one-change/remove.bin --op remove --page 1
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/picture.one $(B)/one-change/remove.bin remove 1 $(B)/one-change/remove.one
