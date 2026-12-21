@@ -349,7 +349,15 @@ check-one-change: check-one-page $(B)/one_change_test $(B)/lokworker
 	$(COBALT_OF) $(B)/one-change/ink.one $(B)/one-change/ink-answer.bin
 	./$(B)/one_change_test --in $(B)/one-change/ink-answer.bin --out $(B)/one-change/ink-move.bin --op ink-move --page 2
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/ink.one $(B)/one-change/ink-move.bin ink-move 2 $(B)/one-change/ink-move.one
-	@echo "check-one-change: a formatted outline added, rewritten, a picture added and taken away again, the picture and the outline moved; the sample's outline rewritten; ink drawn in place of the sample's, a stroke moved"
+	$(COBALT_OF) $(B)/one-change/ink-move.one $(B)/one-change/ink-move-answer.bin
+	./$(B)/one_change_test --in $(B)/one-change/ink-move-answer.bin --out $(B)/one-change/arrange.bin --op arrange --page 2
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/ink-move.one $(B)/one-change/arrange.bin arrange 2 $(B)/one-change/arrange.one
+	./$(B)/one_change_test --in $(B)/one-page/answer.bin --out $(B)/one-change/table.bin --op table --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-page/section.one $(B)/one-change/table.bin table 1 $(B)/one-change/table.one
+	$(COBALT_OF) $(B)/one-change/table.one $(B)/one-change/table-answer.bin
+	./$(B)/one_change_test --in $(B)/one-change/table-answer.bin --out $(B)/one-change/table-keep.bin --op table-keep --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/table.one $(B)/one-change/table-keep.bin table-keep 1 $(B)/one-change/table-keep.one
+	@echo "check-one-change: a formatted outline added, rewritten, a picture added and taken away again, the picture and the outline moved; the sample's outline rewritten; ink drawn in place of the sample's, a stroke moved, the ink sent to the back; an outline with a table, rewritten with the table kept"
 
 one-tools: $(B)/one_dump $(B)/one_html $(B)/one_model_test $(B)/one_edit_test $(B)/one_crc_test $(B)/one_rev_test $(B)/one_mutate_test $(B)/one_toc_test $(B)/one_pkg_edit_test $(B)/one_set_text $(B)/one_new_test $(B)/one_page_test $(B)/one_outline_test $(B)/one_change_test
 

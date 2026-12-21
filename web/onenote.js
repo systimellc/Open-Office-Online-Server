@@ -57,7 +57,9 @@
  * level, style and list, and either its text with its runs and their
  * formats - each as the browser draws it, measured against its paragraph -
  * or, for a paragraph that is as it was shown, its identity, which keeps it
- * as it is. A changed paragraph that had an identity names it too ("was"):
+ * as it is - a table likewise, kept by its identity or written anew with
+ * its cells' paragraphs (describeTable; Insert, Table makes one: insertTable).
+ * A changed paragraph that had an identity names it too ("was"):
  * the writer then keeps who wrote the paragraph first and when, and records
  * the user as who changed it last - OneNote shows the name beside the
  * paragraph (onepkg.c, "Who wrote a paragraph"). A click on an empty place
@@ -502,11 +504,14 @@
    * Draw tab the pointer draws on the page; the eraser takes strokes away -
    * the stroke eraser whole strokes, the small, medium and large eraser
    * what they pass over, cutting a stroke in pieces -; Lasso Select chooses
-   * the strokes a line drawn around them holds, which are then moved by
-   * dragging the box around them, or taken away with Delete; Panning Hand
-   * moves the page; Shapes draws lines, arrows, shapes and axes with the
-   * pen chosen. Type ends it, and the page takes text again (so does
-   * Escape).
+   * the strokes, outlines and pictures a line drawn around them holds, which
+   * are then moved by dragging the box around them, taken away with
+   * Delete, brought forward or sent back with Arrange - and strokes turned
+   * or flipped with Rotate; Insert Space moves what lies below a line down
+   * (or right of it, to the right), and back up as far as the line;
+   * Panning Hand moves the page; Shapes draws lines, arrows, shapes and
+   * axes with the pen chosen. Type ends it, and the page takes text again
+   * (so does Escape).
    *
    * What the page draws on. While a tool is chosen, every page that can be
    * changed has a pad over its canvas (div.inkpad, in the canvas's grid
@@ -536,7 +541,18 @@
    * new stroke's container ("keys", in the strokes' order), which the page
    * takes as the stroke's own, so that it can be erased or moved again
    * without the page being read again. A stroke whose change could not be
-   * saved is drawn dashed, and Save sends it again. */
+   * saved is drawn dashed, and Save sends it again. An outline or a
+   * picture chosen is moved and taken away as its bar and Delete do (the
+   * moves: "move", "remove").
+   *
+   * What lies on what. What lies on a page lies in the order of the page's
+   * children, each on those before it (onepkg.h, one_pkg_arrange): Arrange
+   * moves what is chosen in that order ("arrange", in the queue of ink
+   * changes, so that it names strokes drawn before it by the containers
+   * the server gave them). Where the order is not the one the view writes
+   * the page in, every element says where it lies (onehtml.c,
+   * page_stacked: z-index); the page does the same after Arrange (zArrange)
+   * and puts what is drawn or written then on top (zTop). */
   var HM = 2540 / 96;                 /* HIMETRIC a CSS pixel                  */
   var SVGNS = 'http://www.w3.org/2000/svg';
   var INK_STROKES = 40, INK_DROPS = 256, INK_BYTES = 60000, INK_POINTS = 1500, INK_WAIT = 700;
@@ -581,7 +597,7 @@
   var GRID = 12;                      /* px: Snap to Grid, an eighth of an inch */
   var inkState = { tool: null, pen: INK_FAVS[0], eraser: 'stroke', shape: null, lock: false, snap: false,
                    back: 'pen' };
-  var inkStrokes = [], inkReadDone = false, inkQ = [], inkTimer = null, inkSel = [], gesture = null;
+  var inkStrokes = [], inkReadDone = false, inkQ = [], inkTimer = null, inkSel = [], boxSel = [], gesture = null;
   var inkTouched = [], inkCtl = { pens: [], shapes: [], erasers: [] };
 
   /* a pen's colour as CSS writes it, and the width it is drawn with: the
@@ -671,6 +687,7 @@
     ln.setAttribute('data-i', p.w + ' ' + p.h + ' ' + p.tip + ' ' + p.t + ' ' + p.rop);
     svg.appendChild(ln);
     st.cv.insertBefore(svg, inkPadOf(st.cv));
+    zTop(st.cv, svg);
     st.svg = svg;
     st.poly = ln;
   }
@@ -742,7 +759,8 @@
     }
     /* a waiting change left with nothing to do goes */
     for (k = inkQ.length - 1; k >= 0; k--)
-      if (!inkQ[k].sending && !inkQ[k].drops.length && !inkQ[k].adds.length) inkQ.splice(k, 1);
+      if (inkQ[k].arrange === null && !inkQ[k].sending && !inkQ[k].drops.length && !inkQ[k].adds.length)
+        inkQ.splice(k, 1);
     if (cv && (drops.length || adds.length)) inkQueue(cv, g, drops, adds, false);
   }
   /* a change queued: strokes drawn one after another join the change that
@@ -750,10 +768,11 @@
    * once */
   function inkQueue(cv, g, drops, adds, wait) {
     var last = inkQ.length ? inkQ[inkQ.length - 1] : null, op, k;
-    if (wait && last && !last.sending && last.g === g && !last.drops.length && !drops.length) {
+    if (wait && last && last.arrange === null && !last.sending && last.g === g && !last.drops.length &&
+        !drops.length) {
       op = last;
     } else {
-      op = { cv: cv, g: g, drops: drops.slice(0), adds: [], sending: false };
+      op = { cv: cv, g: g, drops: drops.slice(0), adds: [], sending: false, arrange: null };
       inkQ.push(op);
     }
     for (k = 0; k < adds.length; k++) {
@@ -793,6 +812,10 @@
   }
   function sendInk() {
     var op = inkQ[0], part = [], text, k;
+    if (op.arrange !== null) {
+      sendArrange(op);
+      return;
+    }
     text = inkText(op, part);
     op.sending = true;
     for (k = 0; k < part.length; k++) part[k].flight = true;
@@ -833,6 +856,81 @@
       }
       flush();
     });
+  }
+  /* Arrange: what op chose, named by the identities the page has for it
+   * now - an outline's or a picture's, a stroke's container (the change
+   * goes after those that put its strokes on: the queue's order) -, each
+   * once (strokes of one container move with it), at most INK_DROPS;
+   * nothing, where none has one (a stroke not saved) */
+  var ARRANGE_WAYS = ['front', 'forward', 'backward', 'back'];   /* onepkg.h, ONE_ARRANGE_* */
+  function arrangeText(op) {
+    var lines = ['arrange ' + op.g + ' ' + ARRANGE_WAYS[op.arrange]], k, key, b;
+    for (k = 0; k < op.boxes.length; k++) {
+      b = op.boxes[k];
+      key = b.parentNode ? b.getAttribute('data-o') || b.getAttribute('data-p') : null;
+      if (key && lines.length <= INK_DROPS) lines.push('child ' + key);
+    }
+    for (k = 0; k < op.strokes.length; k++) {
+      key = inkStrokes.indexOf(op.strokes[k]) >= 0 ? op.strokes[k].key : null;
+      if (key && lines.indexOf('child ' + key) < 0 && lines.length <= INK_DROPS) lines.push('child ' + key);
+    }
+    return lines.length > 1 ? lines.join('\n') + '\n' : '';
+  }
+  function sendArrange(op) {
+    var text = arrangeText(op);
+    if (!text) {
+      inkQ.splice(inkQ.indexOf(op), 1);
+      flush();
+      return;
+    }
+    op.sending = true;
+    sendChange(text, function (ok) {
+      var named = op.boxes.slice(0), k;
+      inkQ.splice(inkQ.indexOf(op), 1);
+      for (k = 0; k < op.strokes.length; k++) if (op.strokes[k].svg) named.push(op.strokes[k].svg);
+      if (ok) zArrange(op.cv, op.arrange, named);
+      flush();
+    });
+  }
+  /* ---- what lies on what ----
+   * The elements of canvas cv in the order they lie in: by where each says
+   * it lies (z-index), else where it is written - the title not among
+   * them, which the page holds apart from its children and the view puts
+   * under all (onehtml.c, page_stacked). */
+  function zOrder(cv) {
+    var all = cv.children, list = [], k, c;
+    for (k = 0; k < all.length; k++) {
+      c = all[k];
+      if (/(^| )(el|ink)( |$)/.test(c.getAttribute('class') || '')) list.push({ el: c, z: +(c.style.zIndex || 0), i: k });
+    }
+    list.sort(function (a, b) { return a.z - b.z || a.i - b.i; });
+    for (k = 0; k < list.length; k++) list[k] = list[k].el;
+    return list;
+  }
+  /* named moved in that order as the server moves them (onepkg.c,
+   * kids_order: way how, ONE_ARRANGE_*), and every element saying where it
+   * now lies, from 1 - the title saying nothing, under all, as the view
+   * writes it */
+  function zArrange(cv, how, named) {
+    var list = zOrder(cv), n = list.length, i, j, t;
+    function is(k) { return named.indexOf(list[k]) >= 0; }
+    function swap(k) {
+      t = list[k];
+      list[k] = list[k + 1];
+      list[k + 1] = t;
+    }
+    for (i = n; how === 1 && i > 1; i--) if (is(i - 2) && !is(i - 1)) swap(i - 2);
+    for (i = 1; how === 2 && i < n; i++) if (is(i) && !is(i - 1)) swap(i - 1);
+    for (i = n; how === 0 && i > 0; i--) for (j = i - 1; j + 1 < n && is(j) && !is(j + 1); j++) swap(j);
+    for (i = 0; how === 3 && i < n; i++) for (j = i; j > 0 && is(j) && !is(j - 1); j--) swap(j - 1);
+    for (i = 0; i < n; i++) list[i].style.zIndex = String(i + 1);
+  }
+  /* el new on canvas cv: on top of all, where the elements say where they
+   * lie - the server adds it after the page's children too */
+  function zTop(cv, el) {
+    var all = cv.children, k, top = 0;
+    for (k = 0; k < all.length; k++) if (all[k] !== el && all[k].style.zIndex) top = Math.max(top, +all[k].style.zIndex);
+    if (top) el.style.zIndex = String(top + 1);
   }
   /* Save: the strokes that could not be saved, put on again */
   function inkResend() {
@@ -967,14 +1065,16 @@
   }
   function snap(v) { return inkState.snap ? Math.round(v / GRID) * GRID : v; }
   function inkDown(pad, cv, at) {
-    var t = inkState.tool, art = cv.parentNode;
+    var t = inkState.tool, art = cv.parentNode, k;
     gesture = { pad: pad, cv: cv, tool: t, start: at, last: at, pts: [at.hx, at.hy], px: [at.x, at.y], line: null };
     if (t === 'pen') {
       gesture.line = liveLine(pad, inkState.pen, gesture.px, false);
     } else if (t === 'erase') {
       inkErase(at, at);
-    } else if (t === 'lasso' && inkSel.length && inkInSel(pad, at)) {
+    } else if (t === 'lasso' && (inkSel.length || boxSel.length) && inkInSel(pad, at)) {
       gesture.tool = 'drag';
+      gesture.was = [];
+      for (k = 0; k < boxSel.length; k++) gesture.was.push(placeOfBox(boxSel[k]));
     } else if (t === 'lasso') {
       inkSelect([]);
       gesture.line = liveLine(pad, null, gesture.px, true);
@@ -982,6 +1082,8 @@
       gesture.scroll = { x: art.scrollLeft, y: art.scrollTop };
     } else if (t === 'shape') {
       gesture.start = { x: snap(at.x), y: snap(at.y), cx: at.cx, cy: at.cy };
+    } else if (t === 'space') {
+      gesture.dir = null;
     }
   }
   function inkMove(at) {
@@ -1008,7 +1110,15 @@
         inkSel[k].poly.setAttribute('transform', 'translate(' + dx * HM * 1000 / (+b[2] || 1000) + ' ' +
                                     dy * HM * 1000 / (+b[3] || 1000) + ')');
       }
+      for (k = 0; k < boxSel.length; k++)
+        setPlace(boxSel[k], { x: Math.max(0, g.was[k].x + dx), y: Math.max(0, g.was[k].y + dy) });
       inkSelBox(g.pad, dx, dy);
+    } else if (t === 'space') {
+      /* the way the line goes is the way the pointer first went: down or
+       * up a line across the page, right or left one down it */
+      if (!g.dir && Math.abs(dx) + Math.abs(dy) >= 4) g.dir = Math.abs(dy) >= Math.abs(dx) ? 'v' : 'h';
+      if (g.dir) inkSpaceBand(g.pad, g.dir === 'v', g.dir === 'v' ? g.start.y : g.start.x,
+                              g.dir === 'v' ? dy : dx);
     } else if (t === 'hand') {
       /* the page follows the pointer on the screen (the pad moves with
        * the page) */
@@ -1021,7 +1131,7 @@
     }
   }
   function inkUp(at) {
-    var g = gesture, t = g.tool;
+    var g = gesture, t = g.tool, k, any = false;
     gesture = null;
     if (t === 'pen') {
       if (g.line.parentNode) g.line.parentNode.removeChild(g.line);
@@ -1030,9 +1140,17 @@
       inkCommit();
     } else if (t === 'lasso') {
       if (g.line.parentNode) g.line.parentNode.removeChild(g.line);
-      inkSelect(inkLassoed(g.cv, g.px));
+      inkSelect(inkLassoed(g.cv, g.px), boxLassoed(g.cv, g.px));
     } else if (t === 'drag') {
+      /* the outlines and pictures moved go as their bar's moves do, the
+       * strokes as ink */
+      for (k = 0; k < boxSel.length; k++) any = queueMove(boxSel[k], g.was[k]) || any;
       inkMoved(Math.round((at.x - g.start.x) * HM), Math.round((at.y - g.start.y) * HM));
+      if (any) flush();
+    } else if (t === 'space') {
+      inkSpaceBand(g.pad, false, 0, 0);
+      if (g.dir === 'v') inkSpace(g.cv, true, g.start.y, at.y - g.start.y);
+      if (g.dir === 'h') inkSpace(g.cv, false, g.start.x, at.x - g.start.x);
     } else if (t === 'shape') {
       liveClear(g.pad);
       if (Math.abs(at.x - g.start.x) + Math.abs(at.y - g.start.y) >= 3)
@@ -1053,7 +1171,7 @@
   /* what is chosen, moved by hx, hy HIMETRIC: each stroke in its new place
    * in place of the old - and still chosen */
   function inkMoved(hx, hy) {
-    var moved = inkSel.slice(0), now = [], k, j, pts;
+    var moved = inkSel.slice(0), boxes = boxSel.slice(0), now = [], k, j, pts;
     inkSelect([]);
     for (k = 0; k < moved.length; k++) moved[k].poly.removeAttribute('transform');
     for (k = 0; (hx || hy) && k < moved.length; k++) {
@@ -1065,7 +1183,7 @@
       now = now.concat(inkReplace(moved[k], [pts]));
     }
     if (hx || hy) inkCommit();
-    inkSelect(hx || hy ? now : moved);
+    inkSelect(hx || hy ? now : moved, boxes);
   }
   /* a shape drawn: its strokes (pixels) put on the page with the pen; then
    * the tool before it again, unless the drawing mode is locked */
@@ -1186,24 +1304,59 @@
     }
     return out;
   }
-  /* list chosen: marked, with a box around it; Delete can take it away */
-  function inkSelect(list) {
-    var k, pad = list.length ? inkPadOf(list[0].cv) : null, p, box;
+  /* the outlines and pictures of canvas cv the page can move and take
+   * away (the view marks them: data-o, data-p), and where each is on it,
+   * in pixels */
+  function inkBoxes(cv) {
+    var all = cv.querySelectorAll('.el[data-o], .el[data-p]'), out = [], k;
+    for (k = 0; k < all.length; k++) if (all[k].parentNode === cv && all[k].style.display !== 'none') out.push(all[k]);
+    return out;
+  }
+  function boxRect(box, at) {
+    at = at || placeOfBox(box);
+    return { x: at.x, y: at.y, w: box.offsetWidth, h: box.offsetHeight };
+  }
+  /* those of them the lasso (pixels) holds: their middle within it */
+  function boxLassoed(cv, poly) {
+    var out = [], list = inkBoxes(cv), k, r;
+    for (k = 0; poly.length >= 6 && k < list.length; k++) {
+      r = boxRect(list[k]);
+      if (inside(r.x + r.w / 2, r.y + r.h / 2, poly)) out.push(list[k]);
+    }
+    return out;
+  }
+  /* strokes list and boxes chosen: marked, with a box around them; what
+   * the Edit group does with them offered */
+  function inkSelect(list, boxes) {
+    var k, cv = list.length ? list[0].cv : boxes && boxes.length ? boxes[0].parentNode : null;
+    var pad = cv ? inkPadOf(cv) : null, p, box;
     for (k = 0; k < inkSel.length; k++) if (inkSel[k].svg) svgClass(inkSel[k].svg, 'chosen', false);
+    for (k = 0; k < boxSel.length; k++) boxSel[k].className = boxSel[k].className.replace(/ chosen\b/g, '');
     inkSel = list;
+    boxSel = boxes || [];
     for (k = 0; k < inkSel.length; k++) if (inkSel[k].svg) svgClass(inkSel[k].svg, 'chosen', true);
+    for (k = 0; k < boxSel.length; k++) boxSel[k].className += ' chosen';
     for (k = 0; k < canvases.length; k++) {
       p = inkPadOf(canvases[k]);
       box = p ? p.querySelector('.inksel') : null;
       if (box && p !== pad) box.style.display = 'none';
     }
     if (pad) inkSelBox(pad, 0, 0);
-    if (inkCtl.del) inkCtl.del.disabled = !list.length;
+    inkEditUi();
+  }
+  /* the Edit group: Delete and Arrange for anything chosen, Rotate for
+   * strokes (an outline or a picture does not turn) */
+  function inkEditUi() {
+    var any = inkSel.length > 0 || boxSel.length > 0;
+    if (inkCtl.del) inkCtl.del.disabled = !any;
+    if (inkCtl.arrange) inkCtl.arrange.disabled = !any;
+    if (inkCtl.rotate) inkCtl.rotate.disabled = !inkSel.length;
+    if (!any) closeMenus(null);
   }
   /* the box around what is chosen, dx, dy pixels from it while it is
    * dragged */
   function inkSelBox(pad, dx, dy) {
-    var box = pad.querySelector('.inksel'), x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, k, i, h, p;
+    var box = pad.querySelector('.inksel'), x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, k, i, h, p, r;
     if (!box) {
       box = document.createElement('div');
       box.className = 'inksel';
@@ -1219,6 +1372,15 @@
         y1 = Math.max(y1, p[i + 1] + h);
       }
     }
+    /* a box where it was while it is dragged (it follows the pointer
+     * itself), in HIMETRIC as the strokes */
+    for (k = 0; k < boxSel.length; k++) {
+      r = boxRect(boxSel[k], gesture && gesture.tool === 'drag' ? gesture.was[k] : null);
+      x0 = Math.min(x0, r.x * HM);
+      y0 = Math.min(y0, r.y * HM);
+      x1 = Math.max(x1, (r.x + r.w) * HM);
+      y1 = Math.max(y1, (r.y + r.h) * HM);
+    }
     box.style.display = 'block';
     box.style.left = (x0 / HM - 4 + dx) + 'px';
     box.style.top = (y0 / HM - 4 + dy) + 'px';
@@ -1232,12 +1394,149 @@
     t = parseFloat(box.style.top);
     return at.x >= l && at.y >= t && at.x <= l + parseFloat(box.style.width) && at.y <= t + parseFloat(box.style.height);
   }
-  /* Delete: what is chosen taken away */
+  /* Delete: what is chosen taken away - strokes as ink; an outline or a
+   * picture as Delete takes it away when it is picked, hidden at once and
+   * gone once the server took it away (shown again if not: sendMove) */
   function inkDelete() {
-    var list = inkSel.slice(0), k;
+    var list = inkSel.slice(0), boxes = boxSel.slice(0), k, d, b;
     inkSelect([]);
     for (k = 0; k < list.length; k++) inkReplace(list[k], []);
     if (list.length) inkCommit();
+    for (k = 0; k < boxes.length; k++) {
+      b = boxes[k];
+      d = dirty.indexOf(b);
+      if (d >= 0) dirty.splice(d, 1);
+      b.style.display = 'none';
+      moves.push({ box: b, was: null, gone: true,
+                   text: 'remove ' + pageKey(articleOf(b.parentNode)) + ' ' +
+                         (b.getAttribute('data-o') || b.getAttribute('data-p')) + '\n' });
+    }
+    if (boxes.length) flush();
+  }
+
+  /* ---- Insert Space ---- */
+  /* the band between the line and the pointer while it is dragged (v: a
+   * line across the page, at pixel from; d pixels to the pointer), none
+   * for d 0 */
+  function inkSpaceBand(pad, v, from, d) {
+    var band = pad.querySelector('.inkspace');
+    if (!band && d) {
+      band = document.createElement('div');
+      band.className = 'inkspace';
+      pad.appendChild(band);
+    }
+    if (band) band.style.display = d ? 'block' : 'none';
+    if (band && d) {
+      band.style.left = v ? '0' : Math.min(from, from + d) + 'px';
+      band.style.top = v ? Math.min(from, from + d) + 'px' : '0';
+      band.style.width = v ? '100%' : Math.abs(d) + 'px';
+      band.style.height = v ? Math.abs(d) + 'px' : '100%';
+    }
+  }
+  /* d pixels of space put in at the line at pixel from of canvas cv (v: a
+   * line across it, the space below it; otherwise down it, the space to
+   * its right), or taken away where d is less than 0: what lies wholly
+   * past the line - a stroke all of whose points do, an outline or a
+   * picture whose edge does - moves by d; taking space away moves it no
+   * further than the line, as OneNote does. Strokes go as ink, the
+   * outlines and pictures as their moves */
+  function inkSpace(cv, v, from, d) {
+    var list = [], boxes = [], all = inkBoxes(cv), room = Infinity, k, j, st, lo, r, pts, hd, moved = false;
+    for (k = 0; k < inkStrokes.length; k++) {
+      st = inkStrokes[k];
+      lo = Infinity;
+      for (j = v ? 1 : 0; st.cv === cv && j < st.pts.length; j += 2) lo = Math.min(lo, st.pts[j] / HM);
+      if (st.cv === cv && lo >= from) {
+        list.push(st);
+        room = Math.min(room, lo - from);
+      }
+    }
+    for (k = 0; k < all.length; k++) {
+      r = placeOfBox(all[k]);
+      lo = v ? r.y : r.x;
+      if (lo >= from) {
+        boxes.push(all[k]);
+        room = Math.min(room, lo - from);
+      }
+    }
+    d = Math.round(d < 0 ? -Math.min(-d, room === Infinity ? 0 : room) : d);
+    hd = Math.round(d * HM);
+    if (d) inkSelect([]);
+    for (k = 0; d && k < list.length; k++) {
+      pts = list[k].pts.slice(0);
+      for (j = v ? 1 : 0; j < pts.length; j += 2) pts[j] = Math.min(INK_MAX, Math.max(0, pts[j] + hd));
+      inkReplace(list[k], [pts]);
+    }
+    if (d && list.length) inkCommit();
+    for (k = 0; d && k < boxes.length; k++) {
+      r = placeOfBox(boxes[k]);
+      setPlace(boxes[k], v ? { x: r.x, y: Math.max(0, r.y + d) } : { x: Math.max(0, r.x + d), y: r.y });
+      moved = queueMove(boxes[k], r) || moved;
+    }
+    if (moved) flush();
+  }
+
+  /* ---- Rotate and Arrange ---- */
+  /* the strokes chosen turned about the middle of their box - how 0 a
+   * quarter to the right (clockwise on the page, whose y goes down), 1 to
+   * the left, 2 flipped left to right, 3 top to bottom -, kept on the
+   * page (moved right or down where they would leave it); each in place of
+   * the old (its container away, the stroke on again), its pen's tip
+   * turned with it. Still chosen. */
+  function inkRotate(how) {
+    var list = inkSel.slice(0), boxes = boxSel.slice(0), all = [], now = [], k, j, p, pts, x, y, cx, cy, pen;
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, mx = 0, my = 0;
+    closeMenus(null);
+    for (k = 0; k < list.length; k++) {
+      p = list[k].pts;
+      for (j = 0; j < p.length; j += 2) {
+        x0 = Math.min(x0, p[j]);
+        x1 = Math.max(x1, p[j]);
+        y0 = Math.min(y0, p[j + 1]);
+        y1 = Math.max(y1, p[j + 1]);
+      }
+    }
+    cx = (x0 + x1) / 2;
+    cy = (y0 + y1) / 2;
+    for (k = 0; k < list.length; k++) {
+      p = list[k].pts;
+      pts = [];
+      for (j = 0; j < p.length; j += 2) {
+        x = p[j];
+        y = p[j + 1];
+        if (how === 0) pts.push(cx - (y - cy), cy + (x - cx));
+        if (how === 1) pts.push(cx + (y - cy), cy - (x - cx));
+        if (how === 2) pts.push(2 * cx - x, y);
+        if (how === 3) pts.push(x, 2 * cy - y);
+        mx = Math.min(mx, pts[pts.length - 2]);
+        my = Math.min(my, pts[pts.length - 1]);
+      }
+      all.push(pts);
+    }
+    if (list.length) inkSelect([]);
+    for (k = 0; k < list.length; k++) {
+      for (j = 0; j < all[k].length; j += 2) {
+        all[k][j] = Math.min(INK_MAX, Math.round(all[k][j] - mx));
+        all[k][j + 1] = Math.min(INK_MAX, Math.round(all[k][j + 1] - my));
+      }
+      pen = list[k].pen;
+      if (how < 2) list[k].pen = { c: pen.c, w: pen.h, h: pen.w, tip: pen.tip, t: pen.t, rop: pen.rop };
+      now = now.concat(inkReplace(list[k], [all[k]]));
+    }
+    if (list.length) {
+      inkCommit();
+      inkSelect(now, boxes);
+    }
+  }
+  /* Arrange: what is chosen moved in the order things lie in (how,
+   * ONE_ARRANGE_*), after every ink change queued before it */
+  function inkArrange(how) {
+    var cv = inkSel.length ? inkSel[0].cv : boxSel.length ? boxSel[0].parentNode : null;
+    closeMenus(null);
+    if (!cv) return;
+    inkQ.push({ cv: cv, g: pageKey(articleOf(cv)), drops: [], adds: [], sending: false, arrange: how,
+                strokes: inkSel.slice(0), boxes: boxSel.slice(0) });
+    flush();
   }
 
   /* ---- shapes ---- */
@@ -1304,6 +1603,7 @@
     on(inkCtl.lasso, t === 'lasso');
     on(inkCtl.hand, t === 'hand');
     on(inkCtl.eraser, t === 'erase');
+    on(inkCtl.space, t === 'space');
     for (k = 0; k < inkCtl.pens.length; k++) on(inkCtl.pens[k].b, t === 'pen' && penSame(inkCtl.pens[k].p, inkState.pen));
     for (k = 0; k < inkCtl.shapes.length; k++) on(inkCtl.shapes[k].b, t === 'shape' && inkCtl.shapes[k].k === inkState.shape);
     for (k = 0; k < inkCtl.erasers.length; k++) on(inkCtl.erasers[k].b, inkCtl.erasers[k].k === inkState.eraser);
@@ -1315,10 +1615,10 @@
   document.addEventListener('keydown', function (e) {
     if (inkState.tool && !editableOf(document.activeElement) && e.keyCode === 27) {
       e.preventDefault();
-      if (inkSel.length) inkSelect([]);
+      if (inkSel.length || boxSel.length) inkSelect([]);
       else inkTool(null);
     } else if (inkState.tool && !editableOf(document.activeElement) && (e.keyCode === 46 || e.keyCode === 8) &&
-               inkSel.length) {
+               (inkSel.length || boxSel.length)) {
       e.preventDefault();
       inkDelete();
     }
@@ -1562,8 +1862,7 @@
     colourwidth: 'M10 3a7 7 0 100 14c1 0 1.5-.8 1.5-1.6s.7-1.9 2-1.9H15a2 2 0 002-2c0-4.5-3-8.5-7-8.5M6 10h.1' +
                  'M8 6.5h.1M12 6.5h.1',
     inspace: 'M3 10h14M10 3v4M8 5l2 2 2-2M10 17v-4M8 15l2-2 2 2', del: 'M5 5l10 10M15 5L5 15',
-    arrange: 'M3 3h9v9H3zM8 8h9v9H8z', rotate: 'M15.5 7.5A6 6 0 1016 12M16 3v4.5h-4.5',
-    inktext: 'M2 14c2-7 4-7 5 0s3 7 5 0M13 6h5M15.5 6v9', inkmath: 'M3 10h5M5.5 7.5v5M11 7l6 6M17 7l-6 6'
+    arrange: 'M3 3h9v9H3zM8 8h9v9H8z', rotate: 'M15.5 7.5A6 6 0 1016 12M16 3v4.5h-4.5'
   };
   function icon(name) {
     var ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), path;
@@ -1791,19 +2090,84 @@
     parent.appendChild(t);
     return t;
   }
+  /* Insert, as OneNote has it: Tables - Table, its grid choosing how many
+   * columns and rows (as many as one request writes: onepkg.h,
+   * ONE_TABLE_*, and the objects one request numbers) -, Images -
+   * Pictures -, Links - Link, not done yet. A group each, side by side */
+  var TABLE_GRID_COLS = 8, TABLE_GRID_ROWS = 6;
   function buildInsert(b) {
-    var g = group(b, 'js.one.rib.gins');
-    button(g, 'js.one.rib.table', 'table', true, null, true);
-    button(g, 'js.one.rib.picture', 'picture', true, choosePicture, true);
-    button(g, 'js.one.rib.link', 'link', true, null, true);
+    var g = group(b, 'js.one.rib.gtables'), wrap = document.createElement('span'), menu, head, grid, k;
+    wrap.className = 'rcol';
+    g.appendChild(wrap);
+    menu = dropMenu(wrap, 'rtable');
+    controls.table = button(wrap, 'js.one.rib.table', 'table', true, function () {
+      tableGrid(head, grid, 0, 0);
+      menuToggle(menu);
+    }, true);
+    wrap.insertBefore(controls.table, menu);
+    head = document.createElement('div');
+    head.className = 'rmhead';
+    menu.appendChild(head);
+    grid = document.createElement('div');
+    grid.className = 'rgrid';
+    grid.style.gridTemplateColumns = 'repeat(' + TABLE_GRID_COLS + ',16px)';
+    menu.appendChild(grid);
+    for (k = 0; k < TABLE_GRID_COLS * TABLE_GRID_ROWS; k++) {
+      (function (c, r) {
+        var sq = document.createElement('span');
+        sq.setAttribute('role', 'button');
+        sq.setAttribute('aria-label', c + ' \u00d7 ' + r);
+        sq.addEventListener('mouseover', function () { tableGrid(head, grid, c, r); });
+        sq.addEventListener('mousedown', function (e) { e.preventDefault(); });
+        sq.addEventListener('click', function () {
+          closeMenus(null);
+          restoreRange();
+          insertTable(r, c);
+        });
+        grid.appendChild(sq);
+      })(k % TABLE_GRID_COLS + 1, Math.floor(k / TABLE_GRID_COLS) + 1);
+    }
+    button(group(b, 'js.one.rib.gimages'), 'js.one.rib.picture', 'picture', true, choosePicture, true);
+    button(group(b, 'js.one.rib.glinks'), 'js.one.rib.link', 'link', true, null, true);
+  }
+  /* the grid: c columns and r rows marked, and said above it */
+  function tableGrid(head, grid, c, r) {
+    var k, sq = grid.children;
+    for (k = 0; k < sq.length; k++)
+      sq[k].className = k % TABLE_GRID_COLS < c && Math.floor(k / TABLE_GRID_COLS) < r ? 'on' : '';
+    head.textContent = c && r ? c + ' \u00d7 ' + r + ' ' + T('js.one.rib.table') : T('js.one.rib.instable');
   }
   /* Draw, as OneNote for Windows has it (above, "ink: the Draw tab"):
    * Tools - Type, Lasso Select, Panning Hand, the eraser and its sizes, the
    * favourite pens with the built-in ones in their menu, Color & Thickness;
    * Shapes - lines, shapes and axes, Lock Drawing Mode and Snap to Grid in
-   * their menu; Edit - Delete takes away what is chosen; and what this
-   * version does not do yet, greyed: Insert Space, Arrange, Rotate, Ink to
-   * Text and Ink to Math */
+   * their menu; Edit - Insert Space, Delete, Arrange and Rotate with their
+   * menus. Not Convert (Ink to Text, Ink to Math): OneNote for Windows
+   * hands ink to the handwriting recognition of Windows on the user's
+   * computer and Ink to Math to a service of Microsoft 365, neither of
+   * which a server of one's own has - OneNote for the web has no Ink to
+   * Text either. */
+  var ARRANGE_MENU = [['js.one.rib.bringfwd', 1], ['js.one.rib.bringfront', 0], ['js.one.rib.sendbwd', 2],
+                      ['js.one.rib.sendback', 3]];
+  var ROTATE_MENU = [['js.one.rib.rotright', 0], ['js.one.rib.rotleft', 1], ['js.one.rib.fliph', 2],
+                     ['js.one.rib.flipv', 3]];
+  /* a button with its menu below it (items: [text, value]), each item
+   * doing act(value) */
+  function menuButton(parent, key, draw, cls, items, act) {
+    var wrap = document.createElement('span'), menu, b, k;
+    wrap.className = 'rcol';
+    parent.appendChild(wrap);
+    menu = dropMenu(wrap, cls);
+    b = button(wrap, key, draw, true, function () { menuToggle(menu); });
+    wrap.insertBefore(b, menu);
+    b.appendChild(document.createTextNode('\u25be'));
+    for (k = 0; k < items.length; k++) {
+      (function (v) {
+        button(menu, items[k][0], null, true, function () { act(v); });
+      })(items[k][1]);
+    }
+    return b;
+  }
   function buildDraw(b) {
     var g = group(b, 'js.one.rib.gdraw'), r1, stack, wrap, menu, gal, rows, pr1, pr2, grid, k, cw;
     r1 = document.createElement('div');
@@ -1892,15 +2256,12 @@
     })(menu);
     g = group(b, 'js.one.rib.gedit');
     r1 = row(g);
-    button(r1, 'js.one.rib.inspace', 'inspace', true, null);
+    inkCtl.space = button(r1, 'js.one.rib.inspace', 'inspace', true, function () { inkTool('space'); });
     inkCtl.del = button(r1, 'js.one.rib.delete', 'del', true, inkDelete);
-    inkCtl.del.disabled = true;
     r1 = row(g);
-    button(r1, 'js.one.rib.arrange', 'arrange', true, null);
-    button(r1, 'js.one.rib.rotate', 'rotate', true, null);
-    g = group(b, 'js.one.rib.gconvert');
-    button(row(g), 'js.one.rib.inktext', 'inktext', true, null);
-    button(row(g), 'js.one.rib.inkmath', 'inkmath', true, null);
+    inkCtl.arrange = menuButton(r1, 'js.one.rib.arrange', 'arrange', 'rarrange', ARRANGE_MENU, inkArrange);
+    inkCtl.rotate = menuButton(r1, 'js.one.rib.rotate', 'rotate', 'rrotate', ROTATE_MENU, inkRotate);
+    inkEditUi();
     inkUi();
   }
   function buildView(b) {
@@ -2073,11 +2434,13 @@
   }
   /* the paragraphs the selection touches, in an outline the page rebuilds */
   function selectedParas() {
-    var r = savedRange, out = [], box, ps, k;
+    var r = savedRange, out = [], box, cell, ps, k;
     if (!r) return out;
     box = elOf(r.startContainer, function (a) { return /(^| )el\b/.test(a.className); });
     if (!box || box.getAttribute('contenteditable') !== 'true') return out;
-    ps = paras(box);
+    /* in a table's cell: the cell's paragraphs */
+    cell = elOf(r.startContainer, function (a) { return a.nodeName === 'TD'; });
+    ps = paras(cell && box.contains(cell) ? cell : box);
     for (k = 0; k < ps.length; k++)
       if (r.intersectsNode ? r.intersectsNode(ps[k]) : ps[k].contains(r.startContainer)) out.push(ps[k]);
     return out;
@@ -2150,18 +2513,34 @@
   }
 
   /* ---- an outline's paragraphs, and their look ------------------------- */
+  /* the paragraphs and pictures of an outline - or of a table's cell -
+   * in their order; with its tables (blocks) */
   function paras(box) {
     var out = [], c;
     for (c = box.firstChild; c; c = c.nextSibling)
       if (c.nodeType === 1 && (c.nodeName === 'P' || c.nodeName === 'DIV' || c.nodeName === 'IMG')) out.push(c);
     return out;
   }
+  function blocks(box) {
+    var out = [], c;
+    for (c = box.firstChild; c; c = c.nextSibling)
+      if (c.nodeType === 1 && /^(P|DIV|IMG|TABLE)$/.test(c.nodeName)) out.push(c);
+    return out;
+  }
+  /* a table's cells, row by row (onehtml.c, table_html) */
+  function cellsOf(t) {
+    var out = [], r, c;
+    for (r = 0; r < t.rows.length; r++) for (c = 0; c < t.rows[r].cells.length; c++) out.push(t.rows[r].cells[c]);
+    return out;
+  }
   function paraOf(el) {
     return elOf(el, function (a) {
-      return (a.nodeName === 'P' || a.nodeName === 'DIV') && a.parentNode && /(^| )el\b/.test(a.parentNode.className);
+      return (a.nodeName === 'P' || a.nodeName === 'DIV') && a.parentNode &&
+             (a.parentNode.nodeName === 'TD' || /(^| )el\b/.test(a.parentNode.className));
     });
   }
-  function boxOfPara(p) { return p ? p.parentNode : null; }
+  /* the outline a paragraph is in, also one of a table's cell */
+  function boxOfPara(p) { return p ? elOf(p, function (a) { return /(^| )el\b/.test(a.className || ''); }) : null; }
   function levelOf(p) {
     var l = parseInt(p.getAttribute('data-l') || '1', 10);
     return l >= 1 && l <= 9 ? l : 1;
@@ -2170,9 +2549,11 @@
    * its indent, and the markers of its list: a number counts on while the
    * items of a number list follow each other at one level */
   function renumber(box) {
-    var ps = paras(box), count = [], prev = 0, k, l, li;
+    var ps = box ? blocks(box) : [], count = [], prev = 0, k, l, li, cs, j;
     if (!box) return;
     for (k = 0; k < ps.length; k++) {
+      /* a table: its cells' paragraphs from level 1, each cell by itself */
+      for (cs = ps[k].nodeName === 'TABLE' ? cellsOf(ps[k]) : [], j = 0; j < cs.length; j++) renumber(cs[j]);
       l = levelOf(ps[k]);
       if (l > prev + 1) l = prev + 1;
       ps[k].setAttribute('data-l', String(l));
@@ -2337,24 +2718,13 @@
   var dirty = [], moves = [], sending = false, timer = null;
   function outlinesPending() { return dirty.length > 0 || moves.length > 0 || sending || inkPending(); }
   function prepare(box) {
-    var ps = paras(box), k;
+    var ps = blocks(box), k;
     box.setAttribute('contenteditable', 'true');
     box.setAttribute('spellcheck', 'true');
-    for (k = 0; k < ps.length; k++) {
-      if (ps[k].nodeName === 'IMG') ps[k].setAttribute('contenteditable', 'false');
-      else if (ps[k].getAttribute('data-k')) ps[k].oneShown = contentOf(ps[k]);
-    }
+    for (k = 0; k < ps.length; k++) shown(ps[k]);
     box.addEventListener('input', function () { touched(box); });
     box.addEventListener('focusout', function () { if (dirty.indexOf(box) >= 0) flush(); });
-    box.addEventListener('keydown', function (e) {
-      /* Tab a level in, Shift+Tab a level out, as in OneNote */
-      if (e.keyCode === 9) {
-        e.preventDefault();
-        var sel = window.getSelection();
-        if (sel && sel.rangeCount) savedRange = sel.getRangeAt(0).cloneRange();
-        setLevel(e.shiftKey ? -1 : 1);
-      }
-    });
+    tabKey(box);
     box.addEventListener('paste', function (e) {
       /* pasted as text: its lines as paragraphs the browser makes */
       var data = e.clipboardData || window.clipboardData, t;
@@ -2367,6 +2737,80 @@
   var k0;
   try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) { /* older browsers */ }
   for (k0 = 0; k0 < boxes.length; k0++) prepare(boxes[k0]);
+  /* Tab a level in, Shift+Tab a level out, as in OneNote; in a table's
+   * cell Tab goes to the next cell - from the last one to a new row - and
+   * Shift+Tab to the one before: in an outline of the page and in a new
+   * one (newBox) */
+  function tabKey(box) {
+    box.addEventListener('keydown', function (e) {
+      var sel = window.getSelection(), cell;
+      if (e.keyCode === 9) {
+        e.preventDefault();
+        if (sel && sel.rangeCount) savedRange = sel.getRangeAt(0).cloneRange();
+        cell = savedRange ? elOf(savedRange.startContainer, function (a) { return a.nodeName === 'TD'; }) : null;
+        if (cell && box.contains(cell)) cellStep(box, cell, e.shiftKey ? -1 : 1);
+        else setLevel(e.shiftKey ? -1 : 1);
+      }
+    });
+  }
+  /* what a paragraph, a picture or a table holds as the page shows it,
+   * kept to tell later whether it changed: a text's runs (contentOf); a
+   * table's size, its borders and each cell's paragraphs with their levels
+   * and lists - a table that changed is written anew, one that did not is
+   * kept by its identity (describeParas) */
+  function shown(b) {
+    var cs, k, ps, j;
+    if (b.nodeName === 'IMG') b.setAttribute('contenteditable', 'false');
+    else if (b.nodeName === 'TABLE') {
+      b.oneShown = tableShown(b);
+      for (cs = cellsOf(b), k = 0; k < cs.length; k++)
+        for (ps = paras(cs[k]), j = 0; j < ps.length; j++) shown(ps[j]);
+    } else if (b.getAttribute('data-k')) b.oneShown = contentOf(b);
+  }
+  function tableShown(t) {
+    var cs = cellsOf(t), out = [t.rows.length, cs.length, / nb\b/.test(' ' + t.className)], k, ps, j;
+    for (k = 0; k < cs.length; k++)
+      for (ps = paras(cs[k]), j = 0; j < ps.length; j++)
+        out.push(k + '|' + ps[j].nodeName + '|' + levelOf(ps[j]) + '|' + (ps[j].getAttribute('data-li') || '') + '|' +
+                 (ps[j].nodeName === 'IMG' ? ps[j].getAttribute('data-c') : contentOf(ps[j])));
+    return out.join('\n');
+  }
+  /* an empty paragraph of the style Normal, as a new cell holds one */
+  function emptyPara() {
+    var p = document.createElement('p');
+    p.setAttribute('data-l', '1');
+    p.setAttribute('data-s', '0');
+    styleParagraph(p, 0);
+    p.appendChild(document.createElement('br'));
+    return p;
+  }
+  /* the caret at the start of el */
+  function caretIn(el) {
+    var r = document.createRange(), sel = window.getSelection();
+    r.setStart(el, 0);
+    r.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(r);
+    savedRange = r.cloneRange();
+  }
+  /* Tab in a table's cell: the next cell (step 1) or the one before (-1);
+   * past the last a new row, as OneNote adds one */
+  function cellStep(box, cell, step) {
+    var t = elOf(cell, function (a) { return a.nodeName === 'TABLE'; }), cs = cellsOf(t), k = cs.indexOf(cell) + step;
+    var row, j, td;
+    if (k >= cs.length) {
+      row = t.rows[t.rows.length - 1].cloneNode(false);
+      for (j = 0; j < t.rows[0].cells.length; j++) {
+        td = document.createElement('td');
+        td.appendChild(emptyPara());
+        row.appendChild(td);
+      }
+      t.rows[t.rows.length - 1].parentNode.appendChild(row);
+      cs = cellsOf(t);
+      touched(box);
+    }
+    if (k >= 0) caretIn(paras(cs[k])[0] || cs[k]);
+  }
   function touched(box) {
     if (!box || !box.getAttribute('data-o')) return;
     if (dirty.indexOf(box) < 0) dirty.push(box);
@@ -2390,7 +2834,7 @@
     var c = box.firstChild, p = null, next;
     while (c) {
       next = c.nextSibling;
-      if (c.nodeType === 1 && (c.nodeName === 'P' || c.nodeName === 'DIV' || c.nodeName === 'IMG')) {
+      if (c.nodeType === 1 && /^(P|DIV|IMG|TABLE)$/.test(c.nodeName)) {
         p = null;
       } else if (c.nodeType === 3 && !p && /^[ \t\r\n]*$/.test(c.nodeValue)) {
         box.removeChild(c);
@@ -2413,28 +2857,36 @@
    * the server answers with (applyKeys) -, each with what it held as it was
    * sent (c; null for a picture) */
   function describeParas(box, lines, used, sent) {
-    var ps, fmts = [], plines = [], kept = {}, k, j, p, r, head, key, li, idx;
+    var ps, fmts = [], plines = [], kept = {}, k;
     sent = sent || [];
     normalize(box);
-    ps = paras(box);
     renumber(box);
+    ps = blocks(box);
     for (k = 0; k < ps.length; k++) {
-      p = ps[k];
-      li = p.getAttribute('data-li') === 'b' ? 1 : p.getAttribute('data-li') === 'n' ? 2 : 0;
-      head = 'para ' + levelOf(p) + ' ' + (parseInt(p.getAttribute('data-s') || '0', 10) || 0) + ' ' + li;
-      key = p.getAttribute(p.nodeName === 'IMG' ? 'data-c' : 'data-k');
-      if (p.nodeName === 'IMG') {
-        if (!key) continue;
+      if (ps[k].nodeName === 'TABLE') describeTable(ps[k], plines, fmts, kept, used, sent);
+      else describePara(ps[k], plines, fmts, kept, used, sent);
+    }
+    return lines.concat(fmts, plines).join('\n') + '\n';
+  }
+  /* the line of one paragraph or picture - of the outline or of a table's
+   * cell - and its runs: a picture and a paragraph as it was shown by its
+   * identity, any other with its runs (the formats they use added to
+   * fmts) */
+  function describePara(p, plines, fmts, kept, used, sent) {
+    var li = p.getAttribute('data-li') === 'b' ? 1 : p.getAttribute('data-li') === 'n' ? 2 : 0;
+    var head = 'para ' + levelOf(p) + ' ' + (parseInt(p.getAttribute('data-s') || '0', 10) || 0) + ' ' + li;
+    var key = p.getAttribute(p.nodeName === 'IMG' ? 'data-c' : 'data-k'), r, j, idx;
+    if (p.nodeName === 'IMG') {
+      if (key) {
         sent.push({ p: p, c: null });
         plines.push('para ' + levelOf(p) + ' 0 0 ' + key);
-        continue;
       }
+    } else if (key && !kept[key] && typeof p.oneShown === 'string' && contentOf(p) === p.oneShown) {
       sent.push({ p: p, c: contentOf(p) });
-      if (key && !kept[key] && typeof p.oneShown === 'string' && contentOf(p) === p.oneShown) {
-        kept[key] = 1;
-        plines.push(head + ' ' + key);
-        continue;
-      }
+      kept[key] = 1;
+      plines.push(head + ' ' + key);
+    } else {
+      sent.push({ p: p, c: contentOf(p) });
       used.push(p);
       /* changed: the identity it was shown with says which paragraph it
        * was - also for the second half of a paragraph split in two, which
@@ -2443,26 +2895,74 @@
       r = runsOf(p);
       for (j = 0; j < r.length; j++) {
         idx = fmts.indexOf(r[j].f);
-        if (idx < 0) { fmts.push(r[j].f); idx = fmts.length - 1; }
+        if (idx < 0) {
+          fmts.push(r[j].f);
+          idx = fmts.length - 1;
+        }
         plines.push('run ' + idx + ' ' + r[j].t);
       }
     }
-    return lines.concat(fmts, plines).join('\n') + '\n';
+  }
+  /* a table (lokworker.c, run_onechange: "table", "cell", "endtable"): kept
+   * by its identity where nothing of it changed since it was shown
+   * (tableShown), else written anew - its size, borders and each column as
+   * wide as it is shown (as the view wrote it, or a new table made it,
+   * where that is within two pixels: OneNote widens a column for what it
+   * holds), then each cell's paragraphs. Rows with fewer cells than the
+   * longest get empty ones, a cell without a paragraph an empty one: the
+   * server takes only whole tables */
+  function describeTable(t, plines, fmts, kept, used, sent) {
+    var key = t.getAttribute('data-t'), rows = t.rows.length, cols = 0;
+    var cg = t.getElementsByTagName('col'), w = [], k, j, ps, cs, now, px, td;
+    for (k = 0; k < rows; k++) cols = Math.max(cols, t.rows[k].cells.length);
+    for (k = 0; k < rows; k++) {
+      while (t.rows[k].cells.length < cols) {
+        td = document.createElement('td');
+        t.rows[k].appendChild(td);
+      }
+    }
+    cs = cellsOf(t);
+    for (k = 0; k < cs.length; k++) {
+      normalize(cs[k]);
+      if (!paras(cs[k]).length) cs[k].appendChild(emptyPara());
+    }
+    now = tableShown(t);
+    if (key && t.oneShown === now) {
+      sent.push({ p: t, c: null });
+      plines.push('para ' + levelOf(t) + ' 0 0 ' + key);
+    } else {
+      for (k = 0; k < cols; k++) {
+        px = t.rows[0].cells[k].offsetWidth;
+        w.push(cg[k] && Math.abs(parseFloat(cg[k].style.width) - px) <= 2
+               ? cg[k].getAttribute('data-w') || (parseFloat(cg[k].style.width) / HALF_INCH).toFixed(3)
+               : (Math.max(12, px) / HALF_INCH).toFixed(3));
+      }
+      sent.push({ p: t, c: null, t: now });
+      plines.push('table ' + levelOf(t) + ' ' + rows + ' ' + cols + ' ' + (/ nb\b/.test(' ' + t.className) ? 0 : 1) +
+                  ' ' + w.join(' '));
+      for (k = 0; k < cs.length; k++) {
+        plines.push('cell');
+        for (ps = paras(cs[k]), j = 0; j < ps.length; j++) describePara(ps[j], plines, fmts, kept, used, sent);
+      }
+      plines.push('endtable');
+    }
   }
   function blank(box) {
-    var ps, k;
+    var ps, k, any = false;
     normalize(box);
-    ps = paras(box);
-    for (k = 0; k < ps.length; k++) if (ps[k].nodeName === 'IMG' || runsOf(ps[k]).length) return false;
-    return true;
+    ps = blocks(box);
+    for (k = 0; k < ps.length; k++) any = any || /^(IMG|TABLE)$/.test(ps[k].nodeName) || runsOf(ps[k]).length > 0;
+    return !any;
   }
+
   /* the identities the server answered a change with (app.c,
    * onechange_answer: one per paragraph line, in their order) taken as the
    * paragraphs' own: a text paragraph gets its data-k, and what it held as
    * it was sent as what the section has under it - not what it holds now:
    * text typed while the change was on its way is then still a change, and
    * goes with the next one (the typing marked the outline again). A
-   * picture keeps its own (the server hands it back unchanged). false -
+   * picture and a kept table keep their own (the server hands it back
+   * unchanged); a table written anew takes its new one (data-t). false -
    * nothing taken - where the answer has none or not as many as lines went:
    * the caller then treats what went as new text as new. */
   function applyKeys(a, sent) {
@@ -2470,9 +2970,14 @@
     ok = Object.prototype.toString.call(keys) === '[object Array]' && keys.length === sent.length;
     for (k = 0; ok && k < keys.length; k++) ok = typeof keys[k] === 'string' && /^[0-9a-f]{32}\.[0-9]{1,10}$/.test(keys[k]);
     for (k = 0; ok && k < sent.length; k++) {
-      if (sent[k].c === null) continue;
-      sent[k].p.setAttribute('data-k', keys[k]);
-      sent[k].p.oneShown = sent[k].c;
+      if (sent[k].t) {
+        /* a table written anew: its new identity, and what it held then */
+        sent[k].p.setAttribute('data-t', keys[k]);
+        sent[k].p.oneShown = sent[k].t;
+      } else if (sent[k].c !== null) {
+        sent[k].p.setAttribute('data-k', keys[k]);
+        sent[k].p.oneShown = sent[k].c;
+      }
     }
     return ok;
   }
@@ -2566,6 +3071,7 @@
     box.style.width = (12 * HALF_INCH) + 'px';
     box.setAttribute('contenteditable', 'true');
     box.setAttribute('spellcheck', 'true');
+    tabKey(box);
     for (k = 0; k < lines.length; k++) {
       p = document.createElement('p');
       p.setAttribute('data-l', '1');
@@ -2576,6 +3082,7 @@
       box.appendChild(p);
     }
     cv.appendChild(box);
+    zTop(cv, box);
     g = pageKey(elOf(cv, function (a) { return a.nodeName === 'ARTICLE'; }));
     function send() {
       var used = [];
@@ -2594,6 +3101,69 @@
       box.focus();
     }
     return box;
+  }
+  /* ---- a new table: Insert, Table ---------------------------------------
+   * As OneNote inserts one: rows of empty cells, each column as wide as
+   * OneNote makes a new one (1.031 half-inches, which it widens for what a
+   * cell holds), its borders shown; after the paragraph the caret is in -
+   * at its level - where that is in an outline the page rewrites, else in
+   * a new outline below what the page shows, where its title begins; the
+   * caret in its first cell. It goes to the section as the outline's other
+   * changes do (describeTable). */
+  var TABLE_COL_HALF = '1.031';
+  function newTable(rows, cols) {
+    var t = document.createElement('table'), cg = document.createElement('colgroup'), tb = document.createElement('tbody');
+    var r, c, tr, td, col;
+    t.className = 'tb';
+    for (c = 0; c < cols; c++) {
+      col = document.createElement('col');
+      col.style.width = Math.round(parseFloat(TABLE_COL_HALF) * HALF_INCH) + 'px';
+      col.setAttribute('data-w', TABLE_COL_HALF);
+      cg.appendChild(col);
+    }
+    t.appendChild(cg);
+    for (r = 0; r < rows; r++) {
+      tr = document.createElement('tr');
+      for (c = 0; c < cols; c++) {
+        td = document.createElement('td');
+        td.appendChild(emptyPara());
+        tr.appendChild(td);
+      }
+      tb.appendChild(tr);
+    }
+    t.appendChild(tb);
+    return t;
+  }
+  function insertTable(rows, cols) {
+    var r = savedRange, t = newTable(rows, cols), box = null, b = null, art, cv, k, c, bottom = 0, ttl, x, at;
+    if (r) box = elOf(r.startContainer, function (a) { return /(^| )el\b/.test(a.className || ''); });
+    if (box && box.getAttribute('contenteditable') === 'true') {
+      /* the block of the outline the caret is in - a table's too: tables
+       * do not nest */
+      b = elOf(r.startContainer, function (a) { return a.parentNode === box; });
+      t.setAttribute('data-l', b && b.nodeType === 1 ? String(levelOf(b)) : '1');
+      box.insertBefore(t, b ? b.nextSibling : null);
+      renumber(box);
+      touched(box);
+    } else {
+      art = shownArticle();
+      cv = art ? art.querySelector('.cv') : null;
+      if (!cv || !pageKey(art)) return;
+      for (k = 0; k < cv.children.length; k++) {
+        c = cv.children[k];
+        if (/(^| )(el|ttl)( |$)/.test(c.className || '')) bottom = Math.max(bottom, (parseFloat(c.style.marginTop) || 0) + c.offsetHeight);
+      }
+      ttl = cv.querySelector('.ttl');
+      x = ttl ? parseFloat(ttl.style.marginLeft) || HALF_INCH : HALF_INCH;
+      at = { x: Math.round(x), y: Math.round(bottom + 24) };
+      at.hx = (at.x / HALF_INCH).toFixed(2);
+      at.hy = (at.y / HALF_INCH).toFixed(2);
+      box = newBox(cv, at, '');
+      while (box.firstChild) box.removeChild(box.firstChild);
+      t.setAttribute('data-l', '1');
+      box.appendChild(t);
+    }
+    caretIn(paras(t.rows[0].cells[0])[0]);
   }
   function emptyPlace(e, cv) {
     var t = e.target;
@@ -2840,26 +3410,37 @@
       grip.style.marginLeft = at.x + 'px';
     }
   }
-  /* let go: where it is, if not where it was, is queued for the section
-   * (flush sends the outlines' texts first, then the moves, one by one) */
+  /* box where it is now, if not where it was (was), queued for the
+   * section: true if it was (flush sends the outlines' texts first, then
+   * the moves, one by one) - for a drag here and for what the Draw tab
+   * moves (Lasso Select, Insert Space) */
+  function queueMove(box, was) {
+    var at = placeOfBox(box), g;
+    if (at.x === was.x && at.y === was.y) return false;
+    g = pageKey(elOf(box, function (a) { return a.nodeName === 'ARTICLE'; }));
+    moves.push({ box: box, was: was, gone: false,
+                 text: 'move ' + g + ' ' + (box.getAttribute('data-o') || box.getAttribute('data-p')) + ' ' +
+                       (at.x / HALF_INCH).toFixed(2) + ' ' + (at.y / HALF_INCH).toFixed(2) + '\n' });
+    return true;
+  }
+  /* let go: where it is goes to the section */
   function dragEnd() {
-    var d = drag, at, g;
+    var d = drag;
     drag = null;
     if (!d || !d.moved) return;
     body.className = body.className.replace(/ moving\b/g, '');
     d.box.className = d.box.className.replace(/ moving\b/g, '');
-    at = placeOfBox(d.box);
-    if (at.x === d.was.x && at.y === d.was.y) return;
-    g = pageKey(elOf(d.box, function (a) { return a.nodeName === 'ARTICLE'; }));
-    moves.push({ box: d.box, was: d.was,
-                 text: 'move ' + g + ' ' + (d.box.getAttribute('data-o') || d.box.getAttribute('data-p')) + ' ' +
-                       (at.x / HALF_INCH).toFixed(2) + ' ' + (at.y / HALF_INCH).toFixed(2) + '\n' });
-    flush();
+    if (queueMove(d.box, d.was)) flush();
   }
+  /* a move or a removal (the Draw tab's Delete) sent: a box moved goes
+   * back where it was if it was not saved; one taken away goes once it
+   * is, and is shown again if not */
   function sendMove(m) {
     sendChange(m.text, function (ok) {
-      if (!ok) setPlace(m.box, m.was);
-      if (gripFor === m.box) showGrip(m.box);
+      if (m.gone && ok && m.box.parentNode) m.box.parentNode.removeChild(m.box);
+      if (m.gone && !ok) m.box.style.display = '';
+      if (!m.gone && !ok) setPlace(m.box, m.was);
+      if (gripFor === m.box && !m.gone) showGrip(m.box);
       flush();
     });
   }

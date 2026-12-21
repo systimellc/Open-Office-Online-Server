@@ -11,7 +11,8 @@ read back - its structure here, its page as the server's own view shows it
     one_change_check.py lokworker section.one request.bin OP PAGE after.one
 
 OP is the change one_change_test made (rich, rewrite, rewrite-first,
-picture, remove, move, move-outline, ink, ink-move);
+picture, remove, move, move-outline, ink, ink-move, arrange, table,
+table-keep);
 PAGE the page's number from 1. Checked for every change:
   1. the host applies it (the expected storage index is the section's own);
   2. one cell changed - the page's: a new current revision built on the one
@@ -63,7 +64,29 @@ And for each change what the page shows:
            transparency), for each stroke its stroke, ink data and
            container with their properties, the paths the points;
   ink-move the dot's drawing gone and one with the dot 2 cm to the right,
-           the other two as they were.
+           the other two as they were;
+  arrange  the page's drawings under its title and boxes: the boxes and the
+           drawings as they were but for where each lies, which the view now
+           says of every box and drawing (z-index: onehtml.c, page_stacked,
+           as the page's order is no longer the order it writes them in) -
+           every drawing lower than every box, the drawings in their order
+           among themselves; the title, which the page holds apart from its
+           children, says nothing and lies under all; the request the page
+           node again, nothing new;
+  table    a new outline at 2, 30 half-inches (96, 1440 px), 14 wide: a
+           paragraph, a table with its borders, its columns 49, 144 and 120
+           px wide (1.031, 3 and 2.5 half-inches), two rows of three cells,
+           each with its row and column as text, the middle one of the second
+           row with a bullet a level deeper, the last one an empty line, the
+           table marked as one the editor may rewrite (data-t, data-l); a
+           paragraph after it. The request's objects as OneNote for Windows
+           writes a table: one table with its properties in OneNote's order
+           (its size, borders, widths, no column locked, its rows), two rows
+           of three cells each, every cell with the properties of an outline's
+           layout and its paragraphs' elements, written by "Test Author";
+  table-keep  that outline with its first paragraph changed and its table
+           kept: the same table (identity and cells) shown, no table, row or
+           cell object in the request.
 """
 import os
 import re
@@ -348,7 +371,13 @@ def main(argv):
         check(len(b1) == len(b0) - 1 and b1 == b0[:-1], "the page's last box is gone, every other one as it was")
     elif op in ("move", "move-outline"):
         # every box as it was but its place - one box at its new place,
-        # with the same identity and the same content
+        # with the same identity and the same content. Where a box moved
+        # above another that comes before it among the page's children,
+        # the order the view writes them in (by their offset) is no longer
+        # the order they lie in, and each says where it lies (z-index:
+        # onehtml.c, page_stacked): that is not their place
+        unz = lambda b: re.sub(r';z-index:[0-9]+', '', b)
+        b0, b1 = list(map(unz, b0)), list(map(unz, b1))
         unplaced = lambda b: re.sub(r'margin:[0-9]+px 0 0 [0-9]+px', 'margin:-', b)
         want = "margin:96px 0 0 288px" if op == "move" else "margin:1440px 0 0 240px"
         moved = [b for b in b1 if b not in b0]
@@ -357,6 +386,95 @@ def main(argv):
         check(len(moved) == 1 and want in moved[0] and
               ('data-p="' in moved[0] if op == "move" else 'data-o="' in moved[0]),
               "one box moved: the %s, now at %s" % ("picture" if op == "move" else "outline", want[7:]))
+    elif op == "table":
+        tb = b1[-1] if len(b1) == len(b0) + 1 else ""
+        check(b1[:-1] == b0 and tb.startswith('<div class="el" data-o="') and
+              'style="margin:1440px 0 0 96px;width:672px">' in tb,
+              "the page's other boxes as they were; the new outline at 96, 1440 px, 672 px wide, one the editor may "
+              "rewrite")
+        tab = re.search(r'<table class="tb" data-t="[0-9a-f]{32}\.[0-9]+" data-l="1"><colgroup>(.*?)</colgroup>\n'
+                        r'(.*?)</table>', tb, re.S)
+        cols = re.findall(r'<col style="width:([0-9]+)px">', tab.group(1)) if tab else []
+        rows = re.findall(r'<tr>(.*?)</tr>', tab.group(2), re.S) if tab else []
+        cells = [re.findall(r'<td>(.*?)</td>', r, re.S) for r in rows]
+        texts = [[[t for _, t in paras(c)] for c in r] for r in cells]
+        print("       %s | %s" % (cols, texts))
+        check(cols == ["49", "144", "120"] and len(rows) == 2 and [len(r) for r in cells] == [3, 3],
+              "a table with its borders, its columns 49, 144 and 120 px wide, two rows of three cells")
+        check(texts == [[["R1 C1"], ["R1 C2"], ["R1 C3"]], [["R2 C1"], ["R2 C2", "nested"], ["<br>"]]] and
+              'data-l="2"' in cells[1][1] and paras(cells[1][1])[0][0].count('data-l="1"') == 1,
+              "each cell with its text; the second row's middle cell with a paragraph a level deeper; the last an "
+              "empty line")
+        ps = paras(re.sub(r'<table.*?</table>\n', '', tb, flags=re.S))
+        check([t for _, t in ps] == ["Above the table", "Below the table"] and tb.index("Above") < tb.index("<table") <
+              tb.index("Below"), "a paragraph above the table, one below it")
+        objs = P.request_objects(req)
+        by = {}
+        for k, o in objs.items():
+            by.setdefault(o.get("jcid"), []).append((k, o))
+        tables, trs, tds = by.get(0x00060022, []), by.get(0x00060023, []), by.get(0x00060024, [])
+        tp = P.object_props(tables[0][1]) if len(tables) == 1 else {}
+        f32 = lambda v: struct.pack("<f", v)
+        check(list(tp) == [0x14001D7A, 0x14001D57, 0x14001D58, 0x08001D5E, 0x1C001D66, 0x1C001D7D, 0x24001C20] and
+              tp[0x14001D57] == 2 and tp[0x14001D58] == 3 and tp[0x08001D5E] is True and
+              tp[0x1C001D66] == b"\x03" + f32(1.031) + f32(3.0) + f32(2.5) and tp[0x1C001D7D] == b"\x03\x00" and
+              tp[0x24001C20] == [k for k, _ in trs],
+              "one table, as OneNote for Windows writes one: its time, size, borders, widths, no column locked, its "
+              "two rows (%r)" % {hex(k): v for k, v in tp.items()})
+        rp = [P.object_props(o) for _, o in trs]
+        check(len(trs) == 2 and all(list(r) == [0x14001D7A, 0x24001C20] and len(r[0x24001C20]) == 3 for r in rp) and
+              sum((r[0x24001C20] for r in rp), []) == [k for k, _ in tds],
+              "two rows, each its time and its three cells")
+        cp = [P.object_props(o) for _, o in tds]
+        indents = bytes.fromhex("04000000" "0000003f" "00000000" "0000403f" "0000403f")
+        check(len(tds) == 6 and all(list(c) == [0x14001D7A, 0x24001C20, 0x1C001C12, 0x0C001C13, 0x0C001C03, 0x08001C91]
+                                    and c[0x1C001C12] == indents and c[0x0C001C13] == 0 and c[0x0C001C03] == 1 and
+                                    c[0x08001C91] is True and len(c[0x24001C20]) == 1 for c in cp),
+              "six cells, each with its time, its paragraph's element and the layout of an outline (indents, "
+              "alignment, child level, structure), as OneNote writes a cell")
+        who = authorship(req, pkg)
+        cellkeys = [key_of(a) for c in sum(cells, []) for a, _ in paras(c) if 'data-k="' in a]
+        check(len(cellkeys) == 7 and all(who.get(k, (None, None))[:2] == ("Test Author", "Test Author")
+                                         for k in cellkeys),
+              "every paragraph of the cells - six cells, one with two - written by \"Test Author\" (%d)"
+              % len(cellkeys))
+    elif op == "table-keep":
+        t0 = re.search(r'<table class="tb" data-t="([^"]+)".*?</table>', "".join(b0), re.S)
+        t1 = re.search(r'<table class="tb" data-t="([^"]+)".*?</table>', "".join(b1), re.S)
+        strip = lambda t: re.sub(r' data-a[a-z]="[^"]*"', '', t)
+        objs = P.request_objects(req)
+        jcids = [o.get("jcid") for o in objs.values()]
+        check(t0 and t1 and t0.group(1) == t1.group(1) and strip(t0.group(0)) == strip(t1.group(0)),
+              "the table kept: the same identity, the same cells")
+        check(">Above the kept table</p>" in "".join(b1) and ">Below the table</p>" in "".join(b1),
+              "its first paragraph changed, its last as it was")
+        check(not any(j in (0x00060022, 0x00060023, 0x00060024) for j in jcids),
+              "no table, row or cell object in the request (%s)" % sorted(set(hex(j) for j in jcids if j)))
+    elif op == "arrange":
+        # where an element lies: ";z-index:N" before its next property or
+        # the style's end (onehtml.c, box_html, ink_svg, page_html)
+        unz = lambda b: re.sub(r';z-index:[0-9]+(?=[;"])', '', b)
+        zs = lambda t: [int(z) for z in re.findall(r'z-index:([0-9]+)', t)]
+        d0, d1 = inks(v0[page - 1]), inks(v1[page - 1])
+        ttl = re.search(r'<div class="ttl" style="[^"]*"', v1[page - 1])
+        tz, bz, dz = zs(ttl.group(0)) if ttl else [], [zs(b[:b.index(">")]) for b in b1], \
+            [zs(a) for a, _ in d1]
+        check("z-index" not in v0[page - 1], "before: the page in the order the view writes it, no element saying "
+              "where it lies")
+        check(list(map(unz, b1)) == b0 and [(unz(a), ls) for a, ls in d1] == d0,
+              "the boxes and the drawings as they were, but for where each lies")
+        check(all(len(z) == 1 for z in bz + dz) and len(dz) == len(d0) >= 2,
+              "every box and drawing now says where it lies: %d box(es), %d drawings" % (len(bz), len(dz)))
+        flat = lambda zz: [z[0] for z in zz if z]
+        # the title is none of the children Arrange moves: the page holds
+        # it apart (StructureElementChildNodes), and the view writes it
+        # first, under everything, saying nothing of where it lies
+        check(tz == [] and flat(dz) == sorted(flat(dz)) and max(flat(dz) or [0]) < min(flat(bz) or [0]),
+              "every drawing under every box, the drawings in their order among themselves, the title saying "
+              "nothing - under all (title %r, boxes %r, drawings %r)" % (tz, flat(bz), flat(dz)))
+        objs = P.request_objects(req)
+        check(len(objs) == 1 and [o.get("jcid") for o in objs.values()] == [0x0006000B],
+              "the request: the page node again, with its children in their new order - nothing new")
     elif op in ("ink", "ink-move"):
         check(b1 == b0, "the page's boxes are as they were")
         d0, d1 = inks(v0[page - 1]), inks(v1[page - 1])

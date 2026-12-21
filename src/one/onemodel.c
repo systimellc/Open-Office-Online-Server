@@ -103,6 +103,15 @@
  * item; the objects referenced say what they set. Read by look_cb. */
 #define JCID_PARA_STYLE   0x0012004Du   /* jcidParagraphStyleObject(ForText)  */
 #define JCID_LIST         0x00060012u   /* jcidNumberListNode                 */
+#define JCID_TABLE        0x00060022u   /* jcidTableNode                      */
+#define JCID_TABLE_ROW    0x00060023u   /* jcidTableRowNode                   */
+#define JCID_TABLE_CELL   0x00060024u   /* jcidTableCellNode                  */
+#define PRID_TABLE_ROWS   0x14001D57u   /* RowCount                           */
+#define PRID_TABLE_COLS   0x14001D58u   /* ColumnCount                        */
+#define PRID_TABLE_BORDERS 0x08001D5Eu  /* TableBordersVisible (a boolean)    */
+#define PRID_TABLE_WIDTHS 0x1C001D66u   /* TableColumnWidths                  */
+#define PRID_TABLE_LOCKED 0x1C001D7Du   /* TableColumnsLocked                 */
+#define PRID_CELL_SHADING 0x14001E26u   /* CellShadingColor (a COLORREF)      */
 #define PRID_PARA_STYLE   0x2000342Cu   /* ParagraphStyle (one reference)     */
 #define PRID_RUN_FORMATS  0x24001E13u   /* TextRunFormatting (references)     */
 #define PRID_LIST_NODES   0x24001C26u   /* ListNodes (references)             */
@@ -179,6 +188,12 @@ typedef struct {
     double   ink_ux, ink_uy;      /*   ... and HIMETRIC per unit of each         */
     unsigned ink_has;
     one_rect margin;              /* a page's PageMarginOriginX/Y, in .x/.y      */
+    /* a table's size, borders and its columns' widths and locks (where in
+     * the image: offset and length, 0 for none), a cell's shading - as the
+     * node keeps them (onemodel.h) */
+    uint32_t tbl_rows, tbl_cols, tbl_borders, has_tbl_borders;
+    size_t   tbl_w_off, tbl_w_len, tbl_l_off, tbl_l_len;
+    uint32_t shade, has_shade;
     one_rect pos;
     struct dsc$descriptor_a kids;   /* eguid elements, from the zone ...     */
     size_t   nkids;                 /*   ... of which in use                 */
@@ -1244,6 +1259,7 @@ static void ink_dims(bobj *o, const struct dsc64$descriptor *v)
 *   2026-12-06  Bruli       Claude       A page's level and a section's colour
 *   2026-12-08  Bruli       Claude       A TextExtendedAscii value recorded for the writer too
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-21  Bruli       Claude       A table's size and columns, a cell's shading
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1315,6 +1331,14 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
         c->o->has_ink = 1;
     }
     else if (prid == PRID_INK_DIMS && type == ONE_PT_LEN_DATA) ink_dims(c->o, value);
+    else if (prid == PRID_TABLE_WIDTHS && type == ONE_PT_LEN_DATA) {
+        c->o->tbl_w_off = at;
+        c->o->tbl_w_len = len;
+    }
+    else if (prid == PRID_TABLE_LOCKED && type == ONE_PT_LEN_DATA) {
+        c->o->tbl_l_off = at;
+        c->o->tbl_l_len = len;
+    }
     else if (type == ONE_PT_LEN_DATA && !c->o->has_img &&
              $VMS_STATUS_SUCCESS(dsc64_view(&img, c->o->img, sizeof c->o->img)) && parse_ifndf(value, &img))
         c->o->has_img = 1;
@@ -1327,6 +1351,12 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
         }
     }
     else if (type == ONE_PT_4BYTES && len == 4 && prid == PRID_PAGE_LEVEL) c->o->level = rd_le32(value, 0);
+    else if (type == ONE_PT_4BYTES && len == 4 && prid == PRID_TABLE_ROWS) c->o->tbl_rows = rd_le32(value, 0);
+    else if (type == ONE_PT_4BYTES && len == 4 && prid == PRID_TABLE_COLS) c->o->tbl_cols = rd_le32(value, 0);
+    else if (type == ONE_PT_4BYTES && len == 4 && prid == PRID_CELL_SHADING) {
+        c->o->shade = rd_le32(value, 0);
+        c->o->has_shade = 1;
+    }
     else if (type == ONE_PT_4BYTES && len == 4 && prid == PRID_SECTION_COLOUR) {
         c->o->colour = rd_le32(value, 0);
         c->o->has_colour = 1;
@@ -1450,6 +1480,7 @@ static uint32_t look_style_id(const struct dsc64$descriptor *v)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       Reads an element's authors and time, an author object's name
 *   2026-12-20  Bruli       Claude       A pen's raster operation (MaskPen: a highlighter)
+*   2026-12-21  Bruli       Claude       TableBordersVisible
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1493,6 +1524,9 @@ static int look_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *v
     } else if (id == PRID_TEXT_RUN_IDX && t == ONE_PT_LEN_DATA) {
         o->ridx_off = at;
         o->ridx_len = (size_t) len;
+    } else if (id == PRID_TABLE_BORDERS && t == ONE_PT_BOOL) {
+        o->tbl_borders = (prid >> 31) & 1u;
+        o->has_tbl_borders = 1;
     } else if (t == ONE_PT_BOOL && (prid & 0x80000000u)) {
         if (id == PRID_BOLD) o->fmt.flags |= ONE_FMT_BOLD;
         else if (id == PRID_ITALIC) o->fmt.flags |= ONE_FMT_ITALIC;
@@ -1560,6 +1594,7 @@ static int look_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *v
 *   2026-12-18  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       Walks author objects too, so their names are read
+*   2026-12-21  Bruli       Claude       Walks tables too (their borders)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1572,7 +1607,7 @@ static void look_walk(builder *b, bobj *o, one_fcr pset)
     o->fmt.colour = ONE_FMT_COLOUR_NONE;
     o->fmt.highlight = ONE_FMT_COLOUR_NONE;
     if (o->jcid == JCID_RICH_TEXT || o->jcid == JCID_OUTLINE_ELEM || o->jcid == JCID_PARA_STYLE ||
-        o->jcid == JCID_LIST || o->jcid == JCID_AUTHOR) {
+        o->jcid == JCID_LIST || o->jcid == JCID_AUTHOR || o->jcid == JCID_TABLE) {
         mem_fill(&cx, 0, sizeof cx);
         blk_init(&cx.blk, capctx_BID, sizeof cx);
         cx.b = b;
@@ -2430,6 +2465,7 @@ static int pkg_object(void *user, const one_pkg_object *po)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-21  Bruli       Claude       Tables, rows and cells
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2445,6 +2481,9 @@ static one_kind map_kind(uint32_t jcid)
     case JCID_IMAGE:        return ONE_IMAGE;
     case JCID_INK:          return ONE_INK;
     case JCID_INK_STROKE:   return ONE_INK_STROKE;
+    case JCID_TABLE:        return ONE_TABLE;
+    case JCID_TABLE_ROW:    return ONE_TABLE_ROW;
+    case JCID_TABLE_CELL:   return ONE_TABLE_CELL;
     default:                return ONE_UNKNOWN;
     }
 }
@@ -2477,6 +2516,7 @@ static one_kind map_kind(uint32_t jcid)
 *   2026-12-18  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       Initialises the node's author name
+*   2026-12-21  Bruli       Claude       A table's widths and locks begin empty
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2493,6 +2533,8 @@ static one_node *new_node(builder *b, bobj *o)
      * start (zero bytes are not: the 64-bit form has its two marks) */
     dsc64_init(&n->image);
     dsc64_init(&n->ink);
+    dsc64_init(&n->tbl_widths);
+    dsc64_init(&n->tbl_locked);
     dsc64_init(&n->edit_text);
     dsc64_init(&n->author);
     /* ... and so are its arrays (an array descriptor has its class) */
@@ -2981,6 +3023,7 @@ static void look_node(builder *b, const bobj *o, one_node *n)
 *   2026-12-06  Bruli       Claude       Ink strokes decoded; the page margin
 *   2026-12-18  Bruli       Claude       How a paragraph looks read for its node (look_node)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-21  Bruli       Claude       A table's size, borders, widths and locks; a cell's shading
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3055,6 +3098,17 @@ static one_node *build_node(builder *b, const eguid *key, const struct dsc$descr
         n->ink_sy = (o->ink_has & INK_HAS_SY) ? o->ink_sy : 1.0f;
     }
     if (n->kind == ONE_PAGE) mem_move(&n->margin, &o->margin, sizeof n->margin);
+    if (n->kind == ONE_TABLE) {
+        n->tbl_rows = o->tbl_rows;
+        n->tbl_cols = o->tbl_cols;
+        n->tbl_borders = o->has_tbl_borders ? o->tbl_borders : 1u;
+        if (o->tbl_w_len) dsc64_part(&n->tbl_widths, &b->s->file, o->tbl_w_off, o->tbl_w_len);
+        if (o->tbl_l_len) dsc64_part(&n->tbl_locked, &b->s->file, o->tbl_l_off, o->tbl_l_len);
+    }
+    if (n->kind == ONE_TABLE_CELL) {
+        n->shade = o->shade;
+        n->has_shade = o->has_shade;
+    }
     {
         size_t k;
         for (k = 0; k < o->nkids; k++) {

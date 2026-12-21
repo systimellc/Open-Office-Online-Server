@@ -7011,6 +7011,9 @@ static int w_root_of(pkw *w, const one_xguid *osid, uint32_t role, one_xguid *ke
 #define KIDS_ONE    2   /* the new ones in place of the one named (match)  */
 #define KIDS_DROP   3   /* those named (wsplit.drop) taken away, the new
                          * ones after the last (ink: onepkg.h, one_pkg_ink) */
+#define KIDS_ORDER  4   /* those named (wsplit.drop) moved in the order
+                         * (wsplit.order: ONE_ARRANGE_*): onepkg.h,
+                         * one_pkg_arrange                                  */
 
 /* where a node's arrays are split for its new children: the objects it
  * references begin at after_count (behind their count); the new ones
@@ -7031,10 +7034,133 @@ typedef struct {
                                       * caller's table - read in no other
                                       * mode                              */
     struct dsc$descriptor_a made;    /* KIDS_DROP: the children kept, then
-                                      * the new ones - zone memory, which
-                                      * kids views then; the caller made it
-                                      * an empty view and gives it back   */
+                                      * the new ones; KIDS_ORDER: all of
+                                      * them in their new order - zone
+                                      * memory, which kids views then; the
+                                      * caller made it an empty view and
+                                      * gives it back                      */
+    unsigned int order;          /* KIDS_ORDER: how (ONE_ARRANGE_*)          */
 } wsplit;
+
+/*
+* Function: kids_named
+*
+* Description: 1 if element i of list (one_xguid) is one of named, else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       list       dsc$descriptor_a *  const           IN
+*       i          size_t              -               IN
+*       named      dsc$descriptor_a *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (the page's order changed: Arrange)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int kids_named(const struct dsc$descriptor_a *list, size_t i, const struct dsc$descriptor_a *named)
+{
+    one_xguid g, d;
+    size_t j;
+    int hit = 0;
+    arr_get(&g, sizeof g, list, i);
+    for (j = 0; !hit && j < arr_count(named); j++) {
+        arr_get(&d, sizeof d, named, j);
+        hit = xeq(&g, &d);
+    }
+    return hit;
+}
+
+/*
+* Function: kids_swap
+*
+* Description: Elements i and i + 1 of list (one_xguid) change places.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       list       dsc$descriptor_a *  const           IN
+*       i          size_t              -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (the page's order changed: Arrange)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void kids_swap(const struct dsc$descriptor_a *list, size_t i)
+{
+    one_xguid a, b;
+    arr_get(&a, sizeof a, list, i);
+    arr_get(&b, sizeof b, list, i + 1u);
+    arr_put(list, i, &b, sizeof b);
+    arr_put(list, i + 1u, &a, sizeof a);
+}
+
+/*
+* Function: kids_order
+*
+* Description: The first n elements of list - a node's children in their order,
+*              which for a page is the order they lie on one another, the last
+*              on top ([MS-ONE] 2.1.12, ElementChildNodes) - with those named
+*              moved as OneNote's Arrange moves what is chosen (onepkg.h,
+*              one_pkg_arrange): ONE_ARRANGE_FRONT after all the others,
+*              ONE_ARRANGE_BACK before them, ONE_ARRANGE_FORWARD each past the
+*              next child that is not named, ONE_ARRANGE_BACKWARD each before
+*              the one before it that is not named - those named keeping their
+*              order among themselves, and so do the others. Every step is a
+*              swap of two neighbours, so that nothing is lost or doubled.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       list       dsc$descriptor_a *  const           IN
+*       n          size_t              -               IN
+*       named      dsc$descriptor_a *  const           IN
+*       how        unsigned int        -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (the page's order changed: Arrange)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void kids_order(const struct dsc$descriptor_a *list, size_t n, const struct dsc$descriptor_a *named,
+                       unsigned int how)
+{
+    size_t i, j;
+    /* forward from the back, backward from the front: a child moved is not
+     * met again in the same pass */
+    for (i = n; how == ONE_ARRANGE_FORWARD && i > 1u; i--)
+        if (kids_named(list, i - 2u, named) && !kids_named(list, i - 1u, named)) kids_swap(list, i - 2u);
+    for (i = 1; how == ONE_ARRANGE_BACKWARD && i < n; i++)
+        if (kids_named(list, i, named) && !kids_named(list, i - 1u, named)) kids_swap(list, i - 1u);
+    /* to the front: each named child, from the back, past every child not
+     * named behind it; to the back: from the front, before every one before
+     * it */
+    for (i = n; how == ONE_ARRANGE_FRONT && i > 0; i--) {
+        for (j = i - 1u; j + 1u < n && kids_named(list, j, named) && !kids_named(list, j + 1u, named); j++)
+            kids_swap(list, j);
+    }
+    for (i = 0; how == ONE_ARRANGE_BACK && i < n; i++) {
+        for (j = i; j > 0 && kids_named(list, j, named) && !kids_named(list, j - 1u, named); j--)
+            kids_swap(list, j - 1u);
+    }
+}
 
 /*
 * Function: w_set_children
@@ -7050,16 +7176,18 @@ typedef struct {
 *              - the kept ones and the new ones become a list of their own
 *              (sp->made, zone memory, which sp->kids views afterwards) that
 *              takes the place of all of them, as KIDS_ALL does, and a child
-*              named that the node does not have is ONE_E_GONE - or that
-*              property added where the node has none (a section has no page
-*              series by default, [MS-ONE] 2.2.48, and a page with nothing but
-*              its title has no element children). The set is read as
-*              [MS-ONESTORE] 2.6 lays it out: the stream of object references
-*              (OIDs) and, where present, of object spaces and contexts; the
-*              count of properties, their IDs, their values. A property's
-*              objects are its CompactIDs in OIDs, in the order of the IDs
-*              (2.6.1), an ObjectID one, an ArrayOfObjectIDs as many as its
-*              value says; so the new references go in where those of
+*              named that the node does not have is ONE_E_GONE; with KIDS_ORDER
+*              all of them in a list of their own in the same way, those that
+*              sp->drop names moved in it as sp->order says (kids_order), the
+*              same ONE_E_GONE - or that property added where the node has none
+*              (a section has no page series by default, [MS-ONE] 2.2.48, and a
+*              page with nothing but its title has no element children). The
+*              set is read as [MS-ONESTORE] 2.6 lays it out: the stream of
+*              object references (OIDs) and, where present, of object spaces
+*              and contexts; the count of properties, their IDs, their values.
+*              A property's objects are its CompactIDs in OIDs, in the order of
+*              the IDs (2.6.1), an ObjectID one, an ArrayOfObjectIDs as many as
+*              its value says; so the new references go in where those of
 *              ElementChildNodes are, the array's count and the OIDs count
 *              change by as many as were added and taken away. The same place
 *              in the object's Extended GUID array takes the new children's
@@ -7096,6 +7224,7 @@ typedef struct {
 *   2026-12-18  Bruli       Claude       Any node, any number of new children, in place of all or of one (outlines rewritten, things taken away)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       KIDS_DROP: the children named taken away, the new ones after those kept
+*   2026-12-21  Bruli       Claude       KIDS_ORDER: the children in a new order (Arrange: kids_order)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7198,8 +7327,9 @@ static int w_set_children(pkw *w, struct dsc64$descriptor *pset, uint64_t *nref,
     from = how == KIDS_APPEND ? last : first;
     to = last;
     /* KIDS_DROP: room for the children that stay and the new ones, which
-     * replace them all (one more, so that the room is never of none) */
-    if (how == KIDS_DROP) {
+     * replace them all; KIDS_ORDER for all of them (one more, so that the
+     * room is never of none) */
+    if (how == KIDS_DROP || how == KIDS_ORDER) {
         ARR_IN(&sp->drop);
         if (!$VMS_STATUS_SUCCESS(arr_get1(&sp->made, sizeof(one_xguid), (size_t) (last - first) + n + 1u, w->p.zone))) {
             W_FAIL(w, ONE_E_NOMEM, "out of memory");
@@ -7230,6 +7360,14 @@ static int w_set_children(pkw *w, struct dsc64$descriptor *pset, uint64_t *nref,
             if (hit) dropped++;
             else arr_put(&sp->made, kept++, &g, sizeof g);
         }
+        if (how == KIDS_ORDER && k >= first && k < last) {
+            /* every child, in its place; those named counted */
+            for (j = 0; j < arr_count(&sp->drop); j++) {
+                arr_get(&d, sizeof d, &sp->drop, j);
+                if (xeq(&g, &d)) dropped++;
+            }
+            arr_put(&sp->made, kept++, &g, sizeof g);
+        }
         if (how == KIDS_ONE && to == from && k >= first && k < last && xeq(&g, match)) {
             /* the one to replace: from this one to the next */
             from = (uint32_t) k;
@@ -7255,6 +7393,17 @@ static int w_set_children(pkw *w, struct dsc64$descriptor *pset, uint64_t *nref,
     if (how == KIDS_DROP && dropped != arr_count(&sp->drop)) {
         W_FAIL(w, ONE_E_GONE, "cobalt: ink to be taken away is not on the page any more");
         return 0;
+    }
+    /* KIDS_ORDER: each child named found once, then all of them in their
+     * new order in the place of all of them */
+    if (how == KIDS_ORDER && dropped != arr_count(&sp->drop)) {
+        W_FAIL(w, ONE_E_GONE, "cobalt: what is to be arranged is not on the page any more");
+        return 0;
+    }
+    if (how == KIDS_ORDER) {
+        kids_order(&sp->made, kept, &sp->drop, sp->order);
+        n = kept;
+        arr_head(&sp->kids, &sp->made, n);
     }
     if (how == KIDS_DROP) {
         for (j = 0; j < n; j++) {
@@ -8080,6 +8229,33 @@ done:
  *                           BLOB data element of their own ([MS-FSSHTTPB]
  *                           2.2.1.12.8), as the host's answers carry them.
  *
+ * A table ([MS-ONE] 2.2.27 to 2.2.29), from 1.0.1500, as OneNote for
+ * Windows writes one (every table of the sections seen, 1646 of them, has
+ * these properties, in this order but for the last two):
+ *
+ *   jcidOutlineElementNode  the paragraph: as a text's, its content the table;
+ *   jcidTableNode           LastModifiedTime; RowCount; ColumnCount;
+ *                           TableBordersVisible; TableColumnWidths (a count of
+ *                           columns in one byte, then each width, a float in
+ *                           half-inches); TableColumnsLocked (the count, then a
+ *                           bit a column, set where its width is fixed - none
+ *                           here: OneNote widens such a column to what it
+ *                           holds); ElementChildNodes: the rows;
+ *   jcidTableRowNode        LastModifiedTime; ElementChildNodes: its cells;
+ *   jcidTableCellNode       LastModifiedTime; ElementChildNodes: the elements
+ *                           of its paragraphs of level 1, which hold those
+ *                           below them as an outline's do;
+ *                           RgOutlineIndentDistance, BodyTextAlignment,
+ *                           OutlineElementChildLevel 1, EnforceOutlineStructure
+ *                           - a cell is laid out as an outline is, with the
+ *                           indents of the model's body outlines (17110 of
+ *                           17850 cells seen have them, the rest only a few
+ *                           of the three bytes of no meaning different).
+ *
+ * A new table's columns are as wide as the editor makes them; OneNote's own
+ * new ones are 1.031 half-inches. A table kept by its identity is left as it
+ * is, cells and all; one whose text changed is written anew.
+ *
  * What the model's objects also have and new ones go without: a text's
  * language (RichEditTextLangID: a reader takes the user's), its alignment
  * (ParagraphAlignment: left by default), properties of the model's pictures
@@ -8120,6 +8296,14 @@ done:
 #define PRID_FDO_GUID     0x1C00343Eu   /* FileDataObject_GUID                */
 #define PRID_FDO_EXT      0x1C003424u   /* the file's extension               */
 #define JCID_IMAGE        0x00060011u   /* jcidImageNode                      */
+#define JCID_TABLE        0x00060022u   /* jcidTableNode                      */
+#define JCID_TABLE_ROW    0x00060023u   /* jcidTableRowNode                   */
+#define JCID_TABLE_CELL   0x00060024u   /* jcidTableCellNode                  */
+#define PRID_TABLE_ROWS   0x14001D57u   /* RowCount                           */
+#define PRID_TABLE_COLS   0x14001D58u   /* ColumnCount                        */
+#define PRID_TABLE_BORDERS 0x08001D5Eu  /* TableBordersVisible                */
+#define PRID_TABLE_WIDTHS 0x1C001D66u   /* TableColumnWidths                  */
+#define PRID_TABLE_LOCKED 0x1C001D7Du   /* TableColumnsLocked                 */
 #define JCID_LIST         0x00060012u   /* jcidNumberListNode                 */
 #define JCID_PICTURE_FILE 0x00080039u   /* jcidPictureContainer14             */
 #define BODY_ALIGN_SELF   9u            /* the model's body outlines' LayoutAlignmentSelf */
@@ -8896,6 +9080,76 @@ static void w_list_object(const pkw *w, nchange *ch, uint32_t kind, one_xguid *k
 }
 
 /*
+* Function: spec_tables
+*
+* Description: 1 if every new table of the outline spec keeps the rules of
+*              one_para (onepkg.h): of 1 to ONE_TABLE_ROWS_MAX rows and 1 to
+*              ONE_TABLE_COLS_MAX columns, its borders 0 or 1, no text, its
+*              columns' widths inside the spec's widths, each from
+*              ONE_TABLE_WIDTH_MIN to OL_WIDTH_MAX half-inches; followed at
+*              once by the paragraphs of its cells - each naming it, in the
+*              cell the paragraph before it is in and at most a level deeper,
+*              or in the next cell and of level 1 - until every cell has had
+*              one; no table in a cell, and no cell's paragraph anywhere else.
+*              A kept table is a paragraph as any other. 0 otherwise.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       spec       one_outline_spec *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if spec is not
+*               a valid one_outline_spec.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (tables)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int spec_tables(const one_outline_spec *spec)
+{
+    BLK_IN(spec, one_outline_spec);
+    one_para p;
+    float wv;
+    size_t i, k, npara = arr_count(&spec->paras), nwidth = arr_count(&spec->widths), table = 0, ncells = 0;
+    size_t started = 0;
+    uint32_t cprev = 0;
+    int ok = 1, open = 0;
+    for (i = 0; ok && i < npara; i++) {
+        arr_get(&p, sizeof p, &spec->paras, i);
+        if (p.in_table) {
+            /* a cell's paragraph: of the table being read, in the cell the
+             * one before it is in, or in the next one */
+            ok = open && p.in_table == table + 1u && !p.rows && !p.cols &&
+                 ((started && p.cell + 1u == started && p.level <= cprev + 1u) ||
+                  (p.cell == started && started < ncells && p.level == 1u));
+            if (ok && p.cell == started) started++;
+            cprev = p.level;
+        } else {
+            /* the table before, where there was one, had all its cells */
+            ok = !open || started == ncells;
+            open = p.rows != 0 || p.cols != 0;
+            if (ok && open) {
+                ok = !p.keep && p.rows >= 1u && p.rows <= ONE_TABLE_ROWS_MAX && p.cols >= 1u &&
+                     p.cols <= ONE_TABLE_COLS_MAX && p.borders <= 1u && p.text_len == 0 && p.width_at <= nwidth &&
+                     p.cols <= nwidth - p.width_at;
+                for (k = 0; ok && k < p.cols; k++) {
+                    arr_get(&wv, sizeof wv, &spec->widths, p.width_at + k);
+                    ok = wv >= ONE_TABLE_WIDTH_MIN && wv <= OL_WIDTH_MAX;
+                }
+                table = i;
+                ncells = (size_t) p.rows * p.cols;
+                started = 0;
+            }
+        }
+    }
+    return ok && (!open || started == ncells);
+}
+
+/*
 * Function: spec_check
 *
 * Description: 1 if the outline spec keeps the rules one_pkg_put_outline names
@@ -8909,7 +9163,9 @@ static void w_list_object(const pkw *w, nchange *ch, uint32_t kind, one_xguid *k
 *              each naming one of the spec's formats; each format with its
 *              known flags only, a size from 2 to 400 half-points or none, a
 *              font's name of printable ASCII padded with zeros; at most
-*              OL_FMTS_MAX formats. 0 otherwise, with the reason in *why.
+*              OL_FMTS_MAX formats; each new table as spec_tables says (a
+*              cell's paragraph steps from the one before it in its cell, not
+*              from the outline's). 0 otherwise, with the reason in *why.
 *
 * Parameters:
 *
@@ -8925,6 +9181,7 @@ static void w_list_object(const pkw *w, nchange *ch, uint32_t kind, one_xguid *k
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (outlines through cobalt)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-21  Bruli       Claude       A cell's paragraph steps from its cell's; new tables checked (spec_tables)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8932,6 +9189,7 @@ static void w_list_object(const pkw *w, nchange *ch, uint32_t kind, one_xguid *k
 static int spec_check(const one_outline_spec *spec, const struct dsc$descriptor **why)
 {
     BLK_IN(spec, one_outline_spec);
+    ARR_IN(&spec->widths);
     ARR_IN(&spec->paras);
     ARR_IN(&spec->runs);
     ARR_IN(&spec->fmts);
@@ -8962,8 +9220,10 @@ static int spec_check(const one_outline_spec *spec, const struct dsc$descriptor 
     }
     for (i = 0; ok && i < npara; i++) {
         arr_get(&p, sizeof p, &spec->paras, i);
-        ok = p.level >= 1u && p.level <= ONE_LEVEL_MAX && p.level <= prev + 1u && p.style < ONE_STYLE_COUNT &&
-             p.list <= ONE_LIST_NUMBER && p.keep <= 1u;
+        /* a cell's paragraph steps from the one before it in its cell
+         * (spec_tables), any other from the outline's paragraph before it */
+        ok = p.level >= 1u && p.level <= ONE_LEVEL_MAX && (p.in_table || p.level <= prev + 1u) &&
+             p.style < ONE_STYLE_COUNT && p.list <= ONE_LIST_NUMBER && p.keep <= 1u;
         if (ok && !p.keep) {
             uint64_t units = p.text_len / 2u, last = 0;
             ok = !(p.text_len & 1u) && p.text_len <= OL_TEXT_MAX && p.text_at <= tlen &&
@@ -8976,10 +9236,14 @@ static int spec_check(const one_outline_spec *spec, const struct dsc$descriptor 
             }
             ok = ok && last == units;
         }
-        prev = p.level;
+        if (!p.in_table) prev = p.level;
     }
     if (!ok) {
         ONE_WHY(why, "a paragraph of a wrong level, style or list, or whose text or runs do not add up");
+        return 0;
+    }
+    if (!spec_tables(spec)) {
+        ONE_WHY(why, "a table of a wrong size or column width, or whose cells' paragraphs do not follow it in order");
         return 0;
     }
     return 1;
@@ -9029,6 +9293,111 @@ static int spec_formatted(const one_outline_spec *spec, const one_para *p)
 }
 
 /*
+* Function: ch_table
+*
+* Description: The properties of the new table of paragraph i of spec in ch
+*              ("tables": as OneNote for Windows writes one), whose objects
+*              ch_outline made after the paragraph's element (elem: each
+*              paragraph's element's place in ch->obj): the table, then each
+*              row followed by its cells. The table its size, its borders, its
+*              columns' widths (TableColumnWidths: their count in a byte, then
+*              a float each) and that none is locked (TableColumnsLocked: the
+*              count, then a bit a column), its rows; a row its cells; a cell
+*              the elements of its paragraphs of level 1 (parent: npara + 1,
+*              the cell, for those; refs is room for the references, at least
+*              as many as there are paragraphs) and the layout of an outline.
+*              t32 the time (Time32). spec_check let only what fits through.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       ch         nchange *           -               IN/OUT
+*       spec       one_outline_spec *  const           IN
+*       i          size_t              -               IN
+*       elem       dsc$descriptor_a *  const           IN
+*       parent     dsc$descriptor_a *  const           IN
+*       refs       dsc$descriptor_a *  const           IN
+*       t32        uint32_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if ch is not a
+*               valid nchange or spec is not a valid one_outline_spec.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (tables)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void ch_table(nchange *ch, const one_outline_spec *spec, size_t i, const struct dsc$descriptor_a *elem,
+                     const struct dsc$descriptor_a *parent, const struct dsc$descriptor_a *refs, uint32_t t32)
+{
+    BLK_IN(ch, nchange);
+    BLK_IN(spec, one_outline_spec);
+    uint8_t widths_[1u + 4u * ONE_TABLE_COLS_MAX], locked_[1u + (ONE_TABLE_COLS_MAX + 7u) / 8u];
+    struct dsc64$descriptor wv, lv;
+    struct dsc$descriptor d;
+    struct dsc$descriptor_a head;
+    one_para p, q;
+    float f;
+    size_t at, r, c, k, n, rowat, npara = arr_count(&spec->paras);
+    nobj *t, *m;
+
+    arr_get(&p, sizeof p, &spec->paras, i);
+    at = arr_sz(elem, i) + 1u;
+    t = nobj_at(&ch->obj, at);
+    nset_u32(t, PRID_LAST_MODIFIED, t32);
+    nset_u32(t, PRID_TABLE_ROWS, p.rows);
+    nset_u32(t, PRID_TABLE_COLS, p.cols);
+    nset_bool(t, PRID_TABLE_BORDERS, p.borders != 0u);
+    mem_fill(widths_, 0, sizeof widths_);
+    mem_fill(locked_, 0, sizeof locked_);
+    dsc64_view(&wv, widths_, sizeof widths_);
+    dsc64_view(&lv, locked_, sizeof locked_);
+    wr_u8(&wv, 0, (uint8_t) p.cols);
+    for (c = 0; c < p.cols; c++) {
+        arr_get(&f, sizeof f, &spec->widths, p.width_at + c);
+        wr_le32(&wv, 1u + 4u * c, f32_bits(f));
+    }
+    (void) dsc64_text(&d, &wv, 0, 1u + 4u * p.cols);
+    nset_raw(t, PRID_TABLE_WIDTHS, &d);
+    wr_u8(&lv, 0, (uint8_t) p.cols);
+    (void) dsc64_text(&d, &lv, 0, 1u + (p.cols + 7u) / 8u);
+    nset_raw(t, PRID_TABLE_LOCKED, &d);
+    /* the rows: each after the row before and its cells */
+    for (r = 0; r < p.rows; r++)
+        arr_put(refs, r, &nobj_at(&ch->obj, at + 1u + r * (1u + p.cols))->key, sizeof(one_xguid));
+    arr_head(&head, refs, p.rows);
+    nset_refs(t, PRID_ELEMENT_CHILDREN, &head);
+    for (r = 0; r < p.rows; r++) {
+        rowat = at + 1u + r * (1u + p.cols);
+        m = nobj_at(&ch->obj, rowat);
+        nset_u32(m, PRID_LAST_MODIFIED, t32);
+        for (c = 0; c < p.cols; c++) arr_put(refs, c, &nobj_at(&ch->obj, rowat + 1u + c)->key, sizeof(one_xguid));
+        arr_head(&head, refs, p.cols);
+        nset_refs(m, PRID_ELEMENT_CHILDREN, &head);
+        for (c = 0; c < p.cols; c++) {
+            m = nobj_at(&ch->obj, rowat + 1u + c);
+            nset_u32(m, PRID_LAST_MODIFIED, t32);
+            /* its paragraphs of level 1, in their order */
+            n = 0;
+            for (k = i + 1u; k < npara; k++) {
+                arr_get(&q, sizeof q, &spec->paras, k);
+                if (q.in_table == i + 1u && q.cell == r * p.cols + c && arr_sz(parent, k) == npara + 1u)
+                    arr_put(refs, n++, &nobj_at(&ch->obj, arr_sz(elem, k))->key, sizeof(one_xguid));
+            }
+            arr_head(&head, refs, n);
+            nset_refs(m, PRID_ELEMENT_CHILDREN, &head);
+            nset_bytes(m, PRID_INDENTS, &K_BODY_INDENTS);
+            nset_small(m, PRID_BODY_ALIGN, 0u);
+            nset_small(m, PRID_CHILD_LEVEL, 1u);
+            nset_bool(m, PRID_ENFORCE_STRUCTURE, 1);
+        }
+    }
+}
+
+/*
 * Function: ch_outline
 *
 * Description: The objects of the outline spec in ch (the comment "changes to a
@@ -9039,18 +9408,20 @@ static int spec_formatted(const one_outline_spec *spec, const one_para *p)
 *              element and, unless its content is kept, its text - before them,
 *              the user's author object where the page has none of the user's
 *              name (ch_who found what it has); each element with who wrote it
-*              and when ("Who wrote a paragraph"). Levels make the tree: a
-*              paragraph's parent is the last paragraph before it one level up,
-*              or the outline. The outline's own children - the paragraphs of
-*              level 1 - go to ch->kids: the new outline references them, a
-*              rewritten one gets them by w_set_children. made gets each
-*              paragraph's content after the change (as many as it has room
-*              for; an empty array: none). The texts are UTF-16LE; created a
-*              FILETIME (t32_of). 1, or 0 with the reason in w (no memory).
-*              What spec_check let through fits by design (NSET_DATA,
-*              NSET_REFS, spec_need): a set that does not fit, as an object
-*              more than counted (ch_new), is a program error and stops the
-*              process with a report.
+*              and when ("Who wrote a paragraph"). A new table's paragraph has
+*              its table, rows and cells after its element (ch_table,
+*              "tables"). Levels make the tree: a paragraph's parent is the
+*              last paragraph before it one level up, or the outline - for a
+*              cell's paragraph the last one of its cell, or the cell. The
+*              outline's own children - the paragraphs of level 1 - go to
+*              ch->kids: the new outline references them, a rewritten one gets
+*              them by w_set_children. made gets each paragraph's content after
+*              the change (as many as it has room for; an empty array: none).
+*              The texts are UTF-16LE; created a FILETIME (t32_of). 1, or 0
+*              with the reason in w (no memory). What spec_check let through
+*              fits by design (NSET_DATA, NSET_REFS, spec_need): a set that
+*              does not fit, as an object more than counted (ch_new), is a
+*              program error and stops the process with a report.
 *
 * Parameters:
 *
@@ -9077,6 +9448,7 @@ static int spec_formatted(const one_outline_spec *spec, const one_para *p)
 *   2026-12-18  Bruli       Claude       A set that does not fit is a program error (PROGRAM_ERROR_IF)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       Each paragraph's authors and times on its element (Who wrote a paragraph)
+*   2026-12-21  Bruli       Claude       New tables: table, rows and cells (ch_table); cells' own levels
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9091,8 +9463,8 @@ static int ch_outline(pkw *w, nchange *ch, const one_outline_spec *spec, int fre
     unsigned int zone = w->p.zone;
     one_xguid styles_[ONE_STYLE_COUNT], fmts_[OL_FMTS_MAX], lists_[3], key, ref;
     unsigned char style_made_[ONE_STYLE_COUNT], fmt_made_[OL_FMTS_MAX], list_made_[3];
-    size_t stack_[ONE_LEVEL_MAX + 1u];
-    struct dsc$descriptor_a styles, fmts, lists, style_made, fmt_made, list_made, stack;
+    size_t stack_[ONE_LEVEL_MAX + 1u], cstack_[ONE_LEVEL_MAX + 1u];
+    struct dsc$descriptor_a styles, fmts, lists, style_made, fmt_made, list_made, stack, cstack;
     struct dsc$descriptor_a parent, elem, refs, head;
     uint8_t ends_[4u * OL_RUNS_MAX];
     struct dsc64$descriptor ends_v, text;
@@ -9101,7 +9473,7 @@ static int ch_outline(pkw *w, nchange *ch, const one_outline_spec *spec, int fre
     one_run r;
     one_fmt f;
     olde o;
-    size_t i, k, n, outline_at = 0, nkids = 0, npara = arr_count(&spec->paras);
+    size_t i, k, j, n, outline_at = 0, nkids = 0, npara = arr_count(&spec->paras);
     uint32_t t32 = t32_of(created);
     nobj *m, *t;
     int ok = 1;
@@ -9118,6 +9490,7 @@ static int ch_outline(pkw *w, nchange *ch, const one_outline_spec *spec, int fre
     ARR_OF(fmt_made, fmt_made_);
     ARR_OF(list_made, list_made_);
     ARR_OF(stack, stack_);
+    ARR_OF(cstack, cstack_);
     dsc64_view(&ends_v, ends_, sizeof ends_);
     arr_view(&parent, (void *) 0, sizeof(size_t), 0);
     arr_view(&elem, (void *) 0, sizeof(size_t), 0);
@@ -9137,11 +9510,19 @@ static int ch_outline(pkw *w, nchange *ch, const one_outline_spec *spec, int fre
         ok = 0;
     }
 
-    /* the tree of levels: stack[l] is the last paragraph of level l */
+    /* the tree of levels: stack[l] is the last paragraph of level l of the
+     * outline, cstack[l] of the cell being read - a cell's paragraph of
+     * level 1 has the cell as its parent (npara + 1: ch_table finds them),
+     * one of the outline the outline (npara) */
     for (i = 0; ok && i < npara; i++) {
         arr_get(&p, sizeof p, &spec->paras, i);
-        arr_set_sz(&parent, i, p.level == 1u ? npara : arr_sz(&stack, p.level - 1u));
-        arr_set_sz(&stack, p.level, i);
+        if (p.in_table) {
+            arr_set_sz(&parent, i, p.level == 1u ? npara + 1u : arr_sz(&cstack, p.level - 1u));
+            arr_set_sz(&cstack, p.level, i);
+        } else {
+            arr_set_sz(&parent, i, p.level == 1u ? npara : arr_sz(&stack, p.level - 1u));
+            arr_set_sz(&stack, p.level, i);
+        }
     }
     /* the outline first, where it is new: its children are set below */
     if (ok && fresh) {
@@ -9153,7 +9534,7 @@ static int ch_outline(pkw *w, nchange *ch, const one_outline_spec *spec, int fre
      * their kinds of list - each once */
     for (i = 0; ok && i < npara; i++) {
         arr_get(&p, sizeof p, &spec->paras, i);
-        if (!p.keep && !arr_u8(&style_made, p.style)) {
+        if (!p.keep && !p.rows && !arr_u8(&style_made, p.style)) {
             w_style_object(w, ch, p.style, &key);
             arr_put(&styles, p.style, &key, sizeof key);
             arr_set_u8(&style_made, p.style, 1u);
@@ -9183,12 +9564,19 @@ static int ch_outline(pkw *w, nchange *ch, const one_outline_spec *spec, int fre
         ch->has_author = 1;
     }
 
-    /* the paragraphs: each element, numbered first, then its text */
+    /* the paragraphs: each element, numbered first, then its text - or its
+     * table, then each row followed by its cells (ch_table sets them) */
     for (i = 0; ok && i < npara; i++) {
         arr_get(&p, sizeof p, &spec->paras, i);
         arr_set_sz(&elem, i, ch->nobj);
         (void) ch_new(w, ch, JCID_OUTLINE_ELEMENT);
-        if (!p.keep) {
+        if (!p.keep && p.rows) {
+            (void) ch_new(w, ch, JCID_TABLE);
+            for (k = 0; k < p.rows; k++) {
+                (void) ch_new(w, ch, JCID_TABLE_ROW);
+                for (j = 0; j < p.cols; j++) (void) ch_new(w, ch, JCID_TABLE_CELL);
+            }
+        } else if (!p.keep) {
             t = ch_new(w, ch, JCID_RICH_TEXT);
             nset_u32(t, PRID_LAST_MODIFIED, t32);
             arr_get(&key, sizeof key, &styles, p.style);
@@ -9245,6 +9633,7 @@ static int ch_outline(pkw *w, nchange *ch, const one_outline_spec *spec, int fre
             arr_get(&key, sizeof key, &lists, p.list);
             nset_ref(m, PRID_LIST_NODES, &key);
         }
+        if (!p.keep && p.rows) ch_table(ch, spec, i, &elem, &parent, &refs, t32);
         /* by whom ("Who wrote a paragraph"): who wrote it first stays who
          * did - the user only for a paragraph that is new; who changed it
          * last stays for a kept one and is the user for any other - none
@@ -9730,6 +10119,7 @@ static unsigned int ch_end(pkw *w, nchange *ch, const struct dsc64$descriptor *o
 *   2026-12-18  Bruli       Claude       New (outlines through cobalt)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       Room for the user's author object
+*   2026-12-21  Bruli       Claude       A new table counted: its element, table, rows and cells
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9751,8 +10141,9 @@ static size_t spec_need(const one_outline_spec *spec, int fresh, int named)
     ARR_OF(list, list_);
     for (i = 0; i < npara; i++) {
         arr_get(&p, sizeof p, &spec->paras, i);
-        n += p.keep ? 1u : 2u;
-        if (!p.keep && !arr_u8(&style, p.style)) {
+        /* the element; a text, or a table with its rows and cells */
+        n += p.keep ? 1u : p.rows ? 2u + (size_t) p.rows * (1u + p.cols) : 2u;
+        if (!p.keep && !p.rows && !arr_u8(&style, p.style)) {
             arr_set_u8(&style, p.style, 1u);
             n++;
         }
@@ -9916,6 +10307,7 @@ unsigned int one_pkg_put_outline(unsigned int zone, const struct dsc64$descripto
 *   2026-12-18  Bruli       Claude       New (a new outline through cobalt: text dropped or typed on a page)
 *   2026-12-18  Bruli       Claude       Through one_pkg_put_outline
 *   2026-12-20  Bruli       Claude       The paragraphs' author: the user (Who wrote a paragraph)
+*   2026-12-21  Bruli       Claude       The spec's widths: none (no table)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9980,6 +10372,7 @@ unsigned int one_pkg_new_outline(unsigned int zone, const struct dsc64$descripto
     mem_move(&spec.paras, &paras, sizeof spec.paras);
     mem_move(&spec.runs, &runs, sizeof spec.runs);
     arr_view(&spec.fmts, &plain, sizeof plain, 1);
+    arr_view(&spec.widths, (void *) 0, sizeof(float), 0);
     st = one_pkg_put_outline(zone, file, rnd, space, page, (const one_xguid *) 0, x, y, width, &spec, author, created,
                              (const struct dsc$descriptor_a *) 0, out, why);
     mem_fill(&spec.blk, 0, sizeof spec.blk);
@@ -10855,6 +11248,96 @@ unsigned int one_pkg_ink(unsigned int zone, const struct dsc64$descriptor *file,
         arr_head(&sp.kids, &ch->kids, ch->nkids);
         arr_head(&sp.drop, &spec->drop, arr_count(&spec->drop));
         if (w_set_children(&w, &ch->pset, &ch->nref, KIDS_DROP, (const one_xguid *) 0, &sp))
+            ch_finish(&w, ch, &sp, out);
+    }
+    arr_free1(&sp.made, zone);
+    return ch_end(&w, ch, out, why);
+}
+
+/* ---- the order of what lies on a page: Arrange ------------------------------
+ *
+ * What lies on a page lies in the order of the page node's children
+ * ([MS-ONE] 2.1.12, ElementChildNodes), each on top of those before it: ink
+ * drawn later lies on text drawn earlier. OneNote's Arrange - Bring Forward,
+ * Bring to Front, Send Backward, Send to Back - changes that order for what
+ * is chosen. One request: the page node declared again with its children
+ * in their new order (w_set_children, KIDS_ORDER; kids_order says how each
+ * way moves them), no new object. */
+
+/*
+* Function: one_pkg_arrange
+*
+* Description: The Put Changes request moving children - an outline, a picture,
+*              an ink container of the page - in the order of the page's
+*              children as how says (onepkg.h): the children checked (one to
+*              ONE_INK_DROPS_MAX, none twice, a way that is one of
+*              ONE_ARRANGE_*), the section read and the page node found
+*              (ch_begin), its new property set with its children in their new
+*              order (w_set_children, KIDS_ORDER: ONE_E_GONE where one named is
+*              not on the page), the request written (ch_finish).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       rnd        one_rand_fn         -               IN
+*       space      one_xguid *         const           IN
+*       page       one_xguid *         const           IN
+*       children   dsc$descriptor_a *  const           IN
+*       how        unsigned int        -               IN
+*       out        dsc64$descriptor *  -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (the order of what lies on a page: Arrange)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_pkg_arrange(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                             const one_xguid *space, const one_xguid *page, const struct dsc$descriptor_a *children,
+                             unsigned int how, struct dsc64$descriptor *out, const struct dsc$descriptor **why)
+{
+    DSC64_IN_OPT(file);
+    pkw w;
+    one_pkg_edit pe;
+    nchange *ch = (nchange *) 0;
+    wsplit sp;
+    size_t n = arr_count(children), i, j;
+    one_xguid a, b;
+    int twice = 0;
+
+    if (!out) { ONE_WHY(why, "no place for the request"); return ONE_E_BADARG; }
+    dsc64_init(out);
+    if (!file || !rnd || !space || !page) {
+        ONE_WHY(why, "no section, no page, or no random source for new GUIDs");
+        return ONE_E_BADARG;
+    }
+    for (i = 0; i < n; i++) {
+        arr_get(&a, sizeof a, children, i);
+        for (j = i + 1u; j < n; j++) {
+            arr_get(&b, sizeof b, children, j);
+            twice = twice || xeq(&a, &b);
+        }
+    }
+    if (n == 0 || n > ONE_INK_DROPS_MAX || twice || how > ONE_ARRANGE_BACK) {
+        ONE_WHY(why, "nothing to arrange, too much, something named twice, or no way of arranging");
+        return ONE_E_BADARG;
+    }
+    if (!one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
+    mem_fill(&sp, 0, sizeof sp);
+    arr_view(&sp.made, (void *) 0, sizeof(one_xguid), 0);
+    sp.order = how;
+    if (ch_begin(&w, &pe, &ch, zone, file, rnd, space, page, 0u)) {
+        arr_head(&sp.kids, &ch->kids, 0);
+        arr_head(&sp.drop, children, n);
+        if (w_set_children(&w, &ch->pset, &ch->nref, KIDS_ORDER, (const one_xguid *) 0, &sp))
             ch_finish(&w, ch, &sp, out);
     }
     arr_free1(&sp.made, zone);

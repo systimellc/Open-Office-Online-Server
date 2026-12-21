@@ -752,6 +752,9 @@ static int runs_append(buf *out, const one_node *t, uint64_t n)
     return ok;
 }
 
+static int holds_table(const one_node *n, int depth);
+static int table_simple(const one_node *t, int depth);
+
 /*
 * Function: outline_simple
 *
@@ -781,6 +784,7 @@ static int runs_append(buf *out, const one_node *t, uint64_t n)
 *   2026-12-18  Bruli       Claude       New (outlines rewritten through cobalt)
 *   2026-12-18  Bruli       Claude       One course: the search ends by its condition (rule 17)
 *   2026-12-20  Bruli       Claude       Paragraphs' authors do not keep an outline from the editor
+*   2026-12-21  Bruli       Claude       An outline with tables the page can rebuild (table_simple)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -794,11 +798,85 @@ static int outline_simple(const one_node *n, int depth)
         if (c->kind == ONE_OUTLINE_ELEMENT) ok = outline_simple(c, depth + 1);
         else if (c->kind == ONE_RICH_TEXT) ok = n->kind == ONE_OUTLINE_ELEMENT && outline_simple(c, depth + 1);
         else if (c->kind == ONE_IMAGE) ok = n->kind == ONE_OUTLINE_ELEMENT;
+        else if (c->kind == ONE_TABLE) ok = n->kind == ONE_OUTLINE_ELEMENT && table_simple(c, depth + 1);
         else ok = c->kind == ONE_UNKNOWN && (c->jcid == JCID_STYLE || c->jcid == JCID_LIST_ITEM ||
                                               (c->jcid == JCID_AUTHOR && n->kind == ONE_OUTLINE_ELEMENT)) &&
                   !c->first_child;
     }
     return ok;
+}
+
+/*
+* Function: table_simple
+*
+* Description: 1 if the table t is one the editing page can rebuild: rows of as
+*              many cells each, every cell holding elements the editing page
+*              can rebuild (outline_simple) and no table among them - OneNote's
+*              tables do not nest in what this rewrites -, else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       t          one_node *  const           IN
+*       depth      int         -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (tables)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int table_simple(const one_node *t, int depth)
+{
+    const one_node *r, *c, *e;
+    size_t cols = 0, n;
+    int ok = depth + 3 <= DEPTH_MAX && t->first_child != (const one_node *) 0;
+    for (r = t->first_child; ok && r; r = r->next) {
+        n = 0;
+        for (c = r->first_child; ok && c; c = c->next) {
+            ok = c->kind == ONE_TABLE_CELL && c->first_child != (const one_node *) 0;
+            for (e = c->first_child; ok && e; e = e->next)
+                ok = e->kind == ONE_OUTLINE_ELEMENT && outline_simple(e, depth + 3) && !holds_table(e, depth + 3);
+            n++;
+        }
+        ok = ok && r->kind == ONE_TABLE_ROW && n > 0 && (cols == 0 || n == cols);
+        cols = n;
+    }
+    return ok;
+}
+
+/*
+* Function: holds_table
+*
+* Description: 1 if a table is under n (n itself included), else 0 - at most
+*              DEPTH_MAX deep, as the view draws.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       n          one_node *  const           IN
+*       depth      int         -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (tables)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int holds_table(const one_node *n, int depth)
+{
+    const one_node *c;
+    int found = n->kind == ONE_TABLE || depth > DEPTH_MAX;
+    for (c = n->first_child; !found && c; c = c->next) found = holds_table(c, depth + 1);
+    return found;
 }
 
 /*
@@ -1413,7 +1491,9 @@ static int ink_lines(buf *out, const one_node *n, int64_t x0, int64_t y0, int ma
 *              the container's scale in x and y in thousandths) - a point x, y
 *              of the drawing is at x0 + x * sx / 1000, y0 + y * sy / 1000 -,
 *              and each stroke its pen (ink_lines). Ink inside an outline is
-*              not the page's to change and says nothing.
+*              not the page's to change and says nothing. z: where a drawing
+*              placed lies on the others (z-index), 0 for where it is written
+*              (page_stacked says when).
 *
 *              Why SVG is safe here. The view's policy allows no script and
 *              loads nothing (app.c, h_document); an inline <svg> is markup of
@@ -1427,6 +1507,7 @@ static int ink_lines(buf *out, const one_node *n, int64_t x0, int64_t y0, int ma
 *       out        buf *       -               IN/OUT
 *       n          one_node *  const           IN
 *       placed     int         -               IN
+*       z          uint64_t    -               IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
 *               valid buf.
@@ -1438,11 +1519,12 @@ static int ink_lines(buf *out, const one_node *n, int64_t x0, int64_t y0, int ma
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       The container and its place for the editing page (data-o, data-b); hl
+*   2026-12-21  Bruli       Claude       Where a drawing placed lies on the others (z), when the page says
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int ink_svg(buf *out, const one_node *n, int placed)
+static int ink_svg(buf *out, const one_node *n, int placed, uint64_t z)
 {
     BLK_IN(out, buf);
     static const $DESCRIPTOR(k_svg_open, "<svg class=\"ink");
@@ -1456,6 +1538,8 @@ static int ink_svg(buf *out, const one_node *n, int placed)
     static const $DESCRIPTOR(k_margin, "margin:");
     static const $DESCRIPTOR(k_px_0, "px 0 0 ");
     static const $DESCRIPTOR(k_px_sep, "px;");
+    static const $DESCRIPTOR(k_z, "z-index:");
+    static const $DESCRIPTOR(k_sep, ";");
     static const $DESCRIPTOR(k_width, "width:");
     static const $DESCRIPTOR(k_height, "px;height:");
     static const $DESCRIPTOR(k_open_end, "px\">\n");
@@ -1500,6 +1584,9 @@ static int ink_svg(buf *out, const one_node *n, int placed)
         if (!(buf_append(out, &k_margin) && buf_append_u64(out, px_round(top)) && buf_append(out, &k_px_0) &&
               buf_append_u64(out, px_round(left)) && buf_append(out, &k_px_sep)))
             return 0;
+        /* where on the others it lies, when the page's order is not the
+         * order the view writes (page_stacked) */
+        if (z && !(buf_append(out, &k_z) && buf_append_u64(out, z) && buf_append(out, &k_sep))) return 0;
     }
     {
         /* never 0: the box is at least a pen wide, but a scale can make
@@ -1512,6 +1599,134 @@ static int ink_svg(buf *out, const one_node *n, int placed)
     return ink_lines(out, n, box.x0, box.y0, marks, 0) && buf_append(out, &k_svg_end);
 }
 
+static int items(buf *out, const one_node *n, int depth, const one_node *el, unsigned level, uint32_t num,
+                 int rich, const one_node **au);
+
+/*
+* Function: col_px
+*
+* Description: The width of column i of the table t in CSS pixels, as its
+*              TableColumnWidths holds it (onemodel.h: a count of columns in a
+*              byte, then each width, a float of four bytes, least significant
+*              first, in half-inches); the caller has checked that the value
+*              holds column i.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       t          one_node *  const           IN
+*       i          size_t      -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (tables)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint64_t col_px(const one_node *t, size_t i)
+{
+    uint32_t bits = rd_le32(&t->tbl_widths, 1u + 4u * i);
+    float f;
+    mem_move(&f, &bits, sizeof f);
+    return px_of(f);
+}
+
+/*
+* Function: table_html
+*
+* Description: Appends the table t - the content of a paragraph of level level
+*              (1 at the outline's edge) - as OneNote shows it: a <table>, its
+*              borders where the file shows them (TableBordersVisible; "nb"
+*              where not), each column as wide as the file says
+*              (TableColumnWidths, half-inches: as wide at least, wider where
+*              what a cell holds needs it, as OneNote widens a column that is
+*              not locked), each cell with its shading and its paragraphs as an
+*              outline's (items, each cell's own levels from 1; who wrote them
+*              is not shown in a cell). rich: the editing page may rewrite the
+*              outline (outline_simple) - the table says its identity (data-t)
+*              and level (data-l), its cells' paragraphs theirs, as an
+*              outline's do.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       out        buf *        -               IN/OUT
+*       t          one_node *   const           IN
+*       depth      int          -               IN
+*       level      unsigned     -               IN
+*       rich       int          -               IN
+*       au         one_node **  const           IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (tables)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int table_html(buf *out, const one_node *t, int depth, unsigned level, int rich, const one_node **au)
+{
+    BLK_IN(out, buf);
+    static const $DESCRIPTOR(k_open, "<table class=\"tb");
+    static const $DESCRIPTOR(k_nb, " nb");
+    static const $DESCRIPTOR(k_q, "\"");
+    static const $DESCRIPTOR(k_id, " data-t=\"");
+    static const $DESCRIPTOR(k_level, " data-l=\"");
+    static const $DESCRIPTOR(k_margin, " style=\"margin-left:");
+    static const $DESCRIPTOR(k_px_q, "px\"");
+    static const $DESCRIPTOR(k_gt, ">");
+    static const $DESCRIPTOR(k_cols, "<colgroup>");
+    static const $DESCRIPTOR(k_col, "<col style=\"width:");
+    static const $DESCRIPTOR(k_col_end, "px\">");
+    static const $DESCRIPTOR(k_cols_end, "</colgroup>\n");
+    static const $DESCRIPTOR(k_tr, "<tr>");
+    static const $DESCRIPTOR(k_tr_end, "</tr>\n");
+    static const $DESCRIPTOR(k_td, "<td>");
+    static const $DESCRIPTOR(k_td_shade, "<td style=\"background:");
+    static const $DESCRIPTOR(k_td_shade_end, "\">");
+    static const $DESCRIPTOR(k_td_end, "</td>");
+    static const $DESCRIPTOR(k_end, "</table>\n");
+    const one_node *r, *c;
+    size_t i, ncols = t->tbl_widths.dsc64$q_length ? rd_u8(&t->tbl_widths, 0) : 0;
+    int ok = buf_append(out, &k_open) && (t->tbl_borders || buf_append(out, &k_nb)) && buf_append(out, &k_q);
+    if (ok && rich && level)
+        ok = id_attr(out, &k_id, t) && buf_append(out, &k_level) && buf_append_u64(out, level) && buf_append(out, &k_q);
+    if (ok && level > 1u)
+        ok = buf_append(out, &k_margin) && buf_append_u64(out, (uint64_t) (level - 1u) * LEVEL_PX) &&
+             buf_append(out, &k_px_q);
+    ok = ok && buf_append(out, &k_gt);
+    /* the widths the file has room for: a count, then a float each */
+    if (ok && ncols && 1u + 4u * ncols <= t->tbl_widths.dsc64$q_length) {
+        ok = buf_append(out, &k_cols);
+        for (i = 0; ok && i < ncols; i++)
+            ok = buf_append(out, &k_col) && buf_append_u64(out, col_px(t, i)) &&
+                 buf_append(out, &k_col_end);
+        ok = ok && buf_append(out, &k_cols_end);
+    }
+    for (r = t->first_child; ok && r; r = r->next) {
+        ok = r->kind != ONE_TABLE_ROW || buf_append(out, &k_tr);
+        for (c = r->first_child; ok && r->kind == ONE_TABLE_ROW && c; c = c->next) {
+            if (c->kind == ONE_TABLE_CELL && c->has_shade)
+                ok = buf_append(out, &k_td_shade) && css_colour(out, c->shade) && buf_append(out, &k_td_shade_end);
+            else if (c->kind == ONE_TABLE_CELL)
+                ok = buf_append(out, &k_td);
+            ok = ok && (c->kind != ONE_TABLE_CELL ||
+                        (items(out, c, depth + 3, (const one_node *) 0, 0u, 0u, rich, au) &&
+                         buf_append(out, &k_td_end)));
+        }
+        ok = ok && (r->kind != ONE_TABLE_ROW || buf_append(out, &k_tr_end));
+    }
+    return ok && buf_append(out, &k_end);
+}
+
 /*
 * Function: items
 *
@@ -1521,14 +1736,15 @@ static int ink_svg(buf *out, const one_node *n, int placed)
 *              <img> at its display size, an ink container as its drawing
 *              (ink_svg) where it stands. el is the element whose content n is
 *              (NULL outside one), level its depth in its outline (1 at the
-*              outline's edge, 0 outside an outline), num its place among the
-*              numbered list items before it under the same parent (a number
-*              list counts on while its items follow each other). rich: the
-*              outline's paragraphs may be rewritten by the editing page
-*              (outline_simple) - their level, style and list, and a picture's
-*              identity (data-c) and level, go into the markup for it. au: the
-*              element of the outline's last marked paragraph, for who wrote
-*              each (para_open); the caller sets it to NULL for each outline.
+*              outline's edge, or a table's cell's; 0 outside an outline); a
+*              table as table_html writes it; num its place among the numbered
+*              list items before it under the same parent (a number list counts
+*              on while its items follow each other). rich: the outline's
+*              paragraphs may be rewritten by the editing page (outline_simple)
+*              - their level, style and list, and a picture's identity (data-c)
+*              and level, go into the markup for it. au: the element of the
+*              outline's last marked paragraph, for who wrote each (para_open);
+*              the caller sets it to NULL for each outline.
 *
 * Parameters:
 *
@@ -1554,6 +1770,7 @@ static int ink_svg(buf *out, const one_node *n, int placed)
 *   2026-12-18  Bruli       Claude       Runs, styles, lists and levels shown; what the editor rewrites marked
 *   2026-12-18  Bruli       Claude       One course: no early return (rule 17)
 *   2026-12-20  Bruli       Claude       Passes the author of the paragraph before to para_open
+*   2026-12-21  Bruli       Claude       A table (table_html); a cell's paragraphs from level 1
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1579,7 +1796,9 @@ static int items(buf *out, const one_node *n, int depth, const one_node *el, uns
     /* nothing, or nesting deeper than is drawn: nothing to show; ink: its
      * drawing, whose strokes are its children (ink_svg walks them) */
     if (n && depth <= DEPTH_MAX && n->kind == ONE_INK) {
-        ok = ink_svg(out, n, 0);
+        ok = ink_svg(out, n, 0, 0u);
+    } else if (n && depth <= DEPTH_MAX && n->kind == ONE_TABLE) {
+        ok = table_html(out, n, depth, level, rich, au);
     } else if (n && depth <= DEPTH_MAX) {
         if (n->kind == ONE_RICH_TEXT) {
             /* an empty paragraph is an empty line, as on OneNote's page: the
@@ -1600,11 +1819,14 @@ static int items(buf *out, const one_node *n, int depth, const one_node *el, uns
                          : buf_append(out, &k_end));
         }
         for (c = n->first_child; ok && c; c = c->next) {
-            if (c->kind == ONE_OUTLINE_ELEMENT && (n->kind == ONE_OUTLINE || n->kind == ONE_OUTLINE_ELEMENT)) {
-                /* an element: its content at its level, a number counting on
-                 * from the numbered item just before it */
+            if (c->kind == ONE_OUTLINE_ELEMENT &&
+                (n->kind == ONE_OUTLINE || n->kind == ONE_OUTLINE_ELEMENT || n->kind == ONE_TABLE_CELL)) {
+                /* an element: its content at its level - a cell's from 1, as
+                 * an outline's -, a number counting on from the numbered
+                 * item just before it */
                 seq = c->list == ONE_LIST_NUMBER ? seq + 1u : 0u;
-                ok = items(out, c, depth + 1, c, n->kind == ONE_OUTLINE ? 1u : level + 1u, seq, rich, au);
+                ok = items(out, c, depth + 1, c, n->kind == ONE_OUTLINE || n->kind == ONE_TABLE_CELL ? 1u : level + 1u,
+                           seq, rich, au);
             } else {
                 ok = items(out, c, depth + 1, el, level, num, rich, au);
             }
@@ -1822,6 +2044,201 @@ static int place(buf *out, float x, float y)
 }
 
 /*
+* Function: box_shown
+*
+* Description: 1 if the element c of a page shows something a reader would see
+*              - text, a picture, ink -, else 0: an empty outline has no box.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       c          one_node *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (taken out of page_html)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int box_shown(const one_node *c)
+{
+    return first_shown_run(c, 0) || has_picture(c, 0) || ink_shown(c);
+}
+
+/*
+* Function: next_box
+*
+* Description: The element of page that is written next as a box (an outline, a
+*              picture - not the title, not ink): the one with the smallest
+*              vertical offset, and of two at one offset the earlier child,
+*              after the one at *y, *i (its offset in pixels and its place
+*              among the children from 0) - or the first of all if first; *y
+*              and *i become the one found's. NULL after the last. The order of
+*              their vertical offset is the order a reader and a screen reader
+*              take them in; finding the next one each time allocates no list,
+*              and a page has tens of elements, not thousands.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       page       one_node *  const           IN
+*       title      one_node *  const           IN
+*       first      int         -               IN
+*       y          uint64_t *  -               IN/OUT
+*       i          uint64_t *  -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (taken out of page_html)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static const one_node *next_box(const one_node *page, const one_node *title, int first, uint64_t *y,
+                                uint64_t *i)
+{
+    const one_node *c, *next = (const one_node *) 0;
+    uint64_t last_y = *y, last_i = *i, next_y = 0, next_i = 0, k = 0, cy;
+    for (c = page->first_child; c; c = c->next, k++) {
+        cy = c->pos.has_y ? px_of(c->pos.y) : 0;
+        if (c != title && c->kind != ONE_INK && (first || cy > last_y || (cy == last_y && k > last_i)) &&
+            (!next || cy < next_y || (cy == next_y && k < next_i))) {
+            next = c;
+            next_y = cy;
+            next_i = k;
+        }
+    }
+    if (next) {
+        *y = next_y;
+        *i = next_i;
+    }
+    return next;
+}
+
+/*
+* Function: page_stacked
+*
+* Description: 1 if what lies on page does not lie in the order the view writes
+*              it - the boxes by their vertical offset (next_box), then the ink
+*              -, else 0. What lies on a page lies in the order of the page's
+*              children, each on top of those before it ([MS-ONE] 2.1.12): ink
+*              drawn later on text written earlier, but also what Arrange moved
+*              (onepkg.h, one_pkg_arrange). Where the two orders differ the
+*              view says each element's place among the children (z-index, from
+*              1) - only then, so that a page in its usual order is written as
+*              before. The title is none of them: the page holds it apart
+*              (StructureElementChildNodes), and whether a file lists that
+*              before or after the children (OneNote for Windows did both) says
+*              nothing of where it lies; the view writes it first, under
+*              everything, and says nothing of it.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       page       one_node *  const           IN
+*       title      one_node *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (the page's order: Arrange)
+*   2026-12-21  Bruli       Claude       The title left out: a file lists it before or after the children
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int page_stacked(const one_node *page, const one_node *title)
+{
+    const one_node *c;
+    uint64_t y = 0, i = 0, last = 0, k = 1;
+    int natural = 1;
+    for (c = next_box(page, title, 1, &y, &i); c; c = next_box(page, title, 0, &y, &i)) {
+        if (box_shown(c)) {
+            natural = natural && i + 1u > last;
+            last = i + 1u;
+        }
+    }
+    for (c = page->first_child; c; c = c->next, k++) {
+        if (c->kind == ONE_INK && ink_shown(c)) {
+            natural = natural && k > last;
+            last = k;
+        }
+    }
+    return !natural;
+}
+
+/*
+* Function: box_html
+*
+* Description: Appends the element c of a page - an outline, a picture - as a
+*              box where the file puts it, as wide as OneNote made it, with
+*              what it holds (items). What the editing page may change through
+*              cobalt (a section read from the server packaging or a cobalt
+*              answer): an outline it can rebuild (outline_simple) says its
+*              identity, to rewrite it or take it away (data-o); a picture on
+*              the page its identity, to take it away or move it (data-p). z:
+*              where the box lies on the others (z-index), 0 for where it is
+*              written (page_stacked says when).
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       out        buf *       -               IN/OUT
+*       c          one_node *  const           IN
+*       z          uint64_t    -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (taken out of page_html; where it lies)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int box_html(buf *out, const one_node *c, uint64_t z)
+{
+    BLK_IN(out, buf);
+    static const $DESCRIPTOR(k_el, "<div class=\"el\"");
+    static const $DESCRIPTOR(k_el_outline, " data-o=\"");
+    static const $DESCRIPTOR(k_el_picture, " data-p=\"");
+    static const $DESCRIPTOR(k_el_style, " style=\"");
+    static const $DESCRIPTOR(k_z, ";z-index:");
+    static const $DESCRIPTOR(k_w, ";width:");
+    static const $DESCRIPTOR(k_px_end, "px\">\n");
+    static const $DESCRIPTOR(k_open_end, "\">\n");
+    static const $DESCRIPTOR(k_div_end, "</div>\n");
+    const one_node *au = (const one_node *) 0;
+    int rich = c->src_decl_id == ONE_DECL_PKG && c->kind == ONE_OUTLINE && outline_simple(c, 0);
+    if (!buf_append(out, &k_el)) return 0;
+    if (rich && !id_attr(out, &k_el_outline, c)) return 0;
+    if (c->src_decl_id == ONE_DECL_PKG && c->kind == ONE_IMAGE && !id_attr(out, &k_el_picture, c)) return 0;
+    if (!(buf_append(out, &k_el_style) &&
+          place(out, c->pos.has_x ? c->pos.x : 0.0f, c->pos.has_y ? c->pos.y : 0.0f)))
+        return 0;
+    if (z && !(buf_append(out, &k_z) && buf_append_u64(out, z))) return 0;
+    if (c->pos.has_w && px_of(c->pos.w)) {
+        if (!(buf_append(out, &k_w) && buf_append_u64(out, px_of(c->pos.w)) && buf_append(out, &k_px_end)))
+            return 0;
+    } else if (!buf_append(out, &k_open_end)) {
+        return 0;
+    }
+    /* each outline's authors from its first paragraph on (para_open) */
+    return items(out, c, 0, (const one_node *) 0, 0u, 0u, rich, &au) && buf_append(out, &k_div_end);
+}
+
+/*
 * Function: page_html
 *
 * Description: Appends page n of the section (from 1; its place in the view is
@@ -1829,12 +2246,11 @@ static int place(buf *out, float x, float y)
 *              element is where the file puts it (onehtml.h). First the title
 *              block - the title over a line, the date and time under it - at
 *              the page's margin (PageMarginOriginX/Y) plus the block's own
-*              offset; then the outlines at their offsets from the page's
-*              corner, each as wide as OneNote made it, written in the order of
-*              their vertical offset (the order a reader and a screen reader
-*              take them in), found by choosing the next one each time - no
-*              list is allocated, and a page has tens of elements, not
-*              thousands; then the ink containers, which lie over the rest.
+*              offset; then the outlines and pictures at their offsets from the
+*              page's corner (box_html), written in the order of their vertical
+*              offset (next_box); then the ink containers, which lie over the
+*              rest - unless the page's order of its children says otherwise,
+*              when every element says where it lies (page_stacked).
 *
 *              Why the title is placed from the margin and the rest from the
 *              corner. That is how OneNote Online draws the real pages: a title
@@ -1862,6 +2278,8 @@ static int place(buf *out, float x, float y)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       What the editing page may change is marked (data-o, data-p)
 *   2026-12-20  Bruli       Claude       Starts each outline's author groups anew
+*   2026-12-21  Bruli       Claude       Boxes by next_box, box_html; where each lies (page_stacked)
+*   2026-12-21  Bruli       Claude       The title says nothing of where it lies (page_stacked)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1881,24 +2299,18 @@ static int page_html(buf *out, const one_node *page, size_t n)
      * service in the language of the page (esc_braces says why the
      * section's own text cannot look like them) */
     static const $DESCRIPTOR(k_untitled, "{{one.untitled}}");
-    static const $DESCRIPTOR(k_el, "<div class=\"el\"");
-    static const $DESCRIPTOR(k_el_outline, " data-o=\"");
-    static const $DESCRIPTOR(k_el_picture, " data-p=\"");
-    static const $DESCRIPTOR(k_el_style, " style=\"");
-    static const $DESCRIPTOR(k_w, ";width:");
-    static const $DESCRIPTOR(k_px_end, "px\">\n");
-    static const $DESCRIPTOR(k_open_end, "\">\n");
     static const $DESCRIPTOR(k_div_end, "</div>\n");
     static const $DESCRIPTOR(k_cv_end, "</div>\n");
     static const $DESCRIPTOR(k_ink, "<p class=\"note\">{{one.ink}}</p>\n");
     static const $DESCRIPTOR(k_art_end, "</article>\n");
-    const one_node *c, *title = NULL, *run, *au;
-    uint64_t last_y = 0, last_i = 0;
-    int first = 1, rich;
+    const one_node *c, *title = NULL, *run;
+    uint64_t y = 0, i = 0, k = 1;
+    int stacked;
     float mx = page->margin.has_x ? page->margin.x : MARGIN_X;
     float my = page->margin.has_y ? page->margin.y : MARGIN_Y;
     title = page_title(page);
     run = first_shown_run(title, 0);
+    stacked = page_stacked(page, title);
     /* a page of a section the editing page may change through cobalt: its
      * identity, which a change names it by (data-g) */
     if (!(buf_append(out, &k_art) && buf_append(out, &k_page_id) && buf_append_u64(out, (uint64_t) n) &&
@@ -1907,9 +2319,9 @@ static int page_html(buf *out, const one_node *page, size_t n)
     if (page->src_decl_id == ONE_DECL_PKG && !id_attr(out, &k_art_page, page)) return 0;
     if (!(buf_append(out, &k_art_cv) &&
           place(out, mx + (title && title->pos.has_x ? title->pos.x : 0.0f),
-                my + (title && title->pos.has_y ? title->pos.y : 0.0f)) &&
-          buf_append(out, &k_ttl_h3) && key_attr(out, run) && buf_append(out, &k_gt)))
+                my + (title && title->pos.has_y ? title->pos.y : 0.0f))))
         return 0;
+    if (!(buf_append(out, &k_ttl_h3) && key_attr(out, run) && buf_append(out, &k_gt))) return 0;
     if (run ? !text_append(out, &run->text, shown_len(&run->text)) : !buf_append(out, &k_untitled)) return 0;
     if (!buf_append(out, &k_h3_end)) return 0;
     {
@@ -1918,52 +2330,14 @@ static int page_html(buf *out, const one_node *page, size_t n)
         if (!none && !buf_append(out, &k_when_end)) return 0;
     }
     if (!buf_append(out, &k_div_end)) return 0;
-    for (;;) {
-        const one_node *next = NULL;
-        uint64_t next_y = 0, next_i = 0, i = 0;
-        /* the element with the smallest (y, place) after the last one */
-        for (c = page->first_child; c; c = c->next, i++) {
-            uint64_t y;
-            if (c == title || c->kind == ONE_INK) continue;
-            y = c->pos.has_y ? px_of(c->pos.y) : 0;
-            if (!first && (y < last_y || (y == last_y && i <= last_i))) continue;
-            if (!next || y < next_y || (y == next_y && i < next_i)) {
-                next = c;
-                next_y = y;
-                next_i = i;
-            }
-        }
-        if (!next) break;
-        first = 0;
-        last_y = next_y;
-        last_i = next_i;
-        /* nothing a reader would see (an empty outline): no box */
-        if (!first_shown_run(next, 0) && !has_picture(next, 0) && !ink_shown(next)) continue;
-        /* what the editing page may change through cobalt (a section read
-         * from the server packaging or a cobalt answer): an outline it can
-         * rebuild (outline_simple) - its identity, to rewrite it or take it
-         * away -, a picture on the page - its identity, to take it away */
-        rich = next->src_decl_id == ONE_DECL_PKG && next->kind == ONE_OUTLINE && outline_simple(next, 0);
-        if (!buf_append(out, &k_el)) return 0;
-        if (rich && !id_attr(out, &k_el_outline, next)) return 0;
-        if (next->src_decl_id == ONE_DECL_PKG && next->kind == ONE_IMAGE && !id_attr(out, &k_el_picture, next))
-            return 0;
-        if (!(buf_append(out, &k_el_style) && place(out, next->pos.has_x ? next->pos.x : 0.0f,
-                                                     next->pos.has_y ? next->pos.y : 0.0f)))
-            return 0;
-        if (next->pos.has_w && px_of(next->pos.w)) {
-            if (!(buf_append(out, &k_w) && buf_append_u64(out, px_of(next->pos.w)) && buf_append(out, &k_px_end)))
-                return 0;
-        } else if (!buf_append(out, &k_open_end)) {
-            return 0;
-        }
-        /* each outline's authors from its first paragraph on (para_open) */
-        au = (const one_node *) 0;
-        if (!(items(out, next, 0, (const one_node *) 0, 0u, 0u, rich, &au) && buf_append(out, &k_div_end)))
-            return 0;
-    }
-    for (c = page->first_child; c; c = c->next)
-        if (c->kind == ONE_INK && !ink_svg(out, c, 1)) return 0;
+    /* the boxes by their vertical offset (next_box); nothing a reader
+     * would see (an empty outline): no box */
+    for (c = next_box(page, title, 1, &y, &i); c; c = next_box(page, title, 0, &y, &i))
+        if (box_shown(c) && !box_html(out, c, stacked ? i + 1u : 0u)) return 0;
+    /* the ink, which lies over the rest unless the page's order says
+     * otherwise */
+    for (c = page->first_child; c; c = c->next, k++)
+        if (c->kind == ONE_INK && !ink_svg(out, c, 1, stacked ? k : 0u)) return 0;
     if (!buf_append(out, &k_cv_end)) return 0;
     if (ink_lost(page, 0) && !buf_append(out, &k_ink)) return 0;
     return buf_append(out, &k_art_end);

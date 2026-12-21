@@ -59,10 +59,11 @@
 #include "wopiblk.h"   /* the server's control block ids */
 
 /* The kinds of node in a page tree ([MS-ONE] 2.2). The set is deliberately
- * small - the shapes a reading view and an editor actually act on. TABLE is
- * modelled so the tree is complete and a writer round-trips it. Ink is a
- * container (ONE_INK) whose strokes (ONE_INK_STROKE) are decoded into points
- * a renderer can draw (one_stroke). */
+ * small - the shapes a reading view and an editor actually act on. A table
+ * is a paragraph's content (ONE_TABLE), its rows (ONE_TABLE_ROW) and their
+ * cells (ONE_TABLE_CELL), each cell holding elements as an outline does. Ink
+ * is a container (ONE_INK) whose strokes (ONE_INK_STROKE) are decoded into
+ * points a renderer can draw (one_stroke). */
 typedef enum {
     ONE_PAGE,              /* a page (jcidPageNode)                         */
     ONE_TITLE,             /* the page title block (jcidTitleNode)          */
@@ -72,7 +73,9 @@ typedef enum {
     ONE_IMAGE,             /* an embedded picture (jcidImageNode)           */
     ONE_INK,               /* an ink container (jcidInkContainer)           */
     ONE_INK_STROKE,        /* one stroke of ink, decoded (one_stroke)       */
-    ONE_TABLE,             /* a table (future)                             */
+    ONE_TABLE,             /* a table (jcidTableNode)                      */
+    ONE_TABLE_ROW,         /* one of its rows (jcidTableRowNode)           */
+    ONE_TABLE_CELL,        /* one of a row's cells (jcidTableCellNode)     */
     ONE_UNKNOWN            /* a recognised object with no model mapping yet  */
 } one_kind;
 
@@ -158,6 +161,17 @@ struct one_node {
     float ink_sx, ink_sy;               /* ONE_INK: the container's scale in
                                          * x and y (1 when the file gives
                                          * none - all real files say 1)     */
+    /* ONE_TABLE ([MS-ONE] 2.2.27): its rows and columns (RowCount,
+     * ColumnCount, 0 where the file gives none), whether its borders are
+     * shown (TableBordersVisible; 1 where it does not say), and its columns'
+     * widths and which are locked as the file holds them - TableColumnWidths,
+     * a count of columns in one byte and then each width, a float in
+     * half-inches; TableColumnsLocked, the count and then a bit a column -,
+     * views of the image (empty where absent). ONE_TABLE_CELL: its shading
+     * (CellShadingColor, a COLORREF), has_shade whether it has one. */
+    uint32_t tbl_rows, tbl_cols, tbl_borders;
+    struct dsc64$descriptor tbl_widths, tbl_locked;
+    uint32_t shade, has_shade;
     one_rect margin;                    /* ONE_PAGE: PageMarginOriginX/Y
                                          * ([MS-ONE] 2.3.59/60) in .x/.y -
                                          * where the title block begins     */

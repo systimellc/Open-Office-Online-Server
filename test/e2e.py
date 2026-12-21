@@ -4096,6 +4096,77 @@ def onenote_change_checks(logpath, form, hdr, sample):
     check(st == 200 and a == {"ok": True} and key and ('data-o="%s"' % key).encode() not in body and
           body.count(b'<svg class="ink"') == 1,
           "the stroke's container taken away: the page shows only the sample's drawing again (%s)" % a)
+    # Arrange (onepkg.h, one_pkg_arrange): the sample's drawing, which lies
+    # on the outline, sent back, brought to the front, sent backward and
+    # brought forward - each way moving it in the order of the page's
+    # children, which the view then shows: where the order is not the one
+    # it writes in (the outline, then the drawing), every element says
+    # where it lies (z-index: onehtml.c, page_stacked)
+    sample_ink = re.search(rb'<svg class="ink[^"]*" data-o="([0-9a-f]{32}\.[0-9]+)"', body)
+    sample_ink = sample_ink.group(1).decode() if sample_ink else "none"
+
+    def stack():
+        """where the outline and the drawing of the second page lie: their
+        z-index, None where the view writes none"""
+        st, h, body = req("GET", base + "s0.html", port=SWITCH_PORT)
+        art = re.search(rb'<article class="page" id="s0-2".*?</article>', body, re.S)
+        art = art.group(0) if art else b""
+        box = re.search(rb'<div class="el" data-o="%s" style="[^"]*?(?:;z-index:([0-9]+))?[;"]' % ol2.encode(), art)
+        ink = re.search(rb'<svg class="ink[^"]*" data-o="%s"[^>]*?(?:z-index:([0-9]+);)?width' %
+                        sample_ink.encode(), art)
+        num = lambda m: int(m.group(1)) if m and m.group(1) else None
+        return num(box), num(ink)
+
+    ways = []
+    for way in ("back", "front", "backward", "forward"):
+        st, a = change("arrange %s %s\nchild %s\n" % (g2, way, sample_ink))
+        ways.append((way, st, a, stack()))
+    under = lambda z: z[0] is not None and z[1] is not None and z[1] < z[0]
+    natural = lambda z: z == (None, None)
+    check([w[1:3] for w in ways] == [(200, {"ok": True})] * 4 and under(ways[0][3]) and natural(ways[1][3]) and
+          under(ways[2][3]) and natural(ways[3][3]) and
+          "OneNote: page changed: A Changes.one: elements arranged (" in open(logpath).read(),
+          "the drawing sent to the back lies under the outline, each saying where it lies; brought to the front "
+          "it lies on it again, as the view writes them; sent backward under it, brought forward on it - and "
+          "the log says so (%r)" % ways)
+    content = FILES["chsec"]["content"]
+    st, a = change("arrange %s back\nchild %s\n" % (g2, g))
+    st2, a2 = change("arrange %s sideways\nchild %s\n" % (g2, sample_ink))
+    st3, a3 = change("arrange %s back\nchild %s\nchild %s\n" % (g2, sample_ink, sample_ink))
+    check(st == 200 and a == {"ok": False, "why": "conflict"} and st2 == 200 and a2 == {"ok": False, "why": "failed"} and
+          st3 == 200 and a3 == {"ok": False, "why": "failed"} and FILES["chsec"]["content"] == content,
+          "Arrange refused for what is not a child of the page (the page itself: a conflict), a way that is "
+          "none and a child named twice - the section as it was (%s %s %s)" % (a, a2, a3))
+    # a table (onepkg.h, one_para): a new outline with a table of one row of
+    # two cells, the answer naming the table and each cell's text; the
+    # outline rewritten with the table kept by its identity; a table not
+    # ended, and a cell outside a table, are not of the change's form
+    st, a = change("outline %s new 2 60 14\nfmt 0 0 - - -\ntable 1 1 2 1 2 3\ncell\npara 1 0 0\nrun 0 Cell A\n"
+                   "cell\npara 1 0 0\nrun 0 Cell B\nendtable\n" % g)
+    keys = a.get("keys", []) if isinstance(a, dict) else []
+    st2, g2, art = page1()
+    tb = re.search(rb'<div class="el" data-o="([0-9a-f]{32}\.[0-9]+)" style="margin:2880px 0 0 96px;width:672px">\n'
+                   rb'<table class="tb" data-t="([0-9a-f]{32}\.[0-9]+)" data-l="1"><colgroup><col style="width:96px">'
+                   rb'<col style="width:144px"></colgroup>\n<tr><td><p data-k="([^"]+)"[^>]*>Cell A</p>\n</td>'
+                   rb'<td><p data-k="([^"]+)"[^>]*>Cell B</p>\n</td></tr>\n</table>', art)
+    check(st == 200 and changed(a) and len(keys) == 3 and tb and
+          [tb.group(2).decode(), tb.group(3).decode(), tb.group(4).decode()] == keys,
+          "a new outline with a table of one row of two cells: the answer names the table and each cell's text, "
+          "and the page shows them, its columns 96 and 144 px wide (%s %s)" % (st, a))
+    if tb:
+        st, a = change("outline %s %s 0 0 0\nfmt 0 0 - - -\npara 1 0 0 %s\npara 1 0 0\nrun 0 After the table\n"
+                       % (g, tb.group(1).decode(), tb.group(2).decode()))
+        st2, g2, art = page1()
+        check(st == 200 and changed(a) and a["keys"][0] == tb.group(2).decode() and
+              (b'<table class="tb" data-t="%s"' % tb.group(2)) in art and b">After the table</p>" in art,
+              "the outline rewritten with its table kept by its identity: the same table, a paragraph after it (%s)"
+              % a)
+    content = FILES["chsec"]["content"]
+    st, a = change("outline %s new 2 70 14\nfmt 0 0 - - -\ntable 1 1 1 1 2\ncell\npara 1 0 0\nrun 0 x\n" % g)
+    st2, a2 = change("outline %s new 2 70 14\nfmt 0 0 - - -\ncell\npara 1 0 0\nrun 0 x\n" % g)
+    check(st == 200 and a == {"ok": False, "why": "failed"} and st2 == 200 and a2 == {"ok": False, "why": "failed"} and
+          FILES["chsec"]["content"] == content,
+          "a table not ended and a cell outside a table: not made, the section as it was (%s %s)" % (a, a2))
     content = FILES["chsec"]["content"]
     bad = [change(t) for t in ("outline %s new 1 1 1\npara 1 0 0" % g, "delete %s\n" % g,
                                "outline %s new 1 1 1\npara 1 0 0\nrun 0 a\x01b\n" % g)]
@@ -4218,7 +4289,9 @@ def onenote_change_browser_checks(base):
     answer names, and named by that one in its next change (1.0.1430); a click on an
     empty place opens a new outline, its text saved when it is left; text
     dropped on the page becomes an outline; a picture chosen with Insert, Pictures is
-    uploaded and put on the page; an outline dragged by the bar above it
+    uploaded and put on the page; the Insert tab's groups side by side;
+    Insert, Table after a paragraph (Tab from cell to cell, saved, shown
+    when read again) and in a new outline; an outline dragged by the bar above it
     and that picture dragged by itself are saved where they were let go,
     without the page being read again (1.0)."""
     try:
@@ -4235,6 +4308,18 @@ def onenote_change_browser_checks(base):
         errs = []
         pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+
+        def stat_until(expr, secs=30):
+            """expr true in the page within secs seconds, polled with
+            evaluate: wait_for_function evaluates a string predicate in the
+            page, which the page's policy forbids (no unsafe-eval) - it
+            passes only where the first look already finds it true"""
+            for _ in range(int(secs * 10)):
+                if pg.evaluate(expr):
+                    return True
+                pg.wait_for_timeout(100)
+            raise RuntimeError("not within %d s: %s" % (secs, expr))
+
         url = "http://127.0.0.1:%d%s" % (SWITCH_PORT, base + "s0.html")
         pg.goto(url)
         pg.wait_for_selector(".rib .rtab.on", timeout=30000)
@@ -4326,7 +4411,7 @@ def onenote_change_browser_checks(base):
                 pg.keyboard.press("Control+s")
             r = rq.value.response()
             sent1, st, a = rq.value.post_data, r.status, r.json()
-            pg.wait_for_function("document.getElementById('onestat').textContent === 'Saved'", timeout=30000)
+            stat_until("document.getElementById('onestat').textContent === 'Saved'")
             now = state()
         except Exception as e:
             errs.append("Ctrl+S: %s" % e)
@@ -4353,7 +4438,7 @@ def onenote_change_browser_checks(base):
                 pg.keyboard.press("Control+s")
             rq.value.response()
             sent2 = rq.value.post_data
-            pg.wait_for_function("document.getElementById('onestat').textContent === 'Saved'", timeout=30000)
+            stat_until("document.getElementById('onestat').textContent === 'Saved'")
         except Exception as e:
             errs.append("Ctrl+S again: %s" % e)
         check(shown and sent1 and (" was %s\n" % shown) in sent1 and changed(a) and keyed in a.get("keys", []) and
@@ -4402,7 +4487,7 @@ def onenote_change_browser_checks(base):
         pg.keyboard.press("Control+s")
         notours = None
         try:
-            pg.wait_for_function("/HTTP 403/.test(document.getElementById('onestat').textContent)", timeout=30000)
+            stat_until("/HTTP 403/.test(document.getElementById('onestat').textContent)")
             notours = state()
         except Exception as e:
             errs.append("no word of the blocked change: %s" % e)
@@ -4419,7 +4504,7 @@ def onenote_change_browser_checks(base):
             with pg.expect_response(lambda r: "/onechange" in r.url, timeout=60000) as info:
                 pg.click(".rib .rsave")
             st, a = info.value.status, info.value.json()
-            pg.wait_for_function("document.getElementById('onestat').textContent === 'Saved'", timeout=30000)
+            stat_until("document.getElementById('onestat').textContent === 'Saved'")
             cls = pg.evaluate("document.querySelector('.page:first-of-type .el[data-o]').className")
         except Exception as e:
             errs.append("Save after a refusal: %s" % e)
@@ -4475,6 +4560,79 @@ def onenote_change_browser_checks(base):
             errs.append("no reload after a picture: %s" % e)
         pics = pg.evaluate("document.querySelectorAll('.el[data-p] img').length")
         check(pics >= 1, "a picture chosen with Insert, Pictures is uploaded and put on the page (%s)" % pics)
+        # the Insert tab: its groups side by side within the ribbon
+        pg.click(".rib .rtab:text-is('Insert')")
+        lay = pg.evaluate("""(function () {
+            var t = document.querySelectorAll('.rtb')[2], r = document.querySelector('.rib').getBoundingClientRect();
+            var bs = [].map.call(t.querySelectorAll('.rbtn.big'), function (b) { return b.getBoundingClientRect(); });
+            return [[].map.call(t.querySelectorAll('.rname'), function (x) { return x.textContent; }),
+                    bs.length, bs.every(function (b) { return Math.abs(b.top - bs[0].top) < 1 && b.bottom <= r.bottom; }),
+                    bs.length > 1 && bs[1].left >= bs[0].right]; })()""")
+        check(lay[0] == ["Tables", "Images", "Links"] and lay[1] == 3 and lay[2] and lay[3],
+              "Insert as OneNote has it: Tables, Images, Links, their buttons side by side within the ribbon %s" % lay)
+        # Insert, Table: three columns and two rows after the caret's
+        # paragraph of the dropped outline, Tab from cell to cell, Ctrl+S
+        tbody, tans, shown = "", None, None
+        try:
+            last = pg.locator(".el[data-o] p:text-is('Dropped line two')")
+            last.click()
+            pg.keyboard.press("End")
+            pg.click(".rib button[aria-label='Table']")
+            grid = pg.evaluate("[document.querySelectorAll('.rgrid span').length,"
+                               " document.querySelector('.rtable .rmhead').textContent]")
+            pg.hover(".rgrid span >> nth=10")
+            said = pg.evaluate("document.querySelector('.rtable .rmhead').textContent")
+            pg.click(".rgrid span >> nth=10")
+            for i, word in enumerate(["One", "Two", "Three", "Four", "Five", "Six"]):
+                pg.keyboard.type(word)
+                if i < 5:
+                    pg.keyboard.press("Tab")
+            with pg.expect_request(lambda r: "/onechange" in r.url and "\ntable " in (r.post_data or ""),
+                                   timeout=30000) as rq:
+                pg.keyboard.press("Control+s")
+            tbody, tans = rq.value.post_data, rq.value.response().json()
+            pg.goto(url)
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            shown = pg.evaluate("""(function () {
+                var t = [].filter.call(document.querySelectorAll('.el[data-o] table.tb[data-t]'), function (x) {
+                  return x.textContent.indexOf('Three') >= 0; })[0];
+                return t ? [].map.call(t.rows, function (r) {
+                  return [].map.call(r.cells, function (c) { return c.textContent.trim(); }); }) : null; })()""")
+        except Exception as e:
+            errs.append("Insert Table: %s" % e)
+            grid, said = None, None
+        tl = tbody.split("\n")
+        head = [x for x in tl if x.startswith("table ")]
+        check(grid == [48, "Insert Table"] and said == "3 \u00d7 2 Table" and len(head) == 1 and
+              head[0].split()[1:5] == ["1", "2", "3", "1"] and len(head[0].split()) == 8 and
+              tl.count("cell") == 6 and "endtable" in tl and
+              [x.split(" ", 2)[2] for x in tl if x.startswith("run ")][-6:] == ["One", "Two", "Three", "Four", "Five",
+                                                                               "Six"] and
+              tans and tans.get("ok") is True and shown == [["One", "Two", "Three"], ["Four", "Five", "Six"]],
+              "Insert, Table: a grid of eight columns and six rows, \"3 \u00d7 2 Table\" over the squares chosen; a "
+              "table of two rows of three cells after the caret's paragraph, Tab from cell to cell, Ctrl+S sends it "
+              "with its borders and widths, cell by cell; read again, the page shows it (%s %s %s %s)"
+              % (grid, said, head, shown))
+        # Insert, Table with no caret in an outline: a new outline below
+        # what the page shows, the caret in its first cell
+        made = None
+        try:
+            pg.click(".rib .rtab:text-is('Insert')")
+            pg.click(".rib button[aria-label='Table']")
+            pg.click(".rgrid span >> nth=9")
+            pg.keyboard.type("Alone")
+            with pg.expect_event("load", timeout=60000):
+                pg.keyboard.press("Control+s")
+            made = pg.evaluate("""(function () {
+                var t = [].filter.call(document.querySelectorAll('.el[data-o] table.tb'), function (x) {
+                  return x.textContent.indexOf('Alone') >= 0; })[0];
+                return t ? [t.rows.length, t.rows[0].cells.length, t.rows[0].cells[0].textContent.trim(),
+                            t.parentNode.querySelectorAll('p').length - 4] : null; })()""")
+        except Exception as e:
+            errs.append("Insert Table, no caret: %s" % e)
+        check(made == [2, 2, "Alone", 0],
+              "Insert, Table with the caret in no outline: a new outline below the page's, a table of two by two, "
+              "the text typed in its first cell; read again, the page shows it (%s)" % made)
 
         # moving: an element's identity and place (the view's margins, in
         # px: half-inches of 48), a drag with the mouse in steps, and a
@@ -4528,7 +4686,7 @@ def onenote_change_browser_checks(base):
 def onenote_ink_browser_checks(base):
     """The Draw tab in Chromium (web/onenote.js, "ink: the Draw tab"), on the
     second page, which has the sample's drawing: its groups as OneNote for
-    Windows has them, what is not done yet greyed; a stroke drawn with the
+    Windows has them but Convert, what needs a choice greyed; a stroke drawn with the
     first favourite pen goes to the section as one stroke with its pen
     (POST onechange, "ink") and takes the container the answer names; a
     highlighter's stroke is drawn multiplied with the page; the stroke
@@ -4538,8 +4696,12 @@ def onenote_ink_browser_checks(base):
     other drawn strokes on again, each in a container of its own; Lasso
     Select chooses a stroke, and dragging its box moves it (its container
     away, the stroke on again where it was let go); a rectangle is a stroke
-    of five points; Type takes the pads away; read again, the page shows
-    what was drawn where it was left, and nothing of what was erased."""
+    of five points; Insert Space moves what lies below its line down;
+    Rotate turns the rectangle chosen about its middle; Lasso Select
+    chooses the page's outline, Arrange sends it to the back (under every
+    drawing) and Delete takes it away; Type takes the pads away; read
+    again, the page shows what was drawn where it was left, and nothing of
+    what was erased or taken away."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -4561,26 +4723,31 @@ def onenote_ink_browser_checks(base):
             return [[].map.call(b.querySelectorAll('.rname'), function (x) { return x.textContent; }),
                     [].map.call(b.querySelectorAll('button:disabled'), function (x) { return x.getAttribute('aria-label'); }),
                     b.querySelectorAll('.rpens > .rrows .rpen').length]; })()""")
-        check(tab[0] == ["Tools", "Shapes", "Edit", "Convert"] and
-              tab[1] == ["Insert Space", "Delete", "Arrange", "Rotate", "Ink to Text", "Ink to Math"] and tab[2] == 14,
-              "the Draw tab as OneNote for Windows has it: Tools, Shapes, Edit, Convert; fourteen favourite pens; "
-              "what is not done yet greyed, and Delete while nothing is chosen %s" % tab)
+        check(tab[0] == ["Tools", "Shapes", "Edit"] and tab[1] == ["Delete", "Arrange", "Rotate"] and tab[2] == 14,
+              "the Draw tab as OneNote for Windows has it, but Convert (Ink to Text, Ink to Math - Windows' and "
+              "Microsoft 365's, not the server's): Tools, Shapes, Edit; fourteen favourite pens; Delete, Arrange and "
+              "Rotate greyed while nothing is chosen %s" % tab)
         g = pg.evaluate("document.getElementById('s0-2').getAttribute('data-g')")
 
         def pad_box():
             return pg.locator("#s0-2 .inkpad").bounding_box()
 
-        def ink_sent(action):
-            """the ink change an action sends: its body and the answer"""
+        def sent(head, action):
+            """the change beginning with head that an action sends: its body
+            and the answer"""
             try:
-                with pg.expect_request(lambda r: "/onechange" in r.url and (r.post_data or "").startswith("ink "),
+                with pg.expect_request(lambda r: "/onechange" in r.url and (r.post_data or "").startswith(head),
                                        timeout=15000) as rq:
                     action()
                 r = rq.value.response()
                 return rq.value.post_data, r.json()
             except Exception as e:
-                errs.append("no ink sent: %s" % e)
+                errs.append("no %r sent: %s" % (head, e))
                 return "", None
+
+        def ink_sent(action):
+            """the ink change an action sends: its body and the answer"""
+            return sent("ink ", action)
 
         def stroke(points):
             """a stroke with the mouse through points (pixels on the page)"""
@@ -4680,6 +4847,63 @@ def onenote_ink_browser_checks(base):
         rect = [numbers(x) for x in body.split("\n") if x.startswith("stroke ")]
         check(len(rect) == 1 and len(rect[0]) == 10 and rect[0][:2] == rect[0][-2:],
               "a rectangle drawn: one closed stroke of five points (%s)" % rect)
+        rect_key = (a or {}).get("keys", [None])[0]
+        # Insert Space: a line at 560 px, dragged down 48 px - the
+        # rectangle, wholly below it, moves down as far, its x as it was
+        pg.click(".rib button[aria-label='Insert Space']")
+        body, a = ink_sent(lambda: stroke([(200, 560), (200, 584), (200, 608)]))
+        lines = body.split("\n")
+        down = [numbers(x) for x in lines if x.startswith("stroke ")]
+        down = [d for d in down if rect and len(d) == 10 and all(abs(d[i] - rect[0][i]) <= 2 for i in range(0, 10, 2))]
+        check(("drop %s" % rect_key) in lines and len(down) == 1 and
+              all(abs(down[0][i] - rect[0][i] - 48 * HM) < 30 for i in range(1, 10, 2)) and
+              ("drop %s" % moved) not in lines,
+              "Insert Space, a line dragged down 48 px: the rectangle below it moved down as far (its container away, "
+              "the stroke on again), the stroke above it where it was (%s)" % lines[:3])
+        rect_key = (a or {}).get("keys", [None])[-1] if a and a.get("keys") else None
+        # Rotate: the rectangle chosen and turned right - 100 by 80 px now 80
+        # by 100, about the same middle
+        pg.click(".rib button[aria-label='Lasso Select']")
+        stroke([(280, 630), (420, 630), (420, 745), (280, 745), (281, 631)])
+        en = pg.evaluate("[!document.querySelector(\".rib button[aria-label='Rotate']\").disabled,"
+                         " !document.querySelector(\".rib button[aria-label='Arrange']\").disabled]")
+        pg.click(".rib button[aria-label='Rotate']")
+        body, a = ink_sent(lambda: pg.click(".rrotate button[aria-label='Rotate Right 90\u00b0']"))
+        turned = [numbers(x) for x in body.split("\n") if x.startswith("stroke ")]
+        t = turned[0] if len(turned) == 1 else []
+        xs, ys = t[0::2], t[1::2]
+        check(en == [True, True] and ("drop %s" % rect_key) in body and len(t) == 10 and
+              abs((max(xs) - min(xs)) - 80 * HM) < 60 and abs((max(ys) - min(ys)) - 100 * HM) < 60 and
+              abs((max(xs) + min(xs)) / 2 - 350 * HM) < 60 and abs((max(ys) + min(ys)) / 2 - 688 * HM) < 60,
+              "Rotate, Rotate Right 90\u00b0: the rectangle chosen turned about its middle - 80 by 100 px where it was "
+              "100 by 80 (%s %s)" % (en, t))
+        # Arrange: the page's outline chosen and sent to the back - under
+        # every drawing; then Delete takes it away
+        pg.keyboard.press("Escape")
+        ob = pg.evaluate("""(function () { var e = document.querySelector('#s0-2 .el[data-o]');
+            return e ? [e.getAttribute('data-o'), parseFloat(e.style.marginLeft) || 0, parseFloat(e.style.marginTop) || 0,
+                        e.offsetWidth, e.offsetHeight] : null; })()""")
+        arr, ans, under, gone = "", None, None, None
+        if ob:
+            cx, cy = ob[1] + ob[3] / 2, ob[2] + ob[4] / 2
+            stroke([(cx - 8, cy - 6), (cx + 8, cy - 6), (cx + 8, cy + 6), (cx - 8, cy + 6), (cx - 7, cy - 5)])
+            pg.click(".rib button[aria-label='Arrange']")
+            arr, ans = sent("arrange ", lambda: pg.click(".rarrange button[aria-label='Send to Back']"))
+            pg.wait_for_timeout(200)
+            under = pg.evaluate("""(function (k) {
+                var o = document.querySelector('#s0-2 .el[data-o="' + k + '"]'), s = document.querySelectorAll('#s0-2 svg.ink');
+                var z = +(o && o.style.zIndex || 0), all = s.length > 0, i;
+                for (i = 0; i < s.length; i++) all = all && +(s[i].style.zIndex || 0) > z;
+                return [z, all, !!(o && / chosen\\b/.test(o.className))]; })""", ob[0])
+            body, a = sent("remove ", lambda: pg.click(".rib button[aria-label='Delete']"))
+            pg.wait_for_timeout(200)
+            gone = [body, a, pg.evaluate("!document.querySelector('#s0-2 .el[data-o=\"%s\"]')" % ob[0])]
+        check(ob and arr == "arrange %s back\nchild %s\n" % (g, ob[0]) and ans == {"ok": True} and under and
+              under[0] > 0 and under[1] and under[2],
+              "Lasso Select chooses the outline whose middle the line holds; Arrange, Send to Back sends it to the "
+              "section, and the outline lies under every drawing (%r %s %s)" % (arr, ans, under))
+        check(gone and gone[0] == "remove %s %s\n" % (g, ob[0]) and gone[1] == {"ok": True} and gone[2],
+              "Delete takes the outline chosen away: sent as a removal, gone from the page (%s)" % gone)
         # Type: the page takes text again
         pg.click(".rib button[aria-label='Type']")
         pads = pg.evaluate("document.querySelectorAll('.inkpad').length")
@@ -4688,11 +4912,12 @@ def onenote_ink_browser_checks(base):
         pg.goto(url)
         pg.wait_for_selector(".rib .rtab.on", timeout=30000)
         again = [x[0] for x in svgs()]
+        outline_again = pg.evaluate("document.querySelectorAll('#s0-2 .el[data-o]').length")
         b.close()
     check(pads == 0 and drawn == again and black not in again and sample not in again and moved not in again and
-          not errs,
+          not errs and outline_again == 0,
           "Type takes the pads away; read again, the page shows every drawing it showed - the moved stroke where "
-          "it was left -, and nothing of what was erased (errors %s)" % errs)
+          "it was left -, nothing of what was erased, and not the outline taken away (errors %s)" % errs)
 
 
 def onenote_new_page_browser_checks(base, pages):

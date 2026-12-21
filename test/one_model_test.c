@@ -13,7 +13,7 @@
 #include <stdlib.h>
 
 static const char *KIND[] = {
-    "PAGE", "TITLE", "OUTLINE", "OUTLINE_ELEMENT", "RICH_TEXT", "IMAGE", "INK", "INK_STROKE", "TABLE", "UNKNOWN"
+    "PAGE", "TITLE", "OUTLINE", "OUTLINE_ELEMENT", "RICH_TEXT", "IMAGE", "INK", "INK_STROKE", "TABLE", "TABLE_ROW", "TABLE_CELL", "UNKNOWN"
 };
 /* one name a kind: a kind added to onemodel.h without one here stops the build */
 _Static_assert(sizeof KIND / sizeof KIND[0] == ONE_UNKNOWN + 1, "KIND names every one_kind");

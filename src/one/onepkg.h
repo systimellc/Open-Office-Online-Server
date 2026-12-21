@@ -373,22 +373,46 @@ typedef struct {
     one_xguid element;
     uint64_t  text_at, text_len;
     uint32_t  run_at, nruns;
+    /* A table ([MS-ONE] 2.2: jcidTableNode, jcidTableRowNode,
+     * jcidTableCellNode), from 1.0.1500. A paragraph whose content is a new
+     * table has rows set (1 to ONE_TABLE_ROWS_MAX) and cols (1 to
+     * ONE_TABLE_COLS_MAX), its borders shown or not (borders 1 or 0) and
+     * each column's width at width_at in the spec's widths (half-inches,
+     * ONE_TABLE_WIDTH_MIN to OL_WIDTH_MAX); its text is empty. The paragraphs
+     * of its cells follow it at once, cell by cell, row by row: each with
+     * in_table the table's paragraph's place in paras plus 1 and cell the
+     * cell's number from 0 (row times cols plus column), every cell with
+     * one paragraph at least, its first of level 1 - their levels are the
+     * cell's own, as an outline's are. A cell's paragraph is text or a
+     * picture, new, changed or kept, never a table. 0 in all of these: a
+     * paragraph of the outline itself, or a kept table (keep, its content
+     * the table's identity). */
+    uint32_t  rows, cols, borders, width_at;
+    uint32_t  in_table, cell;
 } one_para;
+
+/* a new table, at most (one_para): one request numbers 256 objects in all,
+ * and each cell is a cell object and at least an element and a text */
+#define ONE_TABLE_ROWS_MAX  32u
+#define ONE_TABLE_COLS_MAX  16u
+#define ONE_TABLE_WIDTH_MIN 0.25f    /* half-inches: a column's width, at least */
 
 /* bytes of an author's name, at most: 255 UTF-16 code units (one_pkg_put_outline) */
 #define ONE_AUTHOR_MAX 510u
 
 /* An outline as the editor has it: its paragraphs in order, their text one
- * after another, their runs, the formats the runs name. It holds
- * descriptors, so it is a control block (dsc.h, "control blocks"); the
- * arrays are array descriptors of the caller's memory, each as long as what
- * it holds (arr_head of a larger table), read by index through them. */
+ * after another, their runs, the formats the runs name, the widths of its
+ * new tables' columns. It holds descriptors, so it is a control block
+ * (dsc.h, "control blocks"); the arrays are array descriptors of the
+ * caller's memory, each as long as what it holds (arr_head of a larger
+ * table), read by index through them. */
 typedef struct {
     blk_head  blk;                /* block id, length (dsc.h, "control blocks") */
     struct dsc64$descriptor text; /* the paragraphs' UTF-16LE text             */
     struct dsc$descriptor_a paras;  /* one_para elements                      */
     struct dsc$descriptor_a runs;   /* one_run elements                       */
     struct dsc$descriptor_a fmts;   /* one_fmt elements                       */
+    struct dsc$descriptor_a widths; /* float elements: columns, half-inches   */
 } one_outline_spec;
 #define one_outline_spec_BID BLK$K_ONE_OUTLINE_SPEC
 
@@ -400,9 +424,13 @@ typedef struct {
  * increments, as [MS-ONE] keeps them: at most 1000 from the corner, 1 to 100
  * wide). outline the identity of an outline of the page: that outline with
  * the spec's paragraphs in place of its own (x, y and width are not used).
- * At most 200 paragraphs, each at most 8000 code units in at most 64 runs,
- * at most 48 formats; a kept content must be one of the outline's own (the
- * caller has checked that in the section the request is built on). author
+ * At most 200 paragraphs (a table's cells' counted), each at most 8000 code
+ * units in at most 64 runs, at most 48 formats; a kept content must be one
+ * of the outline's own (the caller has checked that in the section the
+ * request is built on). A new table is written as OneNote for Windows
+ * writes one (onepkg.c, "tables"): its paragraph's element holds the table,
+ * the table its rows, a row its cells, a cell the elements of its
+ * paragraphs. author
  * is the name of the user who makes the change (UTF-16LE without a
  * terminating null, at most ONE_AUTHOR_MAX bytes; empty: not known), whom
  * OneNote shows beside each paragraph the change writes or changes, as it
@@ -556,5 +584,26 @@ unsigned int one_pkg_ink(unsigned int zone, const struct dsc64$descriptor *file,
                          const one_xguid *space, const one_xguid *page, const one_ink_spec *spec, uint64_t created,
                          const struct dsc$descriptor_a *made, struct dsc64$descriptor *out,
                          const struct dsc$descriptor **why);
+
+/* ---- the order of what lies on a page: Arrange ------------------------------
+ *
+ * What lies on a page lies in the order of the page's children, each on
+ * top of those before it ([MS-ONE] 2.1.12); OneNote's Arrange moves what is
+ * chosen in that order (onepkg.c, kids_order): */
+#define ONE_ARRANGE_FRONT    0u  /* Bring to Front: after all the others      */
+#define ONE_ARRANGE_FORWARD  1u  /* Bring Forward: past the next one          */
+#define ONE_ARRANGE_BACKWARD 2u  /* Send Backward: before the one before      */
+#define ONE_ARRANGE_BACK     3u  /* Send to Back: before all the others       */
+
+/* The request moving children (one_xguid: outlines, pictures, ink
+ * containers of the page, at most ONE_INK_DROPS_MAX, none twice) in the
+ * order of the page's children as how says (ONE_ARRANGE_*), on the page
+ * (space, page as for an outline) of the section read from the cobalt
+ * answer file. GUIDs from rnd; in out, allocated from zone. ONE_S_OK;
+ * ONE_E_BADARG; ONE_E_CORRUPT; ONE_E_GONE (the page, or one named, is not
+ * in its space's current revision); ONE_E_UNSUPPORTED; ONE_E_NOMEM. */
+unsigned int one_pkg_arrange(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                             const one_xguid *space, const one_xguid *page, const struct dsc$descriptor_a *children,
+                             unsigned int how, struct dsc64$descriptor *out, const struct dsc$descriptor **why);
 
 #endif /* WOPI_ONEPKG_H */

@@ -10770,7 +10770,7 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
  *
  * The editing page changes a page (web/onenote.js; app.c, h_onenote_change):
  * a new outline, an outline with new paragraphs, a new picture, an outline
- * or a picture taken away or moved. The service asks for the request that makes the
+ * or a picture taken away or moved, ink, the order of what lies on it. The service asks for the request that makes the
  * change (onepkg.h, "changes to a page through cobalt") with the section as
  * the host's Query Changes answer gave it (in, a ".one"; cobalt_binary takes
  * its wrapping off) and the output's name ending in ".onechange". The
@@ -10799,6 +10799,15 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
  *                   a run of the paragraph above, in format fmt (the
  *                   formats' order from 0), its text UTF-8 to the line's end
  *                   (a vertical tab a line break within the paragraph)
+ *     table <level> <rows> <cols> <borders> <width> [<width> ...]
+ *                   a paragraph that is a new table (from 1.0.1500;
+ *                   onepkg.h, one_para): its size, its borders shown (1) or
+ *                   not (0), each column's width in half-inches; then its
+ *                   cells, row by row, each a line
+ *     cell          followed by the cell's paragraphs and their runs as
+ *                   above ("para", "run"), and at the table's end
+ *     endtable
+ *                   A table kept as it is is a "para" with its identity.
  *   picture <page> <x> <y> <w> <h> <nat_w> <nat_h> <ext> <bytes>
  *     the picture's file beside the profile, "<profile>.pic", and its web
  *     version, "<profile>.web" (empty: none) - the service put them there
@@ -10819,6 +10828,12 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
  *                   a stroke with that pen, its points in whole HIMETRIC
  *                   from the page's corner, each in a container of its own
  *                   after what the page has
+ *   arrange <page> <front|forward|backward|back>
+ *     what is chosen moved in the order of the page's children, in which
+ *     each lies on those before it - Bring to Front, Bring Forward, Send
+ *     Backward, Send to Back (from 1.0.1490; onepkg.h, one_pkg_arrange),
+ *     then a line each:
+ *     child <child> an outline, a picture or an ink container of the page
  *
  * Identities are written as the view writes them (onehtml.c, id_attr): 32
  * hexadecimal digits of the GUID, a full stop, the number; places and sizes
@@ -10838,6 +10853,8 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
 #define CHG_PARAS_MAX   200u               /* onepkg.h: one_pkg_put_outline */
 #define CHG_RUNS_MAX    2048u
 #define CHG_FMTS_MAX    48u
+#define CHG_WIDTHS_MAX  256u               /* columns of an outline's new
+                                            * tables, at most: 16 tables of 16 */
 #define CHG_PIC_MAX     (64u * 1024u * 1024u)   /* a picture's file, at most */
 #define CHG_INK_POINTS  16384u             /* points of one ink change, at
                                             * most: a point takes four bytes
@@ -10850,10 +10867,12 @@ static one_para g_chg_paras_[CHG_PARAS_MAX];
 static one_run  g_chg_runs_[CHG_RUNS_MAX];
 static one_fmt  g_chg_fmts_[CHG_FMTS_MAX];
 static one_xguid g_chg_made_[CHG_PARAS_MAX];  /* each paragraph's content after the change */
+static float    g_chg_widths_[CHG_WIDTHS_MAX];   /* the new tables' columns' widths */
 static const $ARRAY(g_chg_paras, g_chg_paras_);
 static const $ARRAY(g_chg_runs, g_chg_runs_);
 static const $ARRAY(g_chg_fmts, g_chg_fmts_);
 static const $ARRAY(g_chg_made, g_chg_made_);
+static const $ARRAY(g_chg_widths, g_chg_widths_);
 /* an ink change (chg_ink_spec): its containers to take away, its pens, its
  * strokes and their points, each table an array descriptor of its storage */
 static one_xguid      g_ink_drops_[ONE_INK_DROPS_MAX];
@@ -11084,7 +11103,9 @@ static one_node *chg_find(one_node *n, const one_xguid *x, int depth)
 * Description: The element under n - an outline, or an element of it - that
 *              holds the node whose identity is x as its content (a paragraph's
 *              text, picture or table; not one of its own child elements), or
-*              NULL where none does. At most 64 deep, as the model builds.
+*              NULL where none does - also a paragraph of a table's cell, under
+*              the table's rows and cells. At most 64 deep, as the model
+*              builds.
 *
 * Parameters:
 *
@@ -11099,6 +11120,7 @@ static one_node *chg_find(one_node *n, const one_xguid *x, int depth)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-20  Bruli       Claude       New (the element holding a paragraph's content)
+*   2026-12-21  Bruli       Claude       Through tables' rows and cells to a cell's paragraph
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11110,10 +11132,11 @@ static one_node *chg_element(one_node *n, const one_xguid *x, int depth)
         /* its children in order, until one is the content sought (then n
          * holds it) or an element under which it is */
         for (c = n->first_child; !found && c; c = c->next) {
-            if (c->kind == ONE_OUTLINE_ELEMENT)
-                found = chg_element(c, x, depth + 1);
-            else if (n->kind == ONE_OUTLINE_ELEMENT && c->oid_n == x->n && mem_eq(c->oid_guid, x->guid, 16))
+            if (n->kind == ONE_OUTLINE_ELEMENT && c->oid_n == x->n && mem_eq(c->oid_guid, x->guid, 16))
                 found = n;
+            else if (c->kind == ONE_OUTLINE_ELEMENT || c->kind == ONE_TABLE || c->kind == ONE_TABLE_ROW ||
+                     c->kind == ONE_TABLE_CELL)
+                found = chg_element(c, x, depth + 1);
         }
     }
     return found;
@@ -11217,10 +11240,13 @@ static int chg_made(size_t n, struct dsc$descriptor *word)
 *              end into the worker's tables (g_chg_*) and spec; the runs' text
 *              turned to UTF-16LE into text, which the spec's text then views.
 *              The lines' order is the page's: the formats first, then each
-*              paragraph with its runs. What the writer checks itself - levels,
-*              styles, lists, the runs' ends against their text - it checks
-*              (one_pkg_put_outline); here the form and the tables' bounds. 1,
-*              or 0 for anything that is not what the service writes.
+*              paragraph with its runs - a new table with its cells' (table,
+*              cell, endtable: each cell's paragraphs name their table and
+*              cell, one_para). What the writer checks itself - levels, styles,
+*              lists, the runs' ends against their text, a table's size, widths
+*              and cells - it checks (one_pkg_put_outline); here the form and
+*              the tables' bounds. 1, or 0 for anything that is not what the
+*              service writes.
 *
 * Parameters:
 *
@@ -11234,7 +11260,8 @@ static int chg_made(size_t n, struct dsc$descriptor *word)
 *               valid descriptor.
 *               Stops the process with a stack dump (blk_fatal) if text is not
 *               a valid buf.
-*               Changes g_chg_fmts_, g_chg_paras_ and g_chg_runs_.
+*               Changes g_chg_fmts_, g_chg_paras_, g_chg_runs_ and
+*               g_chg_widths_.
 *
 * Change history:
 *
@@ -11243,6 +11270,7 @@ static int chg_made(size_t n, struct dsc$descriptor *word)
 *   2026-12-18  Bruli       Claude       One return (rule 17)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       para ... was <content>: a changed paragraph names the one it was
+*   2026-12-21  Bruli       Claude       table, cell, endtable: a new table and its cells' paragraphs
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11256,13 +11284,20 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
     static const $DESCRIPTOR(k_run, "run");
     static const $DESCRIPTOR(k_was, "was");
     static const $DESCRIPTOR(k_none, "-");
+    static const $DESCRIPTOR(k_table, "table");
+    static const $DESCRIPTOR(k_cell, "cell");
+    static const $DESCRIPTOR(k_endtable, "endtable");
     struct dsc$descriptor line, word, rest, room, units;
     $DESCRIPTOR_D(w16);
     one_fmt f;
     one_para p;
     one_run r;
-    size_t np = 0, nr = 0, nf = 0, pos;
+    float wv;
+    size_t np = 0, nr = 0, nf = 0, nw = 0, pos, k;
     uint64_t v;
+    /* the table being read: its paragraph's place plus 1 (0: none), the
+     * cells begun in it */
+    uint32_t table = 0, cells = 0;
     int ok = 1, more;
 
     /* each element is built in a local copy and stored into its table by
@@ -11318,8 +11353,44 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
                 }
                 p.text_at = text->d.dsc64$q_length;
                 p.run_at = (uint32_t) nr;
+                /* in a table: of its cell begun last, which there must be */
+                ok = ok && (!table || cells > 0);
+                p.in_table = table;
+                p.cell = table ? cells - 1u : 0u;
                 arr_put(&g_chg_paras, np++, &p, sizeof p);
             }
+        } else if (ok && str$compare_eql(&word, &k_table) == 0) {
+            /* a new table, not in another: its level, size, borders and
+             * columns' widths (the writer checks their bounds) */
+            ok = !table && np < CHG_PARAS_MAX;
+            if (ok) {
+                mem_fill(&p, 0, sizeof p);
+                ok = chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v <= ONE_LEVEL_MAX;
+                p.level = (uint32_t) v;
+                ok = ok && chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v <= ONE_TABLE_ROWS_MAX;
+                p.rows = (uint32_t) v;
+                ok = ok && chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v <= ONE_TABLE_COLS_MAX;
+                p.cols = (uint32_t) v;
+                ok = ok && chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v <= 1u;
+                p.borders = (uint32_t) v;
+                p.width_at = (uint32_t) nw;
+                for (k = 0; ok && k < p.cols; k++) {
+                    ok = nw < CHG_WIDTHS_MAX && chg_word(&line, &pos, &word) && chg_num(&word, &wv);
+                    if (ok) arr_put(&g_chg_widths, nw++, &wv, sizeof wv);
+                }
+                ok = ok && p.rows > 0 && p.cols > 0 && pos >= line.dsc$w_length;
+                p.text_at = text->d.dsc64$q_length;
+                p.run_at = (uint32_t) nr;
+                arr_put(&g_chg_paras, np++, &p, sizeof p);
+                table = (uint32_t) np;
+                cells = 0;
+            }
+        } else if (ok && str$compare_eql(&word, &k_cell) == 0) {
+            ok = table && pos >= line.dsc$w_length;
+            cells++;
+        } else if (ok && str$compare_eql(&word, &k_endtable) == 0) {
+            ok = table && pos >= line.dsc$w_length;
+            table = 0;
         } else if (ok && str$compare_eql(&word, &k_run) == 0) {
             ok = np > 0;
             if (ok) arr_get(&p, sizeof p, &g_chg_paras, np - 1u);
@@ -11346,8 +11417,8 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
         }
     }
     str$free1_dx(&w16);
-    /* an outline of no paragraph is no outline */
-    ok = ok && np > 0;
+    /* an outline of no paragraph is no outline; a table must have ended */
+    ok = ok && np > 0 && !table;
     if (ok) {
         /* the spec views the filled part of each table */
         mem_fill(spec, 0, sizeof *spec);
@@ -11356,6 +11427,7 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
         arr_head(&spec->paras, &g_chg_paras, np);
         arr_head(&spec->runs, &g_chg_runs, nr);
         arr_head(&spec->fmts, &g_chg_fmts, nf);
+        arr_head(&spec->widths, &g_chg_widths, nw);
     }
     return ok;
 }
@@ -11532,6 +11604,135 @@ static int chg_ink_spec(const struct dsc64$descriptor *d, uint64_t *at, one_ink_
 }
 
 /*
+* Function: chg_child
+*
+* Description: The child of the page pg whose identity is x - an outline, a
+*              picture, an ink container hanging off the page itself, where the
+*              section has it now -, or NULL. The writer finds any node of the
+*              page's space (a paragraph's picture too); which of them are the
+*              page's own children the model says.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       pg         one_node *   const           IN
+*       x          one_xguid *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (taken out of run_onechange, for Arrange too)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static const one_node *chg_child(const one_node *pg, const one_xguid *x)
+{
+    const one_node *m = pg->first_child;
+    while (m && !(m->oid_n == x->n && mem_eq(m->oid_guid, x->guid, 16))) m = m->next;
+    return m;
+}
+
+/*
+* Function: chg_way
+*
+* Description: The way of arranging the word w names (see above, "a change to a
+*              OneNote page": front, forward, backward, back) in *how
+*              (onepkg.h, ONE_ARRANGE_*). 1, or 0 for any other word.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       w          dsc$descriptor *  const           IN
+*       how        unsigned int *    -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if w is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (the page's order: Arrange)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int chg_way(const struct dsc$descriptor *w, unsigned int *how)
+{
+    DSC_IN(w);
+    static const $DESCRIPTOR(k_front, "front");
+    static const $DESCRIPTOR(k_forward, "forward");
+    static const $DESCRIPTOR(k_backward, "backward");
+    static const $DESCRIPTOR(k_back, "back");
+    int ok = 1;
+    if (str$compare_eql(w, &k_front) == 0) {
+        *how = ONE_ARRANGE_FRONT;
+    } else if (str$compare_eql(w, &k_forward) == 0) {
+        *how = ONE_ARRANGE_FORWARD;
+    } else if (str$compare_eql(w, &k_backward) == 0) {
+        *how = ONE_ARRANGE_BACKWARD;
+    } else if (str$compare_eql(w, &k_back) == 0) {
+        *how = ONE_ARRANGE_BACK;
+    } else {
+        ok = 0;
+    }
+    return ok;
+}
+
+/*
+* Function: chg_kids
+*
+* Description: An Arrange change's lines (see above, "a change to a OneNote
+*              page": "child" with an identity) read from the parameters d from
+*              *at to their end into the worker's table of identities
+*              (g_ink_drops, which an ink change takes its containers to take
+*              away in - a change is one or the other) and kids, which views
+*              what it holds: at least one, at most ONE_INK_DROPS_MAX. Whether
+*              each is a child of the page, and none named twice, is checked
+*              where the section is read (run_onechange; one_pkg_arrange). 1,
+*              or 0 for anything that is not what the service writes.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       d          dsc64$descriptor *  const           IN
+*       at         uint64_t *          -               IN/OUT
+*       kids       dsc$descriptor_a *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if d is not a
+*               valid descriptor.
+*               Changes g_ink_drops_.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (the page's order: Arrange)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int chg_kids(const struct dsc64$descriptor *d, uint64_t *at, struct dsc$descriptor_a *kids)
+{
+    DSC64_IN(d);
+    static const $DESCRIPTOR(k_child, "child");
+    struct dsc$descriptor line, op, word;
+    size_t n = 0, pos;
+    one_xguid g;
+    int ok = 1;
+    while (ok && *at < d->dsc64$q_length) {
+        pos = 0;
+        ok = onesave_line(d, at, &line) && chg_word(&line, &pos, &op) && str$compare_eql(&op, &k_child) == 0 &&
+             n < ONE_INK_DROPS_MAX && chg_word(&line, &pos, &word) && chg_key(&word, &g) &&
+             pos >= line.dsc$w_length;
+        if (ok) arr_put(&g_ink_drops, n++, &g, sizeof g);
+    }
+    arr_head(kids, &g_ink_drops, n);
+    return ok && n > 0;
+}
+
+/*
 * Function: run_onechange
 *
 * Description: The request making the change described beside the profile prof
@@ -11539,15 +11740,16 @@ static int chg_ink_spec(const struct dsc64$descriptor *d, uint64_t *at, one_ink_
 *              parameters read, the section unwrapped (cobalt_binary) and read
 *              (one_doc_open), the page found by its identity (chg_page) - and
 *              for a rewritten outline the outline and every content to be kept
-*              (chg_find), for a move the child among the page's own -, the
+*              (chg_find), for a move the child among the page's own
+*              (chg_child), for ink and Arrange the children they name -, the
 *              request made (one_pkg_put_outline, one_pkg_new_picture,
-*              one_pkg_remove, one_pkg_move) and written to out, and "made"
-*              written to "<profile>.result"; "gone" there, and no request,
-*              where the page, the outline, a content or the child is not there
-*              any more. Exit codes as for a section: WX_ONE_READ (parameters
-*              that are not what the service writes, a section or a picture
-*              that cannot be read), WX_ONE_WRITE (no request made or written),
-*              with the reason in the note.
+*              one_pkg_remove, one_pkg_move, one_pkg_ink, one_pkg_arrange) and
+*              written to out, and "made" written to "<profile>.result"; "gone"
+*              there, and no request, where the page, the outline, a content or
+*              the child is not there any more. Exit codes as for a section:
+*              WX_ONE_READ (parameters that are not what the service writes, a
+*              section or a picture that cannot be read), WX_ONE_WRITE (no
+*              request made or written), with the reason in the note.
 *
 * Parameters:
 *
@@ -11558,10 +11760,10 @@ static int chg_ink_spec(const struct dsc64$descriptor *d, uint64_t *at, one_ink_
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if in, prof or
 *               out are not a valid descriptor.
-*               Through chg_ink_spec, chg_outline_spec, diag, diag_begin,
-*               diag_host, file_get64 and 4 more: changes dsc_nul, g_chg_fmts_,
-*               g_chg_paras_, g_chg_runs_, g_diag, g_ink_drops_, g_ink_pens_,
-*               g_ink_points_ and 5 more; writes files, pipes or devices; opens
+*               Through chg_ink_spec, chg_kids, chg_outline_spec, diag,
+*               diag_begin, diag_host and 5 more: changes dsc_nul, g_chg_fmts_,
+*               g_chg_paras_, g_chg_runs_, g_chg_widths_, g_diag, g_ink_drops_,
+*               g_ink_pens_ and 6 more; writes files, pipes or devices; opens
 *               or creates files.
 *
 * Change history:
@@ -11572,6 +11774,8 @@ static int chg_ink_spec(const struct dsc64$descriptor *d, uint64_t *at, one_ink_
 *   2026-12-19  Bruli       Claude       An outline or a picture moved on its page (one_pkg_move)
 *   2026-12-20  Bruli       Claude       onechange 2: the user's name; elements named; new identities answered
 *   2026-12-20  Bruli       Claude       ink: containers taken away, strokes put on (one_pkg_ink)
+*   2026-12-21  Bruli       Claude       arrange: the page's children in a new order (one_pkg_arrange)
+*   2026-12-21  Bruli       Claude       A table kept by its identity
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11591,6 +11795,7 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
     static const $DESCRIPTOR(k_remove, "remove");
     static const $DESCRIPTOR(k_move, "move");
     static const $DESCRIPTOR(k_ink, "ink");
+    static const $DESCRIPTOR(k_arrange, "arrange");
     static const $DESCRIPTOR(k_new, "new");
     static const $DESCRIPTOR(w_gone, "gone");
     static const $DESCRIPTOR(d_params, "OneNote: the parameters of a change are not what the service writes");
@@ -11603,7 +11808,7 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
     buf params, file, text, pic, web;
     struct dsc$descriptor line, op, word, ext;
     struct dsc64$descriptor image, req, detail, author;
-    struct dsc$descriptor_a made;
+    struct dsc$descriptor_a made, kids;
     $DESCRIPTOR_D(path);
     $DESCRIPTOR_D(code);
     $DESCRIPTOR_D(who16);
@@ -11617,7 +11822,7 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
     uint64_t at = 0, created = 0;
     size_t pos = 0, i;
     float x = 0, y = 0, w = 0, h = 0, nw = 0, nh = 0;
-    unsigned int st = ONE_S_OK;
+    unsigned int st = ONE_S_OK, how = 0;
     int rc = WX_OK, ok, owned = 0, fresh = 0, gone = 0;
 
     buf_init(&params, 0, ONECHANGE_MAX);
@@ -11671,6 +11876,10 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
     } else if (ok && str$compare_eql(&op, &k_ink) == 0) {
         /* "ink <page>", then its containers to take away, pens and strokes */
         ok = pos >= line.dsc$w_length && chg_ink_spec(&params.d, &at, &ink);
+    } else if (ok && str$compare_eql(&op, &k_arrange) == 0) {
+        /* "arrange <page> <way>", then what is to be moved */
+        ok = chg_word(&line, &pos, &word) && chg_way(&word, &how) && pos >= line.dsc$w_length &&
+             chg_kids(&params.d, &at, &kids);
     } else {
         ok = 0;
     }
@@ -11702,7 +11911,7 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
                 arr_get(&p, sizeof p, &spec.paras, i);
                 if (p.keep) {
                     one_node *c = chg_find(ol, &p.content, 0);
-                    gone = !c || (c->kind != ONE_RICH_TEXT && c->kind != ONE_IMAGE);
+                    gone = !c || (c->kind != ONE_RICH_TEXT && c->kind != ONE_IMAGE && c->kind != ONE_TABLE);
                 }
                 /* the element that holds a kept or a changed paragraph's
                  * content now: who wrote the paragraph comes from it */
@@ -11718,20 +11927,27 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
         /* what is moved must be one of the page's own: an outline or a
          * picture among its children, where the section has it now - the
          * writer finds any node of the page's space (a paragraph's picture
-         * too), the model says what hangs off the page itself */
+         * too), the model says what hangs off the page itself (chg_child) */
         if (!gone && str$compare_eql(&op, &k_move) == 0) {
-            const one_node *m = pg->first_child;
-            while (m && !(m->oid_n == child.n && mem_eq(m->oid_guid, child.guid, 16))) m = m->next;
+            const one_node *m = chg_child(pg, &child);
             gone = !m || (m->kind != ONE_OUTLINE && m->kind != ONE_IMAGE);
         }
         /* what ink takes away must be ink containers among the page's
          * children - never an outline or a picture, which a removal of its
          * own takes away (and the writer takes away any child it names) */
         for (i = 0; !gone && str$compare_eql(&op, &k_ink) == 0 && i < arr_count(&ink.drop); i++) {
-            const one_node *m = pg->first_child;
+            const one_node *m;
             arr_get(&child, sizeof child, &ink.drop, i);
-            while (m && !(m->oid_n == child.n && mem_eq(m->oid_guid, child.guid, 16))) m = m->next;
+            m = chg_child(pg, &child);
             gone = !m || m->kind != ONE_INK;
+        }
+        /* what Arrange moves: what the editing page can choose - outlines,
+         * pictures, ink containers among the page's children */
+        for (i = 0; !gone && str$compare_eql(&op, &k_arrange) == 0 && i < arr_count(&kids); i++) {
+            const one_node *m;
+            arr_get(&child, sizeof child, &kids, i);
+            m = chg_child(pg, &child);
+            gone = !m || (m->kind != ONE_OUTLINE && m->kind != ONE_IMAGE && m->kind != ONE_INK);
         }
         if (!gone) {
             if (str$compare_eql(&op, &k_outline) == 0) {
@@ -11749,6 +11965,8 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
             } else if (str$compare_eql(&op, &k_ink) == 0) {
                 arr_head(&made, &g_chg_made, arr_count(&ink.strokes));
                 st = one_pkg_ink(0, &image, onesave_rnd, &space, &pnode, &ink, created, &made, &req, &why);
+            } else if (str$compare_eql(&op, &k_arrange) == 0) {
+                st = one_pkg_arrange(0, &image, onesave_rnd, &space, &pnode, &kids, how, &req, &why);
             } else {
                 st = one_pkg_remove(0, &image, onesave_rnd, &space, &pnode, &child, &req, &why);
             }
@@ -11857,9 +12075,9 @@ static int ends_in(const struct dsc$descriptor *s, const struct dsc$descriptor *
 *               Through dsc_set_fatal_output, run, run_edit, run_onechange,
 *               run_onenew, run_onenote and 5 more: changes dsc_nul, g_all,
 *               g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_, g_chg_runs_,
-*               g_doc_h and 49 more; writes files, pipes or devices; opens or
-*               creates files; starts threads; loads libraries into the
-*               process.
+*               g_chg_widths_ and 50 more; writes files, pipes or devices;
+*               opens or creates files; starts threads; loads libraries into
+*               the process.
 *
 * Change history:
 *
@@ -11991,7 +12209,7 @@ static int main_utf8(int argc, const struct dsc$descriptor_a *args)
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
 *               g_before, g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_ and
-*               58 more; writes files, pipes or devices; opens or creates
+*               59 more; writes files, pipes or devices; opens or creates
 *               files; starts, ends or controls processes and jobs; starts
 *               threads; loads libraries into the process; may end the process.
 *
@@ -12060,7 +12278,7 @@ int wmain(int argc, wchar_t **argv)
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
 *               g_before, g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_ and
-*               58 more; writes files, pipes or devices; opens or creates
+*               59 more; writes files, pipes or devices; opens or creates
 *               files; starts, ends or controls processes and jobs; starts
 *               threads; loads libraries into the process; may end the process.
 *

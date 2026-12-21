@@ -1561,6 +1561,7 @@ and in the server block:
 
 ```
 location /oo/ {                                               # opening a document or notebook, static files
+    modsecurity_rules 'SecAuditLogParts ABIJDEFHZ';           # no request bodies in the audit log: tokens (below)
     include /etc/nginx/oos-proxy.conf;
 }
 location /oo/s/ {                                             # the open documents' sessions
@@ -1596,8 +1597,27 @@ documents are read and written only by the sandboxed worker.
 Leave ModSecurity on for the rest of `/oo/`. It sees access tokens there:
 SharePoint opens the server's frame with a form whose body holds the
 user's token for the document (`/oo/view`, `/oo/edit`, `/oo/onenote`).
-Keep request bodies (`SecAuditLogParts` part `C`) of `/oo/` out of the
-audit log, or keep the audit log as safe as the tokens themselves.
+
+**libmodsecurity: no request bodies in the audit log - important.** Set
+`modsecurity_rules 'SecAuditLogParts ABIJDEFHZ';` for `/oo/` (as above).
+Part `C` of the audit log is the request body, and the default,
+`ABCFHZ`, has it: every entry ModSecurity writes for a request that
+opens a document - every request where `SecAuditEngine` is `On`, every
+one a rule flagged where it is `RelevantOnly` - then holds the user's
+access token in clear. Whoever can read that log, or the system it is
+shipped to, can open and change the user's document as the user until
+the token expires (SharePoint's are valid for hours), without a password
+and without the server or SharePoint telling it apart from the user.
+`ABIJDEFHZ` is every part but `C`: the header (`A`), the request headers
+(`B`), the response headers (`F`), the trailer (`H`) and the end (`Z`),
+with `D`, `I` and `J`, which libmodsecurity does not fill (`I`, the body
+without its files, is not implemented in ModSecurity 3), and `E`, the
+response body, only where `SecResponseBodyAccess` is on. The rules still
+see the body (`SecRequestBodyAccess`); only the log leaves it out. With
+ModSecurity 2 for Apache, leave out `I` as well: there it logs the body
+of a form as `C` does. The token is in no header: the server asks for it
+in the form's body, never in the address (which part `B` logs), and what
+the browser sends afterwards names only its session.
 
 **A WOPI server outside the domain.** WOPI needs no Windows logon:
 SharePoint gives the server an access token for each document, and the
@@ -4781,13 +4801,13 @@ Clear All Formatting, Bold, Italic, Underline, Strikethrough, Subscript,
 Superscript, Text Highlight Color, Font Color, Decrease and Increase
 Indent), **Styles** (Normal, Heading 1 to 4, and Heading 5 and 6, Page
 Title, Citation, Quote and Code under More Styles), **Tags** and
-**Spelling** (the browser's spelling check on and off). **Insert**,
-**Pictures** adds a picture; **Draw** draws, erases and moves ink as
-OneNote for Windows does (**Ink (the Draw tab)** below); **Print** prints
-the page; **File** has **Save** and **Print**. What this version cannot do
-yet - paragraph alignment, tags, tables, links, Insert Space, Arrange,
-Rotate, converting ink, the Immersive Reader - is greyed,
-its tooltip saying so. Tab and Shift+Tab move a paragraph a level in and
+**Spelling** (the browser's spelling check on and off). **Insert** has
+OneNote's groups side by side: **Tables** (Table, from 1.0.1500:
+**Tables** below), **Images** (Pictures adds a picture) and **Links**;
+**Draw** draws, erases and moves ink as OneNote for Windows does (**Ink
+(the Draw tab)** below); **Print** prints the page; **File** has **Save**
+and **Print**. What this version cannot do yet - paragraph alignment,
+tags, links, the Immersive Reader - is greyed, its tooltip saying so. Tab and Shift+Tab move a paragraph a level in and
 out, as in OneNote.
 
 **The clipboard.** Ctrl+V, Ctrl+C and Ctrl+X always work: the page takes a
@@ -4881,6 +4901,43 @@ server splits the upload there and checks each part by its first bytes -
 a PNG or a JPEG, the file's matching its name. A picture on the page is
 chosen with a click and taken away with Delete.
 
+**Tables.** From 1.0.1500 the view shows OneNote's tables - before, their
+cells' paragraphs were shown one below the other: each column as wide as
+the section says at least (OneNote widens a column for what its cells
+hold), the borders where the table shows them (dashed while the page is
+edited where it does not), a cell's shading, each cell's paragraphs as an
+outline's - styles, runs, lists and levels -, who wrote them not shown in
+the cell. An outline with tables is one the page can rewrite, as long as
+its tables do not hold tables. **Insert, Table** opens a grid of eight
+columns and six rows - "3 × 2 Table" over the squares the pointer is on
+- and puts a table of that many columns and rows of empty cells after
+the paragraph the caret is in, at its level; with the caret in no
+outline, in a new outline below what the page shows, where its title
+begins. Its columns are as wide as OneNote makes a new table's, 1.031
+half-inches, and widen with what is typed. Tab goes to the next cell,
+from the last one to a new row as in OneNote; Shift+Tab to the cell
+before; Enter makes a new paragraph in the cell; the ribbon's styles,
+lists and indents work on a cell's paragraphs.
+
+A table goes to the section with its outline's change (`table <level>
+<rows> <cols> <borders> <width> ...`, then `cell` before each cell's
+paragraphs and runs, which are those of an outline, and `endtable`;
+`lokworker.c`, `run_onechange`; `onepkg.h`, `one_para`). A table whose
+cells did not change since the page showed it is kept by its identity,
+cells and all, as a picture is; one that changed is written anew, each
+column as wide as it is shown, its cells' paragraphs kept, changed or new
+as an outline's are (who wrote them first stays). As OneNote for Windows
+writes one (`onepkg.c`, "tables", from the 1646 tables of the sections
+seen): the paragraph's element holds a table node - its rows and columns,
+whether its borders show, the columns' widths, none locked -, the table
+its rows, a row its cells, a cell the elements of its paragraphs and the
+layout properties of an outline. Limits: at most 32 rows and 16 columns,
+and what one request numbers - 248 new objects, a new cell being three
+(the cell, its paragraph's element and text): a table of eight by six in
+an outline of a few paragraphs fits; no table in a table; no merged
+cells (OneNote has none either); a column's width is not locked by this
+server, and the shading of a cell written anew is not kept.
+
 **Moving.** As in OneNote Online, a bar appears above an outline while
 the pointer is over it or the cursor is in it; dragged, it moves the
 outline. A picture on the page is moved by dragging the picture itself (a
@@ -4905,11 +4962,47 @@ double arrow, rectangle, ellipse, parallelogram, triangle, diamond and
 three kinds of axes, drawn with the pen chosen by dragging from one
 corner to the other; in their menu Lock Drawing Mode (the shape stays
 chosen; without it the tool before it comes back) and Snap to Grid (an
-eighth of an inch). *Edit*: Delete takes away what Lasso Select chose
-(the Delete key too). Greyed, not done yet: Insert Space, Arrange,
-Rotate, and *Convert* (Ink to Text, Ink to Math). While a tool is chosen
-the page lies under a pad that takes the pointer (mouse, pen or finger:
-Pointer Events) from the outlines below it.
+eighth of an inch). Lasso Select chooses the strokes, and from 1.0.1490
+the outlines and pictures, that a line drawn around them holds (an
+outline or a picture by its middle); dragging the box around them moves
+them all. *Edit* (from 1.0.1490): Insert Space - a line dragged down
+from where it was pressed puts that much space in, moving everything
+wholly below it down; dragged up it takes space away, moving everything
+up no further than the line; dragged sideways, the same to the right -,
+Delete (what is chosen taken away; the Delete key too), Arrange (Bring
+Forward, Bring to Front, Send Backward, Send to Back) and Rotate (Rotate
+Right 90°, Rotate Left 90°, Flip Horizontal, Flip Vertical: the strokes
+chosen turned about the middle of their box, kept on the page). While a
+tool is chosen the page lies under a pad that takes the pointer (mouse,
+pen or finger: Pointer Events) from the outlines below it.
+
+*Convert* (Ink to Text, Ink to Math) is not on the ribbon. OneNote for
+Windows does not recognise handwriting itself: it hands the ink to the
+handwriting recognition of Windows on the user's computer (it needs the
+handwriting feature of the language installed), and OneNote for the web
+has no Ink to Text at all; Ink to Math is the Math Assistant, a service
+of Microsoft 365. A server of one's own has neither, and a button that
+could only ever be greyed is left out.
+
+**What lies on what.** What lies on a page lies in the order of the
+page's children, each on top of those before it: ink drawn later lies on
+text written earlier. Arrange changes that order for what is chosen
+(`arrange <page> <front|forward|backward|back>`, then `child <element>`
+a line each; `lokworker.c`, `run_onechange`, which takes only outlines,
+pictures and ink containers of that page's own; `onepkg.h`,
+`one_pkg_arrange`): one request, the page node declared again with its
+children in their new order, nothing new. Bring to Front puts what is
+chosen after all the others, Send to Back before them; Bring Forward
+moves each past the next one that is not chosen, Send Backward before the
+one before it - what is chosen keeping its order among itself. The title
+is not among the children (the page holds it apart) and lies under all.
+The view writes the boxes in the order of their place on the page (the
+order a reader and a screen reader take them in), then the ink; where
+the page's order differs from that, every element says where it lies
+(`z-index`; `onehtml.c`, `page_stacked`) - also where an outline or a
+picture was moved above one that comes before it among the children. A
+page in its usual order is written as before. Arrange goes in the queue
+of ink changes, after those that put the strokes it names on the page.
 
 A highlighter is drawn as OneNote for Windows draws one, its colour
 multiplied with the page under it (it keeps the raster operation MaskPen,
@@ -4937,7 +5030,13 @@ each new stroke's container (`keys`), which the page takes as the
 stroke's own, so that it can be erased or moved again without the page
 being read again. A stroke that could not be saved is drawn dashed, and
 Save sends it again. The worker takes away only ink containers that are
-the page's own (an outline named there is a conflict).
+the page's own (an outline named there is a conflict). An outline or a
+picture that Lasso Select chose is moved and taken away as its bar and
+Delete do (`move`, `remove`, after the outlines' changes and before ink);
+one taken away is hidden at once, and shown again if the server did not
+take it away. Rotate and Insert Space change strokes as a move does (the
+container away, the stroke on again where it now is; a quarter turn
+turns a highlighter's flat tip with it).
 
 As OneNote for Windows writes them (the objects of sections it wrote,
 `onepkg.c`, "ink on a page"): a container a stroke, on the page at its
@@ -4969,7 +5068,8 @@ everything else as it was: the page node with a new outline or picture at
 the end of its children, or without the one taken away, or with the ink
 containers named taken away and the new ones at the end; an outline with
 its new paragraphs; an outline or a picture with its new offsets from the
-page's corner (the two properties added where the element had none). A paragraph's element is always new (so that the tree
+page's corner (the two properties added where the element had none); the
+page node with its children in a new order (Arrange). A paragraph's element is always new (so that the tree
 of levels can be built anew), its text new where it changed. The new
 objects are what [MS-ONE] asks and what sections OneNote wrote have: the
 eleven paragraph styles with the font, size, colour and next style OneNote
@@ -5038,7 +5138,7 @@ The log says
 `OneNote: page changed: <section>: <what> (<n> bytes by a Put Changes
 through cobalt)` - an outline added, an outline changed, a picture added,
 an outline or a picture taken away, an outline or a picture moved, ink
-drawn, erased or moved - or `OneNote: page not changed:
+drawn, erased or moved, elements arranged - or `OneNote: page not changed:
 <section>: <why>`.
 
 The view shows what the model reads of a paragraph's look in every
@@ -5057,11 +5157,13 @@ picture put on the page say nothing of who did it (a picture on the page
 has no element to say it on), and no revision names its author (OneNote
 shows the paragraphs' authors, not the revisions').
 
-`make check-one-change` makes the five kinds of request on the sample
+`make check-one-change` makes every kind of request on the sample
 section - a new outline with every style, look, list and level, that
 outline rewritten with its first paragraph kept, a picture with a web
 version of 120 000 bytes (past a stream object's short header), the
-picture taken away, a picture and then an outline moved - applies each as a host does, checks that only the
+picture taken away, a picture and then an outline moved, ink, Arrange,
+an outline with a table and that outline rewritten with the table kept -
+applies each as a host does, checks that only the
 page's cell changed (a new revision on the old one) and reads the page
 back with the server's own view; and who the request says wrote each
 paragraph (`one_pack.py`, `request_objects`): the new outline "Test
@@ -5078,7 +5180,17 @@ OneNote for Windows writes (the pens' and strokes' properties in its
 order, the paths decoding to the points) and in the view (each drawing
 with its container, place and pen, the highlighter's marked as one of
 OneNote for Windows), then the dot moved 2 cm (its container away, the
-stroke on again). `check-one-page` and `check-one-outline` check a new page's
+stroke on again), then the page's ink sent to the back (the page node
+alone declared again; in the view every drawing under the outline, each
+element saying where it lies, the title under all); and a new outline
+with a table of two rows of three cells between two paragraphs, a cell
+with a bullet a level deeper and an empty one, checked object by object
+against what OneNote for Windows writes (the table's, rows' and cells'
+properties in its order) and in the view (columns, cells, levels, who
+wrote each paragraph), the refusals (a table of no row, a column too
+narrow, a cell left empty, a table in a cell, a cell's paragraph after
+the table), then the outline rewritten with its table kept by its
+identity. `check-one-page` and `check-one-outline` check a new page's
 title and a new outline's paragraphs the same way, the latter also on a
 page that already has the user's author object (none made again). The end-to-end test makes the changes
 through the test host - a conflict, a mislabeled picture, parts out of
@@ -5091,16 +5203,28 @@ says wrote a new page's title and an outline's paragraphs, the view
 marking them "Test User", TU, in the colour the answer gives, and the
 sample's own "Unknown", the changed paragraph marked at once after Ctrl+S,
 *Hide Authors* kept for the next page and undone, Save with nothing to save, a new outline by a click, text dropped, a picture
-inserted, an outline moved by its bar and a picture by itself; and the
+inserted, the Insert tab's groups side by side, Insert, Table after a
+paragraph (the grid saying "3 × 2 Table", Tab from cell to cell, Ctrl+S
+sending the table cell by cell, the table shown when the page is read
+again) and in a new outline, an outline moved by its bar and a picture by itself; and the
 Draw tab: its groups, a stroke drawn with a favourite pen (one stroke
 with its pen, its container taken from the answer), a highlighter drawn
 multiplied with the page, the stroke eraser, the medium eraser cutting a
 line in two, one stroke of the sample's container of several erased (the
 other two put on again by themselves), a stroke chosen with Lasso Select
-and moved by its box, a rectangle, Type, and the page read again showing
-what was left. Directly through the server also: a stroke put on and
-taken away, an outline named as ink (a conflict), a stroke without a
-point (refused). Not verified here: that SharePoint and OneNote take the
+and moved by its box, a rectangle, Insert Space moving it down, Rotate
+Right 90° turning it, the page's outline chosen with Lasso Select, sent
+to the back with Arrange (lying under every drawing) and taken away with
+Delete, Type, and the page read again showing what was left. Directly
+through the server also: a stroke put on and taken away, an outline
+named as ink (a conflict), a stroke without a point (refused); the
+sample's drawing sent to the back, brought to the front, sent backward
+and brought forward (the view saying where each element lies where the
+order is not its own), and Arrange refused for what is not a child of
+the page, a way that is none and a child named twice; a new outline with
+a table (the answer naming the table and its cells' texts), that outline
+rewritten with the table kept, a table not ended and a cell outside a
+table refused. Not verified here: that SharePoint and OneNote take the
 changes - try them on a copy of a notebook.
 
 #### Compatibility with OneNote for Windows

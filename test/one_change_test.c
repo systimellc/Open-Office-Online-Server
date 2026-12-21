@@ -33,7 +33,14 @@
  *            line's pen (one_pkg_ink);
  *   ink-move the page's last ink container (the dot's, after op ink) taken
  *            away and its stroke put on again 2 cm to the right - as the
- *            editing page moves a stroke.
+ *            editing page moves a stroke;
+ *   arrange  every ink container of the page sent to the back, under its
+ *            title and outlines (one_pkg_arrange, ONE_ARRANGE_BACK);
+ *   table    a new outline at 2, 30 half-inches with a paragraph, a table of
+ *            two rows of three cells (spec_table) and a paragraph after it;
+ *   table-keep  that outline (the page's last) rewritten: its first
+ *            paragraph changed, the table kept by its identity, the last
+ *            paragraph kept.
  *
  * For every op it checks first what must be refused, each with a reason and
  * nothing returned: for rich, a spec whose first paragraph is not of level
@@ -46,7 +53,11 @@
  * twice, a point off the page, a pen too thin, a raster operation that is
  * neither a pen's nor a highlighter's, a stroke whose pen the request has
  * not, a stroke of 2001 points, and a container that is not on the page;
- * and that the longest path one is let through fits its object. And that the same random bytes give the same
+ * and that the longest path one is let through fits its object; for
+ * arrange, nothing to arrange, a child named twice, a way of arranging
+ * that is none, and a child that is not on the page; for table, a table of
+ * no row, a column too narrow, a cell left without a paragraph, a table in
+ * a cell, and a cell's paragraph after the table has ended. And that the same random bytes give the same
  * request, byte for byte.
  *
  * Libc harness; the writer it drives is pure vmsrt.
@@ -104,9 +115,10 @@ static one_para  g_paras[MAXP];
 static one_run   g_runs[MAXR];
 static one_fmt   g_fmts[64];
 static uint8_t   g_text[4096];
-static size_t    g_np, g_nr, g_nf, g_tl;
+static float     g_widths[16];
+static size_t    g_np, g_nr, g_nf, g_tl, g_nw;
 
-static void spec_reset(void) { g_np = g_nr = g_nf = g_tl = 0; mem_fill(g_paras, 0, sizeof g_paras); }
+static void spec_reset(void) { g_np = g_nr = g_nf = g_tl = g_nw = 0; mem_fill(g_paras, 0, sizeof g_paras); }
 
 static uint32_t fmt(uint32_t flags, uint32_t colour, uint32_t highlight, uint32_t size2, const char *font)
 {
@@ -152,6 +164,46 @@ static void spec_of(one_outline_spec *s)
     s->paras = *TA(g_paras, g_np);
     s->runs = *TA(g_runs, g_nr);
     s->fmts = *TA(g_fmts, g_nf);
+    s->widths = *TA(g_widths, g_nw);
+}
+
+/* the spec of op table (the head comment): a paragraph, a table of two rows
+ * of three cells - each cell's text its row and column, the middle one of
+ * the second row with a second paragraph a level deeper, the last cell
+ * empty -, a paragraph after it */
+static void spec_table(void)
+{
+    uint32_t plain, r, c;
+    one_para *p, *t;
+    char z[8];
+    spec_reset();
+    plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+    p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+    run(p, "Above the table", plain);
+    t = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+    t->rows = 2;
+    t->cols = 3;
+    t->borders = 1;
+    t->width_at = (uint32_t) g_nw;
+    g_widths[g_nw++] = 1.031f;
+    g_widths[g_nw++] = 3.0f;
+    g_widths[g_nw++] = 2.5f;
+    for (r = 0; r < 2; r++)
+        for (c = 0; c < 3; c++) {
+            p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+            p->in_table = 2;
+            p->cell = r * 3u + c;
+            z[0] = 'R'; z[1] = (char) ('1' + r); z[2] = ' '; z[3] = 'C'; z[4] = (char) ('1' + c); z[5] = 0;
+            if (r * 3u + c != 5u) run(p, z, plain);
+            if (r * 3u + c == 4u) {
+                p = para(2, ONE_STYLE_P, ONE_LIST_BULLET);
+                p->in_table = 2;
+                p->cell = 4;
+                run(p, "nested", plain);
+            }
+        }
+    p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+    run(p, "Below the table", plain);
 }
 
 /* the spec of op rich (the head comment) */
@@ -634,6 +686,117 @@ int main(int argc, char **argv)
               "the identity of each new container handed back, each its own");
         rng_state = seed;
         st = one_pkg_ink(0, &answer, test_rnd, &g_space, &g_page, &is, CREATED, NULL, &again, &why);
+    } else if (!strcmp(op, "table")) {
+        one_xguid made_[16];
+        struct dsc$descriptor_a made;
+        spec_table(); g_paras[1].rows = 0;
+        refused(&answer, "a table of no row: refused, with a reason");
+        spec_table(); g_widths[1] = 0.1f;
+        refused(&answer, "a column narrower than a quarter of a half-inch: refused, with a reason");
+        spec_table(); g_paras[8].cell = 4;
+        refused(&answer, "the last cell left without a paragraph: refused, with a reason");
+        spec_table(); g_paras[3].rows = 1; g_paras[3].cols = 1;
+        refused(&answer, "a table in a cell: refused, with a reason");
+        spec_table(); g_paras[9].in_table = 2; g_paras[9].cell = 0;
+        refused(&answer, "a cell's paragraph after the table has ended: refused, with a reason");
+        spec_table();
+        spec_of(&s);
+        arr_view(&made, made_, sizeof made_[0], g_np);
+        mem_fill(made_, 0, sizeof made_);
+        rng_state = 0x7FB5D329728EA185ull;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, NULL, 2.0f, 30.0f, 14.0f, &s, AUTHOR, CREATED,
+                                 &made, &req, &why);
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 400, "a new outline with a table of two rows of three cells: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+        CHECK(made_[1].n && made_[9].n && memcmp(&made_[1], &made_[2], sizeof made_[0]),
+              "the content of each paragraph handed back: the table's, each cell paragraph's");
+        rng_state = 0x7FB5D329728EA185ull;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, NULL, 2.0f, 30.0f, 14.0f, &s, AUTHOR, CREATED,
+                                 NULL, &again, &why);
+    } else if (!strcmp(op, "table-keep")) {
+        /* the outline of op table: its first paragraph's text changed, its
+         * table and its last paragraph kept by their identities */
+        const one_node *ol = last_child(page, ONE_OUTLINE), *el, *c;
+        one_xguid okey, first, first_el, table, table_el, last, last_el;
+        uint32_t plain;
+        one_para *p;
+        int n = 0;
+        CHECK(ol != NULL, "the page has the outline of the table");
+        if (!ol) return 1;
+        key_of(ol, &okey);
+        for (el = ol->first_child; el; el = el->next)
+            for (c = el->kind == ONE_OUTLINE_ELEMENT ? el->first_child : NULL; c; c = c->next) {
+                if (c->kind == ONE_RICH_TEXT && n == 0) { key_of(c, &first); key_of(el, &first_el); n++; }
+                else if (c->kind == ONE_TABLE && n == 1) { key_of(c, &table); key_of(el, &table_el); n++; }
+                else if (c->kind == ONE_RICH_TEXT && n == 2) { key_of(c, &last); key_of(el, &last_el); n++; }
+            }
+        CHECK(n == 3, "its paragraphs: a text, the table, a text");
+        if (n != 3) return 1;
+        spec_reset();
+        plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        run(p, "Above the kept table", plain);
+        p->element = first_el;
+        p->content = first;
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        p->keep = 1;
+        p->content = table;
+        p->element = table_el;
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        p->keep = 1;
+        p->content = last;
+        p->element = last_el;
+        spec_of(&s);
+        rng_state = 0x2E4AB8F1C3D59607ull;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, LATER,
+                                 NULL, &req, &why);
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 100, "the outline rewritten, its table kept: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+        rng_state = 0x2E4AB8F1C3D59607ull;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, LATER,
+                                 NULL, &again, &why);
+    } else if (!strcmp(op, "arrange")) {
+        /* every ink container of the page to the back: under the title
+         * and the outlines, which come before the ink among the page's
+         * children as OneNote and the editing page add them */
+        one_xguid kids_[8], twice_[2], wrong_[8];
+        struct dsc$descriptor_a kids, twice, wrong;
+        const one_node *c;
+        size_t nk = 0;
+        for (c = page->first_child; c; c = c->next)
+            if (c->kind == ONE_INK && nk < 8) key_of(c, &kids_[nk++]);
+        CHECK(nk >= 2, "the page has ink containers to arrange");
+        if (nk < 2) return 1;
+        arr_view(&kids, kids_, sizeof kids_[0], nk);
+        arr_view(&kids, kids_, sizeof kids_[0], 0);
+        why = NULL;
+        st = one_pkg_arrange(0, &answer, test_rnd, &g_space, &g_page, &kids, ONE_ARRANGE_BACK, &none, &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, "nothing to arrange: refused, with a reason");
+        twice_[0] = kids_[0];
+        twice_[1] = kids_[0];
+        arr_view(&twice, twice_, sizeof twice_[0], 2);
+        why = NULL;
+        st = one_pkg_arrange(0, &answer, test_rnd, &g_space, &g_page, &twice, ONE_ARRANGE_BACK, &none, &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer,
+              "a child named twice: refused, with a reason");
+        arr_view(&kids, kids_, sizeof kids_[0], nk);
+        why = NULL;
+        st = one_pkg_arrange(0, &answer, test_rnd, &g_space, &g_page, &kids, ONE_ARRANGE_BACK + 1u, &none, &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer,
+              "a way of arranging that is none: refused, with a reason");
+        mem_move(wrong_, kids_, nk * sizeof kids_[0]);
+        wrong_[nk - 1].n ^= 0x5A5Au;
+        arr_view(&wrong, wrong_, sizeof wrong_[0], nk);
+        why = NULL;
+        st = one_pkg_arrange(0, &answer, test_rnd, &g_space, &g_page, &wrong, ONE_ARRANGE_BACK, &none, &why);
+        CHECK(st == ONE_E_GONE && why && !none.dsc64$pq_pointer,
+              "a child that is not on the page: refused as gone, with a reason");
+        rng_state = 0x165667B19E3779F9ull;
+        st = one_pkg_arrange(0, &answer, test_rnd, &g_space, &g_page, &kids, ONE_ARRANGE_BACK, &req, &why);
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 100, "the page's ink sent to the back: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+        rng_state = 0x165667B19E3779F9ull;
+        st = one_pkg_arrange(0, &answer, test_rnd, &g_space, &g_page, &kids, ONE_ARRANGE_BACK, &again, &why);
     } else {
         printf("  FAIL unknown --op %s\n", op);
         return 1;
