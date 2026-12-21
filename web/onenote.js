@@ -1345,10 +1345,12 @@
     inkEditUi();
   }
   /* the Edit group: Delete and Arrange for anything chosen, Rotate for
-   * strokes (an outline or a picture does not turn) */
+   * strokes (an outline or a picture does not turn); Delete also for
+   * what a click chose with Type (pick), as OneNote's Delete takes away
+   * whatever is selected */
   function inkEditUi() {
     var any = inkSel.length > 0 || boxSel.length > 0;
-    if (inkCtl.del) inkCtl.del.disabled = !any;
+    if (inkCtl.del) inkCtl.del.disabled = !any && !picked;
     if (inkCtl.arrange) inkCtl.arrange.disabled = !any;
     if (inkCtl.rotate) inkCtl.rotate.disabled = !inkSel.length;
     if (!any) closeMenus(null);
@@ -1395,13 +1397,21 @@
     return at.x >= l && at.y >= t && at.x <= l + parseFloat(box.style.width) && at.y <= t + parseFloat(box.style.height);
   }
   /* Delete: what is chosen taken away - strokes as ink; an outline or a
-   * picture as Delete takes it away when it is picked, hidden at once and
-   * gone once the server took it away (shown again if not: sendMove) */
+   * picture as boxesGone does; with nothing chosen by Lasso Select, what
+   * a click chose with Type (deletePicked) */
   function inkDelete() {
-    var list = inkSel.slice(0), boxes = boxSel.slice(0), k, d, b;
+    var list = inkSel.slice(0), boxes = boxSel.slice(0), k;
+    if (!list.length && !boxes.length) deletePicked();
     inkSelect([]);
     for (k = 0; k < list.length; k++) inkReplace(list[k], []);
     if (list.length) inkCommit();
+    boxesGone(boxes);
+  }
+  /* outlines and pictures of the page taken away: hidden at once, a
+   * change an outline still had to send dropped, and gone once the server
+   * took them away - shown again if not (sendMove) */
+  function boxesGone(boxes) {
+    var k, d, b;
     for (k = 0; k < boxes.length; k++) {
       b = boxes[k];
       d = dirty.indexOf(b);
@@ -1574,10 +1584,7 @@
   function inkTool(t) {
     var a = document.activeElement;
     if (t && a && a.blur && a !== body) a.blur();
-    if (t && picked) {
-      picked.className = picked.className.replace(/ picked\b/g, '');
-      picked = null;
-    }
+    if (t) pick(null);
     if (t) inkRead();
     if (t !== 'lasso') inkSelect([]);
     if (t && t !== 'shape') inkState.back = t;
@@ -1613,7 +1620,9 @@
   /* keys while a tool is chosen: Escape lets go of what is chosen, then of
    * the tool; Delete takes away what is chosen */
   document.addEventListener('keydown', function (e) {
-    if (inkState.tool && !editableOf(document.activeElement) && e.keyCode === 27) {
+    if (typedIn(e)) {
+      /* a key typed into the search box is the box's */
+    } else if (inkState.tool && !editableOf(document.activeElement) && e.keyCode === 27) {
       e.preventDefault();
       if (inkSel.length || boxSel.length) inkSelect([]);
       else inkTool(null);
@@ -2333,6 +2342,11 @@
   function editableOf(node) {
     return elOf(node, function (a) { return a.getAttribute('contenteditable') === 'true'; });
   }
+  /* a key typed into a field of the page - the search box -, not on the
+   * page itself: Delete and Escape are the field's there */
+  function typedIn(e) {
+    return !!e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.nodeName);
+  }
   document.addEventListener('selectionchange', function () {
     var sel = window.getSelection && window.getSelection();
     if (sel && sel.rangeCount && editableOf(sel.anchorNode)) {
@@ -2527,6 +2541,13 @@
       if (c.nodeType === 1 && /^(P|DIV|IMG|TABLE)$/.test(c.nodeName)) out.push(c);
     return out;
   }
+  /* a picture of an outline: the view's "pic" paragraph around it (its
+   * identity data-c: onehtml.c, items), or a new one on its way (data-np:
+   * insertPicture) - or, as the view wrote it before, the <img> itself */
+  function isPic(p) {
+    return p.nodeName === 'IMG' ||
+           (p.nodeName === 'P' && (p.getAttribute('data-c') !== null || p.getAttribute('data-np') !== null));
+  }
   /* a table's cells, row by row (onehtml.c, table_html) */
   function cellsOf(t) {
     var out = [], r, c;
@@ -2686,9 +2707,9 @@
   /* the groups of an outline: the initials (data-au) on a paragraph whose
    * author is not the one of the marked paragraph before it */
   function authorGroups(box) {
-    var ps = paras(box), k, prev = null, name;
+    var ps = blocks(box), k, prev = null, name;
     for (k = 0; k < ps.length; k++) {
-      if (ps[k].nodeName === 'P' && ps[k].getAttribute('data-ac') !== null) {
+      if ((ps[k].nodeName === 'P' || ps[k].nodeName === 'TABLE') && ps[k].getAttribute('data-ac') !== null) {
         name = ps[k].getAttribute('data-an');
         if (prev !== null && name === prev) ps[k].removeAttribute('data-au');
         else ps[k].setAttribute('data-au', ps[k].getAttribute('data-ai') || '');
@@ -2743,13 +2764,20 @@
    * one (newBox) */
   function tabKey(box) {
     box.addEventListener('keydown', function (e) {
-      var sel = window.getSelection(), cell;
+      var sel = window.getSelection(), cell, ts;
       if (e.keyCode === 9) {
         e.preventDefault();
         if (sel && sel.rangeCount) savedRange = sel.getRangeAt(0).cloneRange();
         cell = savedRange ? elOf(savedRange.startContainer, function (a) { return a.nodeName === 'TD'; }) : null;
         if (cell && box.contains(cell)) cellStep(box, cell, e.shiftKey ? -1 : 1);
         else setLevel(e.shiftKey ? -1 : 1);
+      } else if ((e.keyCode === 46 || e.keyCode === 8) && sel && sel.rangeCount && !sel.isCollapsed) {
+        /* tables selected whole go as tables (tablesGone) */
+        ts = tablesIn(box, sel.getRangeAt(0));
+        if (ts.length) {
+          e.preventDefault();
+          tablesGone(box, ts);
+        }
       }
     });
   }
@@ -2760,7 +2788,7 @@
    * kept by its identity (describeParas) */
   function shown(b) {
     var cs, k, ps, j;
-    if (b.nodeName === 'IMG') b.setAttribute('contenteditable', 'false');
+    if (isPic(b)) b.setAttribute('contenteditable', 'false');
     else if (b.nodeName === 'TABLE') {
       b.oneShown = tableShown(b);
       for (cs = cellsOf(b), k = 0; k < cs.length; k++)
@@ -2772,7 +2800,7 @@
     for (k = 0; k < cs.length; k++)
       for (ps = paras(cs[k]), j = 0; j < ps.length; j++)
         out.push(k + '|' + ps[j].nodeName + '|' + levelOf(ps[j]) + '|' + (ps[j].getAttribute('data-li') || '') + '|' +
-                 (ps[j].nodeName === 'IMG' ? ps[j].getAttribute('data-c') : contentOf(ps[j])));
+                 (isPic(ps[j]) ? ps[j].getAttribute('data-c') : contentOf(ps[j])));
     return out.join('\n');
   }
   /* an empty paragraph of the style Normal, as a new cell holds one */
@@ -2875,8 +2903,13 @@
   function describePara(p, plines, fmts, kept, used, sent) {
     var li = p.getAttribute('data-li') === 'b' ? 1 : p.getAttribute('data-li') === 'n' ? 2 : 0;
     var head = 'para ' + levelOf(p) + ' ' + (parseInt(p.getAttribute('data-s') || '0', 10) || 0) + ' ' + li;
-    var key = p.getAttribute(p.nodeName === 'IMG' ? 'data-c' : 'data-k'), r, j, idx;
-    if (p.nodeName === 'IMG') {
+    var key = p.getAttribute(isPic(p) ? 'data-c' : 'data-k'), r, j, idx;
+    if (p.getAttribute('data-np') !== null) {
+      /* a new picture (insertPicture): its level, sizes, extension and
+       * file's size, the files uploaded before */
+      sent.push({ p: p, c: null });
+      plines.push('picture ' + levelOf(p) + ' ' + p.getAttribute('data-np'));
+    } else if (isPic(p)) {
       if (key) {
         sent.push({ p: p, c: null });
         plines.push('para ' + levelOf(p) + ' 0 0 ' + key);
@@ -2938,6 +2971,7 @@
                : (Math.max(12, px) / HALF_INCH).toFixed(3));
       }
       sent.push({ p: t, c: null, t: now });
+      used.push(t);
       plines.push('table ' + levelOf(t) + ' ' + rows + ' ' + cols + ' ' + (/ nb\b/.test(' ' + t.className) ? 0 : 1) +
                   ' ' + w.join(' '));
       for (k = 0; k < cs.length; k++) {
@@ -2951,7 +2985,7 @@
     var ps, k, any = false;
     normalize(box);
     ps = blocks(box);
-    for (k = 0; k < ps.length; k++) any = any || /^(IMG|TABLE)$/.test(ps[k].nodeName) || runsOf(ps[k]).length > 0;
+    for (k = 0; k < ps.length; k++) any = any || isPic(ps[k]) || ps[k].nodeName === 'TABLE' || runsOf(ps[k]).length > 0;
     return !any;
   }
 
@@ -3065,7 +3099,7 @@
     return { x: x, y: y, hx: (x / HALF_INCH).toFixed(2), hy: (y / HALF_INCH).toFixed(2) };
   }
   function newBox(cv, at, text) {
-    var box = document.createElement('div'), lines = String(text || '').split('\n'), k, p, g;
+    var box = document.createElement('div'), lines = String(text || '').split('\n'), k, p, g, done = false;
     box.className = 'el newbox';
     box.style.margin = at.y + 'px 0 0 ' + at.x + 'px';
     box.style.width = (12 * HALF_INCH) + 'px';
@@ -3084,15 +3118,20 @@
     cv.appendChild(box);
     zTop(cv, box);
     g = pageKey(elOf(cv, function (a) { return a.nodeName === 'ARTICLE'; }));
+    /* once: the box may be left more than once before the first send
+     * runs (each time the focus goes out of it), and a second send would
+     * put the outline on the page twice - as it did with a new table */
     function send() {
       var used = [];
-      if (blank(box)) {
+      if (!done && blank(box)) {
+        done = true;
         if (box.parentNode) box.parentNode.removeChild(box);
-        return;
+      } else if (!done) {
+        done = true;
+        box.removeAttribute('contenteditable');
+        sendChange(describeParas(box, ['outline ' + g + ' new ' + at.hx + ' ' + at.hy + ' 12'], used),
+                   function (ok) { if (!ok) box.className += ' unsaved'; }, true);
       }
-      box.removeAttribute('contenteditable');
-      sendChange(describeParas(box, ['outline ' + g + ' new ' + at.hx + ' ' + at.hy + ' 12'], used),
-                 function (ok) { if (!ok) box.className += ' unsaved'; }, true);
     }
     if (text) {
       send();
@@ -3222,15 +3261,31 @@
   }
   chooser.addEventListener('change', function () {
     var art = shownArticle(), cv = art && art.querySelector('.cv'), f = chooser.files && chooser.files[0];
+    var r = savedRange, box = null, b = null, cell;
     if (!cv || !f) return;
     if (!/^image\/(png|jpeg)$/.test(f.type)) { say(T('js.one.pickind'), true); return; }
-    /* below what the page has, at the left of its text */
+    /* as OneNote inserts one: after the paragraph the caret is in, in the
+     * outline the page rewrites (in a table's cell, in the cell) */
+    if (r) box = elOf(r.startContainer, function (a) { return /(^| )el\b/.test(a.className || ''); });
+    if (box && box.getAttribute('contenteditable') === 'true' && box.getAttribute('data-o') && cv.contains(box)) {
+      cell = elOf(r.startContainer, function (a) { return a.nodeName === 'TD'; });
+      cell = cell && box.contains(cell) ? cell : null;
+      b = elOf(r.startContainer, function (a) { return a.parentNode === (cell || box); });
+      addPicture(cv, null, f, { box: box, into: cell || box, after: b && b.nodeType === 1 ? b : null });
+      return;
+    }
+    /* else in a new outline below what the page has, at the left of its
+     * text */
     addPicture(cv, { x: HALF_INCH, y: cv.scrollHeight + 12, hx: '1.00', hy: ((cv.scrollHeight + 12) / HALF_INCH).toFixed(2) }, f);
   });
   /* a picture: its bytes and its size read, a web version made where it is
    * larger than 1024 pixels, both uploaded in parts, then the change sent;
-   * the page is read again with it */
-  function addPicture(cv, at, file) {
+   * the page is read again with it. In a new outline at at, as OneNote
+   * puts a picture dropped on the page ("picture": lokworker.c); or - to,
+   * the outline the caret is in - a paragraph of that outline after the
+   * caret's (to.after, in to.into: the outline or a cell), sent as the
+   * outline's change with the picture's line (insertPicture) */
+  function addPicture(cv, at, file, to) {
     var art = elOf(cv, function (a) { return a.nodeName === 'ARTICLE'; }), g = pageKey(art);
     var ext = file.type === 'image/png' ? '.png' : '.jpg', rd = new FileReader();
     if (!g) return;
@@ -3253,14 +3308,42 @@
         }
         upload(web ? concat(orig, web) : orig, function (ok, why) {
           if (!ok) { say(why, true); return; }
-          sendChange('picture ' + g + ' ' + at.hx + ' ' + at.hy + ' ' + hi(sw) + ' ' + hi(sh) + ' ' + hi(w) + ' ' +
-                     hi(h) + ' ' + ext + ' ' + orig.length + '\n', function () {}, true);
+          if (to) insertPicture(to, url, sw, sh, hi(sw) + ' ' + hi(sh) + ' ' + hi(w) + ' ' + hi(h) + ' ' + ext + ' ' +
+                                orig.length);
+          else sendChange('picture ' + g + ' ' + at.hx + ' ' + at.hy + ' ' + hi(sw) + ' ' + hi(sh) + ' ' + hi(w) + ' ' +
+                          hi(h) + ' ' + ext + ' ' + orig.length + '\n', function () {}, true);
         });
       };
       img.onerror = function () { say(T('js.one.pickind'), true); };
       img.src = url;
     };
     rd.readAsDataURL(file);
+  }
+  /* the picture after the caret's paragraph, at its level: shown at once
+   * (a "pic" paragraph, data-np its line's words), then the outline's
+   * change with it sent - with whatever else of the outline is not sent yet
+   * - and the page read again; not saved, the picture goes from the page
+   * again (the page says why) and the outline's other changes wait for the
+   * next change */
+  function insertPicture(to, url, sw, sh, words) {
+    var p = document.createElement('p'), img = document.createElement('img'), box = to.box, d, text;
+    p.className = 'pic';
+    p.setAttribute('contenteditable', 'false');
+    p.setAttribute('data-np', words);
+    p.setAttribute('data-l', to.after ? String(levelOf(to.after)) : '1');
+    img.setAttribute('alt', '');
+    img.src = url;
+    img.style.width = sw + 'px';
+    img.style.height = sh + 'px';
+    p.appendChild(img);
+    to.into.insertBefore(p, to.after ? to.after.nextSibling : to.into.firstChild);
+    d = dirty.indexOf(box);
+    if (d >= 0) dirty.splice(d, 1);
+    text = describe(box, [], []);
+    sendChange(text, function (ok) {
+      if (!ok && p.parentNode) p.parentNode.removeChild(p);
+      if (!ok) touched(box);
+    }, true);
   }
   function dataBytes(url) {
     var b = atob(url.slice(url.indexOf(',') + 1)), out = new Uint8Array(b.length), k;
@@ -3295,23 +3378,6 @@
     }
     next();
   }
-  /* a picture on the page: chosen by a click, taken away with Delete */
-  var picked = null;
-  document.addEventListener('click', function (e) {
-    var box = elOf(e.target, function (a) { return a.className.indexOf && /(^| )el\b/.test(a.className) &&
-                                                      a.getAttribute('data-p'); });
-    if (picked && picked !== box) picked.className = picked.className.replace(/ picked\b/g, '');
-    picked = box;
-    if (box && !/ picked\b/.test(box.className)) box.className += ' picked';
-  });
-  document.addEventListener('keydown', function (e) {
-    var g;
-    if (!picked || (e.keyCode !== 46 && e.keyCode !== 8) || editableOf(document.activeElement)) return;
-    e.preventDefault();
-    g = pageKey(elOf(picked, function (a) { return a.nodeName === 'ARTICLE'; }));
-    if (g) sendChange('remove ' + g + ' ' + picked.getAttribute('data-p') + '\n', function () {}, true);
-  });
-
   /* ---- moving an outline or a picture --------------------------------- */
   /* As in OneNote Online: an outline is moved by the bar that appears above
    * it while the pointer is over it or the cursor is in it, a picture on
@@ -3427,6 +3493,10 @@
   function dragEnd() {
     var d = drag;
     drag = null;
+    /* the bar pressed and let go where it was: a click, which chooses its
+     * outline (pick) - as a click on the bar of a container does in
+     * OneNote */
+    if (d && !d.moved && d.box.getAttribute('data-o')) pick(d.box);
     if (!d || !d.moved) return;
     body.className = body.className.replace(/ moving\b/g, '');
     d.box.className = d.box.className.replace(/ moving\b/g, '');
@@ -3464,6 +3534,413 @@
     var box = movable(e.target);
     if (box && box.getAttribute('data-p')) e.preventDefault();
   });
+
+  /* ---- an element chosen, and Delete ---------------------------------- */
+  /* As in OneNote with Type (the Draw tab's Type, or no tool of it): a
+   * click on a picture chooses it - one on the page (data-p) or one in an
+   * outline of the page (a "pic" paragraph: onehtml.c, items) -, a click
+   * on the bar above an outline the whole outline (dragEnd). What is
+   * chosen is framed; Delete or Backspace takes it away, and so does the
+   * Draw tab's Delete (inkDelete); Escape, a click elsewhere on the page,
+   * or a tool of the Draw tab lets go of it. An outline or a picture of
+   * the page goes as a removal (boxesGone), a picture in an outline as a
+   * change of the outline without it (deletePicked). A table is taken
+   * away as its cells are selected whole (tablesGone). Ink is chosen with
+   * Lasso Select, which has its own Delete. */
+  var picked = null;
+  /* what a click on node chooses: a picture of the page; a picture of an
+   * outline the editing page rewrites (data-o, prepared) - not a new one
+   * still on its way (data-np: it has no identity to keep or drop yet) -;
+   * nothing on a page that cannot be changed (no page key: movable), nor
+   * while a tool of the Draw tab is chosen (its pad takes the pointer) */
+  function pickable(node) {
+    var box = inkState.tool ? null : movable(node), p = null;
+    if (box && !box.getAttribute('data-p') && box.getAttribute('contenteditable') === 'true') {
+      p = elOf(node, function (a) { return a.nodeName === 'P' && /(^| )pic\b/.test(a.className); });
+      p = p && box.contains(p) && p.getAttribute('data-c') !== null ? p : null;
+    }
+    return box && box.getAttribute('data-p') ? box : p;
+  }
+  /* x chosen (null: nothing): framed, the cursor taken out of the text -
+   * the keys are for what is chosen now, not for the outline the cursor
+   * was in (its change goes as the outline is left) -, the Draw tab's
+   * Delete offered */
+  function pick(x) {
+    var a = document.activeElement, sel = window.getSelection && window.getSelection();
+    if (picked && picked !== x) picked.className = picked.className.replace(/ picked\b/g, '');
+    picked = x || null;
+    if (picked && !/ picked\b/.test(picked.className)) picked.className += ' picked';
+    if (picked && a && a !== body && editableOf(a) && a.blur) a.blur();
+    if (picked && sel) sel.removeAllRanges();
+    inkEditUi();
+  }
+  /* what is chosen taken away. A picture of an outline: out of its
+   * paragraphs - the cell it was in keeps an empty paragraph, as OneNote
+   * leaves one -, the outline's change sent as for any change of its text
+   * (touched; an outline left with nothing goes as a whole: flush), the
+   * cursor where the picture was. Taken out here rather than by the
+   * browser's Delete, which may join the paragraphs on either side of it
+   * into one */
+  function deletePicked() {
+    var x = picked, box = null, parent, next = null, prev = null;
+    pick(null);
+    if (x && /(^| )el\b/.test(x.className)) {
+      boxesGone([x]);
+    } else if (x && x.parentNode) {
+      box = elOf(x, function (a) { return a.className.indexOf && /(^| )el\b/.test(a.className); });
+      parent = x.parentNode;
+      next = textBlockFrom(x.nextSibling, 'nextSibling');
+      prev = next ? null : textBlockFrom(x.previousSibling, 'previousSibling');
+      parent.removeChild(x);
+      if (parent.nodeName === 'TD' && !paras(parent).length) {
+        next = emptyPara();
+        parent.appendChild(next);
+      }
+      touched(box);
+      if (next || prev) {
+        box.focus();
+        caretAt(next || prev, !next);
+      }
+    }
+  }
+  /* the first paragraph of text from n on, going by way (nextSibling or
+   * previousSibling): where the cursor may stand - not a picture, not a
+   * table */
+  function textBlockFrom(n, way) {
+    var c = n;
+    while (c && !(c.nodeType === 1 && (c.nodeName === 'P' || c.nodeName === 'DIV') && !isPic(c))) c = c[way];
+    return c;
+  }
+  /* the cursor at the start of el, or at its end */
+  function caretAt(el, atEnd) {
+    var r = document.createRange(), sel = window.getSelection();
+    r.selectNodeContents(el);
+    r.collapse(!atEnd);
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
+  /* a press on a picture of an outline neither puts the cursor beside it
+   * nor drags it as a file (dropped, the browser would move the <img> out
+   * of its paragraph): the click chooses it */
+  document.addEventListener('mousedown', function (e) {
+    var x = pickable(e.target);
+    if (x && x.nodeName === 'P') e.preventDefault();
+  });
+  /* a click on the page chooses what it is on, or nothing; not one on the
+   * ribbon (its Delete takes away what is chosen), nor on the bar, which
+   * chooses as it is let go (dragEnd) */
+  document.addEventListener('click', function (e) {
+    if (e.target !== grip && !rib.contains(e.target)) pick(pickable(e.target));
+  });
+  document.addEventListener('keydown', function (e) {
+    if (typedIn(e)) {
+      /* a key typed into the search box is the box's */
+    } else if (picked && !inkState.tool && !editableOf(document.activeElement) &&
+               (e.keyCode === 46 || e.keyCode === 8)) {
+      e.preventDefault();
+      deletePicked();
+    } else if (picked && !inkState.tool && e.keyCode === 27) {
+      pick(null);
+    }
+  });
+  /* tables whose cells the selection r holds whole, in the outline box -
+   * not one in another such table, which goes with it. Whole: from before
+   * the first cell's first character (or empty paragraph) to past the
+   * last cell's last one, where the browser's selection may stand at the
+   * text's own first and last place rather than at the cell's edge */
+  function tablesIn(box, r) {
+    var ts = box.getElementsByTagName('table'), whole = [], out = [], k, j, inner;
+    for (k = 0; k < ts.length; k++) if (cellsOf(ts[k]).length && holds(r, ts[k])) whole.push(ts[k]);
+    for (k = 0; k < whole.length; k++) {
+      inner = false;
+      for (j = 0; j < whole.length; j++) inner = inner || (j !== k && whole[j].contains(whole[k]));
+      if (!inner) out.push(whole[k]);
+    }
+    return out;
+  }
+  function holds(r, t) {
+    var cs = cellsOf(t), a = document.createRange(), z = document.createRange(), f = cs[0], l = cs[cs.length - 1];
+    while (f.firstChild) f = f.firstChild;
+    while (l.lastChild) l = l.lastChild;
+    a.setStart(f, 0);
+    z.setStart(l, l.nodeType === 3 ? l.length : 0);
+    return r.compareBoundaryPoints(Range.START_TO_START, a) <= 0 && r.compareBoundaryPoints(Range.END_TO_END, z) >= 0;
+  }
+  /* Delete or Backspace with a table's cells selected whole: the table
+   * taken away, as OneNote takes away a table selected whole - the
+   * browser would only empty its cells -, then what else is selected,
+   * around it, as the browser deletes text (its paragraphs joined); a
+   * table that stood alone in a cell leaves an empty paragraph there. The
+   * outline's change goes as for any change of its text, without the
+   * table (describeParas). Where the selection was the tables alone, the
+   * cursor goes where the first one was, into the paragraph after it (or
+   * before it): left between the outline's paragraphs, what is typed
+   * next would stand outside any of them */
+  function tablesGone(box, ts) {
+    var k, parent, sel, next = textBlockFrom(ts[0].nextSibling, 'nextSibling');
+    var prev = next ? null : textBlockFrom(ts[0].previousSibling, 'previousSibling');
+    for (k = 0; k < ts.length; k++) {
+      parent = ts[k].parentNode;
+      parent.removeChild(ts[k]);
+      if (parent.nodeName === 'TD' && !paras(parent).length) {
+        next = emptyPara();
+        parent.appendChild(next);
+      }
+    }
+    sel = window.getSelection();
+    if (sel && sel.rangeCount && !sel.isCollapsed) document.execCommand('delete', false, null);
+    else if (next || prev) caretAt(next || prev, !next);
+    touched(box);
+  }
+
+  /* ---- Search this page ------------------------------------------------ */
+  /* As OneNote's search on the page (Ctrl+F; Microsoft's "Find text in
+   * notes in OneNote for the web"): what is typed into the box above the
+   * page list (app.c, onenote_document: "Search this page") is looked for
+   * in the page shown - its title, outlines and tables -, every place it
+   * is found marked and the first one shown; Enter, F3 or the magnifier
+   * goes to the next, Shift+Enter or Shift+F3 to the one before, the box
+   * saying which of how many; Escape empties it. What is typed is looked
+   * for as it stands, as one - "Line 7" finds "Line 7", not every "Line"
+   * and every "7" (words looked for each by themselves marked a page
+   * full of places no one asked for) -, not minding case, inside a longer
+   * word too, a space in it matching any space of the text (a no-break
+   * space as well); quotes around it are left out.
+   * The marks lie over the text, in a layer of their own on the page's
+   * canvas (findDraw), never in it: the text of an outline is what goes
+   * to the server when it changes (describeParas), and a search must not
+   * add a single element to it. They are made again when the page changes
+   * under them - text typed, an outline moved or taken away, another page
+   * shown, the window resized -, the place shown kept where it can be. */
+  var findBox = document.getElementById('onefind'), findCnt = document.getElementById('onefindn');
+  var findHits = [], findMarks = [], findAt = -1, findLayer = null, findTimer = null, findObs = null, findPage = null;
+  var findNew = false;
+  /* the page shown: the one the address names, else the first one the
+   * section shows (as the style sheet chooses it: .page:target) */
+  function findShown() {
+    var ps = document.querySelectorAll('.page'), k, out = null;
+    for (k = 0; k < ps.length && !out; k++) if (ps[k].offsetWidth > 0 || ps[k].offsetHeight > 0) out = ps[k];
+    return out;
+  }
+  /* s in lower case, character by character, every space (a tab, a
+   * no-break space) a plain one - a character whose lower case is longer
+   * (as "\u0130" is) kept as it is, so that a place in the lower case text
+   * is the same place in the text */
+  function lowerOf(s) {
+    var out = '', k, c;
+    for (k = 0; k < s.length; k++) {
+      c = /\s/.test(s.charAt(k)) ? ' ' : s.charAt(k).toLowerCase();
+      out += c.length === 1 ? c : s.charAt(k);
+    }
+    return out;
+  }
+  /* what is looked for: the text typed as one, in lower case, its spaces
+   * at either end and quotes around it left out, a run of spaces in it
+   * one; none for a box without text */
+  function findTerms(q) {
+    var t = lowerOf(q).replace(/ +/g, ' ').replace(/^ | $/g, '');
+    t = t.length > 1 && t.charAt(0) === '"' && t.charAt(t.length - 1) === '"' ? t.slice(1, -1) : t;
+    return t.length ? [t] : [];
+  }
+  /* the paragraph a text belongs to: what is found stays within one */
+  function findBlockOf(n) {
+    return elOf(n.parentNode, function (a) { return /^(P|DIV|TD|TH|LI|H[1-6])$/.test(a.nodeName); });
+  }
+  /* the place x of a paragraph's text g (its text nodes, where each
+   * begins) as a node and an offset in it: a start in the node it begins,
+   * an end in the node it ends */
+  function findPoint(g, x, end) {
+    var j = 0;
+    while (j + 1 < g.nodes.length && (end ? g.at[j + 1] < x : g.at[j + 1] <= x)) j++;
+    return { n: g.nodes[j], o: x - g.at[j] };
+  }
+  /* each place of the terms in the paragraph's text g, in its order, one
+   * that overlaps the one before it left out ("aa" found in "aaa" once,
+   * as a reader counts it), as a range of the page */
+  function findIn(g, terms, hits) {
+    var low = lowerOf(g.text), found = [], k, i, t, end = -1, a, z, r;
+    for (k = 0; k < terms.length; k++) {
+      t = terms[k];
+      for (i = low.indexOf(t); i >= 0; i = low.indexOf(t, i + t.length)) found.push([i, i + t.length]);
+    }
+    found.sort(function (x, y) { return x[0] - y[0]; });
+    for (k = 0; k < found.length; k++) {
+      if (found[k][0] >= end) {
+        a = findPoint(g, found[k][0], false);
+        z = findPoint(g, found[k][1], true);
+        r = document.createRange();
+        r.setStart(a.n, a.o);
+        r.setEnd(z.n, z.o);
+        hits.push(r);
+        end = found[k][1];
+      }
+    }
+  }
+  /* the search made on the page shown: its places found (findHits), the
+   * one shown kept by its number where it can be (keep) or the first, its
+   * marks drawn; show: the place shown brought into view */
+  function findRun(keep, show) {
+    var pg = findShown(), terms = findTerms(findBox.value), hits = [], groups = [], g = null, w, n, blk, k;
+    if (findTimer) {
+      clearTimeout(findTimer);
+      findTimer = null;
+    }
+    findNew = false;
+    if (pg && terms.length) {
+      w = document.createTreeWalker(pg, NodeFilter.SHOW_TEXT, null, false);
+      for (n = w.nextNode(); n; n = w.nextNode()) {
+        blk = findBlockOf(n);
+        if (!g || g.blk !== blk) {
+          g = { blk: blk, nodes: [], at: [], text: '' };
+          groups.push(g);
+        }
+        g.nodes.push(n);
+        g.at.push(g.text.length);
+        g.text += n.nodeValue;
+      }
+      for (k = 0; k < groups.length; k++) findIn(groups[k], terms, hits);
+    }
+    /* what is not shown - an outline hidden as it is taken away - is not
+     * found */
+    findHits = [];
+    for (k = 0; k < hits.length; k++) if (hits[k].getClientRects().length) findHits.push(hits[k]);
+    findAt = !findHits.length ? -1 : keep && findAt >= 0 ? Math.min(findAt, findHits.length - 1) : 0;
+    findWatch(pg);
+    findDraw();
+    findSay();
+    if (show) findShow();
+  }
+  /* the marks: a layer over the page's canvas, a box over each line of
+   * each place found (pointer-events none: the page under it takes the
+   * pointer), the place shown in a colour of its own */
+  function findDraw() {
+    var pg = findShown(), cv = pg ? pg.querySelector('.cv') : null, base, k, j, rs, r, i, list;
+    if (findLayer && findLayer.parentNode) findLayer.parentNode.removeChild(findLayer);
+    findLayer = null;
+    findMarks = [];
+    if (cv && findHits.length) {
+      findLayer = document.createElement('div');
+      findLayer.className = 'findhl';
+      findLayer.setAttribute('aria-hidden', 'true');
+      base = cv.getBoundingClientRect();
+      for (k = 0; k < findHits.length; k++) {
+        list = [];
+        rs = findHits[k].getClientRects();
+        for (j = 0; j < rs.length; j++) {
+          r = rs[j];
+          i = document.createElement('i');
+          i.style.left = (r.left - base.left - cv.clientLeft) + 'px';
+          i.style.top = (r.top - base.top - cv.clientTop) + 'px';
+          i.style.width = r.width + 'px';
+          i.style.height = r.height + 'px';
+          if (k === findAt) i.className = 'cur';
+          findLayer.appendChild(i);
+          list.push(i);
+        }
+        findMarks.push(list);
+      }
+      /* first among the canvas's children: its last is the Draw tab's pad
+       * while a tool is chosen (inkPadOf), and the layer lies over the
+       * page by its z-index wherever it is written */
+      cv.insertBefore(findLayer, cv.firstChild);
+    }
+  }
+  /* which of how many, or that nothing was found; nothing with the box
+   * empty */
+  function findSay() {
+    var q = findTerms(findBox.value).length;
+    findCnt.textContent = !q ? '' : findHits.length ? T('js.one.findof').replace('{1}', String(findAt + 1))
+                                                        .replace('{2}', String(findHits.length))
+                                                    : T('js.one.findnone');
+  }
+  /* the place shown brought into view, in the middle where the page can */
+  function findShow() {
+    var m = findAt >= 0 && findMarks[findAt] ? findMarks[findAt][0] : null;
+    if (m) {
+      try { m.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) { m.scrollIntoView(true); }
+    }
+  }
+  /* the next place found (step 1) or the one before (-1), round. Asked
+   * before the search of a text just typed has run, it runs now and shows
+   * the first place (findNew); before a search made again as the page
+   * changed, that one runs and the step is taken from where it keeps */
+  function findGo(step) {
+    var k, fresh = !!findTimer && findNew;
+    if (findTimer) findRun(!fresh, fresh);
+    if (!fresh && findHits.length) {
+      for (k = 0; findMarks[findAt] && k < findMarks[findAt].length; k++) findMarks[findAt][k].className = '';
+      findAt = (findAt + step + findHits.length) % findHits.length;
+      for (k = 0; findMarks[findAt] && k < findMarks[findAt].length; k++) findMarks[findAt][k].className = 'cur';
+      findSay();
+      findShow();
+    }
+  }
+  /* the search made again a moment after the page changed under it, the
+   * place shown kept; the page's own changes are watched, not the marks'
+   * layer, which the search itself puts on and takes away */
+  function findSoon(keep, show) {
+    if (findTimer) clearTimeout(findTimer);
+    findNew = findNew || !keep;
+    findTimer = setTimeout(function () { findRun(keep && !findNew, show || findNew); }, keep ? 300 : 150);
+  }
+  function findOurs(m) {
+    var k, ours = m.target === findLayer || (findLayer && findLayer.contains(m.target));
+    for (k = 0; !ours && m.addedNodes && k < m.addedNodes.length; k++) ours = m.addedNodes[k] === findLayer;
+    for (k = 0; !ours && m.removedNodes && k < m.removedNodes.length; k++)
+      ours = m.removedNodes[k].className === 'findhl';
+    return ours;
+  }
+  function findWatch(pg) {
+    var want = findTerms(findBox.value).length && pg ? pg : null;
+    if (findObs && findPage !== want) {
+      findObs.disconnect();
+      findPage = null;
+    }
+    if (want && findPage !== want && window.MutationObserver) {
+      if (!findObs) {
+        findObs = new MutationObserver(function (ms) {
+          var k, any = false;
+          for (k = 0; k < ms.length; k++) any = any || !findOurs(ms[k]);
+          if (any) findSoon(true, false);
+        });
+      }
+      findObs.observe(want, { childList: true, characterData: true, subtree: true, attributes: true,
+                              attributeFilter: ['style'] });
+      findPage = want;
+    }
+  }
+  if (findBox && findCnt) {
+    findBox.addEventListener('input', function () { findSoon(false, true); });
+    findBox.addEventListener('keydown', function (e) {
+      if (e.keyCode === 13) {
+        e.preventDefault();
+        findGo(e.shiftKey ? -1 : 1);
+      } else if (e.keyCode === 27) {
+        e.preventDefault();
+        findBox.value = '';
+        findRun(false, false);
+        findBox.blur();
+      }
+    });
+    findBox.parentNode.querySelector('.mag').addEventListener('click', function () {
+      if (findTerms(findBox.value).length) findGo(1);
+      else findBox.focus();
+    });
+    /* Ctrl+F as in OneNote: to the box, its text chosen to be typed over;
+     * F3 the next place, Shift+F3 the one before */
+    document.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.keyCode === 70 || e.key === 'f' || e.key === 'F')) {
+        e.preventDefault();
+        findBox.focus();
+        findBox.select();
+      } else if (e.keyCode === 114 && findHits.length) {
+        e.preventDefault();
+        findGo(e.shiftKey ? -1 : 1);
+      }
+    });
+    window.addEventListener('hashchange', function () { if (findTerms(findBox.value).length) findSoon(false, true); });
+    window.addEventListener('resize', function () { if (findTerms(findBox.value).length) findSoon(true, false); });
+  }
 
   /* ---- saving now: Save, File, Save, Ctrl+S ---------------------------- */
   /* What is not sent yet goes at once, and where the cursor is stays: the

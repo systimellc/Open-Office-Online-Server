@@ -10808,8 +10808,17 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
  *                   above ("para", "run"), and at the table's end
  *     endtable
  *                   A table kept as it is is a "para" with its identity.
+ *     picture <level> <w> <h> <nat_w> <nat_h> <ext> <bytes>
+ *                   a paragraph that is a new picture (from 1.0.1510;
+ *                   onepkg.h, one_para), at most one a change, in the
+ *                   outline or a cell: shown w by h, of the size nat_w by
+ *                   nat_h (half-inches), a PNG or JPEG (ext), its file
+ *                   bytes long - the files beside the profile as for a
+ *                   new picture below
  *   picture <page> <x> <y> <w> <h> <nat_w> <nat_h> <ext> <bytes>
- *     the picture's file beside the profile, "<profile>.pic", and its web
+ *     a new outline at x, y holding the picture, as OneNote inserts one
+ *     (from 1.0.1510; before, the picture stood on the page itself); the
+ *     picture's file beside the profile, "<profile>.pic", and its web
  *     version, "<profile>.web" (empty: none) - the service put them there
  *     from what the page uploaded (bytes is its count of the first)
  *   remove <page> <child>
@@ -11271,6 +11280,7 @@ static int chg_made(size_t n, struct dsc$descriptor *word)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       para ... was <content>: a changed paragraph names the one it was
 *   2026-12-21  Bruli       Claude       table, cell, endtable: a new table and its cells' paragraphs
+*   2026-12-21  Bruli       Claude       picture: a new picture among the paragraphs
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11287,7 +11297,8 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
     static const $DESCRIPTOR(k_table, "table");
     static const $DESCRIPTOR(k_cell, "cell");
     static const $DESCRIPTOR(k_endtable, "endtable");
-    struct dsc$descriptor line, word, rest, room, units;
+    static const $DESCRIPTOR(k_picture, "picture");
+    struct dsc$descriptor line, word, rest, room, units, ext;
     $DESCRIPTOR_D(w16);
     one_fmt f;
     one_para p;
@@ -11299,6 +11310,8 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
      * cells begun in it */
     uint32_t table = 0, cells = 0;
     int ok = 1, more;
+
+    (void) dsc_view(&ext, (const void *) 0, 0);
 
     /* each element is built in a local copy and stored into its table by
      * index (arr_put); a run adds to the paragraph before it, which is
@@ -11385,6 +11398,28 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
                 table = (uint32_t) np;
                 cells = 0;
             }
+        } else if (ok && str$compare_eql(&word, &k_picture) == 0) {
+            /* a new picture, in the outline or a cell: its level, sizes and
+             * extension, and its file's size (the service split the upload
+             * there into the files the caller reads; the writer checks the
+             * sizes' bounds and the extension) */
+            ok = np < CHG_PARAS_MAX && !ext.dsc$w_length && (!table || cells > 0);
+            if (ok) {
+                mem_fill(&p, 0, sizeof p);
+                p.pic = 1;
+                ok = chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v <= ONE_LEVEL_MAX;
+                p.level = (uint32_t) v;
+                ok = ok && chg_word(&line, &pos, &word) && chg_num(&word, &p.pic_w) && chg_word(&line, &pos, &word) &&
+                     chg_num(&word, &p.pic_h) && chg_word(&line, &pos, &word) && chg_num(&word, &p.nat_w) &&
+                     chg_word(&line, &pos, &word) && chg_num(&word, &p.nat_h) && chg_word(&line, &pos, &ext) &&
+                     ext.dsc$w_length > 0 && chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v > 0 &&
+                     pos >= line.dsc$w_length;
+                p.text_at = text->d.dsc64$q_length;
+                p.run_at = (uint32_t) nr;
+                p.in_table = table;
+                p.cell = table ? cells - 1u : 0u;
+                arr_put(&g_chg_paras, np++, &p, sizeof p);
+            }
         } else if (ok && str$compare_eql(&word, &k_cell) == 0) {
             ok = table && pos >= line.dsc$w_length;
             cells++;
@@ -11428,6 +11463,10 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
         arr_head(&spec->runs, &g_chg_runs, nr);
         arr_head(&spec->fmts, &g_chg_fmts, nf);
         arr_head(&spec->widths, &g_chg_widths, nw);
+        /* a new picture's files are the caller's to read (run_onechange) */
+        dsc64_init(&spec->pic);
+        dsc64_init(&spec->web);
+        mem_move(&spec->ext, &ext, sizeof spec->ext);
     }
     return ok;
 }
@@ -11776,6 +11815,7 @@ static int chg_kids(const struct dsc64$descriptor *d, uint64_t *at, struct dsc$d
 *   2026-12-20  Bruli       Claude       ink: containers taken away, strokes put on (one_pkg_ink)
 *   2026-12-21  Bruli       Claude       arrange: the page's children in a new order (one_pkg_arrange)
 *   2026-12-21  Bruli       Claude       A table kept by its identity
+*   2026-12-21  Bruli       Claude       A picture paragraph's files; a new picture with its author
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11847,6 +11887,21 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
         ok = ok && (fresh || chg_key(&word, &okey)) && chg_word(&line, &pos, &word) && chg_num(&word, &x) &&
              chg_word(&line, &pos, &word) && chg_num(&word, &y) && chg_word(&line, &pos, &word) &&
              chg_num(&word, &w) && pos >= line.dsc$w_length && chg_outline_spec(&params.d, &at, &text, &spec);
+        /* a new picture among its paragraphs (its extension read): its
+         * files beside the profile, as for "picture" */
+        if (ok && spec.ext.dsc$w_length) {
+            str$free1_dx(&path);
+            ok = $VMS_STATUS_SUCCESS(str$concat(&path, prof, &k_pic, DSC_END)) && file_get64(&path, &pic);
+            str$free1_dx(&path);
+            ok = ok && $VMS_STATUS_SUCCESS(str$concat(&path, prof, &k_web, DSC_END)) && file_get64(&path, &web);
+            if (ok) {
+                dsc64_part(&spec.pic, &pic.d, 0, pic.d.dsc64$q_length);
+                if (web.d.dsc64$q_length) dsc64_part(&spec.web, &web.d, 0, web.d.dsc64$q_length);
+            } else {
+                diag(&d_pic, NULL);
+                rc = WX_ONE_READ;
+            }
+        }
     } else if (ok && str$compare_eql(&op, &k_picture) == 0) {
         /* the place, the sizes, the extension; the count of bytes is the
          * service's (it split the upload into the two files) */
@@ -11959,7 +12014,7 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
                 dsc64_part(&p64, &pic.d, 0, pic.d.dsc64$q_length);
                 dsc64_part(&w64, &web.d, 0, web.d.dsc64$q_length);
                 st = one_pkg_new_picture(0, &image, onesave_rnd, &space, &pnode, x, y, w, h, nw, nh, &p64, &ext, &w64,
-                                         created, &req, &why);
+                                         &author, created, &req, &why);
             } else if (str$compare_eql(&op, &k_move) == 0) {
                 st = one_pkg_move(0, &image, onesave_rnd, &space, &child, x, y, &req, &why);
             } else if (str$compare_eql(&op, &k_ink) == 0) {

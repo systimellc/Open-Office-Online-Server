@@ -302,8 +302,10 @@ unsigned int one_pkg_new_page(unsigned int zone, const struct dsc64$descriptor *
  *                       text, the formatting of its runs, their style, list
  *                       and level: the outline with new children; paragraphs
  *                       the editor did not change keep their content as it is;
- *   a new picture       a picture dropped onto the page: the page node with
- *                       one more child, the picture and its file data;
+ *   a new picture       a picture dropped onto the page or inserted: as
+ *                       OneNote inserts one, a paragraph of an outline - a
+ *                       new one, or the outline the caret is in - whose
+ *                       content is the picture with its file data;
  *   something removed   an outline or a picture taken off the page: the page
  *                       node without it.
  *
@@ -389,6 +391,13 @@ typedef struct {
      * the table's identity). */
     uint32_t  rows, cols, borders, width_at;
     uint32_t  in_table, cell;
+    /* A new picture (from 1.0.1510): pic 1, the paragraph's content the
+     * spec's picture (its file, web version and extension: one_outline_spec),
+     * shown pic_w by pic_h, of the size nat_w by nat_h (half-inches, each
+     * PIC_SIZE_MIN to PIC_SIZE_MAX: 0.1 to 1000); no text. At most one such
+     * paragraph a spec - in the outline or in a new table's cell. */
+    uint32_t  pic;
+    float     pic_w, pic_h, nat_w, nat_h;
 } one_para;
 
 /* a new table, at most (one_para): one request numbers 256 objects in all,
@@ -413,6 +422,12 @@ typedef struct {
     struct dsc$descriptor_a runs;   /* one_run elements                       */
     struct dsc$descriptor_a fmts;   /* one_fmt elements                       */
     struct dsc$descriptor_a widths; /* float elements: columns, half-inches   */
+    struct dsc64$descriptor pic;    /* the new picture's file (one_para.pic):
+                                     * a PNG or JPEG; empty for none          */
+    struct dsc64$descriptor web;    /* its web version, for a picture of more
+                                     * than 1024 pixels ([MS-ONE] 2.2.24);
+                                     * empty for none                        */
+    struct dsc$descriptor   ext;    /* the file's extension: ".png", ".jpg"  */
 } one_outline_spec;
 #define one_outline_spec_BID BLK$K_ONE_OUTLINE_SPEC
 
@@ -463,7 +478,10 @@ unsigned int one_pkg_new_outline(unsigned int zone, const struct dsc64$descripto
                                  const struct dsc64$descriptor *text, const struct dsc64$descriptor *author,
                                  uint64_t created, struct dsc64$descriptor *out, const struct dsc$descriptor **why);
 
-/* The request putting a picture on the page (space, page as above) at x, y,
+/* The request putting a picture on the page (space, page as above) as
+ * OneNote inserts one (from 1.0.1510): a new outline at x, y, as wide as
+ * the picture, whose one paragraph is the picture - written by author, as
+ * for one_pkg_put_outline, so that OneNote shows who put it there -,
  * shown w wide and h high, its own size nat_w by nat_h (half-inch
  * increments: at most 1000 from the corner, each size 0.1 to 1000): its
  * file pic, a PNG or JPEG (ext ".png" or ".jpg"), and - for a picture wider
@@ -471,14 +489,15 @@ unsigned int one_pkg_new_outline(unsigned int zone, const struct dsc64$descripto
  * web, that version (an empty descriptor: none). Made at created, GUIDs
  * from rnd; in out, from zone. ONE_S_OK; ONE_E_BADARG (no answer, a place or
  * size out of bounds, an empty picture, an extension that is neither,
- * no random bytes); ONE_E_CORRUPT; ONE_E_GONE (the page is not there);
- * ONE_E_UNSUPPORTED; ONE_E_NOMEM. */
+ * an author's name as one_pkg_put_outline refuses it, no random bytes);
+ * ONE_E_CORRUPT; ONE_E_GONE (the page is not there); ONE_E_UNSUPPORTED;
+ * ONE_E_NOMEM. */
 unsigned int one_pkg_new_picture(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
                                  const one_xguid *space, const one_xguid *page, float x, float y, float w,
                                  float h, float nat_w, float nat_h, const struct dsc64$descriptor *pic,
                                  const struct dsc$descriptor *ext, const struct dsc64$descriptor *web,
-                                 uint64_t created, struct dsc64$descriptor *out,
-                                 const struct dsc$descriptor **why);
+                                 const struct dsc64$descriptor *author, uint64_t created,
+                                 struct dsc64$descriptor *out, const struct dsc$descriptor **why);
 
 /* The request taking child - an outline or a picture of the page (space,
  * page as above) - off the page. ONE_S_OK; ONE_E_BADARG; ONE_E_CORRUPT;

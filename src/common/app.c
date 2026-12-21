@@ -7860,6 +7860,10 @@ done:
 *   2026-12-20  Bruli       Claude       Highlighters multiplied with the page; styles of the Draw tab
 *   2026-12-21  Bruli       Claude       Canvas a stacking context; Draw tab: Arrange, Rotate, Insert Space
 *   2026-12-21  Bruli       Claude       Tables: borders, cells; the Insert Table grid
+*   2026-12-21  Bruli       Claude       Authors' marks on pictures and tables too, beside the outline
+*   2026-12-21  Bruli       Claude       A picture or an outline chosen with a click framed, for Delete
+*   2026-12-21  Bruli       Claude       Search this page where the view edits; no grey search box or pin
+*   2026-12-21  Bruli       Claude       The search box's hint not cut: field, count and magnifier in a row
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7906,10 +7910,13 @@ static void onenote_document(rq *r, session *s, long want)
      * drawn in front of it from data-n). Lists in Segoe UI 10 pt (13.33 px: OneNote Online's
      * names measure 5 % narrower than at 14 px, every one of them). Over
      * the tabs and the page list a band 80 px high, as OneNote Online has
-     * it: "+ Section" over the tabs, the search box with its pin and
-     * "+ Page" over the page list - all of it inactive here, grey, no link
-     * and no form control, its tooltip saying why: the view is read-only,
-     * and a search would need script, which its policy does not allow. The
+     * it: "+ Section" over the tabs, "+ Page" over the page list - inactive
+     * here, grey, no link and no form control, its tooltip saying why: the
+     * view is read-only. Where the view edits, the search box "Search this
+     * page" stands above "+ Page" (web/onenote.js, "Search this page"); in
+     * the read-only view there is none, not a grey one: a search needs
+     * script, which the read-only view's policy does not allow (the
+     * browser's own search finds text there). The
      * band is drawn with the place, size and icons of OneNote Online's, so
      * that the rows below it stand where they stand there (the first at 90
      * px); the page beside it begins at the top, as there. The colours are the
@@ -7946,13 +7953,16 @@ static void onenote_document(rq *r, session *s, long want)
         ".plist a{display:block;height:40px;line-height:40px;margin-inline-start:8px;padding:0;"
         "padding-inline-start:12px;color:#262626;text-decoration:none;white-space:nowrap;overflow:hidden}"
         ".plist a.l2{padding-inline-start:32px}.plist a.l3{padding-inline-start:52px}"
-        /* the band: inactive entries of OneNote Online's, measured from it
-         * - "+" icons of 10 x 10 px with strokes of 2, the labels 26 px (27
-         * over the page list) after the icon's place, the rows' middle at
-         * 72 px; the search box 171 x 27 px at (10, 19), its text 5 px in,
-         * the magnifier 13 x 12 px and the arrow at its end (the text is cut
-         * where the magnifier begins); the pin at (196, 26). Grey for all of
-         * it, OneNote's colour for what cannot be used. */
+        /* the band: entries of OneNote Online's, measured from it - "+"
+         * icons of 10 x 10 px with strokes of 2, the labels 26 px (27 over
+         * the page list) after the icon's place, the rows' middle at 72 px;
+         * the search box 171 x 27 px at (10, 19), its text 5 px in, the
+         * magnifier 13 x 12 px at its end. Grey for what cannot be used,
+         * OneNote's colour for it. The search box (where the view edits):
+         * the text typed in it, then which of how many places found (cnt),
+         * before the magnifier, which goes to the next - OneNote Online's
+         * pin and the arrow of its scopes left out: this search has one
+         * scope, the page, and nothing to pin. */
         ".bt,.bp{position:relative;color:#a6a6a6;cursor:default;user-select:none}"
         ".bt{grid-column:1;grid-row:1}"
         ".bp{grid-column:2;grid-row:1;border-inline-end:2px solid #fefefe}"
@@ -7962,13 +7972,22 @@ static void onenote_document(rq *r, session *s, long want)
         ".add::before{content:\"\";position:absolute;inset-inline-start:7px;top:11px;width:10px;height:10px;"
         "background:linear-gradient(currentColor,currentColor) 4px 0/2px 10px no-repeat,"
         "linear-gradient(currentColor,currentColor) 0 4px/10px 2px no-repeat}"
+        /* the search box in a row: the field takes what the count and the
+         * magnifier leave - all of it while nothing is counted (cnt
+         * empty, not shown), so that "Search this page" is not cut (a room
+         * kept for the count cut it) -, the magnifier 7 px from the end */
         ".srch{position:absolute;top:19px;inset-inline-start:10px;width:171px;height:27px;box-sizing:border-box;"
-        "border:1px solid #d3d3d3;background:#fff;line-height:25px;padding-inline-start:5px;white-space:nowrap}"
-        ".srch span{display:inline-block;max-width:133px;overflow:hidden;vertical-align:top}"
-        ".srch .mag{position:absolute;inset-inline-start:140px;top:6px}"
-        ".srch .dd{position:absolute;inset-inline-start:161px;top:11px;border-style:solid;border-width:3px 2.5px 0;"
-        "border-color:currentColor transparent transparent}"
-        ".bp .pin{position:absolute;inset-inline-start:196px;top:26px}"
+        "border:1px solid #d3d3d3;background:#fff;line-height:25px;padding-inline-start:5px;padding-inline-end:6px;"
+        "white-space:nowrap;color:#605e5c;cursor:text;display:flex;align-items:center}"
+        ".srch:focus-within{border-color:#7719aa}"
+        ".srch input{flex:1 1 auto;min-width:0;width:auto;height:25px;box-sizing:border-box;margin:0;padding:0;"
+        "border:0;outline:0;background:transparent;font:inherit;color:#262626;-webkit-user-select:text;"
+        "user-select:text;-webkit-appearance:none;appearance:none}"
+        ".srch input::-webkit-search-cancel-button{display:none}"
+        ".srch input::placeholder{color:#605e5c;opacity:1}"
+        ".srch .cnt{flex:none;max-width:70px;overflow:hidden;padding-inline-start:4px;font-size:11px;color:#605e5c}"
+        ".srch .cnt:empty{display:none}"
+        ".srch .mag{flex:none;margin-inline-start:4px;cursor:pointer}"
         ".page{grid-column:3;grid-row:1/3;display:none;overflow:auto;min-width:0;background:#fff;color:#000;"
         "direction:ltr}"
         ".page:target{display:block}"
@@ -7999,16 +8018,23 @@ static void onenote_document(rq *r, session *s, long want)
          * stands in one line */
         ".el p[data-n]{position:relative;padding-inline-start:24px}"
         ".el p[data-n]::before{content:attr(data-n);position:absolute;inset-inline-start:0}"
-        ".el img{display:block}"
+        ".el img{display:block}.el p.pic{margin:0}"
         /* a table (onehtml.c, table_html): its borders where OneNote shows
          * them, each column as wide as the file says at least - wider where
          * a cell needs it, as OneNote widens a column -, a cell's
          * paragraphs as an outline's; who wrote them is not shown in a cell,
-         * where the mark would lie over the next one */
-        ".el table.tb{border-collapse:collapse}"
+         * where the mark would lie over the next one (a paragraph's, a
+         * picture's or a table's in it). The table element itself a block
+         * as wide as the outline, its rows in the table the browser makes
+         * around them (CSS 2.1, 17.2.1: anonymous table objects; the
+         * collapsed borders inherited): so the bar of who wrote the table
+         * stands beside the outline, in one line with its paragraphs' bars,
+         * as OneNote draws it - not beside the table's last column, which
+         * is where a table as wide as its columns would put it */
+        ".el table.tb{display:block;border-collapse:collapse}"
         ".el table.tb td{border:1px solid #a6a6a6;padding:0 5px;vertical-align:top}"
         ".el table.tb.nb td{border-color:transparent}"
-        ".el td p[data-ac]::after{display:none}"
+        ".el td [data-ac]::after{display:none}"
         /* who changed a paragraph last, as OneNote shows it (onehtml.c,
          * para_open; oneauthor.h): after the paragraph, outside the
          * outline, a bar of the person's colour - consecutive paragraphs
@@ -8018,19 +8044,21 @@ static void onenote_document(rq *r, session *s, long want)
          * the page: the editing page reads the paragraph as before.
          * "View, Hide Authors" takes it away (body.noauthors). Between
          * the name and the time a middle dot, "\B7": the space after an
-         * escape ends it, so a second one is the space of the text. */
-        ".el p[data-ac]{position:relative}"
-        ".el p[data-ac]::after{content:\"\";position:absolute;top:0;bottom:0;left:100%;margin-left:10px;"
+         * escape ends it, so a second one is the space of the text. A
+         * picture in an outline and a table are marked as a paragraph is
+         * (a "pic" paragraph around the picture: an <img> has no ::after). */
+        ".el [data-ac]{position:relative}"
+        ".el [data-ac]::after{content:\"\";position:absolute;top:0;bottom:0;left:100%;margin-left:10px;"
         "padding-left:5px;border-left:2px solid #a19f9d;font:11px/16px \"Segoe UI\",sans-serif;color:#605e5c;"
         "white-space:nowrap}"
-        ".el p[data-au]::after{content:attr(data-au)}"
-        ".el p[data-an]:hover::after{content:attr(data-an)}"
-        ".el p[data-ad]:hover::after{content:attr(data-an) \" \\B7  \" attr(data-ad)}"
-        ".el p[data-ac=\"0\"]::after{border-color:#e3008c}.el p[data-ac=\"1\"]::after{border-color:#10893e}"
-        ".el p[data-ac=\"2\"]::after{border-color:#0078d4}.el p[data-ac=\"3\"]::after{border-color:#ca5010}"
-        ".el p[data-ac=\"4\"]::after{border-color:#8764b8}.el p[data-ac=\"5\"]::after{border-color:#038387}"
-        ".el p[data-ac=\"6\"]::after{border-color:#c239b3}.el p[data-ac=\"7\"]::after{border-color:#986f0b}"
-        ".noauthors .el p[data-ac]::after{display:none}"
+        ".el [data-au]::after{content:attr(data-au)}"
+        ".el [data-an]:hover::after{content:attr(data-an)}"
+        ".el [data-ad]:hover::after{content:attr(data-an) \" \\B7  \" attr(data-ad)}"
+        ".el [data-ac=\"0\"]::after{border-color:#e3008c}.el [data-ac=\"1\"]::after{border-color:#10893e}"
+        ".el [data-ac=\"2\"]::after{border-color:#0078d4}.el [data-ac=\"3\"]::after{border-color:#ca5010}"
+        ".el [data-ac=\"4\"]::after{border-color:#8764b8}.el [data-ac=\"5\"]::after{border-color:#038387}"
+        ".el [data-ac=\"6\"]::after{border-color:#c239b3}.el [data-ac=\"7\"]::after{border-color:#986f0b}"
+        ".noauthors .el [data-ac]::after{display:none}"
         ".ink{overflow:visible}"
         ".ink polyline{fill:none;stroke-linecap:round;stroke-linejoin:round}"
         ".ink .sq{stroke-linecap:square}"
@@ -8140,10 +8168,32 @@ static void onenote_document(rq *r, session *s, long want)
                                       ".rstyles .rtile{display:block;width:100%;height:32px;text-align:start}"
                                       ".rmore{height:56px}"
                                       /* an outline being edited, a new one, a picture chosen; an empty
-                                       * place of a page that can be changed takes a new outline */
+                                       * place of a page that can be changed takes a new outline. Chosen
+                                       * with a click (onenote.js, pick) for Delete: an outline - by its
+                                       * bar - framed as Lasso Select frames one, a picture of an outline
+                                       * framed itself (its paragraph is as wide as the outline) */
                                       ".el[contenteditable]{outline:none}"
                                       ".el[contenteditable]:hover{border-color:#c8c8c8}"
                                       ".el[contenteditable]:focus-within,.el.newbox,.el.picked{border-color:#7719aa}"
+                                      ".el[data-o].picked{outline:1px dashed #7719aa;outline-offset:2px}"
+                                      /* Search this page (onenote.js, findDraw): the places found marked
+                                       * over the text, in a layer of the canvas above the page's elements
+                                       * (below the Draw tab's pad and the bar), the pointer going through
+                                       * it; the layer multiplied with the page where the browser can, so
+                                       * that the text stays as dark as it is, else a light colour over
+                                       * it. The layer, not each mark: its z-index makes it a stacking
+                                       * context of its own, and a mark would be multiplied only with what
+                                       * is in it - nothing -, and lie over the text opaque (seen in
+                                       * Chromium). The one shown in orange, the others in yellow, as
+                                       * OneNote marks them */
+                                      ".findhl{position:absolute;left:0;top:0;width:0;height:0;z-index:99999;"
+                                      "pointer-events:none}"
+                                      ".findhl i{position:absolute;background:rgba(255,221,0,.4)}"
+                                      ".findhl i.cur{background:rgba(255,140,0,.45)}"
+                                      "@supports (mix-blend-mode:multiply){.findhl{mix-blend-mode:multiply}"
+                                      ".findhl i{background:#fff176}.findhl i.cur{background:#ffb74d}}"
+                                      ".el p.pic.picked img{outline:2px solid #7719aa;outline-offset:1px}"
+                                      ".page[data-g] .el[contenteditable] p.pic img{cursor:default}"
                                       ".el.unsaved{border-color:#a4262c}"
                                       ".el.newbox{min-height:22px}"
                                       /* a table whose borders are not shown, as OneNote shows one
@@ -8213,7 +8263,7 @@ static void onenote_document(rq *r, session *s, long want)
                                       ".inkprev{display:flex;align-items:center;justify-content:center;height:30px;"
                                       "margin:6px 0;border:1px solid #e1e1e1}"
                                       ".inkbtns{justify-content:flex-end;gap:6px}"
-                                      "@media print{.rib,.stat,.tabs,.plist,.bt,.bp{display:none}"
+                                      "@media print{.rib,.stat,.tabs,.plist,.bt,.bp,.findhl{display:none}"
                                       "body.ribbed .one{display:block;height:auto}.page{overflow:visible}}"
                                       "</style>");
     static const $DESCRIPTOR(e_texts, "<script type=\"application/json\" id=\"ui-texts\">");
@@ -8250,22 +8300,22 @@ static void onenote_document(rq *r, session *s, long want)
     static const $DESCRIPTOR(b_tabs_new, "<div class=\"bt\"><button type=\"button\" class=\"add\" id=\"onenew\">");
     static const $DESCRIPTOR(b_tabs_new_end, "</button></div>\n");
     static const $DESCRIPTOR(b_pages, "<div class=\"bp\" title=\"");
-    static const $DESCRIPTOR(b_search, "\"><div class=\"srch\" aria-disabled=\"true\"><span>");
-    /* the page column where the view adds pages: the tooltip that says why
-     * is the search box's alone, and "+ Page" is a button (web/onenote.js;
-     * h_onenote_page) */
-    static const $DESCRIPTOR(b_pages_new, "<div class=\"bp\"><div class=\"srch\" aria-disabled=\"true\" title=\"");
-    static const $DESCRIPTOR(b_search_new, "\"><span>");
+    static const $DESCRIPTOR(b_pages_mid, "\">");
+    /* the page column where the view edits a section it shows: the search
+     * box (web/onenote.js, "Search this page"; its words both the hint in
+     * it and its name for a screen reader), and "+ Page" a button
+     * (web/onenote.js; h_onenote_page) - nothing inactive, so no tooltip */
+    static const $DESCRIPTOR(b_pages_new, "<div class=\"bp\"><div class=\"srch\"><input type=\"search\" id=\"onefind\" "
+                                          "spellcheck=\"false\" autocomplete=\"off\" placeholder=\"");
+    static const $DESCRIPTOR(b_search_label, "\" aria-label=\"");
+    static const $DESCRIPTOR(b_search_end, "\"><span class=\"cnt\" id=\"onefindn\" aria-live=\"polite\"></span>"
+                                           "<svg class=\"mag\" width=\"13\" height=\"12\" viewBox=\"0 0 13 12\" "
+                                           "aria-hidden=\"true\"><circle cx=\"8.5\" cy=\"4.5\" r=\"3.8\" fill=\"none\" "
+                                           "stroke=\"currentColor\" stroke-width=\"1.4\"/><path d=\"M5.6 7.4 1.6 11\" "
+                                           "stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\"/></svg>"
+                                           "</div>");
     static const $DESCRIPTOR(b_add_page, "<button type=\"button\" class=\"add\" id=\"onepage\">");
     static const $DESCRIPTOR(b_end_new, "</button></div>\n<nav class=\"tabs\">\n");
-    static const $DESCRIPTOR(b_icons, "</span><svg class=\"mag\" width=\"13\" height=\"12\" viewBox=\"0 0 13 12\" "
-                                      "aria-hidden=\"true\"><circle cx=\"8.5\" cy=\"4.5\" r=\"3.8\" fill=\"none\" "
-                                      "stroke=\"currentColor\" stroke-width=\"1.4\"/><path d=\"M5.6 7.4 1.6 11\" "
-                                      "stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\"/></svg>"
-                                      "<i class=\"dd\"></i></div><svg class=\"pin\" width=\"8\" height=\"11\" "
-                                      "viewBox=\"0 0 8 11\" shape-rendering=\"crispEdges\" aria-hidden=\"true\">"
-                                      "<path fill=\"currentColor\" d=\"M1 0h6v1H1zM2 1h4v4H2zM1 5h6v1H1zM0 6h8v1H0zM3 7h2v4H3z\"/>"
-                                      "</svg>");
     static const $DESCRIPTOR(b_add_span, "<span class=\"add\" aria-disabled=\"true\">");
     static const $DESCRIPTOR(b_end, "</span></div>\n<nav class=\"tabs\">\n");
     static const $DESCRIPTOR(h_note, "<p class=\"note\">");
@@ -8389,17 +8439,18 @@ static void onenote_document(rq *r, session *s, long want)
         ok = ok && buf_append(b, &b_tabs) && ui_put(b, rq_lang(r), inactive, NULL, NULL, NULL) &&
              buf_append(b, &b_add) && ui_put(b, rq_lang(r), UI_ONE_ADD_SECTION, NULL, NULL, NULL) &&
              buf_append(b, &b_tabs_end);
-    /* ... and the page column's "+ Page", where the view edits a section it
-     * shows (h_onenote_page) */
+    /* ... and the page column's "+ Page" and the search box "Search this
+     * page", where the view edits a section it shows (h_onenote_page;
+     * web/onenote.js): elsewhere "+ Page" inactive, and no search box at
+     * all - one that cannot search is not shown grey, it is left out */
     if (s->one_edit && !empty)
-        ok = ok && buf_append(b, &b_pages_new) && ui_put(b, rq_lang(r), inactive, NULL, NULL, NULL) &&
-             buf_append(b, &b_search_new) && ui_put(b, rq_lang(r), UI_ONE_SEARCH, NULL, NULL, NULL) &&
-             buf_append(b, &b_icons) && buf_append(b, &b_add_page) &&
+        ok = ok && buf_append(b, &b_pages_new) && ui_put(b, rq_lang(r), UI_ONE_SEARCH, NULL, NULL, NULL) &&
+             buf_append(b, &b_search_label) && ui_put(b, rq_lang(r), UI_ONE_SEARCH, NULL, NULL, NULL) &&
+             buf_append(b, &b_search_end) && buf_append(b, &b_add_page) &&
              ui_put(b, rq_lang(r), UI_ONE_ADD_PAGE, NULL, NULL, NULL) && buf_append(b, &b_end_new);
     else
         ok = ok && buf_append(b, &b_pages) && ui_put(b, rq_lang(r), inactive, NULL, NULL, NULL) &&
-             buf_append(b, &b_search) && ui_put(b, rq_lang(r), UI_ONE_SEARCH, NULL, NULL, NULL) &&
-             buf_append(b, &b_icons) && buf_append(b, &b_add_span) &&
+             buf_append(b, &b_pages_mid) && buf_append(b, &b_add_span) &&
              ui_put(b, rq_lang(r), UI_ONE_ADD_PAGE, NULL, NULL, NULL) && buf_append(b, &b_end);
     ok = ok && nb_tabs(b, nb, empty ? NB_NODES_MAX : k);
     ready = !empty && nb_node_at(nb, k)->state == NB_READY;
@@ -12363,6 +12414,7 @@ static void h_onenote_upload(rq *r, session *s)
 *   2026-12-20  Bruli       Claude       The writer named by the section's CheckFileInfo (onenote_writer)
 *   2026-12-20  Bruli       Claude       An ink change logged as ink drawn, erased or moved
 *   2026-12-21  Bruli       Claude       An Arrange change logged as elements arranged
+*   2026-12-21  Bruli       Claude       A picture line in an outline's change: the upload split there
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -12389,6 +12441,7 @@ static void h_onenote_change(rq *r, session *s)
     static const $DESCRIPTOR(k_dot_web, ".web");
     static const $DESCRIPTOR(k_outline_new, "outline ");
     static const $DESCRIPTOR(k_picture, "picture ");
+    static const $DESCRIPTOR(k_nl_picture, "\npicture ");
     static const $DESCRIPTOR(k_new, " new ");
     static const $DESCRIPTOR(w_new_outline, "an outline added");
     static const $DESCRIPTOR(w_outline, "an outline changed");
@@ -12409,6 +12462,7 @@ static void h_onenote_change(rq *r, session *s)
     uint64_t sec = 0, olen = 0, max = (uint64_t) g_cfg->max_file_mb * MB;
     unsigned k = NB_NODES_MAX;
     int st = 0, named = 0, entered = 0, picture = 0;
+    unsigned short pline = 0;     /* where a picture's line of an outline's change begins */
     url_t csrc;
     wopi_trace tr;
     cfi f;
@@ -12430,18 +12484,21 @@ static void h_onenote_change(rq *r, session *s)
         goto out;
     }
     /* which change, for the log; a picture's extension and size: the two
-     * last words of its first line */
+     * last words of its line - the first line of a new picture, or the
+     * line of a picture an outline's change puts in it ("picture" at a
+     * line's start after the first: lokworker.c, run_onechange) */
     dsc_part(&head, &body, 0, 8);
     picture = str$compare_eql(&head, &k_picture) == 0;
-    if (picture) {
-        unsigned short e = 0, b, a;
+    pline = picture ? 0u : (unsigned short) str$position(&body, &k_nl_picture, NULL);
+    if (picture || pline) {
+        unsigned short e = pline, b, a, from = pline;
         while (e < body.dsc$w_length && ch_at(&body, e) != '\n') e++;
         b = e;
-        while (b > 0 && ch_at(&body, b - 1) != ' ') b--;
-        a = b > 0 ? (unsigned short) (b - 1u) : 0;
-        while (a > 0 && ch_at(&body, a - 1) != ' ') a--;
+        while (b > from && ch_at(&body, b - 1) != ' ') b--;
+        a = b > from ? (unsigned short) (b - 1u) : from;
+        while (a > from && ch_at(&body, a - 1) != ' ') a--;
         dsc_part(&word, &body, b, (size_t) (e - b));
-        if (b < 2u || !dsc_to_u64(&word, &olen) || !olen) {
+        if (b < from + 2u || !dsc_to_u64(&word, &olen) || !olen) {
             one_refuse(r, &w_what, &r_one_form);
             goto out;
         }
@@ -12452,6 +12509,8 @@ static void h_onenote_change(rq *r, session *s)
             r->oom = 1;
             goto out;
         }
+    }
+    if (picture) {
         what = &w_picture;
     } else if (str$compare_eql(&head, &k_outline_new) == 0) {
         /* "outline <page> new ...": a new one (no identity reads " new ") */
@@ -12524,7 +12583,7 @@ static void h_onenote_change(rq *r, session *s)
         log_ref(r, LOG_WARN, &l_one_unchanged, detail);
         goto unlock_work;
     }
-    if (picture && !onechange_pictures(r, s, olen, ext, pic, web, why)) {
+    if ((picture || pline) && !onechange_pictures(r, s, olen, ext, pic, web, why)) {
         str$concat(detail, &nb_node_at(nb, k)->name, &k_sep2, why, DSC_END);
         log_ref(r, LOG_WARN, &l_one_unchanged, detail);
         goto unlock_work;
@@ -12541,7 +12600,7 @@ unlock_work:
         plat_remove_tree(web);
         worker_forget(prof);
     }
-    if (picture) oneup_forget(r, s);
+    if (picture || pline) oneup_forget(r, s);
     sess_work_done(s);
     plain(r, 200, &ct_json, answer);
 out:

@@ -127,7 +127,12 @@ iisreset
 ```
 
 The list should name `view`, `edit`, `open` and `embedview`, each for the
-progid `OneNote.Notebook` and for the extensions `one` and `onetoc2`. A
+progid `OneNote.Notebook` and for the extensions `one` and `onetoc2`, and
+`editnew` for the progid (from 1.0.1560: the action SharePoint opens a
+notebook it has just made with - "New", "OneNote notebook". Bound before
+1.0.1560, SharePoint opened a new notebook with `view`, read-only, which
+said "This notebook has no sections that can be shown" until the notebook
+was opened again; bind again, as above, to get it). A
 notebook in a document library then opens in this server instead of being
 downloaded: SharePoint opens `WopiFrame.aspx?...&IsFolder=1` and posts the
 notebook's folder (`.../wopi.ashx/folders/<id>`) to `/oo/onenote`.

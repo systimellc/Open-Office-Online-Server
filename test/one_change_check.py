@@ -11,8 +11,8 @@ read back - its structure here, its page as the server's own view shows it
     one_change_check.py lokworker section.one request.bin OP PAGE after.one
 
 OP is the change one_change_test made (rich, rewrite, rewrite-first,
-picture, remove, move, move-outline, ink, ink-move, arrange, table,
-table-keep);
+picture, picture-in, remove, move, move-outline, ink, ink-move, arrange,
+table, table-keep);
 PAGE the page's number from 1. Checked for every change:
   1. the host applies it (the expected storage index is the section's own);
   2. one cell changed - the page's: a new current revision built on the one
@@ -44,13 +44,20 @@ And for each change what the page shows:
            word - and the old paragraph gone, its picture kept by its
            identity after it; the text last written by "Test Author" and
            first by nobody (the sample's paragraph has no author, and none
-           is made up for it), the picture with no author at all;
+           is made up for it), the picture with no author at all - shown
+           as nobody's ("Unknown"), as a paragraph without one is;
   picture  a picture at 3, 20 half-inches (144, 960 px), shown 192 by 96
-           px (its box as wide), the file's own bytes (not the web
-           version's), marked as one the editor may take away (data-p);
+           px, as OneNote inserts one: the one paragraph of an outline of
+           its own, as wide, which the editor may rewrite (data-o, the
+           picture's data-c); the file's own bytes (not the web version's);
+           written by "Test Author" and marked so; the request's objects
+           an outline, an element, the picture and its two files;
+  picture-in  the outline rewritten with a picture after its first
+           paragraph, shown 96 by 48 px, written by "Test Author", then a
+           new paragraph;
   remove   the page's last box gone, every other box as it was;
-  move     the picture at 6, 2 half-inches (288, 96 px), the page's boxes
-           otherwise as they were;
+  move     the picture's outline at 6, 2 half-inches (288, 96 px), the
+           page's boxes otherwise as they were;
   move-outline  the last outline at 5, 30 half-inches (240, 1440 px);
   ink      the sample's drawing gone - and with it the note that some of
            its ink is not shown -, three drawings in its place, each a
@@ -83,7 +90,8 @@ And for each change what the page shows:
            writes a table: one table with its properties in OneNote's order
            (its size, borders, widths, no column locked, its rows), two rows
            of three cells each, every cell with the properties of an outline's
-           layout and its paragraphs' elements, written by "Test Author";
+           layout and its paragraphs' elements, written by "Test Author" -
+           the table marked as theirs in the view;
   table-keep  that outline with its first paragraph changed and its table
            kept: the same table (identity and cells) shown, no table, row or
            cell object in the request.
@@ -209,6 +217,40 @@ def path_points(path):
     return list(zip(xs_, ys_)) if len(vals) == 1 + 2 * n else None
 
 
+def file_data(request):
+    """the file data objects a Put Changes request makes ([MS-ONESTORE]
+    2.7.6) - for each (its FileDataObject_GUID, its extension's bytes, the
+    GUID and number of the BLOB its declaration names) - and the identities
+    (GUID, number) of the request's Object Data BLOB data elements (type
+    0x0A). OneNote for Windows finds a file's bytes in the BLOB named by
+    the file's GUID, numbered 1, as every file data object of OneNote's is
+    written: the pictures of 1.0.1490 to 1.0.1540, whose BLOBs were
+    numbered under the request's GUID, showed there as a red cross"""
+    parsed = P._put_request(request)
+    files, blobs = [], set()
+    for e in (parsed[3] if parsed else []):
+        gid, t, j = P._elem(e)
+        if t == 0x0A:
+            blobs.add(P.xguid_parts(gid))
+        decls, datas = [], []
+        for o in (P._objects(e, j)[0] if t == 5 else []):
+            _, typ, n, _, k = P._hdr(o, 0)
+            if typ == 0x1D:
+                decls = P._objects(o, k + n)[0]
+            elif typ == 0x1E:
+                datas = P._objects(o, k + n)[0]
+        named = {}
+        for d in decls:
+            _, dt, _, _, k = P._hdr(d, 0)
+            if dt == 0x05:
+                key, q = P._xguid(d, k)
+                named[key] = P._xguid(d, q)[0]
+        objs = P.group_objects(e) if t == 5 else {}
+        for key, bx in named.items():
+            props = P.object_props(objs.get(key, {})) or {}
+            files.append((props.get(0x1C00343E), props.get(0x1C003424), P.xguid_parts(bx)))
+    return files, blobs
+
 def key_of(attrs):
     """a paragraph's or a picture's identity from its attributes, or None"""
     m = re.search(r' data-[kc]="([0-9a-f]{32}\.[0-9]+)"', attrs)
@@ -332,14 +374,20 @@ def main(argv):
               "hour later (%r)" % m)
     elif op == "rewrite-first":
         check(len(b1) == len(b0) and b1[1:] == b0[1:], "the page's other boxes are as they were")
-        p0, p1 = paras(b0[0]), paras(b1[0])
-        img0 = re.findall(r'<img alt="" data-c="[^"]*"[^>]*>', b0[0])
-        img1 = re.findall(r'<img alt="" data-c="[^"]*"[^>]*>', b1[0])
+        p0 = [x for x in paras(b0[0]) if 'class="pic"' not in x[0]]
+        p1 = [x for x in paras(b1[0]) if 'class="pic"' not in x[0]]
+        # a picture of an outline: a "pic" paragraph around it (onehtml.c,
+        # items), its identity and who put it there on that
+        img0 = re.findall(r'<p class="pic" data-c="[^"]*"[^>]*><img alt="" [^>]*></p>', b0[0])
+        img1 = re.findall(r'<p class="pic" data-c="[^"]*"[^>]*><img alt="" [^>]*></p>', b1[0])
         print("       " + "\n       ".join("%s | %s" % (a, t) for a, t in p1))
         check(len(p1) == 1 and p1[0][1] == '<span style="font-weight:bold;">Text</span> of the second revision, '
                                           'which replaces the first.' and p1[0] != p0[0],
               "its text replaced, with a bold word - the old paragraph gone, not left beside the new one")
-        check(len(img0) == 1 and img1 == img0 and b1[0].index("<p") < b1[0].index("<img"),
+        # who put it there (data-a*) is the new element's to say: the
+        # picture itself as it was
+        unmarked = lambda xs: [re.sub(r' data-a[a-z]="[^"]*"', '', x) for x in xs]
+        check(len(img0) == 1 and unmarked(img1) == unmarked(img0) and b1[0].index("<p") < b1[0].index('<p class="pic"'),
               "its picture kept as it was, by the same identity, after the text")
         who = authorship(req, pkg)
         text = who.get(key_of(p1[0][0])) if p1 else None
@@ -350,23 +398,74 @@ def main(argv):
               "and none is made up for it (%r)" % (text,))
         check(pic is not None and pic[:2] == (None, None), "the kept picture with no author, as before (%r)" % (pic,))
         m = marks(p1[0][0]) if p1 else {}
-        check(m.get("n") == "Test Author" and m.get("u") == "TA" and "data-a" not in img1[0] if img1 else False,
-              "the view: the text \"Test Author\"'s, who changed it last; the picture without a mark (%r)" % m)
+        mp = marks(img1[0][:img1[0].index(">")]) if img1 else {}
+        check(m.get("n") == "Test Author" and m.get("u") == "TA" and mp.get("n") == "{{one.unknown}}" and
+              mp.get("u") == "{{one.unknown}}",
+              "the view: the text \"Test Author\"'s, who changed it last; the picture, which says no author, "
+              "marked as nobody's - \"Unknown\", as a paragraph without one is (%r %r)" % (m, mp))
     elif op == "picture":
         check(b1[:-1] == b0, "the page's other boxes are as they were")
         pic = b1[-1] if len(b1) == len(b0) + 1 else ""
-        m = re.match(r'<div class="el" data-p="[0-9a-f]{32}\.[0-9]+" style="margin:960px 0 0 144px;width:192px">\n'
-                     r'<img alt="" src="data:image/png;base64,([A-Za-z0-9+/=]+)" style="width:192px;height:96px">',
-                     pic)
-        check(m is not None, "a picture at 144, 960 px, shown 192 by 96 px, marked as one the editor may take away")
+        m = re.match(r'<div class="el" data-o="[0-9a-f]{32}\.[0-9]+" style="margin:960px 0 0 144px;width:192px">\n'
+                     r'<p class="pic" data-c="([0-9a-f]{32}\.[0-9]+)" data-l="1" style="margin-left:0px"([^>]*)>'
+                     r'<img alt="" src="data:image/png;base64,([A-Za-z0-9+/=]+)" style="width:192px;height:96px"></p>'
+                     r'\n</div>\n$', pic)
+        check(m is not None, "a picture at 144, 960 px, shown 192 by 96 px - as OneNote inserts one, the one paragraph "
+                             "of an outline of its own, as wide, which the editor may rewrite")
+        who = authorship(req, pkg)
+        mk = marks(m.group(2)) if m else {}
+        check(m is not None and who.get(m.group(1), (None, None))[:2] == ("Test Author", "Test Author") and
+              mk.get("n") == "Test Author" and mk.get("u") == "TA",
+              "the picture's paragraph written by \"Test Author\", and the view marks it so, as a paragraph (%r %r)"
+              % (who.get(m.group(1)) if m else None, mk))
+        objs = P.request_objects(req)
+        jc = sorted(o.get("jcid") for o in objs.values() if o.get("jcid"))
+        check(jc.count(0x0006000C) == 1 and jc.count(0x0006000D) == 1 and jc.count(0x00060011) == 1 and
+              jc.count(0x00080039) == 2,
+              "the request's objects: an outline, its paragraph's element, the picture, its two files (%s)"
+              % [hex(j) for j in jc])
+        files, blobs = file_data(req)
+        check(len(files) == 2 and all(g is not None and (g, 1) == b and b in blobs for g, _, b in files) and
+              len(blobs) == 2,
+              "each file's BLOB named by the file's GUID, numbered 1, and sent under that name - where OneNote for "
+              "Windows looks for a file's bytes (%r, %r)" % ([(g.hex() if g else None, b[0].hex(), b[1])
+                                                               for g, _, b in files], len(blobs)))
+        check(len(files) == 2 and all(x == ".png\x00".encode("utf-16-le") for _, x, _ in files),
+              "each file's extension \".png\" ended by a 16-bit null, as OneNote writes it (%r)"
+              % [x for _, x, _ in files])
         if m:
             import base64
-            data = base64.b64decode(m.group(1))
+            data = base64.b64decode(m.group(3))
             want = bytearray(120000)
             want[:8] = b"\x89PNG\r\n\x1a\n"
             for i in range(8, 120000):
                 want[i] = (i * 7 + (i >> 9)) & 0xFF
             check(data == bytes(want), "its bytes are the picture's file, all 120000 of them, not the web version's")
+    elif op == "picture-in":
+        ol0 = [b for b in b0 if b not in b1]
+        ol1 = [b for b in b1 if b not in b0]
+        pics = re.findall(r'<p class="pic" data-c="([0-9a-f]{32}\.[0-9]+)" data-l="1"[^>]*>'
+                          r'<img alt="" src="data:image/png;base64,([A-Za-z0-9+/=]+)" style="width:96px;height:48px">'
+                          r'</p>', ol1[0]) if len(ol1) == 1 else []
+        ps = paras(ol1[0]) if len(ol1) == 1 else []
+        texts = [t for a, t in ps if 'class="pic"' not in a]
+        check(len(ol0) == 1 and len(ol1) == 1 and len(pics) == 1 and len(texts) == 2 and
+              texts[1] == "Below the picture" and ol1[0].index(texts[0]) < ol1[0].index('class="pic"') <
+              ol1[0].index("Below the picture") and texts[0] in ol0[0],
+              "the outline: its first paragraph kept, the picture after it, shown 96 by 48 px, then the new "
+              "paragraph (%s)" % texts)
+        import base64
+        check(pics and base64.b64decode(pics[0][1])[:8] == b"\x89PNG\r\n\x1a\n",
+              "the picture's bytes the PNG's")
+        who = authorship(req, pkg)
+        check(pics and who.get(pics[0][0], (None, None))[:2] == ("Test Author", "Test Author"),
+              "the picture's paragraph written by \"Test Author\" (%r)" % (who.get(pics[0][0]) if pics else None,))
+        files, blobs = file_data(req)
+        check(len(files) >= 1 and len(blobs) == len(files) and
+              all(g is not None and (g, 1) == b and b in blobs and x is not None and x.endswith(b"\x00\x00")
+                  for g, x, b in files),
+              "its file's BLOB named by the file's GUID, numbered 1, its extension ended by a null, as OneNote "
+              "writes a file data object (%r)" % [(g.hex() if g else None, x, b[1]) for g, x, b in files])
     elif op == "remove":
         check(len(b1) == len(b0) - 1 and b1 == b0[:-1], "the page's last box is gone, every other one as it was")
     elif op in ("move", "move-outline"):
@@ -383,19 +482,19 @@ def main(argv):
         moved = [b for b in b1 if b not in b0]
         check(len(b1) == len(b0) and sorted(map(unplaced, b1)) == sorted(map(unplaced, b0)),
               "the page's boxes are the same, with the same identities and contents")
-        check(len(moved) == 1 and want in moved[0] and
-              ('data-p="' in moved[0] if op == "move" else 'data-o="' in moved[0]),
-              "one box moved: the %s, now at %s" % ("picture" if op == "move" else "outline", want[7:]))
+        check(len(moved) == 1 and want in moved[0] and 'data-o="' in moved[0] and
+              (op != "move" or '<p class="pic"' in moved[0]),
+              "one box moved: the %s, now at %s" % ("picture's outline" if op == "move" else "outline", want[7:]))
     elif op == "table":
         tb = b1[-1] if len(b1) == len(b0) + 1 else ""
         check(b1[:-1] == b0 and tb.startswith('<div class="el" data-o="') and
               'style="margin:1440px 0 0 96px;width:672px">' in tb,
               "the page's other boxes as they were; the new outline at 96, 1440 px, 672 px wide, one the editor may "
               "rewrite")
-        tab = re.search(r'<table class="tb" data-t="[0-9a-f]{32}\.[0-9]+" data-l="1"><colgroup>(.*?)</colgroup>\n'
+        tab = re.search(r'<table class="tb" data-t="[0-9a-f]{32}\.[0-9]+" data-l="1"([^>]*)><colgroup>(.*?)</colgroup>\n'
                         r'(.*?)</table>', tb, re.S)
-        cols = re.findall(r'<col style="width:([0-9]+)px">', tab.group(1)) if tab else []
-        rows = re.findall(r'<tr>(.*?)</tr>', tab.group(2), re.S) if tab else []
+        cols = re.findall(r'<col style="width:([0-9]+)px">', tab.group(2)) if tab else []
+        rows = re.findall(r'<tr>(.*?)</tr>', tab.group(3), re.S) if tab else []
         cells = [re.findall(r'<td>(.*?)</td>', r, re.S) for r in rows]
         texts = [[[t for _, t in paras(c)] for c in r] for r in cells]
         print("       %s | %s" % (cols, texts))
@@ -434,6 +533,10 @@ def main(argv):
               "alignment, child level, structure), as OneNote writes a cell")
         who = authorship(req, pkg)
         cellkeys = [key_of(a) for c in sum(cells, []) for a, _ in paras(c) if 'data-k="' in a]
+        tm = marks(tab.group(1)) if tab else {}
+        check(tm.get("n") == "Test Author" and tm.get("i") == "TA" and "u" not in tm,
+              "the table marked as \"Test Author\"'s, who put it there - its paragraph's element -, in the group "
+              "the paragraph above it begins (%r)" % tm)
         check(len(cellkeys) == 7 and all(who.get(k, (None, None))[:2] == ("Test Author", "Test Author")
                                          for k in cellkeys),
               "every paragraph of the cells - six cells, one with two - written by \"Test Author\" (%d)"

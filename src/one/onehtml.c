@@ -1646,10 +1646,12 @@ static uint64_t col_px(const one_node *t, size_t i)
 *              what a cell holds needs it, as OneNote widens a column that is
 *              not locked), each cell with its shading and its paragraphs as an
 *              outline's (items, each cell's own levels from 1; who wrote them
-*              is not shown in a cell). rich: the editing page may rewrite the
-*              outline (outline_simple) - the table says its identity (data-t)
-*              and level (data-l), its cells' paragraphs theirs, as an
-*              outline's do.
+*              is not shown in a cell; who put the table there or changed it
+*              last - its element el's - is shown beside it, as a paragraph's:
+*              author_attrs). rich: the editing page may rewrite the outline
+*              (outline_simple) - the table says its identity (data-t) and
+*              level (data-l), its cells' paragraphs theirs, as an outline's
+*              do.
 *
 * Parameters:
 *
@@ -1657,6 +1659,7 @@ static uint64_t col_px(const one_node *t, size_t i)
 *       out        buf *        -               IN/OUT
 *       t          one_node *   const           IN
 *       depth      int          -               IN
+*       el         one_node *   const           IN
 *       level      unsigned     -               IN
 *       rich       int          -               IN
 *       au         one_node **  const           IN/OUT
@@ -1668,11 +1671,13 @@ static uint64_t col_px(const one_node *t, size_t i)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-21  Bruli       Claude       New (tables)
+*   2026-12-21  Bruli       Claude       Who put the table there or changed it last (author_attrs)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int table_html(buf *out, const one_node *t, int depth, unsigned level, int rich, const one_node **au)
+static int table_html(buf *out, const one_node *t, int depth, const one_node *el, unsigned level, int rich,
+                      const one_node **au)
 {
     BLK_IN(out, buf);
     static const $DESCRIPTOR(k_open, "<table class=\"tb");
@@ -1702,6 +1707,9 @@ static int table_html(buf *out, const one_node *t, int depth, unsigned level, in
     if (ok && level > 1u)
         ok = buf_append(out, &k_margin) && buf_append_u64(out, (uint64_t) (level - 1u) * LEVEL_PX) &&
              buf_append(out, &k_px_q);
+    /* who put the table there or changed it last: its element's, as a
+     * paragraph's (author_attrs) */
+    if (ok && level && el && au) ok = author_attrs(out, el, au);
     ok = ok && buf_append(out, &k_gt);
     /* the widths the file has room for: a count, then a float each */
     if (ok && ncols && 1u + 4u * ncols <= t->tbl_widths.dsc64$q_length) {
@@ -1733,7 +1741,8 @@ static int table_html(buf *out, const one_node *t, int depth, unsigned level, in
 * Description: Appends what n holds as the paragraphs and pictures of a box, in
 *              document order: a run as a paragraph (an empty one as an empty
 *              line) with its look (para_open, runs_append), a picture as an
-*              <img> at its display size, an ink container as its drawing
+*              <img> at its display size - in an outline as a paragraph of its
+*              own, with who put it there -, an ink container as its drawing
 *              (ink_svg) where it stands. el is the element whose content n is
 *              (NULL outside one), level its depth in its outline (1 at the
 *              outline's edge, or a table's cell's; 0 outside an outline); a
@@ -1771,6 +1780,7 @@ static int table_html(buf *out, const one_node *t, int depth, unsigned level, in
 *   2026-12-18  Bruli       Claude       One course: no early return (rule 17)
 *   2026-12-20  Bruli       Claude       Passes the author of the paragraph before to para_open
 *   2026-12-21  Bruli       Claude       A table (table_html); a cell's paragraphs from level 1
+*   2026-12-21  Bruli       Claude       A picture in an outline a "pic" paragraph, with who put it there
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1790,6 +1800,13 @@ static int items(buf *out, const one_node *n, int depth, const one_node *el, uns
     static const $DESCRIPTOR(k_h, "px;height:");
     static const $DESCRIPTOR(k_px_end, "px\">\n");
     static const $DESCRIPTOR(k_end, "\">\n");
+    static const $DESCRIPTOR(k_pic_open, "<p class=\"pic\"");
+    static const $DESCRIPTOR(k_pic_margin, " style=\"margin-left:");
+    static const $DESCRIPTOR(k_pic_px, "px\"");
+    static const $DESCRIPTOR(k_gt, ">");
+    static const $DESCRIPTOR(k_img_px_end, "px\">");
+    static const $DESCRIPTOR(k_img_end, "\">");
+    static const $DESCRIPTOR(k_pic_end, "</p>\n");
     const one_node *c;
     uint32_t seq = 0;
     int ok = 1;
@@ -1798,7 +1815,7 @@ static int items(buf *out, const one_node *n, int depth, const one_node *el, uns
     if (n && depth <= DEPTH_MAX && n->kind == ONE_INK) {
         ok = ink_svg(out, n, 0, 0u);
     } else if (n && depth <= DEPTH_MAX && n->kind == ONE_TABLE) {
-        ok = table_html(out, n, depth, level, rich, au);
+        ok = table_html(out, n, depth, el, level, rich, au);
     } else if (n && depth <= DEPTH_MAX) {
         if (n->kind == ONE_RICH_TEXT) {
             /* an empty paragraph is an empty line, as on OneNote's page: the
@@ -1808,15 +1825,25 @@ static int items(buf *out, const one_node *n, int depth, const one_node *el, uns
             ok = para_open(out, n, el, level, num, au) && (m ? runs_append(out, n, m) : buf_append(out, &k_br)) &&
                  buf_append(out, &k_p_end);
         } else if (n->kind == ONE_IMAGE && n->image.dsc64$q_length && shown_mime(n->image_mime)) {
+            /* in an outline a picture is a paragraph (its element's: who
+             * put it there, as OneNote shows it - author_attrs): a "pic"
+             * paragraph around the <img>, its identity (data-c) and level
+             * for the editing page where it may rewrite the outline; on
+             * the page itself the <img> alone */
             uint64_t w = n->pos.has_w ? px_of(n->pos.w) : 0, h = n->pos.has_h ? px_of(n->pos.h) : 0;
-            ok = buf_append(out, &k_img) &&
-                 (!(rich && level) || (id_attr(out, &k_pic, n) && buf_append(out, &k_pic_level) &&
-                                       buf_append_u64(out, level) && buf_append(out, &k_q))) &&
-                 buf_append(out, &k_src) && buf_append(out, shown_mime(n->image_mime)) &&
+            if (level) {
+                ok = buf_append(out, &k_pic_open) &&
+                     (!rich || (id_attr(out, &k_pic, n) && buf_append(out, &k_pic_level) && buf_append_u64(out, level) &&
+                                buf_append(out, &k_q))) &&
+                     buf_append(out, &k_pic_margin) && buf_append_u64(out, (uint64_t) (level - 1u) * LEVEL_PX) &&
+                     buf_append(out, &k_pic_px) && (!el || !au || author_attrs(out, el, au)) && buf_append(out, &k_gt);
+            }
+            ok = ok && buf_append(out, &k_img) && buf_append(out, &k_src) && buf_append(out, shown_mime(n->image_mime)) &&
                  buf_append(out, &k_b64) && b64_data(out, &n->image) &&
                  (w && h ? buf_append(out, &k_size) && buf_append_u64(out, w) && buf_append(out, &k_h) &&
-                               buf_append_u64(out, h) && buf_append(out, &k_px_end)
-                         : buf_append(out, &k_end));
+                               buf_append_u64(out, h) && buf_append(out, level ? &k_img_px_end : &k_px_end)
+                         : buf_append(out, level ? &k_img_end : &k_end)) &&
+                 (!level || buf_append(out, &k_pic_end));
         }
         for (c = n->first_child; ok && c; c = c->next) {
             if (c->kind == ONE_OUTLINE_ELEMENT &&

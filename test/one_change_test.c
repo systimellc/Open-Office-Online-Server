@@ -20,9 +20,12 @@
  *            a picture - with its text replaced by one with a bold word
  *            and its picture kept;
  *   picture  a picture at 3, 20 half-inches, shown 4 by 2, of the size 8 by
- *            4, with a web version (one_pkg_new_picture) - the picture's
- *            file 120000 bytes, longer than a stream object's short header
- *            holds;
+ *            4, with a web version (one_pkg_new_picture: in an outline of
+ *            its own, as OneNote inserts one) - the picture's file 120000
+ *            bytes, longer than a stream object's short header holds;
+ *   picture-in  the page's last outline rewritten: its first paragraph
+ *            kept, a new picture after it (a PNG of one pixel, shown 2 by
+ *            1, no web version), a new paragraph after that;
  *   remove   the page's last child taken off it (one_pkg_remove);
  *   move     the page's last child (the picture of op picture) to 6, 2
  *            half-inches (one_pkg_move);
@@ -57,7 +60,9 @@
  * arrange, nothing to arrange, a child named twice, a way of arranging
  * that is none, and a child that is not on the page; for table, a table of
  * no row, a column too narrow, a cell left without a paragraph, a table in
- * a cell, and a cell's paragraph after the table has ended. And that the same random bytes give the same
+ * a cell, and a cell's paragraph after the table has ended; for
+ * picture-in, two new pictures, a picture paragraph without a file, a
+ * file without a picture paragraph, and a picture of size 0. And that the same random bytes give the same
  * request, byte for byte.
  *
  * Libc harness; the writer it drives is pure vmsrt.
@@ -165,6 +170,9 @@ static void spec_of(one_outline_spec *s)
     s->runs = *TA(g_runs, g_nr);
     s->fmts = *TA(g_fmts, g_nf);
     s->widths = *TA(g_widths, g_nw);
+    dsc64_init(&s->pic);
+    dsc64_init(&s->web);
+    (void) dsc_view(&s->ext, (const void *) 0, 0);
 }
 
 /* the spec of op table (the head comment): a paragraph, a table of two rows
@@ -536,24 +544,98 @@ int main(int argc, char **argv)
         dsc64_init(&empty);
         why = NULL;
         st = one_pkg_new_picture(0, &answer, test_rnd, &g_space, &g_page, -1.0f, 20.0f, 4.0f, 2.0f, 8.0f, 4.0f, &pic,
-                                 &k_png, &web, CREATED, &none, &why);
+                                 &k_png, &web, AUTHOR, CREATED, &none, &why);
         CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, "a picture left of the page: refused, with a reason");
         why = NULL;
         st = one_pkg_new_picture(0, &answer, test_rnd, &g_space, &g_page, 3.0f, 20.0f, 4.0f, 2.0f, 8.0f, 4.0f, &empty,
-                                 &k_png, &web, CREATED, &none, &why);
+                                 &k_png, &web, AUTHOR, CREATED, &none, &why);
         CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, "no picture: refused, with a reason");
         why = NULL;
         st = one_pkg_new_picture(0, &answer, test_rnd, &g_space, &g_page, 3.0f, 20.0f, 4.0f, 2.0f, 8.0f, 4.0f, &pic,
-                                 &k_gif, &web, CREATED, &none, &why);
+                                 &k_gif, &web, AUTHOR, CREATED, &none, &why);
         CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, "a GIF: refused, with a reason");
         rng_state = 0xA0761D6478BD642Full;
         st = one_pkg_new_picture(0, &answer, test_rnd, &g_space, &g_page, 3.0f, 20.0f, 4.0f, 2.0f, 8.0f, 4.0f, &pic,
-                                 &k_png, &web, CREATED, &req, &why);
+                                 &k_png, &web, AUTHOR, CREATED, &req, &why);
         CHECK(st == ONE_S_OK && req.dsc64$q_length > sizeof big, "a picture of 120000 bytes with a web version: made");
         if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
         rng_state = 0xA0761D6478BD642Full;
         st = one_pkg_new_picture(0, &answer, test_rnd, &g_space, &g_page, 3.0f, 20.0f, 4.0f, 2.0f, 8.0f, 4.0f, &pic,
-                                 &k_png, &web, CREATED, &again, &why);
+                                 &k_png, &web, AUTHOR, CREATED, &again, &why);
+    } else if (!strcmp(op, "picture-in")) {
+        /* the last outline: its first paragraph kept, a picture after it,
+         * a new paragraph after that */
+        static const $DESCRIPTOR(k_png, ".png");
+        const one_node *ol = last_child(page, ONE_OUTLINE), *el, *c;
+        one_xguid okey, keep, keep_el, made_[3];
+        struct dsc$descriptor_a made;
+        uint32_t plain;
+        one_para *p;
+        int have = 0;
+        CHECK(ol != NULL, "the page has an outline to put a picture in");
+        if (!ol) return 1;
+        key_of(ol, &okey);
+        for (el = ol->first_child; el && !have; el = el->next)
+            for (c = el->kind == ONE_OUTLINE_ELEMENT ? el->first_child : NULL; c && !have; c = c->next)
+                if (c->kind == ONE_RICH_TEXT) { key_of(c, &keep); key_of(el, &keep_el); have = 1; }
+        CHECK(have, "its first paragraph has a text to keep");
+        if (!have) return 1;
+        spec_reset();
+        plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        p->keep = 1;
+        p->content = keep;
+        p->element = keep_el;
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        p->pic = 1;
+        p->pic_w = 2.0f;
+        p->pic_h = 1.0f;
+        p->nat_w = 0.1f;
+        p->nat_h = 0.1f;
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        run(p, "Below the picture", plain);
+        /* what must be refused: the spec's picture set on each try */
+        spec_of(&s);
+        dsc64_view(&s.pic, K_PNG, sizeof K_PNG);
+        mem_move(&s.ext, &k_png, sizeof s.ext);
+        g_paras[2].pic = 1; g_paras[2].pic_w = 2.0f; g_paras[2].pic_h = 1.0f; g_paras[2].nat_w = 0.1f;
+        g_paras[2].nat_h = 0.1f; g_paras[2].text_len = 0; g_paras[2].nruns = 0;
+        why = NULL;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, CREATED,
+                                 NULL, &none, &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, "two new pictures: refused, with a reason");
+        g_paras[2].pic = 0; g_paras[2].text_len = 34; g_paras[2].nruns = 1;
+        dsc64_init(&s.pic);
+        why = NULL;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, CREATED,
+                                 NULL, &none, &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, "a picture paragraph without a file: refused");
+        dsc64_view(&s.pic, K_PNG, sizeof K_PNG);
+        g_paras[1].pic = 0;
+        why = NULL;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, CREATED,
+                                 NULL, &none, &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, "a file without a picture paragraph: refused");
+        g_paras[1].pic = 1;
+        g_paras[1].pic_w = 0.0f;
+        why = NULL;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, CREATED,
+                                 NULL, &none, &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, "a picture shown 0 wide: refused, with a reason");
+        g_paras[1].pic_w = 2.0f;
+        arr_view(&made, made_, sizeof made_[0], 3);
+        mem_fill(made_, 0, sizeof made_);
+        rng_state = 0x5DEECE66D1F2E3A4ull;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, LATER,
+                                 &made, &req, &why);
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 200, "a picture put in the outline after its first paragraph: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+        CHECK(!memcmp(&made_[0], &keep, sizeof keep) && made_[1].n && made_[2].n &&
+                  memcmp(&made_[1], &made_[2], sizeof keep),
+              "the content of each paragraph handed back: the kept text's own, the picture's, the new text's");
+        rng_state = 0x5DEECE66D1F2E3A4ull;
+        st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, LATER,
+                                 NULL, &again, &why);
     } else if (!strcmp(op, "remove")) {
         const one_node *last = last_child(page, ONE_UNKNOWN);
         one_xguid child, nowhere;

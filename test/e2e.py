@@ -2942,22 +2942,25 @@ def onenote_checks(tmp):
         for a in one:
             by.setdefault(("progid", a.get("progid")) if a.get("progid") else ("ext", a.get("ext")), {})[a.get("name")] = a
         targets = {("progid", "OneNote.Notebook"), ("ext", "one"), ("ext", "onetoc2")}
-        check(len(one) == 12 and set(by) == targets and
-              all(sorted(v) == ["edit", "embedview", "open", "view"] for v in by.values()) and
+        check(len(one) == 13 and set(by) == targets and
+              all(sorted(v) == (["edit", "editnew", "embedview", "open", "view"] if k[0] == "progid" else
+                                ["edit", "embedview", "open", "view"]) for k, v in by.items()) and
               all(not (a.get("progid") and a.get("ext")) for a in one) and
               all((a.get("useParent") == "true") == (a.get("ext") == "onetoc2") and
                   a.get("useParent") in (None, "true") for a in one) and
               all((a.get("default") == "true") == (a.get("name") == "edit") for a in one),
               "OneNote is bound to the notebook by its progid, to .one, and to .onetoc2 through its parent - a click "
-              "on the index opens the notebook -, each with view, edit, open and embedview, edit the default %s"
+              "on the index opens the notebook -, each with view, edit, open and embedview, edit the default; the "
+              "notebook with editnew as well, which SharePoint opens a notebook it has just made with %s"
               % sorted("%s=%s" % k for k in by))
         base = "http://127.0.0.1:%d/oo/onenote?" % SWITCH_PORT
-        query = {"view": "edit=0&", "edit": "", "open": "", "embedview": "embed=1&edit=0&"}
+        query = {"view": "edit=0&", "edit": "", "editnew": "", "open": "", "embedview": "embed=1&edit=0&"}
         check(one and all(a.get("requires") == ("cobalt,containers" if a.get("name") == "view" else "cobalt,containers,update") and
                           a.get("urlsrc") == base + query.get(a.get("name"), "?") + "<ui=UI_LLCC&><rs=DC_LLCC&>"
                           for a in one),
-              "view asks the host for cobalt and containers, the other three for update as well - as Office Online "
-              "Server's discovery has it -, and each points at /oo/onenote with the query of its kind")
+              "view asks the host for cobalt and containers, the others for update as well - as Office Online "
+              "Server's discovery has it -, and each points at /oo/onenote with the query of its kind (editnew "
+              "edit's: the editing view, whose page adds the first section)")
         onenote_view_checks(path)
         onenote_cobalt_checks(path)
     finally:
@@ -3371,9 +3374,9 @@ def onenote_edit_checks(tmp):
               ('<script src="/oo/static/%s/onenote.js" defer></script>' % VER).encode() in body and
               b'<script type="application/json" id="ui-texts">{"js.one.saving":' in body and
               b'<p id="onestat" class="stat" role="status" aria-live="polite"></p>' in body and
-              b'title="Not available yet: only the text of paragraphs and titles can be changed."' in body,
+              b'<input type="search" id="onefind"' in body,
               "... with the session and the section for the script, its texts, the script, the place of its state, "
-              "and the band's tooltip saying what can be edited")
+              "and the search box to type in")
         st, h, js = req("GET", "/oo/static/%s/onenote.js" % VER, port=SWITCH_PORT)
         check(st == 200 and h.get("Content-Type", "").startswith("text/javascript") and b"/onesave" in js,
               "the script is served (%s, %s)" % (st, h.get("Content-Type")))
@@ -3824,8 +3827,11 @@ def onenote_new_page_checks(logpath, form, hdr, sample):
 
     st, before, body = titles(0)
     check(st == 200 and b'<button type="button" class="add" id="onepage">Page</button>' in body and
-          b'<div class="srch" aria-disabled="true" title="' in body,
-          "the editing view of a section: the page column's Page is a button, the search box keeps its tooltip")
+          b'<div class="bp"><div class="srch"><input type="search" id="onefind" spellcheck="false" autocomplete="off" '
+          b'placeholder="Search this page" aria-label="Search this page"><span class="cnt" id="onefindn" '
+          b'aria-live="polite"></span>' in body and b'class="pin"' not in body and b'aria-disabled="true" title' not in body,
+          "the editing view of a section: the page column's Page is a button, the search box a field to type in "
+          "(Search this page), no pin")
     del cobalt_applied[:]
     title = "Neue Seite ä + 1"
     st, a = add(0, title)
@@ -4040,15 +4046,19 @@ def onenote_change_checks(logpath, form, hdr, sample):
     ups = upload([data[i:i + 60000] for i in range(0, len(data), 60000)])
     st, a = change("picture %s 3 30 4 2 8 4 .png %d\n" % (g, len(big)))
     st2, g2, art = page1()
-    pic = re.search(rb'<div class="el" data-p="([0-9a-f]{32}\.[0-9]+)" style="margin:1440px 0 0 144px;width:192px">\n'
-                    rb'<img alt="" src="data:image/png;base64,([A-Za-z0-9+/=]+)" style="width:192px;height:96px">',
+    # as OneNote inserts a picture: the one paragraph of an outline of its
+    # own, as wide (onepkg.h, one_pkg_new_picture), marked as the user's
+    pic = re.search(rb'<div class="el" data-o="([0-9a-f]{32}\.[0-9]+)" style="margin:1440px 0 0 144px;width:192px">\n'
+                    rb'<p class="pic" data-c="[0-9a-f]{32}\.[0-9]+" data-l="1" style="margin-left:0px"([^>]*)>'
+                    rb'<img alt="" src="data:image/png;base64,([A-Za-z0-9+/=]+)" style="width:192px;height:96px"></p>',
                     art)
     import base64
     check(ups == [200, 200, 200] and st == 200 and a == {"ok": True} and pic is not None and
-          base64.b64decode(pic.group(2)) == bytes(big) and
+          base64.b64decode(pic.group(3)) == bytes(big) and b'data-an="Test User"' in pic.group(2) and
           "OneNote: page changed: A Changes.one: a picture added (" in open(logpath).read(),
-          "a picture uploaded in three parts with its web version, put on the page: shown where it was put, at its "
-          "size, with the file's own bytes (%s %s %s)" % (ups, st, a))
+          "a picture uploaded in three parts with its web version, put on the page as OneNote inserts one - the "
+          "paragraph of an outline of its own, where it was put, at its size, with the file's own bytes, marked as "
+          "the user's (%s %s %s)" % (ups, st, a))
     content = FILES["chsec"]["content"]
     upload([bytes(big[i:i + 60000]) for i in range(0, len(big), 60000)])
     st, a = change("picture %s 3 40 4 2 8 4 .jpg %d\n" % (g, len(big)))
@@ -4060,10 +4070,24 @@ def onenote_change_checks(logpath, form, hdr, sample):
     check(ups == [200, 200] and st == 400 and json.loads(b) == {"ok": False, "why": "bad"} and
           "OneNote: request refused: a part of a picture: a part out of order" in open(logpath).read(),
           "a part out of order is refused, and logged (%s %s)" % (ups, st))
+    # a picture in an outline's change (lokworker.c, run_onechange:
+    # "picture"): the upload split by the size its line names, the picture
+    # a paragraph after the text, marked as the user's
+    upload([data[i:i + 60000] for i in range(0, len(data), 60000)])
+    st, a = change("outline %s new 2 80 14\nfmt 0 0 - - -\npara 1 0 0\nrun 0 Above the picture\n"
+                   "picture 1 4 2 8 4 .png %d\n" % (g, len(big)))
+    st2, g2, art = page1()
+    inol = re.search(rb'<div class="el" data-o="[0-9a-f]{32}\.[0-9]+" style="margin:3840px 0 0 96px;width:672px">\n'
+                     rb'<p [^>]*>Above the picture</p>\n<p class="pic" data-c="([0-9a-f]{32}\.[0-9]+)"[^>]*>'
+                     rb'<img alt="" src="data:image/png;base64,([A-Za-z0-9+/=]+)"', art)
+    check(st == 200 and changed(a) and len(a["keys"]) == 2 and inol and a["keys"][1] == inol.group(1).decode() and
+          base64.b64decode(inol.group(2)) == bytes(big),
+          "a picture in an outline's change: a paragraph after the text, the answer naming it, the file's own bytes "
+          "(%s %s)" % (st, a))
     if pic:
         st, a = change("remove %s %s\n" % (g, pic.group(1).decode()))
         st2, g2, art = page1()
-        check(st == 200 and a == {"ok": True} and b'data-p="' not in art and b"Typed heading" in art and
+        check(st == 200 and a == {"ok": True} and pic.group(1) not in art and b"Typed heading" in art and
               "OneNote: page changed: A Changes.one: an outline or a picture taken away (" in open(logpath).read(),
               "the picture taken away: the page shows it no more, everything else as it was (%s %s)" % (st, a))
     # ink on the second page, which has the sample's drawing (onepkg.h,
@@ -4145,8 +4169,9 @@ def onenote_change_checks(logpath, form, hdr, sample):
                    "cell\npara 1 0 0\nrun 0 Cell B\nendtable\n" % g)
     keys = a.get("keys", []) if isinstance(a, dict) else []
     st2, g2, art = page1()
-    tb = re.search(rb'<div class="el" data-o="([0-9a-f]{32}\.[0-9]+)" style="margin:2880px 0 0 96px;width:672px">\n'
-                   rb'<table class="tb" data-t="([0-9a-f]{32}\.[0-9]+)" data-l="1"><colgroup><col style="width:96px">'
+    tb = re.search(rb'<div class="el" data-o="([0-9a-f]{32}\.[0-9]+)" style="margin:2880px 0 0 96px(?:;z-index:[0-9]+)?;'
+                   rb'width:672px">\n'
+                   rb'<table class="tb" data-t="([0-9a-f]{32}\.[0-9]+)" data-l="1"[^>]*><colgroup><col style="width:96px">'
                    rb'<col style="width:144px"></colgroup>\n<tr><td><p data-k="([^"]+)"[^>]*>Cell A</p>\n</td>'
                    rb'<td><p data-k="([^"]+)"[^>]*>Cell B</p>\n</td></tr>\n</table>', art)
     check(st == 200 and changed(a) and len(keys) == 3 and tb and
@@ -4235,7 +4260,7 @@ def onenote_clipboard_browser_checks(src):
                         break
                     pg.wait_for_timeout(100)
                 pg.evaluate("navigator.clipboard.writeText('pasted by the button')")
-                para = f.locator(".page:first-of-type .el[data-o]").first.locator("p").last
+                para = f.locator(".page:first-of-type .el[data-o]").first.locator("p:not(.pic)").last
                 para.click()
                 f.locator("body").press("End")
                 btn = f.locator("button.rbtn.big", has_text="Paste").first
@@ -4289,11 +4314,12 @@ def onenote_change_browser_checks(base):
     answer names, and named by that one in its next change (1.0.1430); a click on an
     empty place opens a new outline, its text saved when it is left; text
     dropped on the page becomes an outline; a picture chosen with Insert, Pictures is
-    uploaded and put on the page; the Insert tab's groups side by side;
+    uploaded and put on the page in an outline of its own; the Insert tab's groups side by side;
     Insert, Table after a paragraph (Tab from cell to cell, saved, shown
     when read again) and in a new outline; an outline dragged by the bar above it
-    and that picture dragged by itself are saved where they were let go,
-    without the page being read again (1.0)."""
+    is saved where it was let go, without the page being read again (1.0);
+    Insert, Pictures with the caret in an outline puts the picture after
+    the caret's paragraph, marked as the user's."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -4401,7 +4427,7 @@ def onenote_change_browser_checks(base):
                 var at = r.width ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
                 return [s.textContent, !!s.parentNode && s.parentNode.className === 'rstate',
                         at === s || (!!at && s.contains(at))]; })()""")
-        last = pg.locator(".page:first-of-type .el[data-o]").first.locator("p").last
+        last = pg.locator(".page:first-of-type .el[data-o]").first.locator("p:not(.pic)").last
         last.click()
         pg.keyboard.press("End")
         pg.keyboard.type(" kept by Ctrl+S")
@@ -4480,7 +4506,7 @@ def onenote_change_browser_checks(base):
         # made by the browser - is said as such, with its status
         pg.route("**/onechange*", lambda route: route.fulfill(status=403, content_type="text/html",
                                                               body="<html><body>Request blocked</body></html>"))
-        last = pg.locator(".page:first-of-type .el[data-o]").first.locator("p").last
+        last = pg.locator(".page:first-of-type .el[data-o]").first.locator("p:not(.pic)").last
         last.click()
         pg.keyboard.press("End")
         pg.keyboard.type(" blocked")
@@ -4558,8 +4584,9 @@ def onenote_change_browser_checks(base):
                                                                 "buffer": png}])
         except Exception as e:
             errs.append("no reload after a picture: %s" % e)
-        pics = pg.evaluate("document.querySelectorAll('.el[data-p] img').length")
-        check(pics >= 1, "a picture chosen with Insert, Pictures is uploaded and put on the page (%s)" % pics)
+        pics = pg.evaluate("document.querySelectorAll('.el[data-o] p.pic img').length")
+        check(pics >= 1, "a picture chosen with Insert, Pictures with the caret in no outline is uploaded and put on "
+              "the page in an outline of its own, as OneNote inserts one (%s)" % pics)
         # the Insert tab: its groups side by side within the ribbon
         pg.click(".rib .rtab:text-is('Insert')")
         lay = pg.evaluate("""(function () {
@@ -4621,18 +4648,22 @@ def onenote_change_browser_checks(base):
             pg.click(".rib button[aria-label='Table']")
             pg.click(".rgrid span >> nth=9")
             pg.keyboard.type("Alone")
+            # left twice before the first send runs (the focus going out of
+            # it, each time): sent once
             with pg.expect_event("load", timeout=60000):
-                pg.keyboard.press("Control+s")
+                pg.evaluate("""(function () { var b = document.querySelector('.el.newbox');
+                    b.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+                    b.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); })()""")
             made = pg.evaluate("""(function () {
-                var t = [].filter.call(document.querySelectorAll('.el[data-o] table.tb'), function (x) {
-                  return x.textContent.indexOf('Alone') >= 0; })[0];
+                var ts = [].filter.call(document.querySelectorAll('.el[data-o] table.tb'), function (x) {
+                  return x.textContent.indexOf('Alone') >= 0; }), t = ts[0];
                 return t ? [t.rows.length, t.rows[0].cells.length, t.rows[0].cells[0].textContent.trim(),
-                            t.parentNode.querySelectorAll('p').length - 4] : null; })()""")
+                            t.parentNode.querySelectorAll('p').length - 4, ts.length] : null; })()""")
         except Exception as e:
             errs.append("Insert Table, no caret: %s" % e)
-        check(made == [2, 2, "Alone", 0],
+        check(made == [2, 2, "Alone", 0, 1],
               "Insert, Table with the caret in no outline: a new outline below the page's, a table of two by two, "
-              "the text typed in its first cell; read again, the page shows it (%s)" % made)
+              "the text typed in its first cell; read again, the page shows it - once (%s)" % made)
 
         # moving: an element's identity and place (the view's margins, in
         # px: half-inches of 48), a drag with the mouse in steps, and a
@@ -4669,19 +4700,210 @@ def onenote_change_browser_checks(base):
         check(shown and st == 200 and a == {"ok": True} and kept and ol and moved == [ol[0], ol[1] + 96, ol[2] + 48],
               "an outline dragged by the bar above it: saved without the page read again, and where it was let go "
               "when it is read again (%s %s %s %s %s -> %s)" % (shown, st, a, kept, ol, moved))
-        # the picture by itself
-        pc = place(".page:first-of-type .el[data-p]")
-        st, a, kept, moved = None, None, None, None
-        if pc:
-            pg.evaluate("window.oneMark = 1")
-            st, a = saved(lambda: drag(pg.locator('.page:first-of-type .el[data-p="%s"] img' % pc[0]), 48, 96))
-            kept = pg.evaluate("window.oneMark === 1")
+        # Insert, Pictures with the caret in an outline: the picture after the
+        # caret's paragraph, as OneNote inserts one, marked as the user's
+        inpic = None
+        try:
+            pg.locator(".el[data-o] p:text-is('Dropped line one')").click()
+            pg.keyboard.press("End")
+            pg.click(".rib .rtab:text-is('Insert')")
+            with pg.expect_event("load", timeout=60000):
+                pg.set_input_files("input[type=file]", files=[{"name": "dot.png", "mimeType": "image/png",
+                                                                "buffer": png}])
+            inpic = pg.evaluate("""(function () {
+                var b = [].filter.call(document.querySelectorAll('.el[data-o]'), function (x) {
+                  return x.textContent.indexOf('Dropped line one') >= 0; })[0], ks = b ? b.children : [], out = [], k;
+                for (k = 0; k < ks.length; k++)
+                  out.push(ks[k].className === 'pic' ? 'pic ' + (ks[k].getAttribute('data-an') || '') :
+                           ks[k].nodeName === 'TABLE' ? 'table' : ks[k].textContent.trim());
+                return out; })()""")
+        except Exception as e:
+            errs.append("Insert, Pictures in an outline: %s" % e)
+
+        # an element chosen and taken away (web/onenote.js, "an element
+        # chosen, and Delete"): the outline with the dropped lines, as the
+        # page shows it
+        def dropped():
+            return pg.evaluate("""(function () {
+                var b = [].filter.call(document.querySelectorAll('.el[data-o]'), function (x) {
+                  return x.textContent.indexOf('Dropped line one') >= 0; })[0], ks = b ? b.children : [], out = [], k;
+                for (k = 0; k < ks.length; k++)
+                  out.push(/(^| )pic\\b/.test(ks[k].className) ? 'pic' : ks[k].nodeName === 'TABLE' ? 'table' :
+                           ks[k].textContent.trim());
+                return out; })()""")
+        # the picture chosen by a click - Escape lets go of it - and taken
+        # away with Delete: the outline's change without it
+        pick_st, pick_body, pic_left = None, "", None
+        try:
+            pic_id = pg.evaluate("""(function () {
+                var b = [].filter.call(document.querySelectorAll('.el[data-o]'), function (x) {
+                  return x.textContent.indexOf('Dropped line one') >= 0; })[0];
+                return b.querySelector('p.pic[data-c]').getAttribute('data-c'); })()""")
+            pic = pg.locator('.el[data-o] p.pic[data-c="%s"] img' % pic_id)
+            pic.click()
+            pick_st = [pg.evaluate("document.querySelectorAll('p.pic.picked').length")]
+            pg.keyboard.press("Escape")
+            pick_st.append(pg.evaluate("document.querySelectorAll('.picked').length"))
+            pic.click()
+            pick_st.append(pg.evaluate("[document.querySelector('p.pic.picked').getAttribute('data-c') === %s,"
+                                       " !document.querySelector(\".rib button[aria-label='Delete']\").disabled,"
+                                       " !document.activeElement || !document.activeElement.isContentEditable]"
+                                       % json.dumps(pic_id)))
+            with pg.expect_request(lambda r: "/onechange" in r.url and (r.post_data or "").startswith("outline "),
+                                   timeout=30000) as rq:
+                pg.keyboard.press("Delete")
+            pick_body = rq.value.post_data
+            pick_st.append(rq.value.response().json())
+            pick_st.append(dropped())
             pg.goto(url)
-            moved = place('.page:first-of-type .el[data-p="%s"]' % pc[0])
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            pic_left = dropped()
+        except Exception as e:
+            errs.append("a picture chosen and taken away: %s" % e)
+        # the table's cells selected whole - as a drag from the first to the
+        # last would - and Delete: the table goes, not only its text
+        tab_body, tab_ans, tab_left = "", None, None
+        try:
+            pg.evaluate("""(function () {
+                var t = [].filter.call(document.querySelectorAll('.el[data-o] table.tb'), function (x) {
+                  return x.textContent.indexOf('Three') >= 0; })[0], cs = t.querySelectorAll('td');
+                var f = cs[0], l = cs[cs.length - 1], r = document.createRange(), sel = window.getSelection();
+                while (f.firstChild) f = f.firstChild;
+                while (l.lastChild) l = l.lastChild;
+                t.parentNode.focus();
+                r.setStart(f, 0);
+                r.setEnd(l, l.nodeType === 3 ? l.length : 0);
+                sel.removeAllRanges();
+                sel.addRange(r); })()""")
+            with pg.expect_request(lambda r: "/onechange" in r.url and (r.post_data or "").startswith("outline "),
+                                   timeout=30000) as rq:
+                pg.keyboard.press("Delete")
+            tab_body, tab_ans = rq.value.post_data, rq.value.response().json()
+            pg.goto(url)
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            tab_left = [dropped(), pg.evaluate("[].filter.call(document.querySelectorAll('table.tb'), function (x) {"
+                                               " return x.textContent.indexOf('Three') >= 0; }).length")]
+        except Exception as e:
+            errs.append("a table selected whole and taken away: %s" % e)
+        # an outline chosen by its bar - a click, no drag - and taken away
+        # with Delete: the outline with the table typed alone
+        bar_st, bar_left = None, None
+        try:
+            alone = pg.evaluate("""(function () {
+                var t = [].filter.call(document.querySelectorAll('.el[data-o] table.tb'), function (x) {
+                  return x.textContent.indexOf('Alone') >= 0; })[0];
+                return t ? t.parentNode.getAttribute('data-o') : null; })()""")
+            pg.locator('.el[data-o="%s"]' % alone).hover()
+            pg.locator(".grip").click()
+            bar_st = [pg.evaluate("[].map.call(document.querySelectorAll('.picked'), function (x) {"
+                                  " return x.getAttribute('data-o'); })")]
+            with pg.expect_response(lambda r: "/onechange" in r.url, timeout=30000) as rs:
+                pg.keyboard.press("Delete")
+            bar_st.append(rs.value.request.post_data)
+            bar_st.append(rs.value.json())
+            pg.wait_for_timeout(300)
+            bar_st.append(pg.evaluate("!document.querySelector('.el[data-o=\"%s\"]')" % alone))
+            pg.goto(url)
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            bar_left = pg.evaluate("[].filter.call(document.querySelectorAll('table.tb'), function (x) {"
+                                   " return x.textContent.indexOf('Alone') >= 0; }).length")
+        except Exception as e:
+            errs.append("an outline chosen by its bar and taken away: %s" % e)
+            alone = None
+        # Search this page: Ctrl+F to the box; a phrase in quotes, the words
+        # each by itself, Enter and Shift+Enter, the page changing under the
+        # marks, nothing found, Escape - and not one element added to the
+        # outline's text
+        found, found_hint = [], None
+        try:
+            def fstate():
+                return pg.evaluate("""(function () {
+                    var ps = [].filter.call(document.querySelectorAll('.el[data-o] p'), function (x) {
+                      return /^Dropped line (one|two)/.test(x.textContent); });
+                    var ms = document.querySelectorAll('.findhl i'), cur = document.querySelectorAll('.findhl i.cur');
+                    var r = cur.length ? cur[0].getBoundingClientRect() : null, p = ps.length ? ps[0].getBoundingClientRect() : null;
+                    return [document.getElementById('onefindn').textContent, ms.length, cur.length,
+                            ps.map(function (x) { return x.innerHTML.indexOf('<') < 0 ? 1 : x.querySelectorAll('*').length; }),
+                            document.activeElement && document.activeElement.id,
+                            !!r && !!p && r.left >= p.left - 1 && r.right <= p.right + 1 && r.top >= p.top - 1 &&
+                            r.bottom <= p.bottom + 1,
+                            ms.length ? getComputedStyle(ms[0].parentNode).mixBlendMode : '']; })()""")
+            # the box's hint whole, not cut where the count goes
+            found_hint = pg.evaluate("""(function () {
+                var f = document.getElementById('onefind'), s = document.createElement('span'), w;
+                s.style.font = getComputedStyle(f).font;
+                s.style.whiteSpace = 'pre';
+                s.textContent = f.placeholder;
+                document.body.appendChild(s);
+                w = s.getBoundingClientRect().width;
+                document.body.removeChild(s);
+                return [f.placeholder, w <= f.clientWidth]; })()""")
+            pg.locator(".el[data-o] p:text-is('Dropped line one')").click()
+            pg.keyboard.press("Control+f")
+            pg.keyboard.type('"dropped LINE"')
+            pg.wait_for_timeout(500)
+            found.append(fstate())
+            pg.keyboard.press("Enter")
+            found.append(fstate()[0])
+            pg.keyboard.press("Enter")
+            found.append(fstate()[0])
+            pg.keyboard.press("Shift+Enter")
+            found.append(fstate()[0])
+            pg.fill("#onefind", "  dropped   line  ")
+            pg.wait_for_timeout(500)
+            found.append(fstate()[:3])
+            pg.fill("#onefind", "line two")
+            pg.wait_for_timeout(500)
+            found.append(fstate()[:3])
+            pg.fill("#onefind", '"dropped line"')
+            pg.wait_for_timeout(500)
+            pg.evaluate("""(function () {
+                var p = [].filter.call(document.querySelectorAll('.el[data-o] p'), function (x) {
+                  return x.textContent === 'Dropped line two'; })[0];
+                p.appendChild(document.createTextNode(' and dropped line three')); })()""")
+            pg.wait_for_timeout(800)
+            found.append(fstate()[:3])
+            pg.fill("#onefind", "zzqqxx")
+            pg.wait_for_timeout(500)
+            found.append(fstate()[:2])
+            pg.keyboard.press("Escape")
+            pg.wait_for_timeout(200)
+            found.append(fstate()[:2] + [pg.evaluate("document.getElementById('onefind').value")])
+        except Exception as e:
+            errs.append("Search this page: %s" % e)
         b.close()
-    check(st == 200 and a == {"ok": True} and kept and pc and moved == [pc[0], pc[1] + 48, pc[2] + 96] and not errs,
-          "a picture dragged by itself: saved, and where it was let go when the page is read again "
-          "(%s %s %s %s -> %s, errors %s)" % (st, a, kept, pc, moved, errs))
+    check(inpic and inpic[:3] == ["Dropped line one", "pic Test User", "Dropped line two"] and not errs,
+          "Insert, Pictures with the caret in an outline: the picture after the caret's paragraph, as OneNote "
+          "inserts one, marked as the user's when the page is read again (%s, errors %s)" % (inpic, errs))
+    check(pick_st and pick_st[0] == 1 and pick_st[1] == 0 and pick_st[2] == [True, True, True] and
+          (pick_st[3] or {}).get("ok") is True and pick_st[4] == ["Dropped line one", "Dropped line two", "table"] and
+          pic_id not in pick_body and "\npicture " not in pick_body and
+          pic_left == ["Dropped line one", "Dropped line two", "table"],
+          "a picture of an outline chosen by a click (framed; Escape lets go; the Draw tab's Delete offered; the "
+          "cursor out of the text) and Delete: the outline's change without it, its paragraphs on either side kept "
+          "apart; read again, it is gone (%s, %s)" % (pick_st, pic_left))
+    check((tab_ans or {}).get("ok") is True and "\ntable " not in tab_body and tab_body.count("\npara ") == 2 and
+          tab_left == [["Dropped line one", "Dropped line two"], 0],
+          "the cells of a table selected whole and Delete: the table goes, not only its text - the outline's change "
+          "without it; read again, it is gone (%s)" % (tab_left,))
+    check(len(found) == 9 and found[0][:3] == ["1 of 2", 2, 1] and found[0][4] == "onefind" and found[0][5] and
+          found[1:4] == ["2 of 2", "1 of 2", "2 of 2"] and found[4] == ["1 of 2", 2, 1] and
+          found[5] == ["1 of 1", 1, 1] and found[6] == ["1 of 3", 3, 1] and found[7] == ["No results", 0] and
+          found[8] == ["", 0, ""],
+          "Search this page: Ctrl+F to the box; what is typed found as one, not minding case - \"1 of 2\", the "
+          "first marked over its text -, Enter to the next and round, Shift+Enter back; without the quotes and "
+          "with spaces around and in it the same; \"line two\" only where the two words stand together, not "
+          "every \"line\"; text added to the page found as the marks are made again; nothing found said; Escape "
+          "empties it (%s)" % found)
+    check(found_hint == ["Search this page", True],
+          "... the box's hint whole, not cut where the count would go (%s)" % (found_hint,))
+    check(len(found) == 9 and found[0][3] == [1, 1] and found[0][6] == "multiply",
+          "... and the marks lie over the text, not in it: the outline's paragraphs hold no element more, and the "
+          "marks' layer is multiplied with the page, so the text shows through (%s)" % (found[0][3:4] + found[0][6:],))
+    check(bar_st and alone and bar_st[0] == [alone] and bar_st[1].startswith("remove ") and
+          bar_st[1].rstrip("\n").endswith(" " + alone) and bar_st[2] == {"ok": True} and bar_st[3] and bar_left == 0,
+          "an outline chosen by a click on its bar and Delete: sent as a removal, gone from the page, and gone when "
+          "it is read again (%s %s)" % (bar_st, bar_left))
 
 def onenote_ink_browser_checks(base):
     """The Draw tab in Chromium (web/onenote.js, "ink: the Draw tab"), on the
@@ -5253,9 +5475,11 @@ def onenote_view_checks(logpath):
     # (onehtml.c, para_open): these pages name nobody, so "Unknown", in the
     # page's language, the initials once at the top of each outline
     authors = re.findall(rb'<p [^>]*?((?: data-a[cniu]="[^"]*")+)>', body)
-    check(authors == [b' data-ac="u" data-an="Unknown" data-ai="Unknown" data-au="Unknown"'] * 2,
+    check(authors == [b' data-ac="u" data-an="Unknown" data-ai="Unknown" data-au="Unknown"',
+                      b' data-ac="u" data-an="Unknown" data-ai="Unknown"',
+                      b' data-ac="u" data-an="Unknown" data-ai="Unknown" data-au="Unknown"'],
           "each outline's paragraphs are marked as OneNote marks those that name nobody: Unknown, at the top of the "
-          "outline %s" % authors)
+          "outline - the first outline's picture too, in the group of the text above it %s" % authors)
     body = re.sub(rb' data-a[cniut]="[^"]*"', b"", body)
     # a paragraph's look - its level, style and list, the style's font -
     # and what the editing page may change (onehtml.c, para_open,
@@ -5299,13 +5523,14 @@ def onenote_view_checks(logpath):
           "edits)")
     check(b'<div class="one">\n<div class="bt" title="Not available: this view is read-only."><span class="add" '
           b'aria-disabled="true">Section</span></div>\n<div class="bp" title="Not available: this view is read-only.">'
-          b'<div class="srch" aria-disabled="true"><span>Search this page</span>' in body and
-          b'<span class="add" aria-disabled="true">Page</span></div>\n<nav class="tabs">' in body,
-          "the band over the lists, as OneNote Online has it, inactive: + Section, the search box, + Page")
+          b'<span class="add" aria-disabled="true">Page</span></div>\n<nav class="tabs">' in body and
+          b'class="srch"' not in body and b'class="pin"' not in body,
+          "the band over the lists, as OneNote Online has it, inactive: + Section, + Page - and no search box, "
+          "which cannot search without script: none rather than a grey one")
     st2, h2, body2 = req("GET", vp, None, {"Accept-Language": "de-CH, de;q=0.9"}, port=SWITCH_PORT) if vp else (0, {}, b"")
-    check(st2 == 200 and "Abschnitt</span>".encode() in body2 and "<span>Auf dieser Seite suchen</span>".encode() in body2
+    check(st2 == 200 and "Abschnitt</span>".encode() in body2 and "Auf dieser Seite suchen".encode() not in body2
           and "Seite</span></div>".encode() in body2 and "Nicht verfügbar: diese Ansicht ist schreibgeschützt.".encode()
-          in body2, "... in the browser's language, as OneNote Online's: Abschnitt, Auf dieser Seite suchen, Seite")
+          in body2, "... in the browser's language, as OneNote Online's: Abschnitt, Seite")
     check(b"Text of the second revision, which replaces the first." in body and
           b"Text of the first revision." not in body and
           "Plain text on the second page: Käse for € 5.".encode() in body and b"Old version" not in body,
@@ -5926,16 +6151,12 @@ def onenote_browser_checks(vp):
         })()""")
         indent = pg.evaluate("[...document.querySelectorAll('.plist a')].map(function (e) "
                              "{ return getComputedStyle(e).paddingInlineStart; })")
-        # the band over the lists, where OneNote Online has it: the search
-        # box, its magnifier and the pin in CSS pixels from the band's
-        # corner; the first tab and the first page 90 px from the top; no
-        # link or form control in it; grey
+        # the band over the lists, where OneNote Online has it: no search
+        # box and no pin in the read-only view (no script to search with);
+        # the first tab and the first page 90 px from the top; no link or
+        # form control in it; grey
         band = pg.evaluate("""(function () {
-            function r(sel) { var e = document.querySelector(sel).getBoundingClientRect(),
-                                  b = document.querySelector('.bp').getBoundingClientRect();
-                              return [Math.round(e.left - b.left), Math.round(e.top - b.top),
-                                      Math.round(e.width), Math.round(e.height)]; }
-            return [r('.srch'), r('.srch .mag'), r('.bp .pin'),
+            return [!!document.querySelector('.srch'), !!document.querySelector('.bp .pin'),
                     Math.round(document.querySelector('.tabs a').getBoundingClientRect().top),
                     Math.round(document.querySelector('.plist a').getBoundingClientRect().top),
                     [...document.querySelectorAll('.bt *, .bp *')].filter(function (e) {
@@ -5950,10 +6171,10 @@ def onenote_browser_checks(vp):
               "before with the back button - and the section's tab and the page's link are marked %s"
               % [first, second, back, marks, bar, errs[:1]])
         check(indent == ["12px", "32px"], "... a subpage's link 20 px further in %s" % indent)
-        check(band == [[10, 19, 171, 27], [151, 26, 13, 12], [196, 26, 8, 11], 90, 90, 0, "rgb(166, 166, 166)"],
-              "... over the lists OneNote Online's band, inactive: the search box, its magnifier and the pin where "
-              "OneNote Online has them, the first tab and page 90 px down, nothing in it to click or type in, grey %s"
-              % band)
+        check(band == [False, False, 90, 90, 0, "rgb(166, 166, 166)"],
+              "... over the lists OneNote Online's band, inactive - without the search box and the pin, which the "
+              "read-only view cannot use -, the first tab and page 90 px down, nothing in it to click or type in, "
+              "grey %s" % band)
         check(at == [[48, 19], [145, 193], [87, 94, 211, 203]],
               "... and the page is a canvas: the title at the margin, the outline at its offset, the ink where its "
               "points are %s" % at)

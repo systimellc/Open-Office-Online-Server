@@ -2005,7 +2005,7 @@ error.
 | `WarmWorkers` | DWORD | 3 | [warm workers](#warm-workers): how many LibreOffices are kept started at least, waiting for a document to edit or to show in the reading view (0..64). Written by `install` with its default, as the next one, so that they can be found |
 | `WarmWorkersPercent` | DWORD | 10 | ... and how many for every hundred documents open with that LibreOffice, rounded up (0..100); with `WarmWorkers` 0 as well, there are none |
 | `EnableBroadcast` | DWORD | 0 | offer PowerPoint `present`/`attend` for Skype for Business: the slides in HTML5 from 0.30.640 ([Presentations](#presentations)) |
-| `EnableOneNote` | DWORD | 0 | announce OneNote in discovery, from 0.50: the application `OneNote`, bound to a notebook (`progid="OneNote.Notebook"`) and to `.one` and `.onetoc2`, with the requirements a host looks for (`cobalt,containers`). A host that reads this - SharePoint, when the binding is made - builds its notebook links for this server (`WopiFrame.aspx?...&IsFolder=1`) instead of opening the notebook's folder. From 0.50 the server answers them with a **read-only** view of the notebook: its sections and section groups from the host's folder (CheckFolderInfo, EnumerateChildren) in the order and the colours of the notebook's index, each section read by a worker when its tab is first chosen, as OneNote Online shows a notebook ([The OneNote view](#the-onenote-view)). The edit action shows the same view and says in the bar that notebooks are not edited - unless `EnableOneNoteEditing` is set; FSSHTTP (cobalt), which OneNote's own clients use, is not answered. Set by `install --onenote=1`; on SharePoint, remove the binding and make it again afterwards ([docs/HOSTS.md](docs/HOSTS.md)) |
+| `EnableOneNote` | DWORD | 0 | announce OneNote in discovery, from 0.50: the application `OneNote`, bound to a notebook (`progid="OneNote.Notebook"`) and to `.one` and `.onetoc2`, with the requirements a host looks for (`cobalt,containers`); from 1.0.1560 the notebook also with `editnew`, which SharePoint opens a notebook it has just made with - the editing view, whose page adds the first section (bind again to get it: without it, SharePoint opened a new notebook read-only). A host that reads this - SharePoint, when the binding is made - builds its notebook links for this server (`WopiFrame.aspx?...&IsFolder=1`) instead of opening the notebook's folder. From 0.50 the server answers them with a **read-only** view of the notebook: its sections and section groups from the host's folder (CheckFolderInfo, EnumerateChildren) in the order and the colours of the notebook's index, each section read by a worker when its tab is first chosen, as OneNote Online shows a notebook ([The OneNote view](#the-onenote-view)). The edit action shows the same view and says in the bar that notebooks are not edited - unless `EnableOneNoteEditing` is set; FSSHTTP (cobalt), which OneNote's own clients use, is not answered. Set by `install --onenote=1`; on SharePoint, remove the binding and make it again afterwards ([docs/HOSTS.md](docs/HOSTS.md)) |
 | `EnableOneNoteEditing` | DWORD | 0 | from 0.52 (a test until 1.0): the OneNote view's edit action edits a section's pages - the text of paragraphs and titles, outlines, pictures and their places - and saves it into the section on the host each time a paragraph is left - through cobalt where the host offers it (a Put Changes, as OneNote Online saves), else WOPI Lock, GetFile, the worker's section writer, PutFile, Unlock ([Editing a section](#editing-a-section)); and it adds sections to a notebook, a just-made empty one too, through cobalt ([Adding a section](#adding-a-section)). Only with `EnableOneNote` and `EnableEditing`; the view action stays read-only. A notebook worked on this way through cobalt stays one that OneNote for Windows opens and syncs ([Compatibility with OneNote for Windows](#compatibility-with-onenote-for-windows)). Set by `install --onenote-editing=1` |
 | `ReadingViewDocuments` | DWORD | 16 | the [reading view](#the-reading-view) of texts, from 0.30.640 of presentations - which is also what a meeting of Skype for Business shows - and from 0.30.650 of workbooks: how many documents may be open in it at once (0..256), each with a LibreOffice of its own for as long as somebody reads it. Beyond that, a document is shown as a PDF. 0 turns the reading view off: every view is a PDF, as up to 0.30.590, and a meeting shows the PDF in a frame, as up to 0.30.630. Written by `install` with its default, so that it can be found |
 | `FontsDir` | SZ | `fonts` in DataDir | the directory of font files the service gives every worker ([Fonts](#fonts)). Set by `install --fonts=`, which also adds its files to the fonts of Windows, for all users: `install` runs as SYSTEM and copies every font file it finds there into the Windows font directory, replacing files of the same name. Only administrators may be able to write to this directory |
@@ -4358,11 +4358,14 @@ repeated in the view.
   OneNote Online cuts it, without an ellipsis. Tabs and links are in
   Segoe UI 10 pt, as there.
 - Over the tabs and the page list is OneNote Online's band, at its place
-  and size - "+ Section" over the tabs, the search box, its pin and
-  "+ Page" over the page list, in the browser's language - but inactive:
-  grey, nothing in it to click or type in, its tooltip saying that the
-  view is read-only. With it the rows below stand where they stand in
-  OneNote Online, the first 90 px from the top.
+  and size - "+ Section" over the tabs and "+ Page" over the page list,
+  in the browser's language - but inactive: grey, nothing in it to click
+  or type in, its tooltip saying that the view is read-only. With it the
+  rows below stand where they stand in OneNote Online, the first 90 px
+  from the top. The search box ("Search this page") is there where the
+  view edits (**Search this page** below); the read-only view has none,
+  rather than a grey one: searching needs script, which its policy does
+  not allow (the browser's own search, Ctrl+F, finds text there).
 
 A page is laid out as OneNote lays it out: every element where the file
 puts it ([MS-ONE] gives offsets and sizes in half-inch increments, 48 CSS
@@ -4890,16 +4893,70 @@ half-inch increments from the page's corner and grows to 12 of them (6
 inches) before its text wraps. The page is then read again: the new
 outline's identities are the section's.
 
-**Pictures.** A PNG or JPEG dropped on the page, or chosen with **Insert,
-Pictures**, is put where it was dropped (or below what the page has),
-shown at most 600 px wide. Its file is uploaded first in parts of 60 000
+**Pictures.** From 1.0.1510 a picture is put on the page as OneNote
+inserts one: as a paragraph of an outline. Chosen with **Insert,
+Pictures** while the caret is in an outline the page can rewrite, it
+goes after the caret's paragraph, at its level (in a table's cell, in the
+cell), and the outline is sent with it (its line `picture <level> <w>
+<h> <nat_w> <nat_h> <ext> <bytes>` among the paragraphs); dropped on the
+page, or chosen with the caret in no outline, it is the one paragraph of
+a new outline where it was dropped (or below what the page has), as wide
+as the picture. Either way its element says who put it there, and the
+view marks it as it marks a paragraph. Before, a picture stood on the page
+itself, where OneNote keeps no author - as for a page's background, the
+only pictures OneNote puts there (24 of the 2407 pictures of the sections
+seen; the others are in outlines). Such pictures, of older pages, are
+still shown, moved by dragging them and taken away with Delete (**Choosing
+and deleting** below). A
+picture is shown at most 600 px wide. Its file is uploaded first in parts of 60 000
 bytes (`POST /oo/s/<session>/oneup?s=<section>&n=<i>`; `h_onenote_upload`:
 each part a file of the job directory, at most 64 MB in all), and for a
 picture of more than 1024 pixels a web version of at most 1024 after it,
 which [MS-ONE] 2.2.24 asks for; the change names the file's size, and the
 server splits the upload there and checks each part by its first bytes -
-a PNG or a JPEG, the file's matching its name. A picture on the page is
-chosen with a click and taken away with Delete.
+a PNG or a JPEG, the file's matching its name - for a picture in an
+outline's change at the size its `picture` line names.
+
+**Search this page.** From 1.0.1530 the box above the page list searches
+the page shown, as OneNote's search on the page does: **Ctrl+F** puts the
+cursor in it, and what is typed is looked for in the page's title,
+outlines and tables as it stands, as one: "Line 7" finds "Line 7", not
+every "Line" and every "7" (1.0.1530 looked for each word by itself, and
+marked a page full of places no one asked for). Case does not matter, a
+word is found inside a longer one too, a space matches any space of the
+text (a no-break space as well), and quotes around the text are left
+out. Every place found is marked,
+the first one is brought into view, and the box says which of how many
+("2 of 7", or "No results"); **Enter**, **F3** or the magnifier goes to the
+next, **Shift+Enter** or **Shift+F3** to the one before, **Escape** empties
+the box. The marks lie over the text in a layer of their own and are
+never put into it - an outline's text is what goes to the server when it
+changes -, and they are made again when the page changes under them
+(text typed, an outline moved or taken away, another page shown, the
+window resized). OneNote Online's pin and the arrow of its scopes are
+left out: this search has one scope, the page. The box lays out its
+field, the count and the magnifier in a row, so its hint "Search this
+page" stands whole while nothing is counted (1.0.1530 kept room for the
+count and cut it).
+
+**Choosing and deleting.** From 1.0.1520 an element is chosen as in
+OneNote with *Type* (the Draw tab's, or no tool of it): a click on a
+picture chooses it - one in an outline as one on the page -, a click on
+the bar above an outline (a click, not a drag) the whole outline. What is
+chosen is framed, and the cursor leaves the text, so that the keys are
+for it: **Delete** or **Backspace** takes it away, as does the Draw tab's
+*Delete*; **Escape**, a click elsewhere on the page or a tool of the Draw
+tab lets go of it. An outline, or a picture on the page, goes as a
+removal (`remove`), hidden at once and shown again if the server did not
+take it away; a picture in an outline goes as a change of the outline
+without it - its paragraphs on either side stay apart (the browser's own
+Delete may join them), a table's cell it was alone in keeps an empty
+paragraph, and an outline left with nothing goes as a whole. A table is
+taken away as OneNote takes one away: its cells selected whole (from its
+first character to its last, or a selection reaching past it) and
+**Delete** or **Backspace** - the browser would only empty the cells -,
+with whatever else is selected around it deleted as text. Ink is chosen
+with *Lasso Select*, which has its own Delete (**Ink (the Draw tab)** below).
 
 **Tables.** From 1.0.1500 the view shows OneNote's tables - before, their
 cells' paragraphs were shown one below the other: each column as wide as
@@ -5126,7 +5183,12 @@ paragraph reads `AuthorMostRecent` (else `AuthorOriginal`) and
 `LastModifiedTime` of its element (`onemodel.c`); the marks are
 attributes of the paragraph that the style sheet draws (`onehtml.c`,
 `para_open`), not text of the page, so the editing page reads and sends
-the paragraph as before. After a change the editing page marks the
+the paragraph as before. From 1.0.1510 a picture in an outline and a
+table are marked the same way, by their paragraph's element - who put
+them there or changed them last: a picture as a paragraph of its own
+around the picture (`<p class="pic">`: a picture has no room for the
+mark), a table on the table itself; the paragraphs in a table's cells are
+not marked, where the mark would lie over the next cell. After a change the editing page marks the
 paragraphs it wrote as the user's at once - the answer names the user,
 the initials and the colour (`"who"`, computed in one place for the view
 and the answer: `oneauthor.h`) - and makes the groups anew, without
@@ -5160,8 +5222,10 @@ shows the paragraphs' authors, not the revisions').
 `make check-one-change` makes every kind of request on the sample
 section - a new outline with every style, look, list and level, that
 outline rewritten with its first paragraph kept, a picture with a web
-version of 120 000 bytes (past a stream object's short header), the
-picture taken away, a picture and then an outline moved, ink, Arrange,
+version of 120 000 bytes (past a stream object's short header) - in an
+outline of its own, written and marked as the user's - and one put in an
+outline after its first paragraph, the picture taken away, the
+picture's outline and then an outline moved, ink, Arrange,
 an outline with a table and that outline rewritten with the table kept -
 applies each as a host does, checks that only the
 page's cell changed (a new revision on the old one) and reads the page
@@ -5206,7 +5270,17 @@ sample's own "Unknown", the changed paragraph marked at once after Ctrl+S,
 inserted, the Insert tab's groups side by side, Insert, Table after a
 paragraph (the grid saying "3 × 2 Table", Tab from cell to cell, Ctrl+S
 sending the table cell by cell, the table shown when the page is read
-again) and in a new outline, an outline moved by its bar and a picture by itself; and the
+again) and in a new outline, an outline moved by its bar, a picture put
+in an outline after the caret's paragraph and marked as the user's, that
+picture chosen by a click (Escape letting go of it) and taken away with
+Delete (the paragraphs on either side kept apart), the table's cells
+selected whole and Delete taking the table away, the new outline
+chosen by a click on its bar and taken away with Delete, Search this page
+(Ctrl+F, the text found as one - with or without quotes, spaces around
+and in it, two words only where they stand together -, Enter and
+Shift+Enter, text added under the marks found, nothing found, Escape, the
+box's hint not cut, the outline's paragraphs without an element more);
+and the
 Draw tab: its groups, a stroke drawn with a favourite pen (one stroke
 with its pen, its container taken from the answer), a highlighter drawn
 multiplied with the page, the stroke eraser, the medium eraser cutting a
@@ -5271,6 +5345,16 @@ when the page is read again.
   were kept or changed. Paragraphs written here before 1.0.1430 stay
   "Unknown" until they are changed again, and then show the user as who
   changed them last.
+- **A picture's file where OneNote looks for it.** A picture inserted
+  here carries its file (and its web version) as OneNote's do: a file
+  data object whose GUID names the BLOB that holds the bytes (that GUID,
+  numbered 1) and whose extension ends with a null - as every one of the
+  3543 file data objects of the sections seen is written. From 1.0.1490
+  to 1.0.1540 the BLOBs were numbered under the request's own GUID and the
+  extension had no null: this server's view, which follows the object's
+  declaration to its BLOB, showed those pictures, but OneNote for Windows
+  shows them as an empty box with a red cross. Such a picture stays so;
+  take it away (Delete) and insert it again from 1.0.1550 on.
 - **The notebook's index is read, not written.** The `.onetoc2` holds the
   order and the colours of the tabs; this server reads it and leaves it as
   it is. A section added here has no entry in it: OneNote for Windows shows

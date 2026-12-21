@@ -320,7 +320,11 @@ static int one_action(buf *b, const struct dsc$descriptor *name, const struct ds
 *              off, so no broken OneNote button is published. Each target (the
 *              notebook via progid, a section .one, the index .onetoc2 via its
 *              parent) gets view, edit (the default for a notebook), open and
-*              embedview, matching Office Online Server.
+*              embedview, matching Office Online Server; the notebook also
+*              editnew, the action SharePoint opens a notebook it has just made
+*              with (WopiFrame.aspx?...&action=editnew) - without it, it opened
+*              the new notebook with view, read-only, which has no way to add
+*              the first section.
 *
 * Parameters:
 *
@@ -338,6 +342,7 @@ static int one_action(buf *b, const struct dsc$descriptor *name, const struct ds
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-21  Bruli       Claude       editnew for the notebook: a new one opens in the editing view
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -349,6 +354,7 @@ static int onenote_app(buf *b, const url_t *base, const config *c)
     BLK_IN(c, config);
     static const $DESCRIPTOR(onenote, "OneNote");
     static const $DESCRIPTOR(a_edit, "edit");
+    static const $DESCRIPTOR(a_editnew, "editnew");
     static const $DESCRIPTOR(a_open, "open");
     static const $DESCRIPTOR(e_one, "one");
     static const $DESCRIPTOR(e_onetoc2, "onetoc2");
@@ -367,6 +373,14 @@ static int onenote_app(buf *b, const url_t *base, const config *c)
     ok = ok && one_action(b, &a_edit, NULL, 0, 1, 1, &base->origin, &q_edit) &&
          one_action(b, &a_edit, &e_one, 0, 1, 1, &base->origin, &q_edit) &&
          one_action(b, &a_edit, &e_onetoc2, 1, 1, 1, &base->origin, &q_edit);
+    /* editnew: a notebook the document library has just made ("New",
+     * "OneNote notebook"), an empty folder, which SharePoint opens with this
+     * action. The editing view, as edit: its page adds the first section
+     * (app.c, h_onenote_new). Not listed, the host fell back to view - the
+     * read-only view, which can only say that the notebook has no sections
+     * - until the notebook was opened again with edit. Only the notebook:
+     * a section or an index is never new to the host by itself. */
+    ok = ok && one_action(b, &a_editnew, NULL, 0, 0, 1, &base->origin, &q_edit);
     /* open: the host's generic "open" resolves here too */
     ok = ok && one_action(b, &a_open, NULL, 0, 0, 1, &base->origin, &q_edit) &&
          one_action(b, &a_open, &e_one, 0, 0, 1, &base->origin, &q_edit) &&
