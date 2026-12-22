@@ -11,7 +11,7 @@ read back - its structure here, its page as the server's own view shows it
     one_change_check.py lokworker section.one request.bin OP PAGE after.one
 
 OP is the change one_change_test made (rich, rewrite, rewrite-first,
-picture, picture-in, link, remove, move, move-outline, ink, ink-move, arrange,
+picture, picture-in, refile, link, settext, remove, move, move-outline, ink, ink-move, arrange,
 table, table-keep);
 PAGE the page's number from 1. Checked for every change:
   1. the host applies it (the expected storage index is the section's own);
@@ -55,6 +55,18 @@ And for each change what the page shows:
   picture-in  the outline rewritten with a picture after its first
            paragraph, shown 96 by 48 px, written by "Test Author", then a
            new paragraph;
+  refile   the page as it was - the picture's files alone are new, their
+           bytes the old ones', each BLOB named by its file's GUID and each
+           extension ended by a null, as OneNote writes them; the picture's
+           node declared again with the property set it had. Where the
+           section had them in the form of 1.0.1220 to 1.0.1540 the view
+           marked the picture (data-r), and does no more;
+  link     the outline rewritten with two links and an address typed as
+           text (onehtml.c, link_open): each shown as a link, its field code
+           hidden, opened in a page of its own where a browser may; the
+           request's formats as OneNote writes them;
+  settext  the paragraph with the mail link reading "E-Mail: ... (at work)",
+           the link still over its address alone; every other one as it was;
   remove   the page's last box gone, every other box as it was;
   move     the picture's outline at 6, 2 half-inches (288, 96 px), the
            page's boxes otherwise as they were;
@@ -224,7 +236,7 @@ def file_data(request):
     (GUID, number) of the request's Object Data BLOB data elements (type
     0x0A). OneNote for Windows finds a file's bytes in the BLOB named by
     the file's GUID, numbered 1, as every file data object of OneNote's is
-    written: the pictures of 1.0.1490 to 1.0.1540, whose BLOBs were
+    written: the pictures of 1.0.1220 to 1.0.1540, whose BLOBs were
     numbered under the request's GUID, showed there as a red cross"""
     parsed = P._put_request(request)
     files, blobs = [], set()
@@ -407,7 +419,7 @@ def main(argv):
         check(b1[:-1] == b0, "the page's other boxes are as they were")
         pic = b1[-1] if len(b1) == len(b0) + 1 else ""
         m = re.match(r'<div class="el" data-o="[0-9a-f]{32}\.[0-9]+" style="margin:960px 0 0 144px;width:192px">\n'
-                     r'<p class="pic" data-c="([0-9a-f]{32}\.[0-9]+)" data-l="1" style="margin-left:0px"([^>]*)>'
+                     r'<p class="pic" data-c="([0-9a-f]{32}\.[0-9]+)" data-l="1" style="margin-left:0px;"([^>]*)>'
                      r'<img alt="" src="data:image/png;base64,([A-Za-z0-9+/=]+)" style="width:192px;height:96px"></p>'
                      r'\n</div>\n$', pic)
         check(m is not None, "a picture at 144, 960 px, shown 192 by 96 px - as OneNote inserts one, the one paragraph "
@@ -466,6 +478,105 @@ def main(argv):
                   for g, x, b in files),
               "its file's BLOB named by the file's GUID, numbered 1, its extension ended by a null, as OneNote "
               "writes a file data object (%r)" % [(g.hex() if g else None, x, b[1]) for g, x, b in files])
+    elif op == "refile":
+        plain = lambda bs: [re.sub(r' data-r="[^"]*"', "", b) for b in bs]
+        lost = [b for b in b0 if ' data-r="' in b]
+        check(plain(b0) == b1 and not any(' data-r="' in b for b in b1),
+              "the page as it was, its picture at its place, of its size and whose it was; none marked as one OneNote "
+              "for Windows does not find (%d before)" % len(lost))
+        files, blobs = file_data(req)
+        check(1 <= len(files) <= 2 and len(blobs) == len(files) and
+              all(g is not None and (g, 1) == b and b in blobs and x is not None and x.endswith(b"\x00\x00")
+                  for g, x, b in files),
+              "its files anew: each BLOB named by the file's GUID, numbered 1, the extension ended by a null (%r)"
+              % [(g.hex() if g else None, x, b[1]) for g, x, b in files])
+        objs = P.request_objects(req)
+        kinds = sorted(o.get("jcid") for o in objs.values())
+        check(kinds == [0x00060011] + [0x00080039] * len(files),
+              "the request: the picture's node again and its files, nothing else (%s)" % ["%08X" % k for k in kinds])
+    elif op in ("tags", "tags-rewrite"):
+        ol1 = [b for b in b1 if b not in b0]
+        ps = paras(ol1[0]) if len(ol1) == 1 else []
+        tags = lambda a: [g.split(" ") for x in re.findall(r' data-tg="([^"]*)"', a) for g in x.split(";")]
+        states = lambda a: [tuple(map(int, g[1:])) for g in tags(a)]
+        defs = {d: (int(sh), int(ty), hl, lb) for d, sh, ty, hl, lb in
+                re.findall(r'<i class="td" hidden data-d="([^"]*)" data-sh="(\d+)" data-ty="(\d+)" data-hl="([^"]*)" '
+                           r'data-lb="([^"]*)"></i>', v1[page - 1])}
+        named = lambda a: [defs.get(g[0], (0, 0, "", "?"))[3] for g in tags(a)]
+        table = re.search(r'<table[^>]*>', ol1[0]) if len(ol1) == 1 else None
+        made = [P.object_props(o) or {} for o in P.request_objects(req).values() if o.get("jcid") == 0x00120043]
+        texts = [P.object_props(o) or {} for o in P.request_objects(req).values() if o.get("jcid") == 0x0006000E]
+        text_of = lambda x: x.get(0x1C001C22, b"")[:-2].decode("utf-16-le")
+        check('data-o="' in ol1[0], "the outline is one the page edits")
+        if op == "tags":
+            check([(t, named(a), states(a)) for a, t in ps] ==
+                  [("Buy milk", ["To Do"], [(3, 0, T_CREATED, 0)]),
+                   ("Pay the bill", ["To Do", "Important"], [(3, 1, 1000, T_CREATED), (13, 1, 2000, 2000)]),
+                   ("Look here again", ["Remember for later"], [(0, 1, T_CREATED, T_CREATED)]),
+                   ("In a cell", ["To Do"], [(3, 0, 4000, 0)])],
+                  "each paragraph with its tags: what they are, whether done, when put there and done (%r)" %
+                  [(t, named(a), states(a)) for a, t in ps])
+            check(table is not None and named(table.group(0)) == ["Important"] and
+                  "--tn:1;background-image:var(--t13d,var(--t13,var(--tx)));" in table.group(0), "the table with its star")
+            check("--tn:1;background-image:var(--t3,var(--tx));" in ps[0][0] and
+                  "--tn:2;background-image:var(--t3d,var(--t3,var(--tx))),var(--t13d,var(--t13,var(--tx)));" in ps[1][0] and
+                  "--tn:0;background-color:#ffff00;" in ps[2][0],
+                  "drawn beside it: a box, a ticked box and a star; a tag with no drawing by its colour")
+            check(sorted(defs.values()) == [(0, 3, "ffff00", "Remember for later"), (3, 0, "", "To Do"), (13, 1, "", "Important")],
+                  "three definitions, which the paragraphs share (%r)" % sorted(defs.values()))
+            check(sorted((x.get(0x0C003473), x.get(0x10003463), x.get(0x10003464), x.get(0x14003467), x.get(0x14003465),
+                          x.get(0x1C003468)) for x in made) ==
+                  [(0, 0, 3, 9, None, "To Do\0".encode("utf-16-le")), (0, 1, 13, 9, None, "Important\0".encode("utf-16-le")),
+                   (0, 3, 0, 5, 0xFFFF, "Remember for later\0".encode("utf-16-le"))],
+                  "each as OneNote writes one: version, number, shape, what counts of it, colour, label")
+            two = [x for x in texts if text_of(x) == "Pay the bill"]
+            check(len(two) == 1 and [list(g) for g in two[0].get(0x40003489, [])] ==
+                  [[0x20003488, 0x1400346E, 0x1400346F, 0x10003470]] * 2 and
+                  [(g[0x1400346E], g[0x1400346F], g[0x10003470]) for g in two[0][0x40003489]] ==
+                  [(1000, T_CREATED, 1), (2000, 2000, 1)],
+                  "its NoteTagStates: a set a tag, its definition, the two times, its status")
+        else:
+            check([(t, named(a), states(a)) for a, t in ps] ==
+                  [("Buy bread", ["To Do"], [(3, 1, T_CREATED, T_LATER)]),
+                   ("Pay the bill", ["To Do", "Important"], [(3, 1, 1000, T_CREATED), (13, 1, 2000, 2000)]),
+                   ("And butter", ["To Do", "Idea"], [(3, 0, T_LATER, 0), (21, 1, T_LATER, T_LATER)])],
+                  "the first ticked now and put there when it was, the kept one as it was, the new one with its two (%r)" %
+                  [(t, named(a), states(a)) for a, t in ps])
+            check(len({g[0] for a, _ in ps for g in tags(a) if g[1] == "3"}) == 1 and len(made) == 1 and
+                  made[0].get(0x1C003468) == "Idea\0".encode("utf-16-le"),
+                  "one To Do for them all, the page's own: only the tag it had not is made (%d made)" % len(made))
+    elif op == "longest":
+        ol1 = [b for b in b1 if b not in b0]
+        ps = paras(ol1[0]) if len(ol1) == 1 else []
+        text = re.sub(r"<[^>]*>", "", ps[0][1]) if len(ps) == 1 else ""
+        check(len(ps) == 1 and text == "x" * 8000 and ps[0][1].count("<span") == 32 and ' data-al="1"' in ps[0][0] and
+              len(re.search(r' data-tg="([^"]*)"', ps[0][0]).group(1).split(";")) == 9 and "--tn:9;" in ps[0][0],
+              "one paragraph: 8000 characters, every second run bold, centred, nine tags (%d characters)" % len(text))
+    elif op == "nested":
+        seen = lambda bs: [(int(re.search(r' data-l="(\d+)"', a).group(1)), re.search(r'margin-left:(\d+)px', a).group(1), t)
+                           for b in bs if "Parent" in b for a, t in paras(b)]
+        want = [(1, "0", "Parent"), (3, "72", "Two levels below"), (2, "36", "Below it"), (1, "0", "After it")]
+        check(seen(b0) == want, "before: the paragraph the others stand below comes first, one two levels in (%r)" % seen(b0))
+        check(seen(b1) == want[:2] + [(2, "36", "Right below it")] + want[3:],
+              "after: the text changed, the order and the levels as they were (%r)" % seen(b1))
+        els = {k: P.object_props(o) or {} for k, o in P.request_objects(req).items() if o.get("jcid") == 0x0006000D}
+        check(sorted(x.get(0x0C001C03) for x in els.values()) == [1, 1, 1, 2] and
+              sorted(len(x.get(0x24001C20, [])) for x in els.values()) == [0, 0, 0, 2],
+              "four elements, two of them below one, one of these two levels in")
+    elif op == "align":
+        ol1 = [b for b in b1 if b not in b0]
+        ps = paras(ol1[0]) if len(ol1) == 1 else []
+        check([(re.findall(r' data-al="([0-9])"', a), t) for a, t in ps] ==
+              [([], "At the left"), (["1"], "In the middle"), (["2"], "At the right")] and
+              'data-l="1" data-s="1" data-al="1" style="' in ps[1][0],
+              "three paragraphs, one centred and one at the right, the first with no word of it (%r)" % (ps,))
+        # as OneNote writes one: the text's own alignment and the layout's
+        # twice, 1 to 3 there; nothing for the left, which is the default
+        props = [P.object_props(o) or {} for o in P.request_objects(req).values() if o.get("jcid") == 0x0006000E]
+        got = sorted((x.get(0x0C003477), x.get(0x14001C3E), x.get(0x14001C84)) for x in props if 0x0C003477 in x)
+        check(len(props) == 3 and got == [(1, 2, 2), (2, 3, 3)] and
+              sum(not {0x0C003477, 0x14001C3E, 0x14001C84} & set(x) for x in props) == 1,
+              "the texts' ParagraphAlignment, LayoutAlignmentInParent and LayoutAlignmentSelf (%r)" % got)
     elif op == "link":
         # the links as OneNote shows them (onehtml.c, link_open): the field
         # code kept in data-f and hidden, the address the tooltip, the
@@ -481,6 +592,9 @@ def main(argv):
                                              "tooltip and opened in a page of its own, \" (work)\" after it")
         check(js in box and "javascript:alert(1)\"" not in box.replace('title="javascript:alert(1)"', ""),
               "the javascript link shown and kept, never one to open: no href")
+        check('See <a data-u="1" href="http://example.org/page" target="_blank" rel="noopener noreferrer">'
+              'http://example.org/<span style="font-weight:bold;">page</span></a> too</p>' in box,
+              "the address typed as text one link, its bold word in it (data-u: no field code)")
         check("\ufddf" not in box and "HYPERLINK" not in re.sub(r'data-f="[^"]*"', "", box),
               "no field code in the text shown")
         check(re.match(r'<div class="el" data-o="', box) is not None, "the outline is still one the page edits")
@@ -491,11 +605,27 @@ def main(argv):
                 pr = P.object_props(o) or {}
                 flags.append((pr.get(0x08001E16, False), pr.get(0x08001E14, False), pr.get(0x08001E19, False)))
         # one format object for each look the runs share (w_fmt_object):
-        # the field codes' one, the link texts' one, plain text's
+        # the field codes' one, the link texts' one, plain text's, the
+        # address's two (one of them bold)
         check(flags.count((True, True, True)) == 1 and flags.count((False, True, True)) == 1 and
-              all(f in ((True, True, True), (False, True, True), (False, False, False)) for f in flags),
+              flags.count((False, True, False)) == 2 and
+              all(f in ((True, True, True), (False, True, True), (False, True, False), (False, False, False))
+                  for f in flags),
               "the request: the field codes' run format Hidden, Hyperlink and HyperlinkProtected, the link texts' "
-              "Hyperlink and HyperlinkProtected, as OneNote writes them; no other text hidden or a link (%r)" % flags)
+              "Hyperlink and HyperlinkProtected, the address's Hyperlink alone, as OneNote writes them; no other text "
+              "hidden or a link (%r)" % flags)
+    elif op == "settext":
+        ol0 = [b for b in b0 if b not in b1]
+        ol1 = [b for b in b1 if b not in b0]
+        ps0 = paras(ol0[0]) if len(ol0) == 1 else []
+        ps1 = paras(ol1[0]) if len(ol1) == 1 else []
+        new = [t for t in ps1 if t not in ps0]
+        check(len(ps0) == len(ps1) and len(new) == 1 and
+              re.sub(r"<[^>]*>", "", new[0][1]) == "E-Mail: martin@example.com (at work)",
+              "one paragraph changed, to \"E-Mail: martin@example.com (at work)\" (%r)" % (new,))
+        check(len(ol1) == 1 and 'E-Mail: <a data-f="HYPERLINK &quot;mailto:martin@example.com&quot;"' in ol1[0] and
+              '>martin@example.com</a> (at work)</p>' in ol1[0],
+              "its link over the address alone, its field code still hidden")
     elif op == "remove":
         check(len(b1) == len(b0) - 1 and b1 == b0[:-1], "the page's last box is gone, every other one as it was")
     elif op in ("move", "move-outline"):

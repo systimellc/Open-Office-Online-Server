@@ -5416,11 +5416,19 @@ enum {
 
 #define NSET_IDS   24u   /* properties of one object, at most: a page node
                           * has 19 where OneNote Online makes it           */
-#define NSET_DATA 16512u /* bytes of their values, at most: a paragraph of
-                          * a new outline, 16000 bytes of UTF-16 text
-                          * (OL_TEXT_MAX) with its null, and the other
-                          * values of its object - a page's title of 255
-                          * code units is far less                         */
+#define NSET_DATA 17024u /* bytes of their values, at most: a paragraph of
+                          * a new outline - 16000 bytes of UTF-16 text
+                          * (OL_TEXT_MAX) with its null and its length, its
+                          * time, its alignment, its run index, the count of
+                          * its formats and its note tags: 16539 bytes,
+                          * which the assertion below OL_TEXT_MAX adds up
+                          * from the limits themselves. (Up to 1.0.1630 it
+                          * was 16512: enough until 1.0.1620 gave a text
+                          * its tags, 260 bytes more - a paragraph of the
+                          * longest text in 64 runs with nine tags then did
+                          * not fit, which stopped the worker as a program
+                          * error although it was only data.) A page's
+                          * title of 255 code units is far less              */
 #define NSET_REFS 256u   /* objects, and object spaces, one references: an
                           * outline or a paragraph its children, at most
                           * all of the outline's paragraphs (OL_PARAS_MAX) */
@@ -8244,7 +8252,7 @@ done:
  *                           host's) is so - the BLOB named by the file's
  *                           GUID, the extension ending in a null -, and
  *                           OneNote for Windows finds a picture's bytes only
- *                           so: it showed the pictures of 1.0.1490 to
+ *                           so: it showed the pictures of 1.0.1220 to
  *                           1.0.1540 - BLOBs numbered under the request's
  *                           GUID, the extension without its null - as a box
  *                           with a red cross, where this server's own view,
@@ -8264,7 +8272,7 @@ done:
  *                           holds); ElementChildNodes: the rows;
  *   jcidTableRowNode        LastModifiedTime; ElementChildNodes: its cells;
  *   jcidTableCellNode       LastModifiedTime; ElementChildNodes: the elements
- *                           of its paragraphs of level 1, which hold those
+ *                           of the paragraphs right in it, which hold those
  *                           below them as an outline's do;
  *                           RgOutlineIndentDistance, BodyTextAlignment,
  *                           OutlineElementChildLevel 1, EnforceOutlineStructure
@@ -8296,12 +8304,42 @@ done:
 #define OL_TEXT_MAX  16000u     /* bytes of one paragraph's UTF-16 text     */
 #define OL_RUNS_MAX  64u        /* runs of one paragraph                    */
 #define OL_FMTS_MAX  48u        /* formats of one outline                   */
+/* What spec_check lets through must fit a new object's property set
+ * (NSET_DATA: ch_outline stops the process where a set is full, as that is
+ * then this code's error, not the data's). The largest set is a text's:
+ * its text with its length and its null; LastModifiedTime; the three
+ * values of an alignment (1 + 4 + 4); TextRunIndex with its length, an end
+ * for every run but the last; the count of TextRunFormatting; NoteTagStates
+ * - a count, an ID, and per tag a count of four, four IDs and ten bytes of
+ * values. Added up by the compiler from the limits, so that a limit raised
+ * without NSET_DATA does not build. */
+_Static_assert(NSET_DATA >= (4u + OL_TEXT_MAX + 2u) + 4u + 9u + (4u + 4u * (OL_RUNS_MAX - 1u)) + 4u +
+                            (8u + 28u * ONE_TAGS_MAX),
+               "a paragraph of the longest text, the most runs and the most tags must fit a property set");
 #define OL_POS_MAX   1000.0f    /* half-inches: where on a page, at most     */
 #define OL_WIDTH_MIN 1.0f       /* ... and how wide an outline may grow      */
 #define OL_WIDTH_MAX 100.0f
 #define PIC_SIZE_MIN 0.1f       /* half-inches: a picture's sizes            */
 #define PIC_SIZE_MAX 1000.0f
 #define PRID_BODY_ALIGN   0x0C001C13u   /* BodyTextAlignment                  */
+#define PRID_PARA_ALIGN   0x0C003477u   /* ParagraphAlignment                 */
+#define PRID_NOTE_TAGS    0x40003489u   /* NoteTagStates: an array of sets    */
+#define PRID_TAG_STATE    0x44000811u   /* ... the ID each set comes under    */
+#define PRID_TAG_DEF      0x20003488u   /* NoteTagDefinitionOid               */
+#define PRID_TAG_CREATED  0x1400346Eu   /* NoteTagCreated                     */
+#define PRID_TAG_DONE_AT  0x1400346Fu   /* NoteTagCompleted                   */
+#define PRID_TAG_STATUS   0x10003470u   /* ActionItemStatus                   */
+#define JCID_TAG_DEF      0x00120043u   /* jcidNoteTagSharedDefinitionContainer */
+#define PRID_TAG_TYPE     0x10003463u   /* ActionItemType                     */
+#define PRID_TAG_SHAPE    0x10003464u   /* NoteTagShape                       */
+#define PRID_TAG_HIGH     0x14003465u   /* NoteTagHighlightColor              */
+#define PRID_TAG_PROPS    0x14003467u   /* NoteTagPropertyStatus: what of the
+                                         * definition counts (TAG_PROPS_*)    */
+#define PRID_TAG_LABEL    0x1C003468u   /* NoteTagLabel                       */
+#define PRID_TAG_VERSION  0x0C003473u   /* ActionItemSchemaVersion: 0         */
+#define TAG_PROPS_LABEL   0x01u         /* hasLabel                           */
+#define TAG_PROPS_HIGH    0x04u         /* hasHighlightColor                  */
+#define TAG_PROPS_ICON    0x08u         /* hasIcon                            */
 #define PRID_WIDTH_MAX    0x14001C1Bu   /* LayoutMaxWidth                     */
 #define PRID_NEXT_STYLE   0x1C00348Au   /* NextStyle                          */
 #define PRID_RUN_INDEX    0x1C001E12u   /* TextRunIndex                       */
@@ -8428,8 +8466,19 @@ typedef struct {
     one_xguid author;            /* the author object of that name ...       */
     int       has_author;        /* ... found on the page (ch_who) or made
                                   * (ch_outline): its identity is set         */
+    struct dsc$descriptor_a tags;    /* zone memory: per definition of a note
+                                      * tag the spec names, its object on the
+                                      * page (wtag) - found there (ch_who) or
+                                      * made (ch_outline)                    */
 } nchange;
 #define nchange_BID BLK$K_NCHANGE
+
+/* A definition of a note tag on the page: its object, where there is one
+ * (found) */
+typedef struct {
+    uint32_t  found;
+    one_xguid key;
+} wtag;
 
 /* What a paragraph's element held, as the section has it (ch_who): when it
  * was made and last changed (Time32, as LastModifiedTime holds it), by whom
@@ -8463,6 +8512,11 @@ typedef struct {
     size_t    ri;                /* ... the references taken so far           */
     olde      cur;               /* ... what it holds of an element           */
     int       named;             /* ... an author object of the name sought   */
+    struct dsc$descriptor_a tags;    /* wtag per definition the spec names (the
+                                      * change's)                            */
+    uint32_t  shape, highlight;  /* ... a tag's definition: its shape and     */
+    struct dsc64$descriptor label;   /* colour, its label with its null (a view
+                                      * of the answer)                       */
 } chwho;
 #define chwho_BID BLK$K_CHWHO
 
@@ -8535,7 +8589,8 @@ static uint32_t t32_of(uint64_t ft)
 *              of the object's references ([MS-ONESTORE] 2.6.1); of an element
 *              the two authors it references and its two times taken into
 *              c->cur; of an author object whether its name is the one sought
-*              (c->named). Always 1: the walk goes on.
+*              (c->named); of a tag's definition its shape, colour and label.
+*              Always 1: the walk goes on.
 *
 * Parameters:
 *
@@ -8553,6 +8608,7 @@ static uint32_t t32_of(uint64_t ft)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-20  Bruli       Claude       New (the properties of an old element or an author object)
+*   2026-12-22  Bruli       Claude       A note tag's definition
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8593,6 +8649,12 @@ static int who_prop(uint32_t prid, uint8_t type, const struct dsc64$descriptor *
     } else if (t == ONE_PT_LEN_DATA && prid == PRID_AUTHOR) {
         dsc64_of(&sought, &c->name);
         c->named = dsc64_eq(data, &sought);
+    } else if (t == ONE_PT_2BYTES && len == 2u && prid == PRID_TAG_SHAPE) {
+        c->shape = rd_le16(data, 0);
+    } else if (t == ONE_PT_4BYTES && len == 4u && prid == PRID_TAG_HIGH) {
+        c->highlight = rd_le32(data, 0);
+    } else if (t == ONE_PT_LEN_DATA && prid == PRID_TAG_LABEL) {
+        dsc64_part(&c->label, data, 0, len);
     }
     return 1;
 }
@@ -8628,6 +8690,77 @@ static int who_space(void *user, const one_xguid *osid)
 }
 
 /*
+* Function: who_tag
+*
+* Description: The definition of a note tag obj on the page compared with those
+*              the spec names (one_tagdef), for ch_who: one named by its
+*              identity is there then; one named by what it is - label, shape
+*              and colour - is this one where they are the same, and the first
+*              such one is taken: a page keeps one definition for all its
+*              paragraphs with a tag, not one for each time it was given. A
+*              colour with a high byte is none ("automatic").
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          chwho *           -               IN/OUT
+*       obj        one_pkg_object *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid chwho or obj is not a valid one_pkg_object.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (note tags)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void who_tag(chwho *c, const one_pkg_object *obj)
+{
+    BLK_IN(c, chwho);
+    BLK_IN(obj, one_pkg_object);
+    const struct dsc$descriptor *why = NULL;
+    struct dsc64$descriptor want, have;
+    one_tagdef d;
+    wtag g;
+    uint64_t len;
+    size_t i;
+    int same;
+    c->obj = obj;
+    c->ri = 0;
+    c->shape = 0;
+    c->highlight = ONE_FMT_COLOUR_NONE;
+    dsc64_init(&c->label);
+    if (one_propset_walk(&c->st, obj->pset, who_prop, c, &why)) {
+        if (c->highlight > 0x00FFFFFFu) c->highlight = ONE_FMT_COLOUR_NONE;
+        /* the label without the null it ends with */
+        len = c->label.dsc64$pq_pointer ? c->label.dsc64$q_length : 0;
+        if (len >= 2u && !(len & 1u) && rd_le16(&c->label, len - 2u) == 0u) len -= 2u;
+        for (i = 0; i < arr_count(&c->tags); i++) {
+            arr_get(&d, sizeof d, &c->spec->tagdefs, i);
+            arr_get(&g, sizeof g, &c->tags, i);
+            if (d.known) {
+                same = xeq(&d.key, &obj->key);
+            } else {
+                same = !g.found && d.shape == c->shape && d.highlight == c->highlight && d.label_len == len;
+                if (same) {
+                    dsc64_part(&want, &c->spec->text, d.label_at, d.label_len);
+                    dsc64_part(&have, &c->label, 0, len);
+                    same = dsc64_eq(&want, &have);
+                }
+            }
+            if (same) {
+                g.found = 1;
+                mem_move(&g.key, &obj->key, sizeof g.key);
+                arr_put(&c->tags, i, &g, sizeof g);
+            }
+        }
+    }
+}
+
+/*
 * Function: who_object
 *
 * Description: The reader's call for each object (one_pkg_sink.object): of the
@@ -8640,7 +8773,8 @@ static int who_space(void *user, const one_xguid *osid)
 *              first of that name is the one the change references. An element
 *              whose references do not add up to those its set counts - the
 *              reader leaves null references out - keeps its times but not its
-*              authors, which could not be told apart. 1: go on.
+*              authors, which could not be told apart. A note tag's definition
+*              is compared with those the spec names (who_tag). 1: go on.
 *
 * Parameters:
 *
@@ -8655,6 +8789,7 @@ static int who_space(void *user, const one_xguid *osid)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-20  Bruli       Claude       New (an old element's authors and times, the user's author object)
+*   2026-12-22  Bruli       Claude       A note tag's definition (who_tag)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8700,6 +8835,8 @@ static int who_object(void *user, const one_pkg_object *obj)
             mem_move(&c->author, &obj->key, sizeof c->author);
             c->has_author = 1;
         }
+    } else if (c->in_space && obj->jcid == JCID_TAG_DEF && arr_count(&c->tags)) {
+        who_tag(c, obj);
     }
     return 1;
 }
@@ -8714,9 +8851,12 @@ static int who_object(void *user, const one_pkg_object *obj)
 *              spec's paragraphs name - what it held, into ch->old, one olde
 *              per paragraph - and an author object whose name is name
 *              (UTF-16LE, empty: not known), into ch->author where there is
-*              one. ch->name gets name; ch_outline writes from all this. A
-*              paragraph whose element is not found counts as new. 1, or 0 with
-*              the reason in w (no memory, an answer that cannot be read).
+*              one; and of the definitions of note tags the spec names which
+*              the page has, into ch->tags, one wtag per definition. ch->name
+*              gets name; ch_outline writes from all this. A paragraph whose
+*              element is not found counts as new. 1, or 0 with the reason in w
+*              (no memory, an answer that cannot be read, a definition named by
+*              its identity that the page has not).
 *
 * Parameters:
 *
@@ -8738,6 +8878,7 @@ static int who_object(void *user, const one_pkg_object *obj)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-20  Bruli       Claude       New (who wrote the paragraphs a change rewrites)
+*   2026-12-22  Bruli       Claude       The definitions of note tags the page has
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -8757,10 +8898,14 @@ static int ch_who(pkw *w, nchange *ch, const struct dsc64$descriptor *file, cons
     const struct dsc$descriptor *why = NULL;
     one_pkg_sink sink = { who_space, who_object };
     chwho *c;
-    int ok;
+    one_tagdef d;
+    wtag g;
+    size_t i, ntag = arr_count(&spec->tagdefs);
+    int ok, gone = 0;
 
     dsc64_part(&ch->name, name, 0, name->dsc64$q_length);
-    if (!$VMS_STATUS_SUCCESS(arr_get1(&ch->old, sizeof(olde), arr_count(&spec->paras), zone))) {
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&ch->old, sizeof(olde), arr_count(&spec->paras), zone)) ||
+        (ntag && !$VMS_STATUS_SUCCESS(arr_get1(&ch->tags, sizeof(wtag), ntag, zone)))) {
         W_FAIL(w, ONE_E_NOMEM, "out of memory");
         return 0;
     }
@@ -8772,6 +8917,8 @@ static int ch_who(pkw *w, nchange *ch, const struct dsc64$descriptor *file, cons
     mem_move(&c->space, space, sizeof c->space);
     c->spec = spec;
     mem_move(&c->old, &ch->old, sizeof c->old);
+    mem_move(&c->tags, &ch->tags, sizeof c->tags);
+    dsc64_init(&c->label);
     /* the name as Author holds it: the characters and their null (the
      * caller refused a name longer than ONE_AUTHOR_MAX) */
     dsc_view(&sought, sought_, 0);
@@ -8793,7 +8940,14 @@ static int ch_who(pkw *w, nchange *ch, const struct dsc64$descriptor *file, cons
     mem_fill(&c->blk, 0, sizeof c->blk);
     zfree(zone, c);
     if (!ok) W_FAIL(w, ONE_E_CORRUPT, "cobalt: the page's paragraphs cannot be read for their authors");
-    return ok;
+    /* a tag of the page's named by its identity must be there still */
+    for (i = 0; ok && !gone && i < ntag; i++) {
+        arr_get(&d, sizeof d, &spec->tagdefs, i);
+        arr_get(&g, sizeof g, &ch->tags, i);
+        gone = d.known && !g.found;
+    }
+    if (gone) W_FAIL(w, ONE_E_GONE, "a note tag's definition is not on the page any more");
+    return ok && !gone;
 }
 
 /*
@@ -9025,6 +9179,7 @@ static int fmt_plain(const one_fmt *f)
 *   2026-12-18  Bruli       Claude       Cannot fail any more: a full change is a program error (ch_new)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-21  Bruli       Claude       A link's runs: Hyperlink, HyperlinkProtected; its field code Hidden
+*   2026-12-21  Bruli       Claude       An address typed as text: a link that is not protected
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9047,11 +9202,11 @@ static void w_fmt_object(const pkw *w, nchange *ch, const one_fmt *f, one_xguid 
         if (f->flags & ONE_FMT_SUPER) nset_bool(m, PRID_SUPERSCRIPT, 1);
         if (f->flags & ONE_FMT_SUB) nset_bool(m, PRID_SUBSCRIPT, 1);
         /* a hyperlink as OneNote writes one (onepkg.h, ONE_FMT_LINK): its
-         * field code hidden, it and the text it shows a link, protected -
-         * every link run of OneNote's says HyperlinkProtected */
+         * field code hidden, it and the text it shows a link, protected; an
+         * address typed as text a link that is not protected */
         if (f->flags & ONE_FMT_HIDDEN) nset_bool(m, PRID_HIDDEN, 1);
         if (f->flags & ONE_FMT_LINK) nset_bool(m, PRID_HYPERLINK, 1);
-        if (f->flags & ONE_FMT_LINK) nset_bool(m, PRID_HYPERLINK_PROT, 1);
+        if (f->flags & ONE_FMT_LINK) nset_bool(m, PRID_HYPERLINK_PROT, !(f->flags & ONE_FMT_ADDRESS));
         /* the name up to its first zero (spec_check made sure that it is
          * printable ASCII) */
         fmt_font(&font, f);
@@ -9114,6 +9269,122 @@ static void w_list_object(const pkw *w, nchange *ch, uint32_t kind, one_xguid *k
 }
 
 /*
+* Function: w_tag_object
+*
+* Description: The definition of a note tag d (one_tagdef, named by what it is)
+*              as a new object of ch: as OneNote writes one - its version, its
+*              number among the user's tags, its shape, what of it counts (a
+*              label, a drawing where it has a shape, a colour where it has
+*              one: [MS-ONE] NoteTagPropertyStatus), its label with its null
+*              and, where it has one, its colour. Its identity in *key. The
+*              label is a view of the spec's text.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               const           IN
+*       ch         nchange *           -               IN/OUT
+*       spec       one_outline_spec *  const           IN
+*       d          one_tagdef *        const           IN
+*       key        one_xguid *         -               OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw, ch is not a valid nchange or spec is not a valid
+*               one_outline_spec.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (note tags)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_tag_object(const pkw *w, nchange *ch, const one_outline_spec *spec, const one_tagdef *d, one_xguid *key)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(ch, nchange);
+    BLK_IN(spec, one_outline_spec);
+    struct dsc64$descriptor label;
+    nobj *m = ch_new(w, ch, JCID_TAG_DEF);
+    nset_small(m, PRID_TAG_VERSION, 0u);
+    nset_small(m, PRID_TAG_TYPE, d->type);
+    nset_small(m, PRID_TAG_SHAPE, d->shape);
+    nset_u32(m, PRID_TAG_PROPS, TAG_PROPS_LABEL | (d->shape ? TAG_PROPS_ICON : 0u) |
+                                (d->highlight != ONE_FMT_COLOUR_NONE ? TAG_PROPS_HIGH : 0u));
+    if (d->highlight != ONE_FMT_COLOUR_NONE) nset_u32(m, PRID_TAG_HIGH, d->highlight);
+    dsc64_part(&label, &spec->text, d->label_at, d->label_len);
+    nset_text(m, PRID_TAG_LABEL, &label);
+    mem_move(key, &m->key, sizeof *key);
+}
+
+/*
+* Function: nset_tags
+*
+* Description: The note tags of paragraph p of spec on its new text or table o
+*              (NoteTagStates, [MS-ONESTORE] 2.6.9: their count, the ID each
+*              set comes under, then a set each - the reference of the
+*              definition, when it was put there, when it was done, whether it
+*              is - as OneNote writes one): nothing where it has none. ch->tags
+*              has each definition's object by now; t32 is the time of the
+*              request, for a tag put there or done now. Each reference goes
+*              among o's in this property's place, as nset_refs puts them.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       o          nobj *              -               IN/OUT
+*       ch         nchange *           const           IN
+*       spec       one_outline_spec *  const           IN
+*       p          one_para *          const           IN
+*       t32        uint32_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if ch is not a
+*               valid nchange or spec is not a valid one_outline_spec.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (note tags)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void nset_tags(nobj *o, const nchange *ch, const one_outline_spec *spec, const one_para *p, uint32_t t32)
+{
+    BLK_IN(ch, nchange);
+    BLK_IN(spec, one_outline_spec);
+    uint8_t sets_[8u + 28u * ONE_TAGS_MAX];
+    struct dsc$descriptor room, d;
+    struct dsc$descriptor_a refs;
+    one_tag_ref g;
+    wtag def;
+    size_t at = 0;
+    uint32_t i;
+    int ok = 1;
+    dsc_view(&room, sets_, sizeof sets_);
+    ARR_OF(refs, o->refs);
+    if (p->ntags) ok = nset_le(&room, &at, p->ntags, 4) && nset_le(&room, &at, PRID_TAG_STATE, 4);
+    for (i = 0; ok && i < p->ntags; i++) {
+        arr_get(&g, sizeof g, &spec->tags, p->tag_at + i);
+        arr_get(&def, sizeof def, &ch->tags, g.def);
+        PROGRAM_ERROR_IF(!def.found, "a note tag whose definition was not made");
+        ok = o->nrefs < NSET_REFS && nset_le(&room, &at, 4u, 2) && nset_le(&room, &at, PRID_TAG_DEF, 4) &&
+             nset_le(&room, &at, PRID_TAG_CREATED, 4) && nset_le(&room, &at, PRID_TAG_DONE_AT, 4) &&
+             nset_le(&room, &at, PRID_TAG_STATUS, 4) && nset_le(&room, &at, g.created ? g.created : t32, 4) &&
+             nset_le(&room, &at, !g.done ? 0u : g.completed ? g.completed : t32, 4) && nset_le(&room, &at, g.done, 2);
+        if (ok) arr_put(&refs, o->nrefs++, &def.key, sizeof def.key);
+    }
+    /* what spec_check let through fits (ONE_TAGS_MAX) */
+    if (!ok) {
+        o->full = 1;
+    } else if (p->ntags) {
+        dsc_part(&d, &room, 0, at);
+        nset_add(o, PRID_NOTE_TAGS, &d);
+    }
+}
+
+/*
 * Function: spec_tables
 *
 * Description: 1 if every new table of the outline spec keeps the rules of
@@ -9122,10 +9393,10 @@ static void w_list_object(const pkw *w, nchange *ch, uint32_t kind, one_xguid *k
 *              columns' widths inside the spec's widths, each from
 *              ONE_TABLE_WIDTH_MIN to OL_WIDTH_MAX half-inches; followed at
 *              once by the paragraphs of its cells - each naming it, in the
-*              cell the paragraph before it is in and at most a level deeper,
-*              or in the next cell and of level 1 - until every cell has had
-*              one; no table in a cell, and no cell's paragraph anywhere else.
-*              A kept table is a paragraph as any other. 0 otherwise.
+*              cell the paragraph before it is in or in the next one - until
+*              every cell has had one; no table in a cell, and no cell's
+*              paragraph anywhere else. A kept table is a paragraph as any
+*              other. 0 otherwise.
 *
 * Parameters:
 *
@@ -9139,6 +9410,7 @@ static void w_list_object(const pkw *w, nchange *ch, uint32_t kind, one_xguid *k
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-21  Bruli       Claude       New (tables)
+*   2026-12-22  Bruli       Claude       A cell's paragraph of any level
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9150,7 +9422,6 @@ static int spec_tables(const one_outline_spec *spec)
     float wv;
     size_t i, k, npara = arr_count(&spec->paras), nwidth = arr_count(&spec->widths), table = 0, ncells = 0;
     size_t started = 0;
-    uint32_t cprev = 0;
     int ok = 1, open = 0;
     for (i = 0; ok && i < npara; i++) {
         arr_get(&p, sizeof p, &spec->paras, i);
@@ -9158,10 +9429,8 @@ static int spec_tables(const one_outline_spec *spec)
             /* a cell's paragraph: of the table being read, in the cell the
              * one before it is in, or in the next one */
             ok = open && p.in_table == table + 1u && !p.rows && !p.cols &&
-                 ((started && p.cell + 1u == started && p.level <= cprev + 1u) ||
-                  (p.cell == started && started < ncells && p.level == 1u));
+                 ((started && p.cell + 1u == started) || (p.cell == started && started < ncells));
             if (ok && p.cell == started) started++;
-            cprev = p.level;
         } else {
             /* the table before, where there was one, had all its cells */
             ok = !open || started == ncells;
@@ -9184,15 +9453,112 @@ static int spec_tables(const one_outline_spec *spec)
 }
 
 /*
+* Function: spec_tags
+*
+* Description: 1 if the note tags of the outline spec keep the rules of
+*              one_para, one_tagdef and one_tag_ref (onepkg.h): at most
+*              ONE_TAGDEFS_MAX definitions, each named by an identity or by a
+*              label of an even number of bytes, 2 to ONE_TAG_LABEL_MAX, inside
+*              the spec's text, a shape and a number of [MS-ONE]'s ranges and a
+*              colour or none; each paragraph with at most ONE_TAGS_MAX of
+*              them, inside the spec's tags, a new text or a new table; each
+*              tag of a definition the spec has, done or not, and no definition
+*              twice on one paragraph; and no definition that is on none: it
+*              would be an object nothing refers to. 0 otherwise.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       spec       one_outline_spec *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if spec is not
+*               a valid one_outline_spec.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (note tags)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int spec_tags(const one_outline_spec *spec)
+{
+    BLK_IN(spec, one_outline_spec);
+    unsigned char used_[ONE_TAGDEFS_MAX], here_[ONE_TAGDEFS_MAX];
+    struct dsc$descriptor_a used, here;
+    one_para p;
+    one_tagdef d;
+    one_tag_ref g;
+    uint64_t tlen = spec->text.dsc64$pq_pointer ? spec->text.dsc64$q_length : 0;
+    size_t i, k, ndef = arr_count(&spec->tagdefs), ntag = arr_count(&spec->tags);
+    int ok = ndef <= ONE_TAGDEFS_MAX;
+    mem_fill(used_, 0, sizeof used_);
+    ARR_OF(used, used_);
+    ARR_OF(here, here_);
+    for (i = 0; ok && i < ndef; i++) {
+        arr_get(&d, sizeof d, &spec->tagdefs, i);
+        ok = d.known == 1u || (d.known == 0u && d.label_len >= 2u && d.label_len <= ONE_TAG_LABEL_MAX &&
+                               !(d.label_len & 1u) && d.label_at <= tlen && d.label_len <= tlen - d.label_at &&
+                               d.shape <= ONE_TAG_SHAPE_MAX && d.type <= ONE_TAG_TYPE_MAX &&
+                               (d.highlight == ONE_FMT_COLOUR_NONE || d.highlight <= 0x00FFFFFFu));
+    }
+    for (i = 0; ok && i < arr_count(&spec->paras); i++) {
+        arr_get(&p, sizeof p, &spec->paras, i);
+        ok = !p.ntags ||
+             (p.ntags <= ONE_TAGS_MAX && !p.keep && !p.pic && p.tag_at <= ntag && p.ntags <= ntag - p.tag_at);
+        mem_fill(here_, 0, sizeof here_);
+        for (k = 0; ok && k < p.ntags; k++) {
+            arr_get(&g, sizeof g, &spec->tags, p.tag_at + k);
+            ok = g.def < ndef && g.done <= 1u && !arr_u8(&here, g.def);
+            if (ok) {
+                arr_set_u8(&here, g.def, 1u);
+                arr_set_u8(&used, g.def, 1u);
+            }
+        }
+    }
+    for (i = 0; ok && i < ndef; i++) ok = arr_u8(&used, i) != 0;
+    return ok;
+}
+
+/*
+* Function: link_text
+*
+* Description: 1 if f is the format of a part of a hyperlink with a field code
+*              - the field code or the text the link shows -, not of an address
+*              typed as text (onepkg.h, ONE_FMT_LINK), else 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       f          one_fmt *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (addresses typed as text)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int link_text(const one_fmt *f)
+{
+    return (f->flags & (ONE_FMT_LINK | ONE_FMT_ADDRESS)) == ONE_FMT_LINK;
+}
+
+/*
 * Function: spec_link_ok
 *
 * Description: 1 if run k of paragraph p of spec, which begins at the UTF-16
-*              code unit start of the paragraph's text, is no field code or a
-*              hyperlink's field code as OneNote writes one (onepkg.h,
-*              ONE_FMT_LINK): a run of hidden text that begins with U+FDDF and
-*              HYPERLINK and a space, followed by a run of link text that is
-*              not hidden - else 0. The run's format is known to be one of the
-*              spec's (spec_check checked it before).
+*              code unit start of the paragraph's text, is no part of a
+*              hyperlink or a part as OneNote writes one (onepkg.h,
+*              ONE_FMT_LINK): a field code - a run of hidden text that begins
+*              with U+FDDF and HYPERLINK and a space, followed by a run of link
+*              text -, link text after a field code or after link text, or an
+*              address typed as text - else 0. The run's format is known to be
+*              one of the spec's (spec_check checked it before).
 *
 * Parameters:
 *
@@ -9209,6 +9575,7 @@ static int spec_tables(const one_outline_spec *spec)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-21  Bruli       Claude       New (hyperlinks)
+*   2026-12-21  Bruli       Claude       Link text only after its field code; an address typed as text
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9239,7 +9606,16 @@ static int spec_link_ok(const one_outline_spec *spec, const one_para *p, uint32_
         }
         if (ok) {
             arr_get(&g, sizeof g, &spec->fmts, next.fmt);
-            ok = (g.flags & ONE_FMT_LINK) && !(g.flags & ONE_FMT_HIDDEN);
+            ok = link_text(&g) && !(g.flags & ONE_FMT_HIDDEN);
+        }
+    } else if (link_text(&f)) {
+        /* the run before it, checked already: its field code, or link text
+         * of the same link */
+        ok = k > 0;
+        if (ok) {
+            arr_get(&next, sizeof next, &spec->runs, p->run_at + k - 1u);
+            arr_get(&g, sizeof g, &spec->fmts, next.fmt);
+            ok = link_text(&g);
         }
     }
     return ok;
@@ -9250,21 +9626,19 @@ static int spec_link_ok(const one_outline_spec *spec, const one_para *p, uint32_
 *
 * Description: 1 if the outline spec keeps the rules one_pkg_put_outline names
 *              (onepkg.h): at least one paragraph and at most OL_PARAS_MAX;
-*              each of a level from 1 to one deeper than the paragraph before
-*              it (the first 1), at most ONE_LEVEL_MAX, of a known style and
-*              list; a paragraph not kept with its text inside the spec's text,
-*              of an even number of bytes, at most OL_TEXT_MAX, and its runs
-*              inside the spec's runs - at most OL_RUNS_MAX, none for an empty
-*              paragraph, else ending in ascending order at the text's end,
-*              each naming one of the spec's formats; each format with its
-*              known flags only, a size from 2 to 400 half-points or none, a
-*              font's name of printable ASCII padded with zeros; at most
-*              OL_FMTS_MAX formats; each new table as spec_tables says (a
-*              cell's paragraph steps from the one before it in its cell, not
-*              from the outline's); at most one new picture, of sizes from
-*              PIC_SIZE_MIN to PIC_SIZE_MAX and no text, and the spec's file a
-*              PNG or JPEG where there is one - none where there is not. 0
-*              otherwise, with the reason in *why.
+*              each of a level from 1 to ONE_LEVEL_MAX, of a known style and
+*              list, aligned only where it is a new text; a paragraph not kept
+*              with its text inside the spec's text, of an even number of
+*              bytes, at most OL_TEXT_MAX, and its runs inside the spec's runs
+*              - at most OL_RUNS_MAX, none for an empty paragraph, else ending
+*              in ascending order at the text's end, each naming one of the
+*              spec's formats; each format with its known flags only, a size
+*              from 2 to 400 half-points or none, a font's name of printable
+*              ASCII padded with zeros; at most OL_FMTS_MAX formats; each new
+*              table as spec_tables says; at most one new picture, of sizes
+*              from PIC_SIZE_MIN to PIC_SIZE_MAX and no text, and the spec's
+*              file a PNG or JPEG where there is one - none where there is not.
+*              0 otherwise, with the reason in *why.
 *
 * Parameters:
 *
@@ -9283,6 +9657,10 @@ static int spec_link_ok(const one_outline_spec *spec, const one_para *p, uint32_
 *   2026-12-21  Bruli       Claude       A cell's paragraph steps from its cell's; new tables checked (spec_tables)
 *   2026-12-21  Bruli       Claude       A new picture: one at most, its sizes, the spec's file
 *   2026-12-21  Bruli       Claude       Hidden text only as a link's field code, a link's text after it
+*   2026-12-21  Bruli       Claude       An address typed as text (ONE_FMT_ADDRESS)
+*   2026-12-22  Bruli       Claude       A paragraph's alignment
+*   2026-12-22  Bruli       Claude       Note tags (spec_tags)
+*   2026-12-22  Bruli       Claude       A paragraph several levels below the one before it
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9300,22 +9678,25 @@ static int spec_check(const one_outline_spec *spec, const struct dsc$descriptor 
     ARR_IN(&spec->paras);
     ARR_IN(&spec->runs);
     ARR_IN(&spec->fmts);
+    ARR_IN(&spec->tagdefs);
+    ARR_IN(&spec->tags);
     struct dsc$descriptor font;
     struct dsc64$descriptor field;
     one_fmt f;
     one_para p;
     one_run r;
     uint64_t tlen = spec->text.dsc64$pq_pointer ? spec->text.dsc64$q_length : 0;
-    uint32_t prev = 0;
     size_t i, k, j, npara = arr_count(&spec->paras), nrun = arr_count(&spec->runs), nfmt = arr_count(&spec->fmts);
     int ok = npara >= 1u && npara <= OL_PARAS_MAX && nfmt <= OL_FMTS_MAX;
 
     if (!ok) { ONE_WHY(why, "no paragraphs, more than 200, or more than 48 formats"); return 0; }
     for (k = 0; ok && k < nfmt; k++) {
         arr_get(&f, sizeof f, &spec->fmts, k);
-        /* hidden text only as a link's field code (onepkg.h, ONE_FMT_LINK) */
+        /* hidden text only as a link's field code, and an address typed as
+         * text a link that is not one (onepkg.h, ONE_FMT_LINK) */
         ok = (f.flags & ~ONE_FMT_ALL) == 0 && (f.size2 == 0 || (f.size2 >= 2u && f.size2 <= 400u)) &&
-             (!(f.flags & ONE_FMT_HIDDEN) || (f.flags & ONE_FMT_LINK));
+             (!(f.flags & (ONE_FMT_HIDDEN | ONE_FMT_ADDRESS)) || (f.flags & ONE_FMT_LINK)) &&
+             (f.flags & (ONE_FMT_HIDDEN | ONE_FMT_ADDRESS)) != (ONE_FMT_HIDDEN | ONE_FMT_ADDRESS);
         /* the name: printable ASCII up to its first zero (fmt_font), then
          * zeros to the end of the field */
         fmt_font(&font, &f);
@@ -9329,10 +9710,9 @@ static int spec_check(const one_outline_spec *spec, const struct dsc$descriptor 
     }
     for (i = 0; ok && i < npara; i++) {
         arr_get(&p, sizeof p, &spec->paras, i);
-        /* a cell's paragraph steps from the one before it in its cell
-         * (spec_tables), any other from the outline's paragraph before it */
-        ok = p.level >= 1u && p.level <= ONE_LEVEL_MAX && (p.in_table || p.level <= prev + 1u) &&
-             p.style < ONE_STYLE_COUNT && p.list <= ONE_LIST_NUMBER && p.keep <= 1u && p.pic <= 1u;
+        ok = p.level >= 1u && p.level <= ONE_LEVEL_MAX &&
+             p.style < ONE_STYLE_COUNT && p.list <= ONE_LIST_NUMBER && p.keep <= 1u && p.pic <= 1u &&
+             (p.align == ONE_ALIGN_LEFT || (p.align <= ONE_ALIGN_RIGHT && !p.keep && !p.rows && !p.pic));
         /* a new picture: no text, no table, its sizes in bounds (a NaN fails
          * every test) */
         ok = ok && (!p.pic || (!p.keep && !p.rows && !p.cols && p.text_len == 0 && p.nruns == 0 &&
@@ -9353,10 +9733,15 @@ static int spec_check(const one_outline_spec *spec, const struct dsc$descriptor 
             }
             ok = ok && last == units;
         }
-        if (!p.in_table) prev = p.level;
     }
     if (!ok) {
-        ONE_WHY(why, "a paragraph of a wrong level, style or list, or whose text, runs or links do not add up");
+        ONE_WHY(why, "a paragraph of a wrong level, style, list or alignment, or whose text, runs or links do not "
+                     "add up");
+        return 0;
+    }
+    if (!spec_tags(spec)) {
+        ONE_WHY(why, "a note tag of a wrong label, shape or number, on a paragraph kept, or whose definition is not "
+                     "named");
         return 0;
     }
     if (!spec_tables(spec)) {
@@ -9372,6 +9757,50 @@ static int spec_check(const one_outline_spec *spec, const struct dsc$descriptor 
         return 0;
     }
     return 1;
+}
+
+/*
+* Function: spec_parent
+*
+* Description: The parent of paragraph i of spec in the outline's tree: the
+*              last paragraph before it of a lower level - in the outline or,
+*              for a cell's paragraph, in its cell -, as its place in the
+*              spec's; the number of paragraphs for one that is the outline's
+*              own child, and one more than that for one that is its cell's
+*              (ch_table finds them by it).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       spec       one_outline_spec *  const           IN
+*       i          size_t              -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if spec is not
+*               a valid one_outline_spec.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New: out of ch_outline (levels that step more than one)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t spec_parent(const one_outline_spec *spec, size_t i)
+{
+    BLK_IN(spec, one_outline_spec);
+    one_para p, q;
+    size_t j = i, npara = arr_count(&spec->paras), parent;
+    int found = 0, here = 1;
+    arr_get(&p, sizeof p, &spec->paras, i);
+    while (here && !found && j > 0) {
+        j--;
+        arr_get(&q, sizeof q, &spec->paras, j);
+        if (q.in_table == p.in_table && q.cell == p.cell) found = q.level < p.level;
+        else here = !p.in_table;    /* the cell began after q; an outline's go on past a table's */
+    }
+    parent = p.in_table ? npara + 1u : npara;
+    return found ? j : parent;
 }
 
 /*
@@ -9431,7 +9860,7 @@ static int w_image(pkw *w, nchange *ch, one_rand_fn rnd, const one_para *p, cons
 *              columns' widths (TableColumnWidths: their count in a byte, then
 *              a float each) and that none is locked (TableColumnsLocked: the
 *              count, then a bit a column), its rows; a row its cells; a cell
-*              the elements of its paragraphs of level 1 (parent: npara + 1,
+*              the elements of the paragraphs right in it (parent: npara + 1,
 *              the cell, for those; refs is room for the references, at least
 *              as many as there are paragraphs) and the layout of an outline.
 *              t32 the time (Time32). spec_check let only what fits through.
@@ -9454,6 +9883,7 @@ static int w_image(pkw *w, nchange *ch, one_rand_fn rnd, const one_para *p, cons
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-21  Bruli       Claude       New (tables)
+*   2026-12-22  Bruli       Claude       Its note tags
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9476,6 +9906,7 @@ static void ch_table(nchange *ch, const one_outline_spec *spec, size_t i, const 
     at = arr_sz(elem, i) + 1u;
     t = nobj_at(&ch->obj, at);
     nset_u32(t, PRID_LAST_MODIFIED, t32);
+    nset_tags(t, ch, spec, &p, t32);
     nset_u32(t, PRID_TABLE_ROWS, p.rows);
     nset_u32(t, PRID_TABLE_COLS, p.cols);
     nset_bool(t, PRID_TABLE_BORDERS, p.borders != 0u);
@@ -9508,7 +9939,7 @@ static void ch_table(nchange *ch, const one_outline_spec *spec, size_t i, const 
         for (c = 0; c < p.cols; c++) {
             m = nobj_at(&ch->obj, rowat + 1u + c);
             nset_u32(m, PRID_LAST_MODIFIED, t32);
-            /* its paragraphs of level 1, in their order */
+            /* the paragraphs that are its own children, in their order */
             n = 0;
             for (k = i + 1u; k < npara; k++) {
                 arr_get(&q, sizeof q, &spec->paras, k);
@@ -9540,18 +9971,16 @@ static void ch_table(nchange *ch, const one_outline_spec *spec, size_t i, const 
 *              its table, rows and cells after its element (ch_table,
 *              "tables"); a new picture's its picture and the picture's files
 *              (w_image, GUIDs from rnd), the files' data ch's BLOBs. Levels
-*              make the tree: a paragraph's parent is the last paragraph before
-*              it one level up, or the outline - for a cell's paragraph the
-*              last one of its cell, or the cell. The outline's own children -
-*              the paragraphs of level 1 - go to ch->kids: the new outline
-*              references them, a rewritten one gets them by w_set_children.
-*              made gets each paragraph's content after the change (as many as
-*              it has room for; an empty array: none). The texts are UTF-16LE;
-*              created a FILETIME (t32_of). 1, or 0 with the reason in w (no
-*              memory). What spec_check let through fits by design (NSET_DATA,
-*              NSET_REFS, spec_need): a set that does not fit, as an object
-*              more than counted (ch_new), is a program error and stops the
-*              process with a report.
+*              make the tree (spec_parent), and each element says how many it
+*              stands below its parent. The outline's own children go to
+*              ch->kids: the new outline references them, a rewritten one gets
+*              them by w_set_children. made gets each paragraph's content after
+*              the change (as many as it has room for; an empty array: none).
+*              The texts are UTF-16LE; created a FILETIME (t32_of). 1, or 0
+*              with the reason in w (no memory). What spec_check let through
+*              fits by design (NSET_DATA, NSET_REFS, spec_need): a set that
+*              does not fit, as an object more than counted (ch_new), is a
+*              program error and stops the process with a report.
 *
 * Parameters:
 *
@@ -9581,6 +10010,9 @@ static void ch_table(nchange *ch, const one_outline_spec *spec, size_t i, const 
 *   2026-12-20  Bruli       Claude       Each paragraph's authors and times on its element (Who wrote a paragraph)
 *   2026-12-21  Bruli       Claude       New tables: table, rows and cells (ch_table); cells' own levels
 *   2026-12-21  Bruli       Claude       A new picture paragraph: its picture and files (w_image)
+*   2026-12-22  Bruli       Claude       A paragraph's alignment
+*   2026-12-22  Bruli       Claude       Note tags: their definitions (w_tag_object), each paragraph's (nset_tags)
+*   2026-12-22  Bruli       Claude       A paragraph several levels below its parent (OutlineElementChildLevel)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9595,16 +10027,18 @@ static int ch_outline(pkw *w, nchange *ch, one_rand_fn rnd, const one_outline_sp
     unsigned int zone = w->p.zone;
     one_xguid styles_[ONE_STYLE_COUNT], fmts_[OL_FMTS_MAX], lists_[3], key, ref;
     unsigned char style_made_[ONE_STYLE_COUNT], fmt_made_[OL_FMTS_MAX], list_made_[3];
-    size_t stack_[ONE_LEVEL_MAX + 1u], cstack_[ONE_LEVEL_MAX + 1u];
-    struct dsc$descriptor_a styles, fmts, lists, style_made, fmt_made, list_made, stack, cstack;
+    struct dsc$descriptor_a styles, fmts, lists, style_made, fmt_made, list_made;
     struct dsc$descriptor_a parent, elem, refs, head;
     uint8_t ends_[4u * OL_RUNS_MAX];
     struct dsc64$descriptor ends_v, text;
     struct dsc$descriptor ends;
-    one_para p;
+    one_para p, up;
+    uint32_t step;
     one_run r;
     one_fmt f;
     olde o;
+    wtag g;
+    one_tagdef def;
     size_t i, k, j, n, outline_at = 0, nkids = 0, npara = arr_count(&spec->paras);
     uint32_t t32 = t32_of(created);
     nobj *m, *t;
@@ -9621,8 +10055,6 @@ static int ch_outline(pkw *w, nchange *ch, one_rand_fn rnd, const one_outline_sp
     ARR_OF(style_made, style_made_);
     ARR_OF(fmt_made, fmt_made_);
     ARR_OF(list_made, list_made_);
-    ARR_OF(stack, stack_);
-    ARR_OF(cstack, cstack_);
     dsc64_view(&ends_v, ends_, sizeof ends_);
     arr_view(&parent, (void *) 0, sizeof(size_t), 0);
     arr_view(&elem, (void *) 0, sizeof(size_t), 0);
@@ -9642,20 +10074,8 @@ static int ch_outline(pkw *w, nchange *ch, one_rand_fn rnd, const one_outline_sp
         ok = 0;
     }
 
-    /* the tree of levels: stack[l] is the last paragraph of level l of the
-     * outline, cstack[l] of the cell being read - a cell's paragraph of
-     * level 1 has the cell as its parent (npara + 1: ch_table finds them),
-     * one of the outline the outline (npara) */
-    for (i = 0; ok && i < npara; i++) {
-        arr_get(&p, sizeof p, &spec->paras, i);
-        if (p.in_table) {
-            arr_set_sz(&parent, i, p.level == 1u ? npara + 1u : arr_sz(&cstack, p.level - 1u));
-            arr_set_sz(&cstack, p.level, i);
-        } else {
-            arr_set_sz(&parent, i, p.level == 1u ? npara : arr_sz(&stack, p.level - 1u));
-            arr_set_sz(&stack, p.level, i);
-        }
-    }
+    /* the tree of levels (spec_parent) */
+    for (i = 0; ok && i < npara; i++) arr_set_sz(&parent, i, spec_parent(spec, i));
     /* the outline first, where it is new: its children are set below */
     if (ok && fresh) {
         outline_at = ch->nobj;
@@ -9687,6 +10107,19 @@ static int ch_outline(pkw *w, nchange *ch, one_rand_fn rnd, const one_outline_sp
         }
     }
 
+    /* the definitions of note tags the page has none of (ch_who), each
+     * once: every one the spec names is on one of its paragraphs
+     * (spec_tags) */
+    for (i = 0; ok && i < arr_count(&ch->tags); i++) {
+        arr_get(&g, sizeof g, &ch->tags, i);
+        if (!g.found) {
+            arr_get(&def, sizeof def, &spec->tagdefs, i);
+            w_tag_object(w, ch, spec, &def, &g.key);
+            g.found = 1;
+            arr_put(&ch->tags, i, &g, sizeof g);
+        }
+    }
+
     /* the user, where the name is known: the page's author object of that
      * name (ch_who), or a new one ("Who wrote a paragraph") */
     if (ok && ch->name.dsc64$q_length && !ch->has_author) {
@@ -9715,6 +10148,14 @@ static int ch_outline(pkw *w, nchange *ch, one_rand_fn rnd, const one_outline_sp
             nset_u32(t, PRID_LAST_MODIFIED, t32);
             arr_get(&key, sizeof key, &styles, p.style);
             nset_ref(t, PRID_PARA_STYLE, &key);
+            if (p.align != ONE_ALIGN_LEFT) {
+                /* as OneNote writes one that is not at the left: the text's
+                 * alignment, and the layout's twice - 1 left, 2 centre, 3
+                 * right there ([MS-ONE] 2.3.2) */
+                nset_small(t, PRID_PARA_ALIGN, p.align);
+                nset_u32(t, PRID_ALIGN_IN_PARENT, p.align + 1u);
+                nset_u32(t, PRID_ALIGN_SELF, p.align + 1u);
+            }
             dsc64_part(&text, &spec->text, p.text_at, p.text_len);
             nset_text(t, PRID_RICH_TEXT, &text);
             if (spec_formatted(spec, &p)) {
@@ -9733,6 +10174,7 @@ static int ch_outline(pkw *w, nchange *ch, one_rand_fn rnd, const one_outline_sp
                 arr_head(&head, &refs, p.nruns);
                 nset_refs(t, PRID_RUN_FORMATS, &head);
             }
+            nset_tags(t, ch, spec, &p, t32);
         }
     }
 
@@ -9751,7 +10193,14 @@ static int ch_outline(pkw *w, nchange *ch, one_rand_fn rnd, const one_outline_sp
          * that was there was made when it was; anything else is now */
         nset_u32(m, PRID_LAST_MODIFIED, p.keep && o.has_modified ? o.modified : t32);
         nset_u32(m, PRID_CREATION_TIME, o.has_created ? o.created : t32);
-        nset_small(m, PRID_CHILD_LEVEL, 1u);
+        /* how many levels below its parent: one nearly always; an outline
+         * and a cell are of level 0 */
+        step = p.level;
+        if (arr_sz(&parent, i) < npara) {
+            arr_get(&up, sizeof up, &spec->paras, arr_sz(&parent, i));
+            step -= up.level;
+        }
+        nset_small(m, PRID_CHILD_LEVEL, step);
         if (p.keep) mem_move(&key, &p.content, sizeof key);
         else mem_move(&key, &nobj_at(&ch->obj, arr_sz(&elem, i) + 1u)->key, sizeof key);
         nset_ref(m, PRID_CONTENT_CHILDREN, &key);
@@ -9810,20 +10259,75 @@ static int ch_outline(pkw *w, nchange *ch, one_rand_fn rnd, const one_outline_sp
 }
 
 /*
+* Function: w_file
+*
+* Description: File i of the picture of ch (0 its file, 1 its web version) as a
+*              new file data object: a new GUID from rnd, the extension ext
+*              (UTF-16, without a null) ended by a null, and its BLOB, whose
+*              data element is named by that GUID, numbered 1 (ch's pic_id or
+*              web_id, which w_emit_change writes it under) - where OneNote
+*              looks for a file's bytes (the comment "changes to a page"). The
+*              object, or NULL with the reason in w (no random bytes).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               IN/OUT
+*       ch         nchange *           -               IN/OUT
+*       rnd        one_rand_fn         -               IN
+*       i          size_t              -               IN
+*       ext        dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if ext is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw or ch is not a valid nchange.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New: out of w_image (a picture's files written anew)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static nobj *w_file(pkw *w, nchange *ch, one_rand_fn rnd, size_t i, const struct dsc64$descriptor *ext)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(ch, nchange);
+    DSC64_IN(ext);
+    uint8_t g[16];
+    nobj *f = ch_new(w, ch, JCID_PICTURE_FILE);
+    one_xguid id;
+    int ok = w_guid(rnd, &g);
+    if (ok) {
+        nset_guid(f, PRID_FDO_GUID, &g);
+        nset_text(f, PRID_FDO_EXT, ext);
+        mem_move(id.guid, g, sizeof id.guid);
+        id.n = 1;
+        f->blob = id;
+        f->has_blob = 1;
+        if (i == 0) ch->pic_id = id;
+        else ch->web_id = id;
+    } else {
+        W_FAIL(w, ONE_E_BADARG, "no random bytes for a new GUID");
+    }
+    return ok ? f : (nobj *) 0;
+}
+
+/*
 * Function: w_image
 *
 * Description: The objects of the new picture of paragraph p in ch (the comment
 *              "changes to a page" lists them), after the paragraph's element:
 *              the picture node, shown p's pic_w by pic_h, of the size nat_w by
 *              nat_h - no offset: its outline has the place -, and a file data
-*              object for each of ch's files - the picture's, and its web
-*              version where there is one - each with a new GUID from rnd, the
-*              extension ext (its first eight characters) ended by a null, and
-*              its BLOB, whose data element is named by that GUID, numbered 1
-*              (ch's pic_id and web_id, which w_emit_change writes it under).
-*              created a FILETIME (t32_of). 1, or 0 with the reason in w (no
-*              random bytes). Its sets are small and fixed: one that does not
-*              fit is a program error and stops the process with a report.
+*              object for each of ch's files (w_file) - the picture's, and its
+*              web version where there is one -, their extension ext (its first
+*              eight characters). created a FILETIME (t32_of). 1, or 0 with the
+*              reason in w (no random bytes). Its sets are small and fixed: one
+*              that does not fit is a program error and stops the process with
+*              a report.
 *
 * Parameters:
 *
@@ -9845,6 +10349,7 @@ static int ch_outline(pkw *w, nchange *ch, one_rand_fn rnd, const one_outline_sp
 *   Date        Designer    Coder        What was changed
 *   2026-12-21  Bruli       Claude       New (taken out of ch_picture: a picture in an outline)
 *   2026-12-21  Bruli       Claude       A file's BLOB named by its GUID, numbered 1; the extension with its null
+*   2026-12-22  Bruli       Claude       Its files by w_file
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9855,11 +10360,10 @@ static int w_image(pkw *w, nchange *ch, one_rand_fn rnd, const one_para *p, cons
     BLK_IN(w, pkw);
     BLK_IN(ch, nchange);
     DSC_IN(ext);
-    uint8_t e16_[16], g[16];
+    uint8_t e16_[16];
     struct dsc64$descriptor e16, e;
     size_t i, at = ch->nobj, n = ext->dsc$w_length < sizeof e16_ / 2u ? ext->dsc$w_length : sizeof e16_ / 2u;
     nobj *m = ch_new(w, ch, JCID_IMAGE), *f;
-    one_xguid id;
     int ok = 1;
 
     /* the extension in UTF-16, each character a code unit through the two
@@ -9873,26 +10377,13 @@ static int w_image(pkw *w, nchange *ch, one_rand_fn rnd, const one_para *p, cons
     nset_u32(m, PRID_MAX_HEIGHT, f32_bits(p->pic_h));
     nset_u32(m, PRID_PIC_WIDTH, f32_bits(p->nat_w));
     nset_u32(m, PRID_PIC_HEIGHT, f32_bits(p->nat_h));
+    /* the picture's node again by its place: ch->obj is not moved by ch_new,
+     * and the place says so of itself */
     for (i = 0; ok && i < ch->nblob; i++) {
-        f = ch_new(w, ch, JCID_PICTURE_FILE);
-        ok = w_guid(rnd, &g);
-        if (ok) {
-            nset_guid(f, PRID_FDO_GUID, &g);
-            nset_text(f, PRID_FDO_EXT, &e);
-            /* the BLOB named by the file's GUID, numbered 1: where OneNote
-             * looks for a file's bytes (the comment "changes to a page") */
-            mem_move(id.guid, g, sizeof id.guid);
-            id.n = 1;
-            f->blob = id;
-            if (i == 0) ch->pic_id = id;
-            else ch->web_id = id;
-            f->has_blob = 1;
-            /* the picture's node again by its place: ch->obj is not moved
-             * by ch_new, and the place says so of itself */
-            nset_ref(nobj_at(&ch->obj, at), i == 0 ? PRID_PIC_FILE : PRID_PIC_WEB, &f->key);
-        }
+        f = w_file(w, ch, rnd, i, &e);
+        ok = f != (nobj *) 0;
+        if (ok) nset_ref(nobj_at(&ch->obj, at), i == 0 ? PRID_PIC_FILE : PRID_PIC_WEB, &f->key);
     }
-    if (!ok && w->st == ONE_S_OK) W_FAIL(w, ONE_E_BADARG, "no random bytes for a new GUID");
     return ok;
 }
 
@@ -10039,6 +10530,7 @@ static void w_emit_change(pkw *w, const nchange *ch, const wsplit *sp)
 *   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       The paragraphs' old elements and the user's name made ready (authors)
+*   2026-12-22  Bruli       Claude       The change's table of note tags begins empty
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10076,6 +10568,7 @@ static int ch_begin(pkw *w, one_pkg_edit *pe, nchange **ch, unsigned int zone, c
     arr_view(&c->obj, (void *) 0, sizeof(nobj), 0);
     arr_view(&c->kids, (void *) 0, sizeof(one_xguid), 0);
     arr_view(&c->old, (void *) 0, sizeof(olde), 0);
+    arr_view(&c->tags, (void *) 0, sizeof(wtag), 0);
     dsc64_init(&c->name);
     c->next = CH_OBJ;
     *ch = c;
@@ -10189,6 +10682,7 @@ static int ch_finish(pkw *w, const nchange *ch, const wsplit *sp, struct dsc64$d
 *   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
 *   2026-12-18  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-20  Bruli       Claude       Frees what was read of the old elements (authors)
+*   2026-12-22  Bruli       Claude       Gives the table of note tags back
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10207,6 +10701,7 @@ static unsigned int ch_end(pkw *w, nchange *ch, const struct dsc64$descriptor *o
         arr_free1(&ch->obj, zone);
         arr_free1(&ch->kids, zone);
         arr_free1(&ch->old, zone);
+        arr_free1(&ch->tags, zone);
         /* no block any more, before its memory goes back (dsc.h) */
         mem_fill(&ch->blk, 0, sizeof ch->blk);
         zfree(zone, ch);
@@ -10227,9 +10722,10 @@ static unsigned int ch_end(pkw *w, nchange *ch, const struct dsc64$descriptor *o
 *              outline where it is new (fresh), a style per style its new texts
 *              use, a format per format its formatted runs use, a list item per
 *              kind of list, an element per paragraph and a text per paragraph
-*              not kept - and an author object where the user's name is known
-*              (named; counted whether or not the page has one already, which
-*              is not known before the section is read).
+*              not kept; an author object where the user's name is known
+*              (named), and a definition for each note tag the spec names by
+*              what it is - both counted whether or not the page has them
+*              already, which is not known before the section is read.
 *
 * Parameters:
 *
@@ -10249,6 +10745,7 @@ static unsigned int ch_end(pkw *w, nchange *ch, const struct dsc64$descriptor *o
 *   2026-12-20  Bruli       Claude       Room for the user's author object
 *   2026-12-21  Bruli       Claude       A new table counted: its element, table, rows and cells
 *   2026-12-21  Bruli       Claude       A new picture counted: element, picture, its files
+*   2026-12-22  Bruli       Claude       Definitions of note tags counted
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10260,6 +10757,7 @@ static size_t spec_need(const one_outline_spec *spec, int fresh, int named)
     struct dsc$descriptor_a style, fmt, list;
     one_para p;
     one_run r;
+    one_tagdef d;
     size_t i, k, n = (fresh ? 1u : 0u) + (named ? 1u : 0u), npara = arr_count(&spec->paras);
 
     mem_fill(style_, 0, sizeof style_);
@@ -10268,6 +10766,11 @@ static size_t spec_need(const one_outline_spec *spec, int fresh, int named)
     ARR_OF(style, style_);
     ARR_OF(fmt, fmt_);
     ARR_OF(list, list_);
+    /* a definition of a note tag named by what it is may be a new object */
+    for (i = 0; i < arr_count(&spec->tagdefs); i++) {
+        arr_get(&d, sizeof d, &spec->tagdefs, i);
+        n += d.known ? 0u : 1u;
+    }
     for (i = 0; i < npara; i++) {
         arr_get(&p, sizeof p, &spec->paras, i);
         /* the element; a text, a table with its rows and cells, or a
@@ -10456,6 +10959,7 @@ unsigned int one_pkg_put_outline(unsigned int zone, const struct dsc64$descripto
 *   2026-12-20  Bruli       Claude       The paragraphs' author: the user (Who wrote a paragraph)
 *   2026-12-21  Bruli       Claude       The spec's widths: none (no table)
 *   2026-12-21  Bruli       Claude       The spec's picture: none
+*   2026-12-22  Bruli       Claude       Its spec has no note tags (empty tables)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10521,6 +11025,8 @@ unsigned int one_pkg_new_outline(unsigned int zone, const struct dsc64$descripto
     mem_move(&spec.runs, &runs, sizeof spec.runs);
     arr_view(&spec.fmts, &plain, sizeof plain, 1);
     arr_view(&spec.widths, (void *) 0, sizeof(float), 0);
+    arr_view(&spec.tagdefs, (void *) 0, sizeof(one_tagdef), 0);
+    arr_view(&spec.tags, (void *) 0, sizeof(one_tag_ref), 0);
     dsc64_init(&spec.pic);
     dsc64_init(&spec.web);
     (void) dsc_view(&spec.ext, (const void *) 0, 0);
@@ -10574,6 +11080,7 @@ unsigned int one_pkg_new_outline(unsigned int zone, const struct dsc64$descripto
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (pictures dropped on a page, through cobalt)
 *   2026-12-21  Bruli       Claude       As OneNote inserts one: in a new outline, by the user (author)
+*   2026-12-22  Bruli       Claude       Its spec has no note tags (empty tables)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10618,6 +11125,8 @@ unsigned int one_pkg_new_picture(unsigned int zone, const struct dsc64$descripto
     arr_view(&spec.runs, (void *) 0, sizeof(one_run), 0);
     arr_view(&spec.fmts, (void *) 0, sizeof(one_fmt), 0);
     arr_view(&spec.widths, (void *) 0, sizeof(float), 0);
+    arr_view(&spec.tagdefs, (void *) 0, sizeof(one_tagdef), 0);
+    arr_view(&spec.tags, (void *) 0, sizeof(one_tag_ref), 0);
     dsc64_init(&spec.pic);
     dsc64_init(&spec.web);
     if (pic->dsc64$pq_pointer) dsc64_part(&spec.pic, pic, 0, pic->dsc64$q_length);
@@ -10939,6 +11448,381 @@ unsigned int one_pkg_move(unsigned int zone, const struct dsc64$descriptor *file
         arr_head(&sp.kids, &ch->kids, 0);
         if (w_set_place(&w, &ch->pset, &ch->nref, &sp, x, y)) ch_finish(&w, ch, &sp, out);
     }
+    return ch_end(&w, ch, out, why);
+}
+
+/* ---- a picture's files written anew, through cobalt ---------------------------
+ *
+ * The repair of a picture whose files OneNote for Windows does not find
+ * (onepkg.h, one_pkg_refile): the picture's node declared again with the same
+ * property set, byte for byte, but with two new file data objects in the
+ * place of the two it references, each with its BLOB as OneNote writes one
+ * (w_file) - the bytes those the section holds. New objects rather than the
+ * old ones changed: OneNote keeps what it could not find under the old
+ * file's GUID, and a file under a GUID of its own is one it asks for. */
+
+/* what is read of the picture before: the reader's sink of two passes over
+ * the section, the first for the objects the picture references, the second
+ * for those. It holds descriptors, so it is a control block (dsc.h, "control
+ * blocks"): made in ch_files, checked in each callback it is handed to. */
+#define CHFILES_MAX 2u
+typedef struct {
+    blk_head  blk;               /* block id, length (dsc.h, "control blocks") */
+    onestore  st;                /* a view of the answer: the property sets   */
+    one_xguid space, pic;        /* the page's object space, the picture      */
+    int       in_space;          /* the objects handed on now are its         */
+    int       second;            /* the second pass                           */
+    size_t    nref;              /* how many objects the picture references   */
+    one_xguid ref_[CHFILES_MAX];
+    struct dsc64$descriptor file, web;  /* the files' bytes, in that order    */
+    struct dsc64$descriptor ext; /* the first one's extension: a view of the
+                                  * answer, UTF-16 as the file has it         */
+    int       first;             /* the set walked now is the first file's    */
+} chfiles;
+#define chfiles_BID BLK$K_CHFILES
+
+/*
+* Function: files_prop
+*
+* Description: One property of a picture's first file data object (the walk's
+*              callback, one_propset_parse): its extension kept in c->ext.
+*              Always 1: the walk goes on.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       prid       uint32_t            -               IN
+*       type       uint8_t             -               IN
+*       data       dsc64$descriptor *  const           IN
+*       at         size_t              -               IN
+*       user       void *              -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if data is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a picture's files written anew)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int files_prop(uint32_t prid, uint8_t type, const struct dsc64$descriptor *data, size_t at, void *user)
+{
+    DSC64_IN(data);
+    chfiles *c = (chfiles *) user;
+    BLK_IN(c, chfiles);
+    (void) at;
+    if (prid == PRID_FDO_EXT && type == ONE_PT_LEN_DATA) dsc64_part(&c->ext, data, 0, data->dsc64$q_length);
+    return 1;
+}
+
+/*
+* Function: files_space
+*
+* Description: The reader's call where an object space begins
+*              (one_pkg_sink.space): whether it is the page's. 1: go on.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       user       void *       -               IN/OUT
+*       osid       one_xguid *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a picture's files written anew)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int files_space(void *user, const one_xguid *osid)
+{
+    chfiles *c = (chfiles *) user;
+    BLK_IN(c, chfiles);
+    c->in_space = xeq(osid, &c->space);
+    return 1;
+}
+
+/*
+* Function: files_object
+*
+* Description: The reader's call for each object (one_pkg_sink.object): in the
+*              first pass the picture's own references, as many as there is
+*              room for and their number; in the second the bytes of each file
+*              data object among them, and the extension of the first. A later
+*              declaration, which the reader hands on after the earlier ones,
+*              in the place of an earlier one. 1: go on.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       user       void *            -               IN/OUT
+*       obj        one_pkg_object *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if obj is not a
+*               valid one_pkg_object.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a picture's files written anew)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int files_object(void *user, const one_pkg_object *obj)
+{
+    BLK_IN(obj, one_pkg_object);
+    chfiles *c = (chfiles *) user;
+    BLK_IN(c, chfiles);
+    struct dsc$descriptor_a refs;
+    const struct dsc$descriptor *why = NULL;
+    one_xguid g;
+    size_t i;
+    ARR_OF(refs, c->ref_);
+    if (c->in_space && !c->second && obj->jcid == JCID_IMAGE && xeq(&obj->key, &c->pic)) {
+        c->nref = arr_count(&obj->refs);
+        for (i = 0; i < c->nref && i < CHFILES_MAX; i++) {
+            arr_get(&g, sizeof g, &obj->refs, i);
+            arr_put(&refs, i, &g, sizeof g);
+        }
+    } else if (c->in_space && c->second && obj->jcid == JCID_PICTURE_FILE) {
+        for (i = 0; i < c->nref; i++) {
+            arr_get(&g, sizeof g, &refs, i);
+            if (xeq(&g, &obj->key)) {
+                dsc64_part(i == 0 ? &c->file : &c->web, &obj->blob, 0, obj->blob.dsc64$q_length);
+                if (i == 0) (void) one_propset_parse(&c->st, obj->pset, files_prop, c, &why);
+            }
+        }
+    }
+    return 1;
+}
+
+/*
+* Function: ch_files
+*
+* Description: The files of the picture pic of the page's object space, read
+*              from the cobalt answer file: their bytes in ch (pic, web and
+*              nblob, as w_emit_change writes a picture's) and the extension of
+*              the first in ext, without the null it may end with. 1, or 0 with
+*              the reason in w: a picture that references no file or more than
+*              two objects, or one whose bytes or extension the section does
+*              not have, is none this writes anew.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               IN/OUT
+*       ch         nchange *           -               IN/OUT
+*       file       dsc64$descriptor *  const           IN
+*       space      one_xguid *         const           IN
+*       pic        one_xguid *         const           IN
+*       ext        dsc64$descriptor *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw or ch is not a valid nchange.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a picture's files written anew)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int ch_files(pkw *w, nchange *ch, const struct dsc64$descriptor *file, const one_xguid *space,
+                    const one_xguid *pic, struct dsc64$descriptor *ext)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(ch, nchange);
+    DSC64_IN(file);
+    one_pkg_sink sink = { files_space, files_object };
+    const struct dsc$descriptor *why = NULL;
+    chfiles c;
+    uint64_t n;
+    int ok;
+
+    dsc64_init(ext);
+    mem_fill(&c, 0, sizeof c);
+    blk_init(&c.blk, chfiles_BID, sizeof c);
+    onestore_view(&c.st, file);
+    mem_move(&c.space, space, sizeof c.space);
+    mem_move(&c.pic, pic, sizeof c.pic);
+    dsc64_init(&c.file);
+    dsc64_init(&c.web);
+    dsc64_init(&c.ext);
+    ok = one_pkg_read_cobalt(w->p.zone, file, &sink, &c, (one_pkg_stats *) 0, &why);
+    if (ok && c.nref >= 1u && c.nref <= CHFILES_MAX) {
+        c.second = 1;
+        ok = one_pkg_read_cobalt(w->p.zone, file, &sink, &c, (one_pkg_stats *) 0, &why);
+    }
+    if (!ok) {
+        W_FAIL(w, ONE_E_CORRUPT, "cobalt: the page's pictures cannot be read");
+    } else {
+        /* the extension's characters: whole ones, without a null at the end */
+        n = c.ext.dsc64$q_length & ~(uint64_t) 1u;
+        if (n && rd_le16(&c.ext, n - 2u) == 0u) n -= 2u;
+        ok = c.nref >= 1u && c.nref <= CHFILES_MAX && c.file.dsc64$q_length && (c.nref < 2u || c.web.dsc64$q_length) &&
+             n >= 4u && n <= 16u;
+        if (ok) {
+            dsc64_part(ext, &c.ext, 0, n);
+            dsc64_part(&ch->pic, &c.file, 0, c.file.dsc64$q_length);
+            if (c.nref == 2u) dsc64_part(&ch->web, &c.web, 0, c.web.dsc64$q_length);
+            ch->nblob = c.nref;
+        } else {
+            W_FAIL(w, ONE_E_UNSUPPORTED, "cobalt: a picture without its files in the section, or with more than two");
+        }
+    }
+    /* no block any more, before its memory goes back (dsc.h) */
+    mem_fill(&c.blk, 0, sizeof c.blk);
+    return ok;
+}
+
+/*
+* Function: w_refile
+*
+* Description: The picture's node (w->ob, element 0) with new files: its
+*              property set copied as it is into ch's pset, the new file data
+*              objects made (w_file, as many as it references), and sp saying
+*              that their identities stand in its arrays where those of the old
+*              ones stood (w_redeclared_group). 1, or 0 with the reason in w: a
+*              node that references anything else, or an object space, is none
+*              this writes anew.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               IN/OUT
+*       ch         nchange *           -               IN/OUT
+*       rnd        one_rand_fn         -               IN
+*       ext        dsc64$descriptor *  const           IN
+*       sp         wsplit *            -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if ext is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw or ch is not a valid nchange.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a picture's files written anew)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int w_refile(pkw *w, nchange *ch, one_rand_fn rnd, const struct dsc64$descriptor *ext, wsplit *sp)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(ch, nchange);
+    DSC64_IN(ext);
+    struct dsc64$descriptor part;
+    const nobj *f;
+    one_xguid g;
+    size_t i;
+    wobj o;
+    cur c;
+    int ok, done;
+
+    arr_get(&o, sizeof o, &w->ob, 0);
+    if (o.nref != ch->nblob || o.ncell != 0) {
+        W_FAIL(w, ONE_E_UNSUPPORTED, "cobalt: the picture's references are not its files alone");
+        return 0;
+    }
+    /* its references, all of which the new ones replace */
+    cur_init(&w->p, &c, o.arrays_at, o.arrays_end);
+    sp->nref = c_cu64(&w->p, &c);
+    sp->after_count = sp->ins_at = c.at;
+    for (i = 0; i < ch->nblob && !c.bad; i++) c_xguid(&w->p, &c, &g);
+    sp->skip_end = c.at;
+    sp->arrays_end = o.arrays_end;
+    if (c.bad || sp->nref != o.nref) {
+        W_FAIL(w, ONE_E_CORRUPT, "cobalt: the picture's references do not match its property set");
+        return 0;
+    }
+    arr_free1(&ch->kids, w->p.zone);
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&ch->kids, sizeof(one_xguid), ch->nblob, w->p.zone)) ||
+        !$VMS_STATUS_SUCCESS(dsc64_get1(&ch->pset, (uint64_t) o.pset_len, w->p.zone))) {
+        W_FAIL(w, ONE_E_NOMEM, "out of memory");
+        return 0;
+    }
+    dsc64_part(&part, &w->p.file, o.pset_at, o.pset_len);
+    done = dsc64_put(&ch->pset, 0, &part);
+    PROGRAM_ERROR_IF(!done, "a picture's property set does not fit its copy");
+    ch->nref = o.nref;
+    for (i = 0, ok = 1; ok && i < ch->nblob; i++) {
+        f = w_file(w, ch, rnd, i, ext);
+        ok = f != (const nobj *) 0;
+        if (ok) {
+            arr_put(&ch->kids, i, &f->key, sizeof f->key);
+            done = nset_done(nobj_at(&ch->obj, i));
+            PROGRAM_ERROR_IF(!done, "a picture's file does not fit its property set");
+        }
+    }
+    arr_head(&sp->kids, &ch->kids, ch->nblob);
+    return ok;
+}
+
+/*
+* Function: one_pkg_refile
+*
+* Description: The Put Changes request writing the files of the picture pic
+*              anew (onepkg.h; the comment "a picture's files written anew"):
+*              the section read and the picture's node found (ch_begin), its
+*              files' bytes read (ch_files), the node with new files made
+*              (w_refile), the request written (ch_finish).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       rnd        one_rand_fn         -               IN
+*       space      one_xguid *         const           IN
+*       pic        one_xguid *         const           IN
+*       out        dsc64$descriptor *  -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (pictures of 1.0.1220 to 1.0.1540 repaired)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_pkg_refile(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                            const one_xguid *space, const one_xguid *pic, struct dsc64$descriptor *out,
+                            const struct dsc$descriptor **why)
+{
+    DSC64_IN_OPT(file);
+    pkw w;
+    one_pkg_edit pe;
+    nchange *ch = (nchange *) 0;
+    struct dsc64$descriptor ext;
+    wsplit sp;
+
+    if (!out) { ONE_WHY(why, "no place for the request"); return ONE_E_BADARG; }
+    dsc64_init(out);
+    if (!file || !rnd || !space || !pic) {
+        ONE_WHY(why, "no section, no picture, or no random source for new GUIDs");
+        return ONE_E_BADARG;
+    }
+    if (!one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
+    mem_fill(&sp, 0, sizeof sp);
+    if (ch_begin(&w, &pe, &ch, zone, file, rnd, space, pic, CHFILES_MAX) &&
+        ch_files(&w, ch, file, space, pic, &ext) && w_refile(&w, ch, rnd, &ext, &sp))
+        ch_finish(&w, ch, &sp, out);
     return ch_end(&w, ch, out, why);
 }
 

@@ -62,8 +62,8 @@
  *                                 section, saved into it (h_onenote_save)
  *
  *   GET  /oo/static/<version>/... viewer.css, start.js, editor.css,
- *                                 editor.js, slides.js, onenote.js, the
- *                                 logo and the icon (ASSET)
+ *                                 editor.js, slides.js, onenote.js,
+ *                                 onetags.css, the logo and the icon (ASSET)
  *   GET  /favicon.ico             the icon, where browsers look unasked
  *
  * The frame page of a view is plain HTML without any script: the document
@@ -110,6 +110,7 @@ static const $DESCRIPTOR64_A(a_editor_css, web_editor_css);
 static const $DESCRIPTOR64_A(a_editor_js, web_editor_js);
 static const $DESCRIPTOR64_A(a_slides_js, web_slides_js);
 static const $DESCRIPTOR64_A(a_onenote_js, web_onenote_js);
+static const $DESCRIPTOR64_A(a_onetags_css, web_onetags_css);
 static const $DESCRIPTOR64_A(a_logo_png, systime_logo_png);
 static const $DESCRIPTOR64_A(a_favicon_ico, favicon_ico);
 #include "lo_profile.h"
@@ -7865,6 +7866,9 @@ done:
 *   2026-12-21  Bruli       Claude       Search this page where the view edits; no grey search box or pin
 *   2026-12-21  Bruli       Claude       The search box's hint not cut: field, count and magnifier in a row
 *   2026-12-21  Bruli       Claude       Hyperlinks blue, underlined; the read-only view opens them in a new page
+*   2026-12-21  Bruli       Claude       What cannot be used left out, not grey: no band in the read-only view
+*   2026-12-22  Bruli       Claude       The bar that offers to repair a picture OneNote does not show
+*   2026-12-22  Bruli       Claude       The drawings of the note tags: a stylesheet of this server
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7874,18 +7878,14 @@ static void onenote_document(rq *r, session *s, long want)
     BLK_IN(s, session);
     static const $DESCRIPTOR(ct_html, "text/html; charset=utf-8");
     /* the read-only view: no script, no form, nothing loaded but its
-     * pictures (data:) - a sandbox that lets only a link of a page open in
+     * pictures (data:) and this server's stylesheets - the drawings of the
+     * note tags (h_tags), the colours of its tabs (below) -, a sandbox that lets only a link of a page open in
      * a page of its own (allow-popups; onehtml.c, link_open: http, https,
      * mailto, ftp, target _blank) and that page leave the sandbox, as a
      * page opened from OneNote is an ordinary page (allow-popups-to-escape-
      * sandbox); without them a click on a link did nothing */
-    static const $DESCRIPTOR(csp_one, "default-src 'none'; img-src data:; style-src 'unsafe-inline'; "
+    static const $DESCRIPTOR(csp_one, "default-src 'none'; img-src data:; style-src 'unsafe-inline' 'self'; "
                                       "sandbox allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self' ");
-    /* ... of a page that asks for the colours of its tabs (below): the one
-     * thing it loads is a stylesheet of this server */
-    static const $DESCRIPTOR(csp_one_ahead, "default-src 'none'; img-src data:; style-src 'unsafe-inline' 'self'; "
-                                            "sandbox allow-popups allow-popups-to-escape-sandbox; "
-                                            "frame-ancestors 'self' ");
     static const $DESCRIPTOR(h_head, "<!DOCTYPE html>\n<html lang=\"");
     static const $DESCRIPTOR(h_rtl, "\" dir=\"rtl");
     static const $DESCRIPTOR(h_title, "\"><head><meta charset=\"utf-8\"><title>");
@@ -7917,14 +7917,13 @@ static void onenote_document(rq *r, session *s, long want)
      * their look in each paragraph's style attribute, its list's marker
      * drawn in front of it from data-n). Lists in Segoe UI 10 pt (13.33 px: OneNote Online's
      * names measure 5 % narrower than at 14 px, every one of them). Over
-     * the tabs and the page list a band 80 px high, as OneNote Online has
-     * it: "+ Section" over the tabs, "+ Page" over the page list - inactive
-     * here, grey, no link and no form control, its tooltip saying why: the
-     * view is read-only. Where the view edits, the search box "Search this
-     * page" stands above "+ Page" (web/onenote.js, "Search this page"); in
-     * the read-only view there is none, not a grey one: a search needs
-     * script, which the read-only view's policy does not allow (the
-     * browser's own search finds text there). The
+     * the tabs and the page list, where the view edits, a band 80 px high, as
+     * OneNote Online has it: "+ Section" over the tabs, the search box
+     * "Search this page" and "+ Page" over the page list (web/onenote.js) -
+     * each only where it can be used. The read-only view has no band: it
+     * adds nothing, and a search needs script, which its policy does not
+     * allow (the browser's own search finds text there); what cannot be
+     * used is left out, not shown grey. The
      * band is drawn with the place, size and icons of OneNote Online's, so
      * that the rows below it stand where they stand there (the first at 90
      * px); the page beside it begins at the top, as there. The colours are the
@@ -7937,7 +7936,7 @@ static void onenote_document(rq *r, session *s, long want)
         "html,body{margin:0;height:100%}"
         "body{font:14px/1.3 \"Segoe UI\",\"Segoe UI Web (West European)\",-apple-system,Carlito,Arial,"
         "sans-serif;color:#262626;background:#fff}"
-        ".one{display:grid;grid-template-columns:130px 222px minmax(0,1fr);grid-template-rows:80px minmax(0,1fr);"
+        ".one{display:grid;grid-template-columns:130px 222px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);"
         "height:100vh}"
         ".tabs,.plist,.bt,.bp{font-size:13.33px}"
         ".tabs{grid-column:1;grid-row:2;overflow:auto;padding:10px 0}"
@@ -7961,17 +7960,16 @@ static void onenote_document(rq *r, session *s, long want)
         ".plist a{display:block;height:40px;line-height:40px;margin-inline-start:8px;padding:0;"
         "padding-inline-start:12px;color:#262626;text-decoration:none;white-space:nowrap;overflow:hidden}"
         ".plist a.l2{padding-inline-start:32px}.plist a.l3{padding-inline-start:52px}"
-        /* the band: entries of OneNote Online's, measured from it - "+"
-         * icons of 10 x 10 px with strokes of 2, the labels 26 px (27 over
-         * the page list) after the icon's place, the rows' middle at 72 px;
-         * the search box 171 x 27 px at (10, 19), its text 5 px in, the
-         * magnifier 13 x 12 px at its end. Grey for what cannot be used,
-         * OneNote's colour for it. The search box (where the view edits):
-         * the text typed in it, then which of how many places found (cnt),
+        /* the band (where the view edits): entries of OneNote Online's,
+         * measured from it - "+" icons of 10 x 10 px with strokes of 2, the
+         * labels 26 px (27 over the page list) after the icon's place, the
+         * rows' middle at 72 px; the search box 171 x 27 px at (10, 19),
+         * its text 5 px in, the magnifier 13 x 12 px at its end. The search
+         * box: the text typed in it, then which of how many places found (cnt),
          * before the magnifier, which goes to the next - OneNote Online's
          * pin and the arrow of its scopes left out: this search has one
          * scope, the page, and nothing to pin. */
-        ".bt,.bp{position:relative;color:#a6a6a6;cursor:default;user-select:none}"
+        ".bt,.bp{position:relative;height:80px;cursor:default;user-select:none}"
         ".bt{grid-column:1;grid-row:1}"
         ".bp{grid-column:2;grid-row:1;border-inline-end:2px solid #fefefe}"
         ".add{position:absolute;top:56px;inset-inline-start:0;height:32px;line-height:32px;"
@@ -8027,6 +8025,10 @@ static void onenote_document(rq *r, session *s, long want)
         ".el p[data-n]{position:relative;padding-inline-start:24px}"
         ".el p[data-n]::before{content:attr(data-n);position:absolute;inset-inline-start:0}"
         ".el img{display:block}.el p.pic{margin:0}"
+        /* a paragraph centred or at the outline's right edge (onehtml.c,
+         * data-al: ONE_ALIGN_*), a picture in its paragraph as the text */
+        ".el [data-al=\"1\"]{text-align:center}.el [data-al=\"2\"]{text-align:right}"
+        ".el [data-al] img{margin-left:auto}.el [data-al=\"1\"] img{margin-right:auto}"
         /* a hyperlink (onehtml.c, link_open) as OneNote shows one: blue and
          * underlined, unless its text has a colour of its own (a span in
          * it); the hand only over one the browser may open (href) */
@@ -8134,8 +8136,6 @@ static void onenote_document(rq *r, session *s, long want)
                                       ".rtab{height:30px;border:0;background:none;padding:0 13px;font:inherit;"
                                       "color:#262626;cursor:pointer}"
                                       ".rtab.on{background:#fff;color:#7719aa}"
-                                      ".rtab:disabled{color:#a6a6a6;cursor:default}"
-                                      ".rtell{margin-inline-start:40px;color:#a6a6a6;white-space:nowrap}"
                                       /* how the last save went, in the row's free width before the
                                        * arrow (onenote.js, say: a long text cut short, whole in its
                                        * tooltip); Save at the row's start */
@@ -8205,6 +8205,14 @@ static void onenote_document(rq *r, session *s, long want)
                                       ".findhl i.cur{background:rgba(255,140,0,.45)}"
                                       "@supports (mix-blend-mode:multiply){.findhl{mix-blend-mode:multiply}"
                                       ".findhl i{background:#fff176}.findhl i.cur{background:#ffb74d}}"
+                                      /* a picture OneNote for Windows does not show (onenote.js,
+                                       * repairBar): said over the page, in the yellow Office says
+                                       * such things in */
+                                      ".lost{display:flex;align-items:center;gap:12px;margin:8px 16px 0 48px;padding:6px 10px;"
+                                      "background:#fff4ce;border:1px solid #f2e0a0;font-size:13.33px;color:#323130}"
+                                      ".lost button{flex:none;font:inherit;padding:2px 14px;border:1px solid #8a8886;"
+                                      "background:#fff;cursor:pointer}"
+                                      ".lost button:hover{background:#f3f2f1}.lost button:disabled{opacity:.5;cursor:default}"
                                       ".el p.pic.picked img{outline:2px solid #7719aa;outline-offset:1px}"
                                       ".page[data-g] .el[contenteditable] p.pic img{cursor:default}"
                                       ".el.unsaved{border-color:#a4262c}"
@@ -8259,8 +8267,15 @@ static void onenote_document(rq *r, session *s, long want)
                                       ".el.chosen{border-color:#7719aa;outline:1px dashed #7719aa;outline-offset:2px}"
                                       ".inkspace{position:absolute;display:none;box-sizing:border-box;"
                                       "border:1px dashed #7719aa;background:rgba(119,25,170,.08);pointer-events:none}"
-                                      ".rcol .rarrange,.rcol .rrotate{width:auto}"
-                                      ".rarrange .rbtn,.rrotate .rbtn{display:flex;width:100%;white-space:nowrap}"
+                                      ".rcol .rarrange,.rcol .rrotate,.rcol .ralign{width:auto}"
+                                      ".rarrange .rbtn,.rrotate .rbtn,.ralign .rbtn,.rtags .rbtn{display:flex;"
+                                      "width:100%;white-space:nowrap}"
+                                      /* the note tags' menu (onenote.js, tagMenu), a tag's drawing before
+                                       * its name; the hand over a check box of the page */
+                                      ".rcol .rtags{top:66px;width:230px;max-height:420px;overflow:auto}"
+                                      ".rtagi{flex:none;width:16px;height:16px;background-repeat:no-repeat}"
+                                      ".rtagrm{border-top:1px solid #e1e1e1}"
+                                      "body.overtag .el [data-tg]{cursor:pointer}"
                                       ".ink.unsaved polyline{stroke-dasharray:150 100}"
                                       "body.inking .grip{display:none!important}"
                                       ".rpen{height:24px;min-width:0;padding:0 2px}.rpen svg{display:block}"
@@ -8276,7 +8291,19 @@ static void onenote_document(rq *r, session *s, long want)
                                       ".inkprev{display:flex;align-items:center;justify-content:center;height:30px;"
                                       "margin:6px 0;border:1px solid #e1e1e1}"
                                       ".inkbtns{justify-content:flex-end;gap:6px}"
-                                      "@media print{.rib,.stat,.tabs,.plist,.bt,.bp,.findhl{display:none}"
+                                      /* Link (onenote.js, linkDialog): under the ribbon, which it is a
+                                       * part of - a new outline being written is not left for it */
+                                      ".linkdlg{top:100%;width:320px;padding:10px}"
+                                      ".linkdlg label{display:block;margin-bottom:8px}"
+                                      ".linkdlg input{display:block;box-sizing:border-box;width:100%;height:26px;"
+                                      "margin-top:2px;padding:0 6px;border:1px solid #8a8886;outline:0;font:inherit;"
+                                      "-webkit-user-select:text;user-select:text}"
+                                      ".linkdlg input:focus{border-color:#7719aa}"
+                                      ".linkbad{color:#a4262c}.linkbad:not(:empty){margin-bottom:8px}"
+                                      ".linkdlg .inkbtns button{font:inherit;padding:2px 12px;border:1px solid #8a8886;"
+                                      "background:#fff;cursor:pointer}"
+                                      ".linkdlg .inkbtns button:hover{background:#f3f2f1}"
+                                      "@media print{.rib,.stat,.tabs,.plist,.bt,.bp,.findhl,.lost{display:none}"
                                       "body.ribbed .one{display:block;height:auto}.page{overflow:visible}}"
                                       "</style>");
     static const $DESCRIPTOR(e_texts, "<script type=\"application/json\" id=\"ui-texts\">");
@@ -8287,10 +8314,12 @@ static void onenote_document(rq *r, session *s, long want)
     static const $DESCRIPTOR(e_body_sec, "\" data-sec=\"");
     static const $DESCRIPTOR(e_body_end, "\">\n<div class=\"one\">\n<p id=\"onestat\" class=\"stat\" role=\"status\" "
                                          "aria-live=\"polite\"></p>\n");
-    static const $DESCRIPTOR(csp_edit, "default-src 'none'; img-src data:; style-src 'unsafe-inline'; "
+    static const $DESCRIPTOR(csp_edit, "default-src 'none'; img-src data:; style-src 'unsafe-inline' 'self'; "
                                        "script-src 'self'; connect-src 'self'; frame-ancestors 'self' ");
-    static const $DESCRIPTOR(csp_edit_ahead, "default-src 'none'; img-src data:; style-src 'unsafe-inline' 'self'; "
-                                             "script-src 'self'; connect-src 'self'; frame-ancestors 'self' ");
+    /* the drawings of OneNote's note tags and how they stand beside their
+     * paragraphs (web/onetags.css): a file of its own, which the browser
+     * keeps, not part of every page */
+    static const $DESCRIPTOR(h_tags, "<link rel=\"stylesheet\" href=\"" ASSET("onetags.css") "\">");
     /* The colours of the tabs of sections not read yet (above, "sections
      * read ahead"): where there are such, the page asks for the stylesheet
      * that gives them, s<n>.css (onenote_tints), which the server answers
@@ -8307,17 +8336,14 @@ static void onenote_document(rq *r, session *s, long want)
     static const $DESCRIPTOR(h_link_end, ".css\">\n");
     static const $DESCRIPTOR(e_body_ahead, "\" data-ahead=\"1");
     /* the band (above): its texts in the page's language, between these */
-    static const $DESCRIPTOR(b_tabs, "<div class=\"bt\" title=\"");
-    static const $DESCRIPTOR(b_add, "\"><span class=\"add\" aria-disabled=\"true\">");
-    static const $DESCRIPTOR(b_tabs_end, "</span></div>\n");
+    static const $DESCRIPTOR(b_tabs, "<div class=\"bt\"></div>\n");
     static const $DESCRIPTOR(b_tabs_new, "<div class=\"bt\"><button type=\"button\" class=\"add\" id=\"onenew\">");
     static const $DESCRIPTOR(b_tabs_new_end, "</button></div>\n");
-    static const $DESCRIPTOR(b_pages, "<div class=\"bp\" title=\"");
-    static const $DESCRIPTOR(b_pages_mid, "\">");
+    static const $DESCRIPTOR(b_pages, "<div class=\"bp\"></div>\n");
     /* the page column where the view edits a section it shows: the search
      * box (web/onenote.js, "Search this page"; its words both the hint in
      * it and its name for a screen reader), and "+ Page" a button
-     * (web/onenote.js; h_onenote_page) - nothing inactive, so no tooltip */
+     * (web/onenote.js; h_onenote_page) */
     static const $DESCRIPTOR(b_pages_new, "<div class=\"bp\"><div class=\"srch\"><input type=\"search\" id=\"onefind\" "
                                           "spellcheck=\"false\" autocomplete=\"off\" placeholder=\"");
     static const $DESCRIPTOR(b_search_label, "\" aria-label=\"");
@@ -8328,9 +8354,8 @@ static void onenote_document(rq *r, session *s, long want)
                                            "stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\"/></svg>"
                                            "</div>");
     static const $DESCRIPTOR(b_add_page, "<button type=\"button\" class=\"add\" id=\"onepage\">");
-    static const $DESCRIPTOR(b_end_new, "</button></div>\n<nav class=\"tabs\">\n");
-    static const $DESCRIPTOR(b_add_span, "<span class=\"add\" aria-disabled=\"true\">");
-    static const $DESCRIPTOR(b_end, "</span></div>\n<nav class=\"tabs\">\n");
+    static const $DESCRIPTOR(b_end_new, "</button></div>\n");
+    static const $DESCRIPTOR(b_end, "<nav class=\"tabs\">\n");
     static const $DESCRIPTOR(h_note, "<p class=\"note\">");
     static const $DESCRIPTOR(h_note_end, "</p>\n");
     static const $DESCRIPTOR(h_tabs_end, "</nav>\n");
@@ -8349,7 +8374,7 @@ static void onenote_document(rq *r, session *s, long want)
     notebook *nb = (notebook *) s->notebook;
     struct dsc$descriptor *csp = rq_dsc(r), *out = rq_dsc(r);
     buf *b = &r->out;
-    unsigned k, i, inactive;
+    unsigned k, i;
     int ready, ok, empty, bad, ahead;
     nb_tint t;
 
@@ -8417,7 +8442,7 @@ static void onenote_document(rq *r, session *s, long want)
     rq_hdr(r, &hn_cache, &hv_no_store);
     ok = buf_append(b, &h_head) && buf_append(b, ui_tag(rq_lang(r))) &&
          (!ui_rtl(rq_lang(r)) || buf_append(b, &h_rtl)) && buf_append(b, &h_title) &&
-         buf_append_esc(b, &s->filename) && buf_append(b, &h_style);
+         buf_append_esc(b, &s->filename) && buf_append(b, &h_style) && buf_append(b, &h_tags);
     /* the colours and the tabs: under s->work, as a section read meanwhile
      * changes its colour and its state */
     sess_work(s);
@@ -8440,38 +8465,29 @@ static void onenote_document(rq *r, session *s, long want)
     } else {
         ok = ok && buf_append(b, &c_body);
     }
-    /* the band's entries are inactive in either view; the tooltip says why
-     * in the words of the view (read-only, or editing text only) */
-    inactive = s->one_edit ? UI_ONE_INACTIVE_EDIT : UI_ONE_INACTIVE;
-    /* ... but the section column's: where the view edits a notebook listed
-     * as a folder, it adds a section (web/onenote.js; h_onenote_new) */
+    /* the band, where the view edits: over the tabs "+ Section" in a
+     * notebook listed as a folder, which it can add one to (web/onenote.js;
+     * h_onenote_new) */
     if (s->one_edit && !nb->single)
         ok = ok && buf_append(b, &b_tabs_new) && ui_put(b, rq_lang(r), UI_ONE_ADD_SECTION, NULL, NULL, NULL) &&
              buf_append(b, &b_tabs_new_end);
-    else
-        ok = ok && buf_append(b, &b_tabs) && ui_put(b, rq_lang(r), inactive, NULL, NULL, NULL) &&
-             buf_append(b, &b_add) && ui_put(b, rq_lang(r), UI_ONE_ADD_SECTION, NULL, NULL, NULL) &&
-             buf_append(b, &b_tabs_end);
-    /* ... and the page column's "+ Page" and the search box "Search this
-     * page", where the view edits a section it shows (h_onenote_page;
-     * web/onenote.js): elsewhere "+ Page" inactive, and no search box at
-     * all - one that cannot search is not shown grey, it is left out */
+    else if (s->one_edit)
+        ok = ok && buf_append(b, &b_tabs);
+    /* ... and over the page list the search box "Search this page" and "+
+     * Page", with a section shown to add one to (h_onenote_page) */
     if (s->one_edit && !empty)
         ok = ok && buf_append(b, &b_pages_new) && ui_put(b, rq_lang(r), UI_ONE_SEARCH, NULL, NULL, NULL) &&
              buf_append(b, &b_search_label) && ui_put(b, rq_lang(r), UI_ONE_SEARCH, NULL, NULL, NULL) &&
              buf_append(b, &b_search_end) && buf_append(b, &b_add_page) &&
              ui_put(b, rq_lang(r), UI_ONE_ADD_PAGE, NULL, NULL, NULL) && buf_append(b, &b_end_new);
-    else
-        ok = ok && buf_append(b, &b_pages) && ui_put(b, rq_lang(r), inactive, NULL, NULL, NULL) &&
-             buf_append(b, &b_pages_mid) && buf_append(b, &b_add_span) &&
-             ui_put(b, rq_lang(r), UI_ONE_ADD_PAGE, NULL, NULL, NULL) && buf_append(b, &b_end);
+    else if (s->one_edit)
+        ok = ok && buf_append(b, &b_pages);
+    ok = ok && buf_append(b, &b_end);
     ok = ok && nb_tabs(b, nb, empty ? NB_NODES_MAX : k);
     ready = !empty && nb_node_at(nb, k)->state == NB_READY;
     i = nb->more;
     sess_work_done(s);
-    if (!$VMS_STATUS_SUCCESS(str$concat(csp, s->one_edit ? (ahead ? &csp_edit_ahead : &csp_edit)
-                                                         : (ahead ? &csp_one_ahead : &csp_one),
-                                        ancestors_for(s), DSC_END)))
+    if (!$VMS_STATUS_SUCCESS(str$concat(csp, s->one_edit ? &csp_edit : &csp_one, ancestors_for(s), DSC_END)))
         r->oom = 1;
     rq_hdr(r, &hn_csp, csp);
     if (ok && i) {
@@ -11634,8 +11650,8 @@ static const $DESCRIPTOR(l_one_unchanged, "OneNote: page not changed");
 *              (above): text of 1 to 65535 bytes, valid UTF-8, every line ended
 *              by a line feed, no control character in it but a tab and the
 *              vertical tab, its first word "outline", "picture", "remove",
-*              "move", "ink" or "arrange". The change is in t then - a view of
-*              body as a string.
+*              "move", "ink", "arrange" or "repair". The change is in t then -
+*              a view of body as a string.
 *
 * Parameters:
 *
@@ -11654,6 +11670,7 @@ static const $DESCRIPTOR(l_one_unchanged, "OneNote: page not changed");
 *   2026-12-19  Bruli       Claude       A move of an outline or a picture accepted (move)
 *   2026-12-20  Bruli       Claude       An ink change accepted (ink)
 *   2026-12-21  Bruli       Claude       An Arrange change accepted (arrange)
+*   2026-12-22  Bruli       Claude       A picture's repair accepted (repair)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11664,6 +11681,7 @@ static int onechange_body_ok(const struct dsc64$descriptor *body, struct dsc$des
     static const $DESCRIPTOR(k_outline, "outline ");
     static const $DESCRIPTOR(k_picture, "picture ");
     static const $DESCRIPTOR(k_remove, "remove ");
+    static const $DESCRIPTOR(k_repair, "repair ");
     static const $DESCRIPTOR(k_move, "move ");
     static const $DESCRIPTOR(k_ink, "ink ");
     static const $DESCRIPTOR(k_arrange, "arrange ");
@@ -11681,7 +11699,7 @@ static int onechange_body_ok(const struct dsc64$descriptor *body, struct dsc$des
         ok = str$compare_eql(&head, &k_outline) == 0 || str$compare_eql(&head, &k_picture) == 0 ||
              str$compare_eql(&head, &k_arrange) == 0;
         dsc_part(&head, t, 0, 7);
-        ok = ok || str$compare_eql(&head, &k_remove) == 0;
+        ok = ok || str$compare_eql(&head, &k_remove) == 0 || str$compare_eql(&head, &k_repair) == 0;
         dsc_part(&head, t, 0, 5);
         ok = ok || str$compare_eql(&head, &k_move) == 0;
         dsc_part(&head, t, 0, 4);
@@ -11708,6 +11726,7 @@ static int onechange_body_ok(const struct dsc64$descriptor *body, struct dsc$des
 *       path       dsc$descriptor *  const           IN
 *       author     dsc$descriptor *  const           IN
 *       body       dsc$descriptor *  const           IN
+*       now_ms     uint64_t          -               IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if path, author
 *               or body are not a valid descriptor.
@@ -11720,12 +11739,14 @@ static int onechange_body_ok(const struct dsc64$descriptor *body, struct dsc$des
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (changes to a page through cobalt)
 *   2026-12-20  Bruli       Claude       onechange 2: the user's name on its second line
+*   2026-12-22  Bruli       Claude       The time is the caller's, who also tells it to the page
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static int onechange_params_file(unsigned int zone, const struct dsc$descriptor *path,
-                                 const struct dsc$descriptor *author, const struct dsc$descriptor *body)
+                                 const struct dsc$descriptor *author, const struct dsc$descriptor *body,
+                                 uint64_t now_ms)
 {
     DSC_IN(path);
     DSC_IN(author);
@@ -11744,7 +11765,7 @@ static int onechange_params_file(unsigned int zone, const struct dsc$descriptor 
     plat_remove_tree(path);
     ok = plat_random(&rnd_d) && $VMS_STATUS_SUCCESS(dsc_append_hex(&hex, &rnd_d)) && buf_append(&params, &k_head) &&
          buf_append(&params, &hex) && buf_append(&params, &k_nl) &&
-         buf_append_u64(&params, (plat_now_ms() + epoch_ms) * 10000u) && buf_append(&params, &k_nl) &&
+         buf_append_u64(&params, (now_ms + epoch_ms) * 10000u) && buf_append(&params, &k_nl) &&
          one_author_line(&params, author) && buf_append(&params, &k_nl) &&
          buf_append(&params, body) && plat_write_file(path, &params.d);
     dsc_wipe(&hex);
@@ -12007,9 +12028,15 @@ static void onechange_done(rq *r, session *s, unsigned k, const struct dsc$descr
 * Description: The answer to the editing page for a change that was made, from
 *              the worker's word (result: "made", then for an outline each
 *              paragraph's content after the change, a line each): {"ok":true,
-*              "keys":[...]} with those identities, which the page takes as its
-*              paragraphs' own (web/onenote.js), or {"ok":true} where there are
-*              none. The worker opens documents of others and is not trusted
+*              "t":..., "keys":[...]} with those identities, which the page
+*              takes as its paragraphs' own (web/onenote.js), or {"ok":true}
+*              where there are none. "t" is when the change was made (when:
+*              seconds since 1970-01-01 UTC, the time the request was made
+*              with): the time the section now has for what the change wrote
+*              - who changed a paragraph when, when a note tag was put there or
+*              done -, which the page must know to send the same again with the
+*              paragraph's next change, and cannot take from a clock of its
+*              own. The worker opens documents of others and is not trusted
 *              with the page: an identity must have the form the view writes
 *              (onesave_key_ok), and a word with anything else answers without
 *              keys - the change is made all the same, and the page treats its
@@ -12030,6 +12057,7 @@ static void onechange_done(rq *r, session *s, unsigned k, const struct dsc$descr
 *       r          rq *                -               IN/OUT
 *       result     dsc64$descriptor *  const           IN
 *       author     dsc$descriptor *    const           IN
+*       when       uint64_t            -               IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if result or
 *               author are not a valid descriptor.
@@ -12039,16 +12067,18 @@ static void onechange_done(rq *r, session *s, unsigned k, const struct dsc$descr
 *   Date        Designer    Coder        What was changed
 *   2026-12-20  Bruli       Claude       New (the paragraphs' identities after a change, for the page)
 *   2026-12-20  Bruli       Claude       Names the user, initials and colour ("who") for the marks
+*   2026-12-22  Bruli       Claude       Says when the change was made ("t")
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static const struct dsc$descriptor *onechange_answer(rq *r, const struct dsc64$descriptor *result,
-                                                     const struct dsc$descriptor *author)
+                                                     const struct dsc$descriptor *author, uint64_t when)
 {
     DSC64_IN(result);
     DSC_IN(author);
-    static const $DESCRIPTOR(k_head, "{\"ok\":true,\"keys\":[");
+    static const $DESCRIPTOR(k_head, "{\"ok\":true,\"t\":");
+    static const $DESCRIPTOR(k_keys, ",\"keys\":[");
     static const $DESCRIPTOR(k_quote, "\"");
     static const $DESCRIPTOR(k_comma, ",");
     static const $DESCRIPTOR(k_end, "]}");
@@ -12065,7 +12095,8 @@ static const struct dsc$descriptor *onechange_answer(rq *r, const struct dsc64$d
     struct dsc64$descriptor piece;
     uint64_t at = 4, end, len = result->dsc64$q_length;  /* past "made" */
     size_t n = 0;
-    int ok = len > at && $VMS_STATUS_SUCCESS(str$copy_dx(json, &k_head));
+    int ok = len > at && $VMS_STATUS_SUCCESS(str$copy_dx(json, &k_head)) &&
+             $VMS_STATUS_SUCCESS(dsc_append_u64(json, when)) && $VMS_STATUS_SUCCESS(str$append(json, &k_keys));
     /* each line: its line feed, then the identity up to the next one */
     while (ok && at < len) {
         ok = rd_u8(result, at) == '\n';
@@ -12160,6 +12191,7 @@ static const struct dsc$descriptor *onechange_answer(rq *r, const struct dsc64$d
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       The writer's name to the worker; the paragraphs' identities answered
 *   2026-12-20  Bruli       Claude       Passes the user's name to onechange_answer
+*   2026-12-22  Bruli       Claude       One time a try, for the request and for the page
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -12209,6 +12241,7 @@ static const struct dsc$descriptor *onechange_cobalt(rq *r, session *s, unsigned
     const struct dsc$descriptor *answer = (const struct dsc$descriptor *) 0;
     struct dsc64$descriptor qbody, word, head;
     uint64_t max = (uint64_t) g_cfg->max_file_mb * MB;
+    uint64_t now = 0;      /* when this try began (milliseconds since 1970) */
     int64_t sent = 0;
     unsigned tries = 0;
     int st = 0, rc, made;
@@ -12228,6 +12261,11 @@ static const struct dsc$descriptor *onechange_cobalt(rq *r, session *s, unsigned
     wopi_cobalt_query(&qbody);
     while (!answer) {
         tries++;
+        /* the time this try's request is made with - and, once the host has
+         * taken it, the time the page is told the change was made at
+         * (onechange_answer): one value, so that the page knows the times
+         * the section has */
+        now = plat_now_ms();
         plat_remove_tree(in);
         plat_remove_tree(ans);
         plat_remove_tree(out);
@@ -12240,7 +12278,7 @@ static const struct dsc$descriptor *onechange_cobalt(rq *r, session *s, unsigned
                          err) || st != 200) {
             log_wopi(LOG_WARN, &l_read, err, st, csrc, tr);
             answer = st == 401 || st == 403 || st == 404 ? &j_one_denied : &j_one_failed;
-        } else if (!onechange_params_file(r->zone, ppath, author, body)) {
+        } else if (!onechange_params_file(r->zone, ppath, author, body, now)) {
             str$concat(detail, &nb_node_at(nb, k)->name, &k_sep2, &r_params, DSC_END);
             log_ref(r, LOG_ERROR, &l_one_unchanged, detail);
             answer = &j_one_failed;
@@ -12281,7 +12319,7 @@ static const struct dsc$descriptor *onechange_cobalt(rq *r, session *s, unsigned
                                              &l_one_unchanged, &l_again, &r_changing, tr, &sent);
                         if (answer == &j_one_ok) {
                             onechange_done(r, s, k, what, sent);
-                            answer = onechange_answer(r, &result.d, author);
+                            answer = onechange_answer(r, &result.d, author, now / 1000u);
                         }
                     }
                 }
@@ -12428,6 +12466,7 @@ static void h_onenote_upload(rq *r, session *s)
 *   2026-12-20  Bruli       Claude       An ink change logged as ink drawn, erased or moved
 *   2026-12-21  Bruli       Claude       An Arrange change logged as elements arranged
 *   2026-12-21  Bruli       Claude       A picture line in an outline's change: the upload split there
+*   2026-12-22  Bruli       Claude       A picture repaired
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -12466,6 +12505,8 @@ static void h_onenote_change(rq *r, session *s)
     static const $DESCRIPTOR(w_ink, "ink drawn, erased or moved");
     static const $DESCRIPTOR(k_arrange, "arrange ");
     static const $DESCRIPTOR(w_arrange, "elements arranged");
+    static const $DESCRIPTOR(k_repair, "repair ");
+    static const $DESCRIPTOR(w_repair, "a picture's files written anew, as OneNote for Windows finds them");
     const struct dsc$descriptor *answer = &j_one_failed, *what = &w_remove;
     notebook *nb = (notebook *) s->notebook;
     struct dsc$descriptor body, head, word, *v = rq_dsc(r), *tok = rq_dsc(r), *err = rq_dsc(r);
@@ -12538,6 +12579,8 @@ static void h_onenote_change(rq *r, session *s)
         if (str$compare_eql(&head, &k_ink) == 0) what = &w_ink;
         dsc_part(&head, &body, 0, 8);
         if (str$compare_eql(&head, &k_arrange) == 0) what = &w_arrange;
+        dsc_part(&head, &body, 0, 7);
+        if (str$compare_eql(&head, &k_repair) == 0) what = &w_repair;
     }
     sess_work(s);
     k = sec < nb->n && !nb_node_at(nb, sec)->group ? (unsigned) sec : NB_NODES_MAX;
@@ -14044,9 +14087,10 @@ static edit_person *people_at(editdoc *d, unsigned view)
 *              nobody in the list has (where all are taken, the colours go
 *              round again; a second tab of the same user that user's colour),
 *              the next place in the order of arrival. The list is made with
-*              the first entry. Nothing for a reading view's document; without
-*              memory for the list or the names, the editor edits all the same
-*              and is shown without a name, or not at all.
+*              the first entry; the callers do not ask for one for a reading
+*              view's document. Without memory for the list or the names, the
+*              editor edits all the same and is shown without a name, or not at
+*              all.
 *
 * Parameters:
 *
@@ -14062,6 +14106,7 @@ static edit_person *people_at(editdoc *d, unsigned view)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-20  Bruli       Claude       New (who is editing)
+*   2026-12-21  Bruli       Claude       Not called for a reading view, rather than leaving early (rule 17)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -14073,7 +14118,6 @@ static void people_join(editdoc *d, const session *s, unsigned view)
     edit_person *p = NULL, *twin = NULL;
     size_t i;
     unsigned c, taken = 0;           /* the colours in use, a bit each */
-    if (d->reading) return;
     if (!arr_count(&d->people) &&
         !$VMS_STATUS_SUCCESS(arr_get1(&d->people, sizeof(edit_person), EDIT_PEOPLE_MAX, g_zone)))
         return;
@@ -14580,6 +14624,7 @@ static int doc_key(const session *s, struct dsc$descriptor *key)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       A view that is made is entered in the list of who is editing (people_join)
+*   2026-12-21  Bruli       Claude       A reader is not among those who edit: people_join only for an editor
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -14698,7 +14743,7 @@ static int doc_attach_once(rq *r, session *s, int *why, const struct dsc$descrip
         if (view >= 0) {
             if (d->slides) d->view0 = view;
             d->ready = 1;               /* under d->mtx: what a waiting second editor looks at */
-            people_join(d, s, (unsigned) view);     /* who is editing: the first */
+            if (!d->reading) people_join(d, s, (unsigned) view);    /* who is editing: the first */
         }
         plat_unlock(&d->mtx);
         plat_lock(&g_docs_mtx);         /* (never while holding d->mtx: the order is table, document) */
@@ -14753,7 +14798,7 @@ static int doc_attach_once(rq *r, session *s, int *why, const struct dsc$descrip
      * (lokworker.c, MAX_VIEWS). */
     view = d->ready && !d->dead ? (d->slides ? d->view0 : doc_new_view(r, d)) : -1;
     /* who is editing: one more (a reading view's document has no list) */
-    if (view >= 0) people_join(d, s, (unsigned) view);
+    if (view >= 0 && !d->reading) people_join(d, s, (unsigned) view);
     wdead = d->dead;
     dead = wdead || !d->ready;
     plat_unlock(&d->mtx);
@@ -18791,6 +18836,7 @@ static int path_is_ci(const struct dsc$descriptor *p, const struct dsc$descripto
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-19  Bruli       Claude       The upload of a presentation's picture (/picture)
 *   2026-12-19  Bruli       Claude       OneNote changes for a lost or viewing session: JSON, counted, logged
+*   2026-12-22  Bruli       Claude       Serves the drawings of the note tags (onetags.css)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -18817,6 +18863,7 @@ void app_handle(rq *r)
     static const $DESCRIPTOR(n_editor_css, "editor.css");
     static const $DESCRIPTOR(n_slides_js, "slides.js");
     static const $DESCRIPTOR(n_onenote_js, "onenote.js");
+    static const $DESCRIPTOR(n_onetags_css, "onetags.css");
     static const $DESCRIPTOR(r_one_save, "/onesave");
     static const $DESCRIPTOR(r_one_new, "/onenew");
     static const $DESCRIPTOR(r_one_page, "/onepage");
@@ -18917,6 +18964,7 @@ void app_handle(rq *r)
         else if (path_is(&name, &n_editor_css)) h_asset(r, &a_editor_css, &ct_css, current);
         else if (path_is(&name, &n_slides_js)) h_asset(r, &a_slides_js, &ct_js, current);
         else if (path_is(&name, &n_onenote_js)) h_asset(r, &a_onenote_js, &ct_js, current);
+        else if (path_is(&name, &n_onetags_css)) h_asset(r, &a_onetags_css, &ct_css, current);
         else if (path_is(&name, &n_logo)) h_asset(r, &a_logo_png, &ct_png, current);
         else if (path_is(&name, &n_favicon)) h_asset(r, &a_favicon_ico, &ct_ico, current);
         else page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));

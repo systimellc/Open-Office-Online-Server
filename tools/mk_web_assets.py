@@ -25,7 +25,8 @@ text, web/sheetread.html for that of a workbook), how that looks
 (web/editor.css) and what it does (web/editor.js); web/deck.html for a
 presentation that is edited. A presentation's reading view has its own
 part and script (web/slides.html, web/slides.js), and the OneNote view's section
-pages, where it edits, a script (web/onenote.js). They are written and
+pages the drawings of the note tags (web/onetags.css, which
+tools/mk_onetags.py makes) and, where it edits, a script (web/onenote.js). They are written and
 read as what they are, in web/, and the server carries them in its
 program: this script writes them into a header, as arrays of bytes, and
 the server serves the arrays (src/common/app.c). Arrays and not string
@@ -63,6 +64,7 @@ ASSETS = (
     ("web_editor_css", "editor.css", "the style sheet of the editor's page"),
     ("web_editor_js", "editor.js", "the script of the editor's page"),
     ("web_slides_js", "slides.js", "the script of a presentation's page (ECMAScript 5, for Skype for Business)"),
+    ("web_onetags_css", "onetags.css", "the drawings of OneNote's note tags (made by tools/mk_onetags.py)"),
     ("web_onenote_js", "onenote.js", "the script of a OneNote section's page where the view edits (ECMAScript 5)"),
 )
 

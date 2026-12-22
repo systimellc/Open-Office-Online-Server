@@ -4653,6 +4653,7 @@ static int sb_anim_member(void *ctx, const struct dsc$descriptor *key, const jso
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-19  Bruli       Claude       New (the sidebar)
+*   2026-12-21  Bruli       Claude       One course: an entry past the last slot is no early return (rule 17)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4662,17 +4663,86 @@ static int sb_anim_entry(void *ctx, uint32_t index, const json_val *v)
     BLK_IN(v, json_val);
     sb_list *l = (sb_list *) ctx;
     struct dsc$descriptor_a lens;
-    int ok;
+    int ok = v->type == J_OBJ;
     (void) index;
     ARR_OF(lens, l->len_);
-    if (v->type != J_OBJ) return 0;
-    if (l->n >= WF_ANIMS_MAX) return 1;
-    arr_set_u16(&lens, l->n, 0u);
-    l->cur_sel = 0;
-    ok = json_members(&v->raw, sb_anim_member, l);
-    if (ok && l->cur_sel) l->sel = (int) l->n;
-    l->n++;
+    /* one more than fit is an entry like the others, only not kept */
+    if (ok && l->n < WF_ANIMS_MAX) {
+        arr_set_u16(&lens, l->n, 0u);
+        l->cur_sel = 0;
+        ok = json_members(&v->raw, sb_anim_member, l);
+        if (ok && l->cur_sel) l->sel = (int) l->n;
+        l->n++;
+    }
     return ok;
+}
+
+/* the widgets of the sidebar the worker looks at (sb_report) */
+enum { SB_OTHER, SB_VARIANTS, SB_EFFECTS, SB_ADD, SB_ANIMS };
+
+/*
+* Function: sb_store
+*
+* Description: What a report said of the sidebar's widget what (SB_*, not
+*              SB_OTHER) into the slot of view v, with the next sb_seq: the
+*              number of a list's entries (count), whether the button that adds
+*              an effect is enabled, or the slide's animations (list), of which
+*              the page is told (WF_SYNCED). Under the lock, which it takes.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       v          view_state *  -               IN/OUT
+*       what       int           -               IN
+*       count      int           -               IN
+*       enabled    int           -               IN
+*       list       sb_list *     const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New: out of sb_report
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void sb_store(view_state *v, int what, int count, int enabled, const sb_list *list)
+{
+    struct dsc64$descriptor all, slot, from;
+    struct dsc$descriptor_a lens, vlens;
+    unsigned i;
+    RECT_LOCK();
+    v->sb_seq++;
+    if (what == SB_VARIANTS) {
+        v->vl_n = count;
+        v->vl_seq = v->sb_seq;
+    } else if (what == SB_EFFECTS) {
+        v->el_n = count;
+        v->el_seq = v->sb_seq;
+    } else if (what == SB_ADD) {
+        v->ae_on = enabled;
+        v->ae_seq = v->sb_seq;
+    } else {
+        /* the list, slot by slot, and a change of the view's state: the
+         * page shows it (WF_SYNCED) */
+        ARR_OF(lens, list->len_);
+        ARR_OF(vlens, v->an_len_);
+        dsc64_view(&all, v->an_txt_, sizeof v->an_txt_);
+        for (i = 0; i < list->n; i++) {
+            dsc64_view(&from, list->txt_, sizeof list->txt_);
+            dsc64_part(&from, &from, (uint64_t) i * WF_ANIM_TEXT_MAX, arr_u16(&lens, i));
+            dsc64_part(&slot, &all, (uint64_t) i * WF_ANIM_TEXT_MAX, WF_ANIM_TEXT_MAX);
+            wr_set(&slot, 0, &from);
+            arr_set_u16(&vlens, i, arr_u16(&lens, i));
+        }
+        v->an_n = list->n;
+        v->an_sel = list->sel;
+        v->an_seq = v->sb_seq;
+        v->seq++;
+    }
+    RECT_UNLOCK();
 }
 
 /*
@@ -4699,6 +4769,7 @@ static int sb_anim_entry(void *ctx, uint32_t index, const json_val *v)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-19  Bruli       Claude       New (the sidebar)
+*   2026-12-21  Bruli       Claude       One course, the view's slot written by sb_store (rule 17)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4710,59 +4781,36 @@ static void sb_report(view_state *v, const struct dsc64$descriptor *pay)
     static const $DESCRIPTOR(k_effects, "effect_list");
     static const $DESCRIPTOR(k_add, "add_effect");
     static const $DESCRIPTOR(k_anims, "custom_animation_list");
-    struct dsc64$descriptor control, entries, all, slot, from;
+    struct dsc64$descriptor control, entries;
     struct dsc$descriptor id;
-    struct dsc$descriptor_a lens, vlens;
     sb_top top;
     sb_ctl ctl;
     sb_list list;
-    int count = 0, is_variants, is_effects, is_add, is_anims;
-    unsigned i;
+    int ok, count = 0, what = SB_OTHER;
     dsc64_init(&control);
     dsc64_init(&entries);
     mem_fill(&top, 0, sizeof top);
     mem_fill(&ctl, 0, sizeof ctl);
     top.control = &control;
     ctl.entries = &entries;
-    if (!json_members(pay, sb_top_member, &top) || !top.update || !top.has_control) return;
-    if (!json_members(&control, sb_ctl_member, &ctl)) return;
-    dsc_view(&id, ctl.id_, ctl.id_len);
-    is_variants = str$compare_eql(&id, &k_variants) == 0;
-    is_effects = str$compare_eql(&id, &k_effects) == 0;
-    is_add = str$compare_eql(&id, &k_add) == 0;
-    is_anims = str$compare_eql(&id, &k_anims) == 0;
-    if (!is_variants && !is_effects && !is_add && !is_anims) return;
+    ok = json_members(pay, sb_top_member, &top) && top.update && top.has_control &&
+         json_members(&control, sb_ctl_member, &ctl);
+    if (ok) {
+        dsc_view(&id, ctl.id_, ctl.id_len);
+        if (str$compare_eql(&id, &k_variants) == 0) what = SB_VARIANTS;
+        else if (str$compare_eql(&id, &k_effects) == 0) what = SB_EFFECTS;
+        else if (str$compare_eql(&id, &k_add) == 0) what = SB_ADD;
+        else if (str$compare_eql(&id, &k_anims) == 0) what = SB_ANIMS;
+    }
     /* the entries read before the lock is taken: the reader allocates */
-    if ((is_variants || is_effects) && ctl.has_entries && !json_values(&entries, sb_count, &count)) return;
-    if (is_anims) {
+    if (what == SB_VARIANTS || what == SB_EFFECTS) {
+        ok = !ctl.has_entries || json_values(&entries, sb_count, &count);
+    } else if (what == SB_ANIMS) {
         mem_fill(&list, 0, sizeof list);
         list.sel = -1;
-        if (ctl.has_entries && !json_values(&entries, sb_anim_entry, &list)) return;
+        ok = !ctl.has_entries || json_values(&entries, sb_anim_entry, &list);
     }
-    RECT_LOCK();
-    v->sb_seq++;
-    if (is_variants) { v->vl_n = count; v->vl_seq = v->sb_seq; }
-    if (is_effects) { v->el_n = count; v->el_seq = v->sb_seq; }
-    if (is_add) { v->ae_on = ctl.enabled; v->ae_seq = v->sb_seq; }
-    if (is_anims) {
-        /* the list, slot by slot, and a change of the view's state: the
-         * page shows it (WF_SYNCED) */
-        ARR_OF(lens, list.len_);
-        ARR_OF(vlens, v->an_len_);
-        dsc64_view(&all, v->an_txt_, sizeof v->an_txt_);
-        for (i = 0; i < list.n; i++) {
-            dsc64_view(&from, list.txt_, sizeof list.txt_);
-            dsc64_part(&from, &from, (uint64_t) i * WF_ANIM_TEXT_MAX, arr_u16(&lens, i));
-            dsc64_part(&slot, &all, (uint64_t) i * WF_ANIM_TEXT_MAX, WF_ANIM_TEXT_MAX);
-            wr_set(&slot, 0, &from);
-            arr_set_u16(&vlens, i, arr_u16(&lens, i));
-        }
-        v->an_n = list.n;
-        v->an_sel = list.sel;
-        v->an_seq = v->sb_seq;
-        v->seq++;
-    }
-    RECT_UNLOCK();
+    if (ok && what != SB_OTHER) sb_store(v, what, count, ctl.enabled, &list);
 }
 
 /*
@@ -10795,6 +10843,22 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
  *                   and one: the paragraph's runs follow, and the content
  *                   named is the one it had before its text was changed -
  *                   the paragraph keeps who wrote it first (from 1.0.1430)
+ *     tagdef <identity>
+ *     tagdef new <shape> <type> <colour> <label>
+ *                   before the paragraphs, as the formats, numbered from 0
+ *                   in their order (from 1.0.1620; onepkg.h, one_tagdef): the
+ *                   definition of a note tag, by the identity the page has
+ *                   it under, or by what it is - its shape and its number
+ *                   among the user's tags in decimal, the colour it marks a
+ *                   text with (rrggbb or "-"), its label to the line's end
+ *     align <n>     of the paragraph above, before its runs: 1 centred, 2 at
+ *                   the right (from 1.0.1610; left where the line is
+ *                   missing) - of a new text only, a kept one keeps its own
+ *     tag <tagdef> <done> <created> <completed>
+ *                   a note tag of the paragraph or table above, before its
+ *                   runs or cells, a line each (from 1.0.1620; onepkg.h,
+ *                   one_tag_ref): whether it is done, and when it was put
+ *                   there and done, seconds since 1980-01-01 UTC, 0 for now
  *     run <fmt> <text>
  *                   a run of the paragraph above, in format fmt (the
  *                   formats' order from 0), its text UTF-8 to the line's end
@@ -10837,6 +10901,9 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
  *                   a stroke with that pen, its points in whole HIMETRIC
  *                   from the page's corner, each in a container of its own
  *                   after what the page has
+ *   repair <page> <picture>
+ *     the picture's files written anew, as OneNote for Windows finds them
+ *     (from 1.0.1600; onepkg.h, one_pkg_refile) - wherever it is on the page
  *   arrange <page> <front|forward|backward|back>
  *     what is chosen moved in the order of the page's children, in which
  *     each lies on those before it - Bring to Front, Bring Forward, Send
@@ -10864,6 +10931,7 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
 #define CHG_FMTS_MAX    48u
 #define CHG_WIDTHS_MAX  256u               /* columns of an outline's new
                                             * tables, at most: 16 tables of 16 */
+#define CHG_TAGS_MAX    512u               /* note tags of an outline's change */
 #define CHG_PIC_MAX     (64u * 1024u * 1024u)   /* a picture's file, at most */
 #define CHG_INK_POINTS  16384u             /* points of one ink change, at
                                             * most: a point takes four bytes
@@ -10877,11 +10945,15 @@ static one_run  g_chg_runs_[CHG_RUNS_MAX];
 static one_fmt  g_chg_fmts_[CHG_FMTS_MAX];
 static one_xguid g_chg_made_[CHG_PARAS_MAX];  /* each paragraph's content after the change */
 static float    g_chg_widths_[CHG_WIDTHS_MAX];   /* the new tables' columns' widths */
+static one_tagdef  g_chg_tagdefs_[ONE_TAGDEFS_MAX];  /* the note tags' definitions */
+static one_tag_ref g_chg_tags_[CHG_TAGS_MAX];        /* the paragraphs' note tags  */
 static const $ARRAY(g_chg_paras, g_chg_paras_);
 static const $ARRAY(g_chg_runs, g_chg_runs_);
 static const $ARRAY(g_chg_fmts, g_chg_fmts_);
 static const $ARRAY(g_chg_made, g_chg_made_);
 static const $ARRAY(g_chg_widths, g_chg_widths_);
+static const $ARRAY(g_chg_tagdefs, g_chg_tagdefs_);
+static const $ARRAY(g_chg_tags, g_chg_tags_);
 /* an ink change (chg_ink_spec): its containers to take away, its pens, its
  * strokes and their points, each table an array descriptor of its storage */
 static one_xguid      g_ink_drops_[ONE_INK_DROPS_MAX];
@@ -11242,20 +11314,60 @@ static int chg_made(size_t n, struct dsc$descriptor *word)
 }
 
 /*
+* Function: chg_int
+*
+* Description: The whole number s - one to seven decimal digits, no sign - in
+*              *v. 1, or 0 for anything else (the page writes points and pens
+*              so: onepkg.h bounds them further).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       s          dsc$descriptor *  const           IN
+*       v          uint32_t *        -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-20  Bruli       Claude       New (the numbers of an ink change)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int chg_int(const struct dsc$descriptor *s, uint32_t *v)
+{
+    DSC_IN(s);
+    uint32_t n = 0;
+    size_t i, len = s->dsc$w_length;
+    int ok = len >= 1u && len <= 7u;
+    for (i = 0; ok && i < len; i++) {
+        unsigned c = ch_at(s, i);
+        ok = c >= '0' && c <= '9';
+        if (ok) n = n * 10u + (c - '0');
+    }
+    if (ok) *v = n;
+    return ok;
+}
+
+/*
 * Function: chg_outline_spec
 *
 * Description: The outline's formats, paragraphs and runs (see above, "a change
 *              to a OneNote page") read from the parameters d from *at to their
 *              end into the worker's tables (g_chg_*) and spec; the runs' text
 *              turned to UTF-16LE into text, which the spec's text then views.
-*              The lines' order is the page's: the formats first, then each
-*              paragraph with its runs - a new table with its cells' (table,
-*              cell, endtable: each cell's paragraphs name their table and
-*              cell, one_para). What the writer checks itself - levels, styles,
-*              lists, the runs' ends against their text, a table's size, widths
-*              and cells - it checks (one_pkg_put_outline); here the form and
-*              the tables' bounds. 1, or 0 for anything that is not what the
-*              service writes.
+*              The lines' order is the page's: the formats and the note tags'
+*              definitions first, then each paragraph with its alignment, tags
+*              and runs - a new table with its cells' (table, cell, endtable:
+*              each cell's paragraphs name their table and cell, one_para).
+*              What the writer checks itself - levels, styles, lists, the runs'
+*              ends against their text, a table's size, widths and cells - it
+*              checks (one_pkg_put_outline); here the form and the tables'
+*              bounds. 1, or 0 for anything that is not what the service
+*              writes.
 *
 * Parameters:
 *
@@ -11269,8 +11381,8 @@ static int chg_made(size_t n, struct dsc$descriptor *word)
 *               valid descriptor.
 *               Stops the process with a stack dump (blk_fatal) if text is not
 *               a valid buf.
-*               Changes g_chg_fmts_, g_chg_paras_, g_chg_runs_ and
-*               g_chg_widths_.
+*               Changes g_chg_fmts_, g_chg_paras_, g_chg_runs_, g_chg_tagdefs_,
+*               g_chg_tags_ and g_chg_widths_.
 *
 * Change history:
 *
@@ -11281,6 +11393,8 @@ static int chg_made(size_t n, struct dsc$descriptor *word)
 *   2026-12-20  Bruli       Claude       para ... was <content>: a changed paragraph names the one it was
 *   2026-12-21  Bruli       Claude       table, cell, endtable: a new table and its cells' paragraphs
 *   2026-12-21  Bruli       Claude       picture: a new picture among the paragraphs
+*   2026-12-22  Bruli       Claude       align: a paragraph's alignment
+*   2026-12-22  Bruli       Claude       tagdef, tag: note tags and their definitions
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11291,6 +11405,10 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
     BLK_IN(text, buf);
     static const $DESCRIPTOR(k_fmt, "fmt");
     static const $DESCRIPTOR(k_para, "para");
+    static const $DESCRIPTOR(k_tagdef, "tagdef");
+    static const $DESCRIPTOR(k_new, "new");
+    static const $DESCRIPTOR(k_align, "align");
+    static const $DESCRIPTOR(k_tag, "tag");
     static const $DESCRIPTOR(k_run, "run");
     static const $DESCRIPTOR(k_was, "was");
     static const $DESCRIPTOR(k_none, "-");
@@ -11304,7 +11422,9 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
     one_para p;
     one_run r;
     float wv;
-    size_t np = 0, nr = 0, nf = 0, nw = 0, pos, k;
+    one_tagdef def;
+    one_tag_ref tag;
+    size_t np = 0, nr = 0, nf = 0, nw = 0, nd = 0, nt = 0, pos, k;
     uint64_t v;
     /* the table being read: its paragraph's place plus 1 (0: none), the
      * cells begun in it */
@@ -11324,7 +11444,7 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
             ok = np == 0 && nf < CHG_FMTS_MAX;
             if (ok) {
                 mem_fill(&f, 0, sizeof f);
-                ok = chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v <= 0xFFu;
+                ok = chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v <= ONE_FMT_ALL;
                 f.flags = (uint32_t) v;
                 ok = ok && chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v <= 0xFFFFu;
                 f.size2 = (uint32_t) v;
@@ -11426,6 +11546,68 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
         } else if (ok && str$compare_eql(&word, &k_endtable) == 0) {
             ok = table && pos >= line.dsc$w_length;
             table = 0;
+        } else if (ok && str$compare_eql(&word, &k_tagdef) == 0) {
+            /* a note tag's definition: by its identity, or by what it is -
+             * its label into the outline's text, where the writer takes it
+             * from (what it may be the writer checks) */
+            ok = np == 0 && nd < ONE_TAGDEFS_MAX && chg_word(&line, &pos, &word);
+            if (ok) {
+                mem_fill(&def, 0, sizeof def);
+                def.highlight = ONE_FMT_COLOUR_NONE;
+                if (str$compare_eql(&word, &k_new) != 0) {
+                    def.known = 1;
+                    ok = chg_key(&word, &def.key) && pos >= line.dsc$w_length;
+                } else {
+                    ok = chg_word(&line, &pos, &word) && chg_int(&word, &def.shape) &&
+                         chg_word(&line, &pos, &word) && chg_int(&word, &def.type) &&
+                         chg_word(&line, &pos, &word) && chg_colour(&word, &def.highlight) && pos < line.dsc$w_length;
+                    if (ok) {
+                        /* UTF-8 to UTF-16LE, without the code unit of 0
+                         * utf8_to_utf16_dx ends it with */
+                        dsc_part(&rest, &line, pos, line.dsc$w_length - pos);
+                        ok = $VMS_STATUS_SUCCESS(utf8_to_utf16_dx(&w16, &rest)) && w16.dsc$w_length >= 4u;
+                    }
+                    if (ok) {
+                        dsc_part(&units, &w16, 0, w16.dsc$w_length - 2u);
+                        def.label_at = text->d.dsc64$q_length;
+                        def.label_len = units.dsc$w_length;
+                        ok = buf_append(text, &units);
+                    }
+                }
+                arr_put(&g_chg_tagdefs, nd++, &def, sizeof def);
+            }
+        } else if (ok && str$compare_eql(&word, &k_tag) == 0) {
+            /* a note tag of the paragraph or table before it, before its
+             * text or cells */
+            ok = np > 0 && nt < CHG_TAGS_MAX;
+            if (ok) arr_get(&p, sizeof p, &g_chg_paras, np - 1u);
+            ok = ok && !p.nruns && !(table && cells > 0 && !p.in_table) && chg_word(&line, &pos, &word) &&
+                 dsc_to_u64(&word, &v) && v < nd;
+            tag.def = (uint32_t) v;
+            ok = ok && chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v <= 1u;
+            tag.done = (uint32_t) v;
+            ok = ok && chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v <= 0xFFFFFFFFu;
+            tag.created = (uint32_t) v;
+            ok = ok && chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) && v <= 0xFFFFFFFFu &&
+                 pos >= line.dsc$w_length;
+            tag.completed = (uint32_t) v;
+            if (ok) {
+                if (!p.ntags) p.tag_at = (uint32_t) nt;
+                p.ntags++;
+                arr_put(&g_chg_tags, nt++, &tag, sizeof tag);
+                arr_put(&g_chg_paras, np - 1u, &p, sizeof p);
+            }
+        } else if (ok && str$compare_eql(&word, &k_align) == 0) {
+            /* of the paragraph before it, said once and before its text
+             * (what may be aligned the writer checks) */
+            ok = np > 0;
+            if (ok) arr_get(&p, sizeof p, &g_chg_paras, np - 1u);
+            ok = ok && p.align == ONE_ALIGN_LEFT && !p.nruns && chg_word(&line, &pos, &word) && dsc_to_u64(&word, &v) &&
+                 v > ONE_ALIGN_LEFT && v <= ONE_ALIGN_RIGHT && pos >= line.dsc$w_length;
+            if (ok) {
+                p.align = (uint32_t) v;
+                arr_put(&g_chg_paras, np - 1u, &p, sizeof p);
+            }
         } else if (ok && str$compare_eql(&word, &k_run) == 0) {
             ok = np > 0;
             if (ok) arr_get(&p, sizeof p, &g_chg_paras, np - 1u);
@@ -11463,6 +11645,8 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
         arr_head(&spec->runs, &g_chg_runs, nr);
         arr_head(&spec->fmts, &g_chg_fmts, nf);
         arr_head(&spec->widths, &g_chg_widths, nw);
+        arr_head(&spec->tagdefs, &g_chg_tagdefs, nd);
+        arr_head(&spec->tags, &g_chg_tags, nt);
         /* a new picture's files are the caller's to read (run_onechange) */
         dsc64_init(&spec->pic);
         dsc64_init(&spec->web);
@@ -11508,45 +11692,6 @@ static one_node *chg_page(const one_doc *doc, const one_xguid *key, one_xguid *s
             found = pg;
     }
     return found;
-}
-
-/*
-* Function: chg_int
-*
-* Description: The whole number s - one to seven decimal digits, no sign - in
-*              *v. 1, or 0 for anything else (the page writes points and pens
-*              so: onepkg.h bounds them further).
-*
-* Parameters:
-*
-*       Parameter  Datatype          const/volatile  Input/Output/Both
-*       s          dsc$descriptor *  const           IN
-*       v          uint32_t *        -               OUT
-*
-* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
-*               valid descriptor.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-20  Bruli       Claude       New (the numbers of an ink change)
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static int chg_int(const struct dsc$descriptor *s, uint32_t *v)
-{
-    DSC_IN(s);
-    uint32_t n = 0;
-    size_t i, len = s->dsc$w_length;
-    int ok = len >= 1u && len <= 7u;
-    for (i = 0; ok && i < len; i++) {
-        unsigned c = ch_at(s, i);
-        ok = c >= '0' && c <= '9';
-        if (ok) n = n * 10u + (c - '0');
-    }
-    if (ok) *v = n;
-    return ok;
 }
 
 /*
@@ -11801,9 +11946,9 @@ static int chg_kids(const struct dsc64$descriptor *d, uint64_t *at, struct dsc$d
 *               out are not a valid descriptor.
 *               Through chg_ink_spec, chg_kids, chg_outline_spec, diag,
 *               diag_begin, diag_host and 5 more: changes dsc_nul, g_chg_fmts_,
-*               g_chg_paras_, g_chg_runs_, g_chg_widths_, g_diag, g_ink_drops_,
-*               g_ink_pens_ and 6 more; writes files, pipes or devices; opens
-*               or creates files.
+*               g_chg_paras_, g_chg_runs_, g_chg_tagdefs_, g_chg_tags_,
+*               g_chg_widths_, g_diag and 8 more; writes files, pipes or
+*               devices; opens or creates files.
 *
 * Change history:
 *
@@ -11816,6 +11961,7 @@ static int chg_kids(const struct dsc64$descriptor *d, uint64_t *at, struct dsc$d
 *   2026-12-21  Bruli       Claude       arrange: the page's children in a new order (one_pkg_arrange)
 *   2026-12-21  Bruli       Claude       A table kept by its identity
 *   2026-12-21  Bruli       Claude       A picture paragraph's files; a new picture with its author
+*   2026-12-22  Bruli       Claude       A picture's files written anew (repair)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11836,6 +11982,7 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
     static const $DESCRIPTOR(k_move, "move");
     static const $DESCRIPTOR(k_ink, "ink");
     static const $DESCRIPTOR(k_arrange, "arrange");
+    static const $DESCRIPTOR(k_repair, "repair");
     static const $DESCRIPTOR(k_new, "new");
     static const $DESCRIPTOR(w_gone, "gone");
     static const $DESCRIPTOR(d_params, "OneNote: the parameters of a change are not what the service writes");
@@ -11919,7 +12066,8 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
                 rc = WX_ONE_READ;
             }
         }
-    } else if (ok && str$compare_eql(&op, &k_remove) == 0) {
+    } else if (ok && (str$compare_eql(&op, &k_remove) == 0 || str$compare_eql(&op, &k_repair) == 0)) {
+        /* "remove <page> <child>", "repair <page> <picture>" */
         ok = chg_word(&line, &pos, &word) && chg_key(&word, &child) && pos >= line.dsc$w_length &&
              at >= params.d.dsc64$q_length;
     } else if (ok && str$compare_eql(&op, &k_move) == 0) {
@@ -11987,6 +12135,12 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
             const one_node *m = chg_child(pg, &child);
             gone = !m || (m->kind != ONE_OUTLINE && m->kind != ONE_IMAGE);
         }
+        /* what is repaired must be a picture of the page, in an outline or
+         * on the page itself */
+        if (!gone && str$compare_eql(&op, &k_repair) == 0) {
+            const one_node *m = chg_find(pg, &child, 0);
+            gone = !m || m->kind != ONE_IMAGE;
+        }
         /* what ink takes away must be ink containers among the page's
          * children - never an outline or a picture, which a removal of its
          * own takes away (and the writer takes away any child it names) */
@@ -12022,6 +12176,8 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
                 st = one_pkg_ink(0, &image, onesave_rnd, &space, &pnode, &ink, created, &made, &req, &why);
             } else if (str$compare_eql(&op, &k_arrange) == 0) {
                 st = one_pkg_arrange(0, &image, onesave_rnd, &space, &pnode, &kids, how, &req, &why);
+            } else if (str$compare_eql(&op, &k_repair) == 0) {
+                st = one_pkg_refile(0, &image, onesave_rnd, &space, &child, &req, &why);
             } else {
                 st = one_pkg_remove(0, &image, onesave_rnd, &space, &pnode, &child, &req, &why);
             }
@@ -12130,7 +12286,7 @@ static int ends_in(const struct dsc$descriptor *s, const struct dsc$descriptor *
 *               Through dsc_set_fatal_output, run, run_edit, run_onechange,
 *               run_onenew, run_onenote and 5 more: changes dsc_nul, g_all,
 *               g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_, g_chg_runs_,
-*               g_chg_widths_ and 50 more; writes files, pipes or devices;
+*               g_chg_tagdefs_ and 52 more; writes files, pipes or devices;
 *               opens or creates files; starts threads; loads libraries into
 *               the process.
 *
@@ -12264,7 +12420,7 @@ static int main_utf8(int argc, const struct dsc$descriptor_a *args)
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
 *               g_before, g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_ and
-*               59 more; writes files, pipes or devices; opens or creates
+*               61 more; writes files, pipes or devices; opens or creates
 *               files; starts, ends or controls processes and jobs; starts
 *               threads; loads libraries into the process; may end the process.
 *
@@ -12333,7 +12489,7 @@ int wmain(int argc, wchar_t **argv)
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
 *               g_before, g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_ and
-*               59 more; writes files, pipes or devices; opens or creates
+*               61 more; writes files, pipes or devices; opens or creates
 *               files; starts, ends or controls processes and jobs; starts
 *               threads; loads libraries into the process; may end the process.
 *

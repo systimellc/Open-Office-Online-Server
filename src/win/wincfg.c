@@ -278,6 +278,7 @@ void strip_slash(struct dsc$descriptor *d)
 *   2026-12-12  Bruli       Claude       ClusterLockDir not read any more
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-21  Bruli       Claude       A path that could not be put together is none, not its first part
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -345,9 +346,12 @@ int win_load_config(config *c, struct dsc$descriptor *err)
 
     if (!c->data_dir.dsc$w_length) {
         PWSTR pd = NULL;    /* COM's memory: CoTaskMemFree, also after a failure (dsc.h, "Memory") */
+        /* both or none: without the second part the service would keep its
+         * data in ProgramData itself; none is refused by cfg_check */
         if (SHGetKnownFolderPath(&FOLDERID_ProgramData, 0, NULL, &pd) == S_OK &&
-            $VMS_STATUS_SUCCESS(dsc_from_w(&c->data_dir, pd, -1)))
-            str$append(&c->data_dir, &k_data);
+            $VMS_STATUS_SUCCESS(dsc_from_w(&c->data_dir, pd, -1)) &&
+            !$VMS_STATUS_SUCCESS(str$append(&c->data_dir, &k_data)))
+            str$free1_dx(&c->data_dir);
         CoTaskMemFree(pd);
     }
     strip_slash(&c->data_dir);
@@ -364,8 +368,10 @@ int win_load_config(config *c, struct dsc$descriptor *err)
             /* unit by unit through w_at: n is below WCHARS(&path) (tested
              * above), and w_at tests every index against the buffer */
             while (n > 0 && w_at(&path, n - 1) != L'\\') n--;
-            if ($VMS_STATUS_SUCCESS(dsc_from_wd(&c->worker_path, &path, (int) n)))
-                str$append(&c->worker_path, &k_worker);
+            /* the whole path or none: a folder is no program to start */
+            if ($VMS_STATUS_SUCCESS(dsc_from_wd(&c->worker_path, &path, (int) n)) &&
+                !$VMS_STATUS_SUCCESS(str$append(&c->worker_path, &k_worker)))
+                str$free1_dx(&c->worker_path);
         }
         str$free1_dx(&path);
     }

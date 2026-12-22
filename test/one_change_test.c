@@ -26,6 +26,8 @@
  *   picture-in  the page's last outline rewritten: its first paragraph
  *            kept, a new picture after it (a PNG of one pixel, shown 2 by
  *            1, no web version), a new paragraph after that;
+ *   refile   the files of the page's last picture written anew, wherever
+ *            it is on the page (one_pkg_refile);
  *   remove   the page's last child taken off it (one_pkg_remove);
  *   move     the page's last child (the picture of op picture) to 6, 2
  *            half-inches (one_pkg_move);
@@ -48,11 +50,34 @@
  *            then "Mail: " and a link to mailto:martin@example.com showing
  *            the address, " (work)" after it, then a paragraph with a link
  *            to javascript:alert(1) showing "click" - each link as OneNote
- *            writes one: its field code hidden, its text a link run.
+ *            writes one: its field code hidden, its text a link run -, then
+ *            "See " and an address typed as text, http://example.org/page,
+ *            its last word bold, " too" after it: link runs of the other
+ *            form, no field code;
+ *   align    a new outline at 2, 40 half-inches: a paragraph at the left, one
+ *            centred, one at the right, the second a heading;
+ *   tags     a new outline at 2, 50 half-inches with note tags: a To Do, one
+ *            done with a star beside it, a marked paragraph (a tag with a
+ *            colour and no drawing), a table with a tag whose cell has one;
+ *   tags-rewrite  that outline (the page's last) rewritten: its first
+ *            paragraph's text changed and its To Do ticked, named by the
+ *            identity the page has it under, the next one kept, a new To Do
+ *            and a new tag named by what they are - the first of them the
+ *            page's own definition;
+ *   nested   the outline of the sample's --nested rewritten as the editing
+ *            page does it: "Below it" with a new text, the three others kept,
+ *            each at the level the view shows it at;
+ *   longest  a new outline at 2, 60 half-inches whose one paragraph is the
+ *            most a change may say of one: 8000 code units in 64 runs, an
+ *            alignment and nine note tags - what must fit a new object's
+ *            property set (onepkg.c, NSET_DATA);
+ *   settext  the paragraph "Mail: ..." of op link given the text "E-Mail:
+ *            ..." and "(at work)" as a text alone (one_node_set_text), its
+ *            formatting runs following it (runs_moved).
  *
  * For every op it checks first what must be refused, each with a reason and
- * nothing returned: for rich, a spec whose first paragraph is not of level
- * 1, a level that jumps two steps, a run that does not end at its text's
+ * nothing returned: for rich, a spec with a paragraph of level 0 and one of
+ * level 10, a run that does not end at its text's
  * end, an unknown style, a format with an unknown flag, a font name that is
  * not ASCII, more than 48 formats; for picture, a place off the page, no
  * picture, an extension that is neither PNG nor JPEG; for remove, a child
@@ -62,14 +87,24 @@
  * neither a pen's nor a highlighter's, a stroke whose pen the request has
  * not, a stroke of 2001 points, and a container that is not on the page;
  * and that the longest path one is let through fits its object; for
- * arrange, nothing to arrange, a child named twice, a way of arranging
+ * align, a kept paragraph with an alignment and an alignment that is none;
+ * for tags, a definition with no label, one of a shape that is none, one on
+ * no paragraph, one twice on a paragraph, ten on one, a tag on a kept
+ * paragraph; for tags-rewrite, a definition the page has not; for arrange,
+ * nothing to arrange, a child named twice, a way of arranging
  * that is none, and a child that is not on the page; for table, a table of
  * no row, a column too narrow, a cell left without a paragraph, a table in
  * a cell, and a cell's paragraph after the table has ended; for
  * picture-in, two new pictures, a picture paragraph without a file, a
  * file without a picture paragraph, and a picture of size 0; for link,
  * hidden text that is no link, a field code without U+FDDF, a field code
- * with no link text after it, and one followed by text that is no link.
+ * with no link text after it, and one followed by text that is no link,
+ * link text with no field code before it, and an address that is no link;
+ * for settext, a field code changed, one taken away with its link, text
+ * put before a field code the paragraph begins with, and a text shorter
+ * than a character a run; for refile, a node that is not there and one that
+ * is no picture - and, of settext, what a text's runs become where one is
+ * replaced as a whole, put in between two runs, or changed twice.
  * And that the same random bytes give the same request, byte for byte.
  *
  * Libc harness; the writer it drives is pure vmsrt.
@@ -122,15 +157,60 @@ static const uint8_t K_PNG[69] = {
 
 /* ---- building an outline spec ------------------------------------------- */
 #define MAXP 16
-#define MAXR 32
+#define MAXR 80
 static one_para  g_paras[MAXP];
 static one_run   g_runs[MAXR];
 static one_fmt   g_fmts[64];
-static uint8_t   g_text[4096];
+static uint8_t   g_text[20000];
 static float     g_widths[16];
-static size_t    g_np, g_nr, g_nf, g_tl, g_nw;
+static one_tagdef  g_tagdefs[40];
+static one_tag_ref g_tags[32];
+static size_t    g_np, g_nr, g_nf, g_tl, g_nw, g_nd, g_nt;
 
-static void spec_reset(void) { g_np = g_nr = g_nf = g_tl = g_nw = 0; mem_fill(g_paras, 0, sizeof g_paras); }
+static void spec_reset(void)
+{
+    g_np = g_nr = g_nf = g_tl = g_nw = g_nd = g_nt = 0;
+    mem_fill(g_paras, 0, sizeof g_paras);
+}
+
+/* the definition of a note tag by what it is (onepkg.h, one_tagdef): its
+ * number for tag() */
+static uint32_t tagdef(const char *label, uint32_t shape, uint32_t type, uint32_t highlight)
+{
+    one_tagdef *d = &g_tagdefs[g_nd];
+    size_t i, n = strlen(label);
+    mem_fill(d, 0, sizeof *d);
+    d->shape = shape;
+    d->type = type;
+    d->highlight = highlight;
+    d->label_at = g_tl;
+    d->label_len = 2u * n;
+    for (i = 0; i < n; i++) { g_text[g_tl++] = (uint8_t) label[i]; g_text[g_tl++] = 0; }
+    return (uint32_t) g_nd++;
+}
+
+/* ... and by the identity the page has it under */
+static uint32_t tagdef_known(const one_xguid *key)
+{
+    one_tagdef *d = &g_tagdefs[g_nd];
+    mem_fill(d, 0, sizeof *d);
+    d->known = 1;
+    d->key = *key;
+    return (uint32_t) g_nd++;
+}
+
+/* a note tag of paragraph p, after those it has */
+static void tag(one_para *p, uint32_t def, uint32_t done, uint32_t created, uint32_t completed)
+{
+    one_tag_ref *g = &g_tags[g_nt];
+    if (!p->ntags) p->tag_at = (uint32_t) g_nt;
+    g->def = def;
+    g->done = done;
+    g->created = created;
+    g->completed = completed;
+    g_nt++;
+    p->ntags++;
+}
 
 static uint32_t fmt(uint32_t flags, uint32_t colour, uint32_t highlight, uint32_t size2, const char *font)
 {
@@ -194,6 +274,8 @@ static void spec_of(one_outline_spec *s)
     s->runs = *TA(g_runs, g_nr);
     s->fmts = *TA(g_fmts, g_nf);
     s->widths = *TA(g_widths, g_nw);
+    s->tagdefs = *TA(g_tagdefs, g_nd);
+    s->tags = *TA(g_tags, g_nt);
     dsc64_init(&s->pic);
     dsc64_init(&s->web);
     (void) dsc_view(&s->ext, (const void *) 0, 0);
@@ -374,13 +456,41 @@ static void refused(const struct dsc64$descriptor *answer, const char *what)
     CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, what);
 }
 
+/* the text node under n that reads exactly z (UTF-8, up to its null), or
+ * NULL */
+static one_node *text_node(one_node *n, const char *z)
+{
+    one_node *c, *r = NULL;
+    size_t len = strlen(z), have = n->text.dsc64$pq_pointer ? (size_t) n->text.dsc64$q_length : 0;
+    if (n->kind == ONE_RICH_TEXT && have >= len && !memcmp(n->text.dsc64$pq_pointer, z, len) &&
+        (have == len || !n->text.dsc64$pq_pointer[len])) r = n;
+    for (c = n->first_child; c && !r; c = c->next) r = text_node(c, z);
+    return r;
+}
+
+/* the last picture under n, or NULL */
+static const one_node *last_image(const one_node *n)
+{
+    const one_node *c, *r = n->kind == ONE_IMAGE ? n : NULL, *x;
+    for (c = n->first_child; c; c = c->next) if ((x = last_image(c))) r = x;
+    return r;
+}
+
+/* 1 if n has four runs that end at a, b, c and d - the last one's end may
+ * count the text's null */
+static int ends_are(const one_node *n, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{
+    const one_run *r = (const one_run *) n->runs.dsc$a_pointer;
+    return n->nruns == 4 && r[0].end == a && r[1].end == b && r[2].end == c && (r[3].end == d || r[3].end == d + 1u);
+}
+
 int main(int argc, char **argv)
 {
     const char *inpath = NULL, *outpath = NULL, *op = "rich", *author = "Test Author";
     uint8_t *ans = NULL;
     size_t alen = 0, i;
     unsigned long pageno = 1;
-    struct dsc64$descriptor answer, req, again, none;
+    struct dsc64$descriptor answer, req, again, none, tv;
     const struct dsc$descriptor *why = NULL;
     unsigned int st, zone = 0;
     struct dsc$descriptor zn;
@@ -424,15 +534,15 @@ int main(int argc, char **argv)
 
     if (!strcmp(op, "rich")) {
         /* what must be refused */
-        spec_rich(); g_paras[0].level = 2;
-        refused(&answer, "a first paragraph of level 2: refused, with a reason, nothing returned");
-        spec_rich(); g_paras[4].level = 4;
-        refused(&answer, "a level two steps deeper than the one before: refused, with a reason");
+        spec_rich(); g_paras[0].level = 0;
+        refused(&answer, "a paragraph of level 0: refused, with a reason, nothing returned");
+        spec_rich(); g_paras[4].level = ONE_LEVEL_MAX + 1u;
+        refused(&answer, "a level deeper than a change can say: refused, with a reason");
         spec_rich(); g_runs[0].end = 3;
         refused(&answer, "a run that does not end at its text's end: refused, with a reason");
         spec_rich(); g_paras[1].style = ONE_STYLE_COUNT;
         refused(&answer, "an unknown style: refused, with a reason");
-        spec_rich(); g_fmts[1].flags = 0x100u;
+        spec_rich(); g_fmts[1].flags = 0x200u;
         refused(&answer, "a format with an unknown flag: refused, with a reason");
         spec_rich(); g_fmts[4].font[0] = 0xC3; g_fmts[4].font[1] = 0xA4;
         refused(&answer, "a font name that is not ASCII: refused, with a reason");
@@ -665,7 +775,7 @@ int main(int argc, char **argv)
          * links after it (the head comment) */
         const one_node *ol = last_child(page, ONE_OUTLINE), *el, *c;
         one_xguid okey, keep, keep_el;
-        uint32_t plain, field, link, hidden_only;
+        uint32_t plain, field, link, hidden_only, address, bold;
         one_para *p;
         int have = 0;
         CHECK(ol != NULL, "the page has an outline to put links in");
@@ -707,6 +817,18 @@ int main(int argc, char **argv)
         run_field(p, "mailto:a@example.com", field);
         run(p, "a@example.com", plain);
         refused(&answer, "a field code followed by text that is no link: refused, with a reason");
+        spec_reset();
+        plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        link = fmt(ONE_FMT_LINK, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        run(p, "See ", plain);
+        run(p, "example", link);
+        refused(&answer, "link text with no field code before it: refused, with a reason");
+        spec_reset();
+        address = fmt(ONE_FMT_ADDRESS, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        run(p, "http://example.org/", address);
+        refused(&answer, "an address that is no link: refused, with a reason");
         /* the request */
         spec_reset();
         plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
@@ -724,16 +846,295 @@ int main(int argc, char **argv)
         p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
         run_field(p, "javascript:alert(1)", field);
         run(p, "click", link);
+        address = fmt(ONE_FMT_LINK | ONE_FMT_ADDRESS, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        bold = fmt(ONE_FMT_LINK | ONE_FMT_ADDRESS | ONE_FMT_BOLD, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        run(p, "See ", plain);
+        run(p, "http://example.org/", address);
+        run(p, "page", bold);
+        run(p, " too", plain);
         spec_of(&s);
         rng_state = 0x2545F4914F6CDD1Dull;
         st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, LATER,
                                  NULL, &req, &why);
-        CHECK(st == ONE_S_OK && req.dsc64$q_length > 200, "the outline rewritten with two links: made");
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 200, "the outline rewritten with two links and an address: made");
         if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
         rng_state = 0x2545F4914F6CDD1Dull;
         st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR, LATER,
                                  NULL, &again, &why);
         (void) plain;
+    } else if (!strcmp(op, "align")) {
+        uint32_t plain, k;
+        one_para *p;
+        /* what must be refused, each on a spec of its own: an alignment
+         * that is none; one of a content kept, which keeps its own */
+        for (k = 0; k < 2u; k++) {
+            spec_reset();
+            plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+            p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+            if (k == 0u) run(p, "Askew", plain);
+            else p->keep = 1;
+            p->align = k == 0u ? ONE_ALIGN_RIGHT + 1u : ONE_ALIGN_CENTRE;
+            refused(&answer, k == 0u ? "an alignment that is none: refused, with a reason"
+                                     : "a kept paragraph with an alignment: refused, with a reason");
+        }
+        spec_reset();
+        plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        run(p, "At the left", plain);
+        p = para(1, ONE_STYLE_H1, ONE_LIST_NONE);
+        p->align = ONE_ALIGN_CENTRE;
+        run(p, "In the middle", plain);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        p->align = ONE_ALIGN_RIGHT;
+        run(p, "At the right", plain);
+        spec_of(&s);
+        for (k = 0; k < 2u; k++) {
+            rng_state = 0x9FB21C651E98DF25ull;
+            st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, NULL, 2.0f, 40.0f, 14.0f, &s, AUTHOR,
+                                     CREATED, NULL, k == 0u ? &req : &again, &why);
+        }
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 200, "a new outline of three alignments: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+    } else if (!strcmp(op, "tags")) {
+        uint32_t plain, k, j, todo, star, mark;
+        one_para *p;
+        for (k = 0; k < 6u; k++) {
+            static const char *const words[6] = { "a definition with no label", "a definition of a shape that is none",
+                                                  "a definition no paragraph has", "a tag twice on one paragraph",
+                                                  "ten tags on one paragraph", "a tag on a kept paragraph" };
+            char say[80], name[3] = { 'T', 'A', 0 };
+            spec_reset();
+            plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+            todo = tagdef(k == 0u ? "" : "To Do", k == 1u ? ONE_TAG_SHAPE_MAX + 1u : 3u, 0u, ONE_FMT_COLOUR_NONE);
+            for (j = 0; k == 4u && j < 9u; j++, name[1]++) (void) tagdef(name, 13u, 1u, ONE_FMT_COLOUR_NONE);
+            p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+            if (k == 5u) p->keep = 1;
+            else run(p, "Tagged", plain);
+            if (k != 2u) tag(p, todo, 0u, 0u, 0u);
+            if (k == 3u) tag(p, todo, 1u, 0u, 0u);
+            for (j = 1; k == 4u && j < 10u; j++) tag(p, j, 1u, 0u, 0u);
+            snprintf(say, sizeof say, "%s: refused, with a reason", words[k]);
+            refused(&answer, say);
+        }
+        spec_reset();
+        plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        todo = tagdef("To Do", 3u, 0u, ONE_FMT_COLOUR_NONE);
+        star = tagdef("Important", 13u, 1u, ONE_FMT_COLOUR_NONE);
+        mark = tagdef("Remember for later", 0u, 3u, 0x0000FFFFu);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        tag(p, todo, 0u, 0u, 7u);          /* not done: when it was does not count */
+        run(p, "Buy milk", plain);
+        p = para(1, ONE_STYLE_P, ONE_LIST_BULLET);
+        tag(p, todo, 1u, 1000u, 0u);       /* put there then, done now */
+        tag(p, star, 1u, 2000u, 2000u);
+        run(p, "Pay the bill", plain);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        tag(p, mark, 1u, 0u, 0u);
+        run(p, "Look here again", plain);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        p->rows = 1;
+        p->cols = 1;
+        p->width_at = (uint32_t) g_nw;
+        g_widths[g_nw++] = 3.0f;
+        tag(p, star, 1u, 3000u, 3000u);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        p->in_table = 4;
+        tag(p, todo, 0u, 4000u, 0u);
+        run(p, "In a cell", plain);
+        spec_of(&s);
+        for (k = 0; k < 2u; k++) {
+            rng_state = 0xA0761D6478BD642Full;
+            st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, NULL, 2.0f, 50.0f, 14.0f, &s, AUTHOR,
+                                     CREATED, NULL, k == 0u ? &req : &again, &why);
+        }
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 200, "a new outline with note tags: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+    } else if (!strcmp(op, "longest")) {
+        static char piece[126];
+        uint32_t plain, bold, k;
+        char name[3] = { 'T', 'A', 0 };
+        one_para *p;
+        mem_fill(piece, 'x', 125);
+        spec_reset();
+        plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        bold = fmt(ONE_FMT_BOLD, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        for (k = 0; k < ONE_TAGS_MAX; k++, name[1]++) (void) tagdef(name, 13u + k, k, ONE_FMT_COLOUR_NONE);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        p->align = ONE_ALIGN_CENTRE;
+        for (k = 0; k < ONE_TAGS_MAX; k++) tag(p, k, 1u, 0u, 0u);
+        for (k = 0; k < 64u; k++) run(p, piece, (k & 1u) ? bold : plain);
+        CHECK(p->text_len == 16000u && p->nruns == 64u, "a paragraph of 8000 code units in 64 runs");
+        spec_of(&s);
+        for (k = 0; k < 2u; k++) {
+            rng_state = 0x1D8E4E27C47D124Full;
+            st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, NULL, 2.0f, 60.0f, 14.0f, &s, AUTHOR,
+                                     CREATED, NULL, k == 0u ? &req : &again, &why);
+        }
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 16000u, "the longest paragraph, centred, with nine tags: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+    } else if (!strcmp(op, "tags-rewrite")) {
+        const one_node *ol = last_child(page, ONE_OUTLINE), *first, *second;
+        one_xguid okey, el1, el2, keep, away;
+        one_tag g;
+        uint32_t plain, todo, known, idea, k;
+        one_para *p;
+        first = ol ? ol->first_child : NULL;
+        second = first ? first->next : NULL;
+        CHECK(second && first->first_child && first->first_child->kind == ONE_RICH_TEXT && first->first_child->ntags == 1u &&
+                  !first->first_child->tags_odd && second->first_child && second->first_child->ntags == 2u,
+              "the outline of op tags: a tag on its first paragraph, two on its second");
+        if (!second || !first->first_child || !first->first_child->ntags) return 1;
+        key_of(ol, &okey);
+        key_of(first, &el1);
+        key_of(second, &el2);
+        key_of(second->first_child, &keep);
+        arr_get(&g, sizeof g, &first->first_child->tags, 0);
+        CHECK(g.shape == 3u && !g.done && g.created && !g.completed,
+              "the first a To Do that is not done");
+        for (k = 0; k < 2u; k++) {
+            /* first a definition the page has not */
+            away = g.def;
+            away.n += 1000u;
+            spec_reset();
+            plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+            known = tagdef_known(k == 0u ? &away : &g.def);
+            p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+            tag(p, known, 1u, g.created, 0u);
+            run(p, "Buy bread", plain);
+            p->element = el1;
+            if (k == 0u) {
+                spec_of(&s);
+                why = NULL;
+                st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR,
+                                         LATER, NULL, &none, &why);
+                CHECK(st == ONE_E_GONE && why && !none.dsc64$pq_pointer,
+                      "a tag's definition the page has not: gone, with a reason");
+            }
+        }
+        todo = tagdef("To Do", 3u, 0u, ONE_FMT_COLOUR_NONE);
+        idea = tagdef("Idea", 21u, 10u, ONE_FMT_COLOUR_NONE);
+        p = para(1, ONE_STYLE_P, ONE_LIST_BULLET);
+        p->keep = 1;
+        p->content = keep;
+        p->element = el2;
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        tag(p, todo, 0u, 0u, 0u);
+        tag(p, idea, 1u, 0u, 0u);
+        run(p, "And butter", plain);
+        spec_of(&s);
+        for (k = 0; k < 2u; k++) {
+            rng_state = 0xE7037ED1A0B428DBull;
+            st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR,
+                                     LATER, NULL, k == 0u ? &req : &again, &why);
+        }
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 200, "the outline rewritten, its first To Do ticked: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+    } else if (!strcmp(op, "nested")) {
+        /* the four paragraphs in the order of the model, which is the
+         * page's, each with its element */
+        static const char *const texts[4] = { "Parent", "Two levels below", "Below it", "After it" };
+        static const uint32_t levels[4] = { 1u, 3u, 2u, 1u };
+        const one_node *ol = last_child(page, ONE_OUTLINE), *el[4] = { 0, 0, 0, 0 }, *c;
+        one_xguid okey;
+        uint32_t plain, k;
+        one_para *p;
+        CHECK(ol && ol->first_child, "the page has the outline of --nested");
+        if (!ol || !ol->first_child) return 1;
+        key_of(ol, &okey);
+        el[0] = ol->first_child;
+        el[3] = el[0]->next;
+        for (c = el[0]->first_child, k = 1; c; c = c->next)
+            if (c->kind == ONE_OUTLINE_ELEMENT && k < 3u) el[k++] = c;
+        CHECK(el[1] && el[2] && el[3] && el[0]->first_child->kind == ONE_RICH_TEXT && el[0]->step == 1u && el[1]->step == 2u &&
+                  el[2]->step == 1u, "the parent's own text before the elements below it, one of them two levels in");
+        if (!el[1] || !el[2] || !el[3]) return 1;
+        spec_reset();
+        plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        for (k = 0; k < 4u; k++) {
+            p = para(levels[k], ONE_STYLE_P, ONE_LIST_NONE);
+            key_of(el[k], &p->element);
+            if (k == 2u) {
+                run(p, "Right below it", plain);
+            } else {
+                p->keep = 1;
+                CHECK(text_node(one_doc_page(doc, pageno - 1), texts[k]) != NULL, texts[k]);
+                key_of(text_node(one_doc_page(doc, pageno - 1), texts[k]), &p->content);
+            }
+        }
+        spec_of(&s);
+        for (k = 0; k < 2u; k++) {
+            rng_state = 0x589965CC75374CC3ull;
+            st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, &okey, 0.0f, 0.0f, 0.0f, &s, AUTHOR,
+                                     LATER, NULL, k == 0u ? &req : &again, &why);
+        }
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 200, "the outline rewritten, one paragraph changed: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+    } else if (!strcmp(op, "settext")) {
+        /* the texts as the editing page sends them: a field code with its
+         * U+FDDF (EF B7 9F in UTF-8), the runs' ends counted in UTF-16 */
+#define MAIL "\xEF\xB7\x9FHYPERLINK \"mailto:martin@example.com\"martin@example.com"
+#define CLICK "\xEF\xB7\x9FHYPERLINK \"javascript:alert(1)\"click"
+        one_node *mail = text_node(one_doc_page(doc, pageno - 1), "Mail: " MAIL " (work)");
+        one_node *click = text_node(one_doc_page(doc, pageno - 1), CLICK);
+        one_node *see = text_node(one_doc_page(doc, pageno - 1), "See http://example.org/page too");
+        CHECK(mail && click && see, "the paragraphs of op link are there");
+        if (!mail || !click || !see) return 1;
+        CHECK(ends_are(mail, 6, 44, 62, 69) && ends_are(see, 4, 23, 27, 31), "their runs as they were written");
+        CHECK(one_node_set_text(doc, mail, T(&tv, "Mail: \xEF\xB7\x9FHYPERLINK \"mailto:x@example.com\""
+                                                  "martin@example.com (work)")) == ONE_E_UNSUPPORTED,
+              "a field code changed: refused");
+        CHECK(one_node_set_text(doc, mail, T(&tv, "Mail:  (work), by post")) == ONE_E_UNSUPPORTED,
+              "a link taken away with its field code: refused");
+        CHECK(one_node_set_text(doc, click, T(&tv, "Do " CLICK)) == ONE_E_UNSUPPORTED,
+              "text put before a field code the paragraph begins with: refused");
+        CHECK(one_node_set_text(doc, see, T(&tv, "abc")) == ONE_E_UNSUPPORTED,
+              "three characters for four runs: refused");
+        CHECK(ends_are(mail, 6, 44, 62, 69) && !mail->edits && !see->edits, "a text refused changes nothing");
+        CHECK(one_node_set_text(doc, see, T(&tv, "Look at http://example.org/page too")) == ONE_S_OK &&
+              ends_are(see, 8, 27, 31, 35), "text changed before the runs: their ends move with it");
+        CHECK(one_node_set_text(doc, see, T(&tv, "Look at http://example.org/a/page too")) == ONE_S_OK &&
+              ends_are(see, 8, 29, 33, 37), "changed again: text where two runs meet belongs to the one before");
+        CHECK(one_node_set_text(doc, see, T(&tv, "Entirely another text")) == ONE_S_OK &&
+              ends_are(see, 8, 19, 20, 21), "all of it replaced: every run keeps a character, none ends past the text");
+        CHECK(one_node_set_text(doc, see, T(&tv, "See http://example.org/page too")) == ONE_S_OK, "and put back");
+        see->edits = 0;    /* the request saves the other paragraph alone */
+        CHECK(one_node_set_text(doc, mail, T(&tv, "E-Mail: " MAIL " (at work)")) == ONE_S_OK &&
+              ends_are(mail, 8, 46, 64, 74), "text before a link and after it at once: the field code and the link text moved");
+        rng_state = 0x4CF5AD432745937Full;
+        st = one_doc_save(doc, test_rnd, &req, &why);
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 100, "saved as a request: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+        rng_state = 0x4CF5AD432745937Full;
+        st = one_doc_save(doc, test_rnd, &again, &why);
+#undef MAIL
+#undef CLICK
+    } else if (!strcmp(op, "refile")) {
+        const one_node *img = last_image(page), *ol = last_child(page, ONE_OUTLINE);
+        one_xguid key, nowhere;
+        CHECK(img != NULL, "the page has a picture");
+        if (!img) return 1;
+        printf("       its files %s\n", img->image_lost ? "in the form OneNote for Windows does not find"
+                                                          : "as OneNote writes them");
+        key_of(img, &key);
+        mem_move(&nowhere, &key, sizeof nowhere);
+        nowhere.n ^= 0x5A5Au;
+        why = NULL;
+        st = one_pkg_refile(0, &answer, test_rnd, &g_space, &nowhere, &none, &why);
+        CHECK(st == ONE_E_GONE && why && !none.dsc64$pq_pointer, "a picture that is not there: refused as gone");
+        if (ol) {
+            key_of(ol, &nowhere);
+            why = NULL;
+            st = one_pkg_refile(0, &answer, test_rnd, &g_space, &nowhere, &none, &why);
+            CHECK(st == ONE_E_UNSUPPORTED && why && !none.dsc64$pq_pointer, "an outline: refused, with a reason");
+        }
+        rng_state = 0x3C6EF372FE94F82Bull;
+        st = one_pkg_refile(0, &answer, test_rnd, &g_space, &key, &req, &why);
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > img->image.dsc64$q_length,
+              "its files written anew, their bytes in the request: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+        rng_state = 0x3C6EF372FE94F82Bull;
+        st = one_pkg_refile(0, &answer, test_rnd, &g_space, &key, &again, &why);
     } else if (!strcmp(op, "remove")) {
         const one_node *last = last_child(page, ONE_UNKNOWN);
         one_xguid child, nowhere;

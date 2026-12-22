@@ -40,10 +40,12 @@
  * editing page can rebuild (outline_simple): a text's style or format
  * ([MS-ONE] 2.2.43, 2.2.44: the same JCID), an element's list item, the
  * author an element names (onepkg.c, "Who wrote a paragraph": the writer
- * keeps it or names the user) */
+ * keeps it or names the user), a note tag's definition (below the first text
+ * that has the tag; the page sends each tag back: tag_attr) */
 #define JCID_STYLE      0x0012004Du
 #define JCID_LIST_ITEM  0x00060012u
 #define JCID_AUTHOR     0x00120001u
+#define JCID_TAG_DEF    0x00120043u
 
 static const $DESCRIPTOR(k_br, "<br>");
 /* A page's place in the view: "{{@}}-<n>", n from 1 in the section's
@@ -358,6 +360,50 @@ static int text_append(buf *out, const struct dsc64$descriptor *t, uint64_t n)
 }
 
 /*
+* Function: key_text
+*
+* Description: Appends the identity x as the view writes one: the 32 hex digits
+*              of its GUID, a full stop, its number.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       out        buf *        -               IN/OUT
+*       x          one_xguid *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New: out of id_attr (note tags name their definitions)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int key_text(buf *out, const one_xguid *x)
+{
+    BLK_IN(out, buf);
+    static const $DESCRIPTOR(k_dot, ".");
+    static const $DESCRIPTOR(k_hexd, "0123456789abcdef");
+    char hex_[32];
+    struct dsc$descriptor hex;
+    struct dsc64$descriptor guid;
+    unsigned i, b;
+    /* each byte of the GUID two hex digits, read and written through the
+     * two descriptors */
+    dsc_view(&hex, hex_, sizeof hex_);
+    dsc64_view(&guid, x->guid, sizeof x->guid);
+    for (i = 0; i < 16u; i++) {
+        b = rd_u8(&guid, i);
+        ch_put(&hex, 2u * i, ch_at(&k_hexd, b >> 4));
+        ch_put(&hex, 2u * i + 1u, ch_at(&k_hexd, b & 0xFu));
+    }
+    return buf_append(out, &hex) && buf_append(out, &k_dot) && buf_append_u64(out, (uint64_t) x->n);
+}
+
+/*
 * Function: id_attr
 *
 * Description: Appends the attribute name="<GUID>.<n>" with the object identity
@@ -385,6 +431,7 @@ static int text_append(buf *out, const struct dsc64$descriptor *t, uint64_t n)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Any attribute name (an outline's, a picture's identity)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-22  Bruli       Claude       The identity's text through key_text
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -393,24 +440,11 @@ static int id_attr(buf *out, const struct dsc$descriptor *name, const one_node *
 {
     BLK_IN(out, buf);
     DSC_IN(name);
-    static const $DESCRIPTOR(k_dot, ".");
     static const $DESCRIPTOR(k_q, "\"");
-    static const $DESCRIPTOR(k_hexd, "0123456789abcdef");
-    char hex_[32];
-    struct dsc$descriptor hex;
-    struct dsc64$descriptor guid;
-    unsigned i, b;
-    /* each byte of the GUID two hex digits, read and written through the
-     * two descriptors */
-    dsc_view(&hex, hex_, sizeof hex_);
-    dsc64_view(&guid, n->oid_guid, sizeof n->oid_guid);
-    for (i = 0; i < 16u; i++) {
-        b = rd_u8(&guid, i);
-        ch_put(&hex, 2u * i, ch_at(&k_hexd, b >> 4));
-        ch_put(&hex, 2u * i + 1u, ch_at(&k_hexd, b & 0xFu));
-    }
-    return buf_append(out, name) && buf_append(out, &hex) && buf_append(out, &k_dot) &&
-           buf_append_u64(out, (uint64_t) n->oid_n) && buf_append(out, &k_q);
+    one_xguid x;
+    mem_move(x.guid, n->oid_guid, sizeof x.guid);
+    x.n = n->oid_n;
+    return buf_append(out, name) && key_text(out, &x) && buf_append(out, &k_q);
 }
 
 /*
@@ -528,6 +562,183 @@ static int css_colour(buf *out, uint32_t c)
 }
 
 /*
+* Function: tag_attr
+*
+* Description: The note tags of the text, picture or table n as the attribute
+*              data-tg, appended to out; nothing where it has none. Each tag
+*              its definition's identity, its shape, whether it is done, when
+*              it was put there and when it was done (Time32) with a space
+*              between, the tags with a semicolon between: what the editing
+*              page sends back with the paragraph (web/onenote.js, tagsOf). 1,
+*              or 0 if out has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       out        buf *       -               IN/OUT
+*       n          one_node *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (note tags)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int tag_attr(buf *out, const one_node *n)
+{
+    BLK_IN(out, buf);
+    static const $DESCRIPTOR(k_tags, " data-tg=\"");
+    static const $DESCRIPTOR(k_next, ";");
+    static const $DESCRIPTOR(k_blank, " ");
+    static const $DESCRIPTOR(k_q, "\"");
+    one_tag g;
+    uint32_t i;
+    int ok = !n->ntags || buf_append(out, &k_tags);
+    for (i = 0; ok && i < n->ntags; i++) {
+        arr_get(&g, sizeof g, &n->tags, i);
+        ok = (i == 0 || buf_append(out, &k_next)) && key_text(out, &g.def) && buf_append(out, &k_blank) &&
+             buf_append_u64(out, g.shape) && buf_append(out, &k_blank) && buf_append_u64(out, g.done) &&
+             buf_append(out, &k_blank) && buf_append_u64(out, g.created) && buf_append(out, &k_blank) &&
+             buf_append_u64(out, g.completed);
+    }
+    return ok && (!n->ntags || buf_append(out, &k_q));
+}
+
+/*
+* Function: tag_css
+*
+* Description: How the tags of n look, as declarations of its style attribute
+*              appended to out; nothing where it has none: how many drawings
+*              stand before it (--tn: a tag of shape 0 has none), the drawings
+*              as its background - each a variable of the sheet
+*              web/onetags.css, which has the drawing of every shape and, for a
+*              check box, a ticked one (--t3d), so that a done tag of another
+*              shape falls back to its one drawing, and an unknown shape to
+*              --tx - and the colour the first tag that has one marks the
+*              paragraph with. The editing page draws the same (web/onenote.js,
+*              tagsDraw). 1, or 0 if out has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       out        buf *       -               IN/OUT
+*       n          one_node *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (note tags)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int tag_css(buf *out, const one_node *n)
+{
+    BLK_IN(out, buf);
+    static const $DESCRIPTOR(k_count, "--tn:");
+    static const $DESCRIPTOR(k_image, ";background-image:");
+    static const $DESCRIPTOR(k_comma, ",");
+    static const $DESCRIPTOR(k_var, "var(--t");
+    static const $DESCRIPTOR(k_done, "d,var(--t");
+    static const $DESCRIPTOR(k_else, ",var(--tx))");
+    static const $DESCRIPTOR(k_end, ")");
+    static const $DESCRIPTOR(k_colour, "background-color:");
+    static const $DESCRIPTOR(k_semi, ";");
+    one_tag g;
+    uint32_t i, drawn = 0, colour = ONE_FMT_COLOUR_NONE;
+    int ok = 1;
+    for (i = 0; i < n->ntags; i++) {
+        arr_get(&g, sizeof g, &n->tags, i);
+        if (g.shape) drawn++;
+        if (colour == ONE_FMT_COLOUR_NONE) colour = g.highlight;
+    }
+    if (n->ntags) ok = buf_append(out, &k_count) && buf_append_u64(out, drawn);
+    drawn = 0;
+    for (i = 0; ok && i < n->ntags; i++) {
+        arr_get(&g, sizeof g, &n->tags, i);
+        if (g.shape) {
+            ok = buf_append(out, drawn ? &k_comma : &k_image) && buf_append(out, &k_var) &&
+                 buf_append_u64(out, g.shape) &&
+                 (!g.done || (buf_append(out, &k_done) && buf_append_u64(out, g.shape))) && buf_append(out, &k_else) &&
+                 (!g.done || buf_append(out, &k_end));
+            drawn++;
+        }
+    }
+    ok = ok && (!n->ntags || buf_append(out, &k_semi));
+    if (ok && colour != ONE_FMT_COLOUR_NONE)
+        ok = buf_append(out, &k_colour) && css_colour(out, colour) && buf_append(out, &k_semi);
+    return ok;
+}
+
+/*
+* Function: tag_defs
+*
+* Description: The definitions of note tags of the page (those of its object
+*              space) for the editing page, which offers them beside OneNote's
+*              own and names one of them where a paragraph gets a tag the page
+*              has already (web/onenote.js, tagDefs): an element each that
+*              shows nothing, its identity, shape, number, colour and label in
+*              its attributes. The label comes from the file and is escaped
+*              (esc_part). 1, or 0 if out has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       out        buf *       -               IN/OUT
+*       doc        one_doc *   const           IN
+*       page       one_node *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (note tags)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int tag_defs(buf *out, const one_doc *doc, const one_node *page)
+{
+    BLK_IN(out, buf);
+    static const $DESCRIPTOR(k_def, "<i class=\"td\" hidden data-d=\"");
+    static const $DESCRIPTOR(k_shape, "\" data-sh=\"");
+    static const $DESCRIPTOR(k_type, "\" data-ty=\"");
+    static const $DESCRIPTOR(k_colour, "\" data-hl=\"");
+    static const $DESCRIPTOR(k_label, "\" data-lb=\"");
+    static const $DESCRIPTOR(k_end, "\"></i>\n");
+    one_note_tag d;
+    char rgb_[6];
+    struct dsc$descriptor rgb;
+    size_t i;
+    int ok = 1;
+    dsc_view(&rgb, rgb_, sizeof rgb_);
+    for (i = 0; ok && one_doc_tag(doc, i, &d); i++) {
+        if (d.space == page->src_space) {
+            ok = buf_append(out, &k_def) && key_text(out, &d.key) && buf_append(out, &k_shape) &&
+                 buf_append_u64(out, d.shape) && buf_append(out, &k_type) && buf_append_u64(out, d.type) &&
+                 buf_append(out, &k_colour);
+            if (ok && d.highlight != ONE_FMT_COLOUR_NONE) {
+                rgb_hex(&rgb, 0, d.highlight);
+                ok = buf_append(out, &rgb);
+            }
+            ok = ok && buf_append(out, &k_label) && esc_part(out, &d.label, 0, d.label.dsc64$q_length) &&
+                 buf_append(out, &k_end);
+        }
+    }
+    return ok;
+}
+
+/*
 * Function: css_fmt
 *
 * Description: Appends the CSS declarations of what the format f sets - bold,
@@ -628,6 +839,7 @@ static int css_fmt(buf *out, const one_fmt *f)
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (the formatting of paragraphs shown)
 *   2026-12-21  Bruli       Claude       Hidden and link are no look of css_fmt's
+*   2026-12-21  Bruli       Claude       An address typed as text is no look of its own
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -636,7 +848,7 @@ static int fmt_any(const one_fmt *f)
 {
     /* hidden and link are no look of css_fmt's: runs_append hides the one
      * and makes a link of the other */
-    return (f->flags & ~(ONE_FMT_HIDDEN | ONE_FMT_LINK)) != 0 || f->size2 != 0 || f->font[0] != 0 ||
+    return (f->flags & ~(ONE_FMT_HIDDEN | ONE_FMT_LINK | ONE_FMT_ADDRESS)) != 0 || f->size2 != 0 || f->font[0] != 0 ||
            f->colour != ONE_FMT_COLOUR_NONE || f->highlight != ONE_FMT_COLOUR_NONE;
 }
 
@@ -794,16 +1006,18 @@ static int link_field(const struct dsc64$descriptor *t, uint64_t from, uint64_t 
 /*
 * Function: link_open
 *
-* Description: Appends the start of a link (<a>) for the field code at..at+len
-*              of the text t and its address url..url+ulen (link_field): the
-*              field code as it is in data-f, which the editing page writes
-*              back when the paragraph changes (web/onenote.js, runsOf); the
-*              address as its tooltip; and as its target only an address of a
-*              kind a browser may open from the page - http, https, mailto, ftp
-*              -, in a page of its own (target _blank), which learns neither
-*              where it was opened from nor the view's address (noopener,
-*              noreferrer: the view's address names its session). An address of
-*              any other kind - javascript:, data:, file:, a link into a
+* Description: Appends the start of a link (<a>) for the address url..url+ulen
+*              of the text t: with the field code at..at+len (link_field) as it
+*              is in data-f, which the editing page writes back when the
+*              paragraph changes (web/onenote.js, runsOf), and the address as
+*              its tooltip; or, where len is 0, for an address typed as text
+*              (onepkg.h, ONE_FMT_ADDRESS), marked data-u. Its target is only
+*              an address of a kind a browser may open from the page - http,
+*              https, mailto, ftp, and www. typed without its http:// -, in a
+*              page of its own (target _blank), which learns neither where it
+*              was opened from nor the view's address (noopener, noreferrer:
+*              the view's address names its session). An address of any other
+*              kind - javascript:, data:, file:, a share's name, a link into a
 *              notebook (onenote:) - is shown and kept, never opened. 1, or 0
 *              if out has failed.
 *
@@ -826,6 +1040,7 @@ static int link_field(const struct dsc64$descriptor *t, uint64_t from, uint64_t 
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-21  Bruli       Claude       New (hyperlinks)
+*   2026-12-21  Bruli       Claude       An address typed as text (data-u)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -836,8 +1051,11 @@ static int link_open(buf *out, const struct dsc64$descriptor *t, uint64_t at, ui
     BLK_IN(out, buf);
     DSC64_IN(t);
     static const $DESCRIPTOR(k_a, "<a data-f=\"");
+    static const $DESCRIPTOR(k_u, "<a data-u=\"1");
     static const $DESCRIPTOR(k_title, "\" title=\"");
     static const $DESCRIPTOR(k_href, "\" href=\"");
+    static const $DESCRIPTOR(k_href_www, "\" href=\"http://");
+    static const $DESCRIPTOR(k_www, "www.");
     static const $DESCRIPTOR(k_target, "\" target=\"_blank\" rel=\"noopener noreferrer");
     static const $DESCRIPTOR(k_end, "\">");
     static const $DESCRIPTOR(k_http, "http://");
@@ -846,9 +1064,11 @@ static int link_open(buf *out, const struct dsc64$descriptor *t, uint64_t at, ui
     static const $DESCRIPTOR(k_ftp, "ftp://");
     int opens = ulen > 0 && (bytes_are(t, url, &k_http, 1) || bytes_are(t, url, &k_https, 1) ||
                              bytes_are(t, url, &k_mailto, 1) || bytes_are(t, url, &k_ftp, 1));
-    int ok = buf_append(out, &k_a) && esc_part(out, t, at, len);
-    ok = ok && (!ulen || (buf_append(out, &k_title) && esc_part(out, t, url, ulen)));
-    ok = ok && (!opens || (buf_append(out, &k_href) && esc_part(out, t, url, ulen) && buf_append(out, &k_target)));
+    int www = !len && !opens && ulen > 0 && bytes_are(t, url, &k_www, 1);
+    int ok = len ? buf_append(out, &k_a) && esc_part(out, t, at, len) : buf_append(out, &k_u);
+    ok = ok && (!len || !ulen || (buf_append(out, &k_title) && esc_part(out, t, url, ulen)));
+    if (ok && (opens || www))
+        ok = buf_append(out, www ? &k_href_www : &k_href) && esc_part(out, t, url, ulen) && buf_append(out, &k_target);
     return ok && buf_append(out, &k_end);
 }
 
@@ -900,14 +1120,57 @@ static int run_html(buf *out, const struct dsc64$descriptor *t, const one_fmt *f
 }
 
 /*
+* Function: address_end
+*
+* Description: Where the address typed as text (onepkg.h, ONE_FMT_ADDRESS) that
+*              run k of the text of t belongs to ends: at the end of the last
+*              of the runs from k on that are parts of one - an address may
+*              have several, each with a look of its own -, as a byte of the
+*              UTF-8 text, at most n.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       t          one_node *  const           IN
+*       k          uint32_t    -               IN
+*       n          uint64_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (addresses typed as text)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint64_t address_end(const one_node *t, uint32_t k, uint64_t n)
+{
+    uint64_t end = 0;
+    uint32_t i;
+    int more = 1;
+    one_run r;
+    one_fmt f;
+    for (i = k; more && i < t->nruns; i++) {
+        arr_get(&r, sizeof r, &t->runs, i);
+        arr_get(&f, sizeof f, &t->run_fmts, r.fmt);
+        more = (f.flags & ONE_FMT_ADDRESS) != 0;
+        if (more) end = i + 1u == t->nruns ? n : unit_offset(&t->text, r.end, n);
+    }
+    return end;
+}
+
+/*
 * Function: runs_append
 *
 * Description: Appends the first n bytes of the text of the run node t as its
 *              runs show it: each run as run_html writes it; a hyperlink as
 *              OneNote shows one (onepkg.h, ONE_FMT_LINK) - its field code, a
 *              run of hidden text, not shown, and the runs of link text after
-*              it in one link (link_open) -, any other hidden text not shown
-*              either (onehtml.c, outline_simple, keeps an outline with such
+*              it in one link (link_open); an address typed as text, however
+*              many runs it has, one link too (address_end) -, any other hidden
+*              text not shown either (text_simple keeps an outline with such
 *              text from the editor); where t has no runs, its text as it is
 *              (text_append). A run's place is given in UTF-16 code units
 *              (onemodel.h) and found in the UTF-8 text by unit_offset.
@@ -929,6 +1192,7 @@ static int run_html(buf *out, const struct dsc64$descriptor *t, const one_fmt *f
 *   2026-12-18  Bruli       Claude       One course: no early return, no continue (rule 17)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-21  Bruli       Claude       Hyperlinks: the field code hidden, the link text a link
+*   2026-12-21  Bruli       Claude       An address typed as text a link
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -941,8 +1205,9 @@ static int runs_append(buf *out, const one_node *t, uint64_t n)
     uint32_t k;
     one_run r;
     one_fmt f;
-    /* field: a field code read, for the link text after it; open: its
-     * link written and not closed yet */
+    /* field: a field code read, for the link text after it; open: a link
+     * written and not closed yet - 1 one with a field code, 2 an address
+     * typed as text */
     int ok = 1, field = 0, open = 0;
     if (!t->nruns) {
         ok = text_append(out, &t->text, n);
@@ -961,9 +1226,19 @@ static int runs_append(buf *out, const one_node *t, uint64_t n)
                 ok = !open || buf_append(out, &k_a_end);
                 open = 0;
                 field = link_field(&t->text, from, to, &at, &len, &url, &ulen);
+            } else if (to > from && (f.flags & ONE_FMT_ADDRESS)) {
+                /* a link with a field code before it ends; the address's
+                 * further runs belong to the link its first one opened */
+                field = 0;
+                if (open != 2) {
+                    ok = !open || buf_append(out, &k_a_end);
+                    ok = ok && link_open(out, &t->text, from, 0, from, address_end(t, k, n) - from);
+                    open = 2;
+                }
+                ok = ok && run_html(out, &t->text, &f, from, to);
             } else if (to > from && (f.flags & ONE_FMT_LINK) && field) {
                 ok = open || link_open(out, &t->text, at, len, url, ulen);
-                open = ok;
+                open = 1;
                 ok = ok && run_html(out, &t->text, &f, from, to);
             } else if (to > from) {
                 /* text of no link: one before it ends, and so does the
@@ -985,10 +1260,10 @@ static int runs_append(buf *out, const one_node *t, uint64_t n)
 *
 * Description: 1 if the hidden text and the links of the run node t are what
 *              the editing page writes back (web/onenote.js, runsOf): every run
-*              of hidden text a hyperlink's field code (link_field) and every
-*              run of link text after one - so that a paragraph the page
-*              changes keeps its links and loses no hidden text it did not show
-*              -, else 0.
+*              of hidden text a hyperlink's field code (link_field), and every
+*              run of link text after one or an address typed as text - so that
+*              a paragraph the page changes keeps its links and loses no hidden
+*              text it did not show -, else 0.
 *
 * Parameters:
 *
@@ -1001,6 +1276,7 @@ static int runs_append(buf *out, const one_node *t, uint64_t n)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-21  Bruli       Claude       New (hyperlinks)
+*   2026-12-21  Bruli       Claude       An address typed as text is what the page writes back
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1019,6 +1295,8 @@ static int text_simple(const one_node *t)
         if (f.flags & ONE_FMT_HIDDEN) {
             field = link_field(&t->text, from, to, &at, &len, &url, &ulen);
             ok = field;
+        } else if (f.flags & ONE_FMT_ADDRESS) {
+            field = 0;
         } else if (f.flags & ONE_FMT_LINK) {
             ok = field;
         } else {
@@ -1038,12 +1316,13 @@ static int table_simple(const one_node *t, int depth);
 * Description: 1 if the outline n holds nothing but what the editing page can
 *              rebuild (web/onenote.js; lokworker.c, run_onechange): elements,
 *              their texts and pictures, their list items, the texts' styles
-*              and formats and links (text_simple), the paragraphs' authors -
-*              so that its paragraphs can be written anew (onepkg.h,
-*              one_pkg_put_outline) without losing a table, a tag, ink or
-*              anything else this reader does not know. Its identity is offered
-*              to the page only then (data-o). The authors are what every
-*              paragraph OneNote writes references (AuthorOriginal,
+*              and formats and links (text_simple), the paragraphs' authors and
+*              note tags (not one with more to it than the model reads:
+*              tags_odd) - so that its paragraphs can be written anew
+*              (onepkg.h, one_pkg_put_outline) without losing a table, a file,
+*              ink or anything else this reader does not know. Its identity is
+*              offered to the page only then (data-o). The authors are what
+*              every paragraph OneNote writes references (AuthorOriginal,
 *              AuthorMostRecent): before 1.0.1430 they made an outline of
 *              OneNote's one the page could not change, as the writer did not
 *              carry them over; it does now.
@@ -1064,6 +1343,7 @@ static int table_simple(const one_node *t, int depth);
 *   2026-12-20  Bruli       Claude       Paragraphs' authors do not keep an outline from the editor
 *   2026-12-21  Bruli       Claude       An outline with tables the page can rebuild (table_simple)
 *   2026-12-21  Bruli       Claude       A text's hidden runs and links must be what the page writes back
+*   2026-12-22  Bruli       Claude       Note tags do not keep an outline from the editor
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1076,11 +1356,12 @@ static int outline_simple(const one_node *n, int depth)
     for (c = n->first_child; ok && c; c = c->next) {
         if (c->kind == ONE_OUTLINE_ELEMENT) ok = outline_simple(c, depth + 1);
         else if (c->kind == ONE_RICH_TEXT)
-            ok = n->kind == ONE_OUTLINE_ELEMENT && outline_simple(c, depth + 1) && text_simple(c);
+            ok = n->kind == ONE_OUTLINE_ELEMENT && !c->tags_odd && outline_simple(c, depth + 1) && text_simple(c);
         else if (c->kind == ONE_IMAGE) ok = n->kind == ONE_OUTLINE_ELEMENT;
         else if (c->kind == ONE_TABLE) ok = n->kind == ONE_OUTLINE_ELEMENT && table_simple(c, depth + 1);
         else ok = c->kind == ONE_UNKNOWN && (c->jcid == JCID_STYLE || c->jcid == JCID_LIST_ITEM ||
-                                              (c->jcid == JCID_AUTHOR && n->kind == ONE_OUTLINE_ELEMENT)) &&
+                                              (c->jcid == JCID_AUTHOR && n->kind == ONE_OUTLINE_ELEMENT) ||
+                                              (c->jcid == JCID_TAG_DEF && n->kind == ONE_RICH_TEXT)) &&
                   !c->first_child;
     }
     return ok;
@@ -1106,6 +1387,7 @@ static int outline_simple(const one_node *n, int depth)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-21  Bruli       Claude       New (tables)
+*   2026-12-22  Bruli       Claude       A table with note tags
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1114,7 +1396,7 @@ static int table_simple(const one_node *t, int depth)
 {
     const one_node *r, *c, *e;
     size_t cols = 0, n;
-    int ok = depth + 3 <= DEPTH_MAX && t->first_child != (const one_node *) 0;
+    int ok = depth + 3 <= DEPTH_MAX && t->first_child != (const one_node *) 0 && !t->tags_odd;
     for (r = t->first_child; ok && r; r = r->next) {
         n = 0;
         for (c = r->first_child; ok && c; c = c->next) {
@@ -1123,10 +1405,16 @@ static int table_simple(const one_node *t, int depth)
                 ok = e->kind == ONE_OUTLINE_ELEMENT && outline_simple(e, depth + 3) && !holds_table(e, depth + 3);
             n++;
         }
-        ok = ok && r->kind == ONE_TABLE_ROW && n > 0 && (cols == 0 || n == cols);
-        cols = n;
+        /* a row like the ones before it - or the definition of a tag of
+         * the table's own, which is no row */
+        if (r->kind == ONE_TABLE_ROW) {
+            ok = ok && n > 0 && (cols == 0 || n == cols);
+            cols = n;
+        } else {
+            ok = ok && r->kind == ONE_UNKNOWN && r->jcid == JCID_TAG_DEF && n == 0;
+        }
     }
-    return ok;
+    return ok && cols > 0;
 }
 
 /*
@@ -1157,6 +1445,43 @@ static int holds_table(const one_node *n, int depth)
     int found = n->kind == ONE_TABLE || depth > DEPTH_MAX;
     for (c = n->first_child; !found && c; c = c->next) found = holds_table(c, depth + 1);
     return found;
+}
+
+/*
+* Function: levels_fit
+*
+* Description: 1 if no paragraph under n - an outline, or an element, table,
+*              row or cell of one - stands deeper than a change can say
+*              (ONE_LEVEL_MAX), else 0: an outline with a deeper one is not
+*              rewritten by the editing page, which would bring it up. level is
+*              n's own (0 for an outline); a cell's paragraphs count from the
+*              cell. At most DEPTH_MAX deep, as the view draws.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       n          one_node *  const           IN
+*       level      uint32_t    -               IN
+*       depth      int         -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (paragraphs several levels below their parent)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int levels_fit(const one_node *n, uint32_t level, int depth)
+{
+    const one_node *c;
+    int ok = level <= ONE_LEVEL_MAX && depth <= DEPTH_MAX;
+    for (c = n->first_child; ok && c; c = c->next)
+        ok = levels_fit(c, c->kind == ONE_TABLE_CELL ? 0u : c->kind == ONE_OUTLINE_ELEMENT ? level + c->step : level,
+                        depth + 1);
+    return ok;
 }
 
 /*
@@ -1231,20 +1556,23 @@ static int author_attrs(buf *out, const one_node *el, const one_node **au)
 * Function: para_open
 *
 * Description: Appends the opening tag of the paragraph of the run node t: <p>
-*              with the run's identity where it can be edited (key_attr) and,
-*              in an outline (level from 1 on): its level (data-l), its style
-*              (data-s, ONE_STYLE_*), its list (data-li "b" or "n") with the
-*              marker the view draws in front of it (data-n: the bullet, or the
-*              number and a full stop; the view's style sheet puts it there,
-*              app.c) and a style attribute - indented a step a level, and the
-*              look its paragraph style sets (css_fmt). The editing page reads
-*              level, style and list back from these (web/onenote.js). A bullet
-*              of a symbol font (a code unit from 0x80 to 0xFF: Wingdings and
-*              the like draw something else there) is shown as "•", and so is
-*              one that is no printable character, half of a surrogate pair, or
-*              a character HTML gives a meaning in an attribute (the quotation
-*              marks, the ampersand, the angle brackets) - the marker goes into
-*              the attribute as it is, unescaped.
+*              with the run's identity where it can be edited (key_attr), its
+*              note tags (tag_attr, tag_css) and, in an outline (level from 1
+*              on): its level (data-l), its style (data-s, ONE_STYLE_*), its
+*              alignment where it is not left (data-al, ONE_ALIGN_*; drawn by
+*              the style sheet), its list (data-li "b" or "n") with the marker
+*              the view draws in front of it (data-n: the bullet, or the number
+*              and a full stop; the view's style sheet puts it there, app.c)
+*              and a style attribute - indented a step a level, and the look
+*              its paragraph style sets (css_fmt). The editing page reads
+*              level, style, alignment and list back from these
+*              (web/onenote.js). A bullet of a symbol font (a code unit from
+*              0x80 to 0xFF: Wingdings and the like draw something else there)
+*              is shown as "•", and so is one that is no printable character,
+*              half of a surrogate pair, or a character HTML gives a meaning in
+*              an attribute (the quotation marks, the ampersand, the angle
+*              brackets) - the marker goes into the attribute as it is,
+*              unescaped.
 *
 *              Who changed it last, as OneNote shows it beside the paragraph
 *              (onepkg.c, "Who wrote a paragraph"; oneauthor.h): the colour of
@@ -1283,6 +1611,8 @@ static int author_attrs(buf *out, const one_node *el, const one_node **au)
 *   2026-12-18  Bruli       Claude       One course: no early return (rule 17); the comment names all it replaces
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       Marks who changed the paragraph last, as OneNote shows it
+*   2026-12-22  Bruli       Claude       A paragraph's alignment (data-al)
+*   2026-12-22  Bruli       Claude       Its note tags (tag_attr, tag_css)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1294,6 +1624,7 @@ static int para_open(buf *out, const one_node *t, const one_node *el, unsigned l
     static const $DESCRIPTOR(k_p, "<p");
     static const $DESCRIPTOR(k_level, " data-l=\"");
     static const $DESCRIPTOR(k_style, "\" data-s=\"");
+    static const $DESCRIPTOR(k_align, "\" data-al=\"");
     static const $DESCRIPTOR(k_bullet, "\" data-li=\"b\" data-n=\"");
     static const $DESCRIPTOR(k_number, "\" data-li=\"n\" data-n=\"");
     static const $DESCRIPTOR(k_dot, ".");
@@ -1303,12 +1634,13 @@ static int para_open(buf *out, const one_node *t, const one_node *el, unsigned l
     static const $DESCRIPTOR(k_q, "\"");
     static const $DESCRIPTOR(k_gt, ">");
     uint32_t list = el ? el->list : ONE_LIST_NONE;
-    int ok = buf_append(out, &k_p) && key_attr(out, t);
+    int ok = buf_append(out, &k_p) && key_attr(out, t) && (!level || tag_attr(out, t));
     /* in an outline: the level, the style, the list's marker, the indent
      * and the style's look; outside one (a title's runs) the tag alone */
     if (ok && level) {
         ok = buf_append(out, &k_level) && buf_append_u64(out, level) && buf_append(out, &k_style) &&
-             buf_append_u64(out, t->style < ONE_STYLE_COUNT ? t->style : ONE_STYLE_P);
+             buf_append_u64(out, t->style < ONE_STYLE_COUNT ? t->style : ONE_STYLE_P) &&
+             (t->align == ONE_ALIGN_LEFT || (buf_append(out, &k_align) && buf_append_u64(out, t->align)));
         if (ok && list == ONE_LIST_BULLET) {
             /* the bullet in UTF-8 (a code unit of the BMP: one to three
              * bytes, written through the field's descriptor by wr_utf8) */
@@ -1328,7 +1660,7 @@ static int para_open(buf *out, const one_node *t, const one_node *el, unsigned l
         }
         ok = ok && buf_append(out, &k_css) && buf_append(out, &k_margin) &&
              buf_append_u64(out, (uint64_t) (level - 1u) * LEVEL_PX) && buf_append(out, &k_px) &&
-             (!t->has_pstyle || css_fmt(out, &t->pstyle)) && buf_append(out, &k_q);
+             (!t->has_pstyle || css_fmt(out, &t->pstyle)) && tag_css(out, t) && buf_append(out, &k_q);
     }
     if (ok && level && el && au) ok = author_attrs(out, el, au);
     return ok && buf_append(out, &k_gt);
@@ -1952,6 +2284,7 @@ static uint64_t col_px(const one_node *t, size_t i)
 *   Date        Designer    Coder        What was changed
 *   2026-12-21  Bruli       Claude       New (tables)
 *   2026-12-21  Bruli       Claude       Who put the table there or changed it last (author_attrs)
+*   2026-12-22  Bruli       Claude       Its note tags
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1966,7 +2299,7 @@ static int table_html(buf *out, const one_node *t, int depth, const one_node *el
     static const $DESCRIPTOR(k_id, " data-t=\"");
     static const $DESCRIPTOR(k_level, " data-l=\"");
     static const $DESCRIPTOR(k_margin, " style=\"margin-left:");
-    static const $DESCRIPTOR(k_px_q, "px\"");
+    static const $DESCRIPTOR(k_px, "px;");
     static const $DESCRIPTOR(k_gt, ">");
     static const $DESCRIPTOR(k_cols, "<colgroup>");
     static const $DESCRIPTOR(k_col, "<col style=\"width:");
@@ -1984,9 +2317,11 @@ static int table_html(buf *out, const one_node *t, int depth, const one_node *el
     int ok = buf_append(out, &k_open) && (t->tbl_borders || buf_append(out, &k_nb)) && buf_append(out, &k_q);
     if (ok && rich && level)
         ok = id_attr(out, &k_id, t) && buf_append(out, &k_level) && buf_append_u64(out, level) && buf_append(out, &k_q);
-    if (ok && level > 1u)
+    /* its note tags, and its indent */
+    ok = ok && (!level || tag_attr(out, t));
+    if (ok && (level > 1u || (level && t->ntags)))
         ok = buf_append(out, &k_margin) && buf_append_u64(out, (uint64_t) (level - 1u) * LEVEL_PX) &&
-             buf_append(out, &k_px_q);
+             buf_append(out, &k_px) && tag_css(out, t) && buf_append(out, &k_q);
     /* who put the table there or changed it last: its element's, as a
      * paragraph's (author_attrs) */
     if (ok && level && el && au) ok = author_attrs(out, el, au);
@@ -2061,6 +2396,10 @@ static int table_html(buf *out, const one_node *t, int depth, const one_node *el
 *   2026-12-20  Bruli       Claude       Passes the author of the paragraph before to para_open
 *   2026-12-21  Bruli       Claude       A table (table_html); a cell's paragraphs from level 1
 *   2026-12-21  Bruli       Claude       A picture in an outline a "pic" paragraph, with who put it there
+*   2026-12-22  Bruli       Claude       A picture OneNote for Windows does not show marked (data-r)
+*   2026-12-22  Bruli       Claude       A picture's alignment in its paragraph
+*   2026-12-22  Bruli       Claude       A picture's note tags
+*   2026-12-22  Bruli       Claude       An element as many levels below its parent as it says
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2071,6 +2410,7 @@ static int items(buf *out, const one_node *n, int depth, const one_node *el, uns
     BLK_IN(out, buf);
     static const $DESCRIPTOR(k_p_end, "</p>\n");
     static const $DESCRIPTOR(k_img, "<img alt=\"\"");
+    static const $DESCRIPTOR(k_lost, " data-r=\"");
     static const $DESCRIPTOR(k_pic, " data-c=\"");
     static const $DESCRIPTOR(k_pic_level, " data-l=\"");
     static const $DESCRIPTOR(k_q, "\"");
@@ -2081,8 +2421,9 @@ static int items(buf *out, const one_node *n, int depth, const one_node *el, uns
     static const $DESCRIPTOR(k_px_end, "px\">\n");
     static const $DESCRIPTOR(k_end, "\">\n");
     static const $DESCRIPTOR(k_pic_open, "<p class=\"pic\"");
+    static const $DESCRIPTOR(k_pic_align, " data-al=\"");
     static const $DESCRIPTOR(k_pic_margin, " style=\"margin-left:");
-    static const $DESCRIPTOR(k_pic_px, "px\"");
+    static const $DESCRIPTOR(k_pic_px, "px;");
     static const $DESCRIPTOR(k_gt, ">");
     static const $DESCRIPTOR(k_img_px_end, "px\">");
     static const $DESCRIPTOR(k_img_end, "\">");
@@ -2112,13 +2453,21 @@ static int items(buf *out, const one_node *n, int depth, const one_node *el, uns
              * the page itself the <img> alone */
             uint64_t w = n->pos.has_w ? px_of(n->pos.w) : 0, h = n->pos.has_h ? px_of(n->pos.h) : 0;
             if (level) {
-                ok = buf_append(out, &k_pic_open) &&
+                ok = buf_append(out, &k_pic_open) && tag_attr(out, n) &&
                      (!rich || (id_attr(out, &k_pic, n) && buf_append(out, &k_pic_level) && buf_append_u64(out, level) &&
                                 buf_append(out, &k_q))) &&
+                     (n->align == ONE_ALIGN_LEFT ||
+                      (buf_append(out, &k_pic_align) && buf_append_u64(out, n->align) && buf_append(out, &k_q))) &&
                      buf_append(out, &k_pic_margin) && buf_append_u64(out, (uint64_t) (level - 1u) * LEVEL_PX) &&
-                     buf_append(out, &k_pic_px) && (!el || !au || author_attrs(out, el, au)) && buf_append(out, &k_gt);
+                     buf_append(out, &k_pic_px) && tag_css(out, n) && buf_append(out, &k_q) &&
+                     (!el || !au || author_attrs(out, el, au)) && buf_append(out, &k_gt);
             }
-            ok = ok && buf_append(out, &k_img) && buf_append(out, &k_src) && buf_append(out, shown_mime(n->image_mime)) &&
+            /* one whose file OneNote for Windows does not find says so, with
+             * the identity the editing page has it repaired by (web/
+             * onenote.js, "a picture OneNote does not show") */
+            ok = ok && buf_append(out, &k_img) &&
+                 (!n->image_lost || n->src_decl_id != ONE_DECL_PKG || id_attr(out, &k_lost, n)) &&
+                 buf_append(out, &k_src) && buf_append(out, shown_mime(n->image_mime)) &&
                  buf_append(out, &k_b64) && b64_data(out, &n->image) &&
                  (w && h ? buf_append(out, &k_size) && buf_append_u64(out, w) && buf_append(out, &k_h) &&
                                buf_append_u64(out, h) && buf_append(out, level ? &k_img_px_end : &k_px_end)
@@ -2128,12 +2477,13 @@ static int items(buf *out, const one_node *n, int depth, const one_node *el, uns
         for (c = n->first_child; ok && c; c = c->next) {
             if (c->kind == ONE_OUTLINE_ELEMENT &&
                 (n->kind == ONE_OUTLINE || n->kind == ONE_OUTLINE_ELEMENT || n->kind == ONE_TABLE_CELL)) {
-                /* an element: its content at its level - a cell's from 1, as
-                 * an outline's -, a number counting on from the numbered
+                /* an element: its content at its level - as many below its
+                 * parent's as it says, nearly always one; an outline's and a
+                 * cell's own from 1 -, a number counting on from the numbered
                  * item just before it */
                 seq = c->list == ONE_LIST_NUMBER ? seq + 1u : 0u;
-                ok = items(out, c, depth + 1, c, n->kind == ONE_OUTLINE || n->kind == ONE_TABLE_CELL ? 1u : level + 1u,
-                           seq, rich, au);
+                ok = items(out, c, depth + 1, c, (n->kind == ONE_OUTLINE_ELEMENT ? level : 0u) + c->step, seq, rich,
+                           au);
             } else {
                 ok = items(out, c, depth + 1, el, level, num, rich, au);
             }
@@ -2510,6 +2860,7 @@ static int page_stacked(const one_node *page, const one_node *title)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-21  Bruli       Claude       New (taken out of page_html; where it lies)
+*   2026-12-22  Bruli       Claude       An outline deeper than the editor goes is none it rewrites (levels_fit)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2527,7 +2878,7 @@ static int box_html(buf *out, const one_node *c, uint64_t z)
     static const $DESCRIPTOR(k_open_end, "\">\n");
     static const $DESCRIPTOR(k_div_end, "</div>\n");
     const one_node *au = (const one_node *) 0;
-    int rich = c->src_decl_id == ONE_DECL_PKG && c->kind == ONE_OUTLINE && outline_simple(c, 0);
+    int rich = c->src_decl_id == ONE_DECL_PKG && c->kind == ONE_OUTLINE && outline_simple(c, 0) && levels_fit(c, 0u, 0);
     if (!buf_append(out, &k_el)) return 0;
     if (rich && !id_attr(out, &k_el_outline, c)) return 0;
     if (c->src_decl_id == ONE_DECL_PKG && c->kind == ONE_IMAGE && !id_attr(out, &k_el_picture, c)) return 0;
@@ -2570,6 +2921,7 @@ static int box_html(buf *out, const one_node *c, uint64_t z)
 *
 *       Parameter  Datatype    const/volatile  Input/Output/Both
 *       out        buf *       -               IN/OUT
+*       doc        one_doc *   const           IN
 *       page       one_node *  const           IN
 *       n          size_t      -               IN
 *
@@ -2587,11 +2939,12 @@ static int box_html(buf *out, const one_node *c, uint64_t z)
 *   2026-12-20  Bruli       Claude       Starts each outline's author groups anew
 *   2026-12-21  Bruli       Claude       Boxes by next_box, box_html; where each lies (page_stacked)
 *   2026-12-21  Bruli       Claude       The title says nothing of where it lies (page_stacked)
+*   2026-12-22  Bruli       Claude       The title's note tags; the page's definitions of tags
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int page_html(buf *out, const one_node *page, size_t n)
+static int page_html(buf *out, const one_doc *doc, const one_node *page, size_t n)
 {
     BLK_IN(out, buf);
     static const $DESCRIPTOR(k_art, "<article class=\"page\" id=\"");
@@ -2599,6 +2952,7 @@ static int page_html(buf *out, const one_node *page, size_t n)
     static const $DESCRIPTOR(k_art_page, " data-g=\"");
     static const $DESCRIPTOR(k_art_cv, "><div class=\"cv\">\n<div class=\"ttl\" style=\"");
     static const $DESCRIPTOR(k_ttl_h3, "\"><h3");
+    static const $DESCRIPTOR(k_style, " style=\"");
     static const $DESCRIPTOR(k_gt, ">");
     static const $DESCRIPTOR(k_h3_end, "</h3>");
     static const $DESCRIPTOR(k_when_end, "</span></p>");
@@ -2628,7 +2982,11 @@ static int page_html(buf *out, const one_node *page, size_t n)
           place(out, mx + (title && title->pos.has_x ? title->pos.x : 0.0f),
                 my + (title && title->pos.has_y ? title->pos.y : 0.0f))))
         return 0;
-    if (!(buf_append(out, &k_ttl_h3) && key_attr(out, run) && buf_append(out, &k_gt))) return 0;
+    if (!(buf_append(out, &k_ttl_h3) && key_attr(out, run))) return 0;
+    if (run && run->ntags &&
+        !(tag_attr(out, run) && buf_append(out, &k_style) && tag_css(out, run) && buf_append(out, &k_art_id_end)))
+        return 0;
+    if (!buf_append(out, &k_gt)) return 0;
     if (run ? !text_append(out, &run->text, shown_len(&run->text)) : !buf_append(out, &k_untitled)) return 0;
     if (!buf_append(out, &k_h3_end)) return 0;
     {
@@ -2647,6 +3005,7 @@ static int page_html(buf *out, const one_node *page, size_t n)
         if (c->kind == ONE_INK && !ink_svg(out, c, 1, stacked ? k : 0u)) return 0;
     if (!buf_append(out, &k_cv_end)) return 0;
     if (ink_lost(page, 0) && !buf_append(out, &k_ink)) return 0;
+    if (page->src_decl_id == ONE_DECL_PKG && !tag_defs(out, doc, page)) return 0;
     return buf_append(out, &k_art_end);
 }
 
@@ -2684,6 +3043,7 @@ static int page_html(buf *out, const one_node *page, size_t n)
 *   2026-12-06  Bruli       Claude       The section's colour first; a subpage's level
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-22  Bruli       Claude       Hands the document to page_html, for the tags a page defines
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2755,7 +3115,7 @@ int one_html_pages(const one_doc *doc, buf *out)
     if (np == 0 && !buf_append(out, &k_empty)) return 0;
     for (i = 0; i < shown; i++) {
         const one_node *page = one_doc_page(doc, i);
-        if (page && !page_html(out, page, i + 1)) return 0;
+        if (page && !page_html(out, doc, page, i + 1)) return 0;
     }
     if (shown) {
         if (!buf_append(out, &k_mark)) return 0;

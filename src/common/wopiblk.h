@@ -89,7 +89,9 @@ enum {
     BLK$K_MODEL_CAPCTX,  /* capctx       onemodel.c   */
     BLK$K_EDIT_PERSON,   /* edit_person  app.c        */
     BLK$K_CHWHO,         /* chwho        onepkg.c     */
-    BLK$K_ONE_INK_SPEC   /* one_ink_spec onepkg.h     */
+    BLK$K_ONE_INK_SPEC,  /* one_ink_spec onepkg.h     */
+    BLK$K_CHFILES,       /* chfiles      onepkg.c     */
+    BLK$K_ONE_NOTE_TAG   /* one_note_tag onemodel.h   */
 };
 
 #endif

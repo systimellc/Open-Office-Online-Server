@@ -95,6 +95,7 @@
 #define PRID_INK_ROP      0x0C003413u   /* raster operation: 9 MaskPen (a highlighter)     */
 #define PRID_INK_SCALE_X  0x14001C46u   /* an ink container's scale in x (float)           */
 #define PRID_INK_SCALE_Y  0x14001C47u   /*   ... and in y                                  */
+#define PRID_FDO_EXT      0x1C003424u   /* ... and its extension, UTF-16       */
 #define PRID_FDO_GUID     0x1C00343Eu   /* FileDataObject_GUID: a file data
                                          * object's identity in the server
                                          * packaging ([MS-ONESTORE] 2.7.6)  */
@@ -116,6 +117,26 @@
 #define PRID_RUN_FORMATS  0x24001E13u   /* TextRunFormatting (references)     */
 #define PRID_LIST_NODES   0x24001C26u   /* ListNodes (references)             */
 #define PRID_STYLE_ID     0x1C00345Au   /* ParagraphStyleId (UTF-16)          */
+#define PRID_CHILD_LEVEL  0x0C001C03u   /* OutlineElementChildLevel: how many levels an
+                                         * element stands below its parent, one byte */
+#define PRID_PARA_ALIGN   0x0C003477u   /* ParagraphAlignment: a text's, ONE_ALIGN_*
+                                         * in one byte ([MS-ONE] 2.2.23)      */
+#define PRID_ALIGN_PARENT 0x14001C3Eu   /* LayoutAlignmentInParent: a picture's in its
+                                         * paragraph: its three low bits 1 left, 2
+                                         * centre, 3 right ([MS-ONE] 2.3.27, 2.3.2) */
+/* A note tag: of the text, picture or table it is on NoteTagStates, an array
+ * of property sets, each referencing its definition; and that object
+ * ([MS-ONE] NoteTagStates, jcidNoteTagSharedDefinitionContainer) */
+#define JCID_TAG_DEF      0x00120043u   /* jcidNoteTagSharedDefinitionContainer */
+#define PRID_TAG_DEF      0x20003488u   /* NoteTagDefinitionOid (one reference) */
+#define PRID_TAG_CREATED  0x1400346Eu   /* NoteTagCreated (Time32)            */
+#define PRID_TAG_DONE_AT  0x1400346Fu   /* NoteTagCompleted (Time32), 0: not  */
+#define PRID_TAG_STATUS   0x10003470u   /* ActionItemStatus: bit 0 completed; the
+                                         * others are a task's of Outlook     */
+#define PRID_TAG_TYPE     0x10003463u   /* ActionItemType: its number         */
+#define PRID_TAG_SHAPE    0x10003464u   /* NoteTagShape: its drawing          */
+#define PRID_TAG_LABEL    0x1C003468u   /* NoteTagLabel (UTF-16 with a null)  */
+#define PRID_TAG_HIGH     0x14003465u   /* NoteTagHighlightColor, a COLORREF  */
 #define PRID_LIST_FORMAT  0x1C001C1Au   /* NumberListFormat: a count, then the
                                          * characters, 16 bits each         */
 #define PRID_BOLD         0x08001C04u   /* booleans: the ID's top bit is the value */
@@ -128,6 +149,9 @@
 #define PRID_HYPERLINK    0x08001E14u   /* Hyperlink: a link's field code and
                                          * the text it shows (onepkg.h,
                                          * ONE_FMT_LINK)                      */
+#define PRID_HYPERLINK_PROT 0x08001E19u /* HyperlinkProtected: a link with a
+                                         * field code; false: an address
+                                         * typed as text (ONE_FMT_ADDRESS)    */
 #define PRID_FONT         0x1C001C0Au   /* Font (UTF-16, with a null)          */
 #define PRID_FONT_SIZE    0x10001C0Bu   /* FontSize, half-points               */
 #define PRID_FONT_COLOUR  0x14001C0Cu   /* FontColor, a COLORREF               */
@@ -162,6 +186,17 @@ typedef struct {
 } filedata;
 #define filedata_BID BLK$K_FILEDATA
 
+/* A tag of an object as its property set is walked (look_tag): the reference
+ * of its definition (an index among the object's, plus 1) and its state;
+ * has says which of the four a tag has were there (TAG_HAS_*) */
+typedef struct {
+    uint32_t ref, created, completed, done, has;
+} btag;
+#define TAG_HAS_CREATED 0x01u
+#define TAG_HAS_DONE_AT 0x02u
+#define TAG_HAS_STATUS  0x04u
+#define TAG_HAS_ALL     0x07u
+
 /* a build-time object: everything phase one learns about one object */
 typedef struct {
     blk_head blk;                 /* block id, length (dsc.h, "control blocks") */
@@ -177,6 +212,8 @@ typedef struct {
                                    * 2.2.23) in whichever order they come */
     uint8_t  img[16];
     int      has_img;
+    int      ext_open;            /* a file data object: its extension has no
+                                   * null (onemodel.h, image_lost)           */
     size_t   ink_off;             /* a stroke's path: its place in the image ... */
     size_t   ink_len;             /*   ... and its length; has_ink says if any    */
     int      has_ink;
@@ -220,12 +257,22 @@ typedef struct {
     uint32_t first_ref, last_ref; /* AuthorOriginal, AuthorMostRecent           */
     uint32_t modified;            /* LastModifiedTime (Time32) ...              */
     int      has_modified;        /*   ... if the element gives one             */
-    struct dsc64$descriptor author; /* an author object: the name, UTF-8, a
-                                     * string of the zone (author_name);
-                                     * empty for every other object        */
+    struct dsc64$descriptor name; /* an author object's name, a tag
+                                   * definition's label: UTF-8, a string of
+                                   * the zone (take_name); empty for every
+                                   * other object                          */
+    struct dsc$descriptor_a tags; /* its note tags (look_tag): btag elements,
+                                   * from the zone ...                      */
+    uint32_t ntags;               /*   ... of which in use                 */
+    uint32_t tags_odd;            /*   ... and whether more is there than
+                                   * they hold (onemodel.h)               */
+    uint32_t tag_shape, tag_type; /* a tag's definition; its colour in fmt */
     size_t   ridx_off, ridx_len;  /* TextRunIndex                               */
     one_fmt  fmt;                 /* a style or format object: what it sets     */
+    int      link_prot;           /*   ... HyperlinkProtected                   */
     uint32_t style_id;            /* a style: ONE_STYLE_* plus 1; 0 none of these */
+    uint32_t align;               /* a text or a picture: ONE_ALIGN_*           */
+    uint32_t step;                /* an element: OutlineElementChildLevel, 0 not given */
     uint32_t list_kind;           /* a list item: ONE_LIST_BULLET or _NUMBER    */
     uint32_t list_char;           /*   ... its bullet (a UTF-16 code unit)       */
     /* where the object comes from - carried to the node for the revision
@@ -243,7 +290,6 @@ typedef struct {
     /* the x, y, w, h floats: four fields, each named, not an array a
      * constant indexes (README, coding standard 21) */
     uint32_t src_pos_x, src_pos_y, src_pos_w, src_pos_h;
-    uint32_t run_max;             /* largest TextRunIndex position, 0 = one run */
     /* page metadata only (jcidPageMetaData): the cached title's value bytes
      * and the GUID that names the page across object spaces */
     uint32_t meta_title_off, meta_title_len;
@@ -353,6 +399,8 @@ struct one_doc {
                                      * indexed by node->src_space-1          */
     struct dsc$descriptor_a metas;  /* bmeta elements: every page metadata
                                      * object (cached titles)                */
+    struct dsc$descriptor_a tags;   /* one_note_tag elements: the tags'
+                                     * definitions (one_doc_tag)            */
     struct dsc$descriptor_a levels; /* uint8_t elements: each page's level, 1
                                      * a page, 2 and 3 subpages (as many as
                                      * pages)                                */
@@ -590,7 +638,8 @@ static size_t obj_index(builder *b, const eguid *k)
 * Function: obj_init
 *
 * Description: Makes *o an empty object: zeroed, its head made, and every
-*              descriptor in it a valid empty one (text, kids, spaces).
+*              descriptor in it a valid empty one (text, name, tags, kids,
+*              spaces).
 *
 * Parameters:
 *
@@ -604,6 +653,7 @@ static size_t obj_index(builder *b, const eguid *k)
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (every access through its descriptor)
 *   2026-12-20  Bruli       Claude       Initialises the object's author name
+*   2026-12-22  Bruli       Claude       Its tags an empty array
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -616,7 +666,8 @@ static void obj_init(bobj *o)
      * an array one its class): each is made a valid empty one before
      * anything can read it */
     dsc64_init(&o->text);
-    dsc64_init(&o->author);
+    dsc64_init(&o->name);
+    arr_view(&o->tags, (void *) 0, sizeof(btag), 0);
     arr_view(&o->kids, (void *) 0, sizeof(eguid), 0);
     arr_view(&o->spaces, (void *) 0, sizeof(eguid), 0);
 }
@@ -1011,11 +1062,12 @@ static void set_text(builder *b, bobj *o, const struct dsc64$descriptor *value)
 }
 
 /*
-* Function: author_name
+* Function: take_name
 *
 * Description: An author object's name (its Author property, 0x1C001D75:
-*              UTF-16LE with its terminating null - "Martin" is 14 bytes) into
-*              o->author as UTF-8 without the null (utf16_utf8). A later
+*              UTF-16LE with its terminating null - "Martin" is 14 bytes), or a
+*              tag definition's label (NoteTagLabel, stored the same way), into
+*              o->name as UTF-8 without the null (utf16_utf8). A later
 *              declaration of the object replaces it, as a text's does. Out of
 *              memory: b->oom is set and the object keeps the name it had.
 *
@@ -1034,11 +1086,12 @@ static void set_text(builder *b, bobj *o, const struct dsc64$descriptor *value)
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       A tag definition's label too (was author_name)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void author_name(builder *b, bobj *o, const struct dsc64$descriptor *value)
+static void take_name(builder *b, bobj *o, const struct dsc64$descriptor *value)
 {
     BLK_IN(b, builder);
     BLK_IN(o, bobj);
@@ -1048,7 +1101,7 @@ static void author_name(builder *b, bobj *o, const struct dsc64$descriptor *valu
     /* without the null where the value ends with one */
     if (len >= 2u && rd_le16(value, len - 2u) == 0) len -= 2u;
     dsc64_part(&chars, value, 0, len);
-    if (utf16_utf8(b, &chars, &name)) o->author = name;
+    if (utf16_utf8(b, &chars, &name)) o->name = name;
 }
 
 /* Windows-1252 0x80-0x9F, the bytes where it differs from Latin-1; the five
@@ -1238,9 +1291,9 @@ static void ink_dims(bobj *o, const struct dsc64$descriptor *v)
 *              the model needs of each property in the object o - the text
 *              (RichEditTextUnicode), the position and size, the picture's file
 *              name, a page's margin, a stroke's path and pen, an ink
-*              container's scale, the largest TextRunIndex, the title - and,
-*              for the writer, the offsets in the image of the values an edit
-*              may replace. Always 1: every property is visited.
+*              container's scale, the title - and, for the writer, the offsets
+*              in the image of the values an edit may replace (the run index's:
+*              look_cb). Always 1: every property is visited.
 *
 * Parameters:
 *
@@ -1264,6 +1317,7 @@ static void ink_dims(bobj *o, const struct dsc64$descriptor *v)
 *   2026-12-08  Bruli       Claude       A TextExtendedAscii value recorded for the writer too
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-21  Bruli       Claude       A table's size and columns, a cell's shading
+*   2026-12-22  Bruli       Claude       A file data object's extension without its null
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1309,25 +1363,15 @@ static int cap_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *va
         rd_get(c->o->entity, sizeof c->o->entity, value, 0);
         c->o->has_entity = 1;
     }
-    else if (prid == PRID_TEXT_RUN_IDX && type == ONE_PT_LEN_DATA) {
-        /* TextRunIndex ([MS-ONE] 2.2.76): 32-bit character positions where
-         * text runs end, ascending, each at most the string's length. Only
-         * the largest matters here - the shortest the text may become while
-         * every run still begins inside it. Taken as a maximum, not as "the
-         * last element", so a file that breaks the ordering rule cannot make
-         * the limit too small. */
-        size_t i;
-        for (i = 0; i + 4 <= len; i += 4) {
-            uint32_t cp = rd_le32(value, i);
-            if (cp > c->o->run_max) c->o->run_max = cp;
-        }
-    }
     else if (prid == PRID_FDO_GUID && type == ONE_PT_LEN_DATA && len == sizeof c->o->img) {
         /* the server packaging names a file data object's bytes by this GUID
          * (one_pkg_object.blob is registered under it); a desktop file names
          * them with an <ifndf>{GUID} string on its declaration instead */
         rd_get(c->o->img, sizeof c->o->img, value, 0);
         c->o->has_img = 1;
+    }
+    else if (prid == PRID_FDO_EXT && type == ONE_PT_LEN_DATA) {
+        c->o->ext_open = len >= 2u && rd_le16(value, len - 2u) != 0u;
     }
     else if (prid == PRID_INK_PATH && type == ONE_PT_LEN_DATA) {
         c->o->ink_off = at;
@@ -1448,6 +1492,82 @@ static uint32_t look_style_id(const struct dsc64$descriptor *v)
 }
 
 /*
+* Function: look_tag
+*
+* Description: A property inside another of the text, picture or table o, met
+*              by look_cb: one of a note tag's state (NoteTagStates holds a
+*              property set a tag) into o's tags - the reference of its
+*              definition, ref counting among the object's references, begins a
+*              tag; its times and whether it is done follow. The sets come one
+*              after another without a word where one ends: so a tag is told by
+*              its reference, which OneNote writes first, and a value met twice
+*              for one tag, before any, or that is none of the four marks o as
+*              one with more than this reads (tags_odd: a task of Outlook's has
+*              more, and so has a status with another bit), as do more tags
+*              than a paragraph may have. No memory: the builder is marked so.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       b          builder *           -               IN/OUT
+*       o          bobj *              -               IN/OUT
+*       id         uint32_t            -               IN
+*       t          uint32_t            -               IN
+*       value      dsc64$descriptor *  const           IN
+*       ref        uint32_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder or o is not a valid bobj.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (note tags)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void look_tag(builder *b, bobj *o, uint32_t id, uint32_t t, const struct dsc64$descriptor *value, uint32_t ref)
+{
+    BLK_IN(b, builder);
+    BLK_IN(o, bobj);
+    DSC64_IN(value);
+    btag g;
+    uint32_t has = 0, v = 0;
+    uint64_t len = value->dsc64$pq_pointer ? value->dsc64$q_length : 0;
+    if (id == PRID_TAG_DEF && t == ONE_PT_OBJECTID) {
+        /* a new tag: the table with its room at the first */
+        if (!o->ntags && !$VMS_STATUS_SUCCESS(arr_get1(&o->tags, sizeof(btag), ONE_TAGS_MAX, b->zone))) {
+            b->oom = 1;
+        } else if (o->ntags < ONE_TAGS_MAX) {
+            mem_fill(&g, 0, sizeof g);
+            g.ref = ref + 1u;
+            arr_put(&o->tags, o->ntags++, &g, sizeof g);
+        } else {
+            o->tags_odd = 1;
+        }
+    } else {
+        if (id == PRID_TAG_CREATED && t == ONE_PT_4BYTES && len == 4u) has = TAG_HAS_CREATED;
+        else if (id == PRID_TAG_DONE_AT && t == ONE_PT_4BYTES && len == 4u) has = TAG_HAS_DONE_AT;
+        else if (id == PRID_TAG_STATUS && t == ONE_PT_2BYTES && len == 2u) has = TAG_HAS_STATUS;
+        if (!has || !o->ntags) {
+            o->tags_odd = 1;
+        } else {
+            v = has == TAG_HAS_STATUS ? rd_le16(value, 0) : rd_le32(value, 0);
+            arr_get(&g, sizeof g, &o->tags, o->ntags - 1u);
+            if ((g.has & has) || (has == TAG_HAS_STATUS && v > 1u)) o->tags_odd = 1;
+            g.has |= has;
+            if (has == TAG_HAS_CREATED) g.created = v;
+            else if (has == TAG_HAS_DONE_AT) g.completed = v;
+            else g.done = v & 1u;
+            arr_put(&o->tags, o->ntags - 1u, &g, sizeof g);
+        }
+    }
+}
+
+/*
 * Function: look_cb
 *
 * Description: The property walker's callback (one_propset_walk) for the
@@ -1460,9 +1580,11 @@ static uint32_t look_style_id(const struct dsc64$descriptor *v)
 *              top bit), the font (as ASCII: another character becomes "?"),
 *              size, colour and highlight (a COLORREF with a high byte is
 *              automatic: not set) - and a style's id, a list item's kind (a
-*              number where its format has U+FFFD, [MS-ONE] 2.2.25) and bullet.
-*              Properties inside other properties are counted, not read. Always
-*              1: the walk goes on.
+*              number where its format has U+FFFD, [MS-ONE] 2.2.25) and bullet,
+*              a text's and a picture's alignment, a tag definition's label,
+*              shape, number and colour. Properties inside other properties are
+*              a tag's (look_tag) or counted, not read. Always 1: the walk goes
+*              on.
 *
 * Parameters:
 *
@@ -1485,6 +1607,10 @@ static uint32_t look_style_id(const struct dsc64$descriptor *v)
 *   2026-12-20  Bruli       Claude       Reads an element's authors and time, an author object's name
 *   2026-12-20  Bruli       Claude       A pen's raster operation (MaskPen: a highlighter)
 *   2026-12-21  Bruli       Claude       TableBordersVisible
+*   2026-12-21  Bruli       Claude       HyperlinkProtected
+*   2026-12-22  Bruli       Claude       A text's and a picture's alignment
+*   2026-12-22  Bruli       Claude       Note tags (look_tag) and their definitions
+*   2026-12-22  Bruli       Claude       How many levels an element stands below its parent
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1509,7 +1635,10 @@ static int look_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *v
     o->nref_seen = count <= 0xFFFFFFFFu - o->nref_seen ? o->nref_seen + count : 0xFFFFFFFFu;
 
     if (type & ONE_PT_NESTED) {
-        /* inside another property: counted above, not read */
+        /* inside another property: a tag's, where the object can have one;
+         * of any other object counted above, not read */
+        if (o->jcid == JCID_RICH_TEXT || o->jcid == JCID_IMAGE || o->jcid == JCID_TABLE)
+            look_tag(c->b, o, id, t, value, idx);
     } else if (id == PRID_PARA_STYLE && t == ONE_PT_OBJECTID) o->style_ref = idx + 1u;
     else if (id == PRID_RUN_FORMATS && t == ONE_PT_ARRAY_OID && count) {
         o->runs_ref = idx + 1u;
@@ -1524,7 +1653,21 @@ static int look_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *v
         o->modified = rd_le32(value, 0);
         o->has_modified = 1;
     } else if (id == PRID_AUTHOR && t == ONE_PT_LEN_DATA && o->jcid == JCID_AUTHOR) {
-        author_name(c->b, o, value);
+        take_name(c->b, o, value);
+    } else if (id == PRID_TAG_LABEL && t == ONE_PT_LEN_DATA && o->jcid == JCID_TAG_DEF) {
+        take_name(c->b, o, value);
+    } else if (id == PRID_TAG_SHAPE && t == ONE_PT_2BYTES && len == 2u && o->jcid == JCID_TAG_DEF) {
+        o->tag_shape = rd_le16(value, 0);
+    } else if (id == PRID_TAG_TYPE && t == ONE_PT_2BYTES && len == 2u && o->jcid == JCID_TAG_DEF) {
+        o->tag_type = rd_le16(value, 0);
+    } else if (id == PRID_PARA_ALIGN && t == ONE_PT_1BYTE && len == 1u && o->jcid == JCID_RICH_TEXT) {
+        if (rd_u8(value, 0) <= ONE_ALIGN_RIGHT) o->align = rd_u8(value, 0);
+    } else if (id == PRID_CHILD_LEVEL && t == ONE_PT_1BYTE && len == 1u && o->jcid == JCID_OUTLINE_ELEM) {
+        o->step = rd_u8(value, 0);
+    } else if (id == PRID_ALIGN_PARENT && t == ONE_PT_4BYTES && len == 4u && o->jcid == JCID_IMAGE) {
+        /* centre and right; anything else is where a picture begins */
+        uint32_t v = rd_le32(value, 0) & 7u;
+        if (v == 2u || v == 3u) o->align = v - 1u;
     } else if (id == PRID_TEXT_RUN_IDX && t == ONE_PT_LEN_DATA) {
         o->ridx_off = at;
         o->ridx_len = (size_t) len;
@@ -1540,6 +1683,7 @@ static int look_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *v
         else if (id == PRID_SUBSCRIPT) o->fmt.flags |= ONE_FMT_SUB;
         else if (id == PRID_HIDDEN) o->fmt.flags |= ONE_FMT_HIDDEN;
         else if (id == PRID_HYPERLINK) o->fmt.flags |= ONE_FMT_LINK;
+        else if (id == PRID_HYPERLINK_PROT) o->link_prot = 1;
     } else if (id == PRID_FONT && t == ONE_PT_LEN_DATA) {
         /* UTF-16 up to the null or ONE_FMT_FONT_MAX - 1 characters, written
          * through a view of the field */
@@ -1553,7 +1697,8 @@ static int look_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *v
         }
     } else if (id == PRID_FONT_SIZE && t == ONE_PT_2BYTES && len == 2u) {
         o->fmt.size2 = rd_le16(value, 0);
-    } else if ((id == PRID_FONT_COLOUR || id == PRID_HIGHLIGHT) && t == ONE_PT_4BYTES && len == 4u) {
+    } else if ((id == PRID_FONT_COLOUR || id == PRID_HIGHLIGHT || (id == PRID_TAG_HIGH && o->jcid == JCID_TAG_DEF)) &&
+               t == ONE_PT_4BYTES && len == 4u) {
         uint32_t v = rd_le32(value, 0);
         if (!(v & COLOUR_SET_MASK)) {
             if (id == PRID_FONT_COLOUR) o->fmt.colour = v;
@@ -1577,10 +1722,10 @@ static int look_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *v
 * Function: look_walk
 *
 * Description: The look of the object o read from its property set (look_cb),
-*              for the kinds whose look the model reads: a text, an element, a
-*              style or format, a list item; nothing for others. Its format
-*              starts as none: no colour, no highlight. pset is a view into the
-*              store s.
+*              for the kinds whose look the model reads: a text, a picture, an
+*              element, a style or format, a list item, an author, a table, a
+*              tag's definition; nothing for others. Its format starts as none:
+*              no colour, no highlight. pset is a view into the store s.
 *
 * Parameters:
 *
@@ -1601,6 +1746,9 @@ static int look_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *v
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       Walks author objects too, so their names are read
 *   2026-12-21  Bruli       Claude       Walks tables too (their borders)
+*   2026-12-21  Bruli       Claude       An address typed as text told from a link with a field code
+*   2026-12-22  Bruli       Claude       Walks pictures too (their alignment)
+*   2026-12-22  Bruli       Claude       Walks tags' definitions too
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1613,12 +1761,16 @@ static void look_walk(builder *b, bobj *o, one_fcr pset)
     o->fmt.colour = ONE_FMT_COLOUR_NONE;
     o->fmt.highlight = ONE_FMT_COLOUR_NONE;
     if (o->jcid == JCID_RICH_TEXT || o->jcid == JCID_OUTLINE_ELEM || o->jcid == JCID_PARA_STYLE ||
-        o->jcid == JCID_LIST || o->jcid == JCID_AUTHOR || o->jcid == JCID_TABLE) {
+        o->jcid == JCID_LIST || o->jcid == JCID_AUTHOR || o->jcid == JCID_TABLE || o->jcid == JCID_IMAGE ||
+        o->jcid == JCID_TAG_DEF) {
         mem_fill(&cx, 0, sizeof cx);
         blk_init(&cx.blk, capctx_BID, sizeof cx);
         cx.b = b;
         cx.o = o;
         one_propset_walk(b->s, pset, look_cb, &cx, (const struct dsc$descriptor **) 0);
+        /* told apart once both are read, whichever comes first: a link
+         * that is not protected is an address typed as text */
+        if ((o->fmt.flags & ONE_FMT_LINK) && !o->link_prot) o->fmt.flags |= ONE_FMT_ADDRESS;
     }
 }
 
@@ -1662,6 +1814,7 @@ static void look_walk(builder *b, bobj *o, one_fcr pset)
 *   2026-12-08  Bruli       Claude       The slot gets its identity here (the object index)
 *   2026-12-12  Bruli       Claude       Makes the head of the control block it fills (dsc.h, "control blocks")
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-22  Bruli       Claude       A redeclared object gives its note tags back
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1686,6 +1839,7 @@ static size_t claim_slot(builder *b, const eguid *key)
              * into its node) */
             arr_free1(&o.kids, b->zone);
             arr_free1(&o.spaces, b->zone);
+            arr_free1(&o.tags, b->zone);
             obj_init(&o);
             arr_put(&b->objs, i, &o, sizeof o);
         }
@@ -2523,6 +2677,7 @@ static one_kind map_kind(uint32_t jcid)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       Initialises the node's author name
 *   2026-12-21  Bruli       Claude       A table's widths and locks begin empty
+*   2026-12-22  Bruli       Claude       Its tags begin empty
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2547,6 +2702,8 @@ static one_node *new_node(builder *b, bobj *o)
     arr_view(&n->runs, (void *) 0, sizeof(one_run), 0);
     arr_view(&n->run_fmts, (void *) 0, sizeof(one_fmt), 0);
     arr_view(&n->stroke.xy, (void *) 0, sizeof(int32_t), 0);
+    arr_view(&n->tags, (void *) 0, sizeof(one_tag), 0);
+    dsc64_init(&n->edit_runs);
     n->kind = map_kind(o->jcid);
     n->pos = o->pos;
     n->text = o->text;
@@ -2568,7 +2725,8 @@ static one_node *new_node(builder *b, bobj *o)
     n->src_pos_y = o->src_pos_y;
     n->src_pos_w = o->src_pos_w;
     n->src_pos_h = o->src_pos_h;
-    n->src_run_max = o->run_max;
+    n->src_ridx_off = o->ridx_len ? (uint32_t) o->ridx_off : 0u;
+    n->src_ridx_len = (uint32_t) o->ridx_len;
     return n;
 }
 
@@ -2915,6 +3073,9 @@ static int kid_obj(builder *b, const bobj *o, size_t k, bobj *out)
 *   2026-12-18  Bruli       Claude       One course (rule 17); a sum written as what is left (rule 13); runs freed
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       An outline element's author and time, for the view's marks
+*   2026-12-22  Bruli       Claude       A text's and a picture's alignment
+*   2026-12-22  Bruli       Claude       The note tags of a text, a picture and a table
+*   2026-12-22  Bruli       Claude       How many levels an element stands below its parent
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2927,9 +3088,13 @@ static void look_node(builder *b, const bobj *o, one_node *n)
     bobj x;
     one_run run;
     one_fmt fmt;
+    btag g;
+    one_tag tag;
     /* the references counted are the kids one for one: an index among the
      * references is an index among the kids */
     int aligned = (size_t) o->nref_seen == o->nkids;
+    n->align = o->align;
+    n->step = o->step ? o->step : 1u;
     n->style = ONE_STYLE_P;
     n->pstyle.colour = ONE_FMT_COLOUR_NONE;
     n->pstyle.highlight = ONE_FMT_COLOUR_NONE;
@@ -2985,6 +3150,29 @@ static void look_node(builder *b, const bobj *o, one_node *n)
         n->list = x.list_kind;
         n->list_char = x.list_char;
     }
+    /* its note tags, each with what its definition says; a tag that is not
+     * whole, or whose definition is not there, is not among them */
+    if (n->kind == ONE_RICH_TEXT || n->kind == ONE_IMAGE || n->kind == ONE_TABLE) {
+        n->tags_odd = o->tags_odd || (o->ntags && !aligned);
+        if (aligned && o->ntags && !$VMS_STATUS_SUCCESS(arr_get1(&n->tags, sizeof(one_tag), o->ntags, b->zone)))
+            b->oom = 1;
+        for (k = 0; aligned && !b->oom && k < o->ntags; k++) {
+            arr_get(&g, sizeof g, &o->tags, k);
+            if (g.has == TAG_HAS_ALL && kid_obj(b, o, g.ref - 1u, &x) && x.jcid == JCID_TAG_DEF) {
+                mem_fill(&tag, 0, sizeof tag);
+                mem_move(tag.def.guid, x.key.guid, sizeof tag.def.guid);
+                tag.def.n = x.key.n;
+                tag.shape = x.tag_shape;
+                tag.highlight = x.fmt.highlight;
+                tag.done = g.done;
+                tag.created = g.created;
+                tag.completed = g.completed;
+                arr_put(&n->tags, n->ntags++, &tag, sizeof tag);
+            } else {
+                n->tags_odd = 1;
+            }
+        }
+    }
     /* who changed it last, or else who wrote it - the name OneNote shows
      * beside it - and when it was changed */
     if (n->kind == ONE_OUTLINE_ELEMENT) {
@@ -2992,11 +3180,11 @@ static void look_node(builder *b, const bobj *o, one_node *n)
         n->has_modified = (uint32_t) o->has_modified;
     }
     if (aligned && n->kind == ONE_OUTLINE_ELEMENT && o->last_ref && kid_obj(b, o, o->last_ref - 1u, &x) &&
-        x.jcid == JCID_AUTHOR && x.author.dsc64$q_length)
-        n->author = x.author;
+        x.jcid == JCID_AUTHOR && x.name.dsc64$q_length)
+        n->author = x.name;
     if (aligned && n->kind == ONE_OUTLINE_ELEMENT && !n->author.dsc64$q_length && o->first_ref &&
-        kid_obj(b, o, o->first_ref - 1u, &x) && x.jcid == JCID_AUTHOR && x.author.dsc64$q_length)
-        n->author = x.author;
+        kid_obj(b, o, o->first_ref - 1u, &x) && x.jcid == JCID_AUTHOR && x.name.dsc64$q_length)
+        n->author = x.name;
 }
 
 /*
@@ -3005,10 +3193,11 @@ static void look_node(builder *b, const bobj *o, one_node *n)
 * Description: The node of the object with the id k and the nodes of its
 *              children, built depth first (at most 64 levels; an object
 *              already on the path or not found gives NULL, so a cycle in the
-*              file ends). An image node gets the bytes of its first file-data
-*              child and no children of its own; a stroke its points and pen
-*              (ink_stroke), and no children either; an ink container its
-*              scale, a page its margin.
+*              file ends) - an element's content before the elements below it.
+*              An image node gets the bytes of its first file-data child and no
+*              children of its own; a stroke its points and pen (ink_stroke),
+*              and no children either; an ink container its scale, a page its
+*              margin.
 *
 * Parameters:
 *
@@ -3030,6 +3219,8 @@ static void look_node(builder *b, const bobj *o, one_node *n)
 *   2026-12-18  Bruli       Claude       How a paragraph looks read for its node (look_node)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-21  Bruli       Claude       A table's size, borders, widths and locks; a cell's shading
+*   2026-12-22  Bruli       Claude       A picture whose file OneNote for Windows does not find (image_lost)
+*   2026-12-22  Bruli       Claude       An element's content before the elements below it, as the page has them
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3061,6 +3252,8 @@ static one_node *build_node(builder *b, const eguid *key, const struct dsc$descr
         size_t k;
         int had = 0, done = 0;
         b->info.pictures++;
+        for (k = 0; k < o->nkids; k++)
+            if (kid_obj(b, o, k, &x) && x.ext_open) n->image_lost = 1;
         for (k = 0; !done && k < o->nkids; k++) {
             if (kid_obj(b, o, k, &x) && x.has_img) {
                 /* the first file-data child decides, found or not */
@@ -3116,12 +3309,24 @@ static one_node *build_node(builder *b, const eguid *key, const struct dsc$descr
         n->has_shade = o->has_shade;
     }
     {
+        /* The children in the order the page has them. An element's object
+         * names the elements below it before its own content (OneNote writes
+         * ElementChildNodesOfOutlineElement before ContentChildNodesOf...,
+         * in every one of the 5279 elements of the sections seen that have
+         * both), but on the page its content comes first and they stand
+         * under it: so an element's children are taken in two passes, the
+         * content, then the elements - and every other node's as they are
+         * named. */
         size_t k;
-        for (k = 0; k < o->nkids; k++) {
-            one_node *c;
-            arr_get(&kid, sizeof kid, &o->kids, k);
-            c = build_node(b, &kid, seen, depth + 1);
-            if (c) append_child(n, c);
+        int pass, passes = n->kind == ONE_OUTLINE_ELEMENT ? 2 : 1, below;
+        for (pass = 0; pass < passes; pass++) {
+            for (k = 0; k < o->nkids; k++) {
+                one_node *c = (one_node *) 0;
+                below = passes == 2 && kid_obj(b, o, k, &x) && x.jcid == JCID_OUTLINE_ELEM;
+                arr_get(&kid, sizeof kid, &o->kids, k);
+                if (below == pass) c = build_node(b, &kid, seen, depth + 1);
+                if (c) append_child(n, c);
+            }
         }
     }
     return n;
@@ -3271,6 +3476,7 @@ static size_t section_pages(builder *b, const struct dsc$descriptor_a *out, one_
 *   2026-12-08  Bruli       Claude       The object index given back
 *   2026-12-12  Bruli       Claude       A cobalt answer read as the packaging is (one_pkg_read_cobalt)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-22  Bruli       Claude       Keeps the note tags' definitions
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3348,6 +3554,7 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
     arr_view(&doc->pages, (void *) 0, sizeof(one_node *), 0);
     arr_view(&doc->metas, (void *) 0, sizeof(bmeta), 0);
     arr_view(&doc->levels, (void *) 0, 1, 0);
+    arr_view(&doc->tags, (void *) 0, sizeof(one_note_tag), 0);
     /* borrowed; must outlive the document, as the image/ink views and the
      * writer both read it. A view of the same memory, so the caller's
      * descriptor itself need not live on. */
@@ -3384,6 +3591,35 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
                 mem_move(m.entity, o.entity, sizeof m.entity);
                 m.has_entity = o.has_entity;
                 arr_put(&doc->metas, k++, &m, sizeof m);
+            }
+        }
+    }
+    {
+        /* the note tags' definitions, which paragraphs share: a tree holds
+         * one below the first text that references it only */
+        size_t nt = 0, k = 0;
+        one_note_tag d;
+        for (i = 0; i < b.nobj; i++) {
+            arr_get(&o, sizeof o, &b.objs, i);
+            if (o.jcid == JCID_TAG_DEF) nt++;
+        }
+        if (nt && !$VMS_STATUS_SUCCESS(arr_get1(&doc->tags, sizeof(one_note_tag), nt, zone))) {
+            ONE_WHY(why, "out of memory");
+            return (one_doc *) 0;
+        }
+        for (i = 0; nt && i < b.nobj; i++) {
+            arr_get(&o, sizeof o, &b.objs, i);
+            if (o.jcid == JCID_TAG_DEF) {
+                mem_fill(&d, 0, sizeof d);
+                blk_init(&d.blk, one_note_tag_BID, sizeof d);
+                mem_move(d.key.guid, o.key.guid, sizeof d.key.guid);
+                d.key.n = o.key.n;
+                d.space = o.space;
+                d.shape = o.tag_shape;
+                d.type = o.tag_type;
+                d.highlight = o.fmt.highlight;
+                d.label = o.name;
+                arr_put(&doc->tags, k++, &d, sizeof d);
             }
         }
     }
@@ -3439,6 +3675,7 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
         arr_get(&o, sizeof o, &b.objs, i);
         arr_free1(&o.kids, zone);
         arr_free1(&o.spaces, zone);
+        arr_free1(&o.tags, zone);
     }
     arr_free1(&b.objs, zone);
     arr_free1(&b.hix, zone);
@@ -3547,6 +3784,63 @@ int one_doc_page_ids(const one_doc *doc, size_t i, one_xguid *space, one_xguid *
         mem_move(node->guid, pg->oid_guid, sizeof node->guid);
         node->n = pg->oid_n;
     }
+    return have;
+}
+
+/*
+* Function: one_doc_tag_count
+*
+* Description: How many definitions of note tags the section holds, of all its
+*              pages together; 0 without a document.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       doc        one_doc *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (note tags)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+size_t one_doc_tag_count(const one_doc *doc)
+{
+    return doc ? arr_count(&doc->tags) : 0;
+}
+
+/*
+* Function: one_doc_tag
+*
+* Description: Definition i of the section's note tags into *tag (its label a
+*              string of the document's zone, not the caller's to free). 1, or
+*              0 where there is no such one, and *tag is not touched.
+*
+* Parameters:
+*
+*       Parameter  Datatype        const/volatile  Input/Output/Both
+*       doc        one_doc *       const           IN
+*       i          size_t          -               IN
+*       tag        one_note_tag *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (note tags)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int one_doc_tag(const one_doc *doc, size_t i, one_note_tag *tag)
+{
+    int have = i < one_doc_tag_count(doc);
+    if (have) arr_get(tag, sizeof *tag, &doc->tags, i);
     return have;
 }
 
@@ -3987,8 +4281,8 @@ static int node_rewritable(const one_node *n)
 *              conditions one_node_set_text checks before anything else, so
 *              that what the view offers for editing is what a save can carry.
 *              (A text may still be refused when it is given: a character
-*              Windows-1252 lacks in a one-byte run, a text that ends before
-*              the run's last formatting boundary.)
+*              Windows-1252 lacks in a one-byte run, formatting that cannot
+*              follow it - runs_moved.)
 *
 * Parameters:
 *
@@ -4011,6 +4305,247 @@ int one_node_editable(const one_node *n)
 }
 
 /*
+* Function: text_unit
+*
+* Description: Character i of a run's text as its object stores it, which
+*              begins at the byte at of d: a UTF-16 code unit, or - ascii set -
+*              a byte of one-byte text.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       d          dsc64$descriptor *  const           IN
+*       at         uint64_t            -               IN
+*       i          uint64_t            -               IN
+*       ascii      int                 -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if d is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (the runs follow the text)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned text_unit(const struct dsc64$descriptor *d, uint64_t at, uint64_t i, int ascii)
+{
+    DSC64_IN(d);
+    return ascii ? rd_u8(d, at + i) : rd_le16(d, at + 2u * i);
+}
+
+/*
+* Function: run_end
+*
+* Description: Where run k of a text of was characters ends: as element k of
+*              its TextRunIndex says, which has nend elements of 32 bits from
+*              the byte at of ends on; the last run, which has none there, with
+*              the text.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       ends       dsc64$descriptor *  const           IN
+*       at         uint64_t            -               IN
+*       nend       uint64_t            -               IN
+*       was        uint64_t            -               IN
+*       k          uint64_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if ends is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (the runs follow the text)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint64_t run_end(const struct dsc64$descriptor *ends, uint64_t at, uint64_t nend, uint64_t was, uint64_t k)
+{
+    DSC64_IN(ends);
+    return k < nend ? rd_le32(ends, at + 4u * k) : was;
+}
+
+/*
+* Function: run_field
+*
+* Description: 1 if run k of the text of node is a hyperlink's field code
+*              (hidden text: onepkg.h, ONE_FMT_LINK), else 0 - and 0 for a node
+*              whose runs were not read (look_node).
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       node       one_node *  const           IN
+*       k          uint64_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (the runs follow the text)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int run_field(const one_node *node, uint64_t k)
+{
+    one_fmt f;
+    mem_fill(&f, 0, sizeof f);
+    if (k < node->nruns) arr_get(&f, sizeof f, &node->run_fmts, k);
+    return (f.flags & ONE_FMT_HIDDEN) != 0;
+}
+
+/*
+* Function: units_find
+*
+* Description: The first place from from on, before units, where the text enc
+*              holds the n characters that begin at character i of the text at
+*              the byte at of d; units where it does not hold them.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       enc        dsc64$descriptor *  const           IN
+*       from       uint64_t            -               IN
+*       units      uint64_t            -               IN
+*       d          dsc64$descriptor *  const           IN
+*       at         uint64_t            -               IN
+*       i          uint64_t            -               IN
+*       n          uint64_t            -               IN
+*       ascii      int                 -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if enc or d are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (the runs follow the text)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint64_t units_find(const struct dsc64$descriptor *enc, uint64_t from, uint64_t units,
+                           const struct dsc64$descriptor *d, uint64_t at, uint64_t i, uint64_t n, int ascii)
+{
+    DSC64_IN(enc);
+    DSC64_IN(d);
+    uint64_t place, j;
+    int found = 0;
+    for (place = from; !found && place < units && n <= units - place; place++) {
+        for (j = 0; j < n && text_unit(enc, 0, place + j, ascii) == text_unit(d, at, i + j, ascii); j++) {}
+        found = j == n;
+    }
+    return found ? place - 1u : units;
+}
+
+/*
+* Function: runs_moved
+*
+* Description: The ends of the formatting runs of node, whose text becomes the
+*              units characters of enc, as its TextRunIndex ([MS-ONE] 2.2.76):
+*              in out, zone memory, as many as the object has - a save replaces
+*              values, it adds and removes none.
+*
+*              A hyperlink's field code is looked for as it is, in its order:
+*              it stays hidden and nothing else becomes so. The text between
+*              two of them (or an end of the text and one) is compared as one
+*              piece: what both texts begin and end with there keeps its runs,
+*              and an end inside what differs stays where the new text reaches
+*              so far, so that every run keeps a character. Text put in where
+*              one run ends and the next begins belongs to the one before it.
+*
+*              ONE_S_OK; ONE_E_UNSUPPORTED where the runs cannot follow: a
+*              field code changed or taken away, text put before one that the
+*              paragraph begins with (a run less or one more), fewer characters
+*              than runs; ONE_E_NOMEM.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       doc        one_doc *           const           IN
+*       node       one_node *          const           IN
+*       enc        dsc64$descriptor *  const           IN
+*       units      uint64_t            -               IN
+*       out        dsc64$descriptor *  -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if enc is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (the runs follow the text)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned int runs_moved(const one_doc *doc, const one_node *node, const struct dsc64$descriptor *enc,
+                               uint64_t units, struct dsc64$descriptor *out)
+{
+    DSC64_IN(enc);
+    int edited = (node->edits & ONE_EDIT_RUNS) != 0, ascii = node->src_text_ascii, ok;
+    uint64_t nend = node->src_ridx_len / 4u;
+    /* the text and the ends the node has now: an earlier edit's, or the
+     * image's */
+    const struct dsc64$descriptor *text = edited ? &node->edit_text : &doc->src;
+    const struct dsc64$descriptor *ends = edited ? &node->edit_runs : &doc->src;
+    uint64_t at = edited ? 0 : node->src_text_off, ends_at = edited ? 0 : node->src_ridx_off;
+    uint64_t was = (edited ? node->edit_text.dsc64$q_length : node->src_text_len) / (ascii ? 1u : 2u);
+    /* a piece: the runs k to h - 1, from s0 to s1 in the text as it was and
+     * from t0 to t1 in the new one; h the field code after it, to s2 */
+    uint64_t k, h, i, s0 = 0, s1, s2, t0 = 0, t1, pre, post, end, to, last;
+
+    dsc64_init(out);
+    /* without the null the string ends with, as units is counted */
+    if (was && text_unit(text, at, was - 1u, ascii) == 0u) was--;
+    ok = nend > 0 && node->src_ridx_len % 4u == 0u && units <= 0xFFFFFFFFu;
+    /* ends that do not ascend inside the text: a run index this reader does
+     * not understand is not rewritten */
+    for (i = 0, last = 0; ok && i <= nend; i++) {
+        end = run_end(ends, ends_at, nend, was, i);
+        ok = end > last && end <= was;
+        last = end;
+    }
+    if (ok && !$VMS_STATUS_SUCCESS(dsc64_get1(out, node->src_ridx_len, doc->zone))) return ONE_E_NOMEM;
+    for (k = 0; ok && k <= nend; k = h + 1u) {
+        for (h = k; h <= nend && !run_field(node, h); h++) {}
+        s1 = h == 0 ? 0 : run_end(ends, ends_at, nend, was, h - 1u);
+        s2 = run_end(ends, ends_at, nend, was, h);
+        t1 = h > nend ? units : units_find(enc, t0, units, text, at, s1, s2 - s1, ascii);
+        /* the field code is there, and a character for each run before it */
+        ok = (h > nend || t1 < units) && (h == k ? t1 == t0 : t1 - t0 >= h - k);
+        for (pre = 0; ok && pre < s1 - s0 && pre < t1 - t0 &&
+                      text_unit(text, at, s0 + pre, ascii) == text_unit(enc, 0, t0 + pre, ascii); pre++) {}
+        for (post = 0; ok && post < s1 - s0 - pre && post < t1 - t0 - pre &&
+                       text_unit(text, at, s1 - post - 1u, ascii) == text_unit(enc, 0, t1 - post - 1u, ascii); post++) {}
+        for (i = k, last = t0; ok && i < h; i++) {
+            end = run_end(ends, ends_at, nend, was, i) - s0;
+            /* before what differs, after it, or inside it */
+            if (end < pre || (end == pre && pre + post < s1 - s0)) to = t0 + end;
+            else if (end >= s1 - s0 - post) to = t1 - (s1 - s0 - end);
+            else to = t0 + (end < t1 - t0 - post ? end : t1 - t0 - post);
+            /* and a character left for each run after it, and for itself */
+            if (to > t1 - (h - 1u - i)) to = t1 - (h - 1u - i);
+            if (to <= last) to = last + 1u;
+            if (i < nend) wr_le32(out, 4u * i, (uint32_t) to);
+            last = to;
+        }
+        t0 = t1 + (s2 - s1);
+        s0 = s2;
+        if (ok && h < nend) wr_le32(out, 4u * h, (uint32_t) t0);
+    }
+    if (!ok) dsc64_free1(out, doc->zone);
+    return ok ? ONE_S_OK : ONE_E_UNSUPPORTED;
+}
+
+/*
 * Function: one_node_set_text
 *
 * Description: Sets a ONE_RICH_TEXT node's text: UTF-8 in, as 64-bit data - a
@@ -4023,8 +4558,8 @@ int one_node_editable(const one_node *n)
 *              wrong-kind node or text containing a line feed or NUL anywhere
 *              (a run is one paragraph: [MS-ONE] 2.2.23 forbids the line feed,
 *              and a NUL would end the string early); ONE_E_UNSUPPORTED if the
-*              object has no text property to replace, is not rewritable, the
-*              text would end before its last run boundary, or a run of
+*              object has no text property to replace, is not rewritable, its
+*              formatting cannot follow the new text (runs_moved), or a run of
 *              one-byte text is given a character Windows-1252 does not have;
 *              ONE_E_NOMEM. On any failure the node is unchanged.
 *
@@ -4044,6 +4579,7 @@ int one_node_editable(const one_node *n)
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-06  Bruli       Claude       Text as 64-bit data (no 65535-byte limit)
 *   2026-12-08  Bruli       Claude       One-byte text (TextExtendedAscii) edited as one-byte text
+*   2026-12-21  Bruli       Claude       The formatting runs follow the text (runs_moved)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4053,9 +4589,12 @@ unsigned int one_node_set_text(one_doc *doc, one_node *node, const struct dsc64$
     DSC64_IN_OPT(utf8);
     int src_has_nul;
     struct dsc64$descriptor enc;    /* the new text as UTF-16LE: zone memory */
+    struct dsc64$descriptor ends;   /* its run ends (runs_moved): zone memory */
+    one_run r;
     uint64_t tail;                  /* the run's last unit, where it has one */
     uint64_t units, i, len;
     int bad_char = 0;
+    dsc64_init(&ends);
     if (!doc || !node || !utf8) return ONE_E_BADARG;
     len = utf8->dsc64$pq_pointer ? utf8->dsc64$q_length : 0;
     if (node->kind != ONE_RICH_TEXT) return ONE_E_BADARG;
@@ -4088,21 +4627,22 @@ unsigned int one_node_set_text(one_doc *doc, one_node *node, const struct dsc64$
         if (!enc_utf16le(doc->zone, utf8, src_has_nul, &enc)) return ONE_E_NOMEM;
         units = enc.dsc64$q_length / 2 - (src_has_nul ? 1u : 0u);
     }
-    /* Text runs. TextRunIndex holds the character positions where formatting
-     * runs end, each "from zero through the length of the string" ([MS-ONE]
-     * 2.2.76). Replacing the text leaves that table as it is, which is valid
-     * as long as the new string is at least as long as the last boundary -
-     * the runs then cover the new text at their old positions. A shorter
-     * string would leave a boundary past its end; fixing that means dropping
-     * runs, and with them entries of TextRunFormatting and the references and
-     * reference counts behind those. That is not written yet, so the edit is
-     * refused here rather than saved as a paragraph OneNote may reject.
-     * (units: the characters of the new text, counted above - UTF-16 units,
-     * or bytes of one-byte text, which is what the run index counts in.) */
-    if (node->src_run_max > units) { dsc64_free1(&enc, doc->zone); return ONE_E_UNSUPPORTED; }
+    /* the formatting runs follow the text: without that a word typed at the
+     * start of a paragraph moved the text under its runs - the bold off the
+     * bold word, and off a hyperlink's field code its hiding (units: the
+     * characters of the new text, counted above - UTF-16 units, or bytes of
+     * one-byte text, which is what the run index counts in) */
+    if (node->src_ridx_off) {
+        unsigned int st = runs_moved(doc, node, &enc, units, &ends);
+        if (st != ONE_S_OK) { dsc64_free1(&enc, doc->zone); return st; }
+    }
     /* the read view (UTF-8) is made first, so that a failure leaves the node
      * as it was: the text it shows and the text it saves never disagree */
-    if (!set_text_utf8(doc->zone, node, utf8)) { dsc64_free1(&enc, doc->zone); return ONE_E_NOMEM; }
+    if (!set_text_utf8(doc->zone, node, utf8)) {
+        dsc64_free1(&ends, doc->zone);
+        dsc64_free1(&enc, doc->zone);
+        return ONE_E_NOMEM;
+    }
     /* an earlier edit of the same node is replaced: its text goes back to
      * the zone before the new one takes its place (edit_text is this
      * node's own, made by enc_utf16le for it alone) */
@@ -4112,6 +4652,17 @@ unsigned int one_node_set_text(one_doc *doc, one_node *node, const struct dsc64$
      * and enc is not freed here */
     node->edit_text = enc;
     node->edits |= ONE_EDIT_TEXT;
+    if (node->src_ridx_off) {
+        dsc64_free1(&node->edit_runs, doc->zone);
+        node->edit_runs = ends;
+        node->edits |= ONE_EDIT_RUNS;
+        /* and the runs of the read view, whose last one ends with the text */
+        for (i = 0; i < node->nruns; i++) {
+            arr_get(&r, sizeof r, &node->runs, i);
+            r.end = i + 1u < node->nruns ? rd_le32(&ends, 4u * i) : (uint32_t) units;
+            arr_put(&node->runs, i, &r, sizeof r);
+        }
+    }
     return ONE_S_OK;
 }
 
@@ -4331,7 +4882,8 @@ static one_node *title_run(one_node *page)
 *              replaced. text_off/text_len is the length-prefixed value to
 *              replace with newtext, a 64-bit descriptor (text_off 0 = no text
 *              change); n, if not NULL, is the node whose edited position and
-*              size floats are to be stored as well. 1 with the new set in out
+*              size floats and run ends are to be stored as well. 1 with the
+*              new set in out
 *              - a 64-bit string of its exact length from LIB$GET_VM_64 in the
 *              document's zone, which the caller frees with dsc64_free1 - or 0
 *              with out empty and *st and *why set.
@@ -4382,6 +4934,7 @@ static one_node *title_run(one_node *page)
 *   2026-12-08  Bruli       Claude       pad8: the packaging's sets are not padded
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-21  Bruli       Claude       The run ends that go with a new text
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4466,6 +5019,18 @@ static int rewrite_pset(one_doc *doc, const onestore *s, one_fcr pset,
             mem_move(&bits, &val, sizeof bits);
             wr_le32(out, off, bits);
         }
+    }
+    /* the run ends that go with a new text, over the ones the set had: as
+     * many, so nothing after them moves */
+    if (n && (n->edits & ONE_EDIT_RUNS)) {
+        size_t off = n->src_ridx_off - base, len = (size_t) n->edit_runs.dsc64$q_length;
+        if (n->src_ridx_off < base || off > content || content - off < len) {
+            ONE_WHY(why, "the run index is not where the object's property set has it");
+            dsc64_free1(out, doc->zone);
+            *st = ONE_E_CORRUPT; return 0;
+        }
+        if (text_off && off >= toff) off = off - told + tnew;
+        ok &= dsc64_put(out, off, &n->edit_runs);
     }
     /* the arithmetic above sizes every piece: one that does not fit is this
      * code's error, not the file's (README, coding standard 20) */
@@ -4663,6 +5228,7 @@ static unsigned int queue_title_metas(one_doc *doc, const onestore *s, const one
 *   2026-12-11  Bruli       Claude       The two writers are two branches; no jump over the second one
 *   2026-12-12  Bruli       Claude       A section read through cobalt refused: its saving is Put Changes
 *   2026-12-12  Bruli       Claude       A section read through cobalt saved by a Put Changes request
+*   2026-12-21  Bruli       Claude       Run ends that changed need their place and their bytes, as a text does
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4731,6 +5297,7 @@ unsigned int one_doc_save(one_doc *doc, one_rand_fn rnd, struct dsc64$descriptor
         const one_node *n = (const one_node *) arr_ptr(&ed, k);
         if (!node_rewritable(n) || n->src_space > nspace ||
             ((n->edits & ONE_EDIT_TEXT) && (!n->src_text_off || !n->edit_text.dsc64$pq_pointer)) ||
+            ((n->edits & ONE_EDIT_RUNS) && (!n->src_ridx_off || !n->edit_runs.dsc64$pq_pointer)) ||
             ((n->edits & ONE_EDIT_X) && !n->src_pos_x) || ((n->edits & ONE_EDIT_Y) && !n->src_pos_y) ||
             ((n->edits & ONE_EDIT_W) && !n->src_pos_w) || ((n->edits & ONE_EDIT_H) && !n->src_pos_h)) {
             st = ONE_E_UNSUPPORTED;

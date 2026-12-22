@@ -311,14 +311,19 @@ unsigned int one_pkg_new_page(unsigned int zone, const struct dsc64$descriptor *
  *
  * The answer to each is read by one_cobalt_put_result. */
 
-/* the formatting of a run of text (one_fmt.flags). A hyperlink, as OneNote
- * writes one (every one of the 1745 texts with links in the sections seen):
- * a run of hidden text that is the link's field code - U+FDDF, then
- * HYPERLINK "<address>" ([MS-ONE] Hidden, Hyperlink, HyperlinkProtected
- * true) -, then the runs of the text the link shows (Hyperlink and
- * HyperlinkProtected true): ONE_FMT_HIDDEN | ONE_FMT_LINK, then
- * ONE_FMT_LINK. Hidden text is only ever such a field code here (from
- * 1.0.1570; spec_check, onehtml.c outline_simple). */
+/* the formatting of a run of text (one_fmt.flags). OneNote writes a
+ * hyperlink in one of two forms (of the 46141 texts of the sections seen
+ * 1427 have the first, 1165 the second, 9 of them both):
+ *   a text that leads elsewhere: a run of hidden text that is the link's
+ *     field code - U+FDDF, then HYPERLINK "<address>" ([MS-ONE] Hidden,
+ *     Hyperlink, HyperlinkProtected true) -, then the runs of the text the
+ *     link shows (Hyperlink and HyperlinkProtected true): ONE_FMT_HIDDEN |
+ *     ONE_FMT_LINK, then ONE_FMT_LINK;
+ *   an address typed as text, which OneNote makes a link of by itself: the
+ *     address alone, no field code (Hyperlink true, HyperlinkProtected
+ *     false): ONE_FMT_LINK | ONE_FMT_ADDRESS.
+ * Hidden text is only ever a field code here (spec_link_ok; onehtml.c,
+ * text_simple). */
 #define ONE_FMT_BOLD      0x01u
 #define ONE_FMT_ITALIC    0x02u
 #define ONE_FMT_UNDERLINE 0x04u
@@ -327,7 +332,8 @@ unsigned int one_pkg_new_page(unsigned int zone, const struct dsc64$descriptor *
 #define ONE_FMT_SUB       0x20u
 #define ONE_FMT_HIDDEN    0x40u
 #define ONE_FMT_LINK      0x80u
-#define ONE_FMT_ALL       0xFFu
+#define ONE_FMT_ADDRESS   0x100u
+#define ONE_FMT_ALL       0x1FFu
 #define ONE_FMT_FONT_MAX  32u          /* bytes of a font's name, at most     */
 #define ONE_FMT_COLOUR_NONE 0xFFFFFFFFu  /* colour: the style's; highlight: none */
 
@@ -360,10 +366,16 @@ enum {
 };
 /* a paragraph's list (one_para.list) */
 enum { ONE_LIST_NONE = 0, ONE_LIST_BULLET, ONE_LIST_NUMBER };
+/* a paragraph's alignment (one_para.align), in [MS-ONE]'s own numbers
+ * (ParagraphAlignment): at the outline's left edge, in its middle, at its
+ * right edge */
+enum { ONE_ALIGN_LEFT = 0, ONE_ALIGN_CENTRE, ONE_ALIGN_RIGHT };
 #define ONE_LEVEL_MAX 9u     /* how deep paragraphs nest in an outline       */
 
 /* One paragraph of an outline as the editor has it: its level (1 at the
- * outline's edge, one more for each step in), style and list; either its
+ * outline's edge, one more for each step in, at most ONE_LEVEL_MAX; a
+ * paragraph may stand several levels below the one before it, as in
+ * OneNote), style and list; either its
  * content kept (keep set: content is the identity of the paragraph's
  * content as the section holds it - a text, a picture, a table - left as it
  * is) or its text - text_len bytes of UTF-16LE at text_at in the spec's
@@ -393,7 +405,7 @@ typedef struct {
      * of its cells follow it at once, cell by cell, row by row: each with
      * in_table the table's paragraph's place in paras plus 1 and cell the
      * cell's number from 0 (row times cols plus column), every cell with
-     * one paragraph at least, its first of level 1 - their levels are the
+     * one paragraph at least - their levels are the
      * cell's own, as an outline's are. A cell's paragraph is text or a
      * picture, new, changed or kept, never a table. 0 in all of these: a
      * paragraph of the outline itself, or a kept table (keep, its content
@@ -407,7 +419,48 @@ typedef struct {
      * paragraph a spec - in the outline or in a new table's cell. */
     uint32_t  pic;
     float     pic_w, pic_h, nat_w, nat_h;
+    /* The alignment of a paragraph's new text (from 1.0.1610), ONE_ALIGN_*;
+     * ONE_ALIGN_LEFT for any other paragraph: a kept content keeps its own. */
+    uint32_t  align;
+    /* The note tags of a paragraph's new text or new table (from 1.0.1620):
+     * ntags of the spec's tags from tag_at on, at most ONE_TAGS_MAX; none
+     * for any other paragraph: a kept content keeps its own. */
+    uint32_t  tag_at, ntags;
 } one_para;
+
+/* A note tag ([MS-ONE]: NoteTagStates of the text it is on, which reference
+ * a jcidNoteTagSharedDefinitionContainer). Its definition - what every
+ * paragraph with the tag shares - as a spec names it: known 1, one that the
+ * page has, by its identity key; known 0, by what it is - its label
+ * (label_len bytes of UTF-16LE at label_at in the spec's text, 2 to
+ * ONE_TAG_LABEL_MAX), its shape (NoteTagShape: 0 none, to ONE_TAG_SHAPE_MAX),
+ * its number among the user's tags (ActionItemType, at most
+ * ONE_TAG_TYPE_MAX) and the colour it marks the paragraph's text with
+ * (COLORREF, or ONE_FMT_COLOUR_NONE). The writer takes a definition of that
+ * label, shape and colour that the page has, and adds one where it has
+ * none. */
+#define ONE_TAGS_MAX       9u    /* tags of one paragraph ([MS-ONE] NoteTagStates) */
+#define ONE_TAGDEFS_MAX    32u   /* definitions one request names, at most         */
+#define ONE_TAG_LABEL_MAX  510u  /* bytes of a label, at most: 255 code units      */
+#define ONE_TAG_SHAPE_MAX  143u
+#define ONE_TAG_TYPE_MAX   99u
+typedef struct {
+    uint32_t  known;
+    one_xguid key;
+    uint32_t  shape, type, highlight;
+    uint64_t  label_at, label_len;
+} one_tagdef;
+
+/* One tag of a paragraph: its definition (an index into the spec's
+ * tagdefs); whether it is done (1: a check box ticked; every tag that is no
+ * check box says 1 too, as OneNote writes one); when it was put there and
+ * when it was done, each a Time32 (seconds since 1980-01-01 UTC), 0 for the
+ * time of the request - completed is not used where done is 0. */
+typedef struct {
+    uint32_t def;
+    uint32_t done;
+    uint32_t created, completed;
+} one_tag_ref;
 
 /* a new table, at most (one_para): one request numbers 256 objects in all,
  * and each cell is a cell object and at least an element and a text */
@@ -420,7 +473,7 @@ typedef struct {
 
 /* An outline as the editor has it: its paragraphs in order, their text one
  * after another, their runs, the formats the runs name, the widths of its
- * new tables' columns. It holds descriptors, so it is a control block
+ * new tables' columns, its paragraphs' tags and their definitions. It holds descriptors, so it is a control block
  * (dsc.h, "control blocks"); the arrays are array descriptors of the
  * caller's memory, each as long as what it holds (arr_head of a larger
  * table), read by index through them. */
@@ -431,6 +484,8 @@ typedef struct {
     struct dsc$descriptor_a runs;   /* one_run elements                       */
     struct dsc$descriptor_a fmts;   /* one_fmt elements                       */
     struct dsc$descriptor_a widths; /* float elements: columns, half-inches   */
+    struct dsc$descriptor_a tagdefs; /* one_tagdef elements                   */
+    struct dsc$descriptor_a tags;   /* one_tag_ref elements                   */
     struct dsc64$descriptor pic;    /* the new picture's file (one_para.pic):
                                      * a PNG or JPEG; empty for none          */
     struct dsc64$descriptor web;    /* its web version, for a picture of more
@@ -612,6 +667,21 @@ unsigned int one_pkg_ink(unsigned int zone, const struct dsc64$descriptor *file,
                          const one_xguid *space, const one_xguid *page, const one_ink_spec *spec, uint64_t created,
                          const struct dsc$descriptor_a *made, struct dsc64$descriptor *out,
                          const struct dsc$descriptor **why);
+
+/* The request writing the files of the picture pic - an image node of the
+ * page's space, wherever it is on the page - anew, from the bytes the
+ * section holds, as OneNote for Windows finds them (onepkg.c, "changes to a
+ * page": the BLOB named by the file's GUID, the extension with its null):
+ * the repair of a picture written by this server from 1.0.1220 to 1.0.1540
+ * (onemodel.h, image_lost), which OneNote shows as a red cross. The picture
+ * itself - its place, its size, its time and who put it there - stays as it
+ * is. GUIDs from rnd; in out, allocated from zone. ONE_S_OK; ONE_E_BADARG;
+ * ONE_E_CORRUPT; ONE_E_GONE (pic is not in the space's current revision);
+ * ONE_E_UNSUPPORTED (it references something other than one file or two,
+ * or their bytes are not in the section); ONE_E_NOMEM. */
+unsigned int one_pkg_refile(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                            const one_xguid *space, const one_xguid *pic, struct dsc64$descriptor *out,
+                            const struct dsc$descriptor **why);
 
 /* ---- the order of what lies on a page: Arrange ------------------------------
  *

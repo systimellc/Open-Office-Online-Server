@@ -16,10 +16,11 @@
 # <https://www.gnu.org/licenses/>.
 #
 # SPDX-License-Identifier: LGPL-2.1-or-later
-"""check_es5.py - web/slides.js is ECMAScript 5, and asks for nothing
-Internet Explorer 11 does not have
+"""check_es5.py - web/slides.js and web/onenote.js are ECMAScript 5, and ask
+for nothing Internet Explorer 11 does not have
 
-slides.js is the script of a presentation's page, and in a meeting of
+onenote.js says of itself that it is one like the other. slides.js is the
+script of a presentation's page, and in a meeting of
 Skype for Business that page is shown by the browser built into the Skype
 for Business client: Internet Explorer's engine (README, "Presentations").
 A let, an arrow function or a fetch would be a page that shows nothing
@@ -37,7 +38,8 @@ there - and no browser of the tests is that browser. So:
 Where Node.js or acorn is not installed the check says so and passes: it
 is a check of the source, which another machine with them makes.
 
-    python3 -I check_es5.py [file ...]      default: ../web/slides.js
+    python3 -I check_es5.py [file ...]      default: ../web/slides.js,
+                                               ../web/onenote.js
 """
 import json
 import os
@@ -82,7 +84,7 @@ process.stdout.write(JSON.stringify(out));
 
 
 def main(argv):
-    files = argv[1:] or [os.path.join(HERE, "..", "web", "slides.js")]
+    files = argv[1:] or [os.path.join(HERE, "..", "web", n) for n in ("slides.js", "onenote.js")]
     node = shutil.which("node") or ("/opt/node22/bin/node" if os.path.exists("/opt/node22/bin/node") else None)
     acorn = next((a for a in ACORN if a and os.path.isdir(a)), None)
     if not node or not acorn:

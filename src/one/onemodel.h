@@ -135,11 +135,41 @@ typedef struct {
                              * blue is green) */
 } one_stroke;
 
+/* A tag of a paragraph, a picture or a table (one_node.tags; [MS-ONE]
+ * NoteTagStates): the identity of its definition, what of that the view
+ * draws - its shape (NoteTagShape: 0 none, 1 to 143) and the colour it marks
+ * the text with (a COLORREF, ONE_FMT_COLOUR_NONE: none) -, whether it is
+ * done (a check box ticked; every other tag says so too), when it was put
+ * there and when it was done (Time32: seconds since 1980-01-01 UTC, 0 not
+ * done). Plain numbers. */
+typedef struct {
+    one_xguid def;
+    uint32_t  shape, highlight;
+    uint32_t  done, created, completed;
+} one_tag;
+
+/* A tag's definition (jcidNoteTagSharedDefinitionContainer), which the
+ * paragraphs of one page share: its identity, the page's object space
+ * (one_node.src_space), its label (UTF-8, a string of the document's zone),
+ * its shape, its number among the user's tags (ActionItemType) and its
+ * colour. It holds a descriptor, so it is a control block (dsc.h, "control
+ * blocks"). */
+typedef struct {
+    blk_head  blk;                /* block id, length (dsc.h, "control blocks") */
+    one_xguid key;
+    uint32_t  space;
+    uint32_t  shape, type, highlight;
+    struct dsc64$descriptor label;
+} one_note_tag;
+#define one_note_tag_BID BLK$K_ONE_NOTE_TAG
+
 /* One node of the document tree. The per-kind fields are only meaningful for
  * the matching kind (text for ONE_RICH_TEXT; image_* for ONE_IMAGE); the rest
  * are zero. Children hang off first_child and run through next, in document
- * order. oid_* is the object's [MS-ONESTORE] identity, carried so pass three
- * can rewrite exactly this object. Pointers are into the document's zone and
+ * order - an element's own content before the elements below it, which its
+ * object names the other way round (onemodel.c, build_node). oid_* is the
+ * object's [MS-ONESTORE] identity, carried so pass three can rewrite exactly
+ * this object. Pointers are into the document's zone and
  * live until that zone is reset or freed. */
 typedef struct one_node one_node;
 struct one_node {
@@ -153,6 +183,12 @@ struct one_node {
 
     struct dsc64$descriptor image;      /* ONE_IMAGE: the picture bytes (64-bit) */
     const struct dsc$descriptor *image_mime; /* a constant: "image/jpeg", "image/png", ... */
+    uint32_t image_lost;                /* ONE_IMAGE: 1 where a file of its is
+                                         * written so that OneNote for Windows
+                                         * does not find it - as this server
+                                         * did from 1.0.1220 to 1.0.1540: an
+                                         * extension without its null (onepkg.c,
+                                         * "changes to a page")              */
 
     struct dsc64$descriptor ink;        /* ONE_INK_STROKE: the path as stored
                                          * (one_stroke says how it reads),
@@ -190,7 +226,11 @@ struct one_node {
      *     throughout - or its runs did not add up (a run index that does
      *     not match its formats, a run past the text's end), and the text
      *     is shown in its style rather than formatted wrongly.
-     *   ONE_OUTLINE_ELEMENT: its list item - list ONE_LIST_BULLET (with the
+     *   ONE_RICH_TEXT, ONE_IMAGE: where it stands in its outline - align,
+     *     ONE_ALIGN_* (left where the file says nothing).
+     *   ONE_OUTLINE_ELEMENT: how many levels it stands below its parent -
+     *     step, 1 nearly always ([MS-ONE] OutlineElementChildLevel) -; its
+     *     list item - list ONE_LIST_BULLET (with the
      *     bullet's UTF-16 code unit in list_char) or ONE_LIST_NUMBER, or
      *     ONE_LIST_NONE. */
     uint32_t style;
@@ -201,8 +241,19 @@ struct one_node {
                                          * zone memory                      */
     struct dsc$descriptor_a run_fmts;   /* one_fmt elements, nruns of them,
                                          * zone memory                      */
+    uint32_t align;
+    uint32_t step;
     uint32_t list;
     uint32_t list_char;
+
+    /* ONE_RICH_TEXT, ONE_IMAGE, ONE_TABLE: its note tags, ntags of them, in
+     * the file's order. tags_odd: it has something this reader does not
+     * read whole - a tag with more to it than one_tag holds (a task's due
+     * date), one whose definition is not there, another set of properties
+     * inside its own: it is shown without that, and not written anew
+     * (onehtml.c, outline_simple). */
+    uint32_t ntags, tags_odd;
+    struct dsc$descriptor_a tags;       /* one_tag elements, zone memory    */
 
     /* Who wrote a paragraph (onepkg.c, "Who wrote a paragraph"), as its
      * element says - ONE_OUTLINE_ELEMENT: author, the name of who changed it
@@ -245,13 +296,14 @@ struct one_node {
      *                  edit replaces with one-byte text again;
      *   - src_pos_x/y/w/h  the four position/size floats inside it (0 =
      *                  absent);
-     *   - src_run_max  the largest character position in the object's
-     *                  TextRunIndex (0 if it has a single text run): new
-     *                  text must not be shorter than this, or a formatting
-     *                  run would begin past the end of the string.
-     * The edits bitmask records which values a mutation changed, and
-     * edit_text holds the pending UTF-16LE bytes for a text change. These are
-     * internal to the model and the writer; a reader ignores them. */
+     *   - src_ridx_off / src_ridx_len  the object's TextRunIndex ([MS-ONE]
+     *                  2.2.76): where each formatting run but the last ends,
+     *                  32-bit character positions (0: a single run) - an
+     *                  edit of the text moves them with it (runs_moved).
+     * The edits bitmask records which values a mutation changed, edit_text
+     * holds the pending UTF-16LE bytes for a text change and edit_runs the
+     * run ends that go with it. These are internal to the model and the
+     * writer; a reader ignores them. */
     uint32_t src_space;
     one_fcr  src_group;
     size_t   src_decl_off;
@@ -261,10 +313,12 @@ struct one_node {
     unsigned char src_text_ascii;          /*   ... TextExtendedAscii         */
     uint32_t src_pos_x, src_pos_y;         /* offsets of the x, y, w, h floats */
     uint32_t src_pos_w, src_pos_h;         /*   (four fields, not an array)    */
-    uint32_t src_run_max;                  /* last text-run boundary (CP)     */
+    uint32_t src_ridx_off, src_ridx_len;   /* the run index's bytes           */
     struct dsc64$descriptor edit_text;     /* pending UTF-16LE, when EDIT_TEXT:
                                             * a 64-bit string in the document's
                                             * zone (LIB$GET_VM_64)            */
+    struct dsc64$descriptor edit_runs;     /* pending run index, when
+                                            * EDIT_RUNS: as edit_text         */
     unsigned int   edits;                  /* ONE_EDIT_* bitmask              */
 };
 #define one_node_BID BLK$K_ONE_NODE
@@ -280,6 +334,7 @@ struct one_node {
 #define ONE_EDIT_Y    0x04u
 #define ONE_EDIT_W    0x08u
 #define ONE_EDIT_H    0x10u
+#define ONE_EDIT_RUNS 0x20u    /* with ONE_EDIT_TEXT only                     */
 
 /* An opaque loaded section (one .one file). Its whole tree lives in the vmsrt
  * zone the caller passes to one_doc_open; the caller reclaims it by resetting
@@ -308,6 +363,12 @@ one_node *one_doc_page(const one_doc *, size_t i);
  * or 0 - with nothing set - where the page is not there or the section was
  * not read from the server packaging or a cobalt answer. */
 int one_doc_page_ids(const one_doc *doc, size_t i, one_xguid *space, one_xguid *node);
+
+/* The definitions of note tags the section holds, of every page - a page's
+ * are those of its object space (one_note_tag.space: its node's src_space) -:
+ * how many, and definition i into *tag; 0 where there is no such one. */
+size_t one_doc_tag_count(const one_doc *);
+int    one_doc_tag(const one_doc *, size_t i, one_note_tag *tag);
 
 /* The level of page i: 1 a page, 2 a subpage of the page before it, 3 a
  * subpage of that one ([MS-ONE] PageLevel, in the page's metadata). */
@@ -373,11 +434,10 @@ void one_doc_info_get(const one_doc *doc, one_doc_info *out);
  *
  * What can be edited. The values of properties an object already has:
  *   - the text of a rich-text run, to any length - in Unicode text any
- *     character, in one-byte text those of Windows-1252 - except that the new text
- *     may not end before the object's last text-run boundary (a paragraph
- *     with several formatting runs can be changed and extended, but not cut
- *     back into its runs; that needs the run table rewritten, which is the
- *     next increment);
+ *     character, in one-byte text those of Windows-1252. Its formatting
+ *     runs follow the text (onemodel.c, runs_moved); as a save adds and
+ *     removes no object, each run keeps a character at least, and a
+ *     hyperlink's field code stays as it is;
  *   - position and size, where the object carries them.
  * Adding a property an object lacks, and adding or removing objects, are not
  * written yet; those requests are refused when they are made
@@ -393,7 +453,7 @@ void one_doc_info_get(const one_doc *doc, one_doc_info *out);
  * containing a line feed or NUL (a run is one paragraph: [MS-ONE] 2.2.23
  * forbids the line feed, and a NUL would end the string early);
  * ONE_E_UNSUPPORTED if the object has no text property to replace, is not
- * rewritable, the text would end before its last run boundary, or a run of
+ * rewritable, its formatting runs cannot follow the text, or a run of
  * one-byte text is given a character Windows-1252 does not have (that
  * needs the run turned into Unicode text, which is not written yet);
  * ONE_E_NOMEM. On any failure the node is unchanged. */

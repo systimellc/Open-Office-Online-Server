@@ -58,6 +58,9 @@
 #            reference's BLOB identity left null
 # --no-guid  leaves FileDataObject_GUID out of a picture's property set
 # --bare     writes a BLOB's bytes without the length in front
+# --ext-open leaves the null out that ends a picture's extension, as this
+#            server did from 1.0.1220 to 1.0.1540: OneNote for Windows does
+#            not find such a picture's bytes (onemodel.h, image_lost)
 # --sample   writes a small section of its own instead, which needs no
 #            desktop file: two pages - the first with a title, a paragraph
 #            that its second revision replaces, and a picture; the second, a
@@ -70,6 +73,10 @@
 #            the section's colour in its metadata. No one's notebook is in it,
 #            so the end-to-end test and the fuzzer can start from it in every
 #            run (make check).
+# --nested   gives the sample's first page an outline as OneNote writes one
+#            with paragraphs below another: the element of "Parent" names
+#            the elements below it before its own text, one of them two
+#            levels in (OutlineElementChildLevel)
 # A notebook's index as SharePoint keeps it (toc_file, for the end-to-end
 # test): a desktop index of no entries - a 1216-byte shell - followed by the
 # entries in the packaging, the way every index of a SharePoint 2019 library
@@ -365,7 +372,8 @@ class Packer:
             if filedata is not None:
                 name, ext = filedata
                 g = parse_ifndf(name)
-                e16 = ext.encode("utf-16-le")
+                # with its null, as OneNote and its host write it
+                e16 = (ext + ("" if "ext-open" in self.forms else "\0")).encode("utf-16-le")
                 if "no-guid" in self.forms:
                     pset = (struct.pack("<I", 0x80000000) + struct.pack("<H", 1) + struct.pack("<I", PRID_FDO_EXT) +
                             struct.pack("<I", len(e16)) + e16)
@@ -847,8 +855,9 @@ def object_props(o):
     """an object's properties ([MS-ONESTORE] 2.6.1, 2.6.7): {PropertyID:
     value} - a number, the bytes of a length-prefixed value, a boolean, the
     Extended GUID (bytes) an ObjectID references, a list of them for an
-    array; None for a set this reader does not follow (a property that holds
-    properties)"""
+    array, a list of such dictionaries for an array of property sets
+    (2.6.9: a note tag's state); None for a set this reader does not follow
+    (a property that is a set by itself)"""
     pset, refs = o.get("pset", b""), o.get("refs", [])
     if len(pset) < 6:
         return None
@@ -862,10 +871,19 @@ def object_props(o):
     if ext:
         h3 = struct.unpack_from("<I", pset, q)[0]
         q += 4 + 4 * (h3 & 0xFFFFFF)
+    try:
+        return props_at(pset, q, refs, 0)[0]
+    except ValueError:
+        return None
+
+def props_at(pset, q, refs, ri):
+    """the PropertySet at q of pset, its references from the ri-th of refs
+    on: its properties (object_props), where it ends and how many of refs
+    are taken then. ValueError for a property it does not follow"""
     cnt = struct.unpack_from("<H", pset, q)[0]
     ids = struct.unpack_from("<%dI" % cnt, pset, q + 2)
     q += 2 + 4 * cnt
-    out, ri = {}, 0
+    out = {}
     for prid in ids:
         t = (prid >> 26) & 0x1F
         if t in (1, 0xA, 0xC):
@@ -891,10 +909,18 @@ def object_props(o):
         elif t in (0xB, 0xD):
             v = struct.unpack_from("<I", pset, q)[0]
             q += 4
+        elif t == 0x10:
+            n = struct.unpack_from("<I", pset, q)[0]
+            # the ID every set comes under, where there is any
+            q += 8 if n else 4
+            v = []
+            for _ in range(n):
+                one, q, ri = props_at(pset, q, refs, ri)
+                v.append(one)
         else:
-            return None
+            raise ValueError("a property this reader does not follow")
         out[prid & 0x7FFFFFFF] = v
-    return out
+    return out, q, ri
 
 JCID_ELEMENT = 0x0006000D          # jcidOutlineElementNode
 JCID_AUTHOR = 0x00120001           # the author object a paragraph references
@@ -1060,6 +1086,7 @@ J_ELEMENT, J_RICH, J_IMAGE, J_TITLE = 0x0006000D, 0x0006000E, 0x00060011, 0x0006
 J_PICTURE = 0x00080039                       # jcidPictureContainer14: IsFileData
 P_CHILDREN = 0x24001C1F                      # ContentChildNodes: an array of object IDs
 P_ELEMENTS = 0x24001C20                      # ElementChildNodes
+P_STEP = 0x0C001C03                          # OutlineElementChildLevel (1 byte)
 P_STRUCTURE = 0x24001D5F                     # StructureElementChildNodes: a page's title
 P_SPACES = 0x2C001D63                        # an array of object space IDs
 P_TEXT = 0x1C001C22                          # RichEditTextUnicode
@@ -1141,7 +1168,7 @@ class Sample:
     """the same shape as Section, made up; colour is the section's (a
     COLORREF, 0x00BBGGRR), OneNote's green-grey unless another is asked for"""
 
-    def __init__(self, colour=0x00AEBA91):
+    def __init__(self, colour=0x00AEBA91, nested=False):
         png = sample_png()
         self.d = bytes(16) + hashlib.md5(b"sample file").digest() + png
         picture = gbytes("5A0D2C14-8E2B-4B64-9F13-6A1B2C3D4E5F")
@@ -1167,6 +1194,22 @@ class Sample:
               obj(g1, 9, J_ELEMENT, refs=[10], props=[(P_CHILDREN, struct.pack("<I", 1))]),
               obj(g1, 10, J_IMAGE, refs=[11], props=[(P_CHILDREN, struct.pack("<I", 1))]),
               obj(g1, 11, J_PICTURE, filedata=("<ifndf>{5A0D2C14-8E2B-4B64-9F13-6A1B2C3D4E5F}", ".png"))]
+        if nested:
+            # the paragraphs below "Parent" named before its text, as in
+            # every element OneNote writes that has both
+            one, two = struct.pack("<I", 1), struct.pack("<I", 2)
+            step = lambda n: (P_STEP, bytes([n]))
+            p1[0] = obj(g1, 2, J_PAGE, refs=[3, 6, 20], props=[(P_STRUCTURE, one), (P_ELEMENTS, two),
+                                                               (P_MARGIN_X, f32(2.0)), (P_MARGIN_Y, f32(1.0))])
+            p1 += [obj(g1, 20, J_OUTLINE, refs=[21, 28], props=[(P_ELEMENTS, two), (P_X, f32(2.0)), (P_Y, f32(20.0))]),
+                   obj(g1, 21, J_ELEMENT, refs=[26, 23, 22], props=[(P_ELEMENTS, two), step(1), (P_CHILDREN, one)]),
+                   obj(g1, 22, J_RICH, props=[sample_text("Parent")]),
+                   obj(g1, 23, J_ELEMENT, refs=[24], props=[step(1), (P_CHILDREN, one)]),
+                   obj(g1, 24, J_RICH, props=[sample_text("Below it")]),
+                   obj(g1, 26, J_ELEMENT, refs=[27], props=[step(2), (P_CHILDREN, one)]),
+                   obj(g1, 27, J_RICH, props=[sample_text("Two levels below")]),
+                   obj(g1, 28, J_ELEMENT, refs=[29], props=[step(1), (P_CHILDREN, one)]),
+                   obj(g1, 29, J_RICH, props=[sample_text("After it")])]
         p1b = [obj(g1, 8, J_RICH, props=[sample_text("Text of the second revision, which replaces the first.")])]
         u8 = lambda v: bytes([v])
         p2 = [obj(g2, 2, J_PAGE, refs=[3, 6, 9], props=[(P_STRUCTURE, struct.pack("<I", 1)),
@@ -1290,15 +1333,15 @@ def main(argv):
     flags = [a for a in argv if a.startswith("--")]
     args = [a for a in argv if not a.startswith("--")]
     sample = "--sample" in flags
-    forms = ("--fragment", "--wrap", "--blobref-null", "--no-guid", "--bare")
-    if len(args) != (1 if sample else 2) or \
-       any(f not in ("--shuffle", "--extras", "--split", "--sample") + forms for f in flags):
+    forms = ("--fragment", "--wrap", "--blobref-null", "--no-guid", "--bare", "--ext-open")
+    if len(args) != (1 if sample else 2) or ("--nested" in flags and not sample) or \
+       any(f not in ("--shuffle", "--extras", "--split", "--sample", "--nested") + forms for f in flags):
         sys.stderr.write("usage: one_pack.py [--shuffle] [--extras] [--split] [--fragment] [--wrap]\n"
-                         "                   [--blobref-null] [--no-guid] [--bare] in.one out.one\n"
-                         "       one_pack.py --sample [the same options] out.one\n")
+                         "                   [--blobref-null] [--no-guid] [--bare] [--ext-open] in.one out.one\n"
+                         "       one_pack.py --sample [--nested] [the same options] out.one\n")
         return 2
     if sample:
-        sec = Sample()
+        sec = Sample(nested="--nested" in flags)
     else:
         with open(args[0], "rb") as f:
             d = f.read()

@@ -238,7 +238,11 @@ check-one: one-tools $(B)/lokworker
 	# argument, LibreOffice's directory, is not used for a section
 	./$(B)/lokworker - $(B)/one-native/profile $(B)/one-native/section.one $(B)/one-native/view.html
 	./$(B)/lokworker - $(B)/one-pkg/profile $(B)/one-pkg/section.one $(B)/one-pkg/view.html
-	cmp $(B)/one-native/view.html $(B)/one-pkg/view.html
+	# alike but for what the editing page is told (data-g, data-o ...): only
+	# a section in SharePoint's form can be changed there (one_doc_page_ids)
+	for f in $(B)/one-native $(B)/one-pkg; do \
+	    sed -E 's/ data-(g|o|k|c|t|p|l|s|i|b)="[^"]*"//g' $$f/view.html > $$f/view-plain.html; done
+	cmp $(B)/one-native/view-plain.html $(B)/one-pkg/view-plain.html
 	@echo "check-one: the packaged section renders as the desktop one, its pictures in every form"
 	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/one_mutate_test $(B)/one-pkg/section.one $(ONE_MUTATE_ROUNDS)
 	./$(B)/one_pkg_edit_test $(B)/one-pkg/section.one --copies 3 --out $(B)/one-pkg/saved.one
@@ -336,9 +340,32 @@ check-one-change: check-one-page $(B)/one_change_test $(B)/lokworker
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/rewrite.one $(B)/one-change/picture.bin picture 1 $(B)/one-change/picture.one
 	./$(B)/one_change_test --in $(B)/one-change/rewrite-answer.bin --out $(B)/one-change/picture-in.bin --op picture-in --page 1
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/rewrite.one $(B)/one-change/picture-in.bin picture-in 1 $(B)/one-change/picture-in.one
+	./$(B)/one_change_test --in $(B)/one-page/answer.bin --out $(B)/one-change/align.bin --op align --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-page/section.one $(B)/one-change/align.bin align 1 $(B)/one-change/align.one
+	./$(B)/one_change_test --in $(B)/one-page/answer.bin --out $(B)/one-change/tags.bin --op tags --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-page/section.one $(B)/one-change/tags.bin tags 1 $(B)/one-change/tags.one
+	$(COBALT_OF) $(B)/one-change/tags.one $(B)/one-change/tags-answer.bin
+	./$(B)/one_change_test --in $(B)/one-change/tags-answer.bin --out $(B)/one-change/tags-rewrite.bin --op tags-rewrite --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/tags.one $(B)/one-change/tags-rewrite.bin tags-rewrite 1 $(B)/one-change/tags-rewrite.one
+	./$(B)/one_change_test --in $(B)/one-page/answer.bin --out $(B)/one-change/longest.bin --op longest --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-page/section.one $(B)/one-change/longest.bin longest 1 $(B)/one-change/longest.one
+	python3 -I one_pack.py --sample --nested $(B)/one-change/nest.one
+	$(COBALT_OF) $(B)/one-change/nest.one $(B)/one-change/nest-answer.bin
+	./$(B)/one_change_test --in $(B)/one-change/nest-answer.bin --out $(B)/one-change/nested.bin --op nested --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/nest.one $(B)/one-change/nested.bin nested 1 $(B)/one-change/nested.one
 	./$(B)/one_change_test --in $(B)/one-change/rewrite-answer.bin --out $(B)/one-change/link.bin --op link --page 1
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/rewrite.one $(B)/one-change/link.bin link 1 $(B)/one-change/link.one
+	$(COBALT_OF) $(B)/one-change/link.one $(B)/one-change/link-answer.bin
+	./$(B)/one_change_test --in $(B)/one-change/link-answer.bin --out $(B)/one-change/settext.bin --op settext --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/link.one $(B)/one-change/settext.bin settext 1 $(B)/one-change/settext.one
 	$(COBALT_OF) $(B)/one-change/picture.one $(B)/one-change/picture-answer.bin
+	python3 -I one_pack.py --sample --ext-open $(B)/one-change/lost.one
+	$(COBALT_OF) $(B)/one-change/lost.one $(B)/one-change/lost-answer.bin
+	./$(B)/one_change_test --in $(B)/one-change/lost-answer.bin --out $(B)/one-change/refile.bin --op refile --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/lost.one $(B)/one-change/refile.bin refile 1 $(B)/one-change/refile.one
+	$(COBALT_OF) $(B)/one-change/refile.one $(B)/one-change/refile-answer.bin
+	./$(B)/one_change_test --in $(B)/one-change/refile-answer.bin --out $(B)/one-change/remove-lost.bin --op remove --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/refile.one $(B)/one-change/remove-lost.bin remove 1 $(B)/one-change/remove-lost.one
 	./$(B)/one_change_test --in $(B)/one-change/picture-answer.bin --out $(B)/one-change/remove.bin --op remove --page 1
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/picture.one $(B)/one-change/remove.bin remove 1 $(B)/one-change/remove.one
 	./$(B)/one_change_test --in $(B)/one-change/picture-answer.bin --out $(B)/one-change/move.bin --op move --page 1
@@ -361,7 +388,7 @@ check-one-change: check-one-page $(B)/one_change_test $(B)/lokworker
 	$(COBALT_OF) $(B)/one-change/table.one $(B)/one-change/table-answer.bin
 	./$(B)/one_change_test --in $(B)/one-change/table-answer.bin --out $(B)/one-change/table-keep.bin --op table-keep --page 1
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/table.one $(B)/one-change/table-keep.bin table-keep 1 $(B)/one-change/table-keep.one
-	@echo "check-one-change: a formatted outline added, rewritten, a picture added (in an outline of its own, and in the outline) and taken away again, the picture and the outline moved; the sample's outline rewritten; ink drawn in place of the sample's, a stroke moved, the ink sent to the back; an outline with a table, rewritten with the table kept"
+	@echo "check-one-change: a formatted outline added, rewritten, a picture added (in an outline of its own, and in the outline) and taken away again, the picture and the outline moved; the sample's outline rewritten; ink drawn in place of the sample's, a stroke moved, the ink sent to the back; an outline with a table, rewritten with the table kept; links of both forms, and a paragraph's text changed with its runs following; a picture OneNote for Windows does not find repaired; paragraphs centred and at the right; note tags written, read back, ticked and kept; a paragraph before those below it, one two levels in; the longest paragraph a change may say"
 
 one-tools: $(B)/one_dump $(B)/one_html $(B)/one_model_test $(B)/one_edit_test $(B)/one_crc_test $(B)/one_rev_test $(B)/one_mutate_test $(B)/one_toc_test $(B)/one_pkg_edit_test $(B)/one_set_text $(B)/one_new_test $(B)/one_page_test $(B)/one_outline_test $(B)/one_change_test
 
@@ -437,7 +464,17 @@ check-syms: | $(B)
 # whose first server runs the self-test with the real worker.
 # check_es5.py: the script of a presentation's page (web/slides.js) is
 # ECMAScript 5 and uses nothing Internet Explorer 11 lacks - the browser of
-# the Skype for Business client, which shows it in a meeting.
+# the Skype for Business client, which shows it in a meeting -, and so is
+# OneNote's (web/onenote.js).
+# jsheader.py --check: the scripts of the pages (web/*.js) are documented
+# like the program (README, "Coding standards", rule 22): every function
+# that has a name carries its header, the parts of it the tool derives -
+# the parameters, their directions, the variables the function changes -
+# still say what the function does, the parts written by hand are there,
+# and every variable of a script's state is declared with a comment. A
+# function changed without "python3 -I tools/jsheader.py --write" (from the
+# root) afterwards fails here. It reads the scripts with Node.js and acorn,
+# as check_es5.py does, and passes with a word where they are not installed.
 # mk_web_assets.py --check: the files of the editor's page (web/) are in the
 # program as bytes too (web_assets.h), and the bytes are the files'. A page
 # changed in web/ and not written into the header again would be served by
@@ -466,9 +503,11 @@ check-syms: | $(B)
 # read, not written: its run keeps their headers.
 check: all check-syms check-pe check-loop check-one-pkg check-one-new check-one-page check-one-outline check-one-change
 	python3 -I ../tools/mk_selftest_docs.py --check
+	python3 -I ../tools/mk_onetags.py --check
 	python3 -I ../tools/mk_web_assets.py --check
 	python3 -I ../tools/mk_lang.py --check
 	python3 -I check_es5.py
+	python3 -I ../tools/jsheader.py --check
 	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/unit
 	CC="$(CC)" python3 -I check_stamp.py
 	python3 -I check_projects.py

@@ -3542,16 +3542,17 @@ def onenote_edit_ahead_checks(form, hdr):
     st, h, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
     csp = h.get("Content-Security-Policy", "")
     check(st == 200 and re.search(rb'<body data-sid="[A-Za-z0-9_-]{43}" data-sec="0" data-ahead="1">', body) and
-          b'rel="stylesheet"' not in body and "style-src 'unsafe-inline' 'self'; script-src 'self'" in csp and
-          "sandbox" not in csp,
+          re.findall(rb'rel="stylesheet" href="([^"]*)"', body)[1:] == [] and b'/onetags.css">' in body and
+          "style-src 'unsafe-inline' 'self'; script-src 'self'" in csp and "sandbox" not in csp,
           "the view that edits: a page whose notebook has sections to read ahead says so to its script "
-          "(data-ahead) and links no stylesheet itself; its policy lets it load this server's (%s)" % csp)
+          "(data-ahead) and links no stylesheet itself but the tags' drawings; its policy lets it load this "
+          "server's (%s)" % csp)
     st, h, css = req("GET", vp.rsplit("/", 1)[0] + "/s0.css", port=SWITCH_PORT) if vp else (0, {}, b"")
     st2, h2, body = req("GET", vp, port=SWITCH_PORT) if vp else (0, {}, b"")
     csp = h2.get("Content-Security-Policy", "")
     check(st == 200 and css.count(b"border-color:#") == 3 and st2 == 200 and b"data-ahead" not in body and
-          "style-src 'unsafe-inline'; script-src 'self'" in csp,
-          "... and once they are read, the page says nothing of it and has the policy it had (%s)" % csp)
+          "style-src 'unsafe-inline' 'self'; script-src 'self'" in csp,
+          "... and once they are read, the page says nothing of it (%s)" % csp)
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -3583,7 +3584,7 @@ def onenote_edit_ahead_checks(form, hdr):
             time.sleep(0.05)
         ran = time.time() - t0
         early = colours()
-        link = pg.evaluate("(document.querySelector('head link[rel=stylesheet]') || {}).href || ''")
+        link = pg.evaluate("(document.querySelector('head link[rel=stylesheet]:last-of-type') || {}).href || ''")
         late = early
         for _ in range(100):
             late = colours()
@@ -4049,7 +4050,7 @@ def onenote_change_checks(logpath, form, hdr, sample):
     # as OneNote inserts a picture: the one paragraph of an outline of its
     # own, as wide (onepkg.h, one_pkg_new_picture), marked as the user's
     pic = re.search(rb'<div class="el" data-o="([0-9a-f]{32}\.[0-9]+)" style="margin:1440px 0 0 144px;width:192px">\n'
-                    rb'<p class="pic" data-c="[0-9a-f]{32}\.[0-9]+" data-l="1" style="margin-left:0px"([^>]*)>'
+                    rb'<p class="pic" data-c="[0-9a-f]{32}\.[0-9]+" data-l="1" style="margin-left:0px;"([^>]*)>'
                     rb'<img alt="" src="data:image/png;base64,([A-Za-z0-9+/=]+)" style="width:192px;height:96px"></p>',
                     art)
     import base64
@@ -4210,6 +4211,7 @@ def onenote_change_checks(logpath, form, hdr, sample):
     check(st == 200 and a == {"ok": False, "why": "denied"}, "a section this user may not change: \"denied\" (%s)" % a)
     onenote_change_browser_checks(base)
     onenote_ink_browser_checks(base)
+    onenote_kept_browser_checks(base)
     onenote_clipboard_browser_checks(src)
 
 def onenote_clipboard_browser_checks(src):
@@ -4296,7 +4298,8 @@ def changed(a):
     User", TU, a colour of the style sheet's"""
     keys = a.get("keys") if isinstance(a, dict) else None
     who = a.get("who") if isinstance(a, dict) else None
-    return (isinstance(a, dict) and a.get("ok") is True and set(a) == {"ok", "keys", "who"} and
+    return (isinstance(a, dict) and a.get("ok") is True and set(a) == {"ok", "t", "keys", "who"} and
+            isinstance(a["t"], int) and abs(a["t"] - time.time()) < 600 and
             isinstance(keys, list) and len(keys) > 0 and
             all(isinstance(k, str) and re.match(r"^[0-9a-f]{32}\.[0-9]{1,10}$", k) for k in keys) and
             isinstance(who, dict) and set(who) == {"n", "i", "c"} and who["n"] == "Test User" and who["i"] == "TU" and
@@ -4306,7 +4309,7 @@ def changed(a):
 def onenote_change_browser_checks(base):
     """The editor in Chromium (web/onenote.js): the ribbon above the page as
     OneNote Online has it - six tabs, Home shown, what is not done yet
-    greyed, File with Save and Print -; a word of an outline made bold with
+    left out, File with Save and Print -; a word of an outline made bold with
     the ribbon is saved (POST onechange) and shown bold when the page is
     read again; a paragraph given Heading 2 and bullets the same way; text
     typed and Ctrl+S, sent at once and said in the tab row, the paragraph
@@ -4355,13 +4358,17 @@ def onenote_change_browser_checks(base):
             var r = document.querySelector('.rib').getBoundingClientRect();
             var g = [].map.call(document.querySelectorAll('.rtb')[1].querySelectorAll('.rname'),
                                 function (x) { return x.textContent; });
-            return [t, Math.round(r.height), g, document.querySelectorAll('.rtb')[1].querySelectorAll('button:disabled').length];
+            return [t, Math.round(r.height), g, document.querySelectorAll('.rtb')[1].querySelectorAll('button:disabled').length,
+                    Math.round(document.querySelector('.tabs a').getBoundingClientRect().top - r.bottom),
+                    Math.round(document.querySelector('.plist a').getBoundingClientRect().top - r.bottom)];
           })()""")
         check(len(ribbon[0]) == 6 and [x[0] for x in ribbon[0]] == ["File", "Home", "Insert", "Draw", "View", "Print"] and
               ribbon[0][1][1] == "rtab on" and not ribbon[0][0][2] and ribbon[1] == 124 and
-              ribbon[2] == ["Undo", "Clipboard", "Basic Text", "Styles", "Tags", "Spelling"] and ribbon[3] >= 2,
+              ribbon[2] == ["Undo", "Clipboard", "Basic Text", "Styles", "Tags", "Spelling"] and ribbon[3] == 0 and
+              ribbon[4:] == [90, 90],
               "in Chromium the ribbon stands above the page, 124 px high: File, Home (shown), Insert, Draw, View, "
-              "Print; Home's groups as OneNote Online's; what is not done yet greyed %s" % ribbon)
+              "Print; Home's groups as OneNote Online's; nothing greyed: what is not done is left out; under it the band "
+              "with + Section, the search box and + Page, the first tab and page 90 px below it %s" % ribbon)
 
         def saved(action):
             try:
@@ -4551,7 +4558,7 @@ def onenote_change_browser_checks(base):
         pg.keyboard.type("Typed in the browser")
         try:
             with pg.expect_event("load", timeout=60000):
-                pg.click(".rib .rtell")
+                pg.click(".rib .rstate")
         except Exception as e:
             errs.append("no reload after a new outline: %s" % e)
         typed = pg.evaluate("[].some.call(document.querySelectorAll('.el[data-o] p'), function (p) {"
@@ -4652,6 +4659,7 @@ def onenote_change_browser_checks(base):
             # it, each time): sent once
             with pg.expect_event("load", timeout=60000):
                 pg.evaluate("""(function () { var b = document.querySelector('.el.newbox');
+                    document.activeElement.blur();
                     b.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
                     b.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); })()""")
             made = pg.evaluate("""(function () {
@@ -4702,14 +4710,29 @@ def onenote_change_browser_checks(base):
               "when it is read again (%s %s %s %s %s -> %s)" % (shown, st, a, kept, ol, moved))
         # Insert, Pictures with the caret in an outline: the picture after the
         # caret's paragraph, as OneNote inserts one, marked as the user's
-        inpic = None
+        # - the page not read again (from 1.0.1590): the picture is the
+        # outline's from then on, and the next change of the outline names it,
+        # it does not put it in again
+        inpic, again = None, None
         try:
             pg.locator(".el[data-o] p:text-is('Dropped line one')").click()
             pg.keyboard.press("End")
             pg.click(".rib .rtab:text-is('Insert')")
-            with pg.expect_event("load", timeout=60000):
-                pg.set_input_files("input[type=file]", files=[{"name": "dot.png", "mimeType": "image/png",
-                                                                "buffer": png}])
+            pg.evaluate("window.oneMark = 2")
+            saved(lambda: pg.set_input_files("input[type=file]", files=[{"name": "dot.png", "mimeType": "image/png",
+                                                                          "buffer": png}]))
+            stat_until("document.querySelectorAll('.el p.pic[data-np]').length === 0")
+            pg.locator(".el[data-o] p:text-is('Dropped line one')").click()
+            pg.keyboard.press("End")
+            pg.keyboard.type("!")
+            pg.keyboard.press("Backspace")
+            with pg.expect_request(lambda r: "/onechange" in r.url, timeout=30000) as rq:
+                pg.keyboard.press("Control+s")
+            again = [pg.evaluate("window.oneMark === 2"),
+                     [x.split(" ")[0] for x in (rq.value.post_data or "").split("\n") if x.startswith("picture")]]
+            rq.value.response()
+            pg.goto(url)
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
             inpic = pg.evaluate("""(function () {
                 var b = [].filter.call(document.querySelectorAll('.el[data-o]'), function (x) {
                   return x.textContent.indexOf('Dropped line one') >= 0; })[0], ks = b ? b.children : [], out = [], k;
@@ -4938,9 +4961,11 @@ def onenote_change_browser_checks(base):
         except Exception as e:
             errs.append("a hyperlink: %s" % e)
         b.close()
-    check(inpic and inpic[:3] == ["Dropped line one", "pic Test User", "Dropped line two"] and not errs,
+    check(inpic and inpic[:3] == ["Dropped line one", "pic Test User", "Dropped line two"] and
+          inpic.count("pic Test User") == 1 and again == [True, []] and not errs,
           "Insert, Pictures with the caret in an outline: the picture after the caret's paragraph, as OneNote "
-          "inserts one, marked as the user's when the page is read again (%s, errors %s)" % (inpic, errs))
+          "inserts one, without the page read again; the outline's next change does not put it in a second time; read "
+          "again, it is there once, marked as the user's (%s %s, errors %s)" % (inpic, again, errs))
     check(pick_st and pick_st[0] == 1 and pick_st[1] == 0 and pick_st[2] == [True, True, True] and
           (pick_st[3] or {}).get("ok") is True and pick_st[4] == ["Dropped line one", "Dropped line two", "table"] and
           pic_id not in pick_body and "\npicture " not in pick_body and
@@ -4987,6 +5012,808 @@ def onenote_change_browser_checks(base):
           bar_st[1].rstrip("\n").endswith(" " + alone) and bar_st[2] == {"ok": True} and bar_st[3] and bar_left == 0,
           "an outline chosen by a click on its bar and Delete: sent as a removal, gone from the page, and gone when "
           "it is read again (%s %s)" % (bar_st, bar_left))
+
+def onenote_kept_browser_checks(base):
+    """What the editing page holds and the section does not, in Chromium
+    (web/onenote.js, unsaved): a change of an outline the server refuses,
+    and a new outline it refuses, are asked about before the page is left
+    and sent again by Save - the new outline can be written in again
+    meanwhile, and the page is read again only once it is saved. A stroke
+    moved while the change fails goes again with the container it was in,
+    not beside it. After another page is shown the ribbon writes on the
+    page shown: Insert Table there, Bullets nowhere, and a table changed
+    just before keeps its columns' widths. The font list belongs to the new
+    outline being written; Color & Thickness opens at the first click after
+    another menu closed it; a table says when it was changed. An address
+    typed as text is a link that opens and is written back without a field
+    code; a paragraph saved by itself is sent with its link's field code;
+    text dropped into an outline comes without the other page's markup.
+    Paragraph Alignment moves the paragraph the caret is in and is read back
+    from the section; Link makes a link of the text chosen, or of the address
+    where nothing is, changes and removes one, and refuses an address OneNote
+    does not lead to; with no paragraph to write in both say so. A note tag
+    from the menu stands beside its paragraph and moves nothing, is read back
+    from the section, ticked with a click on its box, kept when the text
+    changes, goes on with Enter where it is a box and not where it is a
+    star, and is taken off again; Ctrl+1 is To Do. A paragraph three levels
+    in after one at the edge stays there when another of its outline
+    changes, and Tab takes one as far in."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - what the page keeps in a browser is skipped")
+        return
+    asks = ("(function () { var e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); "
+            "return e.defaultPrevented; })()")
+    refuse = {"status": 200, "content_type": "application/json", "body": '{"ok":false,"why":"failed"}'}
+    url = "http://127.0.0.1:%d%s" % (SWITCH_PORT, base + "s0.html")
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+
+        def fresh(hash_=""):
+            """the page read anew, its requests for a change listed"""
+            pg = b.new_page(viewport={"width": 1400, "height": 900})
+            pg.errs, pg.sent = [], []
+            pg.on("pageerror", lambda e: pg.errs.append(str(e)))
+            pg.on("request", lambda r: pg.sent.append(r.post_data or "") if "/onechange" in r.url else None)
+            pg.goto(url + hash_)
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            return pg
+
+        def step(name, action, want, words):
+            """one check: what action answers, or what went wrong in it"""
+            try:
+                got = action()
+            except Exception as e:
+                got = "%s: %s" % (type(e).__name__, str(e)[:200])
+            check(got == want, "%s (%s)" % (words, got))
+
+        def caret(pg, where, at_end=True):
+            """the caret in the first paragraph with text of an outline of
+            the page where (an article's selector)"""
+            return pg.evaluate("""([where, end]) => {
+                var q = [].filter.call(document.querySelectorAll(where + ' .el[data-o] > p[data-k]'), function (x) {
+                  return x.textContent.trim() && !x.querySelector('a'); })[0], r = document.createRange(),
+                  s = window.getSelection();
+                q.scrollIntoView({ block: 'center' });
+                q.parentNode.focus();
+                r.selectNodeContents(q);
+                r.collapse(!end);
+                s.removeAllRanges();
+                s.addRange(r);
+                return q.textContent; }""", [where, at_end])
+
+        def stat(pg, text, secs=60):
+            for _ in range(secs * 10):
+                if pg.evaluate("document.getElementById('onestat').textContent") == text:
+                    return True
+                pg.wait_for_timeout(100)
+            return False
+
+        def refused_outline():
+            pg = fresh()
+            pg.route("**/onechange*", lambda r: r.fulfill(**refuse))
+            caret(pg, "#s0-1")
+            pg.keyboard.type(" kept")
+            waiting = pg.evaluate(asks)
+            pg.keyboard.press("Control+s")
+            stat(pg, "Not saved: the server could not save the change.")
+            out = [waiting, pg.evaluate("document.querySelectorAll('.el.unsaved').length"), pg.evaluate(asks)]
+            pg.unroute("**/onechange*")
+            pg.keyboard.press("Control+s")
+            out += [stat(pg, "Saved"), pg.evaluate("document.querySelectorAll('.el.unsaved').length"),
+                    pg.evaluate(asks), len(pg.sent), pg.errs]
+            pg.close()
+            return out
+        step("outline", refused_outline, [True, 1, True, True, 0, False, 2, []],
+             "a change of an outline the server refuses: marked, asked about before the page is left; Save sends it "
+             "again, and then nothing is asked")
+
+        def refused_new():
+            pg = fresh()
+            pg.route("**/onechange*", lambda r: r.fulfill(**refuse))
+            at = pg.evaluate("(function () { var c = document.querySelector('#s0-1 .cv').getBoundingClientRect(); "
+                             "return [c.left + 700, c.top + 30]; })()")
+            pg.mouse.click(*at)
+            pg.keyboard.type("Not lost")
+            before = pg.evaluate(asks)
+            pg.keyboard.press("Control+s")
+            stat(pg, "Not saved: the server could not save the change.")
+            box = ("(function () { var x = document.querySelector('.newbox'); return x ? [x.getAttribute("
+                   "'contenteditable'), / unsaved/.test(x.className), x.textContent] : null; })()")
+            out = [before, pg.evaluate(box), pg.evaluate(asks)]
+            pg.unroute("**/onechange*")
+            with pg.expect_navigation(timeout=60000):
+                pg.keyboard.press("Control+s")
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            out += [pg.evaluate("[].filter.call(document.querySelectorAll('.el[data-o] p'), function (x) { return "
+                                "x.textContent === 'Not lost'; }).length"), len(pg.sent), pg.errs]
+            pg.close()
+            return out
+        step("new outline", refused_new, [True, ["true", True, "Not lost"], True, 1, 2, []],
+             "a new outline the server refuses: asked about, still one to write in; Save sends it again and it is on "
+             "the page once")
+
+        def refused_ink():
+            pg = fresh("#s0-2")
+            box = pg.evaluate("""(function () {
+                var s = document.querySelectorAll('#s0-2 svg.ink[data-o]'), r;
+                s = s[s.length - 1];
+                s.scrollIntoView({ block: 'center' });
+                r = s.getBoundingClientRect();
+                return [r.left - 12, r.top - 12, r.right + 12, r.bottom + 12, s.getAttribute('data-o')]; })()""")
+            pg.click(".rib .rtab:text-is('Draw')")
+            pg.locator(".rib button", has_text="Lasso").first.click()
+            x0, y0, x1, y1, key = box
+            pg.mouse.move(x0, y0)
+            pg.mouse.down()
+            for x, y in ((x1, y0), (x1, y1), (x0, y1), (x0, y0)):
+                pg.mouse.move(x, y, steps=6)
+            pg.mouse.up()
+            pg.route("**/onechange*", lambda r: r.fulfill(**refuse))
+            pg.mouse.move((x0 + x1) / 2, (y0 + y1) / 2)
+            pg.mouse.down()
+            pg.mouse.move((x0 + x1) / 2 + 30, (y0 + y1) / 2 + 20, steps=5)
+            pg.mouse.up()
+            stat(pg, "Not saved: the server could not save the change.", 15)
+            pg.wait_for_timeout(300)
+            asked, n = pg.evaluate(asks), len(pg.sent)
+            pg.unroute("**/onechange*")
+            pg.keyboard.press("Control+s")
+            saved = stat(pg, "Saved")
+            ink = [x for x in pg.sent[n:] if x.startswith("ink ")]
+            pg.goto(url + "#s0-2")
+            left = pg.evaluate("[].filter.call(document.querySelectorAll('#s0-2 svg.ink'), function (x) { return "
+                               "x.getAttribute('data-o') === '%s'; }).length" % key)
+            out = [asked, saved, len(ink), bool(ink) and ("drop " + key) in ink[0], left, pg.errs]
+            pg.close()
+            return out
+        step("ink", refused_ink, [True, True, 1, True, 0, []],
+             "ink moved, the change refused: asked about; Save puts it on again and takes the container it was in "
+             "away - it is on the page once, not twice")
+
+        def other_page():
+            pg = fresh("#s0-1")
+            pg.route("**/onechange*", lambda r: r.fulfill(**refuse))
+            caret(pg, "#s0-1")
+            before = pg.evaluate("document.querySelectorAll('#s0-1 table').length")
+            pg.locator(".plist a").nth(1).click()
+            pg.wait_for_timeout(300)
+            pg.click(".rib .rbtn[aria-label='Bullets']")
+            pg.wait_for_timeout(1800)
+            listed = len(pg.sent)
+            pg.click(".rib .rtab:text-is('Insert')")
+            pg.click(".rib button[aria-label='Table']")
+            pg.locator(".rgrid span").nth(9).click()
+            pg.wait_for_timeout(300)
+            out = [listed, pg.evaluate("document.querySelectorAll('#s0-1 table').length") - before,
+                   pg.evaluate("document.querySelectorAll('#s0-2 .newbox table').length"), pg.errs]
+            pg.close()
+            return out
+        step("another page", other_page, [0, 0, 1, []],
+             "the caret on page 1, then page 2 shown: Bullets change nothing on the page left, Insert Table puts the "
+             "table on the page shown")
+
+        def widths():
+            pg = fresh("#s0-1")
+            pg.route("**/onechange*", lambda r: r.fulfill(**refuse))
+            want = pg.evaluate("""(function () {
+                var t = document.querySelector('#s0-1 .el[data-o] table'), q = t.rows[0].cells[0].querySelector('p'),
+                  r = document.createRange(), s = window.getSelection();
+                t.scrollIntoView({ block: 'center' });
+                window.__box = t.parentNode;
+                t.parentNode.focus();
+                r.selectNodeContents(q);
+                r.collapse(false);
+                s.removeAllRanges();
+                s.addRange(r);
+                return [].map.call(t.querySelectorAll('col'), function (c) {
+                  return (parseFloat(c.style.width) / 48).toFixed(1); }); })()""")
+            pg.keyboard.type("x")
+            pg.evaluate("location.hash = '#s0-2'")
+            pg.wait_for_timeout(1800)
+            line = [x for t in pg.sent for x in t.split("\n") if x.startswith("table ")]
+            got = ["%.1f" % float(w) for w in line[0].split(" ")[5:]] if line else None
+            out = [got == want and len(want) > 0, pg.errs]
+            pg.close()
+            return out
+        step("widths", widths, [True, []],
+             "a table changed and another page shown before it is sent: its columns keep their widths")
+
+        def empty_place(pg):
+            """a place of the first page with nothing on it"""
+            return pg.evaluate("""(function () {
+                var c = document.querySelector('#s0-1 .cv').getBoundingClientRect(), x, y, e, out = null;
+                for (y = c.top + 30; !out && y < window.innerHeight - 40; y += 20)
+                  for (x = c.left + 60; !out && x < window.innerWidth - 60; x += 40) {
+                    e = document.elementFromPoint(x, y);
+                    if (e && (e.className === 'cv' || e.nodeName === 'ARTICLE')) out = [x, y];
+                  }
+                return out; })()""")
+
+        def font_list():
+            pg = fresh()
+            pg.route("**/onechange*", lambda r: r.fulfill(**refuse))
+            at = empty_place(pg)
+            pg.mouse.click(*at)
+            pg.locator("select.rfont").focus()
+            pg.wait_for_timeout(200)
+            empty = pg.evaluate("document.querySelectorAll('.newbox').length")
+            pg.mouse.click(at[0] + 5, at[1] + 8)
+            pg.keyboard.type("In Georgia")
+            pg.keyboard.press("Control+a")
+            pg.locator("select.rfont").select_option("Georgia")
+            pg.wait_for_timeout(200)
+            early = len(pg.sent)
+            pg.keyboard.press("Control+s")
+            pg.wait_for_timeout(500)
+            out = [empty, early, len(pg.sent) == 1 and "Georgia" in pg.sent[0] and "In Georgia" in pg.sent[0], pg.errs]
+            pg.close()
+            return out
+        step("font list", font_list, [1, 0, True, []],
+             "a new outline and the ribbon's font list: the outline stays, the font is its text's, and it is sent "
+             "when it is saved")
+
+        def pen_dialog():
+            pg = fresh("#s0-2")
+            pg.click(".rib .rtab:text-is('Draw')")
+            cw = pg.locator(".rib button.big", has_text="Color").first
+            seen = "document.querySelectorAll('.inkdlg').length"
+            out = []
+            cw.click()
+            out.append(pg.evaluate(seen))
+            pg.locator(".rib .rshapes button.rmore").click()
+            out.append(pg.evaluate(seen))
+            cw.click()
+            out.append(pg.evaluate(seen))
+            cw.click()
+            out += [pg.evaluate(seen), pg.errs]
+            pg.close()
+            return out
+        step("pen dialog", pen_dialog, [1, 0, 1, 0, []],
+             "Color & Thickness: opened, closed by another menu, opened again by one click, closed by the next")
+
+        def times():
+            pg = fresh()
+            out = pg.evaluate("""(function () {
+                var t = document.querySelectorAll('.el table[data-at]'), all = document.querySelectorAll('.el [data-at]');
+                return [t.length > 0, [].every.call(all, function (x) { return !!x.getAttribute('data-ad'); })]; })()""")
+            out.append(pg.errs)
+            pg.close()
+            return out
+        step("times", times, [True, True, []], "a table says when it was changed, as a paragraph does")
+
+        def addresses():
+            pg = fresh()
+            g = pg.evaluate("document.querySelector('.page').getAttribute('data-g')")
+            text = ("outline %s new 2 48 14\nfmt 0 0 - - -\nfmt 384 0 - - -\npara 1 0 0\n"
+                    "run 0 See \nrun 1 www.example.org/a\nrun 0  too\n" % g)
+            st, h, a = req("POST", base + "onechange?s=0", text.encode("utf-8"),
+                           {"Content-Type": "text/plain; charset=utf-8"}, port=SWITCH_PORT)
+            out = [st == 200 and json.loads(a).get("ok") is True]
+            pg.goto(url)
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            pg.sent[:] = []
+            out.append(pg.evaluate("""(function () {
+                var a = document.querySelector('.el[data-o] a[data-u]');
+                return a ? [a.textContent, a.getAttribute('href'), a.parentNode.textContent] : null; })()"""))
+            pg.evaluate("window.open = function (u) { window.__opened = u; return null; }")
+            pg.locator(".el[data-o] a[data-u]").first.click()
+            out.append(pg.evaluate("window.__opened || null"))
+            pg.evaluate("""(function () {
+                var q = document.querySelector('.el[data-o] a[data-u]').parentNode, r = document.createRange(),
+                  s = window.getSelection();
+                q.parentNode.focus();
+                r.setStart(q.firstChild, 0);
+                r.collapse(true);
+                s.removeAllRanges();
+                s.addRange(r); })()""")
+            pg.keyboard.type("Now ")
+            pg.keyboard.press("Control+s")
+            out.append(stat(pg, "Saved"))
+            lines = pg.sent[0].split("\n") if pg.sent else []
+            fmts = [x[4:] for x in lines if x.startswith("fmt ")]
+            out += [[(fmts[int(x.split(" ")[1])], x.split(" ", 2)[2]) for x in lines
+                     if x.startswith("run ") and ("example.org" in x or "Now" in x)], pg.errs]
+            pg.close()
+            return out
+        step("address", addresses,
+             [True, ["www.example.org/a", "http://www.example.org/a", "See www.example.org/a too"],
+              "http://www.example.org/a", True,
+              [("0 0 - - -", "Now See "), ("384 0 - - -", "www.example.org/a")], []],
+             "an address typed as text: a link, opened at a click, and written back as one without a field code")
+
+        def single():
+            pg = b.new_page(viewport={"width": 1400, "height": 900})
+            errs, forms = [], []
+            pg.on("pageerror", lambda e: errs.append(str(e)))
+
+            def with_link(route):
+                r = route.fetch()
+                body = re.sub(r"(<h3[^>]* data-k=[^>]*>)[^<]*</h3>",
+                              lambda m: m.group(1) + 'To <a data-f="HYPERLINK &quot;https://example.org/&quot;">there'
+                              "</a></h3>", r.text(), count=1)
+                route.fulfill(response=r, body=body)
+
+            def take(route):
+                forms.append(urllib.parse.parse_qs(route.request.post_data))
+                route.fulfill(status=200, content_type="application/json", body='{"ok":true}')
+            pg.route("**/s0.html*", with_link)
+            pg.route("**/onesave", take)
+            pg.goto(url)
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            pg.locator("#s0-1 h3").click(position={"x": 3, "y": 10})
+            pg.keyboard.press("Home")
+            pg.keyboard.type("On ")
+            pg.keyboard.press("Enter")
+            pg.wait_for_timeout(500)
+            out = [[f.get("o0"), f.get("t0")] for f in forms]
+            out += [pg.evaluate("document.querySelector('.plist a').textContent"), errs]
+            pg.close()
+            return out
+        field = '\ufddfHYPERLINK "https://example.org/"'
+        step("single", single, [[["To " + field + "there"], ["On To " + field + "there"]], "On To there", []],
+             "a paragraph saved by itself: what it read and reads now with its link's field code, which the server "
+             "compares; the page list shows it without")
+
+        def dropped():
+            pg = fresh()
+            pg.route("**/onechange*", lambda r: r.fulfill(**refuse))
+            out = pg.evaluate("""(function () {
+                var q = [].filter.call(document.querySelectorAll('#s0-1 .el[data-o] > p[data-k]'), function (x) {
+                  return x.textContent.trim() && !x.querySelector('a'); })[0], r, dt = new DataTransfer(), e;
+                q.scrollIntoView({ block: 'center' });
+                r = q.getBoundingClientRect();
+                dt.setData('text/plain', 'Dropped in');
+                dt.setData('text/html', '<h1 class="x">Dropped in</h1><img src="https://example.org/p.png">');
+                e = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 3,
+                                            clientY: r.top + r.height / 2 });
+                q.dispatchEvent(e);
+                return [e.defaultPrevented, q.parentNode.textContent.indexOf('Dropped in') >= 0,
+                        q.parentNode.querySelectorAll('h1,img[src^="https"]').length]; })()""")
+            out.append(pg.errs)
+            pg.close()
+            return out
+        step("dropped", dropped, [True, True, 0, []],
+             "text dropped into an outline: its text where it is let go, not the other page's markup")
+
+        def lines_of(pg, head):
+            """the lines of the last change sent that begin with one of
+            head, each run with its format instead of its number"""
+            lines = pg.sent[-1].split("\n") if pg.sent else []
+            fmts = [x[4:] for x in lines if x.startswith("fmt ")]
+            return [(fmts[int(x.split(" ")[1])], x.split(" ", 2)[2]) if x.startswith("run ") else
+                    re.sub(r"[0-9a-f]{32}\.[0-9]+", "KEY", x) for x in lines if x.split(" ")[0] in head]
+
+        def new_text(pg, *texts):
+            """a new outline of these paragraphs on the first page, put there
+            as the page sends one, and the page read again"""
+            g = pg.evaluate("document.querySelector('.page').getAttribute('data-g')")
+            text = "outline %s new 2 60 14\nfmt 0 0 - - -\nfmt 1 0 - - -\n" % g
+            text += "".join("para 1 0 0\n" + "".join("run %d %s\n" % (k, t) for k, t in runs_) for runs_ in texts)
+            st, h, a = req("POST", base + "onechange?s=0", text.encode("utf-8"),
+                           {"Content-Type": "text/plain; charset=utf-8"}, port=SWITCH_PORT)
+            pg.goto(url)
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            pg.sent[:] = []
+            return st == 200 and json.loads(a).get("ok") is True
+
+        def choose(pg, first, last=None):
+            """the text first chosen, or all from first to last"""
+            return pg.evaluate("""([a, z]) => {
+                var it = document.createTreeWalker(document.querySelector('#s0-1'), NodeFilter.SHOW_TEXT), n, from, to,
+                  r = document.createRange(), s = window.getSelection();
+                while ((n = it.nextNode())) {
+                  if (!from && n.nodeValue.indexOf(a) >= 0) from = n;
+                  if (from && !to && n.nodeValue.indexOf(z || a) >= 0) to = n;
+                }
+                if (!from || !to) return null;
+                from.parentNode.scrollIntoView({ block: 'center' });
+                from.parentElement.closest('[contenteditable]').focus();
+                r.setStart(from, from.nodeValue.indexOf(a));
+                r.setEnd(to, to.nodeValue.indexOf(z || a) + (z || a).length);
+                s.removeAllRanges();
+                s.addRange(r);
+                return s.toString(); }""", [first, last])
+
+        def saved_again(pg, js):
+            """saved now, the page read anew, and what js says of it"""
+            pg.keyboard.press("Control+s")
+            out = [stat(pg, "Saved")]
+            pg.wait_for_timeout(100)
+            pg.goto(url)
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            return out + [pg.evaluate(js)]
+
+        def align_as(pg, name):
+            pg.click(".rib button[aria-label='Paragraph Alignment']")
+            pg.click(".rib .ralign button[aria-label='%s']" % name)
+
+        def deep():
+            pg = fresh()
+            g = pg.evaluate("document.querySelector('.page').getAttribute('data-g')")
+            text = ("outline %s new 2 70 14\nfmt 0 0 - - -\npara 1 0 0\nrun 0 Edge\npara 3 0 0\nrun 0 Deep\n"
+                    "para 2 0 0\nrun 0 Half way\n" % g)
+            st, h, a = req("POST", base + "onechange?s=0", text.encode("utf-8"),
+                           {"Content-Type": "text/plain; charset=utf-8"}, port=SWITCH_PORT)
+            pg.goto(url)
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            pg.sent[:] = []
+            see = ("[].filter.call(document.querySelectorAll('#s0-1 .el[data-o] > p'), function (x) { return "
+                   "/Edge|Deep|Half/.test(x.textContent); }).map(function (x) { return [x.textContent, "
+                   "x.getAttribute('data-l'), x.style.marginLeft]; })")
+            out = [st == 200, pg.evaluate(see)]
+            choose(pg, "Edge")
+            pg.keyboard.press("End")
+            pg.keyboard.type("!")
+            pg.keyboard.press("Control+s")
+            stat(pg, "Saved")
+            out.append(lines_of(pg, ["para", "run"]))
+            choose(pg, "Half way")
+            pg.keyboard.press("Tab")
+            pg.keyboard.press("Tab")
+            out += saved_again(pg, see)
+            out.append(pg.errs)
+            pg.close()
+            return out
+        step("deep", deep,
+             [True, [["Edge", "1", "0px"], ["Deep", "3", "72px"], ["Half way", "2", "36px"]],
+              ["para 1 0 0 was KEY", ("0 0 - - -", "Edge!"), "para 3 0 0 KEY", "para 2 0 0 KEY"], True,
+              [["Edge!", "1", "0px"], ["Deep", "3", "72px"], ["Half way", "4", "108px"]], []],
+             "a paragraph two levels below the one before it: shown so, sent at its level when another one changes, "
+             "and Tab takes a paragraph a level in each time")
+
+        def aligned():
+            pg = fresh()
+            out = [new_text(pg, [(0, "Alpha stands here")], [(0, "Beta stands there")])]
+            look = ("[].map.call(document.querySelectorAll('.el[data-o] > p'), function (x) { return [x.textContent, "
+                    "x.getAttribute('data-al'), getComputedStyle(x).textAlign]; }).filter(function (x) { return "
+                    "/stands (t?here)/.test(x[0]); })")
+            choose(pg, "Alpha")
+            align_as(pg, "Center")
+            out += saved_again(pg, look)
+            out.append(lines_of(pg, ["para", "align", "run"])[-4:])
+            choose(pg, "Alpha")
+            pg.keyboard.type("Gamma")
+            out.append(pg.evaluate("[].map.call(document.querySelectorAll('.ralign button.on'), function (x) { return "
+                                   "x.textContent; })"))
+            pg.keyboard.press("Control+s")
+            stat(pg, "Saved")
+            out.append(lines_of(pg, ["para", "align", "run"])[-4:])
+            choose(pg, "Gamma", "Beta")
+            align_as(pg, "Align Right")
+            choose(pg, "Gamma")
+            align_as(pg, "Align Left")
+            out += saved_again(pg, look)
+            out.append(pg.errs)
+            pg.close()
+            return out
+        step("align", aligned,
+             [True, True, [["Alpha stands here", "1", "center"], ["Beta stands there", None, "start"]],
+              ["para 1 0 0 was KEY", "align 1", ("0 0 - - -", "Alpha stands here"), "para 1 0 0 KEY"],
+              ["Center"], ["para 1 0 0 was KEY", "align 1", ("0 0 - - -", "Gamma stands here"), "para 1 0 0 KEY"],
+              True, [["Gamma stands here", None, "start"], ["Beta stands there", "2", "right"]], []],
+             "Paragraph Alignment: a paragraph centred and read back so, still centred once its text changes; the "
+             "menu marks it; two paragraphs set right and one of them left again")
+
+        def dialog(pg):
+            """the Link dialog as it is: its fields' values, what it says
+            is wrong, its buttons"""
+            return pg.evaluate("""(function () {
+                var d = document.querySelector('.linkdlg');
+                return d ? [[].map.call(d.querySelectorAll('input'), function (x) { return x.value; }),
+                            d.querySelector('.linkbad').textContent !== '',
+                            [].map.call(d.querySelectorAll('button'), function (x) { return x.textContent; })] : null; })()""")
+        see_links = ("[].map.call(document.querySelectorAll('#s0-1 .el[data-o] a[data-f]'), function (x) { return "
+                     "[x.textContent, x.getAttribute('data-f'), x.getAttribute('href')]; }).filter(function (x) { return "
+                     "/%s/.test(x[1]); })")
+
+        def linked():
+            pg, guide = fresh(), "a b%22c|com\\/new"
+            out = [new_text(pg, [(0, "Study "), (1, "the bold"), (0, " manual now")], [(0, "And the other one")])]
+            pg.click(".rib .rtab:text-is('Insert')")
+            choose(pg, "the bold", " manual")
+            pg.click(".rib button[aria-label='Link']")
+            out.append(dialog(pg))
+            pg.keyboard.type("javascript:alert(1)")
+            pg.keyboard.press("Enter")
+            out.append(dialog(pg)[1])
+            pg.locator(".linkdlg input").nth(1).fill("www.example.net/a b\"c")
+            pg.keyboard.press("Enter")
+            out.append(dialog(pg))
+            pg.keyboard.type("!")
+            out += saved_again(pg, see_links % guide)
+            out.append(lines_of(pg, ["run"])[:5])
+            # the caret into the link with the keyboard, then Ctrl+K
+            choose(pg, "Study ")
+            pg.keyboard.press("ArrowRight")
+            pg.keyboard.press("ArrowRight")
+            pg.keyboard.press("ArrowRight")
+            pg.keyboard.press("Control+k")
+            out.append(dialog(pg))
+            pg.locator(".linkdlg input").nth(0).fill("the guide")
+            pg.locator(".linkdlg input").nth(1).fill("example.com/new")
+            pg.click(".linkdlg button:text-is('OK')")
+            out += saved_again(pg, see_links % guide)
+            choose(pg, "the guide")
+            pg.keyboard.press("Control+k")
+            pg.click(".linkdlg button:text-is('Remove Link')")
+            out += saved_again(pg, "[" + see_links % guide + ", [].some.call(document.querySelectorAll('.el[data-o] p'), "
+                               "function (x) { return x.textContent === 'Study the guide! now'; })]")
+            out.append(pg.errs)
+            pg.close()
+            return out
+        field_ = 'HYPERLINK "http://www.example.net/a b%22c"'
+        step("link", linked,
+             [True, [["the bold manual", ""], False, ["OK", "Cancel"]], True, None, True,
+              [["the bold manual", field_, 'http://www.example.net/a b%22c']],
+              [("0 0 - - -", "Study "), ("192 0 - - -", "\ufddf" + field_), ("129 0 - - -", "the bold"),
+               ("128 0 - - -", " manual"), ("0 0 - - -", "! now")],
+              [["the bold manual", "http://www.example.net/a b%22c"], False, ["Remove Link", "OK", "Cancel"]], True,
+              [["the guide", 'HYPERLINK "http://example.com/new"', "http://example.com/new"]], True, [[], True], []],
+             "Link: the text chosen, its bold word staying bold, made one link as OneNote writes it; javascript: "
+             "refused; text written after it no link; Ctrl+K in it changes its text and address; Remove Link leaves "
+             "the text")
+
+        def link_places():
+            pg = fresh()
+            out = [new_text(pg, [(0, "First of them")], [(0, "Second of all")])]
+            # two paragraphs: a link in each, no text asked for
+            choose(pg, "of them", "Second")
+            pg.keyboard.press("Control+k")
+            out.append(dialog(pg))
+            pg.keyboard.type("\\\\srv\\share\\a.docx")
+            pg.keyboard.press("Enter")
+            # nothing chosen, no text given: the address is the text
+            choose(pg, " of all")
+            pg.keyboard.press("ArrowRight")
+            pg.keyboard.press("Control+k")
+            pg.locator(".linkdlg input").nth(1).fill("me@example.net")
+            pg.keyboard.press("Enter")
+            out += saved_again(pg, see_links % "srv|me@")
+            # taken back by Undo
+            choose(pg, "First")
+            pg.keyboard.press("Control+k")
+            pg.keyboard.type("example.net/undo")
+            pg.keyboard.press("Enter")
+            made = pg.evaluate("document.querySelectorAll('a[data-f*=undo]').length")
+            pg.keyboard.press("Control+z")
+            out.append([made, pg.evaluate("document.querySelectorAll('a[data-f*=undo]').length")])
+            # Escape: nothing done, the text still chosen
+            choose(pg, "First")
+            pg.keyboard.press("Control+k")
+            pg.keyboard.press("Escape")
+            out.append([dialog(pg), pg.evaluate("window.getSelection().toString()")])
+            pg.goto(url)
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            pg.click(".rib .rtab:text-is('Insert')")
+            pg.click(".rib button[aria-label='Link']")
+            out += [dialog(pg), pg.evaluate("document.getElementById('onestat').textContent")[:28], pg.errs]
+            pg.close()
+            return out
+        share = 'HYPERLINK "\\\\srv\\share\\a.docx"'
+        step("link places", link_places,
+             [True, [[""], False, ["OK", "Cancel"]], True,
+              [["of them", share, None], ["Second", share, None],
+               ["me@example.net", 'HYPERLINK "mailto:me@example.net"', "mailto:me@example.net"]],
+              [1, 0], [None, "First"], None, "Click into the text of a par", []],
+             "Link over two paragraphs: one in each, to a share, which the browser does not open; at the caret with no "
+             "text: the address its text; Undo takes a link back, Escape does nothing; no caret: said what to do")
+
+        # each paragraph with a tag, or of the texts looked for: its text, its
+        # tags' shapes and whether they are done, how many drawings it has
+        # and that they are drawings
+        see_tags = """(function () {
+            return [].map.call(document.querySelectorAll('#s0-1 .el[data-o] > p'), function (p) {
+              var c = getComputedStyle(p), t = p.getAttribute('data-tg');
+              return [p.textContent, t ? t.split(';').map(function (g) { return g.split(' ').slice(1, 3).join(':'); }).join(' ') : '',
+                      (c.backgroundImage.match(/url\\("data:image\\/svg/g) || []).length]; }).filter(function (x) {
+              return /%s/.test(x[0]); }); })()"""
+
+        def tag_as(pg, name):
+            pg.click(".rib button[aria-label='Tag']")
+            pg.click(".rib .rtags button[aria-label='%s']" % name)
+
+        def tagged():
+            pg = fresh()
+            out = [new_text(pg, [(0, "Call the baker")], [(0, "Write it down")])]
+            see, where = see_tags % "baker|down", """(function () {
+                /* where the two paragraphs' texts begin and their boxes end,
+                 * from the outline's corner */
+                return [].filter.call(document.querySelectorAll('#s0-1 .el[data-o] > p'), function (p) {
+                  return /baker|down/.test(p.textContent); }).map(function (p) {
+                  var r = document.createRange(), q = p.getBoundingClientRect(), o = p.parentNode.getBoundingClientRect(), b;
+                  r.selectNodeContents(p);
+                  b = r.getBoundingClientRect();
+                  return [Math.round(b.left - o.left), Math.round(b.top - o.top), Math.round(q.right - o.left)]; }); })()"""
+            choose(pg, "baker")
+            before = pg.evaluate(where)
+            pg.click(".rib button[aria-label='Tag']")
+            out.append(pg.evaluate("[document.querySelectorAll('.rtags button').length, "
+                                   "document.querySelectorAll('.rtags button.on').length, "
+                                   "getComputedStyle(document.querySelector('.rtags .rtagi')).backgroundImage.slice(0, 14)]"))
+            pg.click(".rib .rtags button[aria-label='To Do']")
+            out.append(pg.evaluate(where) == before)
+            out += saved_again(pg, see)
+            out.append(lines_of(pg, ["tagdef", "para", "tag", "run"])[:4])
+            out.append(pg.evaluate(where) == before)
+            # ticked with a click on its box, then its text changed
+            box = pg.evaluate("""(function () {
+                var p = document.querySelector('#s0-1 p[data-tg]'), r;
+                p.scrollIntoView({ block: 'center' });
+                r = p.getBoundingClientRect();
+                return [r.left + 8, r.top + 9, r.left + 30, r.top + 9]; })()""")
+            pg.mouse.click(box[0], box[1])
+            pg.wait_for_timeout(100)
+            pg.keyboard.press("Control+s")
+            stat(pg, "Saved")
+            out.append([re.sub(r"tag 0 1 [1-9][0-9]{8,9} 0$", "tag 0 1 THEN 0", x) for x in
+                        lines_of(pg, ["tagdef", "tag"])])
+            pg.mouse.click(box[2], box[3])
+            pg.keyboard.press("End")
+            pg.keyboard.type(" today")
+            out += saved_again(pg, see)
+            # a tag put on and saved, then its paragraph changed without the
+            # page being read again: put there when it was, not once more
+            choose(pg, "Write it down")
+            tag_as(pg, "Important")
+            pg.keyboard.press("Control+s")
+            stat(pg, "Saved")
+            first = pg.evaluate("document.getElementById('onestat').textContent")
+            pg.wait_for_timeout(1200)
+            choose(pg, "Write it down")
+            pg.keyboard.press("End")
+            pg.keyboard.type(" too")
+            pg.keyboard.press("Control+s")
+            pg.wait_for_timeout(300)
+            stat(pg, "Saved")
+            times = [x.split(" ")[3:] for x in pg.sent[-1].split("\n") if x.startswith("tag ")]
+            stamped = pg.evaluate("[].filter.call(document.querySelectorAll('#s0-1 p[data-tg]'), function (p) { return "
+                                  "/Write it down/.test(p.textContent); })[0].getAttribute('data-tg').split(' ').slice(3)")
+            out.append([first, len(times) == 1 and times[0][0] == times[0][1] and int(times[0][0]) > 1400000000 and
+                        times[0] == stamped])
+            # a title with a tag, as the view writes one: beside it, once
+            out.append(pg.evaluate("""(function () {
+                var h = document.querySelector('#s0-1 h3'), c;
+                h.setAttribute('data-tg', '0.0 13 1 5 5');
+                h.style.cssText = '--tn:1;background-image:var(--t13d,var(--t13,var(--tx)));';
+                c = getComputedStyle(h);
+                return [c.backgroundRepeat, c.backgroundSize, c.paddingLeft]; })()"""))
+            out.append(pg.errs)
+            pg.close()
+            return out
+        step("tags", tagged,
+             [True, [30, 0, 'url("data:imag'], True, True, [["Call the baker", "3:0", 1], ["Write it down", "", 0]],
+              ["tagdef new 3 0 - To Do", "para 1 0 0 was KEY", "tag 0 0 0 0", ("0 0 - - -", "Call the baker")], True,
+              ["tagdef KEY", "tag 0 1 THEN 0"], True, [["Call the baker today", "3:1", 1], ["Write it down", "", 0]],
+              ["Saved", True], ["no-repeat", "16px 16px", "18px"], []],
+             "a tag from the menu: To Do beside the paragraph, whose text stays where it was, read back from the "
+             "section; a click on its box ticks it, named by the page's own definition and put there when it was; its "
+             "text changed, it is still ticked; a tag saved and its paragraph changed again says when it was put "
+             "there, the server's time; a title's tag stands beside it")
+
+        def tag_keys():
+            pg, see = fresh(), see_tags % "flour|sugar"
+            out = [new_text(pg, [(0, "Buy flour")], [(0, "Weigh sugar")])]
+            choose(pg, "flour")
+            pg.keyboard.press("End")
+            pg.keyboard.press("Control+1")
+            pg.keyboard.press("Enter")
+            pg.keyboard.type("and more flour")
+            choose(pg, "Weigh sugar")
+            tag_as(pg, "Important")
+            tag_as(pg, "Remember for later")
+            choose(pg, "Weigh sugar")
+            pg.keyboard.press("End")
+            pg.keyboard.press("Enter")
+            pg.keyboard.type("sugar again")
+            out.append(pg.evaluate(see))
+            choose(pg, "Buy flour", "and more")
+            pg.keyboard.press("Control+1")
+            out.append([x[1] for x in pg.evaluate(see)])
+            choose(pg, "Buy flour")
+            pg.keyboard.press("Control+1")
+            out += saved_again(pg, see)
+            out.append(pg.evaluate("[].filter.call(document.querySelectorAll('#s0-1 p[data-tg]'), function (p) { return "
+                                   "/Weigh/.test(p.textContent); }).map(function (p) { return "
+                                   "getComputedStyle(p).backgroundColor; })"))
+            # taken off with Remove Tag, on all of them
+            choose(pg, "Buy flour", "Weigh sugar")
+            pg.click(".rib button[aria-label='Tag']")
+            pg.click(".rib .rtags button[aria-label='Remove Tag']")
+            out += saved_again(pg, see)
+            out.append(pg.errs)
+            pg.close()
+            return out
+        step("tag keys", tag_keys,
+             [True, [["Buy flour", "3:0", 1], ["and more flour", "3:0", 1], ["Weigh sugar", "13:1 0:1", 1],
+                     ["sugar again", "", 0]], ["3:1", "3:1", "13:1 0:1", ""], True,
+              [["Buy flour", "", 0], ["and more flour", "3:1", 1], ["Weigh sugar", "13:1 0:1", 1], ["sugar again", "", 0]],
+              ["rgb(255, 255, 0)"], True,
+              [["Buy flour", "", 0], ["and more flour", "", 0], ["Weigh sugar", "", 0], ["sugar again", "", 0]], []],
+             "Ctrl+1: To Do put on, ticked for two paragraphs at once, taken off; Enter goes on with an open box, not "
+             "with a star; Remember for later marks its paragraph yellow; Remove Tag takes all off")
+
+        def tag_ticks():
+            """two To Do boxes, one of them ticked before: Ctrl+1 on both
+            ticks the other one and leaves the first ticked when it was
+            (up to 1.0.1640 it was written as ticked anew)"""
+            pg = fresh()
+            out = [new_text(pg, [(0, "Call Anna")], [(0, "Call Ben")])]
+            tg = ("[].filter.call(document.querySelectorAll('#s0-1 p[data-tg]'), function (p) { return "
+                  "/%s/.test(p.textContent); })[0].getAttribute('data-tg').split(' ').slice(2)")
+            choose(pg, "Call Anna", "Call Ben")
+            pg.keyboard.press("Control+1")
+            pg.keyboard.press("Control+s")
+            stat(pg, "Saved")
+            box = pg.evaluate("""(function () {
+                var p = [].filter.call(document.querySelectorAll('#s0-1 p[data-tg]'), function (p) {
+                  return /Anna/.test(p.textContent); })[0], r;
+                p.scrollIntoView({ block: 'center' });
+                r = p.getBoundingClientRect();
+                return [r.left + 8, r.top + 9]; })()""")
+            pg.mouse.click(box[0], box[1])
+            pg.wait_for_timeout(100)
+            pg.keyboard.press("Control+s")
+            stat(pg, "Saved")
+            anna = pg.evaluate(tg % "Anna")
+            pg.wait_for_timeout(2200)
+            choose(pg, "Call Anna", "Call Ben")
+            pg.keyboard.press("Control+1")
+            pg.keyboard.press("Control+s")
+            pg.wait_for_timeout(300)
+            stat(pg, "Saved")
+            again, ben = pg.evaluate(tg % "Anna"), pg.evaluate(tg % "Ben")
+            out.append([anna[0], int(anna[2]) > 0, again == anna, ben[0], int(ben[2]) > int(anna[2])])
+            out.append(pg.errs)
+            pg.close()
+            return out
+        step("tag ticks", tag_ticks, [True, ["1", True, True, "1", True], []],
+             "Ctrl+1 on two To Do boxes of which one is ticked: the other is ticked now, the first when it was")
+
+        def repaired():
+            """a section whose picture is in the form of 1.0.1220 to
+            1.0.1540, in the place of the one the checks before changed"""
+            f, old = FILES["chsec"], dict(FILES["chsec"])
+            f["content"] = one_pack.Packer(one_pack.Sample(), one_pack.random.Random(1), False, False,
+                                           ["ext-open"]).write(False)
+            f["cobalt"] = one_pack.cobalt_answer(f["content"])
+            exts = lambda: sorted((one_pack.object_props(o) or {}).get(0x1C003424, b"").endswith(b"\0\0")
+                                  for o in one_pack.section_objects(f["content"]).values() if o.get("jcid") == 0x00080039)
+            try:
+                # a change of its own first: the session reads the section
+                # again after one, and so the one put in its place
+                pg = fresh()
+                g = pg.evaluate("document.querySelector('.page').getAttribute('data-g')")
+                pg.close()
+                text = "outline %s new 2 30 14\nfmt 0 0 - - -\npara 1 0 0\nrun 0 Beside a picture\n" % g
+                req("POST", base + "onechange?s=0", text.encode(), {"Content-Type": "text/plain; charset=utf-8"},
+                    port=SWITCH_PORT)
+                pg = fresh()
+                bar = pg.evaluate("(function () { var x = document.querySelector('#s0-1 .lost'); return x ? "
+                                  "[x.offsetHeight > 0, x.querySelector('button').textContent] : null; })()")
+                before = [exts(), pg.evaluate("document.querySelectorAll('.page img[data-r]').length")]
+                src_ = pg.evaluate("document.querySelector('#s0-1 img').src.length")
+                pg.click("#s0-1 .lost button")
+                saved = stat(pg, "Saved")
+                pg.wait_for_timeout(200)
+                gone = pg.evaluate("document.querySelector('#s0-1 .lost').offsetHeight === 0")
+                sent = [x.split(" ")[0] for x in pg.sent]
+                pg.goto(url)
+                pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+                after = [exts()[-1:], pg.evaluate("document.querySelectorAll('.page img[data-r], .page .lost').length"),
+                         pg.evaluate("document.querySelector('#s0-1 img').src.length") == src_]
+                out = [bar, before, saved, gone, sent, after, pg.errs]
+                pg.close()
+            finally:
+                f.clear()
+                f.update(old)
+            return out
+        step("repair", repaired, [[True, "Repair"], [[False], 1], True, True, ["repair"], [[True], 0, True], []],
+             "a picture OneNote for Windows does not show, of an earlier version of this server: a bar over the page "
+             "offers to repair it; its file is written anew as OneNote finds it, the picture the same")
+        b.close()
+
 
 def onenote_ink_browser_checks(base):
     """The Draw tab in Chromium (web/onenote.js, "ink: the Draw tab"), on the
@@ -5607,16 +6434,10 @@ def onenote_view_checks(logpath):
           "which the page says; the drawing marked with where its points are (its container's identity, taken "
           "out above with the others) and each stroke with its pen (onehtml.c, ink_svg: harmless where nothing "
           "edits)")
-    check(b'<div class="one">\n<div class="bt" title="Not available: this view is read-only."><span class="add" '
-          b'aria-disabled="true">Section</span></div>\n<div class="bp" title="Not available: this view is read-only.">'
-          b'<span class="add" aria-disabled="true">Page</span></div>\n<nav class="tabs">' in body and
-          b'class="srch"' not in body and b'class="pin"' not in body,
-          "the band over the lists, as OneNote Online has it, inactive: + Section, + Page - and no search box, "
-          "which cannot search without script: none rather than a grey one")
-    st2, h2, body2 = req("GET", vp, None, {"Accept-Language": "de-CH, de;q=0.9"}, port=SWITCH_PORT) if vp else (0, {}, b"")
-    check(st2 == 200 and "Abschnitt</span>".encode() in body2 and "Auf dieser Seite suchen".encode() not in body2
-          and "Seite</span></div>".encode() in body2 and "Nicht verfügbar: diese Ansicht ist schreibgeschützt.".encode()
-          in body2, "... in the browser's language, as OneNote Online's: Abschnitt, Seite")
+    check(b'<div class="one">\n<nav class="tabs">' in body and b'class="bt"' not in body and
+          b'class="add"' not in body and b'class="srch"' not in body and b'aria-disabled' not in body,
+          "no band over the lists: the read-only view adds no section and no page, and cannot search without script "
+          "- what it cannot do is left out, not grey")
     check(b"Text of the second revision, which replaces the first." in body and
           b"Text of the first revision." not in body and
           "Plain text on the second page: Käse for € 5.".encode() in body and b"Old version" not in body,
@@ -5708,8 +6529,9 @@ def onenote_ahead_checks(logpath, folder_src, open_one, view_of, doc_of, tabs_of
 
     def page_asks_not(h, body):
         csp = h.get("Content-Security-Policy", "")
-        return (b"<link" not in body and body.endswith(b"</section>\n</div></body></html>\n") and
-                "style-src 'unsafe-inline'; sandbox" in csp)
+        return (len(re.findall(b"<link", body)) == 1 and b'/onetags.css">' in body and
+                body.endswith(b"</section>\n</div></body></html>\n") and
+                "style-src 'unsafe-inline' 'self'; sandbox" in csp)
 
     # 1. a notebook of four sections, each in a colour of its own, no index
     for fid, name, colour in (("ahA", "A Yellow.one", YELLOW), ("ahB", "B Green.one", GREEN),
@@ -6237,17 +7059,11 @@ def onenote_browser_checks(vp):
         })()""")
         indent = pg.evaluate("[...document.querySelectorAll('.plist a')].map(function (e) "
                              "{ return getComputedStyle(e).paddingInlineStart; })")
-        # the band over the lists, where OneNote Online has it: no search
-        # box and no pin in the read-only view (no script to search with);
-        # the first tab and the first page 90 px from the top; no link or
-        # form control in it; grey
+        # no band over the lists: the first tab and the first page at the top
         band = pg.evaluate("""(function () {
-            return [!!document.querySelector('.srch'), !!document.querySelector('.bp .pin'),
+            return [document.querySelectorAll('.bt, .bp, .srch, .add').length,
                     Math.round(document.querySelector('.tabs a').getBoundingClientRect().top),
-                    Math.round(document.querySelector('.plist a').getBoundingClientRect().top),
-                    [...document.querySelectorAll('.bt *, .bp *')].filter(function (e) {
-                        return e.matches('a, input, button, select, textarea, [tabindex]'); }).length,
-                    getComputedStyle(document.querySelector('.bt .add')).color];
+                    Math.round(document.querySelector('.plist a').getBoundingClientRect().top)];
         })()""")
         pg.go_back()
         back = shown()
@@ -6257,10 +7073,9 @@ def onenote_browser_checks(vp):
               "before with the back button - and the section's tab and the page's link are marked %s"
               % [first, second, back, marks, bar, errs[:1]])
         check(indent == ["12px", "32px"], "... a subpage's link 20 px further in %s" % indent)
-        check(band == [False, False, 90, 90, 0, "rgb(166, 166, 166)"],
-              "... over the lists OneNote Online's band, inactive - without the search box and the pin, which the "
-              "read-only view cannot use -, the first tab and page 90 px down, nothing in it to click or type in, "
-              "grey %s" % band)
+        check(band == [0, 10, 10],
+              "... the lists begin at the top, without OneNote Online's band over them, which the read-only view "
+              "cannot use %s" % band)
         check(at == [[48, 19], [145, 193], [87, 94, 211, 203]],
               "... and the page is a canvas: the title at the margin, the outline at its offset, the ink where its "
               "points are %s" % at)
@@ -7794,7 +8609,9 @@ def slides_browser_checks():
     with sync_playwright() as p:
         b = p.chromium.launch()
 
-        def open_page(fid, mode="view"):
+        def open_page(fid, mode="view", before=None):
+            """before(page): called before the page is loaded, to route
+            what it will ask"""
             global EDIT_HOST_PAGE
             EDIT_HOST_PAGE = ("""<!DOCTYPE html><html><body><form id="f" method="post" action="http://127.0.0.1:%d/oo/%s?WOPISrc=%s">
 <input type="hidden" name="access_token" value="%s"><input type="hidden" name="access_token_ttl" value="0"></form>
@@ -7806,6 +8623,8 @@ def slides_browser_checks():
             pg.on("pageerror", lambda e: errs.append(str(e)))
             c.on("request", lambda r: asked.append(r.url.split("/oo/s/")[-1][44:].split("?")[0]) if "/oo/s/" in r.url
                  else None)
+            if before:
+                before(pg)
             pg.goto("http://127.0.0.1:%d/edithost.html" % MOCK_PORT)
             pg.wait_for_url("**/oo/%s**" % mode, timeout=15000)
             return c, pg, errs, asked
@@ -7887,6 +8706,34 @@ def slides_browser_checks():
             c.close()
         except Exception as e:
             check(False, "the reading view of a presentation in Chromium: %s" % str(e)[:300])
+        # a slide the server does not paint (1.0.1650): the page stops
+        # asking after twenty-one times, and asks again when somebody
+        # comes to the slide - up to 1.0.1640 the slide kept its hole and
+        # its small picture stayed empty until the window changed its size
+        try:
+            c, pg, errs, asked = open_page("deck")
+            busy = []
+            pg.route(re.compile(r"/tile\?part=1&"), lambda r: (busy.append(r.request.url.split("tile?")[1]),
+                                                                  r.fulfill(status=503, body="busy")))
+            first = wait_for(pg, lambda: near(pg.evaluate(PIXEL), DECK_COLOURS[0]))
+            # every tile of slide 2 - the slide's and its small picture's - is
+            # asked for 21 times, longer apart every time: some 50 seconds
+            tiles = lambda: len(set(busy))
+            wait_for(pg, lambda: tiles() > 0 and len(busy) >= 21 * tiles(), 90)
+            pg.wait_for_timeout(4000)
+            gave_up = len(busy) == 21 * tiles() and tiles() >= 2
+            pg.unroute(re.compile(r"/tile\?part=1&"))
+            pg.keyboard.press("ArrowRight")
+            again = wait_for(pg, lambda: near(pg.evaluate(PIXEL), DECK_COLOURS[1]))
+            small = wait_for(pg, lambda: near(pg.evaluate(THUMBS)[1], DECK_COLOURS[1]))
+            check(first and gave_up and again and small and not errs,
+                  "a slide the server did not paint is asked for 21 times a tile and then left - and asked for "
+                  "again, with its small picture, when somebody comes to it %s" %
+                  [first, len(busy), tiles(), again, small, errs[:1]])
+            leave_page(pg, READ_PORT)
+            c.close()
+        except Exception as e:
+            check(False, "a slide the server does not paint, in Chromium: %s" % str(e)[:300])
         # a meeting: the attendee follows the presenter
         try:
             cP, pP, errsP, askedP = open_page("deck", "present")
@@ -7908,6 +8755,24 @@ def slides_browser_checks():
                   not errsP and not errsA,
                   "in a meeting the attendee sees the slides on a canvas and follows the presenter - on and back - "
                   "and has nothing to click %s" % [okP, okA, att, followed, kept, back, (errsP + errsA)[:2]])
+            # the presenter's word does not reach the server (1.0.1650): it is
+            # said again until it does - up to 1.0.1640 it was dropped, and
+            # the attendees stayed on the slide before
+            lost = []
+
+            def lose(route):
+                if len(lost) < 2:
+                    lost.append(route.request.url)
+                    route.fulfill(status=503, body="busy")
+                else:
+                    route.continue_()
+            pP.route(re.compile(r"/slide\?n="), lose)
+            pP.keyboard.press("ArrowRight")
+            retold = wait_for(pA, lambda: near(pA.evaluate(PIXEL), DECK_COLOURS[1]) and count(pA) == "Slide 2 of 3", 20)
+            pP.unroute(re.compile(r"/slide\?n="))
+            check(len(lost) == 2 and retold,
+                  "a slide the server was not told (a busy proxy answered twice) is told again, and the attendee "
+                  "comes to it %s" % [len(lost), retold])
             # the presenter's page loaded again goes on where the show is
             pP.keyboard.press("End")
             wait_for(pA, lambda: near(pA.evaluate(PIXEL), DECK_COLOURS[2]))
@@ -7918,6 +8783,27 @@ def slides_browser_checks():
             pA.wait_for_timeout(2000)
             check(again and near(pA.evaluate(PIXEL), DECK_COLOURS[2]),
                   "a presenter who opens the page again goes on at the slide shown, and the attendees stay there")
+            leave_page(pP, READ_PORT)
+            cP.close()
+            # ... and one who goes to a slide before the page has learnt where
+            # the show is (1.0.1660: on a busy server that answer takes a
+            # moment) stays there - up to 1.0.1650 the answer, when it came,
+            # took the presenter and the attendees back to where the show was
+            held = []
+            cP, pP, errsP, _ = open_page("deck", "present", before=lambda pg: pg.route(
+                re.compile(r"/state\?"), lambda r: held.append((r, r.fetch()))))
+            first = wait_for(pP, lambda: len(held) == 1 and near(pP.evaluate(PIXEL), DECK_COLOURS[0]))
+            pP.keyboard.press("ArrowRight")
+            went = wait_for(pA, lambda: near(pA.evaluate(PIXEL), DECK_COLOURS[1]))
+            said = json.loads(held[0][1].text()).get("slide") if held else None
+            for r, answer in held:
+                r.fulfill(response=answer)
+            pP.unroute(re.compile(r"/state\?"))
+            pP.wait_for_timeout(2500)
+            check(first and went and said == 3 and count(pP) == "Slide 2 of 3" and
+                  near(pP.evaluate(PIXEL), DECK_COLOURS[1]) and near(pA.evaluate(PIXEL), DECK_COLOURS[1]) and not errsP,
+                  "a presenter who went on before the page had learnt where the show is stays on that slide, "
+                  "and so do the attendees %s" % [first, went, said, count(pP), errsP[:1]])
             leave_page(pP, READ_PORT)
             cP.close()
             leave_page(pA, READ_PORT)

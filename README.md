@@ -125,6 +125,8 @@ projects\BuildVersion.vcxproj  runs it before every build of the solution (nothi
 tools\Test-BuildStamp.ps1      WiX project, before it builds: no package from a tree without such numbers
 tools\mkarchive.py             makes a source archive that has them already
 tools\mk_selftest_docs.py      makes the workbook and the presentation of the self-test, as a header (src\common\selftest_docs.h)
+tools\mk_onetags.py            draws OneNote's note tags: makes web\onetags.css
+tools\jsheader.py              the function headers of the scripts in web\: writes what follows from the code, checks the rest (coding standard 22)
 tools\mk_web_assets.py         writes the files of web\ into the program, as a header (src\common\web_assets.h)
 tools\mk_lang.py               makes from lang\*.lang the text table, the string tables, the list of languages
 tools\Test-SetupPackage.ps1    build pipeline: shows and checks what the built package does on an upgrade
@@ -339,7 +341,8 @@ allocator, is in `base/src/common/dsc.h` ("Memory").
 
 ## Coding standards
 
-The rules the code in `src\` is written to. Each says where it is spelled
+The rules the code in `src\` is written to - and, by rule 22, the scripts
+of the pages in `web\`. Each says where it is spelled
 out and, where a tool can check it, which one does. The section above
 gives the reasons at length; this is the list.
 
@@ -701,7 +704,7 @@ the error is in this program's own code, and there is nobody to decide.
 A block copied whole out of a table (`arr_get`, rule 21) is made as one
 copied with `mem_move` is: its head comes with it (`check_dsc.py` is told
 so in `standards.json`, "copy_ok").
-In the server 46 types are control blocks (`check_dsc.py` counts the
+In the server 48 types are control blocks (`check_dsc.py` counts the
 server's against this sentence): `rq`, `session`, `config`,
 `cfi`, `wopi_trace`, `http_get`, the frame reader `wfrd`, the documents,
 shows, warm workers, notebooks and who is editing of `app.c`, the OneNote library's
@@ -796,6 +799,130 @@ the sandbox, the proof keys, setup, the log and the service).
 `check_buffers.py` holds every one of them to it (on Linux in `make
 check`, for Windows in `test/wincheck.sh`). The base library
 (`base/src/common`) has its own review to come.
+
+**22. The scripts of the pages are documented like the program.** What a
+browser runs - `web\slides.js`, `web\editor.js`, `web\onenote.js` - is
+code of the product like the C sources, and whoever reads it has the same
+questions: what does this function do, what is it given, what does it
+change besides, who changed it when - and what is this variable that six
+functions write. Comments beside the lines do not answer them. So, from
+1.0.1650:
+
+- rules 1 and 2 hold as they stand: English and ASCII, and comments that
+  say why - which browser lacks what, the failure a line prevents, the
+  measurement behind a number - checked against the code when they are
+  written and when the code changes;
+- **every function that has a name carries the header of rule 3**, in the
+  form a script allows:
+
+```js
+  /*
+  * Function: touched
+  *
+  * Description: Notes that the outline box holds something the section does not,
+  *              and has it sent a second and a half after the last such note -
+  *              while its user types the timer is set anew with every key, so
+  *              that a change goes when the typing stops (flush; leaving the
+  *              outline sends it at once). Nothing for a box that is no outline
+  *              of the section yet: a new one is sent when it is left (newBox).
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype         Input/Output/Both
+  *       box        Element or null  IN
+  *
+  * Side effects: Changes dirty and timer.
+  *               Starts the timer that sends, in place of the one before.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       Header added
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function touched(box) {
+```
+
+  A function has a name when it is declared, assigned to a name or a
+  property, or names itself. One without - a listener, a callback, a
+  function called where it stands - is part of the function it stands in
+  and is explained there; so is a function assigned to a handler of the
+  browser's (`x.onload = function`). A script declares no types and has no
+  `const`: the *Datatype* is written by hand (`string`, `number`,
+  `Element`, `Array of ...`, `object (stroke)` for a record of the script,
+  whose fields are said where it is made), and what a function gives back
+  is said in its Description, as in C;
+- **the script's state is documented where it is declared.** A header
+  that says "Changes dirty and timer." is worth what the reader finds when
+  he looks the two up: every variable that belongs to the script itself
+  and that a function changes is declared with a comment that says what it
+  holds, and what its values mean where that is not plain (`0: none`);
+- the head of each script says what the page is, what it is written for
+  (ECMAScript 5 for `slides.js` and `onenote.js`, `check_es5.py`), and what
+  it asks of the server: every address, and what the answer is;
+- rule 17 holds for what is written new.
+
+As in rule 3, the Description, the datatypes and the Change history are
+written by hand, and what is a statement about the code is derived from
+the code - by `tools/jsheader.py`, with the parser `check_es5.py` uses
+(acorn): which functions there are; the parameters and their order; each
+one's direction - **IN/OUT** where the function changes the object the
+parameter refers to or one reached from it (sets a property, calls a
+method that changes its object, puts it into the page or takes it out,
+or hands it to a function of the script that does), **IN** where it only
+reads it; a script cannot write its caller's variable, so there is no
+OUT -; and the first sentence of the Side effects, "Changes a, b and
+c.", which names the variables outside the function that it writes. What
+follows that sentence is written by hand: the requests sent, the timers
+started, the focus and the selection moved, the browser's storage.
+
+`python3 -I tools/jsheader.py --write` (from the root of the tree) writes
+the derived parts after a change and gives a new function a header - its
+description from the comment above it, its datatypes as `?` - and `--check`
+is what `make check` runs: it fails on a function without a header, on a
+header that no longer matches its function, on a description or a
+datatype nobody wrote, on a history line without its four columns, and
+on a variable of the state without a comment. The tool writes comments
+and nothing else, and proves it each time: the script it would write is
+parsed, and replaces the old one only if it is the same program, token
+for token. Where Node.js or acorn is not installed the check says so and
+passes, as `check_es5.py` does.
+
+What it costs: the scripts are served as they are, comments included
+(`tools/mk_web_assets.py`: what a browser is sent is what is in the
+repository), and the headers nearly double them - 390 KB became 734 KB
+for the three together, 115 KB to 171 KB where a proxy in front of the
+server compresses. A browser fetches each once for a version of the
+server (`/oo/static/<version>/`, `immutable`).
+
+Writing a header means reading the function, and reading all 479 of them
+found faults, which went with the same version. In a meeting, a slide the
+presenter went to was told to the server once: where that request was not
+answered - a proxy that was busy, a connection that broke - the attendees
+stayed on the slide before until the presenter moved again; it is told
+again now until the server has it. A tile the server did not paint was
+asked for 21 times in a row by a presentation's reading view, 41 times by
+the editor and the other reading views, and then never again: the slide
+kept a hole until the window changed its size, a text until the document
+changed or its zoom did; now the page asks again when the slide is come
+to anew, or the window scrolled. The small picture of a slide that was given up that way stayed
+empty also when its slide changed. A document whose opening could not
+even be asked for left the editor saying that it was being opened. A
+picture's file that could not be read was dropped without a word, in the
+presentation's editor and on a OneNote page alike. Ctrl+1 on several To
+Do boxes of which one was ticked already wrote that one as ticked anew,
+with the time of the others. Four comments said what the code does not
+do (`slides.js`: what `wake` holds; `editor.js`: a header's press
+described above the function that finds a header, the window's size
+described as the layout's; `onenote.js`: that Save leaves a new outline
+alone, which it sends), two variables were declared and never used, and
+a counter was kept that nothing read. One more fault showed when all the
+checks ran at once and the server was slow, and went with 1.0.1660: a
+presenter who went to a slide before the page had learnt where the show
+was - the first thing it asks - was taken back there, with the attendees,
+when the answer came.
 
 **Outside the rules, on purpose:** the setup wizard
 (`installer/wrapper/wopisetup.c`), a user interface around `msiexec` that
@@ -3779,7 +3906,7 @@ make check
   reach the package: the WiX project reads version and ProductCode from
   `version.h` with two patterns that are applied to the file here, and the
   wizard's resource script includes `version.h`.
-- `e2e.py`: 638 checks (with `ONE_SAMPLE`; 634 without) – discovery
+- `e2e.py`: 946 checks (and those of a desktop section with `ONE_SAMPLE`) – discovery
   (proof keys verified as CSP blob and modulus; the four view actions, the
   icon, `requires` on `edit` only; with `EnableOneNote`, the app OneNote
   bound to the notebook's progid, to `.one` and - through its parent - to
@@ -4357,15 +4484,14 @@ repeated in the view.
 - A name longer than its tab or link is cut at the column's edge, as
   OneNote Online cuts it, without an ellipsis. Tabs and links are in
   Segoe UI 10 pt, as there.
-- Over the tabs and the page list is OneNote Online's band, at its place
-  and size - "+ Section" over the tabs and "+ Page" over the page list,
-  in the browser's language - but inactive: grey, nothing in it to click
-  or type in, its tooltip saying that the view is read-only. With it the
-  rows below stand where they stand in OneNote Online, the first 90 px
-  from the top. The search box ("Search this page") is there where the
-  view edits (**Search this page** below); the read-only view has none,
-  rather than a grey one: searching needs script, which its policy does
-  not allow (the browser's own search, Ctrl+F, finds text there).
+- Where the view edits, OneNote Online's band is over the tabs and the
+  page list, at its place and size - "+ Section" over the tabs, the search
+  box and "+ Page" over the page list, in the browser's language -, and
+  the rows below stand where they stand in OneNote Online, the first 90 px
+  under the band's top. The read-only view has no band (from 1.0.1590;
+  before, it was there in grey): it adds nothing, and searching needs
+  script, which its policy does not allow (the browser's own search,
+  Ctrl+F, finds text there).
 
 A page is laid out as OneNote lays it out: every element where the file
 puts it ([MS-ONE] gives offsets and sizes in half-inch increments, 48 CSS
@@ -4414,16 +4540,15 @@ section has is not found (404). Each document is served so:
   escaped, pictures are `data:` URIs of PNG or JPEG only, and a drawing of
   ink is numbers and constants;
 - it is served under `default-src 'none'; img-src data:; style-src
-  'unsafe-inline'; sandbox allow-popups allow-popups-to-escape-sandbox`:
-  no script, no form, nothing loaded from anywhere, no origin - only a
-  link of a page opening in a page of its own, an ordinary page (from
+  'unsafe-inline' 'self'; sandbox allow-popups
+  allow-popups-to-escape-sandbox`: no script, no form, no origin, nothing
+  loaded but stylesheets of this server - the drawings of the note tags
+  (`onetags.css`, from 1.0.1620) and, while there is something to ask for,
+  the colours of its tabs -, and only a link of a page opening in a page of its own, an ordinary page (from
   1.0.1570; before, a click on a link did nothing). Should a worker ever
   be made to write something else, the
   policy still holds (the edit action's pages, which run the server's own
-  script: [Editing a section](#editing-a-section)). One thing a
-  page may load, and only while it asks for the colours of its tabs: its
-  `style-src` then has `'self'` as well, for that stylesheet of this
-  server. A page with nothing left to ask for has the policy without it;
+  script: [Editing a section](#editing-a-section));
 - a page's elements are written in the order of their vertical offset -
   the order a reader and a screen reader take them in - and placed by the
   style, the ink last.
@@ -4603,7 +4728,7 @@ test version; it no longer does. In a section read through cobalt, outlines, pic
 are edited as in OneNote Online ([Editing pages: the ribbon, outlines,
 pictures](#editing-pages-the-ribbon-outlines-pictures)); what follows here
 is the editing of single runs - titles, and the paragraphs of outlines the
-page cannot rebuild (a table, ink or a tag in them) or of a section not
+page cannot rebuild (ink or an attached file in them) or of a section not
 read through cobalt: a paragraph is one run of text there, so Enter does
 not begin a new one (Shift+Enter is a line break in it, as in OneNote),
 nothing is formatted, and nothing is added to a page, moved or deleted. A
@@ -4674,14 +4799,14 @@ code.
 
 An edit page runs the server's own script and asks the server for
 nothing but the save: `default-src 'none'; img-src data:; style-src
-'unsafe-inline'; script-src 'self'; connect-src 'self'` - no inline
+'unsafe-inline' 'self'; script-src 'self'; connect-src 'self'` - no inline
 script (the page's texts are data in it, `<script
 type="application/json">`, which is never run), no `eval`, nothing from
 another origin. It is not sandboxed, because the script must reach its own
 origin; the section's HTML is still written by the worker from the
 section, with the same escaping as the view's. While its notebook has
 sections to read ahead, the page also asks for the stylesheet with the
-colours of its tabs, and its `style-src` has `'self'` for it ([Read
+colours of its tabs ([Read
 ahead, for the colours of the
 tabs](#read-ahead-for-the-colours-of-the-tabs)).
 
@@ -4798,23 +4923,25 @@ page - try it on a copy of a notebook.
 In the edit action, where a section is read through cobalt, a ribbon
 stands above the page as in OneNote Online (`web/onenote.js`; its look in
 `app.c`, `onenote_document`): a tab row 30 px high - **File**, **Home**,
-**Insert**, **Draw**, **View**, **Print** and the inactive "Tell me what
-you want to do" box - and a body of 93 px, folded up by the arrow at the
-row's end. **Home** has OneNote Online's groups: **Undo** (Undo, Redo),
+**Insert**, **Draw**, **View** and **Print** - and a body of 93 px, folded
+up by the arrow at the row's end. **Home** has OneNote Online's groups: **Undo** (Undo, Redo),
 **Clipboard** (Paste, Cut, Copy - their keys in the tooltips - and Format
 Painter; see **The clipboard** below), **Basic Text** (font and size, Bullets, Numbering,
 Clear All Formatting, Bold, Italic, Underline, Strikethrough, Subscript,
 Superscript, Text Highlight Color, Font Color, Decrease and Increase
-Indent), **Styles** (Normal, Heading 1 to 4, and Heading 5 and 6, Page
-Title, Citation, Quote and Code under More Styles), **Tags** and
-**Spelling** (the browser's spelling check on and off). **Insert** has
-OneNote's groups side by side: **Tables** (Table, from 1.0.1500:
-**Tables** below), **Images** (Pictures adds a picture) and **Links**;
-**Draw** draws, erases and moves ink as OneNote for Windows does (**Ink
-(the Draw tab)** below); **Print** prints the page; **File** has **Save**
-and **Print**. What this version cannot do yet - paragraph alignment,
-tags, links, the Immersive Reader - is greyed, its tooltip saying so. Tab and Shift+Tab move a paragraph a level in and
-out, as in OneNote.
+Indent, Paragraph Alignment), **Styles** (Normal, Heading 1 to 4, and Heading 5 and 6, Page
+Title, Citation, Quote and Code under More Styles), **Tags** (Tag, from
+1.0.1620: **Note tags** below) and **Spelling** (the browser's spelling
+check on and off). **Insert** has OneNote's groups side
+by side: **Tables** (Table, from 1.0.1500: **Tables** below),
+**Images** (Pictures adds a picture) and **Links** (Link, from 1.0.1610:
+**Hyperlinks** below); **Draw** draws, erases and moves ink
+as OneNote for Windows does (**Ink (the Draw tab)** below); **View** hides
+the authors' marks; **Print** prints the page; **File** has **Save** and
+**Print**. What this server cannot do has no button, not a grey one (from
+1.0.1590) - the Immersive Reader and "Tell me what you want to do" are
+services of Microsoft's, which a server of one's own has not. Tab and
+Shift+Tab move a paragraph a level in and out, as in OneNote.
 
 **The clipboard.** Ctrl+V, Ctrl+C and Ctrl+X always work: the page takes a
 paste as text, an outline's lines as its paragraphs. The ribbon's **Paste**
@@ -4841,7 +4968,21 @@ what did not save before; with nothing to send it says that every change
 is saved. How the last save went - "Saving…", "Saved", or why not - is
 said in the tab row, before the arrow that folds the ribbon (before 1.0
 the ribbon covered it); a long reason is cut short there and whole in its
-tooltip. Leaving the page with a change not yet saved, the browser asks.
+tooltip.
+
+The page knows what it holds and the section does not (from 1.0.1590, all
+of it: `web/onenote.js`, `unsaved`): what waits or is under way, an
+outline, a paragraph or ink whose change was refused, a new outline not
+sent yet. While there is any of it, the browser asks before the page is
+left, Save sends it again, and the page is not read again by itself. A new
+outline the server refused can be written in again and is sent again when
+it is left or by Save; ink that was moved or erased goes again with the
+containers it takes away, so that it is on the page once. Changes go one
+at a time: one made while another is under way waits for it. (Before, a
+refused outline was not asked about, a refused new one was never sent
+again, and Save said that everything was saved.) When another page is
+shown, the cursor is taken out of the one left, so that the ribbon writes
+on the page that is seen.
 
 **When a change is not saved**, the tab row says why, as far as the page
 can tell (from 1.0): this server's reason (the page changed meanwhile, the
@@ -4867,7 +5008,8 @@ a reverse proxy with ModSecurity on for `/oo/s/`: switch it off there
 
 **Outlines.** The view marks each outline it can rebuild with its identity
 (`data-o`; `onehtml.c`, `outline_simple`: nothing in it but paragraphs of
-text and pictures, their styles, formats and list items) and each page
+text, pictures and tables, their styles, formats, tags and list items) and
+each page
 with its page node's (`data-g`). Such an outline is edited as a whole:
 paragraphs begin with Enter, runs take the look the ribbon gives them,
 paragraphs take styles, bullets, numbers and levels. A change is sent 1.5
@@ -4883,11 +5025,31 @@ its runs, whatever else it holds). A changed paragraph that had an
 identity names it too (`para <level> <style> <list> was <identity>`), so
 that the writer knows which paragraph it was ("Who wrote a paragraph",
 below). The answer gives each paragraph's identity after the change
-(`{"ok":true,"keys":[...]}`, in the order the paragraphs were sent; each
-checked to have the view's form, `app.c`, `onechange_answer`), and the
+(`{"ok":true,"t":...,"keys":[...]}`, in the order the paragraphs were sent;
+each checked to have the view's form, `app.c`, `onechange_answer`), and the
 page takes them as its paragraphs' own without being read again: the
-next change keeps them and names them again. An outline whose text is
+next change keeps them and names them again. `"t"` (from 1.0.1640) is
+when the change was made, in seconds since 1970 - the time the section now
+has for what the change wrote, which the page shows beside the paragraphs
+and sends again as a note tag's times. An outline whose text is
 all deleted is taken off the page.
+
+**The order of paragraphs below another.** OneNote keeps a paragraph's
+text and the paragraphs indented below it in two lists of the same object,
+and names the list of those below it first (all 5279 such objects of the
+sections seen do). Up to 1.0.1620 the reader took them in that order: the
+view showed the paragraphs below another **above** it, and an outline
+changed in the editing page was written back in the order it was shown -
+the paragraphs below one then belonged to the paragraph before it, in
+OneNote too. That was possible for OneNote's own outlines from 1.0.1430 on
+(before, the page did not rewrite them). In the sections seen 378 of the
+968 outlines have such paragraphs. From 1.0.1630 a paragraph comes before
+those below it, as in OneNote (`onemodel.c`, `build_node`). An outline
+that was changed meanwhile keeps the order it was written in; it can be put
+right in OneNote by moving the paragraphs, or from a page version or a
+copy of the section. A paragraph may also stand several levels below the one before it
+(`OutlineElementChildLevel`); up to 1.0.1620 it was brought up when its
+outline changed, now its level stays.
 
 **New outlines.** A click on an empty place of the page opens a new
 outline there, saved when it is left; text dropped on the page becomes an
@@ -4920,30 +5082,140 @@ server splits the upload there and checks each part by its first bytes -
 a PNG or a JPEG, the file's matching its name - for a picture in an
 outline's change at the size its `picture` line names.
 
-**Hyperlinks.** From 1.0.1570 a link is shown as OneNote shows one, in
-the read-only view and in the editing view alike. OneNote writes a link
-(every one of the 1745 texts with links in the sections seen) as a run of
-hidden text - its field code, U+FDDF and `HYPERLINK "<address>"`
-([MS-ONE] Hidden, Hyperlink, HyperlinkProtected) - and then the runs of
-the text it shows (Hyperlink, HyperlinkProtected); 1.0.1560 and before
-showed the field code as text (`HYPERLINK "mailto:..."` before the
-address). The view hides the field code and makes the text after it one
-link, blue and underlined (unless its text has a colour of its own); the
-field code itself stays in the page (`data-f`), so the editing page writes
-it back as it was when the paragraph changes. A click opens the link in a
-page of its own, as OneNote opens one, which learns neither where it was
-opened from nor the view's address (`noopener`, `noreferrer`) - only an
-address of a kind a browser may open from the page: `http`, `https`,
-`mailto` and `ftp`. Any other - `javascript:`, `data:`, `file:`, a link
-into a notebook (`onenote:`) - is shown, kept and never opened; its
-address is the link's tooltip. In the editing view the cursor goes into a
-link's text with the arrow keys, as in OneNote, and what is typed there
-is the link's text. Where a text holds hidden text that is no link's
-field code, or link text that follows none (30 of those 1766 texts: links
-OneNote made of an address typed in, which have no field code), its
-outline stays as OneNote wrote it and is not offered for editing - the
-page could not write it back as it was. The writer takes hidden text only
-as a link's field code with link text after it.
+**Hyperlinks.** A link is shown as OneNote shows one, in the read-only
+view and in the editing view alike (from 1.0.1570). OneNote writes a link
+in one of two forms:
+
+- *A text that leads elsewhere* (1427 of the 46141 texts in the sections
+  seen): a run of hidden text - the link's field code, U+FDDF and
+  `HYPERLINK "<address>"` ([MS-ONE] Hidden, Hyperlink,
+  HyperlinkProtected) - and then the runs of the text it shows (Hyperlink,
+  HyperlinkProtected). 1.0.1560 and before showed the field code as text.
+- *An address typed as text* (1165 of them), which OneNote makes a link of
+  by itself: the address alone, no field code, its runs Hyperlink without
+  HyperlinkProtected.
+
+The view hides the field code and makes the text after it one link, and
+an address typed as text one too, blue and underlined (unless its text has
+a colour of its own); the field code itself stays in the page (`data-f`;
+`data-u` marks an address), so the editing page writes each back in its
+form when the paragraph changes. A click opens the link in a page of its
+own, as OneNote opens one, which learns neither where it was opened from
+nor the view's address (`noopener`, `noreferrer`) - only an address of a
+kind a browser may open from the page: `http`, `https`, `mailto` and
+`ftp`, and `www.` typed without its `http://`. Any other - `javascript:`,
+`data:`, `file:`, a share's name, a link into a notebook (`onenote:`) - is
+shown, kept and never opened; the address of a link with a field code is
+its tooltip. In the editing view the cursor goes into a link's text with
+the arrow keys, as in OneNote, and what is typed there is the link's text.
+The writer takes hidden text only as a link's field code with link text
+after it, and link text only after its field code; an outline with a text
+that is neither (one in the sections seen) stays as OneNote wrote it.
+
+1.0.1570 and 1.0.1580 knew the first form only and took an address typed
+as text for a text the page could not write back: 359 of the 1081 outlines
+of the sections seen were then edited paragraph by paragraph instead of as
+a whole. And a paragraph edited by itself (in an outline the page cannot
+rebuild) was refused where it holds a link, as the page left the field
+code out of the text it sent. From 1.0.1590 the page sends it, and the
+paragraph's formatting runs follow a text changed that way (`onemodel.c`,
+`runs_moved`; [MS-ONE] 2.2.76): bold stays on the bold word and a field
+code stays hidden when something is typed before it. A change that would
+need a run less or one more - a link taken away, text put before a link
+the paragraph begins with - is refused there.
+
+From 1.0.1610 **Insert, Link** (Ctrl+K) makes, changes and removes a link:
+a small dialog under the ribbon asks for the text the link shows and its
+address. The text chosen becomes the link and keeps its looks; with
+nothing chosen and no text given the address is the text; text chosen
+across paragraphs becomes a link in each of them. With the caret in a link
+- by the arrow keys or the right mouse button, as a click opens it - the
+dialog has its text and address, and **Remove Link**, which leaves the
+text. An address without a scheme gets `http://`, a mail address
+`mailto:`; `http`, `https`, `ftp`, `mailto`, `file`, `onenote` and a
+share's name are taken - OneNote leads to all of them, the browser opens
+the first four -, any other scheme (`javascript:`) is refused in the
+dialog. A quotation mark, which would end the address in the field code,
+is written `%22`. The link goes to the section in the first of the two
+forms, with its paragraph; the browser's own commands make it, so Undo
+takes it back.
+
+**Alignment.** From 1.0.1610 a paragraph that OneNote shows centred or at
+the right edge of its outline is shown so (before, every paragraph stood
+at the left), and so is a picture in its paragraph; **Paragraph
+Alignment** on Home (Align Left, Center, Align Right) sets it for the
+paragraphs chosen. The file keeps it on the text object
+(`ParagraphAlignment`, 0 left, 1 centre, 2 right, with
+`LayoutAlignmentInParent` and `LayoutAlignmentSelf` 1, 2, 3 beside it, as
+OneNote writes the three) and on a picture's (`LayoutAlignmentInParent`
+alone counts there). In a change it is a line of its own after the
+paragraph's: `align <1|2>`. Before 1.0.1610 a centred paragraph whose text
+was changed in the editing page became a left one in OneNote too, as the
+page did not know of its alignment. Of the texts of the sections seen 301
+are centred and 243 at the right.
+
+**Note tags.** From 1.0.1620 the view shows OneNote's note tags - the
+check boxes, stars and other marks beside a paragraph, a picture, a table
+or the page's title - and **Tag** on Home puts them on the paragraphs
+chosen: OneNote's 29 built-in ones, the others the page has, and **Remove
+Tag**. As in OneNote a tag chosen again takes itself off, and a check box
+is ticked first; a click on a box ticks it or takes the tick away; Ctrl+1
+is To Do; Enter goes on with an open box, while any other tag stays with
+its text. A paragraph has at most nine ([MS-ONE] NoteTagStates).
+
+- *In the file* a tag is a set of four values on the text, picture or
+  table: its definition, when it was put there, when it was done, and
+  whether it is (`NoteTagStates`; a tag that is no check box says it was
+  done when it was put there). The definition is an object the paragraphs
+  of a page share (`jcidNoteTagSharedDefinitionContainer`): its label, its
+  drawing's number (`NoteTagShape`), its number among the user's tags
+  and the colour it marks a text with. The writer takes the page's own
+  definition of the same label, drawing and colour and adds one only where
+  the page has none (`onepkg.c`, `who_tag`, `w_tag_object`).
+- *In a change* the definitions are lines before the paragraphs, `tagdef
+  <identity>` or `tagdef new <shape> <type> <colour|-> <label>`, and each
+  tag a line after its paragraph's: `tag <n> <done> <created>
+  <completed>`, the times as the file has them, 0 for now. A paragraph's
+  tags always go with it, whatever they are, custom ones too. The labels
+  of new tags are in the language of the page, as OneNote's are in its own.
+- *The drawings* are this project's own (`tools/mk_onetags.py`), after the
+  words [MS-ONE] 2.3.86 has for each of the 143 numbers: a file does not
+  hold a picture, only the number, and OneNote draws its own. Which number
+  OneNote gives each built-in tag is not published; To Do, Project A and
+  Project B are as real sections have them, the others chosen after their
+  names. They are the background of their paragraph, before its text
+  (`web/onetags.css`), so nothing of them is among the text the page reads
+  back. A tag that marks its text with a colour (Remember for later,
+  Definition) colours the paragraph over the outline's width; OneNote
+  colours the text alone.
+- *Not written anew* is what has more than these four values - a task of
+  Outlook's with its due date: such a tag is shown, and its outline is
+  changed paragraph by paragraph (`onemodel.h`, `tags_odd`).
+
+Three faults of 1.0.1620 and 1.0.1630, found in review and gone with
+1.0.1640: a paragraph of the longest text a change may send (8000
+characters) in 64 runs with nine tags did not fit the room a new object's
+values have - the worker stopped with a fault report and the change was
+not made (that room is now added up by the compiler from the limits,
+`onepkg.c`, `NSET_DATA`); a tag put on in the editing page was "put there"
+anew, with a later time, each time its paragraph changed before the page
+was read again (the answer to a change now says its time); and a tag of a
+page's title was drawn over the title's whole width, not beside it.
+
+Before 1.0.1620 the view did not show tags, and an outline whose text held
+a definition was edited paragraph by paragraph. In an outline whose
+paragraphs only used a definition that another outline's text held, a
+tagged paragraph **lost its tag when its text was changed** in the editing
+page: the page did not know of it (29 of the 513 tagged paragraphs of the
+sections seen, in four outlines, could have). The paragraphs not changed
+kept theirs. Not verified here: that
+OneNote for Windows shows the tags written here as its own - try it on a
+copy of a notebook.
+
+Link, Paragraph Alignment and Tag work where the page rewrites an outline
+as a whole; in one that also holds an attached file, whose paragraphs are
+changed one by one, and with the caret in no text, they say so in the tab
+row and do nothing.
 
 **Search this page.** From 1.0.1530 the box above the page list searches
 the page shown, as OneNote's search on the page does: **Ctrl+F** puts the
@@ -5254,7 +5526,10 @@ version of 120 000 bytes (past a stream object's short header) - in an
 outline of its own, written and marked as the user's - and one put in an
 outline after its first paragraph, the picture taken away, the
 picture's outline and then an outline moved, ink, Arrange,
-an outline with a table and that outline rewritten with the table kept -
+an outline with a table and that outline rewritten with the table kept,
+links of both forms, the text of a paragraph with a link changed by
+itself, its formatting runs following it, and a picture OneNote for
+Windows does not find repaired -
 applies each as a host does, checks that only the
 page's cell changed (a new revision on the old one) and reads the page
 back with the server's own view; and who the request says wrote each
@@ -5310,8 +5585,15 @@ Shift+Enter, text added under the marks found, nothing found, Escape, the
 box's hint not cut, the outline's paragraphs without an element more), a
 hyperlink as OneNote writes one (shown as a link with its field code
 hidden, opened at a click in a page of its own, written back as it was
-when its paragraph changes; hidden text that is no link refused); and the
-Draw tab: its groups, a stroke drawn with a favourite pen (one stroke
+when its paragraph changes; hidden text that is no link refused), a link
+made of chosen text with a bold word in it, changed with Ctrl+K, removed,
+made over two paragraphs, made of an address alone, taken back with Undo
+and refused for `javascript:`, a paragraph centred and one at the right,
+read back from the section and kept when their text changes, a To Do put
+beside a paragraph (whose text stays where it was), ticked by a click on
+its box and kept when the text changes, Ctrl+1 for two paragraphs at once,
+Enter after a box and after a star, a tag that colours its text, Remove
+Tag; and the Draw tab: its groups, a stroke drawn with a favourite pen (one stroke
 with its pen, its container taken from the answer), a highlighter drawn
 multiplied with the page, the stroke eraser, the medium eraser cutting a
 line in two, one stroke of the sample's container of several erased (the
@@ -5357,9 +5639,10 @@ when the page is read again.
   state are kept.
 - **What this server does not edit is not touched.** An outline is offered
   for editing only when the editor can write all of it again - its
-  paragraphs, their texts, styles, lists and pictures (`onehtml.c`,
-  `outline_simple`); an outline that holds anything else - a table, a tag,
-  ink, an embedded file - stays as OneNote wrote it, and so does everything
+  paragraphs, their texts, styles, alignment, lists, note tags, tables and
+  pictures (`onehtml.c`, `outline_simple`); an outline that holds anything
+  else - ink, an embedded file, a task of Outlook's - stays as OneNote
+  wrote it, and so does everything
   on a page outside the outline that is changed. A move changes nothing of
   an outline or a picture but its offsets on the page.
 - **New things as the formats describe them.** A new page is an object
@@ -5379,12 +5662,19 @@ when the page is read again.
   here carries its file (and its web version) as OneNote's do: a file
   data object whose GUID names the BLOB that holds the bytes (that GUID,
   numbered 1) and whose extension ends with a null - as every one of the
-  3543 file data objects of the sections seen is written. From 1.0.1490
+  3543 file data objects of the sections seen is written. From 1.0.1220
   to 1.0.1540 the BLOBs were numbered under the request's own GUID and the
   extension had no null: this server's view, which follows the object's
   declaration to its BLOB, showed those pictures, but OneNote for Windows
-  shows them as an empty box with a red cross. Such a picture stays so;
-  take it away (Delete) and insert it again from 1.0.1550 on.
+  shows them as an empty box with a red cross. From 1.0.1600 such a
+  picture can be repaired: the editing page finds it (the view marks it,
+  `data-r`) and says so in a bar over the page, whose **Repair** has its
+  files written anew from the bytes the section holds (`repair <page>
+  <picture>`; `onepkg.c`, `one_pkg_refile`) - new file data objects in the
+  place of the old ones, the picture's node declared again with the
+  property set it had: its place, its size, its time and who put it there
+  stay. It is not done by itself when a page is opened, as looking at a
+  notebook should not change it.
 - **The notebook's index is read, not written.** The `.onetoc2` holds the
   order and the colours of the tabs; this server reads it and leaves it as
   it is. A section added here has no entry in it: OneNote for Windows shows
